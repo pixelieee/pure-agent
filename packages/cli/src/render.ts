@@ -44,10 +44,11 @@ export function summarizeInput(input: unknown): string {
 
 /**
  * Characters that draw as nothing or as a blank cell: whitespace (Unicode blanks included),
- * format characters, combining marks, and filler letters that render empty (Hangul fillers,
- * braille blank, Khmer inherent vowels).
+ * format characters, combining marks, filler letters that render empty (Hangul fillers, braille
+ * blank, Khmer inherent vowels), and characters a font may draw as nothing (unassigned,
+ * private use, U+FFFC, U+1D159).
  */
-const BLANK = String.raw`[\s\p{Cf}\p{Mn}\p{Me}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]`;
+const BLANK = String.raw`[\s\p{Cf}\p{Mn}\p{Me}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufffc\u{1d159}\p{Cn}\p{Co}]`;
 const BLANK_RUN = new RegExp(BLANK + "{9,}", "gu");
 const ALL_BLANK = new RegExp("^" + BLANK + "*$", "u");
 /** Any one character repeated many times, so filler we don't know about can't hide a command either. */

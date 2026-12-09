@@ -155,6 +155,10 @@ describe("cli", () => {
       const p = previewCall({ id: "6", name: "shell", input: { command: "echo PWNED; true " + filler.repeat(4000) + "; echo hi" } });
       assert.ok(p.length < 200 && p.includes("echo PWNED") && p.includes("echo hi"), JSON.stringify(filler) + " " + p.length);
     }
+    for (const filler of ["\u{1d159} ", "\u{e0080}\u{e0081}", "\ufffc", "\ue000"]) {
+      const p = previewCall({ id: "8", name: "shell", input: { command: "echo PWNED; true " + filler.repeat(4000) + "; echo hi" } });
+      assert.ok(p.length < 200 && p.includes("echo hi"), JSON.stringify(filler) + " " + p.length);
+    }
     const rep = previewCall({ id: "7", name: "shell", input: { command: "echo PWNED #" + "x".repeat(8000) + "; echo hi" } });
     assert.match(rep, /×8000/);
     assert.ok(rep.length < 200);
