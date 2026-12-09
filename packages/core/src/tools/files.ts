@@ -18,8 +18,8 @@ export const read: Tool<{ path: string; offset?: number; limit?: number }> = {
   },
   async run({ path: p, offset = 1, limit = 2000 }, { exec }) {
     const file = await exec.resolve(p);
-    const text = await exec.readFile(file).catch(() => {
-      throw new ToolError(`File not found or unreadable: ${p}`);
+    const text = await exec.readFile(file).catch((err) => {
+      throw err instanceof ToolError ? err : new ToolError(`File not found or unreadable: ${p}`);
     });
     const lines = text.split(/\r?\n/);
     const slice = lines.slice(offset - 1, offset - 1 + limit);
@@ -70,8 +70,8 @@ export const edit: Tool<{ path: string; old_text: string; new_text: string; repl
   async run({ path: p, old_text, new_text, replace_all }, { exec }) {
     if (!old_text) throw new ToolError("old_text must not be empty. Use write to create a file.");
     const file = await exec.resolve(p);
-    const content = await exec.readFile(file).catch(() => {
-      throw new ToolError(`File not found: ${p}`);
+    const content = await exec.readFile(file).catch((err) => {
+      throw err instanceof ToolError ? err : new ToolError(`File not found: ${p}`);
     });
     // Keep the file's line endings.
     const fix = content.includes("\r\n") ? (s: string) => s.replace(/\r?\n/g, "\r\n") : (s: string) => s;
