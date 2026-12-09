@@ -13,16 +13,41 @@ const IS_WINDOWS = process.platform === "win32";
  * tree instead of signalling a group.
  */
 function treeOf(pid: number): number[] {
-  const ps = spawnSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], { encoding: "utf8" });
   const children = new Map<number, number[]>();
-  for (const line of (ps.stdout ?? "").split("\n")) {
-    const [p, pp] = line.trim().split(/\s+/).map(Number);
-    if (!p || pp === undefined) continue;
-    children.set(pp, [...(children.get(pp) ?? []), p]);
-  }
+  for (const [p, pp] of parentPairs()) children.set(pp, [...(children.get(pp) ?? []), p]);
   const out = [pid];
   for (let i = 0; i < out.length; i++) out.push(...(children.get(out[i]!) ?? []));
   return out;
+}
+
+/** [pid, ppid] for every process: from `ps`, or from /proc where `ps` isn't installed (slim images). */
+function parentPairs(): [number, number][] {
+  const ps = spawnSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], { encoding: "utf8" });
+  if (ps.status === 0 && ps.stdout) {
+    return ps.stdout
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/).map(Number) as [number, number])
+      .filter(([p, pp]) => p > 0 && pp >= 0);
+  }
+  const pairs: [number, number][] = [];
+  let entries: string[] = [];
+  try {
+    entries = fs.readdirSync("/proc").filter((e) => /^\d+$/.test(e));
+  } catch {
+    return pairs; // neither ps nor /proc: only the shell itself will be killed
+  }
+  for (const e of entries) {
+    try {
+      // /proc/<pid>/stat: "pid (comm) state ppid ...". comm may contain spaces and parentheses,
+      // so read the fields after the last ")".
+      const stat = fs.readFileSync(`/proc/${e}/stat`, "utf8");
+      const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+      if (Number.isInteger(ppid)) pairs.push([Number(e), ppid]);
+    } catch {
+      // exited while we were reading
+    }
+  }
+  return pairs;
 }
 
 /** Kill a live process and everything it started: taskkill /T on Windows, the ps tree elsewhere. */
@@ -38,18 +63,25 @@ function killTree(pid: number, fallback: () => void, sync = false): void {
       .on("exit", (code) => code !== 0 && fallback());
     return;
   }
-  // Stop the shell first so it can't start anything new, then the rest of the tree.
-  for (const p of treeOf(pid)) {
+  const signal = (p: number, sig: NodeJS.Signals) => {
     try {
-      process.kill(p, p === pid ? "SIGSTOP" : "SIGKILL");
+      process.kill(p, sig);
     } catch {
       // already gone
     }
-  }
+  };
+  // Freeze the tree so nothing in it can start new processes, look again to catch anything
+  // started in the meantime, then kill everything found.
+  signal(pid, "SIGSTOP");
+  const first = treeOf(pid);
+  first.forEach((p) => signal(p, "SIGSTOP"));
+  const all = new Set([...first, ...treeOf(pid)]);
+  all.forEach((p) => signal(p, "SIGKILL"));
   try {
-    process.kill(pid, "SIGKILL");
+    process.kill(pid, 0);
+    fallback(); // the shell survived SIGKILL somehow
   } catch {
-    fallback();
+    // gone, as intended
   }
 }
 
