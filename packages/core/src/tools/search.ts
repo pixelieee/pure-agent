@@ -49,12 +49,14 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
       if (g && !matchesGlob(r, g, exec.platform === "win32")) continue;
       let text: string;
       try {
-        text = await exec.readFile(file);
+        // Lossy is fine here: grep only reads, and ASCII matches in a Latin-1 file still count.
+        text = await exec.readFile(file, { lossy: true });
       } catch {
         continue;
       }
       if (text.length > 1_000_000 || text.includes("\u0000")) continue; // large or binary
-      const lines = text.split(/\r?\n/);
+      // A BOM is not part of line 1: without this, "^foo" misses a file that starts with one.
+      const lines = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).split(/\r?\n/);
       for (let i = 0; i < lines.length; i++) {
         if (!re.test(lines[i])) continue;
         out.push(`${r}:${i + 1}: ${lines[i].length > 300 ? lines[i].slice(0, 300) + "…" : lines[i]}`);

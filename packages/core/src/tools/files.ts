@@ -1,6 +1,13 @@
 import { ToolError, type Tool } from "../types.js";
 import { relPath, truncate } from "./util.js";
 
+/** The ToolError for a file read/edit can't open: say why when we know, without leaking the absolute path. */
+function openError(p: string, err: unknown, fallback: string): ToolError {
+  if (err instanceof ToolError) return new ToolError(`${p}: ${err.message}`);
+  if ((err as NodeJS.ErrnoException)?.code === "EISDIR") return new ToolError(`${p} is a directory. Use ls to list it.`);
+  return new ToolError(fallback);
+}
+
 export const read: Tool<{ path: string; offset?: number; limit?: number }> = {
   name: "read",
   description:
@@ -18,10 +25,12 @@ export const read: Tool<{ path: string; offset?: number; limit?: number }> = {
   },
   async run({ path: p, offset = 1, limit = 2000 }, { exec }) {
     const file = await exec.resolve(p);
-    const text = await exec.readFile(file).catch(() => {
-      throw new ToolError(`File not found or unreadable: ${p}`);
+    const text = await exec.readFile(file).catch((err) => {
+      throw openError(p, err, `File not found or unreadable: ${p}`);
     });
     const lines = text.split(/\r?\n/);
+    // A final newline ends the last line; it doesn't start a new, empty one.
+    if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
     const slice = lines.slice(offset - 1, offset - 1 + limit);
     const width = String(offset + slice.length).length;
     let out = slice.map((l, i) => `${String(offset + i).padStart(width)}\t${l}`).join("\n");
@@ -70,8 +79,8 @@ export const edit: Tool<{ path: string; old_text: string; new_text: string; repl
   async run({ path: p, old_text, new_text, replace_all }, { exec }) {
     if (!old_text) throw new ToolError("old_text must not be empty. Use write to create a file.");
     const file = await exec.resolve(p);
-    const content = await exec.readFile(file).catch(() => {
-      throw new ToolError(`File not found: ${p}`);
+    const content = await exec.readFile(file).catch((err) => {
+      throw openError(p, err, `File not found: ${p}`);
     });
     // Keep the file's line endings.
     const fix = content.includes("\r\n") ? (s: string) => s.replace(/\r?\n/g, "\r\n") : (s: string) => s;
