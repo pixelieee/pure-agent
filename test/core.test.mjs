@@ -18,9 +18,19 @@ describe("tools", () => {
   });
   test("read numbers lines and pages", async () => {
     assert.match(await read.run({ path: "src/a.ts" }, ctx), /^1\tconst a = 1;/m);
-    const p = await read.run({ path: "src/a.ts", offset: 2, limit: 1 }, ctx);
-    assert.match(p, /^2\tconst b = 2;/);
-    assert.match(p, /more lines/);
+    const p = await read.run({ path: "src/a.ts", offset: 1, limit: 1 }, ctx);
+    assert.match(p, /\(1 more lines/);
+    // The file ends with a newline; that is not an extra, empty line.
+    assert.equal(await read.run({ path: "src/a.ts", offset: 2, limit: 1 }, ctx), "2\tconst b = 2;");
+  });
+  test("read and edit say when a path is a directory", async () => {
+    await assert.rejects(read.run({ path: "src" }, ctx), /src is a directory/);
+    await assert.rejects(edit.run({ path: "src", old_text: "a", new_text: "b" }, ctx), /src is a directory/);
+  });
+  test("grep matches ^ on line 1 of a file with a BOM", async () => {
+    fs.writeFileSync(path.join(dir, "bom-grep.txt"), "\ufeffneedle\n");
+    assert.equal(await grep.run({ pattern: "^needle$" }, ctx), "bom-grep.txt:1: needle");
+    fs.rmSync(path.join(dir, "bom-grep.txt"));
   });
   test("edit: unique match, ambiguity, replace_all", async () => {
     await edit.run({ path: "src/a.ts", old_text: "const a = 1;", new_text: "const a = 10;" }, ctx);
