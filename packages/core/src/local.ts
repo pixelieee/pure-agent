@@ -42,8 +42,16 @@ export class LocalExecutor implements Executor {
     }
   }
 
-  readFile(p: string): Promise<string> {
-    return fsp.readFile(p, "utf8");
+  async readFile(p: string, opts: { lossy?: boolean } = {}): Promise<string> {
+    const bytes = await fsp.readFile(p);
+    // By default refuse rather than decode lossily: an edit would write U+FFFD back over every byte
+    // that isn't valid UTF-8 (a Latin-1 "é", a GBK file). ignoreBOM keeps a BOM, so writes keep it.
+    try {
+      return new TextDecoder("utf-8", { fatal: !opts.lossy, ignoreBOM: true }).decode(bytes);
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err; // e.g. a file too large for one string
+      throw new ToolError("not UTF-8 text (binary, UTF-16, or another encoding such as Latin-1 or GBK). Use the shell to inspect or convert it.");
+    }
   }
 
   async writeFile(p: string, content: string): Promise<void> {

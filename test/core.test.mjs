@@ -34,6 +34,22 @@ describe("tools", () => {
     await edit.run({ path: "crlf.txt", old_text: "one\ntwo", new_text: "uno\ndos" }, ctx);
     assert.equal(fs.readFileSync(path.join(dir, "crlf.txt"), "utf8"), "uno\r\ndos\r\nthree\r\n");
   });
+  test("edit refuses a file that isn't UTF-8 instead of corrupting it", async () => {
+    const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a, 0x78, 0x0a]); // "café", "x" in Latin-1
+    fs.writeFileSync(path.join(dir, "latin1.txt"), latin1);
+    await assert.rejects(edit.run({ path: "latin1.txt", old_text: "x", new_text: "y" }, ctx), /not UTF-8/);
+    assert.deepEqual(fs.readFileSync(path.join(dir, "latin1.txt")), latin1);
+    await assert.rejects(read.run({ path: "latin1.txt" }, ctx), /^.*latin1\.txt: not UTF-8/);
+    // grep only reads, so it still finds ASCII text in the same file.
+    assert.equal(await grep.run({ pattern: "^x$" }, ctx), "latin1.txt:2: x");
+    fs.rmSync(path.join(dir, "latin1.txt"));
+  });
+  test("edit keeps a UTF-8 BOM", async () => {
+    fs.writeFileSync(path.join(dir, "bom.txt"), Buffer.from([0xef, 0xbb, 0xbf, 0x61, 0x0a]));
+    await edit.run({ path: "bom.txt", old_text: "a", new_text: "b" }, ctx);
+    assert.deepEqual([...fs.readFileSync(path.join(dir, "bom.txt"))], [0xef, 0xbb, 0xbf, 0x62, 0x0a]);
+    fs.rmSync(path.join(dir, "bom.txt"));
+  });
   test("paths outside the working directory are refused", async () => {
     await assert.rejects(read.run({ path: "../outside.txt" }, ctx), /outside the working directory/);
     await assert.rejects(write.run({ path: path.join(os.tmpdir(), "x.txt"), content: "" }, ctx), /outside/);

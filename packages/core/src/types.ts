@@ -33,7 +33,11 @@ export interface Executor {
   exec(command: string, opts?: { cwd?: string; timeoutMs?: number; signal?: AbortSignal }): Promise<ExecResult>;
   /** Resolve a model-supplied path to an absolute path, or throw ToolError if it is not allowed. */
   resolve(path: string): Promise<string>;
-  readFile(absPath: string): Promise<string>;
+  /**
+   * Read a text file. Throws ToolError if it isn't valid UTF-8, unless `lossy` is set (then invalid
+   * bytes become U+FFFD: fine for searching, never for a read-modify-write).
+   */
+  readFile(absPath: string, opts?: { lossy?: boolean }): Promise<string>;
   /** Creates parent directories as needed. */
   writeFile(absPath: string, content: string): Promise<void>;
   list(absPath: string): Promise<DirEntry[]>;
