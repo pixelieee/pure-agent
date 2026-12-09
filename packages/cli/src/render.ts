@@ -21,8 +21,9 @@ export const c = {
  */
 export const safe = (s: string) =>
   // C0/C1 controls, plus invisible format characters that reorder or break lines on screen
-  // (bidi overrides and isolates, LRM/RLM, line and paragraph separators).
-  s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, (ch) => {
+  // (bidi overrides and isolates, LRM/RLM, line and paragraph separators), and zero-width or
+  // invisible characters that can make one word look like another (cu<ZWSP>rl vs curl).
+  s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, (ch) => {
     const code = ch.charCodeAt(0);
     if (code < 0x20) return "^" + String.fromCharCode(code + 64);
     if (code === 0x7f) return "^?";
@@ -64,13 +65,13 @@ export function previewCall(call: ToolCall): string {
     const lines: string[] = [];
     let blank = 0;
     for (const l of String(o.command).split("\n")) {
-      if (!l.trim()) {
+      if (!/\S/.test(l)) {
         blank++;
         continue;
       }
       if (blank) lines.push(c.gray(`    (${blank} blank line${blank > 1 ? "s" : ""})`));
       blank = 0;
-      const text = l.replace(/[ \t]{9,}/g, (ws) => c.gray(` (${ws.length} spaces) `));
+      const text = l.replace(/\s{9,}/g, (ws) => c.gray(` (${ws.length} blanks) `));
       lines.push(c.cyan(`  ${lines.length === 0 ? "$" : " "} ${text}`));
     }
     if (blank && lines.length) lines.push(c.gray(`    (${blank} blank line${blank > 1 ? "s" : ""})`));
