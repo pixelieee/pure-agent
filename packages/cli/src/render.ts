@@ -42,6 +42,24 @@ export function summarizeInput(input: unknown): string {
   return oneLine(key ? String(o[key]) : JSON.stringify(o), 120);
 }
 
+/**
+ * Characters that draw as nothing or as a blank cell: whitespace (Unicode blanks included),
+ * format characters, combining marks, and filler letters that render empty (Hangul fillers,
+ * braille blank, Khmer inherent vowels).
+ */
+const BLANK = String.raw`[\s\p{Cf}\p{Mn}\p{Me}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]`;
+const BLANK_RUN = new RegExp(BLANK + "{9,}", "gu");
+const ALL_BLANK = new RegExp("^" + BLANK + "*$", "u");
+/** Any one character repeated many times, so filler we don't know about can't hide a command either. */
+const REPEATED = /(.)\1{31,}/gu;
+
+/** Shorten padding inside one line of a shell command so the rest of the line stays on screen. */
+export function shortenPadding(line: string): string {
+  return line
+    .replace(BLANK_RUN, (run) => c.gray(` (${[...run].length} blanks) `))
+    .replace(REPEATED, (run, ch: string) => ch + c.gray(` (×${[...run].length}) `));
+}
+
 /** What a write/exec call will do, shown before asking for approval. */
 export function previewCall(call: ToolCall): string {
   const raw = (call.input ?? {}) as Record<string, unknown>;
@@ -59,19 +77,19 @@ export function previewCall(call: ToolCall): string {
     return `${c.bold(`write ${o.path}`)} ${c.gray(`(${lines.length} lines)`)}\n${clip(lines.map((l) => c.green(`  + ${l}`)), 15).join("\n")}`;
   }
   if (call.name === "shell") {
-    // Everything that will run is shown; nothing is clipped. Only whitespace is shortened, because
-    // that is what could push a command off screen: runs of blank lines, and long runs of spaces
-    // or tabs inside a line.
+    // Everything that will run is shown; nothing is clipped. Only padding is shortened, because
+    // that is what could push a command off screen: runs of blank lines, and runs of blank-looking
+    // or repeated characters inside a line.
     const lines: string[] = [];
     let blank = 0;
     for (const l of String(o.command).split("\n")) {
-      if (!/\S/.test(l)) {
+      if (ALL_BLANK.test(l)) {
         blank++;
         continue;
       }
       if (blank) lines.push(c.gray(`    (${blank} blank line${blank > 1 ? "s" : ""})`));
       blank = 0;
-      const text = l.replace(/\s{9,}/g, (ws) => c.gray(` (${ws.length} blanks) `));
+      const text = shortenPadding(l);
       lines.push(c.cyan(`  ${lines.length === 0 ? "$" : " "} ${text}`));
     }
     if (blank && lines.length) lines.push(c.gray(`    (${blank} blank line${blank > 1 ? "s" : ""})`));
