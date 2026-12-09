@@ -21,12 +21,38 @@ export function team(lead: Agent, members: Member[], overrides: AgentOptions = {
   });
 }
 
-/** The same agent on many tasks at once, each in its own fork. Results keep the task order. */
-export function parallel(agent: Agent, tasks: Content[], opts: { signal?: AbortSignal; onEvent?: OnEvent } = {}): Promise<RunResult[]> {
-  return Promise.all(tasks.map((task, i) => agent.fork().run(task, { ...opts, path: `${agent.name}#${i + 1}` })));
+/** Abort `ctrl` when `signal` aborts, including if it already has. Returns a function that detaches. */
+function follow(ctrl: AbortController, signal?: AbortSignal): () => void {
+  if (!signal) return () => {};
+  const onAbort = () => ctrl.abort();
+  if (signal.aborted) onAbort();
+  else signal.addEventListener("abort", onAbort, { once: true });
+  return () => signal.removeEventListener("abort", onAbort);
 }
 
-/** Steps in sequence; each step builds its task from the previous result. */
+/**
+ * The same agent on many tasks at once, each in its own fork. Results keep the task order.
+ * If one fails, the others are stopped before the error is returned.
+ */
+export async function parallel(agent: Agent, tasks: Content[], opts: { signal?: AbortSignal; onEvent?: OnEvent } = {}): Promise<RunResult[]> {
+  const ctrl = new AbortController();
+  const detach = follow(ctrl, opts.signal);
+  const runs = tasks.map((task, i) => agent.fork().run(task, { onEvent: opts.onEvent, signal: ctrl.signal, path: `${agent.name}#${i + 1}` }));
+  try {
+    return await Promise.all(runs);
+  } catch (err) {
+    ctrl.abort();
+    await Promise.allSettled(runs);
+    throw err;
+  } finally {
+    detach();
+  }
+}
+
+/**
+ * Steps in sequence; each step builds its task from the previous result. Stops after a step that
+ * didn't finish normally (max turns, refusal, interrupt), so check the last result's stopReason.
+ */
 export async function pipeline(
   steps: { agent: Agent; task: (previous: string) => Content }[],
   input: string,
@@ -46,7 +72,7 @@ export async function pipeline(
 /** Several agents on the same task; the first to finish normally wins and the rest are stopped. */
 export async function race(agents: Agent[], task: Content, opts: { signal?: AbortSignal; onEvent?: OnEvent } = {}): Promise<{ winner: number; result: RunResult }> {
   const ctrl = new AbortController();
-  opts.signal?.addEventListener("abort", () => ctrl.abort(), { once: true });
+  const detach = follow(ctrl, opts.signal);
   const runs = agents.map((a, i) =>
     a
       .fork()
@@ -60,6 +86,7 @@ export async function race(agents: Agent[], task: Content, opts: { signal?: Abor
     return await Promise.any(runs);
   } finally {
     ctrl.abort();
+    detach();
   }
 }
 

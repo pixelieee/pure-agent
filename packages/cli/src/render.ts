@@ -14,8 +14,19 @@ export const c = {
   gray: paint("90"),
 };
 
+/**
+ * Text from the model or a tool, made safe for the terminal: control characters other than newline
+ * and tab are shown as visible escapes, so output can't move the cursor, retitle the window, write
+ * the clipboard (OSC 52) or redraw an approval prompt.
+ */
+export const safe = (s: string) =>
+  s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, (ch) => {
+    const code = ch.charCodeAt(0);
+    return code < 0x20 ? "^" + String.fromCharCode(code + 64) : code === 0x7f ? "^?" : `\\x${code.toString(16)}`;
+  });
+
 const oneLine = (s: string, max = 100) => {
-  const line = s.replace(/\s+/g, " ").trim();
+  const line = safe(s).replace(/\s+/g, " ").trim();
   return line.length > max ? line.slice(0, max) + "…" : line;
 };
 
@@ -28,7 +39,8 @@ export function summarizeInput(input: unknown): string {
 
 /** What a write/exec call will do, shown before asking for approval. */
 export function previewCall(call: ToolCall): string {
-  const o = (call.input ?? {}) as Record<string, any>;
+  const raw = (call.input ?? {}) as Record<string, unknown>;
+  const o = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, typeof v === "string" ? safe(v) : v])) as Record<string, any>;
   const clip = (lines: string[], max = 30) => (lines.length > max ? [...lines.slice(0, max), c.gray(`  … ${lines.length - max} more lines`)] : lines);
   if (call.name === "edit" && typeof o.old_text === "string") {
     const diff = [
@@ -42,7 +54,7 @@ export function previewCall(call: ToolCall): string {
     return `${c.bold(`write ${o.path}`)} ${c.gray(`(${lines.length} lines)`)}\n${clip(lines.map((l) => c.green(`  + ${l}`)), 15).join("\n")}`;
   }
   if (call.name === "shell") return `${c.bold("shell")}\n  ${c.cyan(`$ ${o.command}`)}`;
-  return `${c.bold(call.name)} ${c.gray(JSON.stringify(call.input))}`;
+  return `${c.bold(safe(call.name))} ${c.gray(safe(JSON.stringify(call.input)))}`;
 }
 
 export class PrettyRenderer {
@@ -74,7 +86,7 @@ export class PrettyRenderer {
           this.out(c.gray("✻ "));
           this.stream = "thinking";
         }
-        this.out(c.gray(ev.delta));
+        this.out(c.gray(safe(ev.delta)));
         return;
       case "text":
         if (nested) return; // sub-agents report through their tool result
@@ -84,11 +96,11 @@ export class PrettyRenderer {
           if (afterThinking) this.out("\n");
           this.stream = "text";
         }
-        this.out(ev.delta);
+        this.out(safe(ev.delta));
         return;
       case "tool_call":
         this.newline();
-        this.out(`${tag}${c.cyan(`⚙ ${ev.name}`)} ${c.gray(summarizeInput(ev.input))}\n`);
+        this.out(`${tag}${c.cyan(`⚙ ${safe(ev.name)}`)} ${c.gray(summarizeInput(ev.input))}\n`);
         return;
       case "tool_result": {
         this.newline();

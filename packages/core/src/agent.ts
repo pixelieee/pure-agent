@@ -205,7 +205,9 @@ export class Agent {
     const send = (input: Input) => {
       if (input.type === "interrupt") ctrl.abort();
       else if (input.type === "steer") rt.steers.push(input.content);
-      else if (rt.approvals.has(input.id)) rt.approvals.get(input.id)!(input);
+      // Only a literal `true` approves: inputs can come from JSON, where "false" is truthy.
+      else if (rt.approvals.has(input.id))
+        rt.approvals.get(input.id)!({ allow: input.allow === true, ...(typeof input.reason === "string" ? { reason: input.reason } : {}) });
       else for (const child of rt.children) child(input); // approval for a nested agent
     };
 

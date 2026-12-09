@@ -18,10 +18,10 @@ import {
   type CanUseTool,
   type Effort,
   type Envelope,
-  type Input,
   type LogEvent,
   type Permission,
   type Run,
+  type StopReason,
   type Tool,
 } from "@pure-agent/core";
 import { printBanner } from "./banner.js";
@@ -52,6 +52,7 @@ Options:
 
 Interactive: /reset clears the conversation, /exit quits, Ctrl+C interrupts the task.
 Without a terminal (or with --json), write/exec calls not covered by --allow are denied.
+Exit status for one task: 0 finished, 1 error or stopped early (max turns, refusal, max tokens), 130 interrupted.
 With --rpc they are sent as approval_request events.
 
 Credentials: \`ant auth login\`, or set ANTHROPIC_API_KEY.`;
@@ -106,7 +107,7 @@ if (opt.tools !== undefined) {
   const names = opt.tools.split(",").map((s) => s.trim()).filter(Boolean);
   tools = names.includes("none")
     ? []
-    : names.map((n) => toolsByName[n] ?? fail(`unknown tool "${n}" (available: ${Object.keys(toolsByName).join(", ")})`));
+    : names.map((n) => (Object.hasOwn(toolsByName, n) ? toolsByName[n] : undefined) ?? fail(`unknown tool "${n}" (available: ${Object.keys(toolsByName).join(", ")})`));
 }
 
 const allowed = new Set<Permission>(["read"]);
@@ -193,22 +194,21 @@ function save() {
   if (opt.session) fs.writeFileSync(opt.session, toJSONL(agent.log));
 }
 
-/** Run one task. Returns false on error. */
-async function runTask(task: string): Promise<boolean> {
+/** Run one task. Returns how it stopped, or "error". */
+async function runTask(task: string): Promise<StopReason | "error"> {
   current = agent.stream(task);
   try {
     for await (const env of current) {
       if (mode === "pretty") renderer.render(env);
       else emit(env);
     }
-    await current.result;
-    return true;
+    return (await current.result).stopReason;
   } catch (err) {
     if (mode === "pretty") {
       renderer.newline();
       console.log(c.red(`error: ${describeError(err)}`));
     } else emit({ type: "error", message: describeError(err) });
-    return false;
+    return "error";
   } finally {
     current = null;
     save();
@@ -232,23 +232,36 @@ async function readStdin(): Promise<string> {
 async function rpc() {
   emit({ type: "ready", model: agent.model, cwd: agent.executor.cwd, tools: agent.tools.map((t) => t.name) });
   const lines = readline.createInterface({ input: process.stdin, terminal: false });
-  let running: Promise<boolean> | null = null;
+  let running: Promise<unknown> | null = null;
   for await (const line of lines) {
     if (!line.trim()) continue;
-    let msg: { type?: string; content?: unknown; id?: string; allow?: boolean; reason?: string };
+    let msg: { type?: unknown; content?: unknown; id?: unknown; allow?: unknown; reason?: unknown };
     try {
       msg = JSON.parse(line);
     } catch {
       emit({ type: "error", message: "invalid JSON" });
       continue;
     }
+    if (!msg || typeof msg !== "object" || Array.isArray(msg)) {
+      emit({ type: "error", message: "expected a JSON object" });
+      continue;
+    }
     if (msg.type === "prompt" || msg.type === "steer") {
-      const content = typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content ?? "");
+      if (typeof msg.content !== "string" || !msg.content.trim()) {
+        emit({ type: "error", message: `${msg.type} needs a non-empty string "content"` });
+        continue;
+      }
+      const content = msg.content;
       if (current) current.send({ type: "steer", content });
       else if (msg.type === "prompt") running = runTask(content).finally(() => (running = null));
       else emit({ type: "error", message: "nothing is running" });
-    } else if (msg.type === "approve" || msg.type === "interrupt") {
-      if (current) current.send(msg as Input);
+    } else if (msg.type === "approve") {
+      if (typeof msg.id !== "string") emit({ type: "error", message: 'approve needs a string "id"' });
+      else if (!current) emit({ type: "error", message: "nothing is running" });
+      // Build the input field by field: only a literal true approves.
+      else current.send({ type: "approve", id: msg.id, allow: msg.allow === true, ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}) });
+    } else if (msg.type === "interrupt") {
+      if (current) current.send({ type: "interrupt" });
       else emit({ type: "error", message: "nothing is running" });
     } else if (msg.type === "reset") {
       if (current) emit({ type: "error", message: "busy" });
@@ -257,9 +270,12 @@ async function rpc() {
         save();
       }
     } else {
-      emit({ type: "error", message: `unknown type: ${msg.type}` });
+      emit({ type: "error", message: `unknown type: ${String(msg.type)}` });
     }
   }
+  // Input closed. A run may be waiting for an approval that can no longer come: stop it, so it
+  // still reports "done" and the session is saved.
+  if (current) current.send({ type: "interrupt" });
   await running;
   process.exit(0);
 }
@@ -270,9 +286,9 @@ async function main() {
   let task = positionals.join(" ").trim();
   if (!task && !process.stdin.isTTY) task = await readStdin();
   if (task) {
-    const ok = await runTask(task);
+    const stop = await runTask(task);
     rl?.close();
-    process.exit(ok ? 0 : 1);
+    process.exit(stop === "end_turn" ? 0 : stop === "interrupted" ? 130 : 1);
   }
   if (mode === "json") fail("--json needs a task (as an argument or on stdin)");
 

