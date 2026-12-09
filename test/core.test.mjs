@@ -6,7 +6,7 @@ import { after, describe, test } from "node:test";
 import { Agent, LocalExecutor, edit, fold, fromJSONL, glob, grep, ls, read, shell, toJSONL, validate, write } from "@pure-agent/core";
 import { fakeClient, sleep, text, toolUse } from "./helpers.mjs";
 
-const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
+const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const exec = new LocalExecutor(dir);
 const ctx = { exec, signal: new AbortController().signal, agent: "test", emit() {}, attach: () => () => {} };
@@ -37,6 +37,14 @@ describe("tools", () => {
   test("paths outside the working directory are refused", async () => {
     await assert.rejects(read.run({ path: "../outside.txt" }, ctx), /outside the working directory/);
     await assert.rejects(write.run({ path: path.join(os.tmpdir(), "x.txt"), content: "" }, ctx), /outside/);
+  });
+  test("a working directory given by its Windows short name still works", { skip: process.platform !== "win32" }, async (t) => {
+    // `for %I in (dir) do @echo %~sI` prints the 8.3 short form, when the volume has one.
+    const { execSync } = await import("node:child_process");
+    const short = execSync(`for %I in ("${dir}") do @echo %~sI`, { shell: "cmd.exe", encoding: "utf8" }).trim();
+    if (short.toLowerCase() === dir.toLowerCase()) return t.skip("no 8.3 name on this volume");
+    const viaShort = new LocalExecutor(short);
+    assert.equal(await viaShort.resolve("x.txt"), path.join(dir, "x.txt"));
   });
   test("glob, grep, ls skip ignored dirs", async () => {
     fs.mkdirSync(path.join(dir, "node_modules/x"), { recursive: true });

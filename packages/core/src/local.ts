@@ -19,7 +19,9 @@ export class LocalExecutor implements Executor {
 
   /** @param cwd working directory; file access outside it is refused. */
   constructor(cwd: string = process.cwd()) {
-    this.cwd = fs.realpathSync(cwd);
+    // The native realpath, like fsp.realpath in resolve(): on Windows the JS one keeps 8.3 short
+    // names (C:\Users\RUNNER~1) while the native one expands them, so the two never compare equal.
+    this.cwd = fs.realpathSync.native(cwd);
   }
 
   async resolve(p: string): Promise<string> {

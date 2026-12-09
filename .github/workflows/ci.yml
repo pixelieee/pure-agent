@@ -2,6 +2,8 @@ name: ci
 
 on:
   pull_request:
+    # labeled/unlabeled so adding `large-ok` re-runs the size check without a new push
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
 
