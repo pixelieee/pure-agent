@@ -20,9 +20,13 @@ export const c = {
  * the clipboard (OSC 52) or redraw an approval prompt.
  */
 export const safe = (s: string) =>
-  s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, (ch) => {
+  // C0/C1 controls, plus invisible format characters that reorder or break lines on screen
+  // (bidi overrides and isolates, LRM/RLM, line and paragraph separators).
+  s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, (ch) => {
     const code = ch.charCodeAt(0);
-    return code < 0x20 ? "^" + String.fromCharCode(code + 64) : code === 0x7f ? "^?" : `\\x${code.toString(16)}`;
+    if (code < 0x20) return "^" + String.fromCharCode(code + 64);
+    if (code === 0x7f) return "^?";
+    return code <= 0x9f ? `\\x${code.toString(16)}` : `\\u${code.toString(16).padStart(4, "0")}`;
   });
 
 const oneLine = (s: string, max = 100) => {
@@ -53,7 +57,10 @@ export function previewCall(call: ToolCall): string {
     const lines = String(o.content).split("\n");
     return `${c.bold(`write ${o.path}`)} ${c.gray(`(${lines.length} lines)`)}\n${clip(lines.map((l) => c.green(`  + ${l}`)), 15).join("\n")}`;
   }
-  if (call.name === "shell") return `${c.bold("shell")}\n  ${c.cyan(`$ ${o.command}`)}`;
+  if (call.name === "shell") {
+    const lines = String(o.command).split("\n").map((l, i) => c.cyan(`  ${i === 0 ? "$" : " "} ${l}`));
+    return `${c.bold("shell")}\n${clip(lines, 20).join("\n")}`;
+  }
   return `${c.bold(safe(call.name))} ${c.gray(safe(JSON.stringify(call.input)))}`;
 }
 
@@ -117,7 +124,7 @@ export class PrettyRenderer {
         return;
       case "fallback":
         this.newline();
-        this.out(`${tag}${c.gray(`  (${ev.from} declined; continued on ${ev.to})`)}\n`);
+        this.out(`${tag}${c.gray(`  (${safe(ev.from)} declined; continued on ${safe(ev.to)})`)}\n`);
         return;
       case "done": {
         this.newline();

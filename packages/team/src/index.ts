@@ -85,7 +85,9 @@ export async function race(agents: Agent[], task: Content, opts: { signal?: Abor
   try {
     return await Promise.any(runs);
   } finally {
+    // Stop the others and wait for them, so none of their events arrive after race returns.
     ctrl.abort();
+    await Promise.allSettled(runs);
     detach();
   }
 }

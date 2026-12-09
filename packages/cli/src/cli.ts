@@ -25,7 +25,7 @@ import {
   type Tool,
 } from "@pure-agent/core";
 import { printBanner } from "./banner.js";
-import { c, PrettyRenderer, previewCall } from "./render.js";
+import { c, PrettyRenderer, previewCall, safe } from "./render.js";
 
 const HELP = `pure — a minimal, composable coding agent
 
@@ -157,9 +157,13 @@ function getRl(): readline.Interface {
   return rl;
 }
 
+/** RPC: approval requests still waiting for an answer, and whether the client closed its input. */
+const pendingApprovals = new Set<string>();
+let inputClosed = false;
+
 const canUseTool: CanUseTool = async (call, tool, signal) => {
   if (allowed.has(tool.permission)) return true;
-  if (mode === "rpc") return "ask";
+  if (mode === "rpc") return inputClosed ? false : "ask";
   if (!interactiveTTY) return false;
   renderer.newline();
   console.log(previewCall(call));
@@ -201,12 +205,13 @@ async function runTask(task: string): Promise<StopReason | "error"> {
     for await (const env of current) {
       if (mode === "pretty") renderer.render(env);
       else emit(env);
+      if (env.event.type === "approval_request") pendingApprovals.add(env.event.id);
     }
     return (await current.result).stopReason;
   } catch (err) {
     if (mode === "pretty") {
       renderer.newline();
-      console.log(c.red(`error: ${describeError(err)}`));
+      console.log(c.red(`error: ${safe(describeError(err))}`));
     } else emit({ type: "error", message: describeError(err) });
     return "error";
   } finally {
@@ -259,7 +264,10 @@ async function rpc() {
       if (typeof msg.id !== "string") emit({ type: "error", message: 'approve needs a string "id"' });
       else if (!current) emit({ type: "error", message: "nothing is running" });
       // Build the input field by field: only a literal true approves.
-      else current.send({ type: "approve", id: msg.id, allow: msg.allow === true, ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}) });
+      else {
+        pendingApprovals.delete(msg.id);
+        current.send({ type: "approve", id: msg.id, allow: msg.allow === true, ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}) });
+      }
     } else if (msg.type === "interrupt") {
       if (current) current.send({ type: "interrupt" });
       else emit({ type: "error", message: "nothing is running" });
@@ -273,9 +281,11 @@ async function rpc() {
       emit({ type: "error", message: `unknown type: ${String(msg.type)}` });
     }
   }
-  // Input closed. A run may be waiting for an approval that can no longer come: stop it, so it
-  // still reports "done" and the session is saved.
-  if (current) current.send({ type: "interrupt" });
+  // Input closed. Approvals can no longer come: deny the pending ones and any later ones, so the
+  // run finishes on its own (work that needs no approval still completes) and the session is saved.
+  inputClosed = true;
+  for (const id of pendingApprovals) current?.send({ type: "approve", id, allow: false, reason: "The client closed its input." });
+  pendingApprovals.clear();
   await running;
   process.exit(0);
 }

@@ -187,8 +187,9 @@ export class Agent {
 
     const out = new Channel<Envelope>();
     const ctrl = new AbortController();
+    const onAbort = () => ctrl.abort();
     if (opts.signal?.aborted) ctrl.abort();
-    opts.signal?.addEventListener("abort", () => ctrl.abort(), { once: true });
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
     let seq = 0;
     const path = opts.path ?? this.name;
 
@@ -212,6 +213,7 @@ export class Agent {
     };
 
     const result = this.drive(input, rt).finally(() => {
+      opts.signal?.removeEventListener("abort", onAbort);
       this.running = false;
       out.close();
     });
@@ -345,7 +347,7 @@ export class Agent {
     } catch {
       return { allow: false, reason: rt.signal.aborted ? "Cancelled: the user interrupted." : "Approval check failed." };
     }
-    if (answer !== "ask") return { allow: answer };
+    if (answer !== "ask") return { allow: answer === true };
     rt.emit({ type: "approval_request", id: call.id, name: call.name, input: call.input, permission: tool.permission });
     return new Promise((resolve) => {
       const onAbort = () => resolve({ allow: false, reason: "Cancelled: the user interrupted." });
