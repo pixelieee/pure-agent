@@ -1,0 +1,15 @@
+{
+  "name": "@pure-agent/team",
+  "version": "0.1.0",
+  "description": "Team topologies for Pure Agent: lead/members, parallel, pipeline, race, review loop.",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "repository": { "type": "git", "url": "https://github.com/pixelieee/pure-agent", "directory": "packages/team" },
+  "homepage": "https://pure-agent.dev",
+  "dependencies": { "@pure-agent/core": "0.1.0" },
+  "engines": { "node": ">=20" }
+}
