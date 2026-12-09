@@ -62,12 +62,26 @@ describe("tools", () => {
     assert.match(t, /timed out after 1s/);
   });
   test("a timeout also stops processes the command started", async () => {
-    // The shell starts a child that holds stdout open; killing only the shell would leave the
-    // call waiting for the child to finish on its own.
+    // The command starts a child, writes its PID, and waits for it. After the timeout, the child
+    // must be gone too, not just the shell.
+    fs.rmSync(path.join(dir, "child.pid"), { force: true });
+    const command = win
+      ? "$p = Start-Process ping -ArgumentList '-n','30','127.0.0.1' -PassThru -NoNewWindow; Set-Content child.pid $p.Id; $p.WaitForExit()"
+      : "sleep 30 & echo $! > child.pid; wait";
     const started = Date.now();
-    const t = await shell.run({ command: win ? "ping -n 30 127.0.0.1" : "sleep 30; echo late", timeout_seconds: 1 }, ctx);
-    assert.match(t, /timed out after 1s/);
-    assert.ok(Date.now() - started < 8000, `took ${Date.now() - started} ms`);
+    const t = await shell.run({ command, timeout_seconds: 2 }, ctx);
+    assert.match(t, /timed out after 2s/);
+    assert.ok(Date.now() - started < 4500, `took ${Date.now() - started} ms`);
+    const pid = Number(fs.readFileSync(path.join(dir, "child.pid"), "utf8").trim());
+    await sleep(300);
+    assert.throws(() => process.kill(pid, 0), /ESRCH/, `child ${pid} is still running`);
+  });
+  test("an already-interrupted call doesn't start the command", async () => {
+    const ctrl = new AbortController();
+    ctrl.abort();
+    const r = await exec.exec(win ? "Set-Content started.txt x" : "echo x > started.txt", { signal: ctrl.signal });
+    assert.equal(r.killed, "interrupted");
+    assert.equal(fs.existsSync(path.join(dir, "started.txt")), false);
   });
   test("validate", () => {
     assert.equal(validate(write.inputSchema, { path: "a", content: "b" }), null);

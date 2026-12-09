@@ -1,5 +1,5 @@
 // LocalExecutor: tools act on this machine, confined to one directory.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -8,10 +8,11 @@ import { ToolError, type DirEntry, type ExecResult, type Executor } from "./type
 const IS_WINDOWS = process.platform === "win32";
 
 /** Kill a process and everything it started: taskkill /T on Windows, the process group elsewhere. */
-function killTree(pid: number | undefined, fallback: () => void): void {
-  if (pid === undefined) return fallback();
+function killTree(pid: number, fallback: () => void): void {
   if (IS_WINDOWS) {
-    spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on("error", fallback);
+    spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true })
+      .on("error", fallback)
+      .on("exit", (code) => code !== 0 && fallback());
     return;
   }
   try {
@@ -19,6 +20,25 @@ function killTree(pid: number | undefined, fallback: () => void): void {
   } catch {
     fallback();
   }
+}
+
+/** Shells still running. If the agent's process exits, they are killed with it. */
+const running = new Set<number>();
+let cleanupInstalled = false;
+function track(pid: number): void {
+  running.add(pid);
+  if (cleanupInstalled) return;
+  cleanupInstalled = true;
+  process.once("exit", () => {
+    for (const p of running) {
+      try {
+        if (IS_WINDOWS) spawnSync("taskkill", ["/pid", String(p), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+        else process.kill(-p, "SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
+  });
 }
 
 function isOutside(root: string, target: string): boolean {
@@ -80,37 +100,53 @@ export class LocalExecutor implements Executor {
     const [cmd, args] = IS_WINDOWS
       ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command]]
       : ["/bin/bash", ["-c", command]];
+    if (opts.signal?.aborted) return Promise.resolve({ stdout: "", stderr: "", exitCode: null, killed: "interrupted" });
     return new Promise((resolve) => {
       // On POSIX the shell leads its own process group, so a kill reaches everything it started.
       const child = spawn(cmd, args, { cwd: opts.cwd ?? this.cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: !IS_WINDOWS });
+      const pid = child.pid;
+      if (pid !== undefined) track(pid);
       let stdout = "";
       let stderr = "";
       let killed: string | undefined;
+      let exited = false;
       let done = false;
+      const timers: NodeJS.Timeout[] = [];
       child.stdout.on("data", (d: Buffer) => (stdout += d));
       child.stderr.on("data", (d: Buffer) => (stderr += d));
       const finish = (exitCode: number | null, error?: Error) => {
         if (done) return;
         done = true;
-        clearTimeout(timer);
-        clearTimeout(giveUp);
+        timers.forEach(clearTimeout);
         opts.signal?.removeEventListener("abort", onAbort);
+        if (pid !== undefined) running.delete(pid);
+        // Stop reading: a background process the command left behind may still hold the pipes.
+        child.stdout.destroy();
+        child.stderr.destroy();
         resolve({ stdout, stderr: error ? `${stderr}${error.message}` : stderr, exitCode, killed });
       };
-      let giveUp: NodeJS.Timeout | undefined;
       const kill = (why: string) => {
         if (killed || done) return;
         killed = why;
-        killTree(child.pid, () => child.kill("SIGKILL"));
-        // A process that escaped the kill can keep the pipes open, and then "close" never comes.
-        // Settle shortly after the shell itself exits, and in any case after a few seconds.
-        child.once("exit", (code) => setTimeout(() => finish(code), 250));
-        giveUp = setTimeout(() => finish(null), 5000);
+        if (exited) {
+          // The shell is gone and only something it left in the background holds the pipes.
+          // Its PID may already belong to another process, so don't kill by it: just stop waiting.
+          finish(child.exitCode);
+          return;
+        }
+        if (pid !== undefined) killTree(pid, () => child.kill("SIGKILL"));
+        else child.kill("SIGKILL");
+        timers.push(setTimeout(() => finish(null), 5000));
       };
-      const timer = opts.timeoutMs ? setTimeout(() => kill("timeout"), opts.timeoutMs) : undefined;
+      child.on("exit", (code) => {
+        exited = true;
+        if (pid !== undefined) running.delete(pid);
+        // After a kill, a survivor can keep the pipes open so "close" never comes: settle soon.
+        if (killed) timers.push(setTimeout(() => finish(code), 250));
+      });
+      if (opts.timeoutMs) timers.push(setTimeout(() => kill("timeout"), opts.timeoutMs));
       const onAbort = () => kill("interrupted");
       opts.signal?.addEventListener("abort", onAbort, { once: true });
-      if (opts.signal?.aborted) onAbort();
       child.on("error", (err) => finish(null, err));
       child.on("close", (code) => finish(code));
     });
