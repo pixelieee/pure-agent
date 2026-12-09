@@ -69,7 +69,11 @@ export async function pipeline(
   return results;
 }
 
-/** Several agents on the same task; the first to finish normally wins and the rest are stopped. */
+/**
+ * Several agents on the same task; the first to finish normally wins and the rest are stopped.
+ * Returns once the stopped runs have settled, so a tool or gate that ignores the abort signal
+ * delays the return.
+ */
 export async function race(agents: Agent[], task: Content, opts: { signal?: AbortSignal; onEvent?: OnEvent } = {}): Promise<{ winner: number; result: RunResult }> {
   const ctrl = new AbortController();
   const detach = follow(ctrl, opts.signal);

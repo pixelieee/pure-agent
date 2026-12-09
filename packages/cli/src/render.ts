@@ -22,7 +22,7 @@ export const c = {
 export const safe = (s: string) =>
   // C0/C1 controls, plus invisible format characters that reorder or break lines on screen
   // (bidi overrides and isolates, LRM/RLM, line and paragraph separators).
-  s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, (ch) => {
+  s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, (ch) => {
     const code = ch.charCodeAt(0);
     if (code < 0x20) return "^" + String.fromCharCode(code + 64);
     if (code === 0x7f) return "^?";
@@ -58,8 +58,21 @@ export function previewCall(call: ToolCall): string {
     return `${c.bold(`write ${o.path}`)} ${c.gray(`(${lines.length} lines)`)}\n${clip(lines.map((l) => c.green(`  + ${l}`)), 15).join("\n")}`;
   }
   if (call.name === "shell") {
-    const lines = String(o.command).split("\n").map((l, i) => c.cyan(`  ${i === 0 ? "$" : " "} ${l}`));
-    return `${c.bold("shell")}\n${clip(lines, 20).join("\n")}`;
+    // Everything that will run must be visible: collapse runs of blank lines (which could push a
+    // command off screen), and if it is still long, show the start and the end, never drop the end.
+    const lines: string[] = [];
+    let blank = 0;
+    for (const l of String(o.command).split("\n")) {
+      if (!l.trim()) {
+        blank++;
+        continue;
+      }
+      if (blank) lines.push(c.gray(`    (${blank} blank line${blank > 1 ? "s" : ""})`));
+      blank = 0;
+      lines.push(c.cyan(`  ${lines.length === 0 ? "$" : " "} ${l}`));
+    }
+    const shown = lines.length > 24 ? [...lines.slice(0, 12), c.gray(`    … ${lines.length - 24} more lines …`), ...lines.slice(-12)] : lines;
+    return `${c.bold("shell")}\n${shown.join("\n")}`;
   }
   return `${c.bold(safe(call.name))} ${c.gray(safe(JSON.stringify(call.input)))}`;
 }

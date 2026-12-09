@@ -163,7 +163,12 @@ let inputClosed = false;
 
 const canUseTool: CanUseTool = async (call, tool, signal) => {
   if (allowed.has(tool.permission)) return true;
-  if (mode === "rpc") return inputClosed ? false : "ask";
+  if (mode === "rpc") {
+    if (!inputClosed) return "ask";
+    // Nobody can approve any more: deny, and end the run instead of letting the model retry.
+    current?.send({ type: "interrupt" });
+    return false;
+  }
   if (!interactiveTTY) return false;
   renderer.newline();
   console.log(previewCall(call));

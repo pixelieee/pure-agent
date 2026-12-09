@@ -37,9 +37,15 @@ describe("team", () => {
     const aborted = [];
     const slow = new Agent({ client: watched(300, aborted), cwd: tmp(), tools: [] });
     const fast = new Agent({ client: echo(10), cwd: tmp(), tools: [] });
-    const { winner } = await race([slow, fast], "go");
+    const events = [];
+    const { winner } = await race([slow, fast], "go", { onEvent: (e) => events.push(e.event.type) });
+    const atReturn = events.length;
     assert.equal(winner, 1);
     assert.deepEqual(aborted, ["go"], "the slow agent's request was aborted");
+    // The stopped run has settled too: nothing more arrives after race returns.
+    assert.equal(events.filter((t) => t === "done").length, 2);
+    await sleep(50);
+    assert.equal(events.length, atReturn);
   });
 
   test("race with an already-aborted signal starts nothing that finishes", async () => {
