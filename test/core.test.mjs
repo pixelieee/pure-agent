@@ -1,0 +1,230 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, describe, test } from "node:test";
+import { Agent, LocalExecutor, edit, fold, fromJSONL, glob, grep, ls, read, shell, toJSONL, validate, write } from "@pure-agent/core";
+import { fakeClient, sleep, text, toolUse } from "./helpers.mjs";
+
+const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
+after(() => fs.rmSync(dir, { recursive: true, force: true }));
+const exec = new LocalExecutor(dir);
+const ctx = { exec, signal: new AbortController().signal, agent: "test", emit() {}, attach: () => () => {} };
+const win = process.platform === "win32";
+
+describe("tools", () => {
+  test("write creates nested files", async () => {
+    assert.match(await write.run({ path: "src/a.ts", content: "const a = 1;\nconst b = 2;\n" }, ctx), /Created src\/a.ts/);
+  });
+  test("read numbers lines and pages", async () => {
+    assert.match(await read.run({ path: "src/a.ts" }, ctx), /^1\tconst a = 1;/m);
+    const p = await read.run({ path: "src/a.ts", offset: 2, limit: 1 }, ctx);
+    assert.match(p, /^2\tconst b = 2;/);
+    assert.match(p, /more lines/);
+  });
+  test("edit: unique match, ambiguity, replace_all", async () => {
+    await edit.run({ path: "src/a.ts", old_text: "const a = 1;", new_text: "const a = 10;" }, ctx);
+    await assert.rejects(edit.run({ path: "src/a.ts", old_text: "const", new_text: "let" }, ctx), /occurs 2 times/);
+    await assert.rejects(edit.run({ path: "src/a.ts", old_text: "nope", new_text: "x" }, ctx), /not found/);
+    await edit.run({ path: "src/a.ts", old_text: "const", new_text: "let", replace_all: true }, ctx);
+    assert.equal(fs.readFileSync(path.join(dir, "src/a.ts"), "utf8"), "let a = 10;\nlet b = 2;\n");
+  });
+  test("edit keeps CRLF line endings", async () => {
+    fs.writeFileSync(path.join(dir, "crlf.txt"), "one\r\ntwo\r\nthree\r\n");
+    await edit.run({ path: "crlf.txt", old_text: "one\ntwo", new_text: "uno\ndos" }, ctx);
+    assert.equal(fs.readFileSync(path.join(dir, "crlf.txt"), "utf8"), "uno\r\ndos\r\nthree\r\n");
+  });
+  test("paths outside the working directory are refused", async () => {
+    await assert.rejects(read.run({ path: "../outside.txt" }, ctx), /outside the working directory/);
+    await assert.rejects(write.run({ path: path.join(os.tmpdir(), "x.txt"), content: "" }, ctx), /outside/);
+  });
+  test("a working directory given by its Windows short name still works", { skip: process.platform !== "win32" }, async (t) => {
+    // `for %I in (dir) do @echo %~sI` prints the 8.3 short form, when the volume has one.
+    const { execSync } = await import("node:child_process");
+    const short = execSync(`for %I in ("${dir}") do @echo %~sI`, { shell: "cmd.exe", encoding: "utf8" }).trim();
+    if (short.toLowerCase() === dir.toLowerCase()) return t.skip("no 8.3 name on this volume");
+    const viaShort = new LocalExecutor(short);
+    assert.equal(await viaShort.resolve("x.txt"), path.join(dir, "x.txt"));
+  });
+  test("glob, grep, ls skip ignored dirs", async () => {
+    fs.mkdirSync(path.join(dir, "node_modules/x"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "node_modules/x/skip.ts"), "let a");
+    assert.equal(await glob.run({ pattern: "**/*.ts" }, ctx), "src/a.ts");
+    assert.equal(await grep.run({ pattern: "let b", glob: "*.ts" }, ctx), "src/a.ts:2: let b = 2;");
+    assert.equal(await grep.run({ pattern: "zzz" }, ctx), "No matches.");
+    assert.match(await ls.run({}, ctx), /node_modules\/\nsrc\/\ncrlf.txt/);
+  });
+  test("shell reports exit codes and timeouts", async () => {
+    const r = await shell.run({ command: win ? "Write-Output hello; exit 3" : "echo hello; exit 3" }, ctx);
+    assert.match(r, /Exit code: 3/);
+    assert.match(r, /stdout:\nhello/);
+    const t = await shell.run({ command: win ? "Start-Sleep -Seconds 10" : "sleep 10", timeout_seconds: 1 }, ctx);
+    assert.match(t, /timed out after 1s/);
+  });
+  test("validate", () => {
+    assert.equal(validate(write.inputSchema, { path: "a", content: "b" }), null);
+    assert.match(validate(write.inputSchema, { path: "a" }), /content is required/);
+    assert.match(validate(read.inputSchema, { path: 1 }), /must be a string/);
+  });
+});
+
+describe("agent loop", () => {
+  test("tool loop, permission gate, history, request shape", async () => {
+    const client = fakeClient((n) =>
+      n === 1
+        ? { stop_reason: "tool_use", content: [text("Let me look."), toolUse("t1", "read", { path: "src/a.ts" }), toolUse("t2", "write", { path: "new.txt", content: "x" }), toolUse("t3", "read", { nope: 1 })] }
+        : { content: [text("Done.")] },
+    );
+    const asked = [];
+    const agent = new Agent({ client, executor: exec, canUseTool: (call) => (asked.push(call.name), false) });
+    const events = [];
+    const r = await agent.run("go", { onEvent: (e) => events.push(e) });
+    assert.equal(r.stopReason, "end_turn");
+    assert.equal(r.result, "Done.");
+    assert.equal(r.turns, 2);
+    assert.equal(r.usage.inputTokens, 200);
+    assert.deepEqual(asked, ["write"]);
+    assert.equal(fs.existsSync(path.join(dir, "new.txt")), false);
+    const results = events.map((e) => e.event).filter((e) => e.type === "tool_result");
+    assert.equal(results.length, 3);
+    assert.equal(results.find((e) => e.id === "t1").isError, false);
+    assert.match(results.find((e) => e.id === "t2").output, /Permission denied/);
+    assert.match(results.find((e) => e.id === "t3").output, /path is required/);
+    assert.deepEqual(agent.history.map((m) => m.role), ["user", "assistant", "user", "assistant"]);
+    assert.deepEqual(agent.history[2].content.map((b) => b.tool_use_id).sort(), ["t1", "t2", "t3"]);
+    assert.ok(events.every((e, i) => e.seq === i && e.agent === "agent"));
+    const req = client.requests[0];
+    assert.equal(req.model, "claude-opus-5-5");
+    assert.deepEqual(req.thinking, { type: "adaptive", display: "summarized" });
+    assert.equal(req.output_config.effort, "high");
+    assert.ok(req.tools.every((t) => t.input_schema.type === "object" && t.eager_input_streaming));
+    assert.equal(events.at(-1).event.type, "done");
+  });
+
+  test("log → JSONL → resume; refusals are not kept in history", async () => {
+    const a = new Agent({ client: fakeClient(() => ({ content: [text("hello")] })), executor: exec });
+    await a.run("hi");
+    const log = fromJSONL(toJSONL(a.log));
+    assert.deepEqual(fold(log), a.history);
+    const client = fakeClient(() => ({ stop_reason: "refusal", content: [] }));
+    const b = new Agent({ client, executor: exec, log });
+    const r = await b.run("again");
+    assert.equal(r.stopReason, "refusal");
+    assert.equal(client.requests[0].messages.length, 3);
+    assert.equal(b.history.length, 3);
+  });
+
+  test("replay reproduces a run without the API or side effects", async () => {
+    const client = fakeClient((n) =>
+      n === 1 ? { stop_reason: "tool_use", content: [toolUse("w1", "write", { path: "replayed.txt", content: "v1" })] } : { content: [text("wrote it")] },
+    );
+    const live = new Agent({ client, executor: exec });
+    await live.run("write it");
+    fs.rmSync(path.join(dir, "replayed.txt"));
+    const dead = { beta: { messages: { stream() { throw new Error("no API in replay"); } } } };
+    const replay = new Agent({ client: dead, executor: exec, replay: { log: live.log } });
+    const r = await replay.run("write it");
+    assert.equal(r.result, "wrote it");
+    assert.equal(fs.existsSync(path.join(dir, "replayed.txt")), false); // tool results came from the log
+    assert.deepEqual(replay.history, live.history);
+  });
+
+  test("max_turns", async () => {
+    const client = fakeClient((n) => ({ stop_reason: "tool_use", content: [toolUse("x" + n, "read", { path: "src/a.ts" })] }));
+    const r = await new Agent({ client, executor: exec, maxTurns: 3 }).run("loop");
+    assert.equal(r.stopReason, "max_turns");
+    assert.equal(r.turns, 3);
+  });
+
+  test("interrupt via send() and via signal", async () => {
+    const client = fakeClient(() => ({ content: [text("late")], delay: 300 }));
+    const run = new Agent({ client, executor: exec }).stream("x");
+    setTimeout(() => run.send({ type: "interrupt" }), 30);
+    assert.equal((await run.result).stopReason, "interrupted");
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 30);
+    assert.equal((await new Agent({ client, executor: exec }).run("x", { signal: ac.signal })).stopReason, "interrupted");
+  });
+
+  test("steer adds a message at the next turn boundary", async () => {
+    const client = fakeClient((n) =>
+      n === 1 ? { stop_reason: "tool_use", content: [toolUse("s1", "read", { path: "src/a.ts" })], delay: 50 } : { content: [text("ok")] },
+    );
+    const run = new Agent({ client, executor: exec }).stream("task");
+    setTimeout(() => run.send({ type: "steer", content: "also check b" }), 10);
+    for await (const _ of run);
+    const second = client.requests[1].messages;
+    assert.equal(second.at(-1).role, "user");
+    assert.ok(JSON.stringify(second.slice(-2)).includes("also check b"));
+  });
+
+  test("steer after a final answer keeps the run going", async () => {
+    const client = fakeClient((n) => (n === 1 ? { content: [text("first")], delay: 50 } : { content: [text("second")] }));
+    const run = new Agent({ client, executor: exec }).stream("task");
+    setTimeout(() => run.send({ type: "steer", content: "one more thing" }), 10);
+    const r = await run.result;
+    assert.equal(r.result, "second");
+    assert.equal(r.turns, 2);
+  });
+
+  test("canUseTool: 'ask' emits approval_request and waits for approve", async () => {
+    const client = fakeClient((n) =>
+      n === 1 ? { stop_reason: "tool_use", content: [toolUse("a1", "write", { path: "approved.txt", content: "y" })] } : { content: [text("ok")] },
+    );
+    const agent = new Agent({ client, executor: exec, canUseTool: "ask" });
+    const run = agent.stream("write");
+    for await (const env of run) if (env.event.type === "approval_request") run.send({ type: "approve", id: env.event.id, allow: true });
+    await run.result;
+    assert.equal(fs.readFileSync(path.join(dir, "approved.txt"), "utf8"), "y");
+    assert.ok(agent.log.some((e) => e.type === "approval" && e.allow));
+  });
+
+  test("a running agent refuses a second run; fork() is independent", async () => {
+    const agent = new Agent({ client: fakeClient(() => ({ content: [text("ok")], delay: 30 })), executor: exec });
+    const p = agent.run("a");
+    assert.throws(() => agent.stream("b"), /already running/);
+    await Promise.all([p, agent.fork().run("c")]);
+  });
+});
+
+describe("nesting", () => {
+  test("sub-agents as tools: parallel, nested envelopes, forks", async () => {
+    const subClient = fakeClient(() => ({ content: [text("sub result")], delay: 200 }));
+    const worker = new Agent({ client: subClient, executor: exec, tools: [] });
+    const parentClient = fakeClient((n) =>
+      n === 1
+        ? { stop_reason: "tool_use", content: ["A", "B", "C"].map((t, i) => toolUse("w" + i, "worker", { task: t })) }
+        : { content: [text("merged")] },
+    );
+    const lead = new Agent({ name: "lead", client: parentClient, executor: exec, tools: [worker.asTool({ name: "worker", description: "does work" })] });
+    const envs = [];
+    const t0 = Date.now();
+    const r = await lead.run("split it", { onEvent: (e) => envs.push(e) });
+    assert.equal(r.result, "merged");
+    assert.ok(Date.now() - t0 < 600, "sub-agents should run in parallel");
+    assert.deepEqual(subClient.requests.map((q) => q.messages[0].content).sort(), ["A", "B", "C"]);
+    assert.equal(worker.log.length, 0);
+    const paths = new Set(envs.map((e) => e.agent));
+    assert.deepEqual([...paths].sort(), ["lead", "lead/worker#1", "lead/worker#2", "lead/worker#3"]);
+    assert.ok(envs.every((e, i) => e.seq === i), "seq is renumbered in the parent stream");
+  });
+
+  test("approvals reach nested agents", async () => {
+    const subClient = fakeClient((n) =>
+      n === 1 ? { stop_reason: "tool_use", content: [toolUse("n1", "write", { path: "nested.txt", content: "z" })] } : { content: [text("sub done")] },
+    );
+    const worker = new Agent({ client: subClient, executor: exec, canUseTool: "ask" });
+    const leadClient = fakeClient((n) => (n === 1 ? { stop_reason: "tool_use", content: [toolUse("L1", "worker", { task: "go" })] } : { content: [text("ok")] }));
+    const lead = new Agent({ client: leadClient, executor: exec, tools: [worker.asTool({ name: "worker", description: "w" })] });
+    const run = lead.stream("go");
+    let asked;
+    for await (const env of run)
+      if (env.event.type === "approval_request") {
+        asked = env.agent;
+        run.send({ type: "approve", id: env.event.id, allow: true });
+      }
+    await run.result;
+    assert.equal(asked, "agent/worker#1");
+    assert.equal(fs.readFileSync(path.join(dir, "nested.txt"), "utf8"), "z");
+  });
+});

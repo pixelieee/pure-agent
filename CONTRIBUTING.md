@@ -1,0 +1,111 @@
+# Contributing
+
+Pure Agent is written mostly by an agent and merged through one loop. Each rule below cites the practice it copies;
+numbers we chose without a source are marked as ours to revisit.
+
+## The loop
+
+1. **Pick** one item from the roadmap in [DESIGN.md](DESIGN.md). One pull request = one change.
+2. **Branch** from `main`: `feat/…`, `fix/…`, `chore/…`, `docs/…`.
+3. **Check locally before pushing**: `npm test` (build + unit tests, seconds, no network). Model-facing changes are
+   also run end to end with `pure -p` on a real model. Cheap checks run before shared CI and review time is spent
+   ([Claude Code team][verify]).
+4. **Open the pull request** with the template filled in, including how it was verified.
+5. **CI**: the single required check `ci-ok` passes.
+6. **Review**: one independent review pass, findings fixed or answered on the same branch.
+7. **Merge**: squash, by the agent, once `ci-ok` is green and every finding is fixed or answered.
+8. **Release**: from `main`, after live-model tests pass (below).
+
+## Size
+
+Measured on the last 100 merged PRs (Dec 2026): median 60–345 changed lines, p90 460–2,600, across pi, opencode,
+gemini-cli, kimi-code, MiniMax Code, Hermes, Goose, Cline, vitest and changesets; pi's own agent bot keeps a median
+of 21. Google calls ~100 lines reasonable and 1,000 usually too large ([Small CLs][google]); SmartBear recommends
+reviewing 200–400 lines at a time ([SmartBear][smartbear]). For agent-authored PRs, size predicts merging only
+weakly (Cliff's δ 0.17, n = 33,596), and failed CI predicts it more strongly (δ 0.24) ([Ehsani et al.][aidev]).
+
+So, counting lines outside tests, docs, lockfiles and assets (`scripts/check-pr-size.mjs`):
+
+| Size | Lines | CI |
+|---|---|---|
+| XS / S / M | < 250 | the target for agent PRs |
+| L | 250–999 | warning from 400 |
+| XL | ≥ 1000 | fails unless labelled `large-ok` (imports and generated code only) |
+
+Split larger work by layer: kernel change, then the package that uses it, then docs. Size does not decide who
+reviews; risk does (next section), as at Anthropic, whose size-based router flagged too many safe changes
+([PRs doubled][prs]).
+
+## Review
+
+- **One reviewer, tuned, not stacked.** Every PR gets one review pass by a fresh agent that did not write the code,
+  at correctness first. Its rules live in [REVIEW.md](REVIEW.md) and are read from `main`, never from the PR under
+  review ([Claude Code team][verify]).
+- **Every finding is fixed or answered** with a one-line reason on the PR ([Goose][goose]). Findings are tagged
+  Important, Nit or Pre-existing; pre-existing bugs are not the PR's to fix.
+- **Three rounds, then a person.** If a check or finding still fails after three fix attempts, stop and hand the
+  PR to a human ([Claude Code team][verify]).
+- **High-risk paths get a stricter pass.** The maintainer delegated merging to the agent, so instead of a human
+  approval these PRs get a second, separate review at high effort plus a security review, and the PR description
+  says which high-risk path it touches and why:
+  - `.github/**`, `REVIEW.md`, `CONTRIBUTING.md`, `scripts/check-pr-size.mjs` (the rules that judge changes);
+  - the kernel's public API and event format: `packages/core/src/index.ts`, `types.ts`, `log.ts`;
+  - permissions, credentials or sandbox code, and anything that publishes a release;
+  - anything that weakens CI ([GitHub][gh-agents]).
+  A change that weakens CI or a security finding that can't be fixed goes to the maintainer instead of being merged.
+
+## CI
+
+One required aggregate check, `ci-ok`, that fails if any job failed or was cancelled, so jobs may be skipped safely
+(codex, changesets, cline, hermes do this). Jobs: build and unit tests on Ubuntu (Node 20, 22) and Windows (Node 22);
+`actionlint` plus a check that every action is pinned to a commit SHA (gemini-cli, changesets); the size check.
+Runs on a pull request are cancelled when a newer commit is pushed; runs on `main` always finish. Median PR CI time
+in comparable repos is 4–10 minutes (pi 4.2, hermes 5.4, kimi-code 6.8, MiniMax 10.1); ours should stay under 5.
+
+## Tests
+
+| Kind | When | Needs |
+|---|---|---|
+| Unit, fake model client | every push; required | nothing |
+| Live model (`npm run test:live`, added with the model adapters) | label `live` on a same-repo PR, nightly, before every release | `OPENAI_API_KEY` secret |
+
+- Unit tests never call a model or the network (pi uses a faux provider the same way).
+- Live tests never run for fork PRs ([Goose][goose]), cap turns and spend per run (Hermes caps a run under $0.50),
+  and are not required for an ordinary merge, so a provider outage does not block work. They are required for a
+  release ([Anthropic postmortem][postmortem]).
+- Other providers (for example Volcengine Ark) run locally only, from environment variables.
+- **Flaky tests are not retried.** No sleeps, no retry loops; find the cause or delete the test and write down why
+  ([Claude Code team][verify]).
+
+## Merge
+
+Squash merge, linear history, no force pushes to `main` (opencode, codex, cline, kimi-code, vitest, changesets).
+Commit messages end with how the change was verified, e.g. `Verified: npm test; live openai` or `Verified: none
+(docs only)`, so unverified commits can be found later ([Claude Code team][verify]).
+
+## Release (from the first npm publish)
+
+Changesets for versions; the publish job alone runs in a protected `npm` environment that a person approves, with
+npm trusted publishing (OIDC, no stored token) and automatic provenance ([npm][npm-tp]; changesets, vitest,
+kimi-code). Publish to the `next` dist-tag first, then promote to `latest`. Publishing is never retried
+automatically (vercel/ai).
+
+## Outer loop
+
+Monthly: count reverts per 1,000 merged PRs and PRs a person rejected, and turn findings that repeat in two or more
+PRs into REVIEW.md rules; delete rules that stopped catching anything ([PRs doubled][prs], [Claude Code team][verify]).
+
+## Secrets
+
+API keys live only in GitHub Actions secrets or your own environment, never in the repository, a pull request, an
+issue or a chat. `gh secret set OPENAI_API_KEY` prompts for the value without echoing it.
+
+[verify]: https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/
+[prs]: https://claude.dev/blog/our-prs-doubled-every-45-days/
+[google]: https://google.github.io/eng-practices/review/developer/small-cls.html
+[smartbear]: https://smartbear.com/learn/code-review/best-practices-for-peer-code-review/
+[aidev]: https://arxiv.org/abs/2601.15195
+[goose]: https://github.com/aaif-goose/goose/blob/main/CONTRIBUTING.md
+[gh-agents]: https://blog.github.com/ai-and-ml/github-copilot/agent-pull-requests-are-everywhere-heres-how-to-review-them/
+[postmortem]: https://www.anthropic.com/engineering/april-23-postmortem
+[npm-tp]: https://docs.npmjs.com/trusted-publishers

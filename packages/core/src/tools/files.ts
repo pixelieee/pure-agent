@@ -1,0 +1,104 @@
+import { ToolError, type Tool } from "../types.js";
+import { relPath, truncate } from "./util.js";
+
+export const read: Tool<{ path: string; offset?: number; limit?: number }> = {
+  name: "read",
+  description:
+    "Read a text file. Lines are prefixed with their 1-based number and a tab. " +
+    "Use offset/limit to page through large files (default: first 2000 lines).",
+  permission: "read",
+  inputSchema: {
+    type: "object",
+    properties: {
+      path: { type: "string", description: "Path, relative to the working directory or absolute." },
+      offset: { type: "integer", minimum: 1, description: "1-based line to start from." },
+      limit: { type: "integer", minimum: 1, description: "Maximum number of lines." },
+    },
+    required: ["path"],
+  },
+  async run({ path: p, offset = 1, limit = 2000 }, { exec }) {
+    const file = await exec.resolve(p);
+    const text = await exec.readFile(file).catch(() => {
+      throw new ToolError(`File not found or unreadable: ${p}`);
+    });
+    const lines = text.split(/\r?\n/);
+    const slice = lines.slice(offset - 1, offset - 1 + limit);
+    const width = String(offset + slice.length).length;
+    let out = slice.map((l, i) => `${String(offset + i).padStart(width)}\t${l}`).join("\n");
+    const rest = lines.length - (offset - 1 + slice.length);
+    if (rest > 0) out += `\n... (${rest} more lines; use offset to continue)`;
+    return truncate(out || "(empty file)");
+  },
+};
+
+export const write: Tool<{ path: string; content: string }> = {
+  name: "write",
+  description: "Create a file, or overwrite one completely. Prefer edit for changing part of an existing file.",
+  permission: "write",
+  inputSchema: {
+    type: "object",
+    properties: {
+      path: { type: "string", description: "Path, relative to the working directory or absolute." },
+      content: { type: "string", description: "The complete file contents." },
+    },
+    required: ["path", "content"],
+  },
+  async run({ path: p, content }, { exec }) {
+    const file = await exec.resolve(p);
+    const existed = await exec.exists(file);
+    await exec.writeFile(file, content);
+    return `${existed ? "Overwrote" : "Created"} ${relPath(exec, file)} (${content.split("\n").length} lines).`;
+  },
+};
+
+export const edit: Tool<{ path: string; old_text: string; new_text: string; replace_all?: boolean }> = {
+  name: "edit",
+  description:
+    "Replace an exact snippet in a file. old_text must match exactly (including indentation) and be unique, " +
+    "unless replace_all is true.",
+  permission: "write",
+  inputSchema: {
+    type: "object",
+    properties: {
+      path: { type: "string", description: "Path, relative to the working directory or absolute." },
+      old_text: { type: "string", description: "Exact text to replace." },
+      new_text: { type: "string", description: "Replacement text." },
+      replace_all: { type: "boolean", description: "Replace every occurrence." },
+    },
+    required: ["path", "old_text", "new_text"],
+  },
+  async run({ path: p, old_text, new_text, replace_all }, { exec }) {
+    if (!old_text) throw new ToolError("old_text must not be empty. Use write to create a file.");
+    const file = await exec.resolve(p);
+    const content = await exec.readFile(file).catch(() => {
+      throw new ToolError(`File not found: ${p}`);
+    });
+    // Keep the file's line endings.
+    const fix = content.includes("\r\n") ? (s: string) => s.replace(/\r?\n/g, "\r\n") : (s: string) => s;
+    const oldT = fix(old_text);
+    const newT = fix(new_text);
+    const count = content.split(oldT).length - 1;
+    if (count === 0) throw new ToolError(`old_text not found in ${p}. Read the file and copy the snippet exactly.`);
+    if (count > 1 && !replace_all) throw new ToolError(`old_text occurs ${count} times in ${p}. Add context to make it unique, or set replace_all.`);
+    await exec.writeFile(file, replace_all ? content.split(oldT).join(newT) : content.replace(oldT, () => newT));
+    return `Edited ${relPath(exec, file)} (${count} replacement${count > 1 ? "s" : ""}).`;
+  },
+};
+
+export const ls: Tool<{ path?: string }> = {
+  name: "ls",
+  description: "List a directory (non-recursive). Directories end with '/'.",
+  permission: "read",
+  inputSchema: {
+    type: "object",
+    properties: { path: { type: "string", description: "Default: the working directory." } },
+  },
+  async run({ path: p = "." }, { exec }) {
+    const dir = await exec.resolve(p);
+    const entries = await exec.list(dir).catch(() => {
+      throw new ToolError(`Not a readable directory: ${p}`);
+    });
+    entries.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+    return truncate(entries.map((e) => (e.dir ? `${e.name}/` : e.name)).join("\n")) || "(empty)";
+  },
+};
