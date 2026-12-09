@@ -62,6 +62,30 @@ jobs:
     assert.deepEqual(values(yaml), ["foo/aliased@v1", "(empty)"]);
   });
 
+  test("resolves aliases used as keys and as values", () => {
+    const yaml = `
+jobs:
+  a:
+    steps:
+      - &k uses: &pinned foo/good@${SHA}
+      - *k : foo/bad@v1
+      - uses: *pinned
+`;
+    assert.deepEqual(values(yaml), ["foo/bad@v1"]);
+  });
+
+  test("step inputs named uses are not action references", () => {
+    const yaml = `
+jobs:
+  a:
+    steps:
+      - uses: actions/checkout@${SHA}
+        with:
+          uses: some-input-value
+`;
+    assert.deepEqual(values(yaml), []);
+  });
+
   test("ignores the word uses: in scripts, names and comments", () => {
     const yaml = `
 jobs:
