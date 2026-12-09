@@ -1,13 +1,15 @@
 ## What
 
-<!-- One change. What it does and why, in a few lines. Link the DESIGN.md section it implements. -->
+<!-- One change: what it does and why, in a few lines. Link the DESIGN.md section it implements. -->
 
-## How it was checked
+## Verified
 
-- [ ] `npm test` passes locally
-- [ ] New behaviour has a test (or says why not)
-- [ ] Live-model test run, if model-facing code changed (`npm run test:live`, label `live`)
+<!-- What was run, and what you saw. "none" is allowed, with a reason. -->
+
+- [ ] `npm test`
+- [ ] Ran it end to end (`pure -p …` on a real model, label `live`), if model-facing code changed
+- [ ] Touches a human-review path (CONTRIBUTING.md → Review)? Then a person merges it.
 
 ## Not in this PR
 
-<!-- Follow-ups, known gaps. -->
+<!-- Follow-ups and known gaps. -->
