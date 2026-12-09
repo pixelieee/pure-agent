@@ -8,7 +8,7 @@
 
 - [ ] `npm test`
 - [ ] Ran it end to end (`pure -p …` on a real model, label `live`), if model-facing code changed
-- [ ] Touches a human-review path (CONTRIBUTING.md → Review)? Then a person merges it.
+- [ ] Touches a high-risk path (CONTRIBUTING.md → Review)? Name it; it gets a second review and a security review.
 
 ## Not in this PR
 

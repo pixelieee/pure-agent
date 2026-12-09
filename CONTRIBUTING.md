@@ -13,7 +13,7 @@ numbers we chose without a source are marked as ours to revisit.
 4. **Open the pull request** with the template filled in, including how it was verified.
 5. **CI**: the single required check `ci-ok` passes.
 6. **Review**: one independent review pass, findings fixed or answered on the same branch.
-7. **Merge**: squash. Low-risk PRs are merged by the agent; human-review paths are merged by a person.
+7. **Merge**: squash, by the agent, once `ci-ok` is green and every finding is fixed or answered.
 8. **Release**: from `main`, after live-model tests pass (below).
 
 ## Size
@@ -45,12 +45,14 @@ reviews; risk does (next section), as at Anthropic, whose size-based router flag
   Important, Nit or Pre-existing; pre-existing bugs are not the PR's to fix.
 - **Three rounds, then a person.** If a check or finding still fails after three fix attempts, stop and hand the
   PR to a human ([Claude Code team][verify]).
-- **Human-review paths.** A person reviews and merges any PR that touches:
+- **High-risk paths get a stricter pass.** The maintainer delegated merging to the agent, so instead of a human
+  approval these PRs get a second, separate review at high effort plus a security review, and the PR description
+  says which high-risk path it touches and why:
   - `.github/**`, `REVIEW.md`, `CONTRIBUTING.md`, `scripts/check-pr-size.mjs` (the rules that judge changes);
   - the kernel's public API and event format: `packages/core/src/index.ts`, `types.ts`, `log.ts`;
   - permissions, credentials or sandbox code, and anything that publishes a release;
   - anything that weakens CI ([GitHub][gh-agents]).
-  The agent never approves or merges these ([PR Steward][prs]).
+  A change that weakens CI or a security finding that can't be fixed goes to the maintainer instead of being merged.
 
 ## CI
 
