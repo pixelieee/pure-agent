@@ -58,8 +58,9 @@ export function previewCall(call: ToolCall): string {
     return `${c.bold(`write ${o.path}`)} ${c.gray(`(${lines.length} lines)`)}\n${clip(lines.map((l) => c.green(`  + ${l}`)), 15).join("\n")}`;
   }
   if (call.name === "shell") {
-    // Everything that will run must be visible: collapse runs of blank lines (which could push a
-    // command off screen), and if it is still long, show the start and the end, never drop the end.
+    // Everything that will run is shown; nothing is clipped. Only whitespace is shortened, because
+    // that is what could push a command off screen: runs of blank lines, and long runs of spaces
+    // or tabs inside a line.
     const lines: string[] = [];
     let blank = 0;
     for (const l of String(o.command).split("\n")) {
@@ -69,10 +70,11 @@ export function previewCall(call: ToolCall): string {
       }
       if (blank) lines.push(c.gray(`    (${blank} blank line${blank > 1 ? "s" : ""})`));
       blank = 0;
-      lines.push(c.cyan(`  ${lines.length === 0 ? "$" : " "} ${l}`));
+      const text = l.replace(/[ \t]{9,}/g, (ws) => c.gray(` (${ws.length} spaces) `));
+      lines.push(c.cyan(`  ${lines.length === 0 ? "$" : " "} ${text}`));
     }
-    const shown = lines.length > 24 ? [...lines.slice(0, 12), c.gray(`    … ${lines.length - 24} more lines …`), ...lines.slice(-12)] : lines;
-    return `${c.bold("shell")}\n${shown.join("\n")}`;
+    if (blank && lines.length) lines.push(c.gray(`    (${blank} blank line${blank > 1 ? "s" : ""})`));
+    return `${c.bold("shell")}\n${lines.join("\n")}`;
   }
   return `${c.bold(safe(call.name))} ${c.gray(safe(JSON.stringify(call.input)))}`;
 }
