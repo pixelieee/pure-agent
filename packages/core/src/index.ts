@@ -1,0 +1,9 @@
+// @pure-agent/core — the kernel: one loop, a handful of tools, an executor seam, an append-only log.
+export { Agent, DEFAULT_MODEL, defaultSystemPrompt, type AgentOptions, type StreamOptions } from "./agent.js";
+export { Channel } from "./channel.js";
+export { LocalExecutor } from "./local.js";
+export { apply, fold, fromJSONL, toJSONL } from "./log.js";
+export * from "./tools/index.js";
+export { globToRegExp, matchesGlob, pathOf, relPath, truncate, walk } from "./tools/util.js";
+export * from "./types.js";
+export { validate } from "./validate.js";

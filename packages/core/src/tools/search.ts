@@ -1,0 +1,67 @@
+import { ToolError, type Tool } from "../types.js";
+import { matchesGlob, relPath, walk } from "./util.js";
+
+export const glob: Tool<{ pattern: string }> = {
+  name: "glob",
+  description:
+    "Find files by glob, e.g. 'src/**/*.ts' or '*.json' (no '/' = match file names at any depth). " +
+    "Skips .git, node_modules, dist and similar.",
+  permission: "read",
+  inputSchema: { type: "object", properties: { pattern: { type: "string" } }, required: ["pattern"] },
+  async run({ pattern }, { exec, signal }) {
+    const MAX = 500;
+    const out: string[] = [];
+    for await (const file of walk(exec, exec.cwd, signal)) {
+      const r = relPath(exec, file);
+      if (matchesGlob(r, pattern, exec.platform === "win32")) out.push(r);
+      if (out.length >= MAX) break;
+    }
+    if (!out.length) return "No files matched.";
+    return out.join("\n") + (out.length >= MAX ? `\n... (stopped at ${MAX})` : "");
+  },
+};
+
+export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_case?: boolean }> = {
+  name: "grep",
+  description: "Search file contents with a JavaScript regex. Returns 'path:line: text'. Optionally limit to a subdirectory or file glob.",
+  permission: "read",
+  inputSchema: {
+    type: "object",
+    properties: {
+      pattern: { type: "string", description: "JavaScript regular expression." },
+      path: { type: "string", description: "Subdirectory to search. Default: the working directory." },
+      glob: { type: "string", description: "Only files matching this glob, e.g. '*.ts'." },
+      ignore_case: { type: "boolean" },
+    },
+    required: ["pattern"],
+  },
+  async run({ pattern, path: p = ".", glob: g, ignore_case }, { exec, signal }) {
+    let re: RegExp;
+    try {
+      re = new RegExp(pattern, ignore_case ? "i" : "");
+    } catch (err) {
+      throw new ToolError(`Invalid regex: ${(err as Error).message}`);
+    }
+    const MAX = 200;
+    const out: string[] = [];
+    outer: for await (const file of walk(exec, await exec.resolve(p), signal)) {
+      const r = relPath(exec, file);
+      if (g && !matchesGlob(r, g, exec.platform === "win32")) continue;
+      let text: string;
+      try {
+        text = await exec.readFile(file);
+      } catch {
+        continue;
+      }
+      if (text.length > 1_000_000 || text.includes("\u0000")) continue; // large or binary
+      const lines = text.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        if (!re.test(lines[i])) continue;
+        out.push(`${r}:${i + 1}: ${lines[i].length > 300 ? lines[i].slice(0, 300) + "…" : lines[i]}`);
+        if (out.length >= MAX) break outer;
+      }
+    }
+    if (!out.length) return "No matches.";
+    return out.join("\n") + (out.length >= MAX ? `\n... (stopped at ${MAX})` : "");
+  },
+};
