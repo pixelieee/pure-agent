@@ -7,16 +7,47 @@ import { ToolError, type DirEntry, type ExecResult, type Executor } from "./type
 
 const IS_WINDOWS = process.platform === "win32";
 
-/** Kill a process and everything it started: taskkill /T on Windows, the process group elsewhere. */
-function killTree(pid: number, fallback: () => void): void {
+/**
+ * PIDs of `pid` and every process below it, from one `ps` snapshot (POSIX). Commands stay in the
+ * terminal's process group, so Ctrl+C and a closed terminal still reach them; a timeout walks the
+ * tree instead of signalling a group.
+ */
+function treeOf(pid: number): number[] {
+  const ps = spawnSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], { encoding: "utf8" });
+  const children = new Map<number, number[]>();
+  for (const line of (ps.stdout ?? "").split("\n")) {
+    const [p, pp] = line.trim().split(/\s+/).map(Number);
+    if (!p || pp === undefined) continue;
+    children.set(pp, [...(children.get(pp) ?? []), p]);
+  }
+  const out = [pid];
+  for (let i = 0; i < out.length; i++) out.push(...(children.get(out[i]!) ?? []));
+  return out;
+}
+
+/** Kill a live process and everything it started: taskkill /T on Windows, the ps tree elsewhere. */
+function killTree(pid: number, fallback: () => void, sync = false): void {
   if (IS_WINDOWS) {
-    spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true })
+    const args = ["/pid", String(pid), "/T", "/F"];
+    if (sync) {
+      spawnSync("taskkill", args, { stdio: "ignore", windowsHide: true });
+      return;
+    }
+    spawn("taskkill", args, { stdio: "ignore", windowsHide: true })
       .on("error", fallback)
       .on("exit", (code) => code !== 0 && fallback());
     return;
   }
+  // Stop the shell first so it can't start anything new, then the rest of the tree.
+  for (const p of treeOf(pid)) {
+    try {
+      process.kill(p, p === pid ? "SIGSTOP" : "SIGKILL");
+    } catch {
+      // already gone
+    }
+  }
   try {
-    process.kill(-pid, "SIGKILL");
+    process.kill(pid, "SIGKILL");
   } catch {
     fallback();
   }
@@ -30,14 +61,7 @@ function track(pid: number): void {
   if (cleanupInstalled) return;
   cleanupInstalled = true;
   process.once("exit", () => {
-    for (const p of running) {
-      try {
-        if (IS_WINDOWS) spawnSync("taskkill", ["/pid", String(p), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-        else process.kill(-p, "SIGKILL");
-      } catch {
-        // already gone
-      }
-    }
+    for (const p of running) killTree(p, () => {}, true);
   });
 }
 
@@ -102,8 +126,7 @@ export class LocalExecutor implements Executor {
       : ["/bin/bash", ["-c", command]];
     if (opts.signal?.aborted) return Promise.resolve({ stdout: "", stderr: "", exitCode: null, killed: "interrupted" });
     return new Promise((resolve) => {
-      // On POSIX the shell leads its own process group, so a kill reaches everything it started.
-      const child = spawn(cmd, args, { cwd: opts.cwd ?? this.cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: !IS_WINDOWS });
+      const child = spawn(cmd, args, { cwd: opts.cwd ?? this.cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
       const pid = child.pid;
       if (pid !== undefined) track(pid);
       let stdout = "";
@@ -127,13 +150,19 @@ export class LocalExecutor implements Executor {
       };
       const kill = (why: string) => {
         if (killed || done) return;
-        killed = why;
         if (exited) {
-          // The shell is gone and only something it left in the background holds the pipes.
-          // Its PID may already belong to another process, so don't kill by it: just stop waiting.
-          finish(child.exitCode);
+          // The shell has finished; something it left in the background still holds the pipes.
+          // Its PID may belong to another process by now, so don't kill by it. Give "close" a moment
+          // (the normal case when the timeout races the end of the command), then stop waiting.
+          timers.push(
+            setTimeout(() => {
+              stderr += `${stderr && !stderr.endsWith("\n") ? "\n" : ""}(stopped waiting: a background process the command started is still running and holding its output open)`;
+              finish(child.exitCode);
+            }, 250),
+          );
           return;
         }
+        killed = why;
         if (pid !== undefined) killTree(pid, () => child.kill("SIGKILL"));
         else child.kill("SIGKILL");
         timers.push(setTimeout(() => finish(null), 5000));
