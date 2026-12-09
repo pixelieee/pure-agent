@@ -49,7 +49,8 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
       if (g && !matchesGlob(r, g, exec.platform === "win32")) continue;
       let text: string;
       try {
-        text = await exec.readFile(file);
+        // Lossy is fine here: grep only reads, and ASCII matches in a Latin-1 file still count.
+        text = await exec.readFile(file, { lossy: true });
       } catch {
         continue;
       }

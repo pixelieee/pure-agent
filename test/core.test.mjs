@@ -39,7 +39,9 @@ describe("tools", () => {
     fs.writeFileSync(path.join(dir, "latin1.txt"), latin1);
     await assert.rejects(edit.run({ path: "latin1.txt", old_text: "x", new_text: "y" }, ctx), /not UTF-8/);
     assert.deepEqual(fs.readFileSync(path.join(dir, "latin1.txt")), latin1);
-    await assert.rejects(read.run({ path: "latin1.txt" }, ctx), /not UTF-8/);
+    await assert.rejects(read.run({ path: "latin1.txt" }, ctx), /^.*latin1\.txt: not UTF-8/);
+    // grep only reads, so it still finds ASCII text in the same file.
+    assert.equal(await grep.run({ pattern: "^x$" }, ctx), "latin1.txt:2: x");
     fs.rmSync(path.join(dir, "latin1.txt"));
   });
   test("edit keeps a UTF-8 BOM", async () => {

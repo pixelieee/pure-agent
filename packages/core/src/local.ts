@@ -42,14 +42,15 @@ export class LocalExecutor implements Executor {
     }
   }
 
-  async readFile(p: string): Promise<string> {
+  async readFile(p: string, opts: { lossy?: boolean } = {}): Promise<string> {
     const bytes = await fsp.readFile(p);
-    // Refuse rather than decode lossily: an edit would write U+FFFD back over every byte that
-    // isn't valid UTF-8 (a Latin-1 "é", a GBK file). ignoreBOM keeps a BOM, so writes keep it too.
+    // By default refuse rather than decode lossily: an edit would write U+FFFD back over every byte
+    // that isn't valid UTF-8 (a Latin-1 "é", a GBK file). ignoreBOM keeps a BOM, so writes keep it.
     try {
-      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-    } catch {
-      throw new ToolError(`${path.basename(p)} is not UTF-8 text (binary, or another encoding such as Latin-1 or GBK). Use the shell to inspect or convert it.`);
+      return new TextDecoder("utf-8", { fatal: !opts.lossy, ignoreBOM: true }).decode(bytes);
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err; // e.g. a file too large for one string
+      throw new ToolError("not UTF-8 text (binary, UTF-16, or another encoding such as Latin-1 or GBK). Use the shell to inspect or convert it.");
     }
   }
 
