@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Agent, toJSONL, type AgentOptions, type Effort, type Envelope, type Executor, type StopReason, type Tool, type Usage } from "@pure-agent/core";
+import type { Sandbox } from "./executors/docker.js";
 
 /** The model client the agent uses. Tests pass a scripted fake; unset, the agent makes its own. */
 export type Client = NonNullable<AgentOptions["client"]>;
@@ -21,6 +22,8 @@ export interface BenchOptions {
   client?: Client;
   /** Credential-like env vars a case may receive when its case.toml asks for them (pass_secrets). Default none. */
   passSecrets?: string[];
+  /** Where containers come from (SWE-bench, Harbor, cases with an image). Default: Docker. */
+  sandbox?: Sandbox;
   /** Progress lines for a terminal. */
   log?: (line: string) => void;
   /** Every agent event, labelled with its trial. */

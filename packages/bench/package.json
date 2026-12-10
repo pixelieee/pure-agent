@@ -1,7 +1,7 @@
 {
   "name": "@pure-agent/bench",
   "version": "0.1.0",
-  "description": "Benchmarks for Pure Agent: your own cases, graded and compared side by side.",
+  "description": "Benchmarks for Pure Agent: your own cases, SWE-bench, and Harbor-format tasks (DeepSWE).",
   "license": "MIT",
   "type": "module",
   "main": "dist/index.js",
