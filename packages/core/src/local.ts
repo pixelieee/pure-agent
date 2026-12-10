@@ -97,6 +97,42 @@ function track(pid: number): void {
   });
 }
 
+/**
+ * Variables that look like credentials: a name that is, or ends in "_" plus, API_KEY, APIKEY, TOKEN,
+ * SECRET, SECRET_KEY, ACCESS_KEY, PRIVATE_KEY or PASSWORD (GITHUB_TOKEN, AWS_SECRET_ACCESS_KEY,
+ * NPM_TOKEN), and everything starting with ANTHROPIC_ or OPENAI_ (the agent's own provider settings).
+ * Case-insensitive, as Windows names are.
+ */
+const SECRET_ENV = /(?:^|_)(?:API_?KEY|TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD)$|^(?:ANTHROPIC|OPENAI)_/i;
+
+export interface LocalExecutorOptions {
+  /**
+   * Shell commands get this process's environment minus variables that look like credentials (see
+   * SECRET_ENV above), so a command can't print the agent's keys into the log. List names to pass
+   * some of them anyway (case-insensitive), or `true` to pass the whole environment unfiltered.
+   */
+  passSecrets?: boolean | string[];
+}
+
+function childEnv(pass: boolean | string[] = false): NodeJS.ProcessEnv | undefined {
+  if (pass === true) return undefined; // spawn's default: process.env as it is
+  const allowed = new Set((pass || []).map((n) => n.toUpperCase()));
+  const env: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (!SECRET_ENV.test(name) || allowed.has(name.toUpperCase())) env[name] = value;
+  }
+  return env;
+}
+
+/**
+ * PowerShell -Command exits 1, not the native exit code, when the last command failed. Appended to
+ * the command on its own lines (after a blank one, so a trailing backtick or comment can't swallow
+ * it): on failure, exit with $LASTEXITCODE when it is a non-zero number, else 1. A command that
+ * succeeded, or ended in its own `exit`, is unaffected. No quotes or "#>" here, so an unclosed string
+ * or block comment in the command stays a parse error rather than closing on this text.
+ */
+const PS_EXIT = "\n\nif (-not $?) { if ($LASTEXITCODE -is [int] -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE } exit 1 }";
+
 function isOutside(root: string, target: string): boolean {
   const rel = path.relative(root, target);
   return rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel);
@@ -107,8 +143,14 @@ export class LocalExecutor implements Executor {
   readonly platform = IS_WINDOWS ? ("win32" as const) : ("posix" as const);
   readonly shell = IS_WINDOWS ? "PowerShell" : "bash";
 
-  /** @param cwd working directory; file access outside it is refused. */
-  constructor(cwd: string = process.cwd()) {
+  private readonly passSecrets: boolean | string[];
+
+  /**
+   * @param cwd working directory; file access outside it is refused.
+   * @param options see LocalExecutorOptions; by default credential-like variables are kept from the shell.
+   */
+  constructor(cwd: string = process.cwd(), options: LocalExecutorOptions = {}) {
+    this.passSecrets = options.passSecrets ?? false;
     // The native realpath, like fsp.realpath in resolve(): on Windows the JS one keeps 8.3 short
     // names (C:\Users\RUNNER~1) while the native one expands them, so the two never compare equal.
     this.cwd = fs.realpathSync.native(cwd);
@@ -189,12 +231,41 @@ export class LocalExecutor implements Executor {
   }
 
   async writeFile(p: string, content: string): Promise<void> {
-    await fsp.mkdir(path.dirname(p), { recursive: true });
-    await fsp.writeFile(p, content, "utf8");
+    try {
+      await fsp.mkdir(path.dirname(p), { recursive: true });
+      await fsp.writeFile(p, content, "utf8");
+    } catch (err) {
+      throw (await this.danglingLink(p)) ?? err;
+    }
+  }
+
+  /**
+   * A ToolError naming the dangling link on `abs` or its nearest existing ancestor, if there is one.
+   * resolve() allows such a link when its target is inside, but mkdir can't create a directory
+   * through it, and the raw error ("ENOENT ... mkdir") doesn't say why.
+   */
+  private async danglingLink(abs: string): Promise<ToolError | undefined> {
+    for (let p = abs; p !== path.dirname(p); p = path.dirname(p)) {
+      const st = await fsp.lstat(p).catch(() => undefined);
+      if (!st) continue; // missing: look one level up
+      if (!st.isSymbolicLink() || (await fsp.stat(p).then(() => true, () => false))) return undefined;
+      const rel = (q: string) => path.relative(this.cwd, q).split(path.sep).join("/");
+      return new ToolError(`Can't write "${rel(abs)}": "${rel(p)}" is a link whose target doesn't exist. Create the target first, or remove the link.`);
+    }
+    return undefined;
   }
 
   async list(p: string): Promise<DirEntry[]> {
-    return (await fsp.readdir(p, { withFileTypes: true })).map((e) => ({ name: e.name, dir: e.isDirectory(), symlink: e.isSymbolicLink() }));
+    const entries = await fsp.readdir(p, { withFileTypes: true });
+    return Promise.all(
+      entries.map(async (e) => {
+        if (!e.isSymbolicLink()) return { name: e.name, dir: e.isDirectory(), symlink: false };
+        // A link (or junction) is a dir if it leads to one; a dangling link is not. Walks still don't
+        // enter it: the symlink flag stops them.
+        const dir = await fsp.stat(path.join(p, e.name)).then((s) => s.isDirectory(), () => false);
+        return { name: e.name, dir, symlink: true };
+      }),
+    );
   }
 
   exists(p: string): Promise<boolean> {
@@ -206,11 +277,11 @@ export class LocalExecutor implements Executor {
 
   exec(command: string, opts: { cwd?: string; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<ExecResult> {
     const [cmd, args] = IS_WINDOWS
-      ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command]]
+      ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT]]
       : ["/bin/bash", ["-c", command]];
     if (opts.signal?.aborted) return Promise.resolve({ stdout: "", stderr: "", exitCode: null, killed: "interrupted" });
     return new Promise((resolve) => {
-      const child = spawn(cmd, args, { cwd: opts.cwd ?? this.cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      const child = spawn(cmd, args, { cwd: opts.cwd ?? this.cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: childEnv(this.passSecrets) });
       const pid = child.pid;
       if (pid !== undefined) track(pid);
       let stdout = "";
