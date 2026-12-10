@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { checkImageRef, LABEL, loadCase, loadHarborTask, parseReward, loadHarborTasks, readPredictions, runCases, runHarbor, runSwebench, scoringHint, shq, swebenchImage, swebenchTask } from "@pure-agent/bench";
+import { checkImageRef, LABEL, removeRunContainers, RUN_LABEL, loadCase, loadHarborTask, parseReward, loadHarborTasks, readPredictions, runCases, runHarbor, runSwebench, scoringHint, shq, swebenchImage, swebenchTask } from "@pure-agent/bench";
 import { fakeClient, text } from "./helpers.mjs";
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
@@ -258,5 +258,37 @@ describe("bench adapters", () => {
     assert.match(r.error, /invalid image reference "-it"/);
     assert.equal(log.started.length, 0);
     assert.equal(LABEL, "pure-bench=1");
+  });
+
+  test("harbor: in a shared environment, processes the agent left running are stopped before verifying", async () => {
+    const dir = harborTask(`[environment]\ndocker_image = "img"\n`);
+    // A background writer the agent started keeps (re)writing a passing reward until it is killed.
+    let writer = true;
+    let reward = false;
+    const { sandbox, log } = fakeSandbox((cmd) => {
+      if (cmd.startsWith("kill -KILL -1")) writer = false;
+      if (cmd.startsWith("rm -rf /logs/verifier")) reward = writer;
+      if (cmd.startsWith("cd /logs/verifier")) return reward ? { stdout: "reward.txt\n1" } : { exitCode: 3 };
+      return {};
+    });
+    const [r] = await runHarbor([loadHarborTask(dir)], { models: [model], outDir: tmp(), client: client(), sandbox });
+    assert.equal(r.score, null);
+    assert.match(r.error, /no reward.json or reward.txt/);
+    const kill = log.commands.findIndex((c) => c.startsWith("kill -KILL -1"));
+    assert.ok(kill >= 0 && kill < log.commands.findIndex((c) => c.startsWith("rm -rf /logs/verifier")));
+  });
+
+  test("an interrupt removes exactly this run's containers, found by their run label", () => {
+    const calls = [];
+    const run = (cmd, args) => (calls.push([cmd, ...args]), { stdout: args[0] === "ps" ? "abc\ndef\n" : "" });
+    removeRunContainers(run);
+    assert.match(RUN_LABEL, /^pure-bench\.run=[0-9a-f-]{36}$/);
+    assert.deepEqual(calls, [
+      ["docker", "ps", "-aq", "--filter", `label=${RUN_LABEL}`],
+      ["docker", "rm", "-f", "abc", "def"],
+    ]);
+    calls.length = 0;
+    removeRunContainers(() => (calls.push("ps"), { stdout: "" }));
+    assert.deepEqual(calls, ["ps"]);
   });
 });

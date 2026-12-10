@@ -1,6 +1,7 @@
 // DockerExecutor: the agent runs on the host; its tools act inside a container (mini-swe-agent style).
 // The container is the sandbox, so resolve() allows any path in it.
-import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { DirEntry, ExecResult, Executor } from "@pure-agent/core";
@@ -48,6 +49,28 @@ async function check(args: string[], what: string, opts: { input?: string; timeo
 
 /** Label on every container and image pure-bench makes: `docker rm -f $(docker ps -aq -f label=pure-bench)` cleans up after a Ctrl-C. */
 export const LABEL = "pure-bench=1";
+/** Label of the containers this process starts, so an interrupt removes exactly those. */
+export const RUN_LABEL = `pure-bench.run=${randomUUID()}`;
+
+/**
+ * Remove this run's containers. Called on SIGINT, when dispose() never runs: --rm alone doesn't
+ * help, because the containers keep running (sleep). Synchronous, so it finishes before exit.
+ */
+export function removeRunContainers(run: typeof spawnSync = spawnSync): void {
+  const ps = run("docker", ["ps", "-aq", "--filter", `label=${RUN_LABEL}`], { encoding: "utf8", windowsHide: true });
+  const ids = String(ps.stdout ?? "").split(/\s+/).filter(Boolean);
+  if (ids.length) run("docker", ["rm", "-f", ...ids], { stdio: "ignore", windowsHide: true });
+}
+
+let onInterrupt: (() => void) | undefined;
+function cleanUpOnInterrupt(): void {
+  if (onInterrupt) return;
+  onInterrupt = () => {
+    removeRunContainers();
+    process.exit(130);
+  };
+  process.once("SIGINT", onInterrupt);
+}
 
 /** Image references come from task data: refuse anything docker could read as a flag or that isn't a reference. */
 export function checkImageRef(ref: string): string {
@@ -105,10 +128,11 @@ export class DockerExecutor implements ContainerExecutor {
 
   /** Start a long-lived container from an image and return an executor for it. */
   static async start(image: string, opts: StartOptions): Promise<DockerExecutor> {
+    cleanUpOnInterrupt();
     const env = Object.entries(opts.env ?? {}).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
     const id = (
       await check(
-        ["run", "-d", "--rm", "--label", LABEL, "--network", opts.network ?? "bridge", "-w", opts.workdir, ...env, "--entrypoint", "", "--", checkImageRef(image), "sleep", "86400"],
+        ["run", "-d", "--rm", "--label", LABEL, "--label", RUN_LABEL, "--network", opts.network ?? "bridge", "-w", opts.workdir, ...env, "--entrypoint", "", "--", checkImageRef(image), "sleep", "86400"],
         `docker run ${image}`,
         { timeoutMs: 30 * 60_000 }, // includes pulling the image
       )

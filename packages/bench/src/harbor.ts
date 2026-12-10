@@ -156,6 +156,9 @@ export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promis
         await vbox.exec("rm -rf /tests"); // only the task's own tests, nothing the agent put there
         await vbox.copyIn(path.join(task.dir, "tests") + path.sep + ".", "/tests");
       }
+      // Stop whatever the agent left running in a shared environment, so nothing writes a reward from
+      // here on. kill -1 spares PID 1 (the container's sleep) and this shell itself.
+      if (!task.verifierSeparate) await vbox.exec("kill -KILL -1 2>/dev/null; true", { timeoutMs: 30_000 });
       // A fresh /logs/verifier, so nothing the agent left there (in a shared environment) counts as a reward.
       const v = await vbox.exec("rm -rf /logs/verifier && mkdir -p /logs/verifier && bash /tests/test.sh", { timeoutMs: task.verifierTimeoutSec * 1000 });
       fs.writeFileSync(path.join(dir, "verifier.log"), v.stdout + v.stderr);
