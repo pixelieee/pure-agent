@@ -16,6 +16,7 @@ export type { Cursor, ScreenOptions } from "./screen.js";
 export { highlight, Highlighter, languageOf } from "./highlight.js";
 export { diffHunks, diffView, parseUnified } from "./diff.js";
 export type { DiffRow, DiffViewOptions } from "./diff.js";
+export { markdown, MarkdownStream } from "./markdown.js";
 export { assistantText, duration, errorBlock, interruptNotice, lineDiff, plainText, PROSE_MAX, safe, thinkingBlock, toolCard, turnFooter, userBlock, wordWrap } from "./blocks.js";
 export type { Look, TextRenderer, ToolCardData, ToolCardOptions, ToolState, TurnSummary } from "./blocks.js";
 export { hints, modeLabel, MODES, SHORTCUTS, shortcutsSheet, statusLine, tokenCount } from "./status.js";
