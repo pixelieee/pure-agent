@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { DEFAULT_MODEL, LocalExecutor, toolsByName, type Executor, type Tool } from "@pure-agent/core";
 import { attempt, pool, safeName, writeJson, zeroUsage, type Artifact, type BenchOptions, type Client, type ModelSpec, type TrialResult } from "./common.js";
-import { dockerSandbox, shq, type ContainerExecutor, type Sandbox } from "./executors/docker.js";
+import { checkImageRef, copyOutFile, dockerSandbox, shq, type Sandbox } from "./executors/docker.js";
 import { renderReport } from "./report.js";
 import { parseToml, type TomlTable } from "./toml.js";
 
@@ -47,6 +47,14 @@ function toGrader(g: TomlTable, where: string): Grader {
   throw new Error(`${where}: unknown grader type ${JSON.stringify(type)} (command, llm, human)`);
 }
 
+function imageOf(v: unknown, where: string): string {
+  try {
+    return checkImageRef(v as string);
+  } catch (err) {
+    throw new Error(`${where}: [environment] ${(err as Error).message}`);
+  }
+}
+
 export function loadCase(dir: string): CaseSpec {
   const name = path.basename(dir);
   const instructionFile = path.join(dir, "instruction.md");
@@ -71,7 +79,7 @@ export function loadCase(dir: string): CaseSpec {
     tools: agent.tools as string[] | undefined,
     maxTurns: agent.max_turns as number | undefined,
     timeoutSec: (agent.timeout_sec as number | undefined) ?? 900,
-    image: env.image as string | undefined,
+    image: env.image === undefined ? undefined : imageOf(env.image, tomlFile),
     workdir: (env.workdir as string | undefined) ?? "/work",
     passSecrets,
     graders: ((t.grade ?? []) as TomlTable[]).map((g, i) => toGrader(g, `${tomlFile}: grade #${i + 1}`)),
@@ -94,9 +102,15 @@ async function prepare(spec: CaseSpec, trialDir: string, passSecrets: string[], 
   const ws = path.join(spec.dir, "workspace");
   if (spec.image) {
     const ex = await sandbox.start(spec.image, { workdir: spec.workdir });
-    await ex.exec(`mkdir -p ${shq(spec.workdir)}`);
-    if (fs.existsSync(ws)) await ex.copyIn(ws + path.sep + ".", spec.workdir);
-    return ex;
+    try {
+      const mk = await ex.exec(`mkdir -p ${shq(spec.workdir)}`);
+      if (mk.exitCode !== 0) throw new Error(`mkdir ${spec.workdir} failed: ${(mk.stderr || mk.stdout).trim().slice(0, 300)}`);
+      if (fs.existsSync(ws)) await ex.copyIn(ws + path.sep + ".", spec.workdir);
+      return ex;
+    } catch (err) {
+      await ex.dispose(); // started but not handed back: nobody else will remove it
+      throw err;
+    }
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `pure-bench-${safeName(spec.name)}-`));
   if (fs.existsSync(ws)) fs.cpSync(ws, dir, { recursive: true });
@@ -120,7 +134,7 @@ async function collectArtifacts(ex: Executor, patterns: string[], trialDir: stri
         fs.writeFileSync(dest, content);
         out.push({ path: p, content });
       } else if ("copyOut" in ex) {
-        await (ex as ContainerExecutor).copyOut(abs, dest);
+        await copyOutFile(ex as Parameters<typeof copyOutFile>[0], abs, dest);
         out.push({ path: p, content: "" });
       } else {
         fs.copyFileSync(abs, dest);

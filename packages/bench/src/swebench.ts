@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { attempt, pool, safeName, writeJson, zeroUsage, type BenchOptions, type TrialResult } from "./common.js";
-import { dockerSandbox, type ContainerExecutor } from "./executors/docker.js";
+import { checkImageRef, dockerSandbox, shq, type ContainerExecutor } from "./executors/docker.js";
 
 export const SWEBENCH_DATASETS: Record<string, string> = {
   verified: "princeton-nlp/SWE-bench_Verified",
@@ -87,12 +87,13 @@ export async function runSwebench(instances: SweInstance[], opts: BenchOptions &
     opts.log?.(`▶ ${inst.instance_id}`);
     let ex: ContainerExecutor | undefined;
     try {
-      ex = await sandbox.start(swebenchImage(inst), { workdir: "/testbed" });
+      ex = await sandbox.start(checkImageRef(swebenchImage(inst)), { workdir: "/testbed" });
       const a = await attempt({ label: inst.instance_id, dir, executor: ex, task: swebenchTask(inst), spec, maxTurns: opts.maxTurns, timeoutSec: opts.timeoutSec ?? 3600, client: opts.client, onEvent: opts.onEvent });
       r.durationMs = a.durationMs;
       if (a.run) Object.assign(r, { stopReason: a.timedOut ? "interrupted" : a.run.stopReason, turns: a.run.turns, usage: a.run.usage, final: a.run.result });
       if (a.error) r.error = a.error;
-      const diff = await ex.exec("git -c core.fileMode=false add -A && git -c core.fileMode=false diff --cached --no-color HEAD", { timeoutMs: 120_000 });
+      // Against the task's base commit, not HEAD, so work the agent committed is in the patch too.
+      const diff = await ex.exec(`git -c core.fileMode=false add -A && git -c core.fileMode=false diff --cached --no-color ${shq(inst.base_commit)}`, { timeoutMs: 120_000 });
       const patch = diff.exitCode === 0 ? diff.stdout : "";
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, "model.patch"), patch);
@@ -102,7 +103,7 @@ export async function runSwebench(instances: SweInstance[], opts: BenchOptions &
       const pred: SwePrediction = { instance_id: inst.instance_id, model_name_or_path: `pure-agent/${spec.model}`, model_patch: patch };
       fs.appendFileSync(predsFile, JSON.stringify(pred) + "\n");
     } catch (err) {
-      r.error = err instanceof Error ? err.message : String(err);
+      r.error = [r.error, err instanceof Error ? err.message : String(err)].filter(Boolean).join("; ");
     } finally {
       await ex?.dispose();
     }
@@ -116,7 +117,8 @@ export async function runSwebench(instances: SweInstance[], opts: BenchOptions &
 }
 
 export function scoringHint(dataset: string, predsFile: string, runId: string): string {
-  const sb = ({ verified: "swe-bench_verified", lite: "swe-bench_lite", full: "swe-bench_full" } as Record<string, string>)[dataset];
+  // sb-cli's subsets (sb_cli/config.py); Full has none, so it is scored with the local harness only.
+  const sb = ({ verified: "swe-bench_verified", lite: "swe-bench_lite" } as Record<string, string>)[dataset];
   return [
     "Score the predictions with either:",
     sb ? `  sb-cli submit ${sb} test --predictions_path ${predsFile} --run_id ${runId}      # cloud (pip install sb-cli)` : "",

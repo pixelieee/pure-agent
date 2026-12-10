@@ -4,4 +4,4 @@ export { renderReport } from "./report.js";
 export { parseToml, type TomlTable, type TomlValue } from "./toml.js";
 export * from "./swebench.js";
 export * from "./harbor.js";
-export { DockerExecutor, docker, dockerAvailable, dockerBuild, dockerSandbox, shq, type ContainerExecutor, type Sandbox, type StartOptions } from "./executors/docker.js";
+export { checkImageRef, copyOutFile, DockerExecutor, docker, dockerAvailable, dockerBuild, dockerSandbox, LABEL, shq, type ContainerExecutor, type Sandbox, type StartOptions } from "./executors/docker.js";

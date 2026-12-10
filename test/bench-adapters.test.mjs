@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { loadCase, loadHarborTask, loadHarborTasks, readPredictions, runCases, runHarbor, runSwebench, scoringHint, shq, swebenchImage, swebenchTask } from "@pure-agent/bench";
+import { checkImageRef, LABEL, loadCase, loadHarborTask, parseReward, loadHarborTasks, readPredictions, runCases, runHarbor, runSwebench, scoringHint, shq, swebenchImage, swebenchTask } from "@pure-agent/bench";
 import { fakeClient, text } from "./helpers.mjs";
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
@@ -12,7 +12,7 @@ const model = { model: "claude-opus-5-5", effort: "high" };
 const client = () => fakeClient(() => ({ content: [text("done")] }));
 
 /** Containers that answer exec() from `reply(command, image)` and record what was done to them. */
-function fakeSandbox(reply = () => ({}), exists = () => false) {
+function fakeSandbox(reply = () => ({}), exists = () => false, overrides = {}) {
   const log = { built: [], started: [], commands: [], copiedIn: [], copiedOut: [], disposed: 0 };
   const sandbox = {
     async build(dir, tag) {
@@ -43,6 +43,7 @@ function fakeSandbox(reply = () => ({}), exists = () => false) {
         async dispose() {
           log.disposed++;
         },
+        ...overrides,
       };
     },
   };
@@ -79,6 +80,8 @@ describe("bench adapters", () => {
     assert.match(swebenchTask({ repo: "a/b", problem_statement: "  It breaks. \n" }), /<issue>\nIt breaks.\n<\/issue>[\s\S]*a\/b is checked out at \/testbed/);
     assert.match(scoringHint("verified", "out/preds.jsonl", "r1"), /sb-cli submit swe-bench_verified test --predictions_path out\/preds.jsonl --run_id r1/);
     assert.doesNotMatch(scoringHint("me/custom", "p", "r"), /sb-cli/);
+    assert.doesNotMatch(scoringHint("full", "p", "r"), /sb-cli/); // sb-cli has no Full subset
+    assert.match(scoringHint("full", "p", "r"), /--dataset_name princeton-nlp\/SWE-bench /);
     assert.equal(shq("it's"), `'it'\\''s'`);
   });
 
@@ -110,7 +113,7 @@ describe("bench adapters", () => {
 
   test("harbor: build once, collect, verify in a separate container, read the reward", async () => {
     const dir = harborTask(`artifacts = ["/logs/artifacts/model.patch"]\n[verifier]\nenvironment_mode = "separate"\n[[verifier.collect]]\ncommand = "collect-it"\n`);
-    const { sandbox, log } = fakeSandbox((cmd) => (cmd.startsWith("cat /logs/verifier/reward.json") ? { stdout: '{"reward": 1.0}\n' } : cmd.includes("test.sh") ? { stdout: "1 passed" } : {}), (p) => p === "/logs/artifacts/model.patch");
+    const { sandbox, log } = fakeSandbox((cmd) => (cmd.startsWith("cd /logs/verifier") ? { stdout: 'reward.json\n{"reward": 1.0}\n' } : cmd.includes("test.sh") ? { stdout: "1 passed" } : {}), (p) => p === "/logs/artifacts/model.patch");
     const out = tmp();
     const rs = await runHarbor([loadHarborTask(dir)], { models: [model], trials: 2, outDir: out, client: client(), sandbox });
     assert.deepEqual(rs.map((r) => [r.error, r.score, r.passed]), [[undefined, 1, true], [undefined, 1, true]]);
@@ -133,9 +136,9 @@ describe("bench adapters", () => {
 
   test("harbor: a missing reward is an error, not a score of 0", async () => {
     const dir = harborTask(`[environment]\ndocker_image = "img"\n`);
-    const { sandbox, log } = fakeSandbox((cmd) => (cmd.startsWith("cat /logs") ? { exitCode: 1 } : {}));
+    const { sandbox, log } = fakeSandbox((cmd) => (cmd.startsWith("cd /logs/verifier") ? { exitCode: 3 } : {}));
     const [r] = await runHarbor([loadHarborTask(dir)], { models: [model], outDir: tmp(), client: client(), sandbox });
-    assert.match(r.error, /verifier crashed \(reward=missing\)/);
+    assert.match(r.error, /verifier: no reward.json or reward.txt/);
     assert.equal(r.score, null);
     assert.deepEqual(log.built, []);
     assert.deepEqual(log.copiedIn, [[".", "/tests"]]);
@@ -155,5 +158,105 @@ describe("bench adapters", () => {
     assert.deepEqual(log.copiedOut, ["/w/out.png"]);
     assert.ok(log.commands.includes("mkdir -p '/w'") && log.commands.includes("check"));
     assert.equal(log.disposed, 1);
+  });
+  test("swebench: the patch is taken against base_commit, so committed work is kept", async () => {
+    const { sandbox, log } = fakeSandbox();
+    await runSwebench([{ instance_id: "a__b-9", repo: "a/b", base_commit: "abc123", problem_statement: "x" }], { models: [model], outDir: tmp(), client: client(), sandbox });
+    const diff = log.commands.find((c) => c.includes("diff --cached"));
+    assert.match(diff, /diff --cached --no-color 'abc123'$/);
+  });
+
+  test("an image case whose setup fails after start still removes its container", async () => {
+    const dir = path.join(tmp(), "boxed");
+    fs.mkdirSync(path.join(dir, "workspace"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "instruction.md"), "x");
+    fs.writeFileSync(path.join(dir, "case.toml"), `[environment]\nimage = "node:22"\n`);
+    const copyFails = fakeSandbox(() => ({}), () => false, { copyIn: async () => Promise.reject(new Error("docker cp failed")) });
+    const [a] = await runCases([loadCase(dir)], { models: [model], outDir: tmp(), client: client(), sandbox: copyFails.sandbox });
+    assert.match(a.error, /docker cp failed/);
+    assert.equal(copyFails.log.disposed, 1);
+    const mkdirFails = fakeSandbox((cmd) => (cmd.startsWith("mkdir") ? { exitCode: 1, stderr: "read-only" } : {}));
+    const [b] = await runCases([loadCase(dir)], { models: [model], outDir: tmp(), client: client(), sandbox: mkdirFails.sandbox });
+    assert.match(b.error, /mkdir \/work failed: read-only/);
+    assert.equal(mkdirFails.log.disposed, 1);
+  });
+
+  test("harbor: a reward.json the agent planted in a shared environment doesn't count", async () => {
+    const dir = harborTask(`[environment]\ndocker_image = "img"\n`);
+    // A tiny container filesystem: the agent leaves a passing reward; test.sh writes none.
+    let planted = true;
+    const { sandbox, log } = fakeSandbox((cmd) => {
+      if (cmd.startsWith("rm -rf /logs/verifier")) planted = false;
+      if (cmd.startsWith("cd /logs/verifier")) return planted ? { stdout: 'reward.json\n{"reward": 1}' } : { exitCode: 3 };
+      return {};
+    });
+    const [r] = await runHarbor([loadHarborTask(dir)], { models: [model], outDir: tmp(), client: client(), sandbox });
+    assert.equal(r.score, null);
+    assert.match(r.error, /verifier: no reward.json or reward.txt/);
+    assert.ok(log.commands.includes("rm -rf /tests"));
+  });
+
+  test("harbor rewards follow Harbor: json wins, finite numbers only, and pure-bench scores 0..1", () => {
+    assert.equal(parseReward("reward.txt", "0.5\n"), 0.5);
+    assert.equal(parseReward("reward.json", "1"), 1);
+    assert.equal(parseReward("reward.json", '{"reward": 0.25, "speed": 9}'), 0.25);
+    assert.equal(parseReward("reward.json", '{"accuracy": 1}'), 1);
+    assert.throws(() => parseReward("reward.txt", "2"), /reward 2 is outside 0..1/);
+    assert.throws(() => parseReward("reward.json", '{"reward": -0.1}'), /outside 0..1/);
+    assert.throws(() => parseReward("reward.txt", ""), /reward.txt is empty/);
+    assert.throws(() => parseReward("reward.txt", "nan"), /not a finite number/);
+    assert.throws(() => parseReward("reward.json", '{"reward": "1"}'), /reward "1" is not a finite number/);
+    assert.throws(() => parseReward("reward.json", "true"), /not a finite number/);
+    assert.throws(() => parseReward("reward.json", '{"a": 1, "b": 0}'), /2 rewards and none named "reward"/);
+    assert.throws(() => parseReward("reward.json", "{oops"), /reward.json is not JSON: \{oops/);
+  });
+
+  test("harbor: a bad reward is an error that keeps the agent's own error, and never a score", async () => {
+    const dir = harborTask(`[environment]\ndocker_image = "img"\n`);
+    for (const [reward, why] of [["reward.txt\n2", /reward 2 is outside 0..1/], ["reward.json\nnot json", /reward.json is not JSON/], ["reward.txt\nhigh", /not a finite number/]]) {
+      const { sandbox } = fakeSandbox((cmd) => (cmd.startsWith("cd /logs/verifier") ? { stdout: reward } : {}));
+      const failing = fakeClient(() => {
+        throw Object.assign(new Error("overloaded"), { status: 529 });
+      });
+      const [r] = await runHarbor([loadHarborTask(dir)], { models: [model], outDir: tmp(), client: failing, sandbox });
+      assert.equal(r.score, null);
+      assert.equal(r.passed, null);
+      assert.match(r.error, /^API error 529: overloaded; verifier: /);
+      assert.match(r.error, why);
+    }
+  });
+
+  test("harbor: an artifact that comes out as a symlink is refused, never read on the host", async (t) => {
+    const secret = path.join(tmp(), "secret.txt");
+    fs.writeFileSync(secret, "host secret");
+    const dir = harborTask(`artifacts = ["/logs/artifacts/model.patch"]\n[environment]\ndocker_image = "img"\n`);
+    const copyOut = async (container, host) => {
+      // docker cp copies a link as a link; on Windows a junction stands in for it (no privilege needed).
+      if (process.platform === "win32") fs.symlinkSync(path.dirname(secret), host, "junction");
+      else fs.symlinkSync(secret, host);
+    };
+    const { sandbox } = fakeSandbox((cmd) => (cmd.startsWith("cd /logs/verifier") ? { stdout: "reward.txt\n1" } : {}), (p) => p === "/logs/artifacts/model.patch", { copyOut });
+    const [r] = await runHarbor([loadHarborTask(dir)], { models: [model], outDir: tmp(), client: client(), sandbox });
+    assert.equal(r.error, undefined, r.error);
+    assert.deepEqual(r.artifacts, []);
+    assert.match(r.note, /artifact \/logs\/artifacts\/model.patch is a symlink; not copied/);
+    assert.ok(!fs.existsSync(path.join(r.dir, "artifacts", "model.patch")));
+    assert.equal(r.score, 1);
+  });
+
+  test("image references from task data are checked before docker sees them", async () => {
+    assert.equal(checkImageRef("public.ecr.aws/x/y:z-v1.1@sha256:" + "a".repeat(64)), "public.ecr.aws/x/y:z-v1.1@sha256:" + "a".repeat(64));
+    for (const bad of ["--privileged", "-v", "img name", "", "a;b"]) assert.throws(() => checkImageRef(bad), /invalid image reference/);
+    assert.throws(() => loadHarborTask(harborTask(`[environment]\ndocker_image = "--privileged"\n`)), /invalid image reference "--privileged"/);
+    const dir = path.join(tmp(), "c");
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "instruction.md"), "x");
+    fs.writeFileSync(path.join(dir, "case.toml"), `[environment]\nimage = "-v"\n`);
+    assert.throws(() => loadCase(dir), /case.toml: \[environment\] invalid image reference "-v"/);
+    const { sandbox, log } = fakeSandbox();
+    const [r] = await runSwebench([{ instance_id: "x__y-1", repo: "x/y", base_commit: "c", problem_statement: "p", image_name: "-it" }], { models: [model], outDir: tmp(), client: client(), sandbox });
+    assert.match(r.error, /invalid image reference "-it"/);
+    assert.equal(log.started.length, 0);
+    assert.equal(LABEL, "pure-bench=1");
   });
 });

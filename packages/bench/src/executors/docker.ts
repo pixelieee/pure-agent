@@ -1,6 +1,7 @@
 // DockerExecutor: the agent runs on the host; its tools act inside a container (mini-swe-agent style).
 // The container is the sandbox, so resolve() allows any path in it.
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import type { DirEntry, ExecResult, Executor } from "@pure-agent/core";
 import { ToolError } from "@pure-agent/core";
@@ -45,6 +46,28 @@ async function check(args: string[], what: string, opts: { input?: string; timeo
   return r.stdout;
 }
 
+/** Label on every container and image pure-bench makes: `docker rm -f $(docker ps -aq -f label=pure-bench)` cleans up after a Ctrl-C. */
+export const LABEL = "pure-bench=1";
+
+/** Image references come from task data: refuse anything docker could read as a flag or that isn't a reference. */
+export function checkImageRef(ref: string): string {
+  if (typeof ref !== "string" || ref.length > 255 || !/^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/.test(ref)) throw new Error(`invalid image reference ${JSON.stringify(ref)}`);
+  return ref;
+}
+
+/**
+ * Copy one file out of a container and refuse anything that isn't a regular file: docker cp copies a
+ * symlink as a link, and reading it on the host would follow it to a host file.
+ */
+export async function copyOutFile(ex: ContainerExecutor, containerPath: string, hostPath: string): Promise<void> {
+  await ex.copyOut(containerPath, hostPath);
+  const st = fs.lstatSync(hostPath);
+  if (!st.isFile()) {
+    fs.rmSync(hostPath, { recursive: true, force: true });
+    throw new Error(`${containerPath} is ${st.isSymbolicLink() ? "a symlink" : "not a regular file"}; not copied`);
+  }
+}
+
 export interface StartOptions {
   workdir: string;
   /** "none" isolates the sandbox from the network. The agent itself runs on the host either way. */
@@ -85,7 +108,7 @@ export class DockerExecutor implements ContainerExecutor {
     const env = Object.entries(opts.env ?? {}).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
     const id = (
       await check(
-        ["run", "-d", "--network", opts.network ?? "bridge", "-w", opts.workdir, ...env, "--entrypoint", "", image, "sleep", "86400"],
+        ["run", "-d", "--rm", "--label", LABEL, "--network", opts.network ?? "bridge", "-w", opts.workdir, ...env, "--entrypoint", "", "--", checkImageRef(image), "sleep", "86400"],
         `docker run ${image}`,
         { timeoutMs: 30 * 60_000 }, // includes pulling the image
       )
@@ -149,7 +172,7 @@ export class DockerExecutor implements ContainerExecutor {
 
 /** Build an image from a directory (e.g. a Harbor task's tests/ verifier image). */
 export async function dockerBuild(contextDir: string, tag: string): Promise<void> {
-  await check(["build", "-t", tag, contextDir], `docker build ${contextDir}`, { timeoutMs: 60 * 60_000 });
+  await check(["build", "--label", LABEL, "-t", checkImageRef(tag), "--", contextDir], `docker build ${contextDir}`, { timeoutMs: 60 * 60_000 });
 }
 
 /** Is a docker daemon reachable? */

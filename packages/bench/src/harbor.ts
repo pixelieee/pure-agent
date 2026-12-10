@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { attempt, pool, safeName, writeJson, zeroUsage, type BenchOptions, type TrialResult } from "./common.js";
-import { dockerSandbox, shq, type ContainerExecutor, type Sandbox } from "./executors/docker.js";
+import { checkImageRef, copyOutFile, dockerSandbox, shq, type ContainerExecutor, type Sandbox } from "./executors/docker.js";
 import { renderReport } from "./report.js";
 import { parseToml, type TomlTable } from "./toml.js";
 
@@ -36,7 +36,7 @@ export function loadHarborTask(dir: string): HarborTask {
     name: path.basename(dir),
     dir,
     instruction: fs.readFileSync(path.join(dir, "instruction.md"), "utf8").trim(),
-    image: env.docker_image as string | undefined,
+    image: env.docker_image === undefined ? undefined : checkImageRef(env.docker_image as string),
     workdir: (env.workdir as string | undefined) ?? "/app",
     agentTimeoutSec: (agent.timeout_sec as number | undefined) ?? 3600,
     agentNetwork: net(agent.network_mode),
@@ -57,6 +57,33 @@ export function loadHarborTasks(root: string, filter?: RegExp): HarborTask[] {
     .filter((d) => !filter || filter.test(d.name))
     .map((d) => loadHarborTask(path.join(base, d.name)))
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * A task's reward as Harbor reads it (verifier/verifier.py): reward.json wins over reward.txt;
+ * reward.json is a number or { name: number } (we score "reward", or the only entry); reward.txt
+ * is one number. Harbor requires finite numbers but no range; pure-bench scores 0..1, so a reward
+ * outside it is an error rather than a score of 200%.
+ */
+export function parseReward(file: "reward.json" | "reward.txt", raw: string): number {
+  if (!raw.trim()) throw new Error(`${file} is empty`);
+  let value: unknown;
+  if (file === "reward.txt") value = Number(raw.trim());
+  else {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      throw new Error(`reward.json is not JSON: ${raw.trim().slice(0, 80)}`);
+    }
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const entries = Object.entries(value);
+      value = "reward" in value ? (value as { reward: unknown }).reward : entries.length === 1 ? entries[0][1] : undefined;
+      if (value === undefined) throw new Error(`reward.json has ${entries.length} rewards and none named "reward"`);
+    }
+  }
+  if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${file}: reward ${JSON.stringify(value) ?? raw.trim().slice(0, 80)} is not a finite number`);
+  if (value < 0 || value > 1) throw new Error(`${file}: reward ${value} is outside 0..1`);
+  return value;
 }
 
 /** Build an image once per run, however many trials need it. */
@@ -101,15 +128,19 @@ export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promis
       );
       for (const c of task.collect) {
         const out = await agentBox.exec(c.command, { timeoutMs: (c.timeout_sec ?? 300) * 1000 });
-        if (out.exitCode !== 0) r.note = `collect failed: ${(out.stderr || out.stdout).trim().slice(-500)}`;
+        if (out.exitCode !== 0) r.note = [r.note, `collect failed: ${(out.stderr || out.stdout).trim().slice(-500)}`].filter(Boolean).join("; ");
       }
       const hostArtifacts = path.join(dir, "artifacts");
       for (const p of task.artifacts) {
         if (!(await agentBox.exists(p))) continue;
         const dest = path.join(hostArtifacts, path.posix.basename(p));
         fs.mkdirSync(hostArtifacts, { recursive: true });
-        await agentBox.copyOut(p, dest);
-        r.artifacts.push({ path: path.posix.basename(p), content: fs.readFileSync(dest, "utf8") });
+        try {
+          await copyOutFile(agentBox, p, dest);
+          r.artifacts.push({ path: path.posix.basename(p), content: fs.readFileSync(dest, "utf8") });
+        } catch (err) {
+          r.note = [r.note, `artifact ${(err as Error).message}`].filter(Boolean).join("; ");
+        }
       }
 
       // Verify in a fresh container (or the agent's, when the task asks for a shared environment).
@@ -122,21 +153,25 @@ export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promis
           if (fs.existsSync(src)) await vbox.copyIn(src, p);
         }
       } else {
+        await vbox.exec("rm -rf /tests"); // only the task's own tests, nothing the agent put there
         await vbox.copyIn(path.join(task.dir, "tests") + path.sep + ".", "/tests");
       }
-      const v = await vbox.exec("mkdir -p /logs/verifier && bash /tests/test.sh", { timeoutMs: task.verifierTimeoutSec * 1000 });
+      // A fresh /logs/verifier, so nothing the agent left there (in a shared environment) counts as a reward.
+      const v = await vbox.exec("rm -rf /logs/verifier && mkdir -p /logs/verifier && bash /tests/test.sh", { timeoutMs: task.verifierTimeoutSec * 1000 });
       fs.writeFileSync(path.join(dir, "verifier.log"), v.stdout + v.stderr);
-      const rewardJson = await vbox.exec("cat /logs/verifier/reward.json 2>/dev/null || cat /logs/verifier/reward.txt");
-      const raw = rewardJson.stdout.trim();
-      // An empty reward means the verifier never wrote one (Number("") would read it as 0).
-      const reward = !raw ? NaN : raw.startsWith("{") ? Number((JSON.parse(raw) as { reward?: number }).reward) : Number(raw);
-      if (!Number.isFinite(reward) || reward < 0) r.error = [r.error, `verifier crashed (reward=${raw || "missing"}); see verifier.log`].filter(Boolean).join("; ");
-      else {
+      const out = await vbox.exec("cd /logs/verifier && for f in reward.json reward.txt; do if [ -f \"$f\" ]; then echo \"$f\"; cat \"$f\"; exit 0; fi; done; exit 3");
+      try {
+        if (out.exitCode !== 0) throw new Error("no reward.json or reward.txt");
+        const nl = out.stdout.indexOf("\n");
+        const reward = parseReward(out.stdout.slice(0, nl) as "reward.json" | "reward.txt", out.stdout.slice(nl + 1));
         r.score = reward;
         r.passed = reward >= 1;
+      } catch (err) {
+        // Keep the agent's own error, if any, next to the verifier's.
+        r.error = [r.error, `verifier: ${(err as Error).message}; see verifier.log`].filter(Boolean).join("; ");
       }
     } catch (err) {
-      r.error = err instanceof Error ? err.message : String(err);
+      r.error = [r.error, err instanceof Error ? err.message : String(err)].filter(Boolean).join("; ");
     } finally {
       await verifierBox?.dispose();
       await agentBox?.dispose();
