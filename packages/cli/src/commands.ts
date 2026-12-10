@@ -9,7 +9,7 @@ export interface Command {
 
 export const COMMANDS: readonly Command[] = [
   { name: "help", description: "list commands and how to send text that starts with /" },
-  { name: "model", args: "[id]", description: "show the model, or switch it for the next task" },
+  { name: "model", args: "[id]", description: "list the models, or switch: <id> or <provider>/<id>" },
   { name: "effort", args: "[level]", description: "show the effort, or set it: low, medium, high, xhigh, max" },
   { name: "tools", description: "list the tools the agent can use" },
   { name: "status", description: "session settings, endpoint and whether credentials are set" },
