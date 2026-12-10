@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import {
+  assistantText, createTheme, duration, errorBlock, glyphs, interruptNotice, lineDiff, safe, shortcutsSheet, statusLine, stringWidth, stripAnsi,
+  thinkingBlock, tokenCount, toolCard, turnFooter, userBlock, wordWrap,
+} from "../packages/tui/dist/index.js";
+
+const plain = { theme: createTheme("none", 0), glyphs: glyphs("unicode") };
+const dark = { theme: createTheme("dark", 3), glyphs: glyphs("unicode") };
+const ascii = { theme: createTheme("none", 0), glyphs: glyphs("ascii") };
+const text = (rows) => rows.map(stripAnsi);
+
+const EDIT = { name: "edit", input: { path: "hello.txt", old_text: "hello\n", new_text: "hello\npure\n" }, state: "ok", ms: 412 };
+const LONG = Array.from({ length: 21 }, (_, i) => `line ${i + 1}`).join("\n");
+const SHELL = { name: "shell", input: { command: "npm test" }, state: "ok", ms: 3200, output: `Exit code: 1\n\nstdout:\n${LONG}\n` };
+
+describe("tui blocks", () => {
+  test("the user band spans the width and wraps CJK text by cells", () => {
+    const rows = userBlock("在 hello.txt 末尾加一行 \"pure\"，然后运行 git diff", 30, dark);
+    assert.ok(rows.length > 1);
+    for (const r of rows) {
+      assert.equal(stringWidth(r), 30);
+      assert.match(r, /\x1b\[48;2;30;30;30m/, "painted with the user band");
+    }
+    assert.match(stripAnsi(rows[0]), /^ ❯ 在/);
+    assert.match(stripAnsi(rows[1]), /^ {3}\S/);
+    assert.deepEqual(text(userBlock("hi", 10, ascii)), [" > hi     "]);
+  });
+
+  test("assistant text is indented 2, word-wrapped, and never wider than 100 cells", () => {
+    const rows = text(assistantText("The quick brown fox jumps over the lazy dog.", 20, plain));
+    assert.deepEqual(rows, ["  The quick brown", "  fox jumps over the", "  lazy dog."]);
+    const wide = text(assistantText("word ".repeat(80), 200, plain));
+    assert.ok(wide.every((r) => stringWidth(r) <= 102));
+    assert.deepEqual(wordWrap("中文和English混排", 6), ["中文和", "Englis", "h混排"]);
+  });
+
+  test("model text cannot carry escape sequences", () => {
+    const evil = "ok\x1b]52;c;aGk=\x07 \x1b[2J‮\r\n\tdone";
+    for (const rows of [assistantText(evil, 60, plain), userBlock(evil, 60, plain), errorBlock(evil, 60, plain), toolCard({ ...SHELL, output: evil }, 60, plain)])
+      assert.doesNotMatch(rows.join(""), /\x1b(?!\[[0-9;]*m)/, "only style sequences");
+    assert.equal(safe("a\tb\r\nc​"), "a    b\nc\\u200b");
+  });
+
+  test("thinking is one muted line until expanded", () => {
+    assert.deepEqual(text(thinkingBlock(6100, "plan the edit", 60, plain)), ["∴ Thought for 6s"]);
+    assert.deepEqual(text(thinkingBlock(6100, "plan the edit", 60, plain, true)), ["∴ Thought for 6s", "  plan the edit"]);
+  });
+
+  test("an edit card shows its diff stat, duration and tinted diff", () => {
+    const rows = toolCard(EDIT, 60, dark);
+    assert.deepEqual(text(rows).map((r) => r.trimEnd()), ["● Edit hello.txt  +1 −0  0.4s", "  ⎿    hello", "     + pure"]);
+    assert.match(rows[2], /\x1b\[48;2;18;38;26m/, "added line tinted");
+    assert.match(rows[0], /\x1b\[38;2;95;215;135m●/, "done bullet in the success colour");
+  });
+
+  test("tool output collapses after 3 lines, and expands", () => {
+    const rows = text(toolCard(SHELL, 60, plain));
+    assert.deepEqual(rows, ["● Run npm test  exit 1  3.2s", "  ⎿  line 1", "     line 2", "     line 3", "     … 18 more lines · ctrl+o"]);
+    assert.equal(toolCard(SHELL, 60, plain, { expanded: true }).length, 22);
+    const four = { ...SHELL, output: "Exit code: 0\n\nstdout:\na\nb\nc\nd\n" };
+    assert.equal(toolCard(four, 60, plain).length, 5, "one hidden row is shown instead of a hint");
+  });
+
+  test("bullets follow the state", () => {
+    const head = (card, o) => toolCard(card, 60, dark, o)[0];
+    assert.match(head({ ...SHELL, state: "running", output: undefined }, { frame: 2 }), /\x1b\[38;2;122;184;255m⠹/);
+    assert.match(head({ ...SHELL, state: "waiting" }), /\x1b\[38;2;229;192;123m●/);
+    assert.match(head({ ...SHELL, state: "error", output: "boom" }), /\x1b\[38;2;255;107;107m●/);
+    const denied = text(toolCard({ name: "write", input: { path: ".env", content: "X=1" }, state: "denied", output: "not env files" }, 60, plain));
+    assert.deepEqual(denied, ["● Write .env  +1", "  ⎿  Denied · not env files"]);
+    assert.deepEqual(text(toolCard({ ...SHELL, state: "running" }, 60, ascii, { frame: 1 })).slice(0, 1), ["/ Run npm test  exit 1  3.2s"]);
+  });
+
+  test("no row is wider than the width, at any width", () => {
+    const long = { name: "shell", input: { command: "echo " + "很长的命令 ".repeat(30) }, state: "ok", ms: 10, output: "Exit code: 0\n\nstdout:\n" + "输出 ".repeat(80) };
+    for (const w of [20, 40, 79, 119])
+      for (const rows of [toolCard(long, w, dark), toolCard(EDIT, w, dark), userBlock("字".repeat(100), w, dark), assistantText("字".repeat(100), w, dark)])
+        for (const r of rows) assert.ok(stringWidth(r) <= w, `${w}: ${stripAnsi(r)}`);
+  });
+
+  test("interrupt notice and turn footer", () => {
+    assert.deepEqual(text(interruptNotice(plain)), ["  ⎿  Interrupted · tell pure what to do instead"]);
+    assert.deepEqual(text(turnFooter({ ms: 24500, files: 1, commands: 2 }, plain)), ["─ 24.5s · 1 file · 2 commands"]);
+    assert.deepEqual(text(turnFooter({ ms: 73000, files: 0, commands: 1 }, plain)), ["─ 1m 13s · 1 command"]);
+  });
+
+  test("line diff keeps common lines", () => {
+    assert.deepEqual(lineDiff("a\nb\nc\n", "a\nB\nc\n").map((d) => d.op + d.text), [" a", "-b", "+B", " c"]);
+  });
+});
+
+describe("tui status line", () => {
+  const info = { mode: "ask", model: "ark/doubao-seed", effort: "high", context: 12, tokens: 14300, cost: 0.04 };
+  test("idle and busy left sides", () => {
+    assert.match(stripAnsi(statusLine(info, 100, plain)), /^\? for shortcuts {2,}ask · ark\/doubao-seed · high · ctx 12% · 14\.3k tok · \$0\.04$/);
+    const busy = stripAnsi(statusLine({ ...info, busy: { ms: 12_400, frame: 2 } }, 100, plain));
+    assert.match(busy, /^⠹ Working 12s · esc to interrupt {2,}ask/);
+    assert.match(stripAnsi(statusLine({ ...info, notice: "press ctrl+c again to exit" }, 100, plain)), /^press ctrl\+c again to exit/);
+  });
+
+  test("items drop from the right as the width shrinks", () => {
+    const right = (w) => stripAnsi(statusLine(info, w, plain)).replace(/^\? for shortcuts\s+/, "");
+    assert.equal(right(90), "ask · ark/doubao-seed · high · ctx 12% · 14.3k tok · $0.04");
+    assert.equal(right(70), "ask · ark/doubao-seed · high · ctx 12% · 14.3k tok");
+    assert.equal(right(50), "ask · ark/doubao-seed · high");
+    assert.equal(right(30), "ask");
+    for (const w of [20, 30, 50, 70, 90]) assert.ok(stringWidth(statusLine(info, w, plain)) <= w);
+  });
+
+  test("the mode word and a filling context are coloured", () => {
+    assert.match(statusLine({ ...info, mode: "plan" }, 100, dark), /\x1b\[38;2;88;166;255mplan/);
+    assert.match(statusLine({ ...info, context: 90 }, 100, dark), /\x1b\[38;2;255;107;107mctx 90%/);
+    assert.match(statusLine({ ...info, context: 65 }, 100, dark), /\x1b\[38;2;229;192;123mctx 65%/);
+  });
+
+  test("formatting", () => {
+    assert.deepEqual([999, 14_300, 143_000, 1_250_000].map(tokenCount), ["999", "14.3k", "143k", "1.3M"]);
+    assert.deepEqual([400, 24_500, 73_000, 7_500_000].map((ms) => duration(ms)), ["0.4s", "24.5s", "1m 13s", "2h 5m"]);
+  });
+
+  test("the shortcuts sheet uses as many columns as fit", () => {
+    const wide = shortcutsSheet(119, plain);
+    const narrow = shortcutsSheet(40, plain);
+    assert.ok(wide.length < narrow.length);
+    assert.ok([...wide, ...narrow].every((r) => stringWidth(r) <= 119));
+    assert.match(stripAnsi(narrow[0]), /^ {2}enter +send$/);
+  });
+});

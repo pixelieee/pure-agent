@@ -13,3 +13,7 @@ export type { TerminalOptions, TtyInput, TtyOutput } from "./terminal.js";
 export { box, fit, spread, wrap } from "./layout.js";
 export { detectSyncOutput, Screen } from "./screen.js";
 export type { Cursor, ScreenOptions } from "./screen.js";
+export { assistantText, duration, errorBlock, interruptNotice, lineDiff, plainText, PROSE_MAX, safe, thinkingBlock, toolCard, turnFooter, userBlock, wordWrap } from "./blocks.js";
+export type { Look, TextRenderer, ToolCardData, ToolCardOptions, ToolState, TurnSummary } from "./blocks.js";
+export { hints, modeLabel, MODES, SHORTCUTS, shortcutsSheet, statusLine, tokenCount } from "./status.js";
+export type { Mode, StatusInfo } from "./status.js";
