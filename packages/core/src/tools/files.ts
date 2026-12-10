@@ -8,6 +8,19 @@ function openError(p: string, err: unknown, fallback: string): ToolError {
   return new ToolError(fallback);
 }
 
+/**
+ * The lines of a text, as read, write and grep count them: a final newline ends the last line
+ * instead of starting an empty one, and an empty text has none. "1\n2\n3\n" is 3 lines, "\n" is 1.
+ */
+export function splitLines(text: string): string[] {
+  if (!text) return [];
+  const lines = text.split(/\r?\n/);
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+const BOM = "\uFEFF";
+
 export const read: Tool<{ path: string; offset?: number; limit?: number }> = {
   name: "read",
   description:
@@ -28,15 +41,18 @@ export const read: Tool<{ path: string; offset?: number; limit?: number }> = {
     const text = await exec.readFile(file).catch((err) => {
       throw openError(p, err, `File not found or unreadable: ${p}`);
     });
-    const lines = text.split(/\r?\n/);
-    // A final newline ends the last line; it doesn't start a new, empty one.
-    if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+    // A BOM is not part of line 1 (grep skips it too); edit and write keep it in the file.
+    const lines = splitLines(text.startsWith(BOM) ? text.slice(1) : text);
+    if (!lines.length) return "(empty file)";
+    if (offset > lines.length) {
+      throw new ToolError(`offset ${offset} is past the end of ${p}, which has ${lines.length} line${lines.length === 1 ? "" : "s"}.`);
+    }
     const slice = lines.slice(offset - 1, offset - 1 + limit);
     const width = String(offset + slice.length).length;
     let out = slice.map((l, i) => `${String(offset + i).padStart(width)}\t${l}`).join("\n");
     const rest = lines.length - (offset - 1 + slice.length);
     if (rest > 0) out += `\n... (${rest} more lines; use offset to continue)`;
-    return truncate(out || "(empty file)");
+    return truncate(out);
   },
 };
 
@@ -55,8 +71,12 @@ export const write: Tool<{ path: string; content: string }> = {
   async run({ path: p, content }, { exec }) {
     const file = await exec.resolve(p);
     const existed = await exec.exists(file);
-    await exec.writeFile(file, content);
-    return `${existed ? "Overwrote" : "Created"} ${relPath(exec, file)} (${content.split("\n").length} lines).`;
+    // read hides a BOM, so the model can't copy it into content: keep the one the file had.
+    const hadBom =
+      existed && !content.startsWith(BOM) && (await exec.readFile(file, { lossy: true }).then((t) => t.startsWith(BOM), () => false));
+    await exec.writeFile(file, hadBom ? BOM + content : content);
+    const n = splitLines(content).length;
+    return `${existed ? "Overwrote" : "Created"} ${relPath(exec, file)} (${n} line${n === 1 ? "" : "s"}).`;
   },
 };
 
