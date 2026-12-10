@@ -34,12 +34,15 @@ import { apiHost, baseURL, compatNotice, compatReason, credentialSource, resolve
 import { attachMenu, type Menu } from "./menu.js";
 import { createProvider, DEFAULT_MODELS, endpointLabel, modelLines, PROVIDERS, selectProvider, splitModel, type ProviderName } from "./providers.js";
 import { Interactive } from "./interactive.js";
+import { newId, pureHome, replay, SessionStore } from "./sessions.js";
+import { age } from "@pure-agent/tui";
 import { c, PrettyRenderer, previewCall, safe } from "./render.js";
 
 const HELP = `pure — a minimal, composable coding agent
 
 Usage:
   pure [options]               interactive session
+  pure -c                      continue the latest session of this directory
   pure [options] "<task>"      run one task and exit (the task may also come on stdin)
   pure --rpc [options]         stdio JSON-lines protocol (see README)
 
@@ -59,6 +62,8 @@ Options:
   -j, --json                 print events as NDJSON
       --rpc                  stdio JSON-lines protocol
       --session <file>       load the log from this .jsonl file and save it back after each task
+  -c, --continue             continue the latest saved session of this directory
+      --resume <id>          continue a saved session (id, id prefix, or number from /resume)
       --max-turns <n>        max model turns per task (default: 100)
       --no-thinking          don't stream thinking summaries
       --compat               Anthropic-compatible endpoint: send standard Messages fields only (no
@@ -108,6 +113,8 @@ const { values: opt, positionals } = (() => {
         json: { type: "boolean", short: "j", default: false },
         rpc: { type: "boolean", default: false },
         session: { type: "string" },
+        continue: { type: "boolean", short: "c", default: false },
+        resume: { type: "string" },
         "max-turns": { type: "string", default: "100" },
         "no-thinking": { type: "boolean", default: false },
         compat: { type: "boolean", default: false },
@@ -167,6 +174,23 @@ if (opt.session && fs.existsSync(opt.session)) {
   } catch {
     fail(`${opt.session} is not a valid session log`);
   }
+}
+
+// Interactive sessions are saved under ~/.pure/sessions/<project>/ unless --session names a file.
+const store = new SessionStore(pureHome(), path.resolve(opt.cwd ?? "."));
+let sessionId: string | null = null;
+let sessionCreated = Date.now();
+/** A loaded log the TUI should draw (after -c, --resume or /resume). */
+let pendingReplay: LogEvent[] | null = null;
+if (!opt.session && (opt.continue || opt.resume)) {
+  const meta = opt.resume ? store.find(opt.resume) : store.list()[0];
+  if (!meta) fail(opt.resume ? `no saved session "${opt.resume}" for this directory (pure -c continues the latest)` : "no saved session for this directory yet");
+  try {
+    log = pendingReplay = store.load(meta.id);
+  } catch {
+    fail(`session ${meta.id} cannot be read`);
+  }
+  [sessionId, sessionCreated] = [meta.id, meta.created];
 }
 
 const env = process.env;
@@ -293,6 +317,49 @@ function describeError(err: unknown): string {
 
 function save() {
   if (opt.session) fs.writeFileSync(opt.session, toJSONL(agent.log));
+  else if (sessionId) {
+    try {
+      store.save(sessionId, agent.log, `${providerName}/${agent.model}`, sessionCreated);
+    } catch (err) {
+      process.stderr.write(`pure: cannot save the session: ${(err as Error).message}\n`);
+    }
+  }
+}
+
+/** After /reset: the next task starts a new saved session. */
+function newSession() {
+  if (!opt.session) [sessionId, sessionCreated] = [newId(), Date.now()];
+}
+
+/** How to come back to this conversation, printed on exit. */
+function farewell() {
+  if (opt.session) return console.log(c.gray(`resume with: pure --session ${opt.session}`));
+  const saved = store.list();
+  if (!sessionId || !saved.some((m) => m.id === sessionId)) return;
+  console.log(c.gray(`resume with: ${saved[0].id === sessionId ? "pure -c" : `pure --resume ${sessionId}`}`));
+}
+
+/** /resume: list this directory's sessions, or load one into the agent. */
+function resume(arg: string) {
+  if (opt.session) return console.log(c.gray("this session is kept in its --session file"));
+  const all = store.list();
+  if (!arg) {
+    if (!all.length) return console.log(c.gray("no saved sessions for this directory yet"));
+    all.slice(0, 15).forEach((m, i) =>
+      console.log(`${String(i + 1).padStart(2)}. ${c.gray(age(m.updated).padEnd(9))} ${safe(m.title) || c.gray("(empty)")} ${c.gray(`· ${m.turns} task${m.turns === 1 ? "" : "s"} · ${safe(m.model)}`)}`),
+    );
+    return console.log(c.gray("/resume <n> continues one; pure -c continues the latest"));
+  }
+  const meta = store.find(arg);
+  if (!meta) return console.log(c.red(`no saved session "${safe(arg)}" (/resume lists them)`));
+  save();
+  try {
+    agent = agent.fork({ log: (pendingReplay = store.load(meta.id)) });
+  } catch {
+    return console.log(c.red(`session ${meta.id} cannot be read`));
+  }
+  [sessionId, sessionCreated] = [meta.id, meta.created];
+  console.log(c.gray(`resumed: ${safe(meta.title)} · ${meta.turns} task${meta.turns === 1 ? "" : "s"}`));
 }
 
 /** Run one task. Returns how it stopped, or "error". */
@@ -436,10 +503,13 @@ async function command(name: string, arg: string): Promise<boolean> {
     case "help":
       console.log(`${commandHelp()}\n\n${c.gray("//text sends /text to the model; paths like /src/app.ts go as typed. pure --help lists the options.")}`);
       break;
+    case "resume":
+      resume(arg);
+      break;
     case "reset":
     case "clear":
       agent.reset();
-      save();
+      newSession();
       console.log(c.gray("conversation cleared"));
       break;
     case "model":
@@ -510,6 +580,7 @@ async function main() {
   );
   interactive = true;
   void agent.provider.warm?.(); // connect while the user types: a cold TLS connection can take seconds
+  if (!opt.session && !sessionId) newSession();
   if (useTui) return runTui();
   for (;;) {
     let line: string;
@@ -532,6 +603,7 @@ async function main() {
     } else if (!(await command(parsed.name, parsed.arg))) break;
   }
   rl?.close();
+  farewell();
   process.exit(0);
 }
 
@@ -565,7 +637,16 @@ async function runTui(): Promise<void> {
       command,
       reset: () => {
         agent.reset();
-        save();
+        newSession();
+      },
+      sessions: () => ({
+        list: store.list().map((m) => ({ id: m.id, updated: m.updated, firstPrompt: m.title, turns: m.turns, model: m.model })),
+        current: sessionId ?? undefined,
+      }),
+      replay: () => {
+        const events = pendingReplay && replay(pendingReplay);
+        pendingReplay = null;
+        return events ?? undefined;
       },
       describeError,
     },
@@ -587,6 +668,6 @@ async function runTui(): Promise<void> {
   tui = ui;
   void loadWindows();
   await ui.start();
-  if (opt.session) console.log(c.gray(`resume with: pure --session ${opt.session}`));
+  farewell();
   process.exit(0);
 }

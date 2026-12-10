@@ -4,8 +4,8 @@
 import type { Content, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
 import {
   appendHistory, ApprovalPrompt, commandPrefix, Completer, createTheme, detectColorLevel, detectGlyphs, detectSyncOutput, Editor, glyphs, History, markdown, repoFiles,
-  loadHistory, MODES, pickTheme, ruleAllows, Screen, shortcutsSheet, statusLine, Terminal, Transcript, truncate,
-  type ApprovalAnswer, type InputEvent, type Key, type Look, type Mode, type TerminalOptions,
+  loadHistory, MODES, pickTheme, ruleAllows, Screen, sessionPicker, shortcutsSheet, statusLine, Terminal, Transcript, truncate,
+  type ApprovalAnswer, type InputEvent, type Key, type Look, type Mode, type PickerResult, type SessionChoice, type TerminalOptions,
 } from "@pure-agent/tui";
 import { COMMANDS, commandHelp, parseLine } from "./commands.js";
 
@@ -19,6 +19,16 @@ export interface Host {
   /** Clear the conversation. */
   reset(): void;
   describeError(err: unknown): string;
+  /** Log events of a conversation just loaded (-c, /resume), to draw once. */
+  replay?(): { type: string }[] | undefined;
+  /** Saved sessions of this directory for /resume, and the one in use. */
+  sessions?(): { list: SessionChoice[]; current?: string };
+}
+
+/** A picker shown in the input's place. */
+interface Overlay {
+  handle(e: InputEvent): void;
+  render(width: number): { lines: string[]; cursor?: { row: number; col: number } };
 }
 
 export interface InteractiveOptions {
@@ -64,6 +74,7 @@ export class Interactive {
   private allowedTools = new Set<string>();
   private readonly completer: Completer;
   private ended = false;
+  private overlay: Overlay | null = null;
   private readonly shell?: string;
   private sheet = false;
   private exitArmed = 0;
@@ -119,6 +130,7 @@ export class Interactive {
     return new Promise((resolve) => {
       this.finish = resolve;
       this.term.start((e) => this.input(e), () => this.draw());
+      this.replay();
       this.draw();
     });
   }
@@ -213,6 +225,10 @@ export class Interactive {
     if (this.run && !WHILE_BUSY.has(name)) return this.note(`/${name} waits for the task to finish (esc interrupts it)`, "warning");
     if (name === "help") {
       this.transcript.print([...commandHelp().split("\n"), "", ...shortcutsSheet(this.width, this.look)]);
+    } else if (name === "resume" && !arg && this.host.sessions) {
+      const { list, current } = this.host.sessions();
+      if (!list.length) return this.note("no saved sessions for this directory yet");
+      this.pick(sessionPicker(this.look, list, { current, rows: Math.max(3, Math.min(10, this.term.rows - 12)) }), (id) => this.command("resume", id));
     } else if (name === "reset" || name === "clear") {
       this.host.reset();
       this.note("conversation cleared");
@@ -229,9 +245,32 @@ export class Interactive {
         console.log = log;
       }
       if (lines.length) this.transcript.print(lines.map((l) => "  " + l));
+      this.replay();
       if (!more) return this.exit();
     }
     this.draw();
+  }
+
+  /** Show a picker in the input's place; `done` gets the chosen value. Esc or Ctrl+C closes it. */
+  private pick<T>(p: { handle(e: InputEvent): PickerResult<T>; render: Overlay["render"] }, done: (value: T) => unknown): void {
+    this.overlay = {
+      render: (w) => p.render(w),
+      handle: (e) => {
+        const r = p.handle(e);
+        if (r?.kind === "cancel" || r?.kind === "select") this.overlay = null;
+        if (r?.kind === "select") void done(r.value);
+      },
+    };
+  }
+
+  /** Draw a loaded conversation, then a rule under it. */
+  private replay(): void {
+    const events = this.host.replay?.();
+    if (!events?.length) return;
+    const { theme: t, glyphs: g } = this.look;
+    for (const event of events) this.transcript.push({ agent: "agent", time: Date.now(), event });
+    this.transcript.flush();
+    this.transcript.print([t.fg("muted", `${g.horizontal.repeat(2)} resumed ${g.horizontal.repeat(Math.max(0, this.width - 11))}`)]);
   }
 
   private note(text: string, tone: "muted" | "warning" = "muted"): void {
@@ -244,6 +283,11 @@ export class Interactive {
   private input(e: InputEvent): void {
     if (e.kind === "reply") return;
     const prompt = this.approvals[0];
+    if (this.overlay && !prompt) {
+      if (e.kind === "key" && e.ctrl && e.name === "c") this.overlay = null;
+      else this.overlay.handle(e);
+      return this.draw();
+    }
     if (e.kind === "paste") {
       if (prompt) prompt.paste(e.text);
       else this.completer.handle(e);
@@ -314,6 +358,11 @@ export class Interactive {
       const p = prompt.rows(w, Math.max(8, this.term.rows - 2));
       if (p.cursor) cursor = { row: rows.length + p.cursor.row, col: p.cursor.col };
       rows.push(...p.rows);
+    } else if (this.overlay) {
+      const o = this.overlay.render(w);
+      rows.push(this.look.theme.fg("rule", this.look.glyphs.horizontal.repeat(w)));
+      if (o.cursor) cursor = { row: rows.length + o.cursor.row, col: o.cursor.col };
+      rows.push(...o.lines);
     } else {
       this.editor.placeholder = this.run ? "type to steer · enter interrupts and sends · tab queues for after" : PLACEHOLDER[this.mode];
       const box = this.editor.render(w);

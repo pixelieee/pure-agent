@@ -40,7 +40,7 @@ function fakeRun() {
 const open = [];
 afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
 
-function setup({ cols = 100, rows = 24 } = {}) {
+function setup({ cols = 100, rows = 24, replay, sessions } = {}) {
   const term = new xterm.Terminal({ cols, rows, scrollback: 500, allowProposedApi: true });
   const input = Object.assign(new EventEmitter(), { isTTY: true, setRawMode() {}, resume() {}, pause() {} });
   const output = Object.assign(new EventEmitter(), { columns: cols, rows });
@@ -58,9 +58,11 @@ function setup({ cols = 100, rows = 24 } = {}) {
       return run;
     },
     info: () => ({ model: "ark/test-model", effort: "high", contextWindow: 100_000 }),
-    command: async (name) => (console.log(`ran /${name}`), true),
+    command: async (name, arg) => (console.log(`ran /${name}${arg ? " " + arg : ""}`), true),
     reset() {},
     describeError: (e) => String(e),
+    replay: () => replay?.splice(0),
+    sessions: () => ({ list: sessions ?? [], current: sessions?.[0]?.id }),
   };
   const ui = new Interactive(host, { env: { TERM: "xterm-256color", COLORTERM: "truecolor" }, platform: "linux", terminal: { input, output, process: proc, pasteInterval: 0 } });
   const exited = ui.start();
@@ -185,5 +187,42 @@ describe("cli interactive", () => {
     await t.type("work\r");
     await t.type("/model x\r");
     assert.match(await t.screen(), /\/model waits for the task to finish/);
+  });
+
+  test("/resume opens the session picker; enter resumes, esc closes", async () => {
+    const now = Date.now();
+    const t = setup({
+      sessions: [
+        { id: "aaaa1111", updated: now - 60_000, firstPrompt: "fix the build", turns: 2 },
+        { id: "bbbb2222", updated: now - 7200_000, firstPrompt: "write the docs", turns: 5 },
+      ],
+    });
+    await t.type("/resume\r");
+    let s = await t.screen();
+    assert.match(s, /Resume a session[\s\S]*fix the build \(current\) +1m ago · aaaa1111 · 2 turns[\s\S]*write the docs +2h ago/);
+    assert.doesNotMatch(s, /Ask anything/);
+    await t.type("docs");
+    await t.type("\r");
+    s = await t.screen();
+    assert.match(s, / {2}ran \/resume bbbb2222/);
+    assert.match(s, /Ask anything/);
+    await t.type("/resume\r");
+    await t.type(ESC);
+    await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
+    assert.match(await t.screen(), /Ask anything/);
+  });
+
+  test("a resumed conversation is drawn above a rule", async () => {
+    const t = setup({
+      replay: [
+        { type: "user", content: "fix the build" },
+        { type: "text", delta: "Looking." },
+        CALL,
+        { type: "model_response", message: { content: [], usage: { input_tokens: 2000, output_tokens: 10 } } },
+        { type: "tool_result", id: "t1", name: "shell", output: "Exit code: 0\n\nstdout:\n a.ts | 2 +-", isError: false },
+      ],
+    });
+    const s = await t.screen();
+    assert.match(s, / ❯ fix the build *\n\n {2}Looking\.\n\n● Run git diff --stat[\s\S]*── resumed ─+\n[\s\S]*ctx 2%/);
   });
 });
