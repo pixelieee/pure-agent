@@ -30,6 +30,12 @@ a slash, double the slash: `//model` sends `/model`. Text starting with `/ ` or 
 the model as typed.
 Ctrl+C interrupts a running task, and at the prompt it quits.
 
+The start screen is printed once, with the session info to the right of some ASCII art: the 67x45 portrait from 52
+rows and 110 columns, a `pure` wordmark from 24 rows and 70 columns, and one header line below that.
+`PURE_BANNER=full` shows the portrait whenever the window is 110 columns wide; `PURE_BANNER=off` (or
+`PURE_NO_BANNER=1`) keeps to one line. `pure --banner` prints the portrait on its own. `NO_COLOR` turns the shading
+off.
+
 ### Credentials
 
 pure uses `ANTHROPIC_API_KEY`, then `ANTHROPIC_AUTH_TOKEN`, then the profile `ant auth login` saves. When none is
