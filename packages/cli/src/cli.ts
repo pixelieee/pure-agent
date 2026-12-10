@@ -25,6 +25,8 @@ import {
   type Tool,
 } from "@pure-agent/core";
 import { printBanner } from "./banner.js";
+import { commandHelp, complete, parseLine } from "./commands.js";
+import { attachMenu, type Menu } from "./menu.js";
 import { c, PrettyRenderer, previewCall, safe } from "./render.js";
 
 const HELP = `pure — a minimal, composable coding agent
@@ -50,7 +52,10 @@ Options:
       --no-thinking          don't stream thinking summaries
   -h, --help                 show this help
 
-Interactive: /reset clears the conversation, /exit quits, Ctrl+C interrupts the task.
+Interactive commands (type / to list them as you type; Tab completes):
+${commandHelp()}
+Text starting with // or "/ ", or a path like /src/app.ts, is sent to the model as typed.
+Ctrl+C interrupts the task.
 Without a terminal (or with --json), write/exec calls not covered by --allow are denied.
 Exit status for one task: 0 finished, 1 error or stopped early (max turns, refusal, max tokens), 130 interrupted.
 With --rpc they are sent as approval_request events.
@@ -97,7 +102,7 @@ if (opt.help) {
 // ---------- configuration ----------
 
 const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "pretty";
-const effort = opt.effort as Effort;
+let effort = opt.effort as Effort;
 if (!EFFORTS.includes(effort)) fail(`--effort must be one of ${EFFORTS.join(", ")}`);
 const maxTurns = Number(opt["max-turns"]);
 if (!Number.isInteger(maxTurns) || maxTurns < 1) fail("--max-turns must be a positive integer");
@@ -140,19 +145,26 @@ const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && proc
 // ---------- terminal I/O ----------
 
 let rl: readline.Interface | null = null;
+let menu: Menu | null = null;
 let current: Run | null = null;
 const renderer = new PrettyRenderer("agent");
 
 function onInterrupt() {
   if (current) current.send({ type: "interrupt" });
-  else process.exit(130);
+  else {
+    menu?.hide();
+    process.exit(130);
+  }
 }
 process.on("SIGINT", onInterrupt);
 
 function getRl(): readline.Interface {
   if (!rl) {
-    rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    // The live menu needs a terminal that understands cursor moves; otherwise Tab lists the commands.
+    const live = process.stdin.isTTY === true && process.stdout.isTTY === true && process.env.TERM !== "dumb";
+    rl = readline.createInterface({ input: process.stdin, output: process.stdout, completer: (line: string) => complete(line, live) });
     rl.on("SIGINT", onInterrupt);
+    if (live) menu = attachMenu(rl, { input: process.stdin, output: process.stdout }, { name: c.cyan, desc: c.gray });
   }
   return rl;
 }
@@ -295,6 +307,72 @@ async function rpc() {
   process.exit(0);
 }
 
+// ---------- slash commands ----------
+
+const approvals = () => {
+  const auto = [...allowed].filter((p) => p !== "read");
+  return auto.length ? `auto-approving ${auto.join(", ")}` : "writes and commands ask first";
+};
+
+/** The base URL without credentials or query, for display. */
+function endpoint(): string | undefined {
+  const raw = process.env.ANTHROPIC_BASE_URL;
+  if (!raw) return undefined;
+  try {
+    const u = new URL(raw);
+    return safe(`${u.protocol}//${u.host}${u.pathname === "/" ? "" : u.pathname}`);
+  } catch {
+    return "(not a valid URL)";
+  }
+}
+
+const hasCredentials = () => !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+
+/** Replace the agent with one that has these options and the same conversation. */
+const reconfigure = (o: { model?: string; effort?: Effort }) => (agent = agent.fork({ ...o, log: agent.log }));
+
+/** Run a slash command. Returns false to quit. */
+function command(name: string, arg: string): boolean {
+  const row = (label: string, value: string) => console.log(`${c.gray(label.padEnd(12))}${value}`);
+  switch (name) {
+    case "exit":
+    case "quit":
+      return false;
+    case "help":
+      console.log(`${commandHelp()}\n\n${c.gray('Text starting with // or "/ ", or a path like /src/app.ts, goes to the model as typed. pure --help lists the options.')}`);
+      break;
+    case "reset":
+      agent.reset();
+      save();
+      console.log(c.gray("conversation cleared"));
+      break;
+    case "model":
+      if (/\s/.test(arg)) console.log(c.red("a model id has no spaces"));
+      else if (arg) reconfigure({ model: arg });
+      row("model", agent.model + (arg ? c.gray(" (from the next task)") : ""));
+      break;
+    case "effort":
+      if (arg && !EFFORTS.includes(arg as Effort)) console.log(c.red(`effort is one of ${EFFORTS.join(", ")}`));
+      else if (arg) reconfigure({ effort: (effort = arg as Effort) });
+      row("effort", effort);
+      break;
+    case "tools":
+      if (!agent.tools.length) console.log(c.gray("no tools"));
+      for (const t of agent.tools) row(t.name, `${c.gray(t.permission.padEnd(6))} ${t.description.split("\n")[0].slice(0, 80)}`);
+      break;
+    case "status":
+      row("model", agent.model);
+      row("effort", effort);
+      row("cwd", agent.executor.cwd);
+      row("tools", agent.tools.map((t) => t.name).join(", ") || "none");
+      row("approvals", approvals());
+      if (endpoint()) row("base URL", endpoint()!);
+      row("credentials", hasCredentials() ? "yes" : "no");
+      break;
+  }
+  return true;
+}
+
 async function main() {
   if (mode === "rpc") return rpc();
 
@@ -307,32 +385,35 @@ async function main() {
   }
   if (mode === "json") fail("--json needs a task (as an argument or on stdin)");
 
-  const auto = [...allowed].filter((p) => p !== "read");
   await printBanner([
     `${c.bold("Pure Agent")} ${c.gray("· the real pure agent")}`,
     "",
     `${c.gray("model ")} ${agent.model} ${c.gray(`· effort ${effort}`)}`,
     `${c.gray("cwd   ")} ${agent.executor.cwd}`,
     `${c.gray("tools ")} ${agent.tools.map((t) => t.name).join(", ") || "none"}`,
-    auto.length ? c.yellow(`auto-approving ${auto.join(", ")}`) : c.gray("writes and commands ask first"),
+    allowed.size > 1 ? c.yellow(approvals()) : c.gray(approvals()),
     "",
-    c.gray("/help · /reset · /exit · Ctrl+C interrupts"),
+    c.gray("type / for commands · Ctrl+C interrupts"),
   ]);
   for (;;) {
     let line: string;
+    console.log();
+    const input = getRl();
+    if (menu) menu.enabled = true;
     try {
-      line = (await getRl().question(c.bold(c.blue("\n› ")))).trim();
+      line = (await input.question(c.bold(c.blue("› ")))).trim();
     } catch {
       break;
+    } finally {
+      if (menu) menu.enabled = false;
     }
     if (!line) continue;
-    if (line === "/exit" || line === "/quit") break;
-    if (line === "/help") console.log(HELP);
-    else if (line === "/reset") {
-      agent.reset();
-      save();
-      console.log(c.gray("conversation cleared"));
-    } else await runTask(line);
+    const parsed = parseLine(line);
+    if (parsed.kind === "prompt") await runTask(parsed.text);
+    else if (parsed.kind === "unknown") {
+      const hint = parsed.suggestion ? `did you mean /${parsed.suggestion}?` : "/help lists the commands";
+      console.log(`${c.yellow(`unknown command ${safe(parsed.word)}`)} ${c.gray(`— ${hint} (start with // to send it to the model)`)}`);
+    } else if (!command(parsed.name, parsed.arg)) break;
   }
   rl?.close();
   process.exit(0);
