@@ -82,6 +82,22 @@ interface Event {
 /** The GPT-4 generation (gpt-4, gpt-4o, gpt-4.1, chatgpt-4o) and GPT-3.5 don't reason; o-series and gpt-5 on do. */
 export const reasoningModel = (id: string) => !/^(gpt-4|gpt-3\.5|chatgpt-4)/.test(id);
 
+/**
+ * Input limits by model family, which /models does not report: what the API answered for an
+ * over-long request (December 2026). The first match wins.
+ */
+const CONTEXT: [RegExp, number][] = [
+  [/^gpt-(6|5\.[5-9])/, 922_000],
+  [/^gpt-5\.4-(mini|nano)/, 272_000],
+  [/^gpt-5\.4/, 922_000],
+  [/^gpt-5/, 272_000],
+  [/^gpt-4\.1/, 1_047_576],
+  [/^(gpt-4o|chatgpt-4o)/, 128_000],
+  [/^o[34]/, 200_000],
+];
+/** Tokens of input an OpenAI model accepts, from its family; undefined when unknown. */
+export const contextWindowOf = (id: string): number | undefined => CONTEXT.find(([re]) => re.test(id))?.[1];
+
 export class ResponsesProvider implements Provider {
   readonly name: string;
   private readonly http: HttpOptions;
@@ -199,11 +215,14 @@ export class ResponsesProvider implements Provider {
     return toMessage(PROTOCOL, d, req.messages);
   }
 
-  /** Text models from /models, newest first. The API reports no context sizes or effort levels. */
   warm(): Promise<void> {
     return warm(this.http);
   }
 
+  /**
+   * Text models from /models, newest first. The API reports no context sizes or effort levels;
+   * the context window comes from the family table above.
+   */
   async listModels(signal: AbortSignal = new AbortController().signal): Promise<ModelInfo[]> {
     const res = await send(this.http, "/models", { method: "GET" }, { signal, emit: () => {} });
     const body = (await res.json()) as { data?: { id: string; created?: number }[] };
@@ -211,12 +230,16 @@ export class ResponsesProvider implements Provider {
     return (body.data ?? [])
       .filter((m) => /^(gpt-|o\d|chatgpt|codex)/.test(m.id) && !other.test(m.id))
       .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))
-      .map((m) => ({
-        id: m.id,
-        provider: this.name,
-        family: /^(gpt-\d+(\.\d+)?|o\d+|[a-z]+)/.exec(m.id)![0],
-        reasoning: reasoningModel(m.id),
-        ...(m.created ? { created: m.created } : {}),
-      }));
+      .map((m) => {
+        const contextWindow = contextWindowOf(m.id);
+        return {
+          id: m.id,
+          provider: this.name,
+          family: /^(gpt-\d+(\.\d+)?|o\d+|[a-z]+)/.exec(m.id)![0],
+          reasoning: reasoningModel(m.id),
+          ...(contextWindow ? { contextWindow } : {}),
+          ...(m.created ? { created: m.created } : {}),
+        };
+      });
   }
 }
