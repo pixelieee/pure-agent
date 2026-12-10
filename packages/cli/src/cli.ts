@@ -54,7 +54,7 @@ Options:
 
 Interactive commands (type / to list them as you type; Tab completes):
 ${commandHelp()}
-Text starting with // or "/ ", or a path like /src/app.ts, is sent to the model as typed.
+To send text that starts with /, double it: //text sends /text. "/ " and paths like /src/app.ts go as typed.
 Ctrl+C interrupts the task.
 Without a terminal (or with --json), write/exec calls not covered by --allow are denied.
 Exit status for one task: 0 finished, 1 error or stopped early (max turns, refusal, max tokens), 130 interrupted.
@@ -339,7 +339,7 @@ function command(name: string, arg: string): boolean {
     case "quit":
       return false;
     case "help":
-      console.log(`${commandHelp()}\n\n${c.gray('Text starting with // or "/ ", or a path like /src/app.ts, goes to the model as typed. pure --help lists the options.')}`);
+      console.log(`${commandHelp()}\n\n${c.gray("//text sends /text to the model; paths like /src/app.ts go as typed. pure --help lists the options.")}`);
       break;
     case "reset":
       agent.reset();
@@ -412,7 +412,7 @@ async function main() {
     if (parsed.kind === "prompt") await runTask(parsed.text);
     else if (parsed.kind === "unknown") {
       const hint = parsed.suggestion ? `did you mean /${parsed.suggestion}?` : "/help lists the commands";
-      console.log(`${c.yellow(`unknown command ${safe(parsed.word)}`)} ${c.gray(`— ${hint} (start with // to send it to the model)`)}`);
+      console.log(`${c.yellow(`unknown command ${safe(parsed.word)}`)} ${c.gray(`— ${hint} · //${safe(parsed.word.slice(1))} sends it as text`)}`);
     } else if (!command(parsed.name, parsed.arg)) break;
   }
   rl?.close();

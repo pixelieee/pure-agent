@@ -54,12 +54,14 @@ export type Parsed =
   | { kind: "unknown"; word: string; suggestion?: string };
 
 /**
- * What a submitted line means. A line is a command when it starts with "/" and a word. Text starting
- * with "//" or "/ ", or whose first word is a path (it has another "/"), goes to the model as typed.
+ * What a submitted line means. A line is a command when it starts with "/" and a word. "//" escapes:
+ * "//text" sends "/text". Text starting with "/ ", or whose first word is a path (it has another "/"),
+ * goes to the model as typed.
  */
 export function parseLine(line: string): Parsed {
   const text = line.trim();
-  if (!text.startsWith("/") || text.startsWith("//") || /^\/\s/.test(text)) return { kind: "prompt", text };
+  if (text.startsWith("//")) return { kind: "prompt", text: text.slice(1) };
+  if (!text.startsWith("/") || /^\/\s/.test(text)) return { kind: "prompt", text };
   const [word] = text.split(/\s/, 1);
   if (word.slice(1).includes("/")) return { kind: "prompt", text };
   const name = word.slice(1).toLowerCase();

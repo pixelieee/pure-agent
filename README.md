@@ -26,5 +26,6 @@ second Tab lists the matches.
 | `/exit`, `/quit` | quit |
 
 An unknown `/word` is not sent to the model: pure names the closest command instead. To send text that starts with
-a slash, start it with `//` or `/ `, or with a path such as `/src/app.ts`; it goes to the model as typed.
+a slash, double the slash: `//model` sends `/model`. Text starting with `/ ` or a path such as `/src/app.ts` goes to
+the model as typed.
 Ctrl+C interrupts a running task, and at the prompt it quits.

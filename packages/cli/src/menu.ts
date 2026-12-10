@@ -55,12 +55,14 @@ export function attachMenu(rl: Interface, { input, output }: MenuStreams, style:
     const hits = name === null ? [] : matchCommands(name);
     const cols = (output.columns || 80) - 1;
     const width = Math.max(0, ...hits.map((c) => c.name.length + (c.args ? c.args.length + 1 : 0))) + 3;
+    // Every row is clipped to the window width minus one, so no row wraps and the cursor maths holds.
     const lines = hits.slice(0, MAX).map((c) => {
       const left = `/${c.name}${c.args ? " " + c.args : ""}`;
-      const room = cols - 2 - width;
-      return "  " + style.name(left) + " ".repeat(width - left.length) + (room > 0 ? style.desc(c.description.slice(0, room)) : "");
+      const row = ("  " + left.padEnd(width) + c.description).slice(0, cols);
+      const nameEnd = 2 + left.length;
+      return row.slice(0, 2) + style.name(row.slice(2, nameEnd)) + row.slice(nameEnd, 2 + width) + (row.length > 2 + width ? style.desc(row.slice(2 + width)) : "");
     });
-    if (hits.length > MAX) lines.push(`  … ${hits.length - MAX} more`);
+    if (hits.length > MAX) lines.push(`  … ${hits.length - MAX} more`.slice(0, cols));
     draw(lines);
   };
 

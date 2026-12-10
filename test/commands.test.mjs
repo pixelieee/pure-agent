@@ -41,7 +41,9 @@ describe("slash commands", () => {
     assert.deepEqual(parseLine("/HELP"), { kind: "command", name: "help", arg: "" });
     assert.deepEqual(parseLine("/quit"), { kind: "command", name: "quit", arg: "" });
     // Escapes and paths go to the model as typed.
-    assert.deepEqual(parseLine("//model is a command"), { kind: "prompt", text: "//model is a command" });
+    // "//" escapes: one slash is removed.
+    assert.deepEqual(parseLine("//model is a command"), { kind: "prompt", text: "/model is a command" });
+    assert.deepEqual(parseLine("  //"), { kind: "prompt", text: "/" });
     assert.deepEqual(parseLine("/ model"), { kind: "prompt", text: "/ model" });
     assert.deepEqual(parseLine("/src/app.ts fails to build"), { kind: "prompt", text: "/src/app.ts fails to build" });
     assert.deepEqual(parseLine("解释一下 /model"), { kind: "prompt", text: "解释一下 /model" });
@@ -56,13 +58,13 @@ describe("slash commands", () => {
 });
 
 /** A readline session on a fake terminal, with the menu attached. */
-function fakeTerminal() {
+function fakeTerminal(columns = 80) {
   const input = new PassThrough();
   input.isTTY = true;
   input.setRawMode = () => {};
   const output = new Writable({ write: (chunk, _enc, cb) => ((screen.out += chunk), cb()) });
   output.isTTY = true;
-  output.columns = 80;
+  output.columns = columns;
   const screen = { out: "" };
   const rl = readline.createInterface({ input, output, terminal: true, completer: (l) => complete(l, true) });
   const menu = attachMenu(rl, { input, output }, { name: (s) => s, desc: (s) => s });
@@ -118,6 +120,17 @@ describe("live command menu", () => {
     await t.type("/mo\t");
     assert.equal(t.rl.line, "/model ", "a unique match completes in full");
     assert.equal(t.menu.shown, 0);
+    t.rl.close();
+  });
+
+  test("rows are clipped to the window, so none wraps (16 columns)", async () => {
+    const t = fakeTerminal(16);
+    await t.type("/");
+    const menu = t.screen.out.slice(t.screen.out.indexOf("\x1b[J") + 3, t.screen.out.lastIndexOf(`\x1b[${COMMANDS.length}A`));
+    const rows = menu.replace(/\x1b\[\d*[A-Za-z]/g, "").split("\r\n");
+    assert.equal(rows.length, COMMANDS.length);
+    for (const row of rows) assert.ok(row.length <= 15, JSON.stringify(row));
+    assert.ok(t.screen.out.endsWith(`\x1b[${COMMANDS.length}A\r\x1b[3C`), "the cursor goes back exactly as many rows as were drawn");
     t.rl.close();
   });
 
