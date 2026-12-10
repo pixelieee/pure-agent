@@ -31,8 +31,9 @@ export function modes(platform: string): { enable: string; disable: string } {
   const keyboard = platform === "win32" ? ["\x1b[?9001h", "\x1b[?9001l"] : ["\x1b[>1u\x1b[>4;2m", "\x1b[<u\x1b[>4;0m"];
   return {
     enable: "\x1b[?2004h" + keyboard[0],
-    // Also ends a frame cut short by a crash: closes synchronized output, resets style, shows the cursor.
-    disable: "\x1b[?2026l\x1b[0m\x1b[?25h\x1b[?2004l" + keyboard[1],
+    // Also ends a frame cut short by a crash: closes synchronized output, turns auto-wrap back on,
+    // resets style, shows the cursor.
+    disable: "\x1b[?2026l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?2004l" + keyboard[1],
   };
 }
 
