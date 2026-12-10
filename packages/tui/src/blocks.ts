@@ -1,0 +1,246 @@
+// Transcript blocks: the user band, assistant prose, the thinking line, tool cards, the interrupt
+// notice and the turn footer. Each takes the drawable width (terminal columns − 1, since the last
+// column is never written) and returns finished rows; nothing here writes to the terminal.
+import type { Glyphs } from "./glyphs.js";
+import { fit, wrap } from "./layout.js";
+import type { Theme } from "./theme.js";
+import { clusterWidth, graphemes, stringWidth, truncate } from "./width.js";
+
+/** The theme and glyph tier every block is drawn with. */
+export interface Look {
+  theme: Theme;
+  glyphs: Glyphs;
+}
+
+/**
+ * Model or tool text made safe for the terminal: C0/C1 controls and invisible format characters
+ * (bidi overrides, zero-width spaces) are shown as visible escapes, CRLF becomes LF and tabs become
+ * spaces, so no text can move the cursor, retitle the window or hide a word.
+ */
+export function safe(s: string): string {
+  return s
+    .replace(/\r\n/g, "\n")
+    .replace(/\t/g, "    ")
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, (ch) => {
+      const code = ch.charCodeAt(0);
+      if (code < 0x20) return "^" + String.fromCharCode(code + 64);
+      if (code === 0x7f) return "^?";
+      return code <= 0x9f ? `\\x${code.toString(16)}` : `\\u${code.toString(16).padStart(4, "0")}`;
+    });
+}
+
+/** Elapsed time: `0.4s`, `24.5s` (or `12s` without decimals), `1m 13s`, `2h 5m`. */
+export function duration(ms: number, decimals = true): string {
+  const s = Math.max(0, ms) / 1000;
+  if (s < 60) return decimals ? `${s.toFixed(1)}s` : `${Math.floor(s)}s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m}m ${Math.floor(s % 60)}s` : `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+/** Renders assistant markdown into rows of at most `width` cells (the markdown module plugs in here). */
+export type TextRenderer = (text: string, width: number, look: Look) => string[];
+
+/**
+ * Word-wrap one line of plain text (no escape sequences) to `width` cells: breaks at spaces, and
+ * between any two wide (CJK) characters; a word longer than a row is cut. Leading indentation stays.
+ */
+export function wordWrap(line: string, width: number): string[] {
+  // Pieces: runs of spaces, single wide characters, runs of other characters (words).
+  const pieces: string[] = [];
+  let kind = "";
+  for (const g of graphemes(line)) {
+    const k = /^\s+$/.test(g) ? "s" : clusterWidth(g) === 2 ? "w" : "n";
+    if (k === kind && k !== "w") pieces[pieces.length - 1] += g;
+    else pieces.push(g);
+    kind = k;
+  }
+  const rows: string[] = [];
+  let row = "";
+  for (const piece of pieces) {
+    if (stringWidth(row) + stringWidth(piece) <= width) row += piece;
+    else if (/^\s/.test(piece)) rows.push(row), (row = "");
+    else {
+      if (row.trim()) rows.push(row.trimEnd());
+      const cut = wrap(piece, width);
+      row = cut.pop()!;
+      rows.push(...cut);
+    }
+  }
+  rows.push(row.trimEnd());
+  return rows;
+}
+
+/** Plain text: made safe and word-wrapped, no markup. */
+export const plainText: TextRenderer = (text, width) => safe(text).split("\n").flatMap((l) => wordWrap(l, width));
+
+/** Prose never runs wider than this, however wide the terminal. */
+export const PROSE_MAX = 100;
+
+/** The user's message on a full-width band (no tint without colour), `❯` in the accent. */
+export function userBlock(text: string, width: number, { theme: t, glyphs: g }: Look): string[] {
+  const rows = safe(text.trim()).split("\n").flatMap((l) => wordWrap(l, Math.max(1, width - 4)));
+  return rows.map((r, i) => t.bg("userBg", fit(`${i ? "   " : ` ${t.bold(t.fg("accent", g.prompt))} `}${r}`, width)));
+}
+
+/** Assistant text, indented 2. */
+export function assistantText(text: string, width: number, look: Look, render: TextRenderer = plainText): string[] {
+  return render(text, Math.max(1, Math.min(width - 2, PROSE_MAX)), look).map((r) => (r ? "  " + r : ""));
+}
+
+/** `∴ Thought for 6s`; expanded, the thinking text follows in muted italic. */
+export function thinkingBlock(ms: number, text: string, width: number, { theme: t, glyphs: g }: Look, expanded = false): string[] {
+  const head = t.fg("muted", t.italic(`${g.thinking} Thought for ${duration(ms, false)}`));
+  if (!expanded || !text.trim()) return [head];
+  const body = safe(text.trim()).split("\n").flatMap((l) => wordWrap(l, Math.max(1, Math.min(width - 2, PROSE_MAX))));
+  return [head, ...body.map((r) => (r ? "  " + t.fg("muted", t.italic(r)) : ""))];
+}
+
+export type ToolState = "waiting" | "running" | "ok" | "error" | "denied";
+
+export interface ToolCardData {
+  name: string;
+  input: unknown;
+  state: ToolState;
+  /** The tool's result, its error, or why it was denied. */
+  output?: string;
+  /** How long it ran, once finished. */
+  ms?: number;
+}
+
+const str = (o: Record<string, unknown>, k: string) => (typeof o[k] === "string" ? (o[k] as string) : "");
+const oneLine = (s: string) => safe(s).replace(/\s+/g, " ").trim();
+const lines = (s: string) => (s ? s.replace(/\r?\n$/, "").split(/\r?\n/) : []);
+
+type DiffLine = { op: " " | "+" | "-"; text: string };
+
+/** Line diff of two texts (LCS; above 40k line pairs, everything old removed and everything new added). */
+export function lineDiff(before: string, after: string): DiffLine[] {
+  const a = lines(before);
+  const b = lines(after);
+  if (a.length * b.length > 40_000) return [...a.map((text) => ({ op: "-" as const, text })), ...b.map((text) => ({ op: "+" as const, text }))];
+  const lcs = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--) lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+  const out: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) out.push({ op: " ", text: a[i++] }), j++;
+    else if (i < a.length && (j === b.length || lcs[i + 1][j] >= lcs[i][j + 1])) out.push({ op: "-", text: a[i++] });
+    else out.push({ op: "+", text: b[j++] });
+  }
+  return out;
+}
+
+/** What a card says about a call: verb, target, detail rows (as diff or as plain text) and a note. */
+function describe(card: ToolCardData): { verb: string; target: string; diff?: DiffLine[]; detail: string[]; note: string } {
+  const o = (card.input && typeof card.input === "object" ? card.input : {}) as Record<string, unknown>;
+  const out = card.output ?? "";
+  const done = card.state === "ok";
+  switch (card.name) {
+    case "edit": {
+      const diff = lineDiff(str(o, "old_text"), str(o, "new_text"));
+      const n = (op: string) => diff.filter((d) => d.op === op).length;
+      return { verb: "Edit", target: str(o, "path"), diff, detail: [], note: `+${n("+")} −${n("-")}` };
+    }
+    case "write": {
+      const diff = lines(str(o, "content")).map((text) => ({ op: "+" as const, text }));
+      return { verb: "Write", target: str(o, "path"), diff, detail: [], note: `+${diff.length}` };
+    }
+    case "shell": {
+      const exit = /^Exit code: (\S+)(.*)/.exec(out);
+      const body = lines(out.replace(/^Exit code:.*\n*/, "").replace(/^(stdout|stderr):\n/gm, ""));
+      const note = exit && exit[1] !== "0" ? `exit ${exit[1]}${exit[2]}` : "";
+      return { verb: "Run", target: str(o, "command"), detail: done ? body : [], note };
+    }
+    case "read": {
+      const n = lines(out).filter((l) => /^\s*\d+\t/.test(l)).length;
+      return { verb: "Read", target: str(o, "path"), detail: [], note: done ? `${n} line${n === 1 ? "" : "s"}` : "" };
+    }
+    case "ls":
+      return { verb: "List", target: str(o, "path") || ".", detail: [], note: done ? `${lines(out).length} entries` : "" };
+    case "glob":
+    case "grep": {
+      const n = lines(out).length;
+      return { verb: "Search", target: str(o, "pattern"), detail: done ? lines(out) : [], note: done ? `${n} result${n === 1 ? "" : "s"}` : "" };
+    }
+    default: {
+      const key = ["command", "path", "pattern", "task", "query"].find((k) => str(o, k));
+      return { verb: card.name, target: key ? str(o, key) : JSON.stringify(card.input ?? {}), detail: done ? lines(out) : [], note: "" };
+    }
+  }
+}
+
+export interface ToolCardOptions {
+  /** Spinner frame for a running card. */
+  frame?: number;
+  /** Show every detail row (Ctrl+O). */
+  expanded?: boolean;
+  /** Detail rows before collapsing (3; diffs 10). */
+  max?: number;
+}
+
+/**
+ * `● Edit hello.txt  +1 −0  0.4s`, the bullet coloured by state (a spinner while running), with
+ * detail rows under `⎿`, collapsed to the first few and `… 18 more lines · ctrl+o`.
+ */
+export function toolCard(card: ToolCardData, width: number, look: Look, opts: ToolCardOptions = {}): string[] {
+  const { theme: t, glyphs: g } = look;
+  const d = describe(card);
+  const bullet =
+    card.state === "running"
+      ? t.fg("accent", g.spinner[(opts.frame ?? 0) % g.spinner.length])
+      : t.fg(({ waiting: "warning", ok: "success", error: "error", denied: "warning" } as const)[card.state], g.tool);
+  const meta = [d.note, card.ms !== undefined && card.ms >= 50 && card.state !== "waiting" ? duration(card.ms) : ""].filter(Boolean).join("  ");
+  const head = `${bullet} ${t.bold(d.verb)} `;
+  // The metadata goes before the target is cut short.
+  let right = meta ? "  " + t.fg("muted", meta) : "";
+  if (stringWidth(head) + 12 + stringWidth(right) > width) right = "";
+  const rows = [truncate(head + truncate(oneLine(d.target), Math.max(1, width - stringWidth(head) - stringWidth(right)), g.ellipsis) + right, width, g.ellipsis)];
+
+  // Detail: errors and denials replace the output; diffs keep their tint.
+  let detail: string[];
+  if (card.state === "error") detail = lines(safe(card.output ?? "")).map((l) => t.fg("error", l));
+  else if (card.state === "denied") detail = [t.fg("warning", "Denied") + (card.output ? t.fg("muted", ` ${g.separator} ${oneLine(card.output)}`) : "")];
+  else if (d.diff && card.state !== "running") {
+    const cell = Math.max(1, width - 5);
+    detail = d.diff.map(({ op, text }) => {
+      const row = fit(`${op === "-" ? g.diffDel : op} ${safe(text)}`, cell);
+      return op === "+" ? t.bg("diffAddBg", t.fg("diffAdd", row)) : op === "-" ? t.bg("diffDelBg", t.fg("diffDel", row)) : t.fg("muted", row);
+    });
+  } else detail = d.detail.map((l) => truncate(safe(l), Math.max(1, width - 5), g.ellipsis));
+
+  const max = opts.max ?? (d.diff ? 10 : 3);
+  // Hiding one row behind a hint row saves nothing.
+  const shown = opts.expanded || detail.length <= max + 1 ? detail : detail.slice(0, max);
+  if (shown.length < detail.length) shown.push(t.fg("muted", `${g.ellipsis} ${detail.length - shown.length} more lines ${g.separator} ctrl+o`));
+  shown.forEach((r, i) => rows.push((i ? "     " : `  ${t.fg("muted", g.result)}  `) + truncate(r, Math.max(1, width - 5), g.ellipsis)));
+  return rows;
+}
+
+/** `⎿ Interrupted · tell pure what to do instead`. */
+export function interruptNotice({ theme: t, glyphs: g }: Look): string[] {
+  return [`  ${t.fg("muted", g.result)}  ${t.fg("warning", "Interrupted")}${t.fg("muted", ` ${g.separator} tell pure what to do instead`)}`];
+}
+
+/** An error the turn ended with, in the error colour. */
+export function errorBlock(message: string, width: number, { theme: t, glyphs: g }: Look): string[] {
+  return safe(message).split("\n").flatMap((l) => wordWrap(l, Math.max(1, width - 2))).map((r, i) => (i ? "  " : `${t.fg("error", g.tool)} `) + t.fg("error", r));
+}
+
+export interface TurnSummary {
+  ms: number;
+  /** Files written or edited. */
+  files: number;
+  /** Shell commands run. */
+  commands: number;
+}
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/** The muted footer under a finished turn: `─ 24.5s · 1 file · 2 commands`. */
+export function turnFooter(s: TurnSummary, { theme: t, glyphs: g }: Look): string[] {
+  const parts = [duration(s.ms), s.files && count(s.files, "file"), s.commands && count(s.commands, "command")].filter(Boolean);
+  return [t.fg("muted", `${g.horizontal} ${parts.join(` ${g.separator} `)}`)];
+}
+
