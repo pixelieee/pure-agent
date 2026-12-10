@@ -40,7 +40,8 @@ function fakeRun() {
 const open = [];
 afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
 
-function setup({ cols = 100, rows = 24, replay, sessions } = {}) {
+function setup({ cols = 100, rows = 24, replay, sessions, firstRun } = {}) {
+  const setups = [];
   const term = new xterm.Terminal({ cols, rows, scrollback: 500, allowProposedApi: true });
   const input = Object.assign(new EventEmitter(), { isTTY: true, setRawMode() {}, resume() {}, pause() {} });
   const output = Object.assign(new EventEmitter(), { columns: cols, rows });
@@ -64,14 +65,15 @@ function setup({ cols = 100, rows = 24, replay, sessions } = {}) {
     replay: () => replay?.splice(0),
     sessions: () => ({ list: sessions ?? [], current: sessions?.[0]?.id }),
     models: async () => MODELS,
+    setup: async (r) => (setups.push(r), [`key for ${r.provider} taken`]),
     efforts: () => ["low", "high", "max"],
   };
-  const ui = new Interactive(host, { env: { TERM: "xterm-256color", COLORTERM: "truecolor" }, platform: "linux", terminal: { input, output, process: proc, pasteInterval: 0 } });
+  const ui = new Interactive(host, { env: { TERM: "xterm-256color", COLORTERM: "truecolor" }, platform: "linux", terminal: { input, output, process: proc, pasteInterval: 0 }, ...(firstRun ? { firstRun } : {}) });
   const exited = ui.start();
   open.push(ui);
   const tick = () => new Promise((r) => setTimeout(r, 5));
   return {
-    ui, runs, tasks, exited,
+    ui, runs, tasks, exited, setups,
     type: async (s) => (input.emit("data", s), await tick(), await tick()),
     screen: async () => {
       await tick();
@@ -244,6 +246,33 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /Effort · ark\/test-model/);
     await t.type("\x03");
     assert.match(await t.screen(), /Ask anything/);
+  });
+
+  test("first run: provider, then a key pasted for this session, then the model picker", async () => {
+    const t = setup({ rows: 30, firstRun: { home: "/h/.pure" } });
+    let s = await t.screen();
+    assert.match(s, /Welcome to pure · no API key found +step 1 of 2\n {2}❯ 1\. Volcengine Ark +ARK_API_KEY\n {4}2\. OpenAI +OPENAI_API_KEY\n {4}3\. Anthropic +ANTHROPIC_API_KEY/);
+    await t.type("2");
+    s = await t.screen();
+    assert.match(s, /How should pure get OPENAI_API_KEY\?[\s\S]*I'll set OPENAI_API_KEY myself +recommended[\s\S]*for this session only +nothing is written to disk[\s\S]*save it +to ~\/\.pure, readable only by you \(0600\)\n {2}↑↓ select · enter choose · esc cancel/);
+    await t.type("2");
+    await t.type("\x1b[200~sk-test 123\x1b[201~");
+    s = await t.screen();
+    assert.match(s, /Key: •{10} +10 characters\n {2}it is kept in memory for this session only/);
+    assert.doesNotMatch(s, /sk-test/, "the key is never drawn");
+    await t.type("\r");
+    s = await t.screen();
+    assert.deepEqual(t.setups, [{ kind: "key", provider: "openai", key: "sk-test123", save: false }]);
+    assert.match(s, /key for openai taken[\s\S]*Select model/);
+  });
+
+  test("first run: setting the variable yourself prints how, then quits", async () => {
+    const t = setup({ firstRun: { home: "/h/.pure" } });
+    await t.type("1");
+    await t.type("1");
+    await t.exited;
+    assert.match(await t.screen(), /ARK_API_KEY[\s\S]*Then run pure again\./);
+    assert.deepEqual(t.setups, []);
   });
 
   test("a resumed conversation is drawn above a rule", async () => {

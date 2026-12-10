@@ -37,6 +37,7 @@ import { Interactive } from "./interactive.js";
 import { newId, pureHome, replay, SessionStore } from "./sessions.js";
 import { age, type ModelChoice } from "@pure-agent/tui";
 import { loadConfig, saveUserConfig, userConfigFile } from "./config.js";
+import { KEY_VARS, loadCredentials, saveCredential } from "./setup.js";
 import { c, PrettyRenderer, previewCall, safe } from "./render.js";
 
 const HELP = `pure — a minimal, composable coding agent
@@ -141,6 +142,8 @@ if (opt.banner) await printPortrait().then(() => process.exit(0));
 
 const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "pretty";
 // Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
+// Keys saved by the first-run setup (only when the user chose to); the environment wins.
+loadCredentials(pureHome(), process.env);
 const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), (msg) => process.stderr.write(`pure: ${msg}\n`));
 let effort = (opt.effort ?? (process.env.PURE_EFFORT || config.effort) ?? "high") as Effort;
 if (!EFFORTS.includes(effort)) fail(`${opt.effort ? "--effort" : process.env.PURE_EFFORT ? "PURE_EFFORT" : "effort in the config file"} must be one of ${EFFORTS.join(", ")} (got "${effort}")`);
@@ -206,7 +209,10 @@ let provider: Provider | undefined;
 let model: string;
 let providerWhy: string;
 try {
-  // The config's provider and model rank below PURE_PROVIDER and PURE_MODEL.
+  // The config's provider and model rank below PURE_PROVIDER and PURE_MODEL, and count only while the
+  // provider's key is there (a key given for one session in the setup is gone next time).
+  const keyed = (p?: string) => (p === "ark" ? !!(env.ARK_API_KEY || env.VOLCENGINE_API_KEY) : p === "openai" || p === "openai-compatible" ? !!env.OPENAI_API_KEY : true);
+  if (!keyed(config.provider)) delete config.provider, delete config.model;
   const saved = { PURE_PROVIDER: config.provider, PURE_MODEL: config.model && (config.provider ? `${config.provider}/${config.model}` : config.model) };
   const sel = selectProvider({ provider: opt.provider, model: opt.model }, { ...env, PURE_PROVIDER: env.PURE_PROVIDER || saved.PURE_PROVIDER, PURE_MODEL: env.PURE_MODEL || saved.PURE_MODEL }, credentials !== null);
   if (!sel.model) fail(`the ${sel.provider} provider needs a model: -m <id>`);
@@ -484,6 +490,9 @@ async function listModels(): Promise<void> {
   }
 }
 
+/** A path under the home directory as `~/…`. */
+const tilde = (p: string) => (p.startsWith(os.homedir() + path.sep) ? "~" + p.slice(os.homedir().length) : p);
+
 /** A model or effort chosen in the session becomes the default in the user's config file. */
 function remember(patch: { provider?: string; model?: string; effort?: string }): void {
   try {
@@ -494,10 +503,11 @@ function remember(patch: { provider?: string; model?: string; effort?: string })
 }
 
 /** /model <id> or <provider>/<id>: the same conversation, from the next task. False when it failed. */
-function switchModel(arg: string): boolean {
-  const { provider: name, model: id } = splitModel(arg);
+function switchModel(arg: string, fresh = false): boolean {
+  const { provider: given, model: id } = splitModel(arg);
+  const name = given ?? providerName;
   if (!id) return console.log(c.red("which model? /model <id> or <provider>/<id>")), false;
-  if (!name || name === providerName) return reconfigure({ model: providerName === "anthropic" ? resolveModel(id) : id }), true;
+  if (!fresh && name === providerName) return reconfigure({ model: providerName === "anthropic" ? resolveModel(id) : id }), true;
   try {
     // createProvider gives undefined for anthropic: the Agent's own default then applies.
     const next = createProvider(name, env);
@@ -575,6 +585,8 @@ async function main() {
 
   const warn = (text: string) => ({ text, tone: "warn" as const });
   const useTui = !opt.plain && env.TERM !== "dumb";
+  // No key for any provider and none asked for: the TUI starts with the setup.
+  const firstRun = useTui && !credentials && !opt.provider && !opt.model && !env.ARK_API_KEY && !env.VOLCENGINE_API_KEY && !env.OPENAI_API_KEY;
   const anthropicCompat = compat && providerName === "anthropic";
   await printBanner(
     [
@@ -589,7 +601,7 @@ async function main() {
         : [
             ...(baseURL() ? [{ label: "api", text: safe(baseURL()!) }] : []),
             ...(compat ? [{ text: COMPAT_NOTE, tone: "muted" as const }] : []),
-            ...(credentials ? [] : [warn("no credentials found — to fix, either:"), warn("  set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN)"), warn("  or run: ant auth login")]),
+            ...(credentials || firstRun ? [] : [warn("no credentials found — to fix, either:"), warn("  set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN)"), warn("  or run: ant auth login")]),
           ]),
       ...(useTui ? [] : [{ text: "" }, { text: "type / for commands · Ctrl+C interrupts", tone: "muted" as const }]),
     ],
@@ -598,7 +610,7 @@ async function main() {
   interactive = true;
   void agent.provider.warm?.(); // connect while the user types: a cold TLS connection can take seconds
   if (!opt.session && !sessionId) newSession();
-  if (useTui) return runTui();
+  if (useTui) return runTui(firstRun);
   for (;;) {
     let line: string;
     console.log();
@@ -650,7 +662,7 @@ function models(): Promise<ModelChoice[]> {
 const modelInfo = () => known.find((m) => m.provider === providerName && m.id === agent.model);
 
 /** The interactive session on the TUI (see interactive.ts). */
-async function runTui(): Promise<void> {
+async function runTui(firstRun = false): Promise<void> {
   const ui = new Interactive(
     {
       start: (content) => {
@@ -665,6 +677,19 @@ async function runTui(): Promise<void> {
         contextWindow: modelInfo()?.contextWindow,
       }),
       models,
+      setup: async ({ provider: name, key, save: keep }) => {
+        const variable = KEY_VARS[name];
+        env[variable] = key;
+        const out = [];
+        if (keep) {
+          const file = saveCredential(pureHome(), variable, key);
+          out.push(`saved ${variable} to ${tilde(file)}` + (process.platform === "win32" ? " (in your user profile)" : " with permissions 0600, so only you can read it"));
+        } else out.push(`${variable} is set for this session only; nothing was written to disk`);
+        if (!switchModel(`${name}/${DEFAULT_MODELS[name]}`, true)) throw new Error(`cannot use ${variable}`);
+        remember({ provider: name, model: agent.model });
+        catalog = null;
+        return [...out, `provider ${name} saved to ${tilde(userConfigFile(pureHome()))}; now pick the default model`];
+      },
       efforts: () => (compat && providerName === "anthropic" ? undefined : modelInfo()?.efforts),
       command,
       reset: () => {
@@ -697,6 +722,7 @@ async function runTui(): Promise<void> {
       },
       historyFile: path.join(env.PURE_HOME || path.join(os.homedir(), ".pure"), "history.jsonl"), mode: opt.yes || (allowed.has("write") && allowed.has("exec")) ? "auto" : allowed.has("write") ? "accept-edits" : (config.mode ?? "ask"),
       theme: config.theme,
+      ...(firstRun ? { firstRun: { home: pureHome() } } : {}),
     },
   );
   tui = ui;
