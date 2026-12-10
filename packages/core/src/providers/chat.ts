@@ -1,0 +1,139 @@
+// OpenAI Chat Completions over fetch: for OpenAI-compatible hosts (Volcengine Ark, DeepSeek, Kimi, GLM, Qwen,
+// vLLM, Ollama, ...). Thinking arrives as `reasoning_content` (or `reasoning`) and goes back the same way.
+import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
+import type { ModelMessage } from "../types.js";
+import { familyOf, ownThinking, resultText, toMessage, turnStart, type Draft } from "./common.js";
+import { events, json, ProviderError, send, type HttpOptions } from "./http.js";
+
+export interface ChatProviderOptions extends Omit<HttpOptions, "provider"> {
+  /** Name shown in errors and status. Default "openai-compatible". */
+  name?: string;
+  /**
+   * Send the effort as `reasoning_effort`. Default true. A host that rejects it (a 400 naming the field) is
+   * asked again without it, and it is left out from then on.
+   */
+  reasoningEffort?: boolean;
+}
+
+type ChatMessage = Record<string, unknown> & { role: string };
+interface Chunk {
+  id?: string;
+  model?: string;
+  choices?: { delta?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] }; finish_reason?: string | null }[];
+  usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } } | null;
+}
+
+const PROTOCOL = "chat";
+
+/** pure's conversation as Chat Completions messages. */
+export function toChatMessages(req: ModelRequest): ChatMessage[] {
+  const out: ChatMessage[] = [{ role: "system", content: req.system }];
+  const start = turnStart(req.messages);
+  req.messages.forEach((m, i) => {
+    if (typeof m.content === "string") return void out.push({ role: m.role, content: m.content });
+    if (!Array.isArray(m.content)) return;
+    if (m.role === "user") {
+      const parts: unknown[] = [];
+      for (const b of m.content) {
+        if (b.type === "tool_result") out.push({ role: "tool", tool_call_id: b.tool_use_id, content: resultText(b.content) });
+        else if (b.type === "text") parts.push({ type: "text", text: b.text });
+        else if (b.type === "image" && b.source.type === "base64") parts.push({ type: "image_url", image_url: { url: `data:${b.source.media_type};base64,${b.source.data}` } });
+      }
+      if (parts.length) out.push({ role: "user", content: parts.every((p) => (p as { type: string }).type === "text") ? parts.map((p) => (p as { text: string }).text).join("\n") : parts });
+      return;
+    }
+    let text = "";
+    let reasoning = "";
+    const calls: unknown[] = [];
+    for (const b of m.content) {
+      if (b.type === "text") text += b.text;
+      // Reasoning goes back within the turn that produced it (models like DeepSeek expect it during tool use).
+      else if (b.type === "thinking" && i > start && ownThinking(b, PROTOCOL) !== undefined) reasoning += b.thinking;
+      else if (b.type === "tool_use") calls.push({ id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(b.input ?? {}) } });
+    }
+    out.push({ role: "assistant", content: text || (calls.length ? null : ""), ...(reasoning ? { reasoning_content: reasoning } : {}), ...(calls.length ? { tool_calls: calls } : {}) });
+  });
+  return out;
+}
+
+export class ChatProvider implements Provider {
+  readonly name: string;
+  private readonly http: HttpOptions;
+  private effort: boolean;
+
+  constructor(options: ChatProviderOptions) {
+    this.name = options.name ?? "openai-compatible";
+    this.http = { ...options, provider: this.name };
+    this.effort = options.reasoningEffort !== false;
+  }
+
+  body(req: ModelRequest) {
+    return {
+      model: req.model,
+      messages: toChatMessages(req),
+      ...(req.tools.length
+        ? { tools: req.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: { ...t.inputSchema, type: "object" } } })) }
+        : {}),
+      max_tokens: req.maxTokens,
+      ...(this.effort ? { reasoning_effort: req.effort } : {}),
+      stream: true,
+      stream_options: { include_usage: true },
+    };
+  }
+
+  async sample(req: ModelRequest, ctx: SampleContext): Promise<ModelMessage> {
+    let res: Response;
+    try {
+      res = await send(this.http, "/chat/completions", { body: this.body(req) }, ctx);
+    } catch (err) {
+      if (!(this.effort && err instanceof ProviderError && err.status === 400 && /reasoning_effort/.test(err.message))) throw err;
+      this.effort = false;
+      res = await send(this.http, "/chat/completions", { body: this.body(req) }, ctx);
+    }
+    const d: Draft = { model: req.model, thinking: "", text: "", calls: [], stop: "end_turn", usage: { input: 0, output: 0, cached: 0 } };
+    const byIndex = new Map<number, Draft["calls"][number]>();
+    for await (const ev of events(this.http, res, ctx.signal)) {
+      const chunk = json<Chunk>(this.http, ev.data);
+      d.id ??= chunk.id;
+      if (chunk.model) d.model = chunk.model;
+      // Some hosts send usage twice (on the last choice and on a final empty chunk): the last one counts.
+      if (chunk.usage) d.usage = { input: chunk.usage.prompt_tokens ?? 0, output: chunk.usage.completion_tokens ?? 0, cached: chunk.usage.prompt_tokens_details?.cached_tokens ?? 0 };
+      const choice = chunk.choices?.[0];
+      const delta = choice?.delta;
+      const thought = delta?.reasoning_content ?? delta?.reasoning;
+      if (thought) {
+        d.thinking += thought;
+        if (req.showThinking) ctx.emit({ type: "thinking", delta: thought });
+      }
+      if (delta?.content) {
+        d.text += delta.content;
+        ctx.emit({ type: "text", delta: delta.content });
+      }
+      for (const tc of delta?.tool_calls ?? []) {
+        const n = tc.index ?? 0;
+        if (!byIndex.has(n)) byIndex.set(n, { name: "", args: "" });
+        const call = byIndex.get(n)!;
+        if (tc.function?.name) call.name += tc.function.name;
+        if (tc.function?.arguments) call.args += tc.function.arguments;
+      }
+      if (choice?.finish_reason === "length") d.stop = "max_tokens";
+      else if (choice?.finish_reason === "content_filter") d.stop = "refusal";
+    }
+    d.calls = [...byIndex.entries()].sort(([a], [b]) => a - b).map(([, c]) => c);
+    return toMessage(PROTOCOL, d, req.messages);
+  }
+
+  async listModels(signal: AbortSignal = new AbortController().signal): Promise<ModelInfo[]> {
+    const res = await send(this.http, "/models", { method: "GET" }, { signal, emit: () => {} });
+    const body = (await res.json()) as { data?: Record<string, any>[] };
+    return (body.data ?? []).map((m) => ({
+      id: String(m.id),
+      provider: this.name,
+      family: familyOf(String(m.id)),
+      ...(typeof m.name === "string" ? { name: m.name } : {}),
+      ...(m.context_window || m.context_length ? { contextWindow: Number(m.context_window ?? m.context_length) } : {}),
+      ...(m.max_output_tokens ? { maxOutputTokens: Number(m.max_output_tokens) } : {}),
+      ...(Array.isArray(m.effort?.supported_levels) ? { efforts: m.effort.supported_levels.map(String) } : {}),
+    }));
+  }
+}

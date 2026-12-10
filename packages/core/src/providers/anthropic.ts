@@ -1,7 +1,8 @@
 // Anthropic Messages, through the official SDK. The log format is this API's own, so nothing is converted.
 import Anthropic from "@anthropic-ai/sdk";
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
-import type { ModelMessage } from "../types.js";
+import type { ContentBlockParam, MessageParam, ModelMessage } from "../types.js";
+import { isForeign } from "./common.js";
 
 export interface AnthropicProviderOptions {
   /** Default: `new Anthropic()`, which reads ANTHROPIC_API_KEY and friends. */
@@ -11,6 +12,20 @@ export interface AnthropicProviderOptions {
    * output_config (effort), cache_control, betas, fallbacks and eager_input_streaming. Default false.
    */
   compat?: boolean;
+}
+
+/**
+ * The history without thinking that another provider wrote (its signature would be rejected). Returned as is
+ * when there is none, so an Anthropic-only conversation is sent unchanged.
+ */
+function withoutForeignThinking(messages: MessageParam[]): MessageParam[] {
+  const foreign = (m: MessageParam) => Array.isArray(m.content) && m.content.some(isForeign);
+  if (!messages.some(foreign)) return messages;
+  return messages.map((m) => {
+    if (!foreign(m)) return m;
+    const content = (m.content as ContentBlockParam[]).filter((b) => !isForeign(b));
+    return { ...m, content: content.length ? content : [{ type: "text" as const, text: "(no output)" }] } as MessageParam;
+  });
 }
 
 export class AnthropicProvider implements Provider {
@@ -50,7 +65,7 @@ export class AnthropicProvider implements Provider {
       model: req.model,
       max_tokens: req.maxTokens,
       system: req.system,
-      messages: req.messages,
+      messages: withoutForeignThinking(req.messages),
       ...(req.tools.length
         ? {
             tools: req.tools.map((t) => ({
