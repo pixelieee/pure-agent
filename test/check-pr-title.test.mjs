@@ -10,6 +10,11 @@ describe("check-pr-title", () => {
       "ci: check action pins by parsing yaml",
       "feat(core)!: rename edit parameters",
       "docs: explain `pure -p` in the readme",
+      "fix: TypeScript errors in the cli build",
+      "fix(core): Windows paths with 8.3 short names",
+      "feat!: drop Node 18",
+      "fix(core): " + "x".repeat(61), // exactly 72
+      'Revert "fix(core): stop the whole process tree"',
     ])
       assert.equal(checkTitle(t), null, t);
   });
@@ -21,7 +26,10 @@ describe("check-pr-title", () => {
       ["Fix(core): stop it", /type\(scope\)/],
       ["fix(Core): stop it", /type\(scope\)/],
       ["fix(core):stop it", /type\(scope\)/],
-      ["fix(core): Stop the process tree", /lower case/],
+      ["fix(core): " + "x".repeat(62), /72 characters/], // 73
+      ["fix(): empty scope", /type\(scope\)/],
+      ["fix(core): two\nlines", /type\(scope\)/],
+      ["fix(core): trailing ", /spaces/],
       ["fix(core): stop the process tree.", /full stop/],
       [" fix(core): stop it", /spaces/],
       ["fix(core): " + "x".repeat(70), /72 characters/],

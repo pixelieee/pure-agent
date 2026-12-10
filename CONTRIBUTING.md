@@ -30,7 +30,9 @@ opencode, kimi-code and hermes 20, pi 19, gemini-cli 18, goose 16; cline 8 and c
 - **summary**: imperative ("stop …", not "Stops …"), starting in lower case; names and acronyms keep their case
   (`UTF-8`, `YAML`, `CI`). No full stop; the whole title is at most 72 characters.
 
-`scripts/check-pr-title.mjs` checks this in CI, and again when the title is edited.
+`scripts/check-pr-title.mjs` checks the shape in CI, and again when the title is edited; whether the summary is
+imperative and in the right case is for review, since a summary may start with a name. Titles from GitHub's revert
+button (`Revert "…"`) pass as they are.
 
 Issues are different: the title is one plain sentence that states the problem or the need ("Symlinks can read or
 write outside the working directory"), and labels carry the rest, as in opencode and hermes:
