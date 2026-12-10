@@ -98,18 +98,25 @@ function track(pid: number): void {
 }
 
 /**
- * Variables that look like credentials: a name that is, or ends in "_" plus, API_KEY, APIKEY, TOKEN,
- * SECRET, SECRET_KEY, ACCESS_KEY, PRIVATE_KEY or PASSWORD (GITHUB_TOKEN, AWS_SECRET_ACCESS_KEY,
- * NPM_TOKEN), and everything starting with ANTHROPIC_ or OPENAI_ (the agent's own provider settings).
- * Case-insensitive, as Windows names are.
+ * Variables that look like credentials, matched case-insensitively (Windows names are):
+ * - a name that is, or ends in "_" plus, API_KEY, APIKEY, TOKEN, AUTHTOKEN, SECRET, SECRET_KEY,
+ *   ACCESS_KEY, PRIVATE_KEY, PAT, CREDENTIALS or CONNECTION_STRING (GITHUB_TOKEN, NPM_TOKEN,
+ *   AWS_SECRET_ACCESS_KEY, GITHUB_PAT), or ends in "__AUTH" (NPM_CONFIG__AUTH);
+ * - a name ending in PASSWORD, with or without "_" (DB_PASSWORD, PGPASSWORD);
+ * - everything starting with ANTHROPIC_ or OPENAI_ (the agent's own provider settings).
+ * MAX_TOKENS, TOKENIZERS_PARALLELISM and OAUTH_TOKEN_URL don't match.
  */
-const SECRET_ENV = /(?:^|_)(?:API_?KEY|TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD)$|^(?:ANTHROPIC|OPENAI)_/i;
+const SECRET_ENV =
+  /(?:^|_)(?:API_?KEY|(?:AUTH)?TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PAT|CREDENTIALS|CONNECTION_STRING)$|__AUTH$|PASSWORD$|^(?:ANTHROPIC|OPENAI)_/i;
 
 export interface LocalExecutorOptions {
   /**
    * Shell commands get this process's environment minus variables that look like credentials (see
-   * SECRET_ENV above), so a command can't print the agent's keys into the log. List names to pass
-   * some of them anyway (case-insensitive), or `true` to pass the whole environment unfiltered.
+   * SECRET_ENV above), so a command that prints its environment doesn't put the agent's keys in the
+   * log. This only prevents accidental leaks: a command that goes looking can still find them (on
+   * Linux, `cat /proc/$PPID/environ`). List names to pass some of them anyway (case-insensitive), or
+   * `true` to pass the whole environment unfiltered. An Agent uses a default LocalExecutor; to change
+   * this, pass your own: `new Agent({ executor: new LocalExecutor(cwd, { passSecrets: ["GH_TOKEN"] }) })`.
    */
   passSecrets?: boolean | string[];
 }
@@ -125,13 +132,17 @@ function childEnv(pass: boolean | string[] = false): NodeJS.ProcessEnv | undefin
 }
 
 /**
- * PowerShell -Command exits 1, not the native exit code, when the last command failed. Appended to
- * the command on its own lines (after a blank one, so a trailing backtick or comment can't swallow
- * it): on failure, exit with $LASTEXITCODE when it is a non-zero number, else 1. A command that
- * succeeded, or ended in its own `exit`, is unaffected. No quotes or "#>" here, so an unclosed string
- * or block comment in the command stays a parse error rather than closing on this text.
+ * PowerShell -Command exits 1, not the native exit code, when the last command failed. This suffix
+ * goes after the command: on failure, it sets the exit code to $LASTEXITCODE when that is a non-zero
+ * number, else 1. A command that succeeded, or ended in its own `exit`, is unaffected.
+ * - The ";" line ends the command's last statement, so an unfinished one ("$x =", "Get-Date |")
+ *   stays a parse error instead of merging with the next line; a trailing comment or backtick can't
+ *   swallow it either. No quotes or "#>", so an unclosed string or block comment stays an error too.
+ * - SetShouldExit, not `exit`: `exit` would drop formatted output that hasn't been printed yet.
+ * - It has to run in the same script as the command, to see $?, so a top-level Write-Error, which
+ *   PowerShell 5.1 labels with the whole script's text, shows this suffix in that label as well.
  */
-const PS_EXIT = "\n\nif (-not $?) { if ($LASTEXITCODE -is [int] -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE } exit 1 }";
+const PS_EXIT = "\n;\nif (-not $?) { $host.SetShouldExit($(if ($LASTEXITCODE -is [int] -and $LASTEXITCODE -ne 0) { $LASTEXITCODE } else { 1 })) }";
 
 function isOutside(root: string, target: string): boolean {
   const rel = path.relative(root, target);

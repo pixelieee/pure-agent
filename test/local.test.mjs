@@ -32,6 +32,26 @@ describe("exit codes", () => {
     assert.equal(await code("exit 9"), 9);
   });
 
+  test("output printed before a failure is kept", { skip: !IS_WINDOWS }, async () => {
+    fs.mkdirSync(at("listing"), { recursive: true });
+    fs.writeFileSync(at("listing", "listed.txt"), "x\n");
+    let r = await exec.exec("Get-ChildItem listing | Select-Object Name,Length; cmd /c exit 4");
+    assert.equal(r.exitCode, 4);
+    assert.match(r.stdout, /listed\.txt/);
+    r = await exec.exec("[pscustomobject]@{PureCol=42}; Get-Item -LiteralPath nothing-here-xyz");
+    assert.equal(r.exitCode, 1);
+    assert.match(r.stdout, /PureCol[\s\S]*42/);
+  });
+
+  test("an unfinished command is still a parse error", { skip: !IS_WINDOWS }, async () => {
+    let r = await exec.exec("Get-Date |");
+    assert.equal(r.exitCode, 1);
+    assert.match(r.stderr, /empty pipe element/);
+    r = await exec.exec("$x =");
+    assert.equal(r.exitCode, 1);
+    assert.match(r.stderr, /value expression/);
+  });
+
   test("bash exit codes come through", { skip: IS_WINDOWS }, async () => {
     assert.equal(await code("exit 5"), 5);
   });
@@ -39,16 +59,29 @@ describe("exit codes", () => {
 
 describe("shell environment", () => {
   const names = { PURE_TEST_API_KEY: "dummy-key", PURE_TEST_TOKEN: "dummy-token", ANTHROPIC_PURE_TEST: "dummy-anth", PURE_TEST_PLAIN: "visible" };
-  Object.assign(process.env, names);
-  after(() => Object.keys(names).forEach((n) => delete process.env[n]));
-  const show = async (e) => {
-    const vars = Object.keys(names);
+  // More secret-looking names (all hidden) and lookalikes that aren't secrets (all passed).
+  const hidden = ["PGPASSWORD", "NPM_CONFIG__AUTH", "NPM_CONFIG__AUTHTOKEN", "GITHUB_PAT", "PURE_TEST_CREDENTIALS", "PURE_TEST_CONNECTION_STRING"];
+  const kept = ["TOKENIZERS_PARALLELISM", "PURE_TEST_TOKEN_URL", "MAX_TOKENS"];
+  const saved = Object.fromEntries([...Object.keys(names), ...hidden, ...kept].map((n) => [n, process.env[n]]));
+  Object.assign(process.env, names, Object.fromEntries([...hidden, ...kept].map((n) => [n, "dummy"])));
+  after(() => {
+    for (const [n, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[n];
+      else process.env[n] = v;
+    }
+  });
+  const show = async (e, vars = Object.keys(names)) => {
     const cmd = IS_WINDOWS ? `Write-Output "${vars.map((v) => `[$env:${v}]`).join("")}"` : `echo "${vars.map((v) => `[$${v}]`).join("")}"`;
     return (await e.exec(cmd)).stdout.trim();
   };
 
   test("credential-like variables are kept from the shell; others pass", async () => {
     assert.equal(await show(exec), "[][][][visible]");
+  });
+
+  test("the rule catches other credential names, and not lookalikes", async () => {
+    assert.equal(await show(exec, hidden), "[]".repeat(hidden.length));
+    assert.equal(await show(exec, kept), "[dummy]".repeat(kept.length));
   });
 
   test("passSecrets lets named variables, or all, through", async () => {
