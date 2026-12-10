@@ -11,7 +11,7 @@
   "scripts": {
     "build": "tsc -b packages/core packages/team packages/cli packages/bench",
     "clean": "tsc -b --clean packages/core packages/team packages/cli packages/bench",
-    "test": "npm run build && node --test test/*.test.mjs"
+    "test": "npm run build && node --test --test-timeout=60000 test/*.test.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

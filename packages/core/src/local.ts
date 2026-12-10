@@ -231,7 +231,18 @@ export class LocalExecutor implements Executor {
   }
 
   async readFile(p: string, opts: { lossy?: boolean } = {}): Promise<string> {
-    const bytes = await fsp.readFile(p);
+    // O_NONBLOCK: a plain open of a FIFO waits for a writer, holding a libuv pool thread (and the
+    // process) until one comes, even after the caller gave up. A FIFO, socket or device is refused:
+    // it can block or never end (/dev/zero). A directory still fails below with EISDIR.
+    const fh = await fsp.open(p, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+    let bytes: Buffer;
+    try {
+      const st = await fh.stat();
+      if (!st.isFile() && !st.isDirectory()) throw new ToolError("not a regular file (a FIFO, socket or device). Use the shell to read it.");
+      bytes = await fh.readFile();
+    } finally {
+      await fh.close();
+    }
     // By default refuse rather than decode lossily: an edit would write U+FFFD back over every byte
     // that isn't valid UTF-8 (a Latin-1 "é", a GBK file). ignoreBOM keeps a BOM, so writes keep it.
     try {
