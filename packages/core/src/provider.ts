@@ -35,6 +35,10 @@ export interface ModelInfo {
   maxOutputTokens?: number;
   /** Effort levels the model accepts, when the API says. */
   efforts?: string[];
+  /** False for a model that doesn't reason (no effort setting, no thinking). */
+  reasoning?: boolean;
+  /** Release time, seconds since the epoch, when the API says. */
+  created?: number;
 }
 
 export interface Provider {

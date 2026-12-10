@@ -62,7 +62,8 @@ export async function stubServer(handler) {
       const step = await handler(r, requests.length);
       if (step.sse) {
         res.writeHead(step.status ?? 200, { "content-type": "text/event-stream", ...step.headers });
-        for (const ev of step.sse) res.write(`data: ${typeof ev === "string" ? ev : JSON.stringify(ev)}\n\n`);
+        // Objects with a Responses-style `type` also get an `event:` line, as OpenAI sends them.
+        for (const ev of step.sse) res.write(`${typeof ev?.type === "string" ? `event: ${ev.type}\n` : ""}data: ${typeof ev === "string" ? ev : JSON.stringify(ev)}\n\n`);
         if (step.cut) return setTimeout(() => res.socket.destroy(), 20);
         return res.end();
       }
