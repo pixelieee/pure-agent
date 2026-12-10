@@ -183,7 +183,10 @@ export class Agent {
 
   /** A new agent with the same configuration and an empty log. */
   fork(overrides: AgentOptions = {}): Agent {
-    return new Agent({ ...this.options, provider: this.provider, executor: this.executor, log: undefined, replay: undefined, ...overrides });
+    // A fork shares the provider unless it brings its own: a provider, a client, or compat for the Anthropic one.
+    const own = overrides.client !== undefined || (overrides.compat !== undefined && this.provider instanceof AnthropicProvider);
+    const provider = overrides.provider ?? (own ? undefined : this.provider);
+    return new Agent({ ...this.options, executor: this.executor, log: undefined, replay: undefined, ...overrides, provider });
   }
 
   /**
