@@ -3,7 +3,7 @@
 // running tool cards) is drawn by `live()` on every frame. The event types mirror @pure-agent/core's
 // Envelope structurally, so this package does not depend on core.
 import {
-  assistantText, duration, errorBlock, interruptNotice, plainText, thinkingBlock, toolCard, turnFooter, userBlock,
+  assistantText, duration, editHunks, errorBlock, interruptNotice, plainText, thinkingBlock, toolCard, turnFooter, userBlock,
   type Look, type TextRenderer, type ToolCardData,
 } from "./blocks.js";
 
@@ -24,6 +24,10 @@ export interface TranscriptOptions {
   /** The top-level agent's name; events of nested agents only feed approvals. */
   root?: string;
   now?: () => number;
+  /** The text of a file now (undefined when unreadable), so edit and write cards show real line numbers. */
+  read?: (path: string) => string | undefined;
+  /** Language of shell commands (`sh`, `ps1`), for colouring them. */
+  shell?: string;
 }
 
 interface Card extends ToolCardData {
@@ -52,6 +56,18 @@ export class Transcript {
   constructor(private readonly o: TranscriptOptions) {
     this.root = o.root ?? "agent";
     this.now = o.now ?? Date.now;
+  }
+
+  /** The change an edit or write makes, read from the file before it runs. */
+  private hunksOf(name: string, input: unknown) {
+    const path = (input as { path?: unknown } | null)?.path;
+    if ((name !== "edit" && name !== "write") || typeof path !== "string" || !this.o.read) return undefined;
+    return editHunks(name, input, this.o.read(path));
+  }
+
+  /** The hunks of a running edit or write card, for its approval prompt. */
+  hunks(id: string) {
+    return this.cards.find((c) => c.id === id)?.hunks;
   }
 
   /** True while text, thinking or a tool card is still in progress. */
@@ -97,7 +113,7 @@ export class Transcript {
       case "tool_call":
         this.endThinking(time);
         this.flushText();
-        this.cards.push({ id: e.id, name: e.name, input: e.input, state: "running", start: time });
+        this.cards.push({ id: e.id, name: e.name, input: e.input, state: "running", start: time, hunks: this.hunksOf(e.name, e.input) });
         return;
       case "approval_request":
         this.card(e.id, (c) => (c.state = "waiting"));
@@ -167,7 +183,7 @@ export class Transcript {
     const rows: string[] = [];
     if (this.thinking) rows.push("", t.fg("muted", t.italic(`${g.thinking} Thinking ${duration(this.now() - this.thinking.start, false)}`)));
     if (this.text.trim()) rows.push("", ...assistantText(this.text.trimEnd(), width, this.o.look, this.o.render ?? plainText));
-    for (const c of this.cards) rows.push("", ...toolCard({ ...c, ms: this.now() - c.start }, width, this.o.look, { frame }));
+    for (const c of this.cards) rows.push("", ...toolCard({ ...c, ms: this.now() - c.start }, width, this.o.look, { frame, shell: this.o.shell }));
     // Right under a thinking line that was just committed, the first live block starts without a gap.
     return this.glued && rows[0] === "" ? rows.slice(1) : rows;
   }
@@ -179,9 +195,9 @@ export class Transcript {
 
   private commitCard(c: Card): void {
     const w = this.o.width();
-    const rows = toolCard(c, w, this.o.look);
-    const full = toolCard(c, w, this.o.look, { expanded: true });
-    if (full.length > rows.length) this.collapsed = () => toolCard(c, this.o.width(), this.o.look, { expanded: true });
+    const rows = toolCard(c, w, this.o.look, { shell: this.o.shell });
+    const full = toolCard(c, w, this.o.look, { expanded: true, shell: this.o.shell });
+    if (full.length > rows.length) this.collapsed = () => toolCard(c, this.o.width(), this.o.look, { expanded: true, shell: this.o.shell });
     this.block(rows);
   }
 

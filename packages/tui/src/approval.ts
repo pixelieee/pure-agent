@@ -1,7 +1,9 @@
 // The approval prompt. It takes the place of the input area while a write or a command waits: a bold
 // question, the command or the diff, then `❯ 1. Yes` / `2. Yes, always …` / `3. No, tell pure why`,
 // answered with y, a, n, the digits, or ↑↓ and Enter. "No" opens a one-line field for the reason.
-import { lineDiff, safe, type Look } from "./blocks.js";
+import { editHunks, safe, type Look } from "./blocks.js";
+import { diffView, type DiffRow } from "./diff.js";
+import { highlight } from "./highlight.js";
 import type { Key } from "./keys.js";
 import { hints } from "./status.js";
 import { stringWidth, truncate } from "./width.js";
@@ -54,7 +56,12 @@ export class ApprovalPrompt {
   /** The reason being typed after choosing "No". */
   reason: string | null = null;
 
-  constructor(readonly request: ApprovalRequest, private readonly look: Look) {}
+  constructor(
+    readonly request: ApprovalRequest,
+    private readonly look: Look,
+    /** File-numbered hunks of an edit or write (see editHunks), and the shell's language for colouring a command. */
+    private readonly opts: { hunks?: DiffRow[][]; shell?: string } = {},
+  ) {}
 
   /** What option 2 allows: `'git diff' this session`, or all edits. */
   get alwaysLabel(): string {
@@ -104,13 +111,12 @@ export class ApprovalPrompt {
     const path = safe(field(input, "path"));
     const question = name === "shell" ? "Run this command?" : name === "edit" ? `Edit ${path}?` : name === "write" ? `Write ${path}?` : `Allow ${safe(name)}?`;
     let preview: string[];
-    if (name === "shell") preview = safe(field(input, "command")).split("\n").map((l, i) => t.fg("muted", i ? "    " : "  $ ") + l);
-    else if (name === "edit" || name === "write") {
-      const diff = name === "edit" ? lineDiff(field(input, "old_text"), field(input, "new_text")) : lineDiff("", field(input, "content"));
-      preview = diff.map(({ op, text }) => {
-        const row = `  ${op === "-" ? g.diffDel : op} ${safe(text)}`;
-        return op === "+" ? t.fg("diffAdd", row) : op === "-" ? t.fg("diffDel", row) : t.fg("muted", row);
-      });
+    if (name === "shell") {
+      const cmd = safe(field(input, "command")).split("\n");
+      preview = highlight(cmd, this.opts.shell, t).map((l, i) => t.fg("muted", i ? "    " : "  $ ") + l);
+    } else if (name === "edit" || name === "write") {
+      const hunks = this.opts.hunks ?? editHunks(name, input);
+      preview = diffView(hunks, Math.max(1, width - 2), this.look, { lang: /\.(\w+)$/.exec(path)?.[1] }).map((r) => "  " + r);
     } else preview = [t.fg("muted", "  " + safe(JSON.stringify(input)))];
 
     const options = ["Yes", this.alwaysLabel, "No, tell pure why"].map((label, i) => {

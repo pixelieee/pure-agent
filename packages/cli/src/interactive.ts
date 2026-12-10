@@ -31,6 +31,10 @@ export interface InteractiveOptions {
   historyFile?: string;
   /** The working directory, for @file mentions. */
   cwd?: string;
+  /** The text of a file in the working directory, for edit cards with real line numbers. */
+  read?: (path: string) => string | undefined;
+  /** The shell commands run in ("bash", "PowerShell"), for colouring them. */
+  shell?: string;
 }
 
 const PLACEHOLDER: Record<Mode, string> = {
@@ -60,6 +64,7 @@ export class Interactive {
   private allowedTools = new Set<string>();
   private readonly completer: Completer;
   private ended = false;
+  private readonly shell?: string;
   private sheet = false;
   private exitArmed = 0;
   private frame = 0;
@@ -71,6 +76,7 @@ export class Interactive {
     const env = opts.env ?? process.env;
     const platform = opts.platform ?? process.platform;
     this.mode = opts.mode ?? "ask";
+    this.shell = opts.shell && (/powershell|pwsh/i.test(opts.shell) ? "ps1" : "sh");
     this.term = new Terminal({ env, platform, ...opts.terminal });
     this.look = {
       theme: createTheme(pickTheme(env.PURE_THEME as never, env, opts.theme), detectColorLevel(env, true)),
@@ -87,7 +93,7 @@ export class Interactive {
       files: opts.cwd === undefined ? undefined : () => repoFiles(opts.cwd!),
       onUpdate: () => this.draw(),
     });
-    this.transcript = new Transcript({ look: this.look, width: () => this.width, commit: (rows) => this.screen.commit(rows), render: markdown });
+    this.transcript = new Transcript({ look: this.look, width: () => this.width, commit: (rows) => this.screen.commit(rows), render: markdown, read: opts.read, shell: this.shell });
   }
 
   private get width(): number {
@@ -180,7 +186,7 @@ export class Interactive {
     if (e.type === "user" && e.steer) this.queued.shift();
     if (e.type === "approval_request") {
       if (this.mode === "plan") this.run?.run.send({ type: "approve", id: e.id, allow: false, reason: PLAN_DENIAL });
-      else this.approvals.push(new ApprovalPrompt(e, this.look));
+      else this.approvals.push(new ApprovalPrompt(e, this.look, { hunks: this.transcript.hunks(e.id), shell: this.shell }));
     }
     this.draw();
   }

@@ -1,7 +1,9 @@
 // Transcript blocks: the user band, assistant prose, the thinking line, tool cards, the interrupt
 // notice and the turn footer. Each takes the drawable width (terminal columns − 1, since the last
 // column is never written) and returns finished rows; nothing here writes to the terminal.
+import { diffHunks, diffView, type DiffRow } from "./diff.js";
 import type { Glyphs } from "./glyphs.js";
+import { highlight } from "./highlight.js";
 import { fit, wrap } from "./layout.js";
 import type { Theme } from "./theme.js";
 import { clusterWidth, graphemes, stringWidth, truncate } from "./width.js";
@@ -105,10 +107,13 @@ export interface ToolCardData {
   output?: string;
   /** How long it ran, once finished. */
   ms?: number;
+  /** For edit and write: the change as hunks numbered by the file's real lines (see editHunks). */
+  hunks?: DiffRow[][];
 }
 
 const str = (o: Record<string, unknown>, k: string) => (typeof o[k] === "string" ? (o[k] as string) : "");
 const oneLine = (s: string) => safe(s).replace(/\s+/g, " ").trim();
+const extension = (path: string) => /\.([\w]+)$/.exec(path)?.[1];
 const lines = (s: string) => (s ? s.replace(/\r?\n$/, "").split(/\r?\n/) : []);
 
 type DiffLine = { op: " " | "+" | "-"; text: string };
@@ -132,20 +137,40 @@ export function lineDiff(before: string, after: string): DiffLine[] {
   return out;
 }
 
-/** What a card says about a call: verb, target, detail rows (as diff or as plain text) and a note. */
-function describe(card: ToolCardData): { verb: string; target: string; diff?: DiffLine[]; detail: string[]; note: string } {
+/**
+ * The change an edit or write call makes, as hunks numbered by the file's lines. `before` is the
+ * file before the call; an edit's `old_text` is found in it and shown with 3 lines of context around.
+ * Without the file (or when the text is not found) the hunks are numbered from 1.
+ */
+export function editHunks(name: string, input: unknown, before?: string): DiffRow[][] {
+  const o = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const nl = (s: string) => s.replace(/\r\n/g, "\n");
+  if (name === "write") return diffHunks(nl(before ?? ""), nl(str(o, "content")));
+  const [old, neu, file] = [nl(str(o, "old_text")), nl(str(o, "new_text")), nl(before ?? "")];
+  const at = old ? file.indexOf(old) : -1;
+  if (at < 0) return diffHunks(old, neu);
+  const start = file.lastIndexOf("\n", at - 1) + 1;
+  const stop = file.indexOf("\n", at + old.length);
+  const end = stop < 0 ? file.length : stop;
+  const head = file.slice(0, start).split("\n").slice(0, -1).slice(-3);
+  const tail = end < file.length ? file.slice(end + 1).replace(/\n$/, "").split("\n").slice(0, 3) : [];
+  const region = file.slice(start, end);
+  const changed = file.slice(start, at) + neu + file.slice(at + old.length, end);
+  const first = file.slice(0, start).split("\n").length - head.length;
+  return diffHunks([...head, region, ...tail].join("\n"), [...head, changed, ...tail].join("\n"), 3, first, first);
+}
+
+/** What a card says about a call: verb, target, detail rows (as hunks or as plain text) and a note. */
+function describe(card: ToolCardData): { verb: string; target: string; diff?: DiffRow[][]; detail: string[]; note: string } {
   const o = (card.input && typeof card.input === "object" ? card.input : {}) as Record<string, unknown>;
   const out = card.output ?? "";
   const done = card.state === "ok";
   switch (card.name) {
-    case "edit": {
-      const diff = lineDiff(str(o, "old_text"), str(o, "new_text"));
-      const n = (op: string) => diff.filter((d) => d.op === op).length;
-      return { verb: "Edit", target: str(o, "path"), diff, detail: [], note: `+${n("+")} −${n("-")}` };
-    }
+    case "edit":
     case "write": {
-      const diff = lines(str(o, "content")).map((text) => ({ op: "+" as const, text }));
-      return { verb: "Write", target: str(o, "path"), diff, detail: [], note: `+${diff.length}` };
+      const diff = card.hunks ?? editHunks(card.name, card.input);
+      const n = (op: string) => diff.flat().filter((d) => d.op === op).length;
+      return { verb: card.name === "edit" ? "Edit" : "Write", target: str(o, "path"), diff, detail: [], note: card.name === "write" && !n("-") ? `+${n("+")}` : `+${n("+")} −${n("-")}` };
     }
     case "shell": {
       const exit = /^Exit code: (\S+)(.*)/.exec(out);
@@ -178,6 +203,8 @@ export interface ToolCardOptions {
   expanded?: boolean;
   /** Detail rows before collapsing (3; diffs 10). */
   max?: number;
+  /** Language of shell commands (`sh`, `ps1`), for colouring them. */
+  shell?: string;
 }
 
 /**
@@ -196,18 +223,16 @@ export function toolCard(card: ToolCardData, width: number, look: Look, opts: To
   // The metadata goes before the target is cut short.
   let right = meta ? "  " + t.fg("muted", meta) : "";
   if (stringWidth(head) + 12 + stringWidth(right) > width) right = "";
-  const rows = [truncate(head + truncate(oneLine(d.target), Math.max(1, width - stringWidth(head) - stringWidth(right)), g.ellipsis) + right, width, g.ellipsis)];
+  let target = truncate(oneLine(d.target), Math.max(1, width - stringWidth(head) - stringWidth(right)), g.ellipsis);
+  if (card.name === "shell" && opts.shell) target = highlight([target], opts.shell, t)[0];
+  const rows = [truncate(head + target + right, width, g.ellipsis)];
 
   // Detail: errors and denials replace the output; diffs keep their tint.
   let detail: string[];
   if (card.state === "error") detail = lines(safe(card.output ?? "")).map((l) => t.fg("error", l));
   else if (card.state === "denied") detail = [t.fg("warning", "Denied") + (card.output ? t.fg("muted", ` ${g.separator} ${oneLine(card.output)}`) : "")];
   else if (d.diff && card.state === "ok") {
-    const cell = Math.max(1, width - 5);
-    detail = d.diff.map(({ op, text }) => {
-      const row = fit(`${op === "-" ? g.diffDel : op} ${safe(text)}`, cell);
-      return op === "+" ? t.bg("diffAddBg", t.fg("diffAdd", row)) : op === "-" ? t.bg("diffDelBg", t.fg("diffDel", row)) : t.fg("muted", row);
-    });
+    detail = diffView(d.diff, Math.max(1, width - 5), look, { lang: extension(d.target) });
   } else {
     // Output that holds a unified diff (git diff) gets diff colours.
     const diff = d.detail.some((l) => l.startsWith("@@ "));
