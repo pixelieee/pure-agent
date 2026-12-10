@@ -1,8 +1,10 @@
 // Anthropic Messages, through the official SDK. The log format is this API's own, so nothing is converted.
 import Anthropic from "@anthropic-ai/sdk";
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
-import type { ContentBlockParam, MessageParam, ModelMessage } from "../types.js";
+import { fitEffort, type ContentBlockParam, type MessageParam, type ModelMessage } from "../types.js";
 import { isForeign } from "./common.js";
+
+const ANTHROPIC_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 export interface AnthropicProviderOptions {
   /** Default: `new Anthropic()`, which reads ANTHROPIC_API_KEY and friends. */
@@ -80,7 +82,8 @@ export class AnthropicProvider implements Provider {
         ? {}
         : {
             thinking: { type: "adaptive" as const, display: display as "omitted" | "summarized" },
-            output_config: { effort: req.effort },
+            // Claude has no minimal level: low is the least.
+            output_config: { effort: fitEffort(req.effort, ANTHROPIC_EFFORTS) as (typeof ANTHROPIC_EFFORTS)[number] },
             cache_control: { type: "ephemeral" as const },
             ...(req.fallbacks ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
           }),
@@ -100,7 +103,7 @@ export class AnthropicProvider implements Provider {
         ...(m.max_input_tokens ? { contextWindow: m.max_input_tokens } : {}),
         ...(m.max_tokens ? { maxOutputTokens: m.max_tokens } : {}),
         ...(effort?.supported
-          ? { efforts: (["low", "medium", "high", "xhigh", "max"] as const).filter((l) => effort[l]?.supported) }
+          ? { efforts: ANTHROPIC_EFFORTS.filter((l) => effort[l]?.supported) }
           : {}),
       });
     }

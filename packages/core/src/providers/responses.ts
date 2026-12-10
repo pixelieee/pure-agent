@@ -1,7 +1,7 @@
 // The OpenAI Responses API over fetch, stateless (store: false): every turn sends the whole conversation,
 // with the model's encrypted reasoning passed back so it keeps its train of thought across tool calls.
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
-import type { Effort, ModelMessage } from "../types.js";
+import { EFFORT_LEVELS, fitEffort, type Effort, type ModelMessage } from "../types.js";
 import { ownThinking, resultText, toMessage, type Draft } from "./common.js";
 import { events, json, ProviderError, send, warm, type HttpOptions } from "./http.js";
 
@@ -13,7 +13,6 @@ export interface ResponsesProviderOptions extends Omit<HttpOptions, "provider" |
 }
 
 const PROTOCOL = "responses";
-const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
 /** pure's conversation as Responses input items. */
 export function toResponsesInput(req: ModelRequest, reasoning = true): unknown[] {
@@ -50,9 +49,8 @@ export function toResponsesInput(req: ModelRequest, reasoning = true): unknown[]
 
 /** The supported effort nearest to `want` (the highest below it, else the lowest above), from a 400's message. */
 function nearestEffort(message: string, want: Effort): Effort | undefined {
-  const listed = EFFORTS.filter((e) => new RegExp(`'${e}'`).test(message.split(/supported values/i)[1] ?? ""));
-  const below = listed.filter((e) => EFFORTS.indexOf(e) <= EFFORTS.indexOf(want));
-  return below.at(-1) ?? listed[0];
+  const listed = EFFORT_LEVELS.filter((e) => new RegExp(`'${e}'`).test(message.split(/supported values/i)[1] ?? ""));
+  return listed.length ? fitEffort(want, listed) : undefined;
 }
 
 interface Item {
@@ -98,6 +96,22 @@ const CONTEXT: [RegExp, number][] = [
 /** Tokens of input an OpenAI model accepts, from its family; undefined when unknown. */
 export const contextWindowOf = (id: string): number | undefined => CONTEXT.find(([re]) => re.test(id))?.[1];
 
+/**
+ * Reasoning efforts by model family, which /models does not report either: the levels the API took
+ * in one request per level (December 2026). `none` is left out; pure has no such level.
+ */
+const EFFORTS: [RegExp, Effort[]][] = [
+  [/^gpt-5-pro/, ["high"]],
+  [/^gpt-5\.\d+-pro/, ["medium", "high", "xhigh"]],
+  [/^gpt-(6|5\.[6-9])/, ["low", "medium", "high", "xhigh", "max"]],
+  [/^gpt-5\.[2-5]/, ["low", "medium", "high", "xhigh"]],
+  [/^gpt-5\.1/, ["low", "medium", "high"]],
+  [/^gpt-5/, ["minimal", "low", "medium", "high"]],
+  [/^o\d/, ["low", "medium", "high"]],
+];
+/** Reasoning efforts an OpenAI model takes, from its family: none for a model that doesn't reason, undefined when unknown. */
+export const effortsOf = (id: string): Effort[] | undefined => (reasoningModel(id) ? EFFORTS.find(([re]) => re.test(id))?.[1] : []);
+
 export class ResponsesProvider implements Provider {
   readonly name: string;
   private readonly http: HttpOptions;
@@ -122,13 +136,18 @@ export class ResponsesProvider implements Provider {
       max_output_tokens: req.maxTokens,
       ...(this.reasons(req.model)
         ? {
-            reasoning: { effort: this.effortFor.get(req.model) ?? req.effort, ...(req.showThinking ? { summary: "auto" } : {}) },
+            reasoning: { effort: this.effort(req), ...(req.showThinking ? { summary: "auto" } : {}) },
             include: ["reasoning.encrypted_content"],
           }
         : {}),
       store: false,
       stream: true,
     };
+  }
+
+  /** The effort to send: the one the API asked for after a refusal, else the chosen one fitted to the family's levels. */
+  private effort(req: ModelRequest): Effort {
+    return this.effortFor.get(req.model) ?? fitEffort(req.effort, effortsOf(req.model));
   }
 
   /** Whether to send a reasoning setting: not to the GPT-4 generation, nor to a model that refused one. */
@@ -148,7 +167,7 @@ export class ResponsesProvider implements Provider {
         return this.sample(req, ctx);
       }
       // A model that doesn't take this effort level says which it does: use the nearest from now on.
-      const wanted = this.effortFor.get(req.model) ?? req.effort;
+      const wanted = this.effort(req);
       const rejected = err instanceof ProviderError && err.status === 400 && err.message.includes(`'${wanted}' is not supported`);
       const effort = rejected ? nearestEffort(err.message, req.effort) : undefined;
       if (!effort || this.effortFor.has(req.model)) throw err;
@@ -221,7 +240,7 @@ export class ResponsesProvider implements Provider {
 
   /**
    * Text models from /models, newest first. The API reports no context sizes or effort levels;
-   * the context window comes from the family table above.
+   * both come from the family tables above.
    */
   async listModels(signal: AbortSignal = new AbortController().signal): Promise<ModelInfo[]> {
     const res = await send(this.http, "/models", { method: "GET" }, { signal, emit: () => {} });
@@ -232,12 +251,14 @@ export class ResponsesProvider implements Provider {
       .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))
       .map((m) => {
         const contextWindow = contextWindowOf(m.id);
+        const efforts = effortsOf(m.id);
         return {
           id: m.id,
           provider: this.name,
           family: /^(gpt-\d+(\.\d+)?|o\d+|[a-z]+)/.exec(m.id)![0],
           reasoning: reasoningModel(m.id),
           ...(contextWindow ? { contextWindow } : {}),
+          ...(efforts?.length ? { efforts } : {}),
           ...(m.created ? { created: m.created } : {}),
         };
       });
