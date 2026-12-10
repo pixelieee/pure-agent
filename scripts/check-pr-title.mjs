@@ -9,8 +9,13 @@ const FORMAT = new RegExp(`^(${TYPES.join("|")})(\\([a-z0-9-]+(,[a-z0-9-]+)*\\))
 export function checkTitle(title) {
   const t = String(title ?? "");
   if (t !== t.trim()) return "Remove leading or trailing spaces.";
-  // GitHub's revert button titles the PR `Revert "<original title>"`; accept it as is.
-  if (/^Revert ".+"$/.test(t)) return t.length > 72 + 9 ? `Keep it to 81 characters (now ${t.length}).` : null;
+  // GitHub's revert button titles the PR `Revert "<original title>"`. Accept it whatever its length, as long as
+  // the quoted title is itself valid (a revert of a revert unwraps again).
+  const revert = /^Revert "(.+)"$/.exec(t);
+  if (revert) {
+    const inner = checkTitle(revert[1]);
+    return inner && !inner.startsWith("Keep it to") ? `Reverted title: ${inner}` : null;
+  }
   const m = FORMAT.exec(t);
   if (!m) return `Use "type(scope): summary", with type one of ${TYPES.join(", ")}; for example "fix(core): stop the process tree on timeout".`;
   const summary = m[4];

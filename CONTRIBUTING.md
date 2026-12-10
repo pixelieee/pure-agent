@@ -32,7 +32,7 @@ opencode, kimi-code and hermes 20, pi 19, gemini-cli 18, goose 16; cline 8 and c
 
 `scripts/check-pr-title.mjs` checks the shape in CI, and again when the title is edited; whether the summary is
 imperative and in the right case is for review, since a summary may start with a name. Titles from GitHub's revert
-button (`Revert "…"`) pass as they are.
+button (`Revert "…"`) pass at any length if the quoted title is valid.
 
 Issues are different: the title is one plain sentence that states the problem or the need ("Symlinks can read or
 write outside the working directory"), and labels carry the rest, as in opencode and hermes:

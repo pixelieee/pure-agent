@@ -15,6 +15,7 @@ describe("check-pr-title", () => {
       "feat!: drop Node 18",
       "fix(core): " + "x".repeat(61), // exactly 72
       'Revert "fix(core): stop the whole process tree"',
+      'Revert "Revert "fix(core): ' + "x".repeat(61) + '""',
     ])
       assert.equal(checkTitle(t), null, t);
   });
@@ -34,6 +35,8 @@ describe("check-pr-title", () => {
       [" fix(core): stop it", /spaces/],
       ["fix(core): " + "x".repeat(70), /72 characters/],
       ["", /type\(scope\)/],
+      ['Revert "anything goes."', /Reverted title/],
+      ['Revert "Revert "not a title""', /Reverted title/],
     ])
       assert.match(checkTitle(t) ?? "", why, JSON.stringify(t));
   });
