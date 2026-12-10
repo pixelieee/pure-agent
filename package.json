@@ -5,11 +5,12 @@
   "workspaces": [
     "packages/core",
     "packages/team",
-    "packages/cli"
+    "packages/cli",
+    "packages/bench"
   ],
   "scripts": {
-    "build": "tsc -b packages/core packages/team packages/cli",
-    "clean": "tsc -b --clean packages/core packages/team packages/cli",
+    "build": "tsc -b packages/core packages/team packages/cli packages/bench",
+    "clean": "tsc -b --clean packages/core packages/team packages/cli packages/bench",
     "test": "npm run build && node --test test/*.test.mjs"
   },
   "devDependencies": {
