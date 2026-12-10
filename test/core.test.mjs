@@ -159,6 +159,31 @@ describe("agent loop", () => {
     assert.equal(events.at(-1).event.type, "done");
   });
 
+  test("the request body, in full and in compat mode", async () => {
+    const run = async (options) => {
+      const client = fakeClient(() => ({ content: [text("ok")] }));
+      await new Agent({ client, executor: exec, tools: [read], system: "sys", model: "m", effort: "low", ...options }).run("hi");
+      return client.requests[0];
+    };
+    const messages = [{ role: "user", content: "hi" }];
+    const tool = { name: "read", description: read.description, input_schema: { ...read.inputSchema, type: "object" } };
+    assert.deepEqual(await run({}), {
+      model: "m",
+      max_tokens: 64000,
+      system: "sys",
+      messages,
+      tools: [{ ...tool, eager_input_streaming: true }],
+      thinking: { type: "adaptive", display: "summarized" },
+      output_config: { effort: "low" },
+      cache_control: { type: "ephemeral" },
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+    });
+    // Anthropic-compatible endpoints get the standard Messages fields only.
+    assert.deepEqual(await run({ compat: true }), { model: "m", max_tokens: 64000, system: "sys", messages, tools: [tool] });
+    assert.deepEqual(await run({ compat: true, tools: [] }), { model: "m", max_tokens: 64000, system: "sys", messages });
+  });
+
   test("log → JSONL → resume; refusals are not kept in history", async () => {
     const a = new Agent({ client: fakeClient(() => ({ content: [text("hello")] })), executor: exec });
     await a.run("hi");

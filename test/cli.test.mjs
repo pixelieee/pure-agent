@@ -40,8 +40,8 @@ before(() => new Promise((ok) => server.listen(0, "127.0.0.1", () => ((baseURL =
 after(() => server.close());
 
 /** Start the CLI against the fake API. Returns the child and an async iterator of its stdout lines. */
-function start(args) {
-  const env = { ...process.env, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL, NO_COLOR: "1" };
+function start(args, extraEnv = {}) {
+  const env = { ...process.env, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL, NO_COLOR: "1", PURE_MODEL: "", ANTHROPIC_MODEL: "", ...extraEnv };
   const child = spawn(process.execPath, [cli, ...args], { env, stdio: ["pipe", "pipe", "pipe"] });
   const lines = readline.createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const exited = new Promise((ok) => child.on("close", (code) => ok(code)));
@@ -174,5 +174,59 @@ describe("cli", () => {
     assert.ok(!summarizeInput({ command: "a\x1b]52;c;ZXZpbA==\x07b" }).includes("\x1b"));
     assert.equal(safe("tab\tand\nnewline stay"), "tab\tand\nnewline stay");
     assert.equal(safe("a\u202Eb\u2028c\x9b"), "a\\u202eb\\u2028c\\x9b");
+  });
+
+  test("compatible mode and the model come from the endpoint and the environment", async () => {
+    const bodies = [];
+    reply = (body) => (bodies.push(body), { text: "ok" });
+    // A non-anthropic.com base URL (the local fake here) turns on compatible mode.
+    assert.equal(await start(["-j", "-C", tmp(), "hi"], { ANTHROPIC_MODEL: "ark-code-latest" }).exited, 0);
+    assert.equal(bodies[0].model, "ark-code-latest");
+    for (const field of ["thinking", "output_config", "cache_control", "fallbacks"]) assert.equal(field in bodies[0], false, field);
+    assert.ok(bodies[0].tools.every((t) => !("eager_input_streaming" in t)));
+    // --no-compat forces the full request; PURE_MODEL wins over ANTHROPIC_MODEL, and -m over both.
+    assert.equal(await start(["-j", "--no-compat", "-C", tmp(), "hi"], { PURE_MODEL: "p", ANTHROPIC_MODEL: "a" }).exited, 0);
+    assert.equal(bodies[1].model, "p");
+    assert.deepEqual(bodies[1].thinking, { type: "adaptive", display: "summarized" });
+    assert.equal(await start(["-j", "-m", "x", "-C", tmp(), "hi"], { PURE_MODEL: "p" }).exited, 0);
+    assert.equal(bodies[2].model, "x");
+  });
+
+  test("a connection error names the host", async () => {
+    const p = start(["-j", "-C", tmp(), "hi"], { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" });
+    let line;
+    do line = await p.next(); while (line.type !== "error");
+    assert.match(line.message, /cannot reach 127\.0\.0\.1:9/);
+    assert.equal(await p.exited, 1);
+  });
+
+  test("endpoint helpers", async () => {
+    const { apiHost, autoCompat, baseURL: shown, credentialSource } = await import("file:///" + path.join(root, "packages/cli/dist/endpoint.js"));
+    assert.equal(autoCompat({}), false);
+    assert.equal(autoCompat({ ANTHROPIC_BASE_URL: "https://api.anthropic.com" }), false);
+    assert.equal(autoCompat({ ANTHROPIC_BASE_URL: "https://gateway.eu.anthropic.com/v1" }), false);
+    assert.equal(autoCompat({ ANTHROPIC_BASE_URL: "https://notanthropic.com" }), true);
+    assert.equal(autoCompat({ ANTHROPIC_BASE_URL: "https://llm.example.com/api/coding" }), true);
+    assert.equal(autoCompat({ ANTHROPIC_BASE_URL: "not a url" }), false);
+    assert.equal(apiHost({}), "api.anthropic.com");
+    assert.equal(apiHost({ ANTHROPIC_BASE_URL: "https://llm.example.com:8443/x" }), "llm.example.com:8443");
+    assert.equal(shown({ ANTHROPIC_BASE_URL: "https://user:secret@llm.example.com/api/?k=v#f" }), "https://llm.example.com/api/");
+    assert.equal(shown({}), undefined);
+    // Credentials: the variables, then a profile in the config dir, located like the SDK does.
+    assert.equal(await credentialSource({ ANTHROPIC_API_KEY: "x" }), "ANTHROPIC_API_KEY");
+    assert.equal(await credentialSource({ ANTHROPIC_AUTH_TOKEN: "x" }), "ANTHROPIC_AUTH_TOKEN");
+    const names = ["ANTHROPIC_CONFIG_DIR", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID"];
+    const saved = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+    try {
+      for (const n of names) delete process.env[n];
+      process.env.ANTHROPIC_CONFIG_DIR = tmp();
+      assert.equal(await credentialSource({}), null);
+      fs.mkdirSync(path.join(process.env.ANTHROPIC_CONFIG_DIR, "configs"));
+      fs.writeFileSync(path.join(process.env.ANTHROPIC_CONFIG_DIR, "configs", "default.json"), JSON.stringify({ authentication: { type: "user_oauth" } }));
+      assert.equal(await credentialSource({}), "ant profile");
+    } finally {
+      for (const n of names) if (saved[n] === undefined) delete process.env[n];
+      else process.env[n] = saved[n];
+    }
   });
 });

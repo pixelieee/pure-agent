@@ -29,3 +29,26 @@ An unknown `/word` is not sent to the model: pure names the closest command inst
 a slash, double the slash: `//model` sends `/model`. Text starting with `/ ` or a path such as `/src/app.ts` goes to
 the model as typed.
 Ctrl+C interrupts a running task, and at the prompt it quits.
+
+### Credentials
+
+pure uses `ANTHROPIC_API_KEY`, then `ANTHROPIC_AUTH_TOKEN`, then the profile `ant auth login` saves. When none is
+set, the start screen says so and `/status` shows `credentials no`.
+
+### Other Anthropic-compatible endpoints
+
+Point pure at any endpoint that speaks the Anthropic Messages API:
+
+```sh
+export ANTHROPIC_BASE_URL=https://llm.example.com/api   # your provider's Anthropic-compatible URL
+export ANTHROPIC_AUTH_TOKEN=...                          # the key your provider gave you
+pure -m <model>                                          # or set PURE_MODEL / ANTHROPIC_MODEL
+```
+
+In PowerShell, use `$env:ANTHROPIC_BASE_URL = "..."` instead of `export`.
+
+When `ANTHROPIC_BASE_URL` is not an anthropic.com host, pure runs in compatible mode: it sends only the standard
+Messages fields and leaves out adaptive thinking, effort (`output_config`), prompt caching, betas and server-side
+fallbacks, which other endpoints may reject. `--compat` turns this on for any URL, and `--no-compat` sends the full
+request. Errors name the endpoint's host, so a wrong URL is easy to spot. The model is `-m`, else `PURE_MODEL`, else
+`ANTHROPIC_MODEL`, else the default.
