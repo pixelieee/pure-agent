@@ -24,3 +24,7 @@ export { Transcript } from "./transcript.js";
 export type { AgentEnvelope, TranscriptOptions } from "./transcript.js";
 export { ApprovalPrompt, commandPrefix, ruleAllows } from "./approval.js";
 export type { ApprovalAnswer, ApprovalRequest } from "./approval.js";
+export { fuzzy, ListState, renderList } from "./list.js";
+export type { ListOptions, ListRow } from "./list.js";
+export { Completer } from "./complete.js";
+export type { CompleterOptions, SlashCommand } from "./complete.js";
