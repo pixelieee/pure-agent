@@ -142,7 +142,7 @@ tags = [
     assert.match(fs.readFileSync(path.join(root, "cases/fix-the-bug/workspace/stats.js"), "utf8"), /\.sort\(\);/);
   });
 
-  test("shell commands get no credentials except the ones the case names in pass_secrets", async () => {
+  test("a case gets a credential only if it asks for it and the user allows it", async () => {
     process.env.PURE_BENCH_TEST_TOKEN = "v";
     process.env.PURE_BENCH_OTHER_TOKEN = "w";
     try {
@@ -151,10 +151,16 @@ tags = [
       const named = makeCase({ "case.toml": `[environment]\npass_secrets = ["PURE_BENCH_TEST_TOKEN"]\n[[grade]]\nrun = "${check}"\n` });
       const unnamed = makeCase({ "case.toml": `[[grade]]\nrun = "${check}"\n` });
       const client = fakeClient(() => ({ content: [text("ok")] }));
-      const [a] = await runCases([loadCase(named)], { models: [model], outDir: tmp(), client });
-      const [b] = await runCases([loadCase(unnamed)], { models: [model], outDir: tmp(), client });
-      assert.equal(a.score, 1, a.note);
-      assert.equal(b.score, 0, b.note);
+      const logs = [];
+      const asked = await runCases([loadCase(named)], { models: [model], outDir: tmp(), client, log: (l) => logs.push(l) });
+      const allowed = await runCases([loadCase(named)], { models: [model], outDir: tmp(), client, passSecrets: ["PURE_BENCH_TEST_TOKEN"] });
+      const unasked = await runCases([loadCase(unnamed)], { models: [model], outDir: tmp(), client, passSecrets: ["PURE_BENCH_TEST_TOKEN"] });
+      // The case file alone can't get a secret: it is withheld, with a warning naming it.
+      assert.equal(asked[0].score, 0, asked[0].note);
+      assert.match(asked[0].note, /asks for PURE_BENCH_TEST_TOKEN; withheld \(allow with --pass-secret NAME\)/);
+      assert.ok(logs.some((l) => /^! .*PURE_BENCH_TEST_TOKEN; withheld/.test(l)));
+      assert.equal(allowed[0].score, 1, allowed[0].note);
+      assert.equal(unasked[0].score, 0, unasked[0].note);
     } finally {
       delete process.env.PURE_BENCH_TEST_TOKEN;
       delete process.env.PURE_BENCH_OTHER_TOKEN;

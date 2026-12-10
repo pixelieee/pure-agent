@@ -27,7 +27,10 @@ export interface CaseSpec {
   timeoutSec: number;
   image?: string;
   workdir: string;
-  /** Credential-like env vars the case's shell commands need; all others are withheld (LocalExecutor). */
+  /**
+   * Credential-like env vars the case asks for. A request only: each is passed to its shell commands
+   * only if the user also allows it (BenchOptions.passSecrets, --pass-secret); others stay withheld.
+   */
   passSecrets: string[];
   graders: Grader[];
   artifacts: string[];
@@ -86,14 +89,14 @@ export function loadCases(root: string, filter?: RegExp): CaseSpec[] {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function prepare(spec: CaseSpec, trialDir: string): Promise<Executor> {
+async function prepare(spec: CaseSpec, trialDir: string, passSecrets: string[]): Promise<Executor> {
   if (spec.image) throw new Error(`${spec.name}: [environment] image needs the Docker executor, which this version of pure-bench doesn't have yet`);
   const ws = path.join(spec.dir, "workspace");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `pure-bench-${safeName(spec.name)}-`));
   if (fs.existsSync(ws)) fs.cpSync(ws, dir, { recursive: true });
   // Kept after the trial for inspection; its path is recorded next to the result.
   fs.writeFileSync(path.join(trialDir, "workdir.txt"), dir);
-  return new LocalExecutor(dir, { passSecrets: spec.passSecrets });
+  return new LocalExecutor(dir, { passSecrets });
 }
 
 const TEXT_ARTIFACT = /\.(svg|html?|md|txt|json|csv|py|js|ts|css)$/i;
@@ -180,12 +183,21 @@ export async function runCases(cases: CaseSpec[], opts: BenchOptions): Promise<T
     try {
       fs.mkdirSync(dir, { recursive: true });
       const tools: Tool[] | undefined = spec.tools?.map((n) => toolsByName[n] ?? (() => { throw new Error(`${spec.name}: unknown tool ${n}`); })());
-      ex = await prepare(spec, dir);
+      // A case file may ask for secrets but never grant them: only names the user allowed pass.
+      const allowed = new Set((opts.passSecrets ?? []).map((n) => n.toUpperCase()));
+      const granted = spec.passSecrets.filter((n) => allowed.has(n.toUpperCase()));
+      const withheld = spec.passSecrets.filter((n) => !allowed.has(n.toUpperCase()));
+      if (withheld.length) {
+        const warning = `${spec.name} asks for ${withheld.join(", ")}; withheld (allow with --pass-secret NAME)`;
+        opts.log?.(`! ${warning}`);
+        base.note = warning;
+      }
+      ex = await prepare(spec, dir, granted);
       const a = await attempt({ label, dir, executor: ex, task: spec.instruction, spec: model, tools, maxTurns: spec.maxTurns ?? opts.maxTurns, timeoutSec: spec.timeoutSec, client: opts.client, onEvent: opts.onEvent });
       Object.assign(base, { durationMs: a.durationMs });
       if (a.run) Object.assign(base, { stopReason: a.timedOut ? "interrupted" : a.run.stopReason, turns: a.run.turns, usage: a.run.usage, final: a.run.result });
       if (a.error) base.error = a.error;
-      if (a.timedOut) base.note = `timed out after ${spec.timeoutSec}s`;
+      if (a.timedOut) base.note = [base.note, `timed out after ${spec.timeoutSec}s`].filter(Boolean).join("; ");
 
       base.artifacts = await collectArtifacts(ex, spec.artifacts, dir);
       const notes: string[] = [];

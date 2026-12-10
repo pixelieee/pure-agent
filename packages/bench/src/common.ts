@@ -19,6 +19,8 @@ export interface BenchOptions {
   outDir: string;
   maxTurns?: number;
   client?: Client;
+  /** Credential-like env vars a case may receive when its case.toml asks for them (pass_secrets). Default none. */
+  passSecrets?: string[];
   /** Progress lines for a terminal. */
   log?: (line: string) => void;
   /** Every agent event, labelled with its trial. */

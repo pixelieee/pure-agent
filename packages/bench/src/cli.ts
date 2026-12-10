@@ -19,12 +19,14 @@ Options:
       --slice <a:b>        only tasks a..b (after filtering)
   -o, --out <dir>          output directory (default: runs/<bench>-<timestamp>)
       --max-turns <n>      max model turns per trial (default: 100)
+      --pass-secret <name> let cases that ask for this env var have it (repeatable)
   -v, --verbose            print every tool call
   -h, --help
 
 Cases run in a fresh temp directory on this machine. Their shell commands and graders get your
 environment minus credential-like variables (API keys, tokens, passwords); a case that needs one
-names it in case.toml: [environment] pass_secrets = ["GH_TOKEN"].
+names it in case.toml ([environment] pass_secrets = ["GH_TOKEN"]) and gets it only if you
+also pass --pass-secret GH_TOKEN.
 Every trial calls the model and costs money.
 Credentials: \`ant auth login\`, or set ANTHROPIC_API_KEY.`;
 
@@ -47,6 +49,7 @@ const { values: opt, positionals } = (() => {
         slice: { type: "string" },
         out: { type: "string", short: "o" },
         "max-turns": { type: "string", default: "100" },
+        "pass-secret": { type: "string", multiple: true, default: [] },
         verbose: { type: "boolean", short: "v", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
@@ -97,6 +100,7 @@ const options: BenchOptions = {
   concurrency: int("concurrency", opt.concurrency),
   maxTurns: int("max-turns", opt["max-turns"]),
   outDir,
+  passSecrets: opt["pass-secret"],
   log: (line) => console.log(line),
   onEvent: opt.verbose
     ? (trial, env) => {
