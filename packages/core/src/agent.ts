@@ -80,12 +80,26 @@ const emptyUsage = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTok
 
 type Gate = CanUseTool | "ask";
 /**
- * The gates of the agents above a tool call, outermost first. Carried on the ToolContext under a
- * private key (it survives `{ ...ctx }`) so a sub-agent run by asTool() applies them too.
+ * The gates of the agents above a tool call, outermost first, so a sub-agent run by asTool()
+ * applies them too. Carried on the ToolContext under a private key (it survives `{ ...ctx }`), and
+ * also recorded against the context's attach and emit functions, for a wrapper that rebuilds the
+ * context field by field and passes at least one of them on unchanged.
  */
 const GATES = Symbol("pure-agent.gates");
 type GatedContext = ToolContext & { [GATES]?: readonly Gate[] };
-const rank: Record<Permission, number> = { read: 0, write: 1, exec: 2 };
+const gatesOf = new WeakMap<object, readonly Gate[]>();
+const callerGates = (ctx: ToolContext): readonly Gate[] =>
+  (ctx as GatedContext)[GATES] ?? gatesOf.get(ctx.attach) ?? gatesOf.get(ctx.emit) ?? [];
+
+/** The highest permission among `tools`; a missing or unknown permission counts as "exec". */
+function highest(tools: readonly Tool[]): Permission {
+  let max: Permission = "read";
+  for (const t of tools) {
+    if (t.permission === "write") max = "write";
+    else if (t.permission !== "read") return "exec";
+  }
+  return max;
+}
 
 interface Runtime {
   path: string;
@@ -158,15 +172,18 @@ export class Agent {
   /**
    * Expose this agent as a tool. Each call runs a fresh fork; its events are forwarded into the
    * caller's stream under a nested path. The tool's permission is the highest among this agent's
-   * tools, so only read-only sub-agents run in parallel, and every write/exec call the fork makes
-   * passes the callers' gates as well as its own.
+   * tools (read when asked, so it follows tools added later), so only read-only sub-agents run in
+   * parallel, and every write/exec call the fork makes passes the callers' gates as well as its own.
    */
   asTool(opts: { name: string; description: string }): Tool<{ task: string }> {
     let calls = 0;
+    const tools = this.tools;
     return {
       name: opts.name,
       description: opts.description,
-      permission: this.tools.reduce<Permission>((max, t) => (rank[t.permission] > rank[max] ? t.permission : max), "read"),
+      get permission() {
+        return highest(tools);
+      },
       inputSchema: {
         type: "object",
         properties: { task: { type: "string", description: "The complete task, with all the context it needs." } },
@@ -174,7 +191,7 @@ export class Agent {
       },
       run: async ({ task }, ctx) => {
         const worker = this.fork();
-        worker.callerGates = (ctx as GatedContext)[GATES] ?? [];
+        worker.callerGates = callerGates(ctx);
         const run = worker.stream(task, { signal: ctx.signal, path: `${ctx.agent}/${opts.name}#${++calls}` });
         const detach = ctx.attach((input) => run.send(input));
         try {
@@ -353,10 +370,13 @@ export class Agent {
     };
   }
 
-  /** This agent's gates: its callers' (outermost first), then its own. */
+  /**
+   * This agent's gates: its callers' (outermost first), then its own unless a caller already has
+   * the same one (a worker made with lead.fork() shares the lead's gate; "ask" twice asks once).
+   */
   private gates(): readonly Gate[] {
     const own = this.options.canUseTool;
-    return own ? [...this.callerGates, own] : this.callerGates;
+    return own && !this.callerGates.includes(own) ? [...this.callerGates, own] : this.callerGates;
   }
 
   /**
@@ -434,6 +454,8 @@ export class Agent {
       },
       [GATES]: this.gates(),
     };
+    gatesOf.set(ctx.attach, ctx[GATES]!);
+    gatesOf.set(ctx.emit, ctx[GATES]!);
     const exec = async ({ call, tool }: (typeof approved)[number]) => {
       const replayed = this.replayResults.get(call.id);
       if (replayed) return this.record(structuredClone(replayed), rt);

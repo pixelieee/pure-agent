@@ -364,6 +364,46 @@ describe("nesting", () => {
     assert.equal(fs.existsSync(path.join(dir, "approved-nested.txt")), true);
   });
 
+  test("a wrapper that rebuilds the tool context field by field keeps the lead's gate", async () => {
+    // Middleware that copies the context's fields, wrapping one of the two functions it passes on.
+    const wrappers = {
+      "logging emit": (ctx) => ({ exec: ctx.exec, signal: ctx.signal, agent: ctx.agent, emit: (e) => ctx.emit(e), attach: ctx.attach }),
+      "wrapped attach": (ctx) => ({ exec: ctx.exec, signal: ctx.signal, agent: ctx.agent, emit: ctx.emit, attach: (send) => ctx.attach(send) }),
+    };
+    for (const [i, [label, rebuild]] of Object.entries(wrappers).entries()) {
+      const file = `wrapped${i}.txt`;
+      const inner = shellWorker(file).asTool({ name: "worker", description: "w" });
+      const wrapped = { ...inner, run: (input, ctx) => inner.run(input, rebuild(ctx)) };
+      const lead = delegate(shellWorker(file), { tools: [wrapped], canUseTool: (call) => call.name !== "shell" });
+      await lead.run("go");
+      assert.equal(fs.existsSync(path.join(dir, file)), false, `${label}: the worker's shell command ran`);
+    }
+  });
+
+  test("a gate a worker shares with its lead (lead.fork()) is asked once per call", async () => {
+    const asked = [];
+    const client = fakeClient((_, p) => {
+      if (p.messages.length > 1) return { content: [text("done")] };
+      return p.messages[0].content === "lead task"
+        ? { stop_reason: "tool_use", content: [toolUse("L1", "worker", { task: "worker task" })] }
+        : { stop_reason: "tool_use", content: [toolUse("sh1", "shell", { command: "echo x > shared-gate.txt" })] };
+    });
+    const base = new Agent({ client, executor: exec, tools: [shell], canUseTool: (call) => (asked.push(call.name), true) });
+    const worker = base.fork();
+    const lead = base.fork({ tools: [worker.asTool({ name: "worker", description: "w" })] });
+    await lead.run("lead task");
+    assert.deepEqual(asked, ["worker", "shell"]);
+    assert.equal(fs.existsSync(path.join(dir, "shared-gate.txt")), true);
+  });
+
+  test("asTool's permission follows tools added after asTool()", () => {
+    const tools = [read];
+    const tool = new Agent({ client: fakeClient(() => ({ content: [] })), executor: exec, tools }).asTool({ name: "w", description: "w" });
+    assert.equal(tool.permission, "read");
+    tools.push(shell);
+    assert.equal(tool.permission, "exec");
+  });
+
   test("asTool's permission is the highest among the worker's tools", () => {
     const perm = (tools) => new Agent({ client: fakeClient(() => ({ content: [] })), executor: exec, tools }).asTool({ name: "w", description: "w" }).permission;
     assert.equal(perm([]), "read");
@@ -371,6 +411,15 @@ describe("nesting", () => {
     assert.equal(perm([read, write]), "write");
     assert.equal(perm([write, shell, read]), "exec");
     assert.equal(perm(undefined), "exec"); // the default core tools
+  });
+
+  test("a worker tool with a missing or unknown permission counts as exec", () => {
+    const perm = (permission) =>
+      new Agent({ client: fakeClient(() => ({ content: [] })), executor: exec, tools: [read, { ...write, name: "odd", permission }] }).asTool({ name: "w", description: "w" })
+        .permission;
+    assert.equal(perm(undefined), "exec");
+    assert.equal(perm("admin"), "exec");
+    assert.equal(perm("write"), "write");
   });
 
   test("write-capable sub-agents called in one turn run one at a time", async () => {
