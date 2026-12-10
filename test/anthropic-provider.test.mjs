@@ -47,4 +47,25 @@ describe("anthropic provider", () => {
       }
     }
   });
+
+  test("a fork with its own client or compat gets its own provider; otherwise it shares", async () => {
+    const calls = (tag, seen) => fakeClient(() => (seen.push(tag), { content: [text("ok")] }));
+    const seen = [];
+    const lead = new Agent({ client: calls("lead", seen), executor: exec });
+    const own = lead.fork({ client: calls("fork", seen) });
+    await own.run([{ type: "text", text: "x" }]);
+    await lead.fork().run([{ type: "text", text: "x" }]);
+    assert.deepEqual(seen, ["fork", "lead"]);
+    assert.notEqual(own.provider, lead.provider);
+    assert.equal(lead.fork({ model: "m" }).provider, lead.provider);
+
+    const bodies = [];
+    const client = fakeClient(() => ({ content: [text("ok")] }));
+    const stream = client.beta.messages.stream;
+    client.beta.messages.stream = (params, opts) => (bodies.push(params), stream(params, opts));
+    await new Agent({ client, executor: exec }).fork({ compat: true }).run([{ type: "text", text: "x" }]);
+    assert.equal(bodies.length, 1);
+    assert.equal(bodies[0].thinking, undefined, "compat leaves out thinking");
+    assert.equal(bodies[0].output_config, undefined, "compat leaves out effort");
+  });
 });
