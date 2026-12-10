@@ -62,6 +62,33 @@ describe("chat provider", () => {
     }
   });
 
+  test("calls are told apart by id as well as index; an error chunk is an error, not an empty answer", async () => {
+    // Two calls that both stream at index 0, each with its own id.
+    const twoAtZero = [
+      delta({ tool_calls: [{ function: { arguments: "", name: "read" }, id: "c1", index: 0, type: "function" }] }),
+      delta({ tool_calls: [{ function: { arguments: '{"path":"a.txt"}' }, index: 0 }] }),
+      delta({ tool_calls: [{ function: { arguments: "", name: "read" }, id: "c2", index: 0, type: "function" }] }),
+      delta({ tool_calls: [{ function: { arguments: '{"path":"b.txt"}' }, index: 0 }] }),
+      ...finish("tool_calls"),
+    ];
+    const errorChunk = [delta({ content: "Par" }), { error: { message: "upstream model overloaded", code: "ServiceUnavailable" } }];
+    const stub = await stubServer((_, n) => ({ sse: n === 1 ? twoAtZero : n === 2 ? answer("Both read.") : errorChunk }));
+    try {
+      const agent = new Agent({ provider: provider(stub.url), executor: exec });
+      await agent.run("read both");
+      const sent = stub.requests[1].body.messages;
+      const asked = sent.find((m) => m.tool_calls).tool_calls.map((c) => [c.id, JSON.parse(c.function.arguments).path]);
+      assert.deepEqual(asked, [["call_1_0", "a.txt"], ["call_1_1", "b.txt"]]);
+      const result = (id) => sent.find((m) => m.role === "tool" && m.tool_call_id === id).content;
+      assert.match(result("call_1_0"), /alpha/);
+      assert.match(result("call_1_1"), /beta/);
+      await assert.rejects(new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("x"), (err) =>
+        err instanceof ProviderError && err.message === "ark: upstream model overloaded" && err.code === "ServiceUnavailable");
+    } finally {
+      await stub.close();
+    }
+  });
+
   test("request shape: system, tools, effort, max tokens, auth; reasoning goes back within the turn only", async () => {
     const stub = await stubServer((_, n) => ({ sse: n === 1 ? readCall("a.txt") : answer("done") }));
     try {
