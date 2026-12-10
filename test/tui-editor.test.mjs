@@ -77,6 +77,9 @@ describe("tui editor", () => {
     const rows = cjk.view(12).plain.slice(1, -1);
     assert.deepEqual(rows, ["❯ 一二三四五", "  六七八九十", "  "], "a full last row puts the cursor on a fresh one");
     assert.deepEqual(cjk.view(12).cursor, { row: 3, col: 2 });
+    const marks = editor();
+    marks.feed("一二三四五，六七八九。");
+    assert.deepEqual(marks.view(12).plain.slice(1, -1), ["❯ 一二三四", "  五，六七八", "  九。"], "kinsoku: no row starts with ， or 。");
   });
 
   test("newline keys: Shift+Enter (win32-input-mode), Ctrl+J, Alt+Enter, backslash+Enter", () => {

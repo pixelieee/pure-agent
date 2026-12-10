@@ -6,7 +6,6 @@ import { keyId, type InputEvent } from "./keys.js";
 import { spread } from "./layout.js";
 import { Picker, type PickerItem, type PickerResult } from "./picker.js";
 import { hints } from "./status.js";
-import { stringWidth } from "./width.js";
 
 /** A model as the picker shows it; core's `ModelInfo` has this shape. */
 export interface ModelChoice {
@@ -26,26 +25,29 @@ export function contextLabel(tokens?: number): string {
   return tokens >= 1e6 ? `${+(tokens / 1e6).toFixed(1)}M` : `${Math.round(tokens / 1000)}k`;
 }
 
-/** `low–max` for a run of the standard levels, else the levels joined with `/`. */
+/** `low–max` (or `minimal–max`) for a run of the standard levels, else the levels joined with `/`. */
 function effortSpan(levels: string[] = []): string {
-  const i = EFFORTS.indexOf(levels[0]);
-  const run = levels.length > 2 && i >= 0 && levels.every((l, k) => EFFORTS[i + k] === l);
+  const scale = ["minimal", ...EFFORTS];
+  const i = scale.indexOf(levels[0]);
+  const run = levels.length > 2 && i >= 0 && levels.every((l, k) => scale[i + k] === l);
   return run ? `${levels[0]}–${levels.at(-1)}` : levels.join("/");
 }
 
-const padTo = (s: string, w: number) => s + " ".repeat(Math.max(0, w - stringWidth(s)));
-
-/** Rows for a model list: grouped by provider and family, name, context window and effort columns. */
+/**
+ * Rows for a model list: grouped by provider and family; the name is the description, and the
+ * context window and efforts are the aside, so a narrow terminal cuts the name before them.
+ */
 export function modelItems(models: ModelChoice[], current?: string): PickerItem<ModelChoice>[] {
   const group = (m: ModelChoice) => (m.family ? `${m.provider} · ${m.family}` : m.provider);
   const order = [...new Set(models.map(group))];
   const sorted = [...models].sort((a, b) => order.indexOf(group(a)) - order.indexOf(group(b)));
   const cols = sorted.map((m) => [safe(m.name ?? ""), m.contextWindow ? `${contextLabel(m.contextWindow)} ctx` : "", effortSpan(m.efforts)]);
-  const width = [0, 1].map((c) => Math.max(0, ...cols.map((r) => stringWidth(r[c]))));
+  const ctxW = Math.max(0, ...cols.map((r) => r[1].length));
   return sorted.map((m, i) => ({
     value: m,
     label: safe(m.id),
-    description: [padTo(cols[i][0], width[0]), cols[i][1].padStart(width[1]), cols[i][2]].filter((s) => s.trim()).join("  "),
+    description: cols[i][0] || undefined,
+    aside: (ctxW ? [cols[i][1].padStart(ctxW), cols[i][2]] : [cols[i][2]]).join("  ").trimEnd() || undefined,
     current: m.id === current,
     group: group(m),
     search: `${m.id} ${m.name ?? ""} ${m.provider} ${m.family ?? ""}`,

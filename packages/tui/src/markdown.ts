@@ -5,7 +5,7 @@ import { safe, type Look, type TextRenderer } from "./blocks.js";
 import { diffView, parseUnified } from "./diff.js";
 import { highlight } from "./highlight.js";
 import { fit, wrap } from "./layout.js";
-import { clusterWidth, graphemes, stringWidth, truncate } from "./width.js";
+import { clusterWidth, graphemes, kinsoku, stringWidth, truncate } from "./width.js";
 
 const BOLD = 1;
 const ITALIC = 2;
@@ -48,7 +48,10 @@ function inline(s: string, base = 0): Cell[] {
   return out;
 }
 
-/** Break cells into rows: the first `width` cells wide, the rest `width - hang` (indented by the caller). */
+/**
+ * Break cells into rows: the first `width` cells wide, the rest `width - hang` (indented by the
+ * caller). Breaks at spaces and between wide characters, never before a closing mark (`kinsoku`).
+ */
 function wrapCells(cells: Cell[], width: number, hang = 0): Cell[][] {
   // Pieces: a run of spaces, one wide character, or a word.
   const pieces: Cell[][] = [];
@@ -60,19 +63,30 @@ function wrapCells(cells: Cell[], width: number, hang = 0): Cell[][] {
     kind = k;
   }
   const rows: Cell[][] = [[]];
+  let on: Cell[][] = []; // the pieces on the last row
   let w = 0;
   const room = () => Math.max(1, rows.length === 1 ? width : width - hang);
+  const text = (p: Cell[]) => p.map((c) => c.g).join("");
+  const cellsW = (p: Cell[]) => p.reduce((n, c) => n + c.w, 0);
   for (const p of pieces) {
-    const pw = p.reduce((n, c) => n + c.w, 0);
-    if (w + pw <= room()) (rows[rows.length - 1].push(...p), (w += pw));
-    else if (p[0].g === " ") rows.push([]), (w = 0);
-    else if (pw <= width - hang && w > 0) rows.push([...p]), (w = pw);
-    else
+    const pw = cellsW(p);
+    if (w + pw <= room()) (rows[rows.length - 1].push(...p), on.push(p), (w += pw));
+    else if (p[0].g === " ") rows.push([]), (w = 0), (on = []);
+    else if (pw <= width - hang && w > 0) {
+      const moved = on.splice(kinsoku(on.map(text), text(p), width - hang));
+      const carry = moved.flat();
+      rows[rows.length - 1].splice(rows[rows.length - 1].length - carry.length);
+      rows.push([...carry, ...p]);
+      on = [...moved, p];
+      w = cellsW(carry) + pw;
+    } else {
+      on = [];
       for (const c of p) {
         if (w + c.w > room() && w > 0) rows.push([]), (w = 0);
         rows[rows.length - 1].push(c);
         w += c.w;
       }
+    }
   }
   return rows.map((r) => {
     while (r.length && r[r.length - 1].g === " ") r.pop();

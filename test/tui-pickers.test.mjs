@@ -58,9 +58,12 @@ describe("tui model picker", () => {
     const rows = modelItems(MODELS, "gpt-6.1");
     assert.deepEqual(rows.map((r) => r.label), ["claude-opus-5-5", "claude-haiku-5", "gpt-6.1", "deepseek-v4.1"]);
     assert.deepEqual(rows.map((r) => r.group), ["anthropic · claude", "anthropic · claude", "openai · gpt", "ark · deepseek"]);
-    assert.equal(rows[0].description, "Claude Opus 5.5    1M ctx  low–max");
-    assert.equal(rows[1].description, "Claude Haiku 5   200k ctx  low/medium");
-    assert.equal(rows[3].description, "DeepSeek V4.1    128k ctx");
+    assert.deepEqual(rows.map((r) => [r.description, r.aside]), [
+      ["Claude Opus 5.5", "  1M ctx  low–max"],
+      ["Claude Haiku 5", "200k ctx  low/medium"],
+      ["GPT-6.1", "400k ctx  low–high"],
+      ["DeepSeek V4.1", "128k ctx"],
+    ]);
     assert.equal(rows[2].current, true);
     assert.deepEqual([contextLabel(200000), contextLabel(1048576), contextLabel(undefined)], ["200k", "1M", ""]);
   });
@@ -86,10 +89,34 @@ describe("tui model picker", () => {
   test("filtering drops scattered matches; free text becomes a model id", () => {
     const p = new ModelPicker(look, { models: MODELS, current: "claude-opus-5-5", freeText: true });
     drive(p, "deep");
-    assert.deepEqual(plain(p.render(80)).slice(2, 6), ["  ark · deepseek", "  ❯ 1. deepseek-v4.1           DeepSeek V4.1    128k ctx", "  other", '    2. Use "deep" as model id']);
+    assert.deepEqual(plain(p.render(80)).slice(2, 6), ["  ark · deepseek", "  ❯ 1. deepseek-v4.1           DeepSeek V4.1  128k ctx", "  other", '    2. Use "deep" as model id']);
     drive(p, "\x15my-model\r");
     const r = drive(p, "\r");
     assert.deepEqual(r, { kind: "select", value: { model: { id: "my-model", provider: "anthropic" }, effort: "high" } });
+  });
+
+  test("narrow terminals cut the name, then the id, but keep the context and effort columns", () => {
+    const long = [
+      { id: "volcengine/deepseek-v4.1-flash", provider: "ark", name: "DeepSeek V4.1 Flash (Volcengine 261017)", family: "deepseek", contextWindow: 256000, efforts: ["low", "high", "max"] },
+      { id: "deepseek-v4-pro", provider: "ark", name: "DeepSeek V4 Pro", family: "deepseek", contextWindow: 1000000, efforts: ["low", "high", "max"] },
+      { id: "glm-5.2", provider: "ark", name: "GLM 5.2", family: "glm", contextWindow: 1000000, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"] },
+      ...MODELS,
+    ];
+    const rowsAt = (w) => plain(new ModelPicker(look, { models: long, current: "deepseek-v4-pro" }).render(w)).filter((l) => /\d\. /.test(l));
+    assert.deepEqual(rowsAt(80).slice(0, 2), [
+      "    1. volcengine/deepseek-v4.1-flash  DeepSeek V4.1 Fl…  256k ctx  low/high/max",
+      "  ❯ 2. deepseek-v4-pro (current)       DeepSeek V4 Pro      1M ctx  low/high/max",
+    ]);
+    for (const w of [80, 70]) {
+      const rows = rowsAt(w);
+      for (const l of rows) assert.ok(stringWidth(l) <= w, l);
+      assert.ok(rows[0].endsWith("256k ctx  low/high/max") && rows.some((l) => l.includes("claude-haiku-5") && l.endsWith("200k ctx  low/medium")), `${w}: ${rows[0]}`);
+    }
+    assert.ok(rowsAt(80).some((l) => l.includes("GLM 5.2") && l.endsWith("1M ctx  minimal–max")), "a run from minimal is a span too");
+    assert.deepEqual(rowsAt(46).slice(0, 2), [
+      "    1. volcengine/dee…  256k ctx  low/high/max",
+      "  ❯ 2. deepseek-v4-pro    1M ctx  low/high/max",
+    ]);
   });
 
   test("drawn into a headless terminal: accent selection, muted group and tag", async () => {
