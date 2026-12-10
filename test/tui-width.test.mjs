@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { clusterWidth, graphemes, setAmbiguousWide, stringWidth, stripAnsi, truncate, UNICODE_VERSION } from "../packages/tui/dist/index.js";
+import { clusterWidth, graphemes, setAmbiguousWide, stringWidth, stripAnsi, tokens, truncate, UNICODE_VERSION } from "../packages/tui/dist/index.js";
 
 describe("tui width", () => {
   test("table is Unicode 16", () => assert.equal(UNICODE_VERSION, "16.0.0"));
@@ -56,6 +56,16 @@ describe("tui width", () => {
   test("clusters keep combining marks and ZWJ sequences together", () => {
     assert.deepEqual(graphemes("e\u0301x👨‍👩‍👧"), ["e\u0301", "x", "👨‍👩‍👧"]);
     assert.equal(clusterWidth("👨‍👩‍👧"), 2);
+  });
+
+  test("a tab runs to the next 8-column stop and is drawn as spaces", () => {
+    assert.equal(stringWidth("col4\tEND"), 11);
+    assert.equal(stringWidth("\t"), 8);
+    assert.equal(stringWidth("中文\tx"), 9);
+    assert.equal(stringWidth("\x1b[1mab\x1b[22m\tc"), 9, "escapes take no cells before the stop");
+    assert.equal(truncate("col4\tEND", 20), "col4    END");
+    assert.equal(truncate("col4\tEND", 8), "col4…", "a tab is cut whole");
+    assert.ok(!tokens("a\tb").some((t) => t.text.includes("\t")));
   });
 
   test("stripAnsi removes CSI, OSC and two-character escapes", () => {

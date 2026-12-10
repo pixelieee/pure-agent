@@ -1,5 +1,6 @@
 // The terminal session: raw mode, keyboard protocols, bracketed paste, resize, and putting all of it
 // back on stop, on exit, on a crash and on SIGTERM/SIGHUP.
+import { constants } from "node:os";
 import { StringDecoder } from "node:string_decoder";
 import { KeyDecoder, type InputEvent } from "./keys.js";
 import { PasteBurst } from "./paste.js";
@@ -7,7 +8,7 @@ import { parseOsc11 } from "./theme.js";
 
 export type TtyInput = Pick<NodeJS.ReadStream, "on" | "off" | "resume" | "pause"> & { setRawMode?(on: boolean): unknown };
 export type TtyOutput = Pick<NodeJS.WriteStream, "columns" | "rows" | "on" | "off"> & { write(s: string): unknown };
-type ProcessHooks = Pick<NodeJS.Process, "pid" | "on" | "off" | "kill">;
+type ProcessHooks = Pick<NodeJS.Process, "pid" | "on" | "off" | "kill" | "exit">;
 
 export interface TerminalOptions {
   input?: TtyInput;
@@ -16,6 +17,8 @@ export interface TerminalOptions {
   platform?: string;
   /** How long a lone Esc waits for the rest of a sequence (ms). */
   escTimeout?: number;
+  /** How long a bracketed paste may go without its end marker before it is delivered (ms). */
+  pasteTimeout?: number;
   /** Max gap between keys of a paste burst (ms); 0 turns burst detection off. Default 8, 30 on Windows. */
   pasteInterval?: number;
   process?: ProcessHooks;
@@ -37,7 +40,8 @@ export function modes(platform: string): { enable: string; disable: string } {
   };
 }
 
-const SIGNALS = ["SIGTERM", "SIGHUP"];
+// SIGINT still arrives in raw mode from `kill -INT`; SIGBREAK is Ctrl+Break on Windows.
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"];
 
 export class Terminal {
   readonly input: TtyInput;
@@ -48,6 +52,7 @@ export class Terminal {
   private readonly proc: ProcessHooks;
   private readonly now: () => number;
   private readonly escTimeout: number;
+  private readonly pasteTimeout: number;
   private utf8 = new StringDecoder("utf8");
   private timer: ReturnType<typeof setTimeout> | undefined;
   private onEvent: (e: InputEvent) => void = () => {};
@@ -65,6 +70,7 @@ export class Terminal {
     this.proc = opts.process ?? process;
     this.now = opts.now ?? Date.now;
     this.escTimeout = opts.escTimeout ?? 30;
+    this.pasteTimeout = opts.pasteTimeout ?? 1000;
   }
 
   get columns(): number { return this.output.columns || 80; }
@@ -127,7 +133,11 @@ export class Terminal {
 
   private readonly signalled = (signal: NodeJS.Signals) => {
     this.stop();
-    this.proc.kill(this.proc.pid, signal);
+    try {
+      this.proc.kill(this.proc.pid, signal);
+    } catch {
+      this.proc.exit(128 + (constants.signals[signal] ?? 1)); // a signal this platform can't send
+    }
   };
 
   private readonly resized = () => this.onResize();
@@ -145,6 +155,7 @@ export class Terminal {
       else this.onEvent(e);
     }
     if (this.decoder.pending) this.timer = setTimeout(() => this.dispatch(this.decoder.flush()), this.escTimeout);
+    else if (this.decoder.inPaste) this.timer = setTimeout(() => this.dispatch(this.decoder.flush()), this.pasteTimeout);
     else if (this.burst?.pending) this.timer = setTimeout(() => this.release(), this.burst.interval);
   }
 
