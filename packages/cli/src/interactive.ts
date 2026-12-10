@@ -1,0 +1,341 @@
+// The interactive session on the TUI. Finished blocks go once into the terminal's scrollback; the live
+// region below them holds what is still moving, then the input between two rules and the status line.
+// An approval prompt takes the input's place until it is answered.
+import type { Content, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
+import {
+  appendHistory, ApprovalPrompt, commandPrefix, Completer, createTheme, detectColorLevel, detectGlyphs, detectSyncOutput, Editor, glyphs, History, markdown, repoFiles,
+  loadHistory, MODES, pickTheme, ruleAllows, Screen, shortcutsSheet, statusLine, Terminal, Transcript, truncate,
+  type ApprovalAnswer, type InputEvent, type Key, type Look, type Mode, type TerminalOptions,
+} from "@pure-agent/tui";
+import { COMMANDS, commandHelp, parseLine } from "./commands.js";
+
+export interface Host {
+  /** Start a task on the current agent. */
+  start(content: Content): Run;
+  /** For the status line: `provider/model`, effort, and the model's context window when known. */
+  info(): { model: string; effort?: string; contextWindow?: number };
+  /** Run a slash command; what it prints with console.log is shown in the transcript. False quits. */
+  command(name: string, arg: string): Promise<boolean>;
+  /** Clear the conversation. */
+  reset(): void;
+  describeError(err: unknown): string;
+}
+
+export interface InteractiveOptions {
+  mode?: Mode;
+  theme?: "dark" | "light";
+  terminal?: TerminalOptions;
+  env?: Record<string, string | undefined>;
+  platform?: string;
+  /** Prompt history, one JSON string per line. */
+  historyFile?: string;
+  /** The working directory, for @file mentions. */
+  cwd?: string;
+}
+
+const PLACEHOLDER: Record<Mode, string> = {
+  ask: "Ask anything · edits and commands ask first (shift+tab to cycle)",
+  "accept-edits": "Accept-edits mode: edits run without asking, commands ask (shift+tab to cycle)",
+  plan: "Plan mode: pure reads and proposes, edits and commands are off (shift+tab to cycle)",
+  auto: "Auto mode: edits and commands run without asking (shift+tab to cycle)",
+};
+const PLAN_NOTE = "(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)";
+const PLAN_DENIAL = "plan mode: propose the change instead";
+/** Commands that may run while a task does. */
+const WHILE_BUSY = new Set(["help", "status", "tools", "exit", "quit"]);
+
+export class Interactive {
+  mode: Mode;
+  private readonly term: Terminal;
+  private readonly screen: Screen;
+  private readonly look: Look;
+  private readonly transcript: Transcript;
+  private readonly editor: Editor;
+  private run: { run: Run; start: number } | null = null;
+  private approvals: ApprovalPrompt[] = [];
+  /** Messages queued with Tab while a task runs (sent as steers), and the task to start after an interrupt. */
+  private queued: string[] = [];
+  private next: string | null = null;
+  private rules: { prefix: string; exact: boolean }[] = [];
+  private allowedTools = new Set<string>();
+  private readonly completer: Completer;
+  private ended = false;
+  private sheet = false;
+  private exitArmed = 0;
+  private frame = 0;
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private finish: () => void = () => {};
+  private readonly historyFile?: string;
+
+  constructor(private readonly host: Host, opts: InteractiveOptions = {}) {
+    const env = opts.env ?? process.env;
+    const platform = opts.platform ?? process.platform;
+    this.mode = opts.mode ?? "ask";
+    this.term = new Terminal({ env, platform, ...opts.terminal });
+    this.look = {
+      theme: createTheme(pickTheme(env.PURE_THEME as never, env, opts.theme), detectColorLevel(env, true)),
+      glyphs: glyphs(detectGlyphs(env, platform)),
+    };
+    this.screen = new Screen({ write: (s) => this.term.write(s), columns: () => this.term.columns, rows: () => this.term.rows, sync: detectSyncOutput(env, platform) });
+    this.historyFile = opts.historyFile;
+    this.editor = new Editor({ ...this.look, history: new History(opts.historyFile ? loadHistory(opts.historyFile) : []) });
+    // /quit is shown as an alias of /exit.
+    const commands = COMMANDS.filter((c) => c.name !== "quit").map((c) => (c.name === "exit" ? { ...c, aliases: ["quit"] } : c));
+    this.completer = new Completer(this.editor, {
+      look: this.look,
+      commands: () => commands,
+      files: opts.cwd === undefined ? undefined : () => repoFiles(opts.cwd!),
+      onUpdate: () => this.draw(),
+    });
+    this.transcript = new Transcript({ look: this.look, width: () => this.width, commit: (rows) => this.screen.commit(rows), render: markdown });
+  }
+
+  private get width(): number {
+    return Math.max(10, this.term.columns - 1);
+  }
+
+  /**
+   * The approval gate, for the agent's canUseTool: true runs the call, "ask" raises an approval_request
+   * (answered by the prompt, or at once with a denial in plan mode).
+   */
+  gate(permission: Permission, call: ToolCall): true | "ask" {
+    if (permission === "read" || this.mode === "auto") return true;
+    if (this.mode === "plan") return "ask";
+    if (permission === "write" && this.mode === "accept-edits") return true;
+    if (this.allowedTools.has(call.name)) return true;
+    const command = (call.input as { command?: unknown })?.command;
+    if (call.name === "shell" && typeof command === "string" && this.rules.some((r) => ruleAllows(r, command))) return true;
+    return "ask";
+  }
+
+  /** Run until the user exits. */
+  start(): Promise<void> {
+    return new Promise((resolve) => {
+      this.finish = resolve;
+      this.term.start((e) => this.input(e), () => this.draw());
+      this.draw();
+    });
+  }
+
+  /** Leave the session: interrupt a running task, restore the terminal. */
+  exit(): void {
+    if (this.ended) return;
+    this.ended = true;
+    clearInterval(this.timer);
+    this.run?.run.send({ type: "interrupt" });
+    this.screen.render([]);
+    this.screen.stop();
+    this.term.stop();
+    this.finish();
+  }
+
+  // ---------- tasks ----------
+
+  private submit(text: string): void {
+    if (this.historyFile) appendHistory(this.historyFile, text);
+    const parsed = parseLine(text);
+    if (parsed.kind === "prompt") return this.startTask(parsed.text);
+    if (parsed.kind === "unknown") {
+      const hint = parsed.suggestion ? `did you mean /${parsed.suggestion}?` : "/help lists the commands";
+      return this.note(`unknown command ${parsed.word} · ${hint} · //${parsed.word.slice(1)} sends it as text`, "warning");
+    }
+    void this.command(parsed.name, parsed.arg);
+  }
+
+  private startTask(text: string): void {
+    const content: Content = this.mode === "plan" ? [{ type: "text", text }, { type: "text", text: PLAN_NOTE }] : text;
+    let run: Run;
+    try {
+      run = this.host.start(content);
+    } catch (err) {
+      return this.transcript.error(this.host.describeError(err));
+    }
+    this.run = { run, start: Date.now() };
+    this.timer = setInterval(() => (this.frame++, this.draw()), this.look.glyphs.spinnerInterval);
+    void this.consume(run);
+  }
+
+  private async consume(run: Run): Promise<void> {
+    try {
+      for await (const env of run) this.event(env);
+      await run.result;
+    } catch (err) {
+      this.transcript.error(this.host.describeError(err));
+    } finally {
+      clearInterval(this.timer);
+      this.run = null;
+      this.approvals = [];
+      // Steers not delivered (the run was interrupted), or the message Enter sent: start it now.
+      const rest = [...this.queued, ...(this.next ? [this.next] : [])].join("\n\n");
+      this.queued = [];
+      this.next = null;
+      if (rest) this.startTask(rest);
+      this.draw();
+    }
+  }
+
+  private event(env: Envelope): void {
+    this.transcript.push(env);
+    const e = env.event;
+    if (e.type === "user" && e.steer) this.queued.shift();
+    if (e.type === "approval_request") {
+      if (this.mode === "plan") this.run?.run.send({ type: "approve", id: e.id, allow: false, reason: PLAN_DENIAL });
+      else this.approvals.push(new ApprovalPrompt(e, this.look));
+    }
+    this.draw();
+  }
+
+  private answer(p: ApprovalPrompt, a: ApprovalAnswer): void {
+    this.approvals.shift();
+    const { name, input, permission } = p.request;
+    if (a.always) {
+      if (name === "shell") this.rules.push(commandPrefix(String((input as { command?: unknown })?.command ?? "")));
+      else if (permission === "write" && this.mode === "ask") this.mode = "accept-edits";
+      else this.allowedTools.add(name);
+    }
+    this.run?.run.send({ type: "approve", id: p.request.id, allow: a.allow, ...(a.reason ? { reason: a.reason } : {}) });
+  }
+
+  private interrupt(): void {
+    this.run?.run.send({ type: "interrupt" });
+  }
+
+  // ---------- commands ----------
+
+  private async command(name: string, arg: string): Promise<void> {
+    if (name === "exit" || name === "quit") return this.exit();
+    if (this.run && !WHILE_BUSY.has(name)) return this.note(`/${name} waits for the task to finish (esc interrupts it)`, "warning");
+    if (name === "help") {
+      this.transcript.print([...commandHelp().split("\n"), "", ...shortcutsSheet(this.width, this.look)]);
+    } else if (name === "reset" || name === "clear") {
+      this.host.reset();
+      this.note("conversation cleared");
+    } else {
+      const lines: string[] = [];
+      const log = console.log;
+      console.log = (...a: unknown[]) => void lines.push(...a.map(String).join(" ").split("\n"));
+      let more = true;
+      try {
+        more = await this.host.command(name, arg);
+      } catch (err) {
+        lines.push(this.host.describeError(err));
+      } finally {
+        console.log = log;
+      }
+      if (lines.length) this.transcript.print(lines.map((l) => "  " + l));
+      if (!more) return this.exit();
+    }
+    this.draw();
+  }
+
+  private note(text: string, tone: "muted" | "warning" = "muted"): void {
+    this.transcript.print([this.look.theme.fg(tone, text)]);
+    this.draw();
+  }
+
+  // ---------- keys ----------
+
+  private input(e: InputEvent): void {
+    if (e.kind === "reply") return;
+    const prompt = this.approvals[0];
+    if (e.kind === "paste") {
+      if (prompt) prompt.paste(e.text);
+      else this.completer.handle(e);
+      return this.draw();
+    }
+    if (e.ctrl && e.name === "c") return this.ctrlC();
+    if (prompt) {
+      const a = prompt.key(e);
+      if (a) this.answer(prompt, a);
+      return this.draw();
+    }
+    this.key(e);
+    this.draw();
+  }
+
+  private ctrlC(): void {
+    if (this.approvals.length || this.run) return this.interrupt();
+    if (!this.editor.empty) return void (this.editor.clear(), this.draw());
+    if (Date.now() - this.exitArmed < 2000) return this.exit();
+    this.exitArmed = Date.now();
+    this.draw();
+    setTimeout(() => this.draw(), 2100);
+  }
+
+  private key(k: Key): void {
+    const ed = this.editor;
+    const sheet = this.sheet;
+    this.sheet = false;
+    if ((k.name === "tab" && k.shift) || (k.alt && k.name === "m")) {
+      this.mode = MODES[(MODES.indexOf(this.mode) + 1) % MODES.length];
+      return;
+    }
+    const menu = this.completer.open;
+    if (k.name === "escape" && this.run && !menu) return this.interrupt();
+    if (k.name === "tab" && !k.shift && this.run && !menu && ed.text.trim() && ed.mode === "prompt") {
+      // Tab while busy: queue the message for the next turn boundary.
+      const r = ed.handle({ ...k, name: "enter" });
+      if (r?.kind === "submit") {
+        this.queued.push(r.text);
+        this.run.run.send({ type: "steer", content: r.text });
+      }
+      return;
+    }
+    if (k.ctrl && k.name === "o") return void this.transcript.expand();
+    if (k.ctrl && k.name === "l") return this.screen.redraw();
+    if (k.text === "?" && ed.empty) return void (this.sheet = !sheet);
+    const r = this.completer.handle(k);
+    if (r === null && k.ctrl && k.name === "d" && ed.empty) return this.exit();
+    if (r?.kind !== "submit") return;
+    const text = r.mode === "shell" ? `Run this shell command and show me its output: ${r.text}` : r.text;
+    if (!this.run || parseLine(text).kind === "command") return this.submit(text);
+    // Enter while busy: interrupt, then send.
+    this.next = text;
+    this.interrupt();
+  }
+
+  // ---------- drawing ----------
+
+  private draw(): void {
+    if (this.ended) return;
+    const w = this.width;
+    const { theme: t, glyphs: g } = this.look;
+    const rows = [...this.transcript.live(w, this.frame), ""];
+    for (const q of this.queued) rows.push(t.fg("muted", truncate(`  ↳ queued: ${q.replace(/\s+/g, " ")}`, w, g.ellipsis)));
+    let cursor: { row: number; col: number } | undefined;
+    const prompt = this.approvals[0];
+    if (prompt) {
+      const p = prompt.rows(w, Math.max(8, this.term.rows - 2));
+      if (p.cursor) cursor = { row: rows.length + p.cursor.row, col: p.cursor.col };
+      rows.push(...p.rows);
+    } else {
+      this.editor.placeholder = this.run ? "type to steer · enter interrupts and sends · tab queues for after" : PLACEHOLDER[this.mode];
+      const box = this.editor.render(w);
+      cursor = { row: rows.length + box.cursor.row, col: box.cursor.col };
+      rows.push(...box.lines);
+      rows.push(...this.completer.render(w));
+      if (this.sheet) rows.push(...shortcutsSheet(w, this.look));
+    }
+    rows.push(this.status(w));
+    this.screen.render(rows, cursor);
+  }
+
+  private status(w: number): string {
+    const info = this.host.info();
+    const used = this.transcript.usage;
+    return statusLine(
+      {
+        mode: this.mode,
+        model: info.model,
+        effort: info.effort,
+        context: info.contextWindow && used.context ? (100 * used.context) / info.contextWindow : undefined,
+        tokens: used.total || undefined,
+        busy: this.run ? { ms: Date.now() - this.run.start, frame: this.frame } : undefined,
+        notice: Date.now() - this.exitArmed < 2000 ? "press ctrl+c again to exit" : undefined,
+      },
+      w,
+      this.look,
+    );
+  }
+}
+

@@ -42,7 +42,6 @@ describe("tui transcript", () => {
       " ❯ add a line to hello.txt",
       "",
       "∴ Thought for 6s",
-      "",
       "  I'll edit the file.",
       "",
       "  First paragraph done.",

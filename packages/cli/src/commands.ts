@@ -14,6 +14,7 @@ export const COMMANDS: readonly Command[] = [
   { name: "tools", description: "list the tools the agent can use" },
   { name: "status", description: "session settings, endpoint and whether credentials are set" },
   { name: "reset", description: "clear the conversation" },
+  { name: "clear", description: "clear the conversation (same as /reset)" },
   { name: "exit", description: "quit" },
   { name: "quit", description: "quit" },
 ];

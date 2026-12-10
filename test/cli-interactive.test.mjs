@@ -1,0 +1,189 @@
+// The interactive TUI session, driven through a fake terminal into a headless xterm, with a scripted run.
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { afterEach, describe, test } from "node:test";
+import xterm from "@xterm/headless";
+import { Interactive } from "../packages/cli/dist/interactive.js";
+
+/** A run whose events the test pushes; inputs sent to it are recorded. */
+function fakeRun() {
+  const queue = [];
+  let wake = () => {};
+  let closed = false;
+  let finish;
+  const sent = [];
+  const run = {
+    sent,
+    result: new Promise((r) => (finish = r)),
+    send: (input) => sent.push(input),
+    push(event) {
+      queue.push({ seq: 0, agent: "agent", time: Date.now(), event });
+      wake();
+    },
+    end(stopReason = "end_turn") {
+      run.push({ type: "done", stopReason, turns: 1, result: "", usage: {} });
+      closed = true;
+      finish({ stopReason });
+      wake();
+    },
+    async *[Symbol.asyncIterator]() {
+      for (;;) {
+        while (queue.length) yield queue.shift();
+        if (closed) return;
+        await new Promise((r) => (wake = r));
+      }
+    },
+  };
+  return run;
+}
+
+const open = [];
+afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
+
+function setup({ cols = 100, rows = 24 } = {}) {
+  const term = new xterm.Terminal({ cols, rows, scrollback: 500, allowProposedApi: true });
+  const input = Object.assign(new EventEmitter(), { isTTY: true, setRawMode() {}, resume() {}, pause() {} });
+  const output = Object.assign(new EventEmitter(), { columns: cols, rows });
+  let done = Promise.resolve();
+  output.write = (s) => ((done = done.then(() => new Promise((r) => term.write(s, r)))), true);
+  const proc = Object.assign(new EventEmitter(), { pid: 1, kill() {} });
+  const runs = [];
+  const tasks = [];
+  const host = {
+    start(content) {
+      tasks.push(content);
+      const run = fakeRun();
+      runs.push(run);
+      queueMicrotask(() => run.push({ type: "user", content }));
+      return run;
+    },
+    info: () => ({ model: "ark/test-model", effort: "high", contextWindow: 100_000 }),
+    command: async (name) => (console.log(`ran /${name}`), true),
+    reset() {},
+    describeError: (e) => String(e),
+  };
+  const ui = new Interactive(host, { env: { TERM: "xterm-256color", COLORTERM: "truecolor" }, platform: "linux", terminal: { input, output, process: proc, pasteInterval: 0 } });
+  const exited = ui.start();
+  open.push(ui);
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  return {
+    ui, runs, tasks, exited,
+    type: async (s) => (input.emit("data", s), await tick(), await tick()),
+    screen: async () => {
+      await tick();
+      await done;
+      const b = term.buffer.active;
+      return Array.from({ length: b.length }, (_, y) => b.getLine(y).translateToString(true)).join("\n");
+    },
+  };
+}
+
+const ESC = "\x1b";
+const CALL = { type: "tool_call", id: "t1", name: "shell", input: { command: "git diff --stat" } };
+const ASK = { type: "approval_request", id: "t1", name: "shell", input: { command: "git diff --stat" }, permission: "exec" };
+
+describe("cli interactive", () => {
+  test("a prompt starts a task; the dock and status line are drawn", async () => {
+    const t = setup();
+    assert.match(await t.screen(), /❯ Ask anything · edits and commands ask first[\s\S]*\? for shortcuts +ask · ark\/test-model · high/);
+    await t.type("hello");
+    await t.type("\r");
+    assert.deepEqual(t.tasks, ["hello"]);
+    assert.match(await t.screen(), / ❯ hello[\s\S]*Working \d+s · esc to interrupt/);
+    t.runs[0].push({ type: "text", delta: "Hi there." });
+    t.runs[0].push({ type: "model_response", message: { usage: { input_tokens: 9000, output_tokens: 1000 } } });
+    t.runs[0].end();
+    const s = await t.screen();
+    assert.match(s, / {2}Hi there\.\n\n─ \d+\.\ds/);
+    assert.match(s, /ctx 10% · 10\.0k tok/);
+  });
+
+  test("approval: the prompt replaces the input; a allows the prefix for the session", async () => {
+    const t = setup();
+    await t.type("check\r");
+    const run = t.runs[0];
+    run.push(CALL);
+    run.push(ASK);
+    const s = await t.screen();
+    assert.match(s, /Run this command\?\n {2}\$ git diff --stat\n\n❯ 1\. Yes\n {2}2\. Yes, always for 'git diff' this session\n {2}3\. No, tell pure why/);
+    assert.doesNotMatch(s, /Ask anything/);
+    await t.type("a");
+    assert.deepEqual(run.sent, [{ type: "approve", id: "t1", allow: true }]);
+    assert.equal(t.ui.gate("exec", { id: "x", name: "shell", input: { command: "git diff HEAD" } }), true);
+    assert.equal(t.ui.gate("exec", { id: "x", name: "shell", input: { command: "git diff; rm -rf /" } }), "ask");
+    assert.match(await t.screen(), /Ask anything|type to steer/);
+  });
+
+  test("no with a reason, and esc interrupts", async () => {
+    const t = setup();
+    await t.type("go\r");
+    const run = t.runs[0];
+    run.push(CALL);
+    run.push(ASK);
+    await t.screen();
+    await t.type("n");
+    await t.type("use npm");
+    await t.type("\r");
+    assert.deepEqual(run.sent, [{ type: "approve", id: "t1", allow: false, reason: "use npm" }]);
+    await t.type(ESC);
+    await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
+    assert.deepEqual(run.sent.at(-1), { type: "interrupt" });
+  });
+
+  test("shift+tab and alt+m cycle the mode; plan mode denies at once", async () => {
+    const t = setup();
+    await t.type(`${ESC}[Z`);
+    assert.equal(t.ui.mode, "accept-edits");
+    assert.equal(t.ui.gate("write", { id: "w", name: "edit", input: {} }), true);
+    assert.equal(t.ui.gate("exec", { id: "w", name: "shell", input: { command: "ls" } }), "ask");
+    await t.type(`${ESC}m`);
+    assert.equal(t.ui.mode, "plan");
+    assert.match(await t.screen(), /Plan mode: pure reads and proposes[\s\S]*plan · ark\/test-model/);
+    await t.type("think\r");
+    assert.equal(t.tasks[0][0].text, "think");
+    assert.match(t.tasks[0][1].text, /Plan mode is on/);
+    t.runs[0].push(ASK);
+    await t.screen();
+    assert.deepEqual(t.runs[0].sent, [{ type: "approve", id: "t1", allow: false, reason: "plan mode: propose the change instead" }]);
+    await t.type(`${ESC}[Z`);
+    assert.equal(t.ui.mode, "auto");
+    assert.equal(t.ui.gate("exec", { id: "w", name: "shell", input: { command: "rm -rf x" } }), true);
+  });
+
+  test("tab queues a steer; enter while busy interrupts and sends after the run", async () => {
+    const t = setup();
+    await t.type("first\r");
+    await t.type("also this\t");
+    assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "also this" }]);
+    assert.match(await t.screen(), /↳ queued: also this/);
+    t.runs[0].push({ type: "user", content: "also this", steer: true });
+    assert.doesNotMatch(await t.screen(), /↳ queued/);
+    await t.type("instead\r");
+    assert.deepEqual(t.runs[0].sent.at(-1), { type: "interrupt" });
+    t.runs[0].end("interrupted");
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first", "instead"]);
+    assert.match(await t.screen(), /Interrupted · tell pure what to do instead/);
+  });
+
+  test("slash menu, commands, the ? sheet, and ctrl+c twice to exit", async () => {
+    const t = setup();
+    await t.type("/st");
+    assert.match(await t.screen(), /❯ \/status +session settings/);
+    await t.type("\r");
+    assert.match(await t.screen(), / {2}ran \/status/);
+    await t.type("?");
+    assert.match(await t.screen(), /shift\+tab +cycle mode/);
+    await t.type("\x03");
+    assert.match(await t.screen(), /press ctrl\+c again to exit/);
+    await t.type("\x03");
+    await t.exited;
+  });
+
+  test("commands that change the agent wait for the task", async () => {
+    const t = setup();
+    await t.type("work\r");
+    await t.type("/model x\r");
+    assert.match(await t.screen(), /\/model waits for the task to finish/);
+  });
+});

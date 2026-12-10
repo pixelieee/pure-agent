@@ -66,6 +66,7 @@ describe("tui blocks", () => {
     const head = (card, o) => toolCard(card, 60, dark, o)[0];
     assert.match(head({ ...SHELL, state: "running", output: undefined }, { frame: 2 }), /\x1b\[38;2;122;184;255m⠹/);
     assert.match(head({ ...SHELL, state: "waiting" }), /\x1b\[38;2;229;192;123m●/);
+    assert.equal(toolCard({ ...EDIT, state: "waiting" }, 60, dark).length, 1, "the approval prompt shows the diff, not the waiting card");
     assert.match(head({ ...SHELL, state: "error", output: "boom" }), /\x1b\[38;2;255;107;107m●/);
     const denied = text(toolCard({ name: "write", input: { path: ".env", content: "X=1" }, state: "denied", output: "not env files" }, 60, plain));
     assert.deepEqual(denied, ["● Write .env  +1", "  ⎿  Denied · not env files"]);
@@ -112,6 +113,7 @@ describe("tui status line", () => {
     assert.match(statusLine({ ...info, mode: "plan" }, 100, dark), /\x1b\[38;2;88;166;255mplan/);
     assert.match(statusLine({ ...info, context: 90 }, 100, dark), /\x1b\[38;2;255;107;107mctx 90%/);
     assert.match(statusLine({ ...info, context: 65 }, 100, dark), /\x1b\[38;2;229;192;123mctx 65%/);
+    assert.match(stripAnsi(statusLine({ ...info, context: 0.3 }, 100, dark)), /ctx <1%/);
   });
 
   test("formatting", () => {

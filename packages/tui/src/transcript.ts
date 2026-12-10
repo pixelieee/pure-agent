@@ -33,9 +33,9 @@ interface Card extends ToolCardData {
 
 const STOPPED: Record<string, string> = { max_turns: "hit the turn limit", max_tokens: "hit the output limit", refusal: "the model declined" };
 
-/** Text of a user message: a string, or the text blocks of a content array. */
+/** Text of a user message: a string, or the first text block of a content array (later ones are notes for the model). */
 const textOf = (content: unknown): string =>
-  typeof content === "string" ? content : Array.isArray(content) ? content.map((b) => (b?.type === "text" ? b.text : "")).join("\n") : "";
+  typeof content === "string" ? content : Array.isArray(content) ? (content.find((b) => b?.type === "text")?.text ?? "") : "";
 
 export class Transcript {
   /** Context in use after the last model turn, and tokens used in the session. */
@@ -59,8 +59,12 @@ export class Transcript {
     return !!(this.text || this.thinking || this.cards.length);
   }
 
+  /** The thinking line sits right above what it led to, without a blank line between. */
+  private glued = false;
+
   private block(rows: string[]): void {
-    if (rows.length) this.o.commit(["", ...rows]);
+    if (rows.length) this.o.commit(this.glued ? rows : ["", ...rows]);
+    this.glued = false;
   }
 
   /** Print the user's message (also how steered messages appear). */
@@ -128,6 +132,7 @@ export class Transcript {
         return;
       case "done":
         this.flush();
+        this.glued = false;
         if (e.stopReason === "interrupted") this.block(interruptNotice(this.o.look));
         else if (STOPPED[e.stopReason]) this.note(`Stopped: ${STOPPED[e.stopReason]}`, "warning");
         this.block(turnFooter({ ms: this.turn.start < 0 ? 0 : time - this.turn.start, files: this.turn.files.size, commands: this.turn.commands }, this.o.look));
@@ -163,7 +168,8 @@ export class Transcript {
     if (this.thinking) rows.push("", t.fg("muted", t.italic(`${g.thinking} Thinking ${duration(this.now() - this.thinking.start, false)}`)));
     if (this.text.trim()) rows.push("", ...assistantText(this.text.trimEnd(), width, this.o.look, this.o.render ?? plainText));
     for (const c of this.cards) rows.push("", ...toolCard({ ...c, ms: this.now() - c.start }, width, this.o.look, { frame }));
-    return rows;
+    // Right under a thinking line that was just committed, the first live block starts without a gap.
+    return this.glued && rows[0] === "" ? rows.slice(1) : rows;
   }
 
   private card(id: string, f: (c: Card) => void): void {
@@ -190,6 +196,7 @@ export class Transcript {
     this.thinking = null;
     this.collapsed = () => thinkingBlock(time - start, text, this.o.width(), this.o.look, true);
     this.block(thinkingBlock(time - start, text, this.o.width(), this.o.look));
+    this.glued = true;
   }
 
   /** Commit finished paragraphs of streaming text, but never inside an open code fence. */
