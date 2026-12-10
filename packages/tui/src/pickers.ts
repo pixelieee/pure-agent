@@ -25,10 +25,11 @@ export function contextLabel(tokens?: number): string {
   return tokens >= 1e6 ? `${+(tokens / 1e6).toFixed(1)}M` : `${Math.round(tokens / 1000)}k`;
 }
 
-/** `low–max` for a run of the standard levels, else the levels joined with `/`. */
+/** `low–max` (or `minimal–max`) for a run of the standard levels, else the levels joined with `/`. */
 function effortSpan(levels: string[] = []): string {
-  const i = EFFORTS.indexOf(levels[0]);
-  const run = levels.length > 2 && i >= 0 && levels.every((l, k) => EFFORTS[i + k] === l);
+  const scale = ["minimal", ...EFFORTS];
+  const i = scale.indexOf(levels[0]);
+  const run = levels.length > 2 && i >= 0 && levels.every((l, k) => scale[i + k] === l);
   return run ? `${levels[0]}–${levels.at(-1)}` : levels.join("/");
 }
 

@@ -86,10 +86,12 @@ export function renderList(rows: ListRow[], state: ListState, width: number, { t
   const head = (r: ListRow) => stringWidth(r.label) + (r.tag ? 1 + stringWidth(r.tag) : 0);
   const room = width - pad.length - 2 - stringWidth(num(rows.length - 1));
   const asideW = Math.max(0, ...rows.map((r) => (r.aside ? stringWidth(r.aside) + 2 : 0)));
-  // The label gives way only once the description is gone; the aside keeps its whole width.
-  let col = Math.min(Math.max(...rows.map(head)), opts.maxLabel ?? Math.floor(room * 0.45), room);
-  if (asideW) col = Math.max(Math.min(8, col), Math.min(col, room - asideW));
-  const descW = Math.min(Math.max(0, ...rows.map((r) => stringWidth(r.description ?? ""))), room - col - 2 - asideW);
+  const widest = Math.max(...rows.map(head));
+  let col = Math.min(widest, opts.maxLabel ?? Math.floor(room * 0.45), room);
+  let descW = Math.min(Math.max(0, ...rows.map((r) => stringWidth(r.description ?? ""))), room - col - 2 - asideW);
+  // Beside an aside, a description too narrow to read is dropped and the label takes its room;
+  // the label gives way only after that, and the aside keeps its whole width.
+  if (asideW && descW < 8) (descW = 0), (col = Math.max(Math.min(8, col), Math.min(widest, room - asideW)));
   const out: string[] = [];
   const end = Math.min(rows.length, state.top + state.rows);
   const counter = (n: number, arrow: string) => pad + "  " + " ".repeat(stringWidth(num(0))) + t.fg("muted", `${arrow} ${n} more`);

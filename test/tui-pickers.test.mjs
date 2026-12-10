@@ -99,6 +99,7 @@ describe("tui model picker", () => {
     const long = [
       { id: "volcengine/deepseek-v4.1-flash", provider: "ark", name: "DeepSeek V4.1 Flash (Volcengine 261017)", family: "deepseek", contextWindow: 256000, efforts: ["low", "high", "max"] },
       { id: "deepseek-v4-pro", provider: "ark", name: "DeepSeek V4 Pro", family: "deepseek", contextWindow: 1000000, efforts: ["low", "high", "max"] },
+      { id: "glm-5.2", provider: "ark", name: "GLM 5.2", family: "glm", contextWindow: 1000000, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"] },
       ...MODELS,
     ];
     const rowsAt = (w) => plain(new ModelPicker(look, { models: long, current: "deepseek-v4-pro" }).render(w)).filter((l) => /\d\. /.test(l));
@@ -111,6 +112,7 @@ describe("tui model picker", () => {
       for (const l of rows) assert.ok(stringWidth(l) <= w, l);
       assert.ok(rows[0].endsWith("256k ctx  low/high/max") && rows.some((l) => l.includes("claude-haiku-5") && l.endsWith("200k ctx  low/medium")), `${w}: ${rows[0]}`);
     }
+    assert.ok(rowsAt(80).some((l) => l.includes("GLM 5.2") && l.endsWith("1M ctx  minimal–max")), "a run from minimal is a span too");
     assert.deepEqual(rowsAt(46).slice(0, 2), [
       "    1. volcengine/dee…  256k ctx  low/high/max",
       "  ❯ 2. deepseek-v4-pro    1M ctx  low/high/max",
