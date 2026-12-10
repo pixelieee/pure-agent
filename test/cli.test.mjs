@@ -45,7 +45,9 @@ after(() => server.close());
 
 /** Start the CLI against the fake API. Returns the child and an async iterator of its stdout lines. */
 function start(args, extraEnv = {}) {
-  const env = { ...process.env, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL, NO_COLOR: "1", PURE_MODEL: "", ANTHROPIC_MODEL: "", ...extraEnv };
+  // Other providers' credentials are cleared, so the run can only go to the fake API.
+  const others = { ARK_API_KEY: "", ARK_BASE_URL: "", VOLCENGINE_API_KEY: "", OPENAI_API_KEY: "", OPENAI_BASE_URL: "", PURE_PROVIDER: "" };
+  const env = { ...process.env, ...others, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL, NO_COLOR: "1", PURE_MODEL: "", ANTHROPIC_MODEL: "", ...extraEnv };
   const child = spawn(process.execPath, [cli, ...args], { env, stdio: ["pipe", "pipe", "pipe"] });
   const lines = readline.createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const exited = new Promise((ok) => child.on("close", (code) => ok(code)));

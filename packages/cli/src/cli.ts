@@ -10,16 +10,18 @@ import { parseArgs } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import {
   Agent,
-  DEFAULT_MODEL,
   coreTools,
   fromJSONL,
+  ProviderError,
   toJSONL,
   toolsByName,
+  useEnvProxy,
   type CanUseTool,
   type Effort,
   type Envelope,
   type LogEvent,
   type Permission,
+  type Provider,
   type Run,
   type StopReason,
   type Tool,
@@ -28,6 +30,7 @@ import { printBanner, printPortrait } from "./banner.js";
 import { commandHelp, complete, parseLine } from "./commands.js";
 import { apiHost, baseURL, compatNotice, compatReason, credentialSource, resolveModel, suggestCompat } from "./endpoint.js";
 import { attachMenu, type Menu } from "./menu.js";
+import { createProvider, DEFAULT_MODELS, endpointLabel, modelLines, PROVIDERS, selectProvider, splitModel, type ProviderName } from "./providers.js";
 import { c, PrettyRenderer, previewCall, safe } from "./render.js";
 
 const HELP = `pure — a minimal, composable coding agent
@@ -39,8 +42,11 @@ Usage:
 
 Options:
   -C, --cwd <dir>            working directory; file access is confined to it (default: current)
-  -m, --model <id>           model id, or opus | sonnet | haiku | fable
-                             (default: $PURE_MODEL, $ANTHROPIC_MODEL or ${DEFAULT_MODEL})
+  -P, --provider <name>      ${PROVIDERS.join(" | ")} (default: $PURE_PROVIDER, else
+                             from the credentials that are set; see below)
+  -m, --model <id>           model id, or <provider>/<id> (openai/gpt-6.2-sol, ark/kimi-k3); for
+                             anthropic also opus | sonnet | haiku | fable (default: $PURE_MODEL,
+                             $ANTHROPIC_MODEL, or ${Object.entries(DEFAULT_MODELS).filter(([, m]) => m).map(([p, m]) => `${m} on ${p}`).join(", ")})
   -e, --effort <level>       low | medium | high | xhigh | max (default: high)
   -t, --tools <list>         comma-separated (default: ${coreTools.map((t) => t.name).join(",")})
                              available: ${Object.keys(toolsByName).join(",")}; "none" for no tools
@@ -67,8 +73,13 @@ Without a terminal (or with --json), write/exec calls not covered by --allow are
 Exit status for one task: 0 finished, 1 error or stopped early (max turns, refusal, max tokens), 130 interrupted.
 With --rpc they are sent as approval_request events.
 
-Credentials: ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or a profile from \`ant auth login\`.
-Other endpoints: set ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN, and pass -m <model>.`;
+Providers and credentials (without --provider, the first one whose credentials are set is used):
+  anthropic          ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or a profile from \`ant auth login\`;
+                     Anthropic-compatible endpoints: ANTHROPIC_BASE_URL plus ANTHROPIC_AUTH_TOKEN
+  ark                ARK_API_KEY (or VOLCENGINE_API_KEY); ARK_BASE_URL for a gateway (Chat Completions)
+  openai             OPENAI_API_KEY, optional OPENAI_BASE_URL (Responses API)
+  openai-compatible  OPENAI_BASE_URL and OPENAI_API_KEY (Chat Completions), with -m
+HTTPS_PROXY / HTTP_PROXY / NO_PROXY are honoured on Node 24 and later.`;
 
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -83,6 +94,7 @@ const { values: opt, positionals } = (() => {
       allowPositionals: true,
       options: {
         cwd: { type: "string", short: "C" },
+        provider: { type: "string", short: "P" },
         model: { type: "string", short: "m" },
         effort: { type: "string", short: "e", default: "high" },
         tools: { type: "string", short: "t" },
@@ -153,9 +165,25 @@ if (opt.session && fs.existsSync(opt.session)) {
 }
 
 const env = process.env;
-const model = resolveModel(opt.model || env.PURE_MODEL || env.ANTHROPIC_MODEL || DEFAULT_MODEL);
-const compatWhy = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] });
-const compat = compatWhy !== null;
+useEnvProxy(); // HTTPS_PROXY etc., where Node supports it
+/** Where Anthropic credentials come from (see endpoint.ts); checked once at startup. */
+const credentials = await credentialSource();
+let providerName: ProviderName;
+let provider: Provider | undefined;
+let model: string;
+let providerWhy: string;
+try {
+  const sel = selectProvider({ provider: opt.provider, model: opt.model }, env, credentials !== null);
+  if (!sel.model) fail(`the ${sel.provider} provider needs a model: -m <id>`);
+  [providerName, providerWhy] = [sel.provider, sel.why];
+  model = sel.provider === "anthropic" ? resolveModel(sel.model) : sel.model;
+  provider = createProvider(sel.provider, env);
+} catch (err) {
+  fail((err as Error).message);
+}
+// Compatible mode is an Anthropic-protocol setting: other providers ignore it.
+const compatWhy = providerName === "anthropic" ? compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) : null;
+const compat = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) !== null;
 // Said once on stderr in every mode, so a run with a weaker request is never silent.
 if (compatWhy) process.stderr.write(compatNotice(compatWhy) + "\n");
 
@@ -215,7 +243,7 @@ const canUseTool: CanUseTool = async (call, tool, signal) => {
 
 let agent: Agent;
 try {
-  agent = new Agent({ model, effort, system, tools, cwd: opt.cwd, maxTurns, canUseTool, log, showThinking: !opt["no-thinking"], compat });
+  agent = new Agent({ model, effort, system, tools, cwd: opt.cwd, maxTurns, canUseTool, log, showThinking: !opt["no-thinking"], compat, provider });
 } catch (err) {
   fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));
 }
@@ -224,7 +252,21 @@ const emit = (obj: object) => process.stdout.write(JSON.stringify(obj) + "\n");
 
 const FIX_CREDENTIALS = "set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), or run `ant auth login`";
 
+/** True once the interactive prompt is up: hints may then name slash commands. */
+let interactive = false;
+/** A 400 that means the conversation outgrew the model, in the words of OpenAI, Ark's models and Anthropic. */
+const TOO_LONG = /context_length_exceeded|context (window|length)|maximum context|prompt is too long|input (is )?too long/i;
+
 function describeError(err: unknown): string {
+  const status = (err as { status?: number })?.status;
+  if (status === 400 && TOO_LONG.test((err as Error).message))
+    return `the conversation no longer fits ${agent.model}'s context window${interactive ? " — /reset starts over" : ""} (${(err as Error).message})`;
+  if (err instanceof ProviderError) {
+    const key = err.provider === "ark" ? "ARK_API_KEY" : "OPENAI_API_KEY";
+    if (err.status === 401 || err.status === 403) return `${err.message} — check ${key}`;
+    if (err.status === 404 && /model/i.test(err.message) && interactive) return `${err.message} — /model lists the models`;
+    return err.message;
+  }
   // Name the host, so a wrong ANTHROPIC_BASE_URL is obvious.
   const host = apiHost();
   if (err instanceof Anthropic.AuthenticationError) {
@@ -282,7 +324,7 @@ async function readStdin(): Promise<string> {
  * Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, and {"type":"error","message"}.
  */
 async function rpc() {
-  emit({ type: "ready", model: agent.model, cwd: agent.executor.cwd, tools: agent.tools.map((t) => t.name) });
+  emit({ type: "ready", provider: providerName, model: agent.model, cwd: agent.executor.cwd, tools: agent.tools.map((t) => t.name) });
   const lines = readline.createInterface({ input: process.stdin, terminal: false });
   let running: Promise<unknown> | null = null;
   for await (const line of lines) {
@@ -344,15 +386,40 @@ const approvals = () => {
   return auto.length ? `auto-approving ${auto.join(", ")}` : "writes and commands ask first";
 };
 
-/** Where credentials come from (see endpoint.ts); checked once at startup. */
-let credentials: string | null = null;
 const COMPAT_NOTE = "compatible mode: no thinking, effort or caching";
 
 /** Replace the agent with one that has these options and the same conversation. */
-const reconfigure = (o: { model?: string; effort?: Effort }) => (agent = agent.fork({ ...o, log: agent.log }));
+const reconfigure = (o: { model?: string; effort?: Effort; provider?: Provider }) => (agent = agent.fork({ ...o, log: agent.log }));
+
+/** /model with no id: the models the provider lists, grouped by family, with context window and efforts. */
+async function listModels(): Promise<void> {
+  try {
+    const models = await agent.provider.listModels?.(AbortSignal.timeout(30_000));
+    if (!models?.length) return void console.log(c.gray(`${providerName} lists no models; /model <id> switches`));
+    for (const line of modelLines(models, agent.model)) console.log(/^[ *]/.test(line) ? line : c.bold(line));
+    console.log(c.gray(`/model <id> switches; /model <provider>/<id> switches provider too (${PROVIDERS.join(", ")})`));
+  } catch (err) {
+    console.log(c.red(`cannot list models: ${safe(describeError(err))}`));
+  }
+}
+
+/** /model <id> or <provider>/<id>: the same conversation, from the next task. */
+function switchModel(arg: string): void {
+  const { provider: name, model: id } = splitModel(arg);
+  if (!id) return void console.log(c.red("which model? /model <id> or <provider>/<id>"));
+  if (!name || name === providerName) return void reconfigure({ model: providerName === "anthropic" ? resolveModel(id) : id });
+  try {
+    // createProvider gives undefined for anthropic: the Agent's own default then applies.
+    const next = createProvider(name, env);
+    agent = new Agent({ model: name === "anthropic" ? resolveModel(id) : id, effort, system, tools, executor: agent.executor, maxTurns, canUseTool, log: agent.log, showThinking: !opt["no-thinking"], compat, provider: next });
+    providerName = name;
+  } catch (err) {
+    console.log(c.red((err as Error).message));
+  }
+}
 
 /** Run a slash command. Returns false to quit. */
-function command(name: string, arg: string): boolean {
+async function command(name: string, arg: string): Promise<boolean> {
   const row = (label: string, value: string) => console.log(`${c.gray(label.padEnd(12))}${value}`);
   switch (name) {
     case "exit":
@@ -368,34 +435,37 @@ function command(name: string, arg: string): boolean {
       break;
     case "model":
       if (/\s/.test(arg)) console.log(c.red("a model id has no spaces"));
-      else if (arg) reconfigure({ model: resolveModel(arg) });
-      row("model", agent.model + (arg ? c.gray(" (from the next task)") : ""));
+      else if (arg) switchModel(arg);
+      else await listModels();
+      row("model", `${providerName}/${agent.model}` + (arg ? c.gray(" (from the next task)") : ""));
       break;
     case "effort":
       if (arg && !EFFORTS.includes(arg as Effort)) console.log(c.red(`effort is one of ${EFFORTS.join(", ")}`));
       else if (arg) reconfigure({ effort: (effort = arg as Effort) });
-      row("effort", effort + (compat ? c.gray(" (not sent in compatible mode)") : ""));
+      row("effort", effort + (compat && providerName === "anthropic" ? c.gray(" (not sent in compatible mode)") : ""));
       break;
     case "tools":
       if (!agent.tools.length) console.log(c.gray("no tools"));
       for (const t of agent.tools) row(t.name, `${c.gray(t.permission.padEnd(6))} ${t.description.split("\n")[0].slice(0, 80)}`);
       break;
     case "status":
+      row("provider", `${providerName} ${c.gray(`(${providerWhy})`)}`);
       row("model", agent.model);
       row("effort", effort + (compat ? c.gray(" (not sent in compatible mode)") : ""));
       row("cwd", agent.executor.cwd);
       row("tools", agent.tools.map((t) => t.name).join(", ") || "none");
       row("approvals", approvals());
-      if (baseURL()) row("base URL", safe(baseURL()!));
-      row("request", compat ? COMPAT_NOTE : "full: thinking, effort and caching");
-      row("credentials", credentials ? "yes" : "no");
+      if (providerName === "anthropic") {
+        if (baseURL()) row("base URL", safe(baseURL()!));
+        row("request", compat ? COMPAT_NOTE : "full: thinking, effort and caching");
+        row("credentials", credentials ? "yes" : "no");
+      } else row("endpoint", endpointLabel(providerName, env)!);
       break;
   }
   return true;
 }
 
 async function main() {
-  credentials = await credentialSource();
   if (mode === "rpc") return rpc();
 
   let task = positionals.join(" ").trim();
@@ -408,22 +478,28 @@ async function main() {
   if (mode === "json") fail("--json needs a task (as an argument or on stdin)");
 
   const warn = (text: string) => ({ text, tone: "warn" as const });
+  const anthropicCompat = compat && providerName === "anthropic";
   await printBanner(
     [
       { text: "Pure Agent", note: "· the real pure agent", tone: "title" },
       { text: "" },
-      { label: "model", text: agent.model, note: compat ? "· effort not sent" : `· effort ${effort}` },
+      { label: "model", text: agent.model, note: `· ${providerName} · ${anthropicCompat ? "effort not sent" : `effort ${effort}`}` },
       { label: "cwd", text: safe(agent.executor.cwd), elide: "middle" },
       { label: "tools", text: agent.tools.map((t) => t.name).join(", ") || "none" },
       { text: approvals(), tone: allowed.size > 1 ? "warn" : "muted" },
-      ...(baseURL() ? [{ label: "api", text: safe(baseURL()!) }] : []),
-      ...(compat ? [{ text: COMPAT_NOTE, tone: "muted" as const }] : []),
-      ...(credentials ? [] : [warn("no credentials found — to fix, either:"), warn("  set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN)"), warn("  or run: ant auth login")]),
+      ...(providerName !== "anthropic"
+        ? [{ label: "api", text: endpointLabel(providerName, env)! }]
+        : [
+            ...(baseURL() ? [{ label: "api", text: safe(baseURL()!) }] : []),
+            ...(compat ? [{ text: COMPAT_NOTE, tone: "muted" as const }] : []),
+            ...(credentials ? [] : [warn("no credentials found — to fix, either:"), warn("  set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN)"), warn("  or run: ant auth login")]),
+          ]),
       { text: "" },
       { text: "type / for commands · Ctrl+C interrupts", tone: "muted" },
     ],
     c,
   );
+  interactive = true;
   for (;;) {
     let line: string;
     console.log();
@@ -442,7 +518,7 @@ async function main() {
     else if (parsed.kind === "unknown") {
       const hint = parsed.suggestion ? `did you mean /${parsed.suggestion}?` : "/help lists the commands";
       console.log(`${c.yellow(`unknown command ${safe(parsed.word)}`)} ${c.gray(`— ${hint} · //${safe(parsed.word.slice(1))} sends it as text`)}`);
-    } else if (!command(parsed.name, parsed.arg)) break;
+    } else if (!(await command(parsed.name, parsed.arg))) break;
   }
   rl?.close();
   process.exit(0);

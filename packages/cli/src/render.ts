@@ -155,7 +155,8 @@ export class PrettyRenderer {
       }
       case "retry":
         this.newline();
-        this.out(`${tag}${c.yellow(`  (retrying turn: ${oneLine(ev.reason)})`)}\n`);
+        // Providers word their own retries ("retrying (2/4) after 503 busy"); the loop's need a prefix.
+        this.out(`${tag}${c.yellow(`  (${/^retrying/.test(ev.reason) ? "" : "retrying turn: "}${oneLine(ev.reason)})`)}\n`);
         return;
       case "fallback":
         this.newline();

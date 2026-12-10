@@ -18,10 +18,10 @@ second Tab lists the matches.
 | Command | |
 |---|---|
 | `/help` | list the commands |
-| `/model [id]` | show the model, or switch it for the next task (the conversation is kept) |
+| `/model [id]` | list the provider's models (grouped by family, newest first where dated, with context window and effort levels or "no reasoning"), or switch: `/model <id>`, or `/model <provider>/<id>` to change provider too; the conversation is kept |
 | `/effort [level]` | show the effort, or set it: `low`, `medium`, `high`, `xhigh`, `max` |
 | `/tools` | list the tools the agent can use |
-| `/status` | model, effort, cwd, tools, approval mode, base URL if set, and whether credentials are set (yes/no) |
+| `/status` | provider (and why it was chosen), model, effort, cwd, tools, approval mode; for Anthropic the base URL if set and whether credentials are set, for others the endpoint's variable |
 | `/reset` | clear the conversation |
 | `/exit`, `/quit` | quit |
 
@@ -36,7 +36,33 @@ rows and 110 columns, a `pure` wordmark from 24 rows and 70 columns, and one hea
 `PURE_NO_BANNER=1`) keeps to one line. `pure --banner` prints the portrait on its own. `NO_COLOR` turns the shading
 off.
 
-### Credentials
+### Providers
+
+pure speaks three model APIs:
+
+| Provider | API | Credentials | Default model |
+|---|---|---|---|
+| `anthropic` | Anthropic Messages | see below | `claude-opus-5-5` |
+| `ark` | Chat Completions (Volcengine Ark, and gateways in front of it) | `ARK_API_KEY` (or `VOLCENGINE_API_KEY`); `ARK_BASE_URL` for a gateway, else Volcengine's endpoint | `deepseek-v4-pro` |
+| `openai` | OpenAI Responses | `OPENAI_API_KEY`, optional `OPENAI_BASE_URL` | `gpt-6.2-astra` |
+| `openai-compatible` | Chat Completions on any compatible host (DeepSeek, Kimi, GLM, Qwen, vLLM, Ollama) | `OPENAI_BASE_URL`, `OPENAI_API_KEY` | none: pass `-m` |
+
+Choose with `--provider <name>` (`-P`), or put the provider in front of the model: `-m openai/gpt-6.2-sol`,
+`-m ark/kimi-k3`. Only a provider name counts as a prefix, so gateway ids such as `ark/volcengine/glm-5.4` keep
+their slashes. Flags win over the environment (`PURE_PROVIDER`, and `PURE_MODEL`, which may carry a prefix too; without
+one, `PURE_MODEL` is for the provider the environment picks, not for a different `--provider`). With no choice, the
+credentials decide: Anthropic's if set, else Ark when `ARK_API_KEY` is set, else OpenAI. The start screen and `/status` show the provider and model; the Ark endpoint is shown as
+`$ARK_BASE_URL`, never as the URL.
+
+Effort maps to each API's own setting: `reasoning_effort` on Chat Completions (Ark takes all five levels; a host that
+rejects the field is asked again without it) and `reasoning.effort` on Responses (a model that rejects a level is
+asked again with the nearest level it lists). Thinking streams where the API returns it: `reasoning_content` on Ark,
+reasoning summaries on OpenAI (which not every account gets). Tool calls get pure's own ids, so a model that reuses
+ids can't mix up results. Failed connects, 429 and 5xx are retried up to three times before anything streams, with a
+line saying so. `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` are honoured on Node 24 and later; on older Node, run
+with `NODE_USE_ENV_PROXY=1` (Node 22.21 and later).
+
+### Anthropic credentials
 
 pure uses `ANTHROPIC_API_KEY`, then `ANTHROPIC_AUTH_TOKEN`, then the profile `ant auth login` saves. When none is
 set, the start screen says so and `/status` shows `credentials no`.
