@@ -21,6 +21,8 @@ interface Chunk {
   model?: string;
   choices?: { delta?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] }; finish_reason?: string | null }[];
   usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } } | null;
+  /** Some hosts report a failure mid-stream as a chunk of its own. */
+  error?: { message?: string; code?: string | number; type?: string } | string;
 }
 
 const PROTOCOL = "chat";
@@ -91,9 +93,16 @@ export class ChatProvider implements Provider {
       res = await send(this.http, "/chat/completions", { body: this.body(req) }, ctx);
     }
     const d: Draft = { model: req.model, thinking: "", text: "", calls: [], stop: "end_turn", usage: { input: 0, output: 0, cached: 0 } };
-    const byIndex = new Map<number, Draft["calls"][number]>();
+    // Calls by index, and by id within an index: some hosts start every call at index 0, each with its own id.
+    const calls: { index: number; id?: string; call: Draft["calls"][number] }[] = [];
+    const open = new Map<number, (typeof calls)[number]>();
     for await (const ev of events(this.http, res, ctx.signal)) {
       const chunk = json<Chunk>(this.http, ev.data);
+      if (chunk.error) {
+        const e = typeof chunk.error === "string" ? { message: chunk.error } : chunk.error;
+        const code = e.code ?? e.type;
+        throw new ProviderError(this.name, e.message || "the stream reported an error", code === undefined ? {} : { code: String(code) });
+      }
       d.id ??= chunk.id;
       if (chunk.model) d.model = chunk.model;
       // Some hosts send usage twice (on the last choice and on a final empty chunk): the last one counts.
@@ -111,15 +120,20 @@ export class ChatProvider implements Provider {
       }
       for (const tc of delta?.tool_calls ?? []) {
         const n = tc.index ?? 0;
-        if (!byIndex.has(n)) byIndex.set(n, { name: "", args: "" });
-        const call = byIndex.get(n)!;
+        let entry = open.get(n);
+        if (!entry || (tc.id && entry.id && tc.id !== entry.id)) {
+          entry = { index: n, id: tc.id, call: { name: "", args: "" } };
+          open.set(n, entry);
+          calls.push(entry);
+        } else entry.id ??= tc.id;
+        const call = entry.call;
         if (tc.function?.name) call.name += tc.function.name;
         if (tc.function?.arguments) call.args += tc.function.arguments;
       }
       if (choice?.finish_reason === "length") d.stop = "max_tokens";
       else if (choice?.finish_reason === "content_filter") d.stop = "refusal";
     }
-    d.calls = [...byIndex.entries()].sort(([a], [b]) => a - b).map(([, c]) => c);
+    d.calls = calls.sort((a, b) => a.index - b.index).map((e) => e.call); // stable: same index keeps arrival order
     return toMessage(PROTOCOL, d, req.messages);
   }
 
