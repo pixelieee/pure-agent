@@ -17,6 +17,7 @@ import {
   type LogEvent,
   type MessageParam,
   type ModelMessage,
+  type Permission,
   type Run,
   type RunResult,
   type StopReason,
@@ -77,6 +78,15 @@ export function defaultSystemPrompt(exec: Executor): string {
 
 const emptyUsage = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
 
+type Gate = CanUseTool | "ask";
+/**
+ * The gates of the agents above a tool call, outermost first. Carried on the ToolContext under a
+ * private key (it survives `{ ...ctx }`) so a sub-agent run by asTool() applies them too.
+ */
+const GATES = Symbol("pure-agent.gates");
+type GatedContext = ToolContext & { [GATES]?: readonly Gate[] };
+const rank: Record<Permission, number> = { read: 0, write: 1, exec: 2 };
+
 interface Runtime {
   path: string;
   signal: AbortSignal;
@@ -100,6 +110,8 @@ export class Agent {
   private readonly messages: MessageParam[];
   private readonly replayResponses: ModelMessage[];
   private readonly replayResults: Map<string, Extract<LogEvent, { type: "tool_result" }>>;
+  /** Gates of the callers when this agent runs as a tool (set by asTool() on its fresh fork). */
+  private callerGates: readonly Gate[] = [];
   private running = false;
 
   constructor(options: AgentOptions = {}) {
@@ -144,22 +156,26 @@ export class Agent {
   }
 
   /**
-   * Expose this agent as a tool. Each call runs a fresh fork (calls are independent and
-   * run in parallel); its events are forwarded into the caller's stream under a nested path.
+   * Expose this agent as a tool. Each call runs a fresh fork; its events are forwarded into the
+   * caller's stream under a nested path. The tool's permission is the highest among this agent's
+   * tools, so only read-only sub-agents run in parallel, and every write/exec call the fork makes
+   * passes the callers' gates as well as its own.
    */
   asTool(opts: { name: string; description: string }): Tool<{ task: string }> {
     let calls = 0;
     return {
       name: opts.name,
       description: opts.description,
-      permission: "read",
+      permission: this.tools.reduce<Permission>((max, t) => (rank[t.permission] > rank[max] ? t.permission : max), "read"),
       inputSchema: {
         type: "object",
         properties: { task: { type: "string", description: "The complete task, with all the context it needs." } },
         required: ["task"],
       },
       run: async ({ task }, ctx) => {
-        const run = this.fork().stream(task, { signal: ctx.signal, path: `${ctx.agent}/${opts.name}#${++calls}` });
+        const worker = this.fork();
+        worker.callerGates = (ctx as GatedContext)[GATES] ?? [];
+        const run = worker.stream(task, { signal: ctx.signal, path: `${ctx.agent}/${opts.name}#${++calls}` });
         const detach = ctx.attach((input) => run.send(input));
         try {
           for await (const env of run) ctx.emit(env);
@@ -337,17 +353,31 @@ export class Agent {
     };
   }
 
-  /** Decide whether a write/exec call may run. null = no gate configured (allowed, not logged). */
+  /** This agent's gates: its callers' (outermost first), then its own. */
+  private gates(): readonly Gate[] {
+    const own = this.options.canUseTool;
+    return own ? [...this.callerGates, own] : this.callerGates;
+  }
+
+  /**
+   * Decide whether a write/exec call may run. null = no gate configured (allowed, not logged).
+   * Every gate must allow it: one refusal refuses it, and if any gate says "ask", it is asked once.
+   */
   private async authorize(call: Anthropic.Beta.BetaToolUseBlock, tool: Tool, rt: Runtime): Promise<{ allow: boolean; reason?: string } | null> {
-    const gate = this.options.canUseTool;
-    if (!gate) return null;
-    let answer: boolean | "ask";
-    try {
-      answer = gate === "ask" ? "ask" : await gate({ id: call.id, name: call.name, input: call.input }, tool, rt.signal);
-    } catch {
-      return { allow: false, reason: rt.signal.aborted ? "Cancelled: the user interrupted." : "Approval check failed." };
+    const gates = this.gates();
+    if (!gates.length) return null;
+    let ask = false;
+    for (const gate of gates) {
+      let answer: boolean | "ask";
+      try {
+        answer = gate === "ask" ? "ask" : await gate({ id: call.id, name: call.name, input: call.input }, tool, rt.signal);
+      } catch {
+        return { allow: false, reason: rt.signal.aborted ? "Cancelled: the user interrupted." : "Approval check failed." };
+      }
+      if (answer === "ask") ask = true;
+      else if (answer !== true) return { allow: false };
     }
-    if (answer !== "ask") return { allow: answer === true };
+    if (!ask) return { allow: true };
     rt.emit({ type: "approval_request", id: call.id, name: call.name, input: call.input, permission: tool.permission });
     return new Promise((resolve) => {
       const onAbort = () => resolve({ allow: false, reason: "Cancelled: the user interrupted." });
@@ -393,7 +423,7 @@ export class Agent {
       }
     }
 
-    const ctx: ToolContext = {
+    const ctx: GatedContext = {
       exec: this.executor,
       signal: rt.signal,
       agent: rt.path,
@@ -402,6 +432,7 @@ export class Agent {
         rt.children.add(send);
         return () => rt.children.delete(send);
       },
+      [GATES]: this.gates(),
     };
     const exec = async ({ call, tool }: (typeof approved)[number]) => {
       const replayed = this.replayResults.get(call.id);
@@ -418,7 +449,7 @@ export class Agent {
       this.record({ type: "tool_result", id: call.id, name: call.name, output, isError }, rt);
     };
 
-    // Read-only tools (including sub-agents) run in parallel; anything with side effects runs in order.
+    // Read-only tools (including read-only sub-agents) run in parallel; anything with side effects runs in order.
     if (approved.every((a) => a.tool.permission === "read")) await Promise.all(approved.map(exec));
     else for (const a of approved) await exec(a);
   }

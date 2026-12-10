@@ -314,4 +314,96 @@ describe("nesting", () => {
     assert.equal(asked, "agent/worker#1");
     assert.equal(fs.readFileSync(path.join(dir, "nested.txt"), "utf8"), "z");
   });
+
+  // A worker that runs one shell command (creating `file`), then answers. Its client is shared by
+  // every fork, so the script looks at the conversation rather than counting requests.
+  const shellWorker = (file, opts = {}) =>
+    new Agent({
+      client: fakeClient((_, p) =>
+        p.messages.length === 1 ? { stop_reason: "tool_use", content: [toolUse("sh1", "shell", { command: `echo x > ${file}` })] } : { content: [text("ran")] },
+      ),
+      executor: exec,
+      tools: [shell],
+      ...opts,
+    });
+  const delegate = (worker, opts) =>
+    new Agent({
+      client: fakeClient((n) => (n === 1 ? { stop_reason: "tool_use", content: [toolUse("L1", "worker", { task: "go" })] } : { content: [text("ok")] })),
+      executor: exec,
+      tools: [worker.asTool({ name: "worker", description: "w" })],
+      ...opts,
+    });
+
+  test("a lead's gate also gates the calls of a sub-agent; a refusal anywhere wins", async () => {
+    // The worker has no gate of its own, or one that allows everything.
+    for (const [i, canUseTool] of [undefined, () => true].entries()) {
+      const file = `refused${i}.txt`;
+      const asked = [];
+      const lead = delegate(shellWorker(file, { canUseTool }), { canUseTool: (call) => (asked.push(call.name), call.name !== "shell") });
+      const results = [];
+      await lead.run("go", { onEvent: (e) => e.event.type === "tool_result" && results.push(e) });
+      assert.deepEqual(asked, ["worker", "shell"]);
+      assert.equal(fs.existsSync(path.join(dir, file)), false, "the worker's shell command did not run");
+      const sh = results.find((e) => e.event.id === "sh1");
+      assert.equal(sh.agent, "agent/worker#1");
+      assert.match(sh.event.output, /Permission denied/);
+    }
+  });
+
+  test("a lead's 'ask' gate asks about a sub-agent's calls, and an approval lets them run", async () => {
+    const lead = delegate(shellWorker("approved-nested.txt"), { canUseTool: "ask" });
+    const run = lead.stream("go");
+    const asked = [];
+    for await (const env of run)
+      if (env.event.type === "approval_request") {
+        asked.push(`${env.agent}:${env.event.name}`);
+        run.send({ type: "approve", id: env.event.id, allow: true });
+      }
+    assert.equal((await run.result).result, "ok");
+    assert.deepEqual(asked, ["agent:worker", "agent/worker#1:shell"]);
+    assert.equal(fs.existsSync(path.join(dir, "approved-nested.txt")), true);
+  });
+
+  test("asTool's permission is the highest among the worker's tools", () => {
+    const perm = (tools) => new Agent({ client: fakeClient(() => ({ content: [] })), executor: exec, tools }).asTool({ name: "w", description: "w" }).permission;
+    assert.equal(perm([]), "read");
+    assert.equal(perm([read, grep]), "read");
+    assert.equal(perm([read, write]), "write");
+    assert.equal(perm([write, shell, read]), "exec");
+    assert.equal(perm(undefined), "exec"); // the default core tools
+  });
+
+  test("write-capable sub-agents called in one turn run one at a time", async () => {
+    let active = 0;
+    let most = 0;
+    let ran = 0;
+    const note = {
+      name: "note",
+      description: "n",
+      permission: "write",
+      inputSchema: { type: "object", properties: {} },
+      run: async () => {
+        ran++;
+        most = Math.max(most, ++active);
+        await sleep(50);
+        active--;
+        return "noted";
+      },
+    };
+    const worker = new Agent({
+      client: fakeClient((_, p) => (p.messages.length === 1 ? { stop_reason: "tool_use", content: [toolUse("n1", "note", {})] } : { content: [text("done")] })),
+      executor: exec,
+      tools: [note],
+    });
+    const lead = new Agent({
+      client: fakeClient((n) =>
+        n === 1 ? { stop_reason: "tool_use", content: ["A", "B"].map((t, i) => toolUse("w" + i, "worker", { task: t })) } : { content: [text("ok")] },
+      ),
+      executor: exec,
+      tools: [worker.asTool({ name: "worker", description: "w" })],
+    });
+    assert.equal((await lead.run("go")).result, "ok");
+    assert.equal(ran, 2);
+    assert.equal(most, 1, "the two workers' writes overlapped");
+  });
 });
