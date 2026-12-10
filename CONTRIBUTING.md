@@ -20,19 +20,24 @@ numbers we chose without a source are marked as ours to revisit.
 ## Titles
 
 PR titles follow [Conventional Commits][cc]: `type(scope): summary`. The squash commit on `main` takes the PR
-title, so this is also the shape of the history. opencode, pi and gemini-cli do this: 20, 19 and 18 of their
-last 20 merged PRs (Dec 2026).
+title, so this is also the shape of the history. Most agent repos do this. Of their last 20 merged PRs (Dec 2026):
+opencode, kimi-code and hermes 20, pi 19, gemini-cli 18, goose 16; cline 8 and codex 0 use plain sentences.
 
 - **type**: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`, `chore`, `revert`; it matches
   the branch prefix. `!` after the scope marks a breaking change.
 - **scope**: the package or area, lower case: `core`, `cli`, `team`, `bench`; several are comma-separated.
   Leave it out for repo-wide changes (`ci: …`).
-- **summary**: lower case, imperative ("stop …", not "Stops …"), no full stop, whole title ≤ 72 characters.
+- **summary**: imperative ("stop …", not "Stops …"), starting in lower case; names and acronyms keep their case
+  (`UTF-8`, `YAML`, `CI`). No full stop; the whole title is at most 72 characters.
 
 `scripts/check-pr-title.mjs` checks this in CI, and again when the title is edited.
 
-Issues use the same shape with the problem as the summary: `bug(core): symlinks can read outside the working
-directory`, `feat(cli): …` for a request, `chore: …` for grouped small tasks.
+Issues are different: the title is one plain sentence that states the problem or the need ("Symlinks can read or
+write outside the working directory"), and labels carry the rest, as in opencode and hermes:
+
+- `type/bug`, `type/feature` or `type/chore`; the issue forms in `.github/ISSUE_TEMPLATE` set the type;
+- `area/core`, `area/cli`, `area/team`, `area/ci`;
+- `security` when it crosses a permission, sandbox or credential boundary; `P1`–`P3` for priority.
 
 ## Size
 

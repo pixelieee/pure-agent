@@ -1,0 +1,19 @@
+name: Feature
+description: Something Pure Agent should do. Check DESIGN.md first; it may already be planned or ruled out.
+labels: ["type/feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Title: one plain sentence that states what you need, e.g. "Let sub-agents inherit the caller's approval gate".
+  - type: textarea
+    id: need
+    attributes:
+      label: What you need, and why
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: DESIGN.md section
+      description: Which part of the design this touches, or why it is missing there.
