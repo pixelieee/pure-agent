@@ -12,7 +12,11 @@ function fakeTty({ columns = 80, rows = 24 } = {}) {
   const output = Object.assign(new EventEmitter(), { columns, rows, written: "" });
   output.write = (s) => ((output.written += s), true);
   const proc = Object.assign(new EventEmitter(), { pid: 4242, killed: [] });
-  proc.kill = (pid, sig) => proc.killed.push([pid, sig]);
+  proc.kill = (pid, sig) => {
+    if (sig === "SIGBREAK" && proc.noBreak) throw new Error("ENOSYS");
+    proc.killed.push([pid, sig]);
+  };
+  proc.exit = (code) => (proc.exitCode = code);
   return { input, output, proc };
 }
 const setup = (opts = {}) => {
@@ -21,7 +25,6 @@ const setup = (opts = {}) => {
   const term = new Terminal({ input: tty.input, output: tty.output, process: tty.proc, platform: "linux", pasteInterval: 0, ...opts });
   return { ...tty, term, events, start: (onResize) => term.start((e) => events.push(e), onResize) };
 };
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 describe("tui terminal", () => {
   test("start enables raw mode and the keyboard protocols; stop restores both", () => {
@@ -42,17 +45,26 @@ describe("tui terminal", () => {
     for (const seq of ["\x1b[?2004l", "\x1b[<u", "\x1b[>4;0m", "\x1b[?25h", "\x1b[0m", "\x1b[?2026l"]) assert.ok(disable.includes(seq), seq);
   });
 
-  test("process exit and SIGTERM restore the terminal", () => {
+  test("process exit and every terminating signal restore the terminal", () => {
     const a = setup();
     a.start();
     a.proc.emit("exit", 0);
     assert.ok(a.output.written.endsWith(modes("linux").disable));
-    const b = setup();
-    b.start();
-    b.proc.emit("SIGTERM", "SIGTERM");
-    assert.ok(b.output.written.endsWith(modes("linux").disable));
-    assert.deepEqual(b.proc.killed, [[4242, "SIGTERM"]], "the signal is re-raised once our handler is gone");
-    assert.equal(b.proc.listenerCount("SIGTERM"), 0);
+    for (const [platform, sig] of [["linux", "SIGTERM"], ["linux", "SIGINT"], ["linux", "SIGHUP"], ["win32", "SIGBREAK"], ["win32", "SIGINT"]]) {
+      const b = setup({ platform });
+      b.start();
+      b.proc.emit(sig, sig);
+      assert.ok(b.output.written.endsWith(modes(platform).disable), `${platform} ${sig}`);
+      assert.match(modes(platform).disable, platform === "win32" ? /\x1b\[\?2004l\x1b\[\?9001l/ : /\x1b\[\?2004l/);
+      assert.equal(b.input.raw, false);
+      assert.deepEqual(b.proc.killed, [[4242, sig]], "the signal is re-raised once our handler is gone");
+      assert.equal(b.proc.listenerCount(sig), 0);
+    }
+    const c = setup({ platform: "win32" });
+    c.proc.noBreak = true;
+    c.start();
+    c.proc.emit("SIGBREAK", "SIGBREAK");
+    assert.equal(c.proc.exitCode, 149, "exits when the signal can't be re-raised");
   });
 
   test("a thrown error still restores the terminal", () => {
@@ -72,7 +84,8 @@ describe("tui terminal", () => {
     assert.ok(r.stdout.endsWith("<started>" + modes("linux").disable), JSON.stringify(r.stdout));
   });
 
-  test("decodes input, waits for a lone Esc, and joins UTF-8 split across reads", async () => {
+  test("decodes input, waits for a lone Esc, and joins UTF-8 split across reads", (ctx) => {
+    ctx.mock.timers.enable({ apis: ["setTimeout"] });
     const t = setup({ escTimeout: 5 });
     t.start();
     const zhong = Buffer.from("中");
@@ -80,18 +93,35 @@ describe("tui terminal", () => {
     t.input.emit("data", zhong.subarray(1));
     t.input.emit("data", Buffer.from("\x1b"));
     assert.deepEqual(t.events.map((e) => e.name), ["中"]);
-    await wait(30);
+    ctx.mock.timers.tick(4);
+    assert.deepEqual(t.events.map((e) => e.name), ["中"]);
+    ctx.mock.timers.tick(1);
     assert.deepEqual(t.events.map((e) => e.name), ["中", "escape"]);
     t.term.stop();
   });
 
-  test("paste bursts are detected with a timer", async () => {
+  test("paste bursts are detected with a timer", (ctx) => {
+    ctx.mock.timers.enable({ apis: ["setTimeout", "Date"] });
     const t = setup({ pasteInterval: 5 });
     t.start();
     t.input.emit("data", "one\rtwo");
     assert.deepEqual(t.events, []);
-    await wait(30);
+    ctx.mock.timers.tick(30);
     assert.deepEqual(t.events, [{ kind: "paste", text: "one\ntwo" }]);
+    t.term.stop();
+  });
+
+  test("a bracketed paste cut off before its end marker is delivered after a timeout", (ctx) => {
+    ctx.mock.timers.enable({ apis: ["setTimeout"] });
+    const t = setup({ pasteTimeout: 500 });
+    t.start();
+    t.input.emit("data", "\x1b[200~lost the end");
+    ctx.mock.timers.tick(499);
+    assert.deepEqual(t.events, []);
+    ctx.mock.timers.tick(1);
+    assert.deepEqual(t.events, [{ kind: "paste", text: "lost the end" }]);
+    t.input.emit("data", "q");
+    assert.deepEqual(t.events.at(-1).name, "q", "keys are keys again");
     t.term.stop();
   });
 

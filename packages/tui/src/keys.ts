@@ -105,6 +105,7 @@ export function win32Record(vk: number, uc: number, down: number, cs: number, re
   else out = ch;
   return out.repeat(Math.max(1, repeat));
 }
+const pasted = (text: string): InputEvent => ({ kind: "paste", text: text.replace(/\r\n?/g, "\n") });
 const WIN32 = /\x1b\[(\d+);(\d+);(\d+);([01]);(\d+);(\d+)_/g;
 
 export class KeyDecoder {
@@ -117,6 +118,11 @@ export class KeyDecoder {
     return this.buf !== "" && this.paste === null;
   }
 
+  /** True inside a bracketed paste; call `flush()` if its end marker never comes. */
+  get inPaste(): boolean {
+    return this.paste !== null;
+  }
+
   feed(data: string): InputEvent[] {
     let s = (this.buf + data).replace(WIN32, (_, vk, _sc, uc, down, cs, rc) => win32Record(+vk, +uc, +down, +cs, +rc));
     this.buf = "";
@@ -124,12 +130,16 @@ export class KeyDecoder {
     let i = 0;
     while (i < s.length) {
       if (this.paste !== null) {
+        // A win32 record or the end marker cut at the edge of this read waits for the next one.
+        let rest = s.slice(i);
+        const cut = /\x1b(?:\[[\d;]*)?$/.exec(rest);
+        if (cut) (this.buf = cut[0]), (rest = rest.slice(0, cut.index));
         const from = Math.max(0, this.paste.length - PASTE_END.length);
-        this.paste += s.slice(i);
+        this.paste += rest;
         const end = this.paste.indexOf(PASTE_END, from);
         if (end < 0) return out;
-        out.push({ kind: "paste", text: this.paste.slice(0, end).replace(/\r\n?/g, "\n") });
-        (s = this.paste.slice(end + PASTE_END.length)), (i = 0), (this.paste = null);
+        out.push(pasted(this.paste.slice(0, end)));
+        (s = this.paste.slice(end + PASTE_END.length) + this.buf), (i = 0), (this.paste = null), (this.buf = "");
         continue;
       }
       const seq = this.sequence(s, i);
@@ -144,9 +154,17 @@ export class KeyDecoder {
     return out;
   }
 
-  /** Give up waiting: a lone Esc is the Escape key, an unfinished sequence is Alt + its first character. */
+  /**
+   * Give up waiting: a lone Esc is the Escape key, an unfinished sequence is Alt + its first
+   * character, and a paste whose end marker never came ends with the text received so far.
+   */
   flush(): InputEvent[] {
     const b = this.buf;
+    if (this.paste !== null) {
+      const text = this.paste;
+      (this.paste = null), (this.buf = "");
+      return [pasted(text)];
+    }
     if (!this.pending) return [];
     this.buf = "";
     if (b === ESC) return [key("escape")];

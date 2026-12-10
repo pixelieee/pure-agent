@@ -111,6 +111,29 @@ describe("tui key decoder", () => {
     assert.equal(show(decode(["\x1b[20", "0~one", "\rtwo\x1b[20", "1~"])), "paste:one\ntwo");
   });
 
+  test("win32 records cut inside a paste never leak into it", () => {
+    const rec = (ch) => `\x1b[0;0;${ch.codePointAt(0)};1;0;1_`;
+    const start = "\x1b[200~", end = "\x1b[201~";
+    const all = start + [..."ab中"].map(rec).join("") + rec("\r") + rec("c") + end + rec("x");
+    for (let cut = 1; cut < all.length; cut++) {
+      const got = show(decode([all.slice(0, cut), all.slice(cut)], "win32"));
+      assert.equal(got, "paste:ab中\nc x", `cut at ${cut}: ${JSON.stringify(all.slice(cut - 3, cut + 3))}`);
+    }
+    for (let cut = 1; cut < 12; cut++) {
+      const s = start + "one" + end + "z";
+      assert.equal(show(decode([s.slice(0, s.length - cut), s.slice(s.length - cut)])), "paste:one z", `vt cut ${cut}`);
+    }
+  });
+
+  test("a paste whose end marker never comes ends at flush", () => {
+    const d = new KeyDecoder("linux");
+    assert.deepEqual(d.feed("\x1b[200~half a paste"), []);
+    assert.ok(d.inPaste && !d.pending);
+    assert.deepEqual(d.flush(), [{ kind: "paste", text: "half a paste" }]);
+    assert.equal(d.inPaste, false);
+    assert.equal(show(d.feed("k")), "k", "typing works again");
+  });
+
   test("terminal replies are not keys", () => {
     assert.equal(show(decode("\x1b]11;rgb:0000/0000/0000\x07")), "reply:\x1b]11;rgb:0000/0000/0000\x07");
     assert.equal(show(decode(["\x1b]11;rgb:ff", "ff/ffff/ffff\x1b\\"])), "reply:\x1b]11;rgb:ffff/ffff/ffff\x1b\\");

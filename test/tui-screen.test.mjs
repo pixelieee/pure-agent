@@ -7,12 +7,9 @@ import { box, detectSyncOutput, fit, glyphs, Screen, spread, stringWidth, stripA
 function fakeTty(cols, rows, sync = true) {
   const term = new xterm.Terminal({ cols, rows, scrollback: 1000, allowProposedApi: true });
   const frames = [];
-  let done = Promise.resolve();
+  let sent = 0;
   const screen = new Screen({
-    write: (s) => {
-      frames.push(s);
-      done = done.then(() => new Promise((r) => term.write(s, r)));
-    },
+    write: (s) => frames.push(s),
     columns: () => term.cols,
     rows: () => term.rows,
     sync,
@@ -23,7 +20,10 @@ function fakeTty(cols, rows, sync = true) {
     term,
     screen,
     frames,
-    settle: () => done,
+    /** Feed the frames written so far to the emulator (with real timers: xterm.js uses them). */
+    settle: async () => {
+      while (sent < frames.length) await new Promise((r) => term.write(frames[sent++], r));
+    },
     view: () => Array.from({ length: term.rows }, (_, y) => row(buffer().baseY + y)),
     all: () => Array.from({ length: buffer().length }, (_, y) => row(y)),
     cursor: () => ({ x: buffer().cursorX, y: buffer().cursorY }),
@@ -85,6 +85,24 @@ describe("tui screen", () => {
     }
   });
 
+  test("box borders line up around CJK, emoji with a skin tone, and tabs", async () => {
+    const t = fakeTty(40, 8);
+    const rows = box(["表情 👍🏽 ok", "中文\tx", "col4\tEND"], 30, glyphs("unicode"));
+    t.screen.render(rows);
+    await t.settle();
+    const cells = (y) => t.term.buffer.active.getLine(y);
+    for (let y = 0; y < rows.length; y++) assert.equal(cells(y).getCell(29).getChars(), y === 0 ? "╮" : y === 4 ? "╯" : "│", trimEnd(t.view()).join("\n"));
+    assert.match(t.view()[3], /│ col4    END +│/, "a tab runs to the next stop instead of vanishing");
+  });
+
+  test("styled rows reset before erasing to the end, so the erase never paints a background", () => {
+    const t = fakeTty(20, 4);
+    t.screen.render(["\x1b[48;2;30;30;30mband", "plain"]);
+    const out = t.frames.join("");
+    assert.ok(out.includes("band\x1b[0m\x1b[K"), JSON.stringify(out));
+    assert.ok(out.includes("plain\x1b[K") && !out.includes("plain\x1b[0m"), "no reset where nothing was styled");
+  });
+
   test("a row the terminal counts wider than we do is clipped, not wrapped", async () => {
     // xterm.js gives a soft hyphen one cell, we give it none (as conhost gives 👍🏽 four cells, we two).
     const t = fakeTty(20, 6);
@@ -144,36 +162,64 @@ describe("tui screen", () => {
     assert.deepEqual(trimEnd(t.all()), ["row 6", "row 7", "row 8", "row 9"], "nothing pushed into scrollback");
   });
 
-  for (const [from, to] of [[80, 40], [40, 120], [120, 30]])
-    test(`resize ${from} -> ${to} leaves no ghost rows and keeps the cursor`, async () => {
-      const t = fakeTty(from, 12);
+  for (const [from, to] of [[80, 40], [40, 120], [120, 30], [80, 79]])
+    test(`resize ${from} -> ${to}: no ghost rows, nothing committed twice, earlier output kept`, async (ctx) => {
+      const t = fakeTty(from, 30); // tall enough that the reflowed region stays on screen
       const g = glyphs("unicode");
-      const frame = (w) => [...box(["hello 中文 world", "second"], w - 1, g, { title: "Box" }), "status"];
+      const frame = (w) => ["⠋ Working", ...box(["hello 中文 world", "表情 👍🏽 ok"], w - 1, g, { title: "Box" }), "status"];
+      await new Promise((r) => t.term.write("PS C:\\> pure\r\n", r));
       t.screen.commit(["committed one", "committed two"]);
-      t.screen.render(frame(from), { row: 2, col: 4 });
+      t.screen.render(frame(from), { row: 5, col: 3 });
       await t.settle();
-      t.term.resize(to, 12);
-      t.screen.render(frame(to), { row: 2, col: 4 });
+      ctx.mock.timers.enable({ apis: ["setTimeout"] });
+      const writes = t.frames.length;
+      t.term.resize(to, 30);
+      t.screen.render(frame(to), { row: 5, col: 3 });
+      ctx.mock.timers.tick(50);
+      t.term.resize(to, 29); // still dragging
+      t.screen.render(frame(to), { row: 5, col: 3 });
+      ctx.mock.timers.tick(99);
+      t.screen.render(frame(to), { row: 5, col: 3 });
+      assert.equal(t.frames.length, writes, "nothing is drawn until the size holds still");
+      ctx.mock.timers.tick(1);
+      assert.equal(t.frames.length, writes + 1, "then once");
+      ctx.mock.timers.reset();
       await t.settle();
+      const all = trimEnd(t.all());
+      assert.equal(all.filter((r) => r === "committed one").length, 1, all.join("\n"));
+      assert.equal(all.filter((r) => r.includes("Box")).length, 1, all.join("\n"));
+      assert.ok(all[0].startsWith("PS C:\\> pure"), "output from before the TUI started is kept");
       const view = trimEnd(t.view());
-      assert.deepEqual(view.slice(0, 2), ["committed one", "committed two"]);
-      assert.equal(view.length, 2 + 5, view.join("\n"));
-      assert.equal(view.filter((r) => r.includes("Box")).length, 1, "one box, no leftover border");
-      assert.ok(view.slice(2, 6).every((r) => stringWidth(r) === to - 1), "box drawn at the new width");
-      assert.deepEqual(t.cursor(), { x: 4, y: 4 });
-      assert.ok(t.lastColumnEmpty());
+      assert.deepEqual(view.slice(-6).map((r) => r.length > 0), [true, true, true, true, true, true]);
+      assert.ok(view.at(-1) === "status" && view.at(-6) === "⠋ Working", view.join("\n"));
+      assert.ok(view.slice(-5, -1).every((r) => stringWidth(r) === to - 1), "box drawn at the new width");
+      assert.deepEqual(t.cursor(), { x: 3, y: view.length - 1 });
     });
 
-  test("redraw repaints the recent transcript and the live region", async () => {
+  test("a shrink that reflows the live region past the top still leaves a clean screen", async (ctx) => {
+    const t = fakeTty(120, 10);
+    const frame = (w) => ["⠋ Working", ...box(["hello"], w - 1, glyphs("unicode")), "status"];
+    t.screen.render(frame(120), { row: 4, col: 0 });
+    await t.settle();
+    ctx.mock.timers.enable({ apis: ["setTimeout"] });
+    t.term.resize(30, 10);
+    t.screen.render(frame(30), { row: 4, col: 0 });
+    ctx.mock.timers.tick(100);
+    ctx.mock.timers.reset();
+    await t.settle();
+    assert.deepEqual(trimEnd(t.view()), frame(30), "old rows pushed into scrollback can't be reached, but none stay in view");
+  });
+
+  test("redraw clears and draws the live region again, leaving committed rows", async () => {
     const t = fakeTty(30, 6);
     t.screen.commit(["kept"]);
-    t.screen.render(["live"], { row: 0, col: 2 });
+    t.screen.render(["live", "row"], { row: 1, col: 2 });
     await t.settle();
-    t.term.write("garbage from another process\r\n");
+    await new Promise((r) => t.term.write("\x1b[1A\rgarbage\x1b[1B", r)); // another process scribbles over the region
     t.screen.redraw();
     await t.settle();
-    assert.deepEqual(trimEnd(t.view()), ["kept", "live"]);
-    assert.deepEqual(t.cursor(), { x: 2, y: 1 });
+    assert.deepEqual(trimEnd(t.view()), ["kept", "live", "row"]);
+    assert.deepEqual(t.cursor(), { x: 2, y: 2 });
   });
 
   test("stop leaves the live region and a fresh row below it", async () => {
