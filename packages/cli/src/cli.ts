@@ -500,6 +500,7 @@ async function main() {
     c,
   );
   interactive = true;
+  void agent.provider.warm?.(); // connect while the user types: a cold TLS connection can take seconds
   for (;;) {
     let line: string;
     console.log();

@@ -51,4 +51,6 @@ export interface Provider {
   sample(request: ModelRequest, ctx: SampleContext): Promise<ModelMessage>;
   /** Models from the API's model list, when it has one. */
   listModels?(signal?: AbortSignal): Promise<ModelInfo[]>;
+  /** Open a connection ahead of the first call, so it starts warm. Never throws. */
+  warm?(): Promise<void>;
 }
