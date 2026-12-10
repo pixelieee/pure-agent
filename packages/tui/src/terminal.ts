@@ -1,0 +1,154 @@
+// The terminal session: raw mode, keyboard protocols, bracketed paste, resize, and putting all of it
+// back on stop, on exit, on a crash and on SIGTERM/SIGHUP.
+import { StringDecoder } from "node:string_decoder";
+import { KeyDecoder, type InputEvent } from "./keys.js";
+import { PasteBurst } from "./paste.js";
+import { parseOsc11 } from "./theme.js";
+
+export type TtyInput = Pick<NodeJS.ReadStream, "on" | "off" | "resume" | "pause"> & { setRawMode?(on: boolean): unknown };
+export type TtyOutput = Pick<NodeJS.WriteStream, "columns" | "rows" | "on" | "off"> & { write(s: string): unknown };
+type ProcessHooks = Pick<NodeJS.Process, "pid" | "on" | "off" | "kill">;
+
+export interface TerminalOptions {
+  input?: TtyInput;
+  output?: TtyOutput;
+  env?: Record<string, string | undefined>;
+  platform?: string;
+  /** How long a lone Esc waits for the rest of a sequence (ms). */
+  escTimeout?: number;
+  /** Max gap between keys of a paste burst (ms); 0 turns burst detection off. Default 8, 30 on Windows. */
+  pasteInterval?: number;
+  process?: ProcessHooks;
+  now?: () => number;
+}
+
+/**
+ * Keyboard modes turned on at start. Windows: win32-input-mode (`?9001`), which makes the console
+ * send every key with its modifiers, Shift+Enter included, when Node reads it with VT input.
+ * Elsewhere: kitty's disambiguate flag (`>1u`) and xterm modifyOtherKeys level 2.
+ */
+export function modes(platform: string): { enable: string; disable: string } {
+  const keyboard = platform === "win32" ? ["\x1b[?9001h", "\x1b[?9001l"] : ["\x1b[>1u\x1b[>4;2m", "\x1b[<u\x1b[>4;0m"];
+  return {
+    enable: "\x1b[?2004h" + keyboard[0],
+    // Also ends a frame cut short by a crash: closes synchronized output, resets style, shows the cursor.
+    disable: "\x1b[?2026l\x1b[0m\x1b[?25h\x1b[?2004l" + keyboard[1],
+  };
+}
+
+const SIGNALS = ["SIGTERM", "SIGHUP"];
+
+export class Terminal {
+  readonly input: TtyInput;
+  readonly output: TtyOutput;
+  private readonly platform: string;
+  private readonly decoder: KeyDecoder;
+  private readonly burst: PasteBurst | null;
+  private readonly proc: ProcessHooks;
+  private readonly now: () => number;
+  private readonly escTimeout: number;
+  private utf8 = new StringDecoder("utf8");
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private onEvent: (e: InputEvent) => void = () => {};
+  private onResize: () => void = () => {};
+  private replies: ((data: string) => void)[] = [];
+  private active = false;
+
+  constructor(opts: TerminalOptions = {}) {
+    this.input = opts.input ?? process.stdin;
+    this.output = opts.output ?? process.stdout;
+    this.platform = opts.platform ?? process.platform;
+    this.decoder = new KeyDecoder(this.platform);
+    const interval = opts.pasteInterval ?? (this.platform === "win32" ? 30 : 8);
+    this.burst = interval > 0 ? new PasteBurst(interval) : null;
+    this.proc = opts.process ?? process;
+    this.now = opts.now ?? Date.now;
+    this.escTimeout = opts.escTimeout ?? 30;
+  }
+
+  get columns(): number { return this.output.columns || 80; }
+  get rows(): number { return this.output.rows || 24; }
+  write(s: string): void { this.output.write(s); }
+
+  start(onEvent: (e: InputEvent) => void, onResize: () => void = () => {}): void {
+    if (this.active) return;
+    this.active = true;
+    this.onEvent = onEvent;
+    this.onResize = onResize;
+    this.input.setRawMode?.(true);
+    this.input.on("data", this.onData);
+    this.input.resume();
+    this.output.on("resize", this.resized);
+    this.proc.on("exit", this.restore);
+    for (const s of SIGNALS) this.proc.on(s, this.signalled);
+    this.write(modes(this.platform).enable);
+  }
+
+  /** Restore the terminal and stop reading; `start()` may be called again (e.g. around an external editor). */
+  stop(): void {
+    if (!this.active) return;
+    this.restore();
+    clearTimeout(this.timer);
+    this.input.off("data", this.onData);
+    this.input.pause();
+    this.output.off("resize", this.resized);
+    this.proc.off("exit", this.restore);
+    for (const s of SIGNALS) this.proc.off(s, this.signalled);
+    this.active = false;
+  }
+
+  /**
+   * Light or dark background from an OSC 11 query. A DA1 query follows it: every terminal answers
+   * DA1, so one that ignores OSC 11 is known at once instead of after the timeout. Skipped on conhost.
+   */
+  queryBackground(env: Record<string, string | undefined> = process.env, timeoutMs = 100): Promise<"dark" | "light" | undefined> {
+    if (!this.active || (this.platform === "win32" && !env.WT_SESSION)) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      const done = (v: "dark" | "light" | undefined) => {
+        clearTimeout(t);
+        this.replies = this.replies.filter((f) => f !== listen);
+        resolve(v);
+      };
+      const listen = (data: string) => {
+        if (data.startsWith("\x1b]11;")) done(parseOsc11(data));
+        else if (/^\x1b\[\?[\d;]*c$/.test(data)) done(undefined);
+      };
+      const t = setTimeout(() => done(undefined), timeoutMs);
+      this.replies.push(listen);
+      this.write("\x1b]11;?\x1b\\\x1b[c");
+    });
+  }
+
+  private readonly restore = () => {
+    this.output.write(modes(this.platform).disable);
+    this.input.setRawMode?.(false);
+  };
+
+  private readonly signalled = (signal: NodeJS.Signals) => {
+    this.stop();
+    this.proc.kill(this.proc.pid, signal);
+  };
+
+  private readonly resized = () => this.onResize();
+
+  private readonly onData = (data: Buffer | string) => {
+    const text = typeof data === "string" ? data : this.utf8.write(data);
+    this.dispatch(this.decoder.feed(text));
+  };
+
+  private dispatch(events: InputEvent[]): void {
+    clearTimeout(this.timer);
+    const now = this.now();
+    for (const e of this.burst ? this.burst.push(events, now) : events) {
+      if (e.kind === "reply") for (const f of [...this.replies]) f(e.data);
+      else this.onEvent(e);
+    }
+    if (this.decoder.pending) this.timer = setTimeout(() => this.dispatch(this.decoder.flush()), this.escTimeout);
+    else if (this.burst?.pending) this.timer = setTimeout(() => this.release(), this.burst.interval);
+  }
+
+  private release(): void {
+    for (const e of this.burst?.flush(this.now()) ?? []) this.onEvent(e);
+    if (this.burst?.pending) this.timer = setTimeout(() => this.release(), this.burst.interval);
+  }
+}
