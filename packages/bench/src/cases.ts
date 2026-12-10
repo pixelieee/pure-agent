@@ -2,7 +2,7 @@
 //
 //   cases/pelican/
 //     instruction.md     the task, given to the agent verbatim
-//     case.toml          optional: [agent] tools/max_turns/timeout_sec, [environment] image/workdir,
+//     case.toml          optional: [agent] tools/max_turns/timeout_sec, [environment] image/workdir/pass_secrets,
 //                        [[grade]] command | llm | human, artifacts = ["file", ...]
 //     workspace/         optional: starting files, copied into a fresh directory per trial
 import fs from "node:fs";
@@ -27,6 +27,8 @@ export interface CaseSpec {
   timeoutSec: number;
   image?: string;
   workdir: string;
+  /** Credential-like env vars the case's shell commands need; all others are withheld (LocalExecutor). */
+  passSecrets: string[];
   graders: Grader[];
   artifacts: string[];
 }
@@ -55,6 +57,8 @@ export function loadCase(dir: string): CaseSpec {
   const agent = (t.agent ?? {}) as TomlTable;
   const env = (t.environment ?? {}) as TomlTable;
   const artifacts = (t.artifacts as string[] | undefined) ?? [];
+  const passSecrets = (env.pass_secrets as string[] | undefined) ?? [];
+  if (!Array.isArray(passSecrets) || passSecrets.some((s) => typeof s !== "string")) throw new Error(`${tomlFile}: [environment] pass_secrets must be a list of variable names`);
   for (const a of artifacts) if (typeof a !== "string" || path.isAbsolute(a) || a.split(/[\\/]/).includes("..")) throw new Error(`${tomlFile}: artifact ${JSON.stringify(a)} must be a relative path inside the workspace`);
   return {
     name,
@@ -65,6 +69,7 @@ export function loadCase(dir: string): CaseSpec {
     timeoutSec: (agent.timeout_sec as number | undefined) ?? 900,
     image: env.image as string | undefined,
     workdir: (env.workdir as string | undefined) ?? "/work",
+    passSecrets,
     graders: ((t.grade ?? []) as TomlTable[]).map((g, i) => toGrader(g, `${tomlFile}: grade #${i + 1}`)),
     artifacts,
   };
@@ -88,7 +93,7 @@ async function prepare(spec: CaseSpec, trialDir: string): Promise<Executor> {
   if (fs.existsSync(ws)) fs.cpSync(ws, dir, { recursive: true });
   // Kept after the trial for inspection; its path is recorded next to the result.
   fs.writeFileSync(path.join(trialDir, "workdir.txt"), dir);
-  return new LocalExecutor(dir);
+  return new LocalExecutor(dir, { passSecrets: spec.passSecrets });
 }
 
 const TEXT_ARTIFACT = /\.(svg|html?|md|txt|json|csv|py|js|ts|css)$/i;
@@ -147,8 +152,14 @@ async function gradeLlm(ex: Executor, g: Extract<Grader, { type: "llm" }>, spec:
 
 /** The grading client: the one given, else the Anthropic SDK (an optional peer), loaded only when an llm grader runs. */
 async function sdkClient(): Promise<Client> {
-  const { default: Anthropic } = await import("@anthropic-ai/sdk");
-  return new Anthropic();
+  let sdk: typeof import("@anthropic-ai/sdk");
+  try {
+    sdk = await import("@anthropic-ai/sdk");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ERR_MODULE_NOT_FOUND") throw err;
+    throw new Error("an llm grader needs @anthropic-ai/sdk (npm install @anthropic-ai/sdk), or pass a client in BenchOptions");
+  }
+  return new sdk.default();
 }
 
 export async function runCases(cases: CaseSpec[], opts: BenchOptions): Promise<TrialResult[]> {

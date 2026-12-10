@@ -63,11 +63,34 @@ tags = [
     assert.equal(t.a, "lit\\n");
     assert.equal(t.b, 'esc\t"q"');
     assert.equal(t.c, "line1\nline2");
-    assert.deepEqual(t.d, { x: 1, y: "two" });
+    assert.deepEqual({ ...t.d }, { x: 1, y: "two" }); // tables have a null prototype
     assert.equal(t.e.f, true);
-    assert.throws(() => parseToml("just words\nx = 1\n"), /expected key = value/);
-    assert.throws(() => parseToml('x = "open\n'), /unterminated/);
-    assert.throws(() => parseToml("x = nope\n"), /bad value/);
+    assert.throws(() => parseToml("just words\nx = 1\n"), /^Error: line 1, column \d+:/);
+    assert.throws(() => parseToml('x = "open\n'), /^Error: line 1/);
+    assert.throws(() => parseToml("x = nope\n"), /^Error: line 1/);
+  });
+
+  test("toml: malformed input is an error with its line, never silently dropped", () => {
+    assert.throws(() => parseToml('ok = 1\na = "x" b = 2\n'), /^Error: line 2, column \d+:/);
+    assert.throws(() => parseToml("[[a]\nx = 1\n"), /^Error: line 1/);
+    assert.throws(() => parseToml("[a]]\nx = 1\n"), /^Error: line 1/);
+    assert.throws(() => parseToml('x = 1\n[t]\ny = { z = 1 } extra\n'), /^Error: line 3/);
+    // commas inside strings belong to the string, not the inline table
+    assert.deepEqual({ ...parseToml('d = { x = "a,b", y = "}" }\n').d }, { x: "a,b", y: "}" });
+  });
+
+  test("toml: __proto__, constructor and prototype keys stay data and never reach Object.prototype", () => {
+    try {
+      const t = parseToml('[__proto__]\npassSecrets = true\n[constructor.prototype]\npolluted = 1\n[a]\n__proto__ = { passSecrets = true }\n');
+      assert.equal(t.__proto__.passSecrets, true);
+      const dir = makeCase({ "case.toml": '[__proto__]\npassSecrets = true\n[environment.__proto__]\npassSecrets = true\n' });
+      assert.deepEqual(loadCase(dir).passSecrets, []);
+      assert.equal({}.passSecrets, undefined);
+      assert.equal({}.polluted, undefined);
+    } finally {
+      delete Object.prototype.passSecrets;
+      delete Object.prototype.polluted;
+    }
   });
 
   test("the example cases load", () => {
@@ -85,7 +108,8 @@ tags = [
     assert.throws(() => loadCase(makeCase({ "case.toml": '[[grade]]\ntype = "llm"\n' })), /llm grader needs rubric/);
     assert.throws(() => loadCase(makeCase({ "case.toml": '[[grade]]\nrun = 1\n' })), /command grader needs run/);
     assert.throws(() => loadCase(makeCase({ "case.toml": 'artifacts = ["../escape.txt"]\n' })), /relative path inside the workspace/);
-    assert.throws(() => loadCase(makeCase({ "case.toml": "not toml\n" })), /case\.toml: expected key = value/);
+    assert.throws(() => loadCase(makeCase({ "case.toml": "not toml\n" })), /case\.toml: line 1, column \d+:/);
+    assert.throws(() => loadCase(makeCase({ "case.toml": '[environment]\npass_secrets = "GH_TOKEN"\n' })), /pass_secrets must be a list/);
     assert.throws(() => loadCase(tmp()), /missing instruction\.md/);
   });
 
@@ -116,6 +140,25 @@ tags = [
     assert.equal(JSON.parse(fs.readFileSync(path.join(out, "results.json"), "utf8")).length, 2);
     // the original workspace is untouched
     assert.match(fs.readFileSync(path.join(root, "cases/fix-the-bug/workspace/stats.js"), "utf8"), /\.sort\(\);/);
+  });
+
+  test("shell commands get no credentials except the ones the case names in pass_secrets", async () => {
+    process.env.PURE_BENCH_TEST_TOKEN = "v";
+    process.env.PURE_BENCH_OTHER_TOKEN = "w";
+    try {
+      // A TOML basic string: \" is a quote for the shell.
+      const check = String.raw`node -e \"process.exit(process.env.PURE_BENCH_TEST_TOKEN === 'v' && !process.env.PURE_BENCH_OTHER_TOKEN ? 0 : 1)\"`;
+      const named = makeCase({ "case.toml": `[environment]\npass_secrets = ["PURE_BENCH_TEST_TOKEN"]\n[[grade]]\nrun = "${check}"\n` });
+      const unnamed = makeCase({ "case.toml": `[[grade]]\nrun = "${check}"\n` });
+      const client = fakeClient(() => ({ content: [text("ok")] }));
+      const [a] = await runCases([loadCase(named)], { models: [model], outDir: tmp(), client });
+      const [b] = await runCases([loadCase(unnamed)], { models: [model], outDir: tmp(), client });
+      assert.equal(a.score, 1, a.note);
+      assert.equal(b.score, 0, b.note);
+    } finally {
+      delete process.env.PURE_BENCH_TEST_TOKEN;
+      delete process.env.PURE_BENCH_OTHER_TOKEN;
+    }
   });
 
   test("a failing command grader scores 0 and keeps the output", async () => {

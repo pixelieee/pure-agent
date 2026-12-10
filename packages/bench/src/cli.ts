@@ -22,7 +22,9 @@ Options:
   -v, --verbose            print every tool call
   -h, --help
 
-Cases run in a fresh temp directory on this machine, with your environment.
+Cases run in a fresh temp directory on this machine. Their shell commands and graders get your
+environment minus credential-like variables (API keys, tokens, passwords); a case that needs one
+names it in case.toml: [environment] pass_secrets = ["GH_TOKEN"].
 Every trial calls the model and costs money.
 Credentials: \`ant auth login\`, or set ANTHROPIC_API_KEY.`;
 

@@ -11,7 +11,7 @@
   "files": ["dist"],
   "repository": { "type": "git", "url": "https://github.com/pixelieee/pure-agent", "directory": "packages/bench" },
   "homepage": "https://pure-agent.dev",
-  "dependencies": { "@pure-agent/core": "0.1.0" },
+  "dependencies": { "@pure-agent/core": "0.1.0", "smol-toml": "^1.9.1" },
   "peerDependencies": { "@anthropic-ai/sdk": "^1.18.0" },
   "peerDependenciesMeta": { "@anthropic-ai/sdk": { "optional": true } },
   "engines": { "node": ">=20" }
