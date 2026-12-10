@@ -1,9 +1,10 @@
-// The fetch transport for non-Anthropic providers, against a local stub. No network.
+// The HTTP transport for non-Anthropic providers, against a local stub. No network.
 import assert from "node:assert/strict";
 import http from "node:http";
+import net from "node:net";
 import { describe, test } from "node:test";
 import { ProviderError } from "@pure-agent/core";
-import { events, send } from "../packages/core/dist/providers/http.js";
+import { events, send, warm } from "../packages/core/dist/providers/http.js";
 import { stubServer } from "./helpers.mjs";
 
 const opts = (baseURL, o = {}) => ({ provider: "ark", baseURL, apiKey: "test-key", retryBaseMs: 1, ...o });
@@ -163,6 +164,48 @@ describe("http transport", () => {
       assert.deepEqual(seen, ["http://pure-test.invalid/v1/models"]);
     } finally {
       proxy.close();
+    }
+  });
+
+  test("connections: kept alive, warmed ahead, and timed out only while connecting", async () => {
+    // One TCP connection serves warm() and the two requests after it. Headers that take longer than the
+    // connect timeout (the warm-up on a fresh connection, then /slow) are not cut off.
+    let connections = 0;
+    const slow = new Set(["/models", "/slow"]); // warm() asks for /models
+    const server = http.createServer((req, res) => setTimeout(() => res.end('{"ok":true}'), slow.has(req.url) ? 300 : 0));
+    server.on("connection", () => connections++);
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const o = opts(`http://127.0.0.1:${server.address().port}`, { connectTimeoutMs: 100 });
+    try {
+      // The request starts while the warm-up is still waiting for its answer, and waits for it to free the connection.
+      const warmUp = warm(o);
+      assert.deepEqual(await (await send(o, "/a", { body: {} }, ctx())).json(), { ok: true });
+      await warmUp;
+      // An interrupt doesn't wait for a warm-up.
+      const stop = new AbortController();
+      const pending = warm(o);
+      stop.abort(new Error("interrupted"));
+      await assert.rejects(send(o, "/a", { body: {} }, { signal: stop.signal, emit() {} }), /interrupted/);
+      await pending;
+      assert.deepEqual(await (await send(o, "/slow", { method: "GET" }, ctx())).json(), { ok: true });
+      assert.equal(connections, 1);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+    // A TLS handshake that never finishes is given up on after connectTimeoutMs, and retried.
+    const silent = net.createServer(() => {});
+    await new Promise((r) => silent.listen(0, "127.0.0.1", r));
+    const log = [];
+    const start = Date.now();
+    try {
+      const tlsOpts = opts(`https://127.0.0.1:${silent.address().port}`, { connectTimeoutMs: 150, maxRetries: 1 });
+      await assert.rejects(send(tlsOpts, "/x", { body: {} }, ctx(log)), /^ProviderError: ark: cannot connect \(CONNECT_TIMEOUT\)/);
+      assert.equal(log.length, 1);
+      assert.ok(Date.now() - start < 5000);
+      await warm(tlsOpts); // never throws
+    } finally {
+      silent.close();
     }
   });
 

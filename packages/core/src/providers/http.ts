@@ -1,5 +1,10 @@
-// HTTP for the fetch-based providers: retries before the first byte, an idle timeout, SSE parsing, errors.
+// HTTP for the OpenAI-style providers: keep-alive connections, retries before the first byte, an idle
+// timeout, SSE parsing, errors. Requests go through node:http(s) rather than fetch(): fetch gives up on a
+// connection after a fixed 10 s, and a cold TLS connection through a proxy or VPN can take longer than that.
 import http from "node:http";
+import https from "node:https";
+import { Readable } from "node:stream";
+import tls from "node:tls";
 import type { SampleContext } from "../provider.js";
 
 export interface HttpOptions {
@@ -14,6 +19,8 @@ export interface HttpOptions {
   retryBaseMs?: number;
   /** Abort a stream that sends nothing for this long. Default 120 s. */
   idleTimeoutMs?: number;
+  /** Give up on a connection (TCP, proxy tunnel and TLS) after this long. Default 30 s. */
+  connectTimeoutMs?: number;
 }
 
 /** A failed model call. `status` is the HTTP status, absent when nothing came back. */
@@ -34,7 +41,7 @@ const PROXY_VARS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
 let proxyOn = process.env.NODE_USE_ENV_PROXY === "1" || process.execArgv.includes("--use-env-proxy");
 
 /**
- * Route fetch() through HTTPS_PROXY / HTTP_PROXY (honouring NO_PROXY), as Node does with NODE_USE_ENV_PROXY=1.
+ * Route requests through HTTPS_PROXY / HTTP_PROXY (honouring NO_PROXY), as Node does with NODE_USE_ENV_PROXY=1.
  * Uses Node's own http.setGlobalProxyFromEnv() where it exists (Node 24+); returns whether a proxy is now in use.
  * It changes process-wide state, so it is for applications (the CLI) to call, not for the kernel.
  */
@@ -43,7 +50,66 @@ export function useEnvProxy(env: NodeJS.ProcessEnv = process.env): boolean {
   const set = (http as unknown as { setGlobalProxyFromEnv?: (env?: NodeJS.ProcessEnv) => unknown }).setGlobalProxyFromEnv;
   if (!PROXY_VARS.some((v) => env[v]) || typeof set !== "function") return false;
   set(env);
+  agents.clear();
   return (proxyOn = true);
+}
+
+/** Keep-alive agents, one per protocol, so a warm connection serves the next request. */
+const agents = new Map<string, http.Agent>();
+function agentFor(protocol: string): http.Agent {
+  let agent = agents.get(protocol);
+  if (!agent) {
+    // proxyEnv: Node's own proxy support for agents (Node 22.21+ and 24.5+); ignored before that.
+    const options = { keepAlive: true, ...(proxyOn ? { proxyEnv: process.env } : {}) };
+    agent = protocol === "http:" ? new http.Agent(options) : new https.Agent(options);
+    agents.set(protocol, agent);
+  }
+  return agent;
+}
+
+/** One request, as a fetch Response. The connect timeout covers TCP, a proxy tunnel and TLS; not the wait for headers. */
+function request(url: URL, init: { method: string; headers: Record<string, string>; body?: string }, signal: AbortSignal, connectTimeoutMs: number): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const lib = url.protocol === "http:" ? http : https;
+    const req = lib.request(url, { method: init.method, headers: init.headers, agent: agentFor(url.protocol), signal }, (res) => {
+      const headers = new Headers();
+      for (const [k, v] of Object.entries(res.headers)) for (const x of Array.isArray(v) ? v : v === undefined ? [] : [v]) headers.append(k, x);
+      const empty = res.statusCode === 204 || res.statusCode === 205 || res.statusCode === 304;
+      if (empty) res.resume();
+      resolve(new Response(empty ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>), { status: res.statusCode ?? 0, statusText: res.statusMessage, headers }));
+    });
+    const timer = setTimeout(() => req.destroy(Object.assign(new Error("connect timeout"), { code: "CONNECT_TIMEOUT" })), connectTimeoutMs);
+    req.on("socket", (socket) => {
+      const ready = socket instanceof tls.TLSSocket ? "secureConnect" : "connect";
+      // A reused keep-alive socket is ready already.
+      if (!socket.connecting && (ready === "connect" || (socket as tls.TLSSocket).authorized !== undefined)) clearTimeout(timer);
+      else socket.once(ready, () => clearTimeout(timer));
+    });
+    req.on("error", (err) => (clearTimeout(timer), reject(err)));
+    req.on("close", () => clearTimeout(timer));
+    req.end(init.body);
+  });
+}
+
+/** Warm-ups in flight, by origin: a request waits for one rather than opening a second cold connection. */
+const warming = new Map<string, Promise<void>>();
+
+/** Open a connection ahead of the first model call (a GET /models whose answer is dropped), so that call starts warm. */
+export function warm(opts: HttpOptions): Promise<void> {
+  const origin = new URL(opts.baseURL).origin;
+  const run = async () => {
+    try {
+      const res = await send({ ...opts, maxRetries: 0 }, "/models", { method: "GET", warmUp: true }, { signal: AbortSignal.timeout(60_000), emit: () => {} });
+      await res.arrayBuffer();
+    } catch {
+      // only a head start: the real call reports any problem
+    } finally {
+      warming.delete(origin);
+    }
+  };
+  const p = warming.get(origin) ?? run();
+  warming.set(origin, p);
+  return p;
 }
 
 const sleep = (ms: number, signal: AbortSignal) =>
@@ -85,11 +151,11 @@ async function errorOf(opts: HttpOptions, res: Response): Promise<ProviderError>
 }
 
 function connectError(opts: HttpOptions, err: unknown): ProviderError {
-  const cause = (err as { cause?: { code?: string; message?: string } }).cause;
+  const cause = (err as { cause?: { code?: string; message?: string } }).cause ?? (err as { code?: string; message?: string });
   const why = cause?.code ?? cause?.message ?? (err instanceof Error ? err.message : String(err));
   const hint =
     !proxyOn && PROXY_VARS.some((v) => process.env[v])
-      ? " — a proxy is set (HTTPS_PROXY) but Node's fetch ignores it; run with NODE_USE_ENV_PROXY=1"
+      ? " — a proxy is set (HTTPS_PROXY) but this Node ignores it; run with NODE_USE_ENV_PROXY=1"
       : "";
   return new ProviderError(opts.provider, `cannot connect (${why})${hint}`, { code: cause?.code });
 }
@@ -101,18 +167,28 @@ const retryableStatus = (s: number) => s === 408 || s === 409 || s === 429 || s 
  * retried with capped, jittered backoff (honouring retry-after up to a minute), and each retry is announced
  * with a `retry` event. Nothing is retried once a response is accepted, so streamed output is never repeated.
  */
-export async function send(opts: HttpOptions, path: string, init: { method?: string; body?: unknown }, ctx: Pick<SampleContext, "signal" | "emit">): Promise<Response> {
+export async function send(opts: HttpOptions, path: string, init: { method?: string; body?: unknown; warmUp?: boolean }, ctx: Pick<SampleContext, "signal" | "emit">): Promise<Response> {
   const attempts = 1 + (opts.maxRetries ?? 3);
-  const url = opts.baseURL.replace(/\/+$/, "") + path;
+  const url = new URL(opts.baseURL.replace(/\/+$/, "") + path);
   const headers: Record<string, string> = { accept: "application/json, text/event-stream", ...opts.headers };
   if (opts.apiKey) headers.authorization = `Bearer ${opts.apiKey}`;
   if (init.body !== undefined) headers["content-type"] = "application/json";
+  // A warm-up in flight: its connection, once open, serves this request. An interrupt still stops the wait.
+  const warmUp = init.warmUp ? undefined : warming.get(url.origin);
+  if (warmUp)
+    await new Promise<void>((resolve, reject) => {
+      const stop = () => reject(ctx.signal.reason);
+      if (ctx.signal.aborted) return stop();
+      ctx.signal.addEventListener("abort", stop, { once: true });
+      void warmUp.then(() => (ctx.signal.removeEventListener("abort", stop), resolve()));
+    });
   for (let attempt = 1; ; attempt++) {
     let res: Response | undefined;
     let failure: ProviderError;
     let wait: number | undefined;
     try {
-      res = await fetch(url, { method: init.method ?? "POST", headers, body: init.body === undefined ? undefined : JSON.stringify(init.body), signal: ctx.signal });
+      const body = init.body === undefined ? undefined : JSON.stringify(init.body);
+      res = await request(url, { method: init.method ?? "POST", headers, body }, ctx.signal, opts.connectTimeoutMs ?? 30_000);
     } catch (err) {
       if (ctx.signal.aborted) throw err;
       failure = connectError(opts, err);

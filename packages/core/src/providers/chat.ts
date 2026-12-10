@@ -3,7 +3,7 @@
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
 import type { ModelMessage } from "../types.js";
 import { familyOf, ownThinking, resultText, toMessage, turnStart, type Draft } from "./common.js";
-import { events, json, ProviderError, send, type HttpOptions } from "./http.js";
+import { events, json, ProviderError, send, warm, type HttpOptions } from "./http.js";
 
 export interface ChatProviderOptions extends Omit<HttpOptions, "provider"> {
   /** Name shown in errors and status. Default "openai-compatible". */
@@ -135,6 +135,10 @@ export class ChatProvider implements Provider {
     }
     d.calls = calls.sort((a, b) => a.index - b.index).map((e) => e.call); // stable: same index keeps arrival order
     return toMessage(PROTOCOL, d, req.messages);
+  }
+
+  warm(): Promise<void> {
+    return warm(this.http);
   }
 
   async listModels(signal: AbortSignal = new AbortController().signal): Promise<ModelInfo[]> {

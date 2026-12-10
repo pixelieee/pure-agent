@@ -3,7 +3,7 @@
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
 import type { Effort, ModelMessage } from "../types.js";
 import { ownThinking, resultText, toMessage, type Draft } from "./common.js";
-import { events, json, ProviderError, send, type HttpOptions } from "./http.js";
+import { events, json, ProviderError, send, warm, type HttpOptions } from "./http.js";
 
 export interface ResponsesProviderOptions extends Omit<HttpOptions, "provider" | "baseURL"> {
   /** Default "openai". */
@@ -200,6 +200,10 @@ export class ResponsesProvider implements Provider {
   }
 
   /** Text models from /models, newest first. The API reports no context sizes or effort levels. */
+  warm(): Promise<void> {
+    return warm(this.http);
+  }
+
   async listModels(signal: AbortSignal = new AbortController().signal): Promise<ModelInfo[]> {
     const res = await send(this.http, "/models", { method: "GET" }, { signal, emit: () => {} });
     const body = (await res.json()) as { data?: { id: string; created?: number }[] };
