@@ -24,7 +24,7 @@ import {
   type StopReason,
   type Tool,
 } from "@pure-agent/core";
-import { printBanner } from "./banner.js";
+import { printBanner, printPortrait } from "./banner.js";
 import { commandHelp, complete, parseLine } from "./commands.js";
 import { apiHost, baseURL, compatNotice, compatReason, credentialSource, resolveModel, suggestCompat } from "./endpoint.js";
 import { attachMenu, type Menu } from "./menu.js";
@@ -56,6 +56,7 @@ Options:
                              thinking, effort, caching, betas). Also PURE_COMPAT=1; on by itself for
                              Volcengine Ark, DeepSeek, Moonshot, Zhipu, MiniMax and DashScope hosts
       --no-compat            always send the full request
+      --banner               print the start-screen portrait and exit
   -h, --help                 show this help
 
 Interactive commands (type / to list them as you type; Tab completes):
@@ -96,6 +97,7 @@ const { values: opt, positionals } = (() => {
         compat: { type: "boolean", default: false },
         "no-compat": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
+        banner: { type: "boolean", default: false },
       },
     });
   } catch (err) {
@@ -107,6 +109,7 @@ if (opt.help) {
   console.log(HELP);
   process.exit(0);
 }
+if (opt.banner) await printPortrait().then(() => process.exit(0));
 
 // ---------- configuration ----------
 
@@ -379,7 +382,7 @@ function command(name: string, arg: string): boolean {
       break;
     case "status":
       row("model", agent.model);
-      row("effort", effort);
+      row("effort", effort + (compat ? c.gray(" (not sent in compatible mode)") : ""));
       row("cwd", agent.executor.cwd);
       row("tools", agent.tools.map((t) => t.name).join(", ") || "none");
       row("approvals", approvals());
@@ -404,19 +407,23 @@ async function main() {
   }
   if (mode === "json") fail("--json needs a task (as an argument or on stdin)");
 
-  await printBanner([
-    `${c.bold("Pure Agent")} ${c.gray("· the real pure agent")}`,
-    "",
-    `${c.gray("model ")} ${agent.model} ${c.gray(`· effort ${effort}`)}`,
-    `${c.gray("cwd   ")} ${agent.executor.cwd}`,
-    `${c.gray("tools ")} ${agent.tools.map((t) => t.name).join(", ") || "none"}`,
-    allowed.size > 1 ? c.yellow(approvals()) : c.gray(approvals()),
-    ...(baseURL() ? [`${c.gray("api   ")} ${safe(baseURL()!)}`] : []),
-    ...(compat ? [c.gray(COMPAT_NOTE)] : []),
-    ...(credentials ? [] : [c.yellow("no credentials found — to fix, either:"), c.yellow("  set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN)"), c.yellow("  or run: ant auth login")]),
-    "",
-    c.gray("type / for commands · Ctrl+C interrupts"),
-  ]);
+  const warn = (text: string) => ({ text, tone: "warn" as const });
+  await printBanner(
+    [
+      { text: "Pure Agent", note: "· the real pure agent", tone: "title" },
+      { text: "" },
+      { label: "model", text: agent.model, note: compat ? "· effort not sent" : `· effort ${effort}` },
+      { label: "cwd", text: safe(agent.executor.cwd), elide: "middle" },
+      { label: "tools", text: agent.tools.map((t) => t.name).join(", ") || "none" },
+      { text: approvals(), tone: allowed.size > 1 ? "warn" : "muted" },
+      ...(baseURL() ? [{ label: "api", text: safe(baseURL()!) }] : []),
+      ...(compat ? [{ text: COMPAT_NOTE, tone: "muted" as const }] : []),
+      ...(credentials ? [] : [warn("no credentials found — to fix, either:"), warn("  set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN)"), warn("  or run: ant auth login")]),
+      { text: "" },
+      { text: "type / for commands · Ctrl+C interrupts", tone: "muted" },
+    ],
+    c,
+  );
   for (;;) {
     let line: string;
     console.log();
