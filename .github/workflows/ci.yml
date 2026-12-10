@@ -2,8 +2,9 @@ name: ci
 
 on:
   pull_request:
-    # labeled/unlabeled so adding `large-ok` re-runs the size check without a new push
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # labeled/unlabeled so adding `large-ok` re-runs the size check without a new push;
+    # edited so a fixed title re-runs the title check
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   push:
     branches: [main]
 
@@ -73,6 +74,11 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: node scripts/check-pr-size.mjs
+      - name: Check PR title
+        env:
+          # Passed as data, never interpolated into the script.
+          TITLE: ${{ github.event.pull_request.title }}
+        run: node scripts/check-pr-title.mjs
 
   # The one required check. Fails if any job above failed or was cancelled, so jobs
   # can be skipped (pr-size on main) without breaking branch protection.

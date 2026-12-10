@@ -1,0 +1,28 @@
+name: Bug
+description: Something is broken or behaves wrongly.
+labels: ["type/bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Title: one plain sentence that states the problem, e.g. "Symlinks can read or write outside the working directory".
+        Never paste API keys or tokens; redact them from logs.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected, what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The smallest steps or test that shows it.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and platform
+      placeholder: "@pure-agent/core 0.1.0, Node 22, Windows 11"
