@@ -90,10 +90,12 @@ export function renderList(rows: ListRow[], state: ListState, width: number, { t
     const on = i === state.selected;
     const mark = on ? t.fg("accent", g.prompt) + " " : "  ";
     // The selected label is bold already, so only the others show the matched characters.
-    const cut = truncate(r.label, col);
+    // A tag that fits beside at least 8 cells of the label stays; the label is cut for it.
+    const tagW = r.tag && col - stringWidth(r.tag) - 1 >= Math.min(8, stringWidth(r.label)) ? stringWidth(r.tag) + 1 : 0;
+    const cut = truncate(r.label, col - tagW);
     const label = on ? t.bold(t.fg("accent", cut)) : r.dim ? t.fg("muted", cut) : boldMatches(cut, r.highlight, t.bold);
-    const tag = r.tag && stringWidth(r.label) + 1 + stringWidth(r.tag) <= col ? " " + t.fg("muted", r.tag) : "";
-    const used = Math.min(col, head({ ...r, tag: tag ? r.tag : undefined }));
+    const tag = tagW ? " " + t.fg("muted", r.tag!) : "";
+    const used = stringWidth(cut) + tagW;
     const descRoom = room - col - 2;
     const desc = r.description && descRoom > 3 ? " ".repeat(col - used + 2) + t.fg("muted", truncate(r.description, descRoom)) : "";
     out.push(pad + mark + t.fg(on ? "accent" : "muted", num(i)) + label + tag + desc);
