@@ -1,0 +1,18 @@
+{
+  "name": "@pure-agent/bench",
+  "version": "0.1.0",
+  "description": "Benchmarks for Pure Agent: your own cases, SWE-bench, and Harbor-format tasks (DeepSWE).",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "bin": { "pure-bench": "dist/cli.js" },
+  "files": ["dist"],
+  "repository": { "type": "git", "url": "https://github.com/pixelieee/pure-agent", "directory": "packages/bench" },
+  "homepage": "https://pure-agent.dev",
+  "dependencies": { "@pure-agent/core": "0.1.0", "smol-toml": "^1.9.1" },
+  "peerDependencies": { "@anthropic-ai/sdk": "^1.18.0" },
+  "peerDependenciesMeta": { "@anthropic-ai/sdk": { "optional": true } },
+  "engines": { "node": ">=20" }
+}

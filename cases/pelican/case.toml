@@ -1,0 +1,16 @@
+# The pelican test: no right answer, so the report puts every model's drawing side by side.
+artifacts = ["pelican.svg"]
+
+[agent]
+tools = ["read", "write", "edit"]
+max_turns = 10
+timeout_sec = 300
+
+# Fails if the file is missing or not an SVG; looks are judged by people (and optionally a model).
+[[grade]]
+type = "command"
+run = "node -e \"const s=require('fs').readFileSync('pelican.svg','utf8'); process.exit(/<svg[\\s>]/.test(s) && /<\\/svg>\\s*$/.test(s) ? 0 : 1)\""
+
+[[grade]]
+type = "human"
+note = "Is it recognisably a pelican? Is it riding the bicycle?"
