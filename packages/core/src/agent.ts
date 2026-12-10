@@ -58,6 +58,11 @@ export interface AgentOptions {
   showThinking?: boolean;
   /** On a safety refusal, let the API retry on a fallback model. Default true. */
   fallbacks?: boolean;
+  /**
+   * For Anthropic-compatible endpoints: send only standard Messages fields. Leaves out thinking,
+   * output_config (effort), cache_control, betas, fallbacks and eager_input_streaming. Default false.
+   */
+  compat?: boolean;
   client?: Anthropic;
 }
 
@@ -355,6 +360,7 @@ export class Agent {
 
   private request() {
     const display = this.options.showThinking === false ? "omitted" : "summarized";
+    const compat = this.options.compat === true;
     return {
       model: this.model,
       max_tokens: this.options.maxTokens ?? 64000,
@@ -366,14 +372,18 @@ export class Agent {
               name: t.name,
               description: t.description,
               input_schema: { ...t.inputSchema, type: "object" as const },
-              eager_input_streaming: true, // large inputs (file contents) stream as they are generated
+              ...(compat ? {} : { eager_input_streaming: true }), // large inputs (file contents) stream as they are generated
             })),
           }
         : {}),
-      thinking: { type: "adaptive" as const, display: display as "omitted" | "summarized" },
-      output_config: { effort: this.options.effort ?? ("high" as Effort) },
-      cache_control: { type: "ephemeral" as const },
-      ...(this.options.fallbacks === false ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
+      ...(compat
+        ? {}
+        : {
+            thinking: { type: "adaptive" as const, display: display as "omitted" | "summarized" },
+            output_config: { effort: this.options.effort ?? ("high" as Effort) },
+            cache_control: { type: "ephemeral" as const },
+            ...(this.options.fallbacks === false ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
+          }),
     };
   }
 

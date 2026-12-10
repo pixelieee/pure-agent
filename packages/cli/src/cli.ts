@@ -26,6 +26,7 @@ import {
 } from "@pure-agent/core";
 import { printBanner } from "./banner.js";
 import { commandHelp, complete, parseLine } from "./commands.js";
+import { apiHost, baseURL, compatNotice, compatReason, credentialSource, resolveModel, suggestCompat } from "./endpoint.js";
 import { attachMenu, type Menu } from "./menu.js";
 import { c, PrettyRenderer, previewCall, safe } from "./render.js";
 
@@ -38,7 +39,8 @@ Usage:
 
 Options:
   -C, --cwd <dir>            working directory; file access is confined to it (default: current)
-  -m, --model <id>           model (default: ${DEFAULT_MODEL})
+  -m, --model <id>           model id, or opus | sonnet | haiku | fable
+                             (default: $PURE_MODEL, $ANTHROPIC_MODEL or ${DEFAULT_MODEL})
   -e, --effort <level>       low | medium | high | xhigh | max (default: high)
   -t, --tools <list>         comma-separated (default: ${coreTools.map((t) => t.name).join(",")})
                              available: ${Object.keys(toolsByName).join(",")}; "none" for no tools
@@ -50,6 +52,10 @@ Options:
       --session <file>       load the log from this .jsonl file and save it back after each task
       --max-turns <n>        max model turns per task (default: 100)
       --no-thinking          don't stream thinking summaries
+      --compat               Anthropic-compatible endpoint: send standard Messages fields only (no
+                             thinking, effort, caching, betas). Also PURE_COMPAT=1; on by itself for
+                             Volcengine Ark, DeepSeek, Moonshot, Zhipu, MiniMax and DashScope hosts
+      --no-compat            always send the full request
   -h, --help                 show this help
 
 Interactive commands (type / to list them as you type; Tab completes):
@@ -60,7 +66,8 @@ Without a terminal (or with --json), write/exec calls not covered by --allow are
 Exit status for one task: 0 finished, 1 error or stopped early (max turns, refusal, max tokens), 130 interrupted.
 With --rpc they are sent as approval_request events.
 
-Credentials: \`ant auth login\`, or set ANTHROPIC_API_KEY.`;
+Credentials: ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or a profile from \`ant auth login\`.
+Other endpoints: set ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN, and pass -m <model>.`;
 
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -75,7 +82,7 @@ const { values: opt, positionals } = (() => {
       allowPositionals: true,
       options: {
         cwd: { type: "string", short: "C" },
-        model: { type: "string", short: "m", default: DEFAULT_MODEL },
+        model: { type: "string", short: "m" },
         effort: { type: "string", short: "e", default: "high" },
         tools: { type: "string", short: "t" },
         system: { type: "string", short: "s" },
@@ -86,6 +93,8 @@ const { values: opt, positionals } = (() => {
         session: { type: "string" },
         "max-turns": { type: "string", default: "100" },
         "no-thinking": { type: "boolean", default: false },
+        compat: { type: "boolean", default: false },
+        "no-compat": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -139,6 +148,13 @@ if (opt.session && fs.existsSync(opt.session)) {
     fail(`${opt.session} is not a valid session log`);
   }
 }
+
+const env = process.env;
+const model = resolveModel(opt.model || env.PURE_MODEL || env.ANTHROPIC_MODEL || DEFAULT_MODEL);
+const compatWhy = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] });
+const compat = compatWhy !== null;
+// Said once on stderr in every mode, so a run with a weaker request is never silent.
+if (compatWhy) process.stderr.write(compatNotice(compatWhy) + "\n");
 
 const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && process.stdout.isTTY === true;
 
@@ -196,18 +212,29 @@ const canUseTool: CanUseTool = async (call, tool, signal) => {
 
 let agent: Agent;
 try {
-  agent = new Agent({ model: opt.model, effort, system, tools, cwd: opt.cwd, maxTurns, canUseTool, log, showThinking: !opt["no-thinking"] });
+  agent = new Agent({ model, effort, system, tools, cwd: opt.cwd, maxTurns, canUseTool, log, showThinking: !opt["no-thinking"], compat });
 } catch (err) {
   fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));
 }
 
 const emit = (obj: object) => process.stdout.write(JSON.stringify(obj) + "\n");
 
+const FIX_CREDENTIALS = "set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), or run `ant auth login`";
+
 function describeError(err: unknown): string {
-  if (err instanceof Anthropic.AuthenticationError) return "authentication failed — run `ant auth login` or set ANTHROPIC_API_KEY";
+  // Name the host, so a wrong ANTHROPIC_BASE_URL is obvious.
+  const host = apiHost();
+  if (err instanceof Anthropic.AuthenticationError) {
+    const fix = credentials === "ant profile" ? "the `ant auth login` profile was rejected; run `ant auth login` again" : credentials ? `check ${credentials}` : FIX_CREDENTIALS;
+    return `authentication failed at ${host} — ${fix}`;
+  }
+  if (err instanceof Anthropic.APIConnectionError) return `cannot reach ${host} (${err.message}) — check ANTHROPIC_BASE_URL and the network`;
   if (err instanceof Anthropic.RateLimitError) return "rate limited — try again shortly";
-  if (err instanceof Anthropic.APIError) return `API error ${err.status ?? ""}: ${err.message}`;
-  if (err instanceof Anthropic.AnthropicError && /authentication/i.test(err.message)) return "no credentials — run `ant auth login` or set ANTHROPIC_API_KEY";
+  // Another endpoint rejecting a field it doesn't know: the full request was sent.
+  if (err instanceof Anthropic.BadRequestError && suggestCompat(err.status, err.message, compat))
+    return `API error 400 from ${host}: ${err.message} — this endpoint may not accept Anthropic-only fields; try --compat (or PURE_COMPAT=1)`;
+  if (err instanceof Anthropic.APIError) return `API error ${err.status ?? ""} from ${host}: ${err.message}`;
+  if (err instanceof Anthropic.AnthropicError && /authentication/i.test(err.message)) return `no credentials for ${host} — ${FIX_CREDENTIALS}`;
   return err instanceof Error ? err.message : String(err);
 }
 
@@ -314,19 +341,9 @@ const approvals = () => {
   return auto.length ? `auto-approving ${auto.join(", ")}` : "writes and commands ask first";
 };
 
-/** The base URL without credentials or query, for display. */
-function endpoint(): string | undefined {
-  const raw = process.env.ANTHROPIC_BASE_URL;
-  if (!raw) return undefined;
-  try {
-    const u = new URL(raw);
-    return safe(`${u.protocol}//${u.host}${u.pathname === "/" ? "" : u.pathname}`);
-  } catch {
-    return "(not a valid URL)";
-  }
-}
-
-const hasCredentials = () => !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+/** Where credentials come from (see endpoint.ts); checked once at startup. */
+let credentials: string | null = null;
+const COMPAT_NOTE = "compatible mode: no thinking, effort or caching";
 
 /** Replace the agent with one that has these options and the same conversation. */
 const reconfigure = (o: { model?: string; effort?: Effort }) => (agent = agent.fork({ ...o, log: agent.log }));
@@ -348,13 +365,13 @@ function command(name: string, arg: string): boolean {
       break;
     case "model":
       if (/\s/.test(arg)) console.log(c.red("a model id has no spaces"));
-      else if (arg) reconfigure({ model: arg });
+      else if (arg) reconfigure({ model: resolveModel(arg) });
       row("model", agent.model + (arg ? c.gray(" (from the next task)") : ""));
       break;
     case "effort":
       if (arg && !EFFORTS.includes(arg as Effort)) console.log(c.red(`effort is one of ${EFFORTS.join(", ")}`));
       else if (arg) reconfigure({ effort: (effort = arg as Effort) });
-      row("effort", effort);
+      row("effort", effort + (compat ? c.gray(" (not sent in compatible mode)") : ""));
       break;
     case "tools":
       if (!agent.tools.length) console.log(c.gray("no tools"));
@@ -366,14 +383,16 @@ function command(name: string, arg: string): boolean {
       row("cwd", agent.executor.cwd);
       row("tools", agent.tools.map((t) => t.name).join(", ") || "none");
       row("approvals", approvals());
-      if (endpoint()) row("base URL", endpoint()!);
-      row("credentials", hasCredentials() ? "yes" : "no");
+      if (baseURL()) row("base URL", safe(baseURL()!));
+      row("request", compat ? COMPAT_NOTE : "full: thinking, effort and caching");
+      row("credentials", credentials ? "yes" : "no");
       break;
   }
   return true;
 }
 
 async function main() {
+  credentials = await credentialSource();
   if (mode === "rpc") return rpc();
 
   let task = positionals.join(" ").trim();
@@ -392,6 +411,9 @@ async function main() {
     `${c.gray("cwd   ")} ${agent.executor.cwd}`,
     `${c.gray("tools ")} ${agent.tools.map((t) => t.name).join(", ") || "none"}`,
     allowed.size > 1 ? c.yellow(approvals()) : c.gray(approvals()),
+    ...(baseURL() ? [`${c.gray("api   ")} ${safe(baseURL()!)}`] : []),
+    ...(compat ? [c.gray(COMPAT_NOTE)] : []),
+    ...(credentials ? [] : [c.yellow("no credentials found — to fix, either:"), c.yellow("  set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN)"), c.yellow("  or run: ant auth login")]),
     "",
     c.gray("type / for commands · Ctrl+C interrupts"),
   ]);

@@ -29,3 +29,32 @@ An unknown `/word` is not sent to the model: pure names the closest command inst
 a slash, double the slash: `//model` sends `/model`. Text starting with `/ ` or a path such as `/src/app.ts` goes to
 the model as typed.
 Ctrl+C interrupts a running task, and at the prompt it quits.
+
+### Credentials
+
+pure uses `ANTHROPIC_API_KEY`, then `ANTHROPIC_AUTH_TOKEN`, then the profile `ant auth login` saves. When none is
+set, the start screen says so and `/status` shows `credentials no`.
+
+### Other Anthropic-compatible endpoints
+
+Point pure at any endpoint that speaks the Anthropic Messages API:
+
+```sh
+export ANTHROPIC_BASE_URL=https://llm.example.com/api   # your provider's Anthropic-compatible URL
+export ANTHROPIC_AUTH_TOKEN=...                          # the key your provider gave you
+pure -m <model>                                          # or set PURE_MODEL / ANTHROPIC_MODEL
+```
+
+In PowerShell, use `$env:ANTHROPIC_BASE_URL = "..."` instead of `export`.
+
+Many such endpoints reject fields only Anthropic accepts. In compatible mode pure sends only the standard Messages
+fields and leaves out adaptive thinking, effort (`output_config`), prompt caching, betas and server-side fallbacks.
+Turn it on with `--compat` or `PURE_COMPAT=1`. It is on by itself for the hosts below, whose own docs describe an
+Anthropic-compatible endpoint (subdomains included): `volces.com` (Volcengine Ark), `api.deepseek.com`,
+`api.moonshot.cn`, `open.bigmodel.cn` (Zhipu), `api.minimaxi.com` and `dashscope.aliyuncs.com`. Any other host, such
+as a gateway or proxy in front of Anthropic, gets the full request; if it answers 400 about an unknown field, the
+error suggests `--compat`. `--no-compat` always sends the full request. When compatible mode is on, pure says so in
+one line on stderr, in every mode.
+
+Errors name the endpoint's host, so a wrong URL is easy to spot. The model is `-m`, else `PURE_MODEL`, else
+`ANTHROPIC_MODEL`, else the default; `opus`, `sonnet`, `haiku` and `fable` stand for the current Claude models.

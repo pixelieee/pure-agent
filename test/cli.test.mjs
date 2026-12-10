@@ -20,6 +20,10 @@ const server = http.createServer((req, res) => {
   req.on("data", (d) => (body += d));
   req.on("end", () => {
     const r = reply(JSON.parse(body));
+    if (r.status) {
+      res.writeHead(r.status, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: r.error } }));
+    }
     const block = r.tool
       ? { start: { type: "tool_use", id: r.tool.id, name: r.tool.name, input: {} }, delta: { type: "input_json_delta", partial_json: JSON.stringify(r.tool.input) } }
       : { start: { type: "text", text: "" }, delta: { type: "text_delta", text: r.text } };
@@ -40,12 +44,14 @@ before(() => new Promise((ok) => server.listen(0, "127.0.0.1", () => ((baseURL =
 after(() => server.close());
 
 /** Start the CLI against the fake API. Returns the child and an async iterator of its stdout lines. */
-function start(args) {
-  const env = { ...process.env, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL, NO_COLOR: "1" };
+function start(args, extraEnv = {}) {
+  const env = { ...process.env, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL, NO_COLOR: "1", PURE_MODEL: "", ANTHROPIC_MODEL: "", ...extraEnv };
   const child = spawn(process.execPath, [cli, ...args], { env, stdio: ["pipe", "pipe", "pipe"] });
   const lines = readline.createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const exited = new Promise((ok) => child.on("close", (code) => ok(code)));
-  return { child, exited, next: async () => JSON.parse((await lines.next()).value) };
+  let stderr = "";
+  child.stderr.on("data", (d) => (stderr += d));
+  return { child, exited, stderr: () => stderr, next: async () => JSON.parse((await lines.next()).value) };
 }
 const toolThenDone = (tool) => (body) => (body.messages.length === 1 ? { tool } : { text: "done" });
 
@@ -174,5 +180,93 @@ describe("cli", () => {
     assert.ok(!summarizeInput({ command: "a\x1b]52;c;ZXZpbA==\x07b" }).includes("\x1b"));
     assert.equal(safe("tab\tand\nnewline stay"), "tab\tand\nnewline stay");
     assert.equal(safe("a\u202Eb\u2028c\x9b"), "a\\u202eb\\u2028c\\x9b");
+  });
+
+  test("compatible mode is asked for, said on stderr, and the model comes from -m or the environment", async () => {
+    const bodies = [];
+    reply = (body) => (bodies.push(body), { text: "ok" });
+    // Any other host (the local fake here) still gets the full request: it may be a gateway to Anthropic.
+    let p = start(["-j", "-C", tmp(), "hi"], { ANTHROPIC_MODEL: "ark-code-latest" });
+    assert.equal(await p.exited, 0);
+    assert.equal(bodies[0].model, "ark-code-latest");
+    assert.deepEqual(bodies[0].thinking, { type: "adaptive", display: "summarized" });
+    assert.doesNotMatch(p.stderr(), /compatible mode/);
+    // PURE_COMPAT=1 (or --compat) sends standard fields only, and says so on stderr even with -j.
+    p = start(["-j", "-C", tmp(), "hi"], { PURE_COMPAT: "1", PURE_MODEL: "opus", ANTHROPIC_MODEL: "a" });
+    assert.equal(await p.exited, 0);
+    assert.equal(bodies[1].model, "claude-opus-5-5", "aliases map to current ids; PURE_MODEL wins over ANTHROPIC_MODEL");
+    for (const field of ["thinking", "output_config", "cache_control", "fallbacks", "betas"]) assert.equal(field in bodies[1], false, field);
+    assert.ok(bodies[1].tools.every((t) => !("eager_input_streaming" in t)));
+    assert.match(p.stderr(), /^pure: compatible mode \(PURE_COMPAT=1\): not sending thinking, output_config/m);
+    // --no-compat wins over PURE_COMPAT, and -m over the environment.
+    p = start(["-j", "--no-compat", "-m", "x", "-C", tmp(), "hi"], { PURE_COMPAT: "1", PURE_MODEL: "p" });
+    assert.equal(await p.exited, 0);
+    assert.equal(bodies[2].model, "x");
+    assert.ok("thinking" in bodies[2]);
+  });
+
+  test("a 400 about an unknown field from another endpoint suggests --compat; a 401 names the credential", async () => {
+    const errorOf = async (args, env) => {
+      const p = start(["-j", "-C", tmp(), ...args, "hi"], env);
+      let line;
+      do line = await p.next(); while (line.type !== "error");
+      await p.exited;
+      return line.message;
+    };
+    reply = () => ({ status: 400, error: "thinking: Extra inputs are not permitted" });
+    assert.match(await errorOf([]), /API error 400 from 127\.0\.0\.1:\d+: .*try --compat/);
+    assert.doesNotMatch(await errorOf(["--compat"]), /try --compat/);
+    reply = () => ({ status: 401, error: "invalid key" });
+    assert.match(await errorOf([]), /authentication failed at 127\.0\.0\.1:\d+ — check ANTHROPIC_API_KEY/);
+  });
+
+  test("a connection error names the host", async () => {
+    const p = start(["-j", "-C", tmp(), "hi"], { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" });
+    let line;
+    do line = await p.next(); while (line.type !== "error");
+    assert.match(line.message, /cannot reach 127\.0\.0\.1:9/);
+    assert.equal(await p.exited, 1);
+  });
+
+  test("endpoint helpers", async () => {
+    const { apiHost, baseURL: shown, compatReason, credentialSource, isAnthropic, resolveModel } = await import("file:///" + path.join(root, "packages/cli/dist/endpoint.js"));
+    const why = (url, flags = {}, env = {}) => compatReason(flags, { ANTHROPIC_BASE_URL: url, ...env });
+    // Only known compatible hosts turn it on; case and a trailing dot don't matter; look-alikes don't count.
+    assert.equal(why("https://ark.cn-beijing.volces.com/api/coding"), "ark.cn-beijing.volces.com is a known Anthropic-compatible endpoint");
+    assert.match(why("https://ARK.CN-BEIJING.VOLCES.COM./api/coding"), /^ark\.cn-beijing\.volces\.com is/);
+    for (const url of ["https://api.deepseek.com/anthropic", "https://api.moonshot.cn/anthropic", "https://open.bigmodel.cn/api/anthropic", "https://api.minimaxi.com/anthropic", "https://dashscope.aliyuncs.com/apps/anthropic", "https://coding.dashscope.aliyuncs.com/apps/anthropic"])
+      assert.ok(why(url), url);
+    for (const url of [undefined, "https://api.anthropic.com", "https://API.Anthropic.com.", "https://litellm.corp.example/v1", "https://notvolces.com", "https://volces.com.evil.example", "not a url"])
+      assert.equal(why(url), null, String(url));
+    assert.equal(why("https://llm.example.com", { compat: true }), "--compat");
+    assert.equal(why("https://llm.example.com", {}, { PURE_COMPAT: "1" }), "PURE_COMPAT=1");
+    assert.equal(why("https://api.deepseek.com/anthropic", { noCompat: true }), null);
+    assert.equal(isAnthropic({}), true);
+    assert.equal(isAnthropic({ ANTHROPIC_BASE_URL: "https://API.ANTHROPIC.COM./v1" }), true);
+    assert.equal(isAnthropic({ ANTHROPIC_BASE_URL: "https://anthropic.com.evil.example" }), false);
+    assert.equal(resolveModel("Sonnet"), "claude-sonnet-5-5");
+    assert.equal(resolveModel("haiku"), "claude-haiku-5-5");
+    assert.equal(resolveModel("fable"), "claude-fable-5-2");
+    assert.equal(resolveModel("ark-code-latest"), "ark-code-latest");
+    assert.equal(apiHost({}), "api.anthropic.com");
+    assert.equal(apiHost({ ANTHROPIC_BASE_URL: "https://llm.example.com:8443/x" }), "llm.example.com:8443");
+    assert.equal(shown({ ANTHROPIC_BASE_URL: "https://user:secret@llm.example.com/api/?k=v#f" }), "https://llm.example.com/api/");
+    assert.equal(shown({}), undefined);
+    // Credentials: the variables, then a profile in the config dir, located like the SDK does.
+    assert.equal(await credentialSource({ ANTHROPIC_API_KEY: "x" }), "ANTHROPIC_API_KEY");
+    assert.equal(await credentialSource({ ANTHROPIC_AUTH_TOKEN: "x" }), "ANTHROPIC_AUTH_TOKEN");
+    const names = ["ANTHROPIC_CONFIG_DIR", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID"];
+    const saved = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+    try {
+      for (const n of names) delete process.env[n];
+      process.env.ANTHROPIC_CONFIG_DIR = tmp();
+      assert.equal(await credentialSource({}), null);
+      fs.mkdirSync(path.join(process.env.ANTHROPIC_CONFIG_DIR, "configs"));
+      fs.writeFileSync(path.join(process.env.ANTHROPIC_CONFIG_DIR, "configs", "default.json"), JSON.stringify({ authentication: { type: "user_oauth" } }));
+      assert.equal(await credentialSource({}), "ant profile");
+    } finally {
+      for (const n of names) if (saved[n] === undefined) delete process.env[n];
+      else process.env[n] = saved[n];
+    }
   });
 });
