@@ -8,6 +8,7 @@ import {
   type ApprovalAnswer, type InputEvent, type Key, type Look, type Mode, type ModelChoice, type PickerResult, type SessionChoice, type TerminalOptions,
 } from "@pure-agent/tui";
 import { COMMANDS, commandHelp, parseLine } from "./commands.js";
+import { envHelp, Setup, type SetupResult } from "./setup.js";
 
 export interface Host {
   /** Start a task on the current agent. */
@@ -27,6 +28,8 @@ export interface Host {
   models?(): Promise<ModelChoice[]>;
   /** Effort levels of the current model when known; undefined when effort is not sent. */
   efforts?(): string[] | undefined;
+  /** First run: use the key the user gave; returns lines saying where it went. */
+  setup?(r: Extract<SetupResult, { kind: "key" }>): Promise<string[]>;
 }
 
 /** A picker shown in the input's place. */
@@ -49,6 +52,8 @@ export interface InteractiveOptions {
   read?: (path: string) => string | undefined;
   /** The shell commands run in ("bash", "PowerShell"), for colouring them. */
   shell?: string;
+  /** No key for any provider: run the first-run setup, with the pure directory it may save to. */
+  firstRun?: { home: string };
 }
 
 const PLACEHOLDER: Record<Mode, string> = {
@@ -108,6 +113,7 @@ export class Interactive {
       files: opts.cwd === undefined ? undefined : () => repoFiles(opts.cwd!),
       onUpdate: () => this.draw(),
     });
+    if (opts.firstRun) this.overlay = new Setup(this.look, opts.firstRun.home, platform, (r) => void this.setupDone(r));
     this.transcript = new Transcript({ look: this.look, width: () => this.width, commit: (rows) => this.screen.commit(rows), render: markdown, read: opts.read, shell: this.shell });
   }
 
@@ -277,7 +283,7 @@ export class Interactive {
     const list = [...models.filter((m) => m.provider === provider), ...models.filter((m) => m.provider !== provider)];
     const picker = new ModelPicker(this.look, { models: list, current: id, effort: info.effort, rows: this.pickerRows, freeText: true, note: models.length ? `${models.length} models` : "no list from the providers: type an id" });
     this.pick(picker, async ({ model, effort }) => {
-      await this.command("model", `${model.provider}/${model.id}`);
+      await this.command("model", `${model.provider || provider}/${model.id}`);
       if (effort && this.host.info().effort !== undefined && effort !== this.host.info().effort) await this.command("effort", effort);
     });
     this.draw();
@@ -289,6 +295,22 @@ export class Interactive {
     const info = this.host.info();
     const off = info.effort === undefined ? "effort is not sent in compatible mode" : undefined;
     this.pick(new EffortPicker(this.look, info.model, this.host.efforts?.() ?? EFFORTS, info.effort, off), (level) => this.command("effort", level));
+  }
+
+  /** After the first-run setup: quit with directions, or take the key and pick the default model. */
+  private async setupDone(r: SetupResult | null): Promise<void> {
+    this.overlay = null;
+    if (!r) return this.exit();
+    if (r.kind === "env") {
+      this.transcript.print(envHelp(r.provider, process.platform).map((l) => "  " + l));
+      return this.exit();
+    }
+    try {
+      this.transcript.print((await this.host.setup!(r)).map((l) => "  " + this.look.theme.fg("muted", l)));
+    } catch (err) {
+      return this.note(this.host.describeError(err), "warning");
+    }
+    await this.modelPicker();
   }
 
   /** Show a picker in the input's place; `done` gets the chosen value. Esc or Ctrl+C closes it. */

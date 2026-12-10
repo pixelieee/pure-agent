@@ -92,6 +92,10 @@ describe("precedence: flags > environment > project > user", () => {
     const r = await run([], home, cwd, { PURE_PROVIDER: "anthropic" });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.model, /^claude-/);
+    // Without the saved provider's key (a key given for one session in the setup), the saved provider is skipped.
+    const keyless = await run([], home, cwd);
+    assert.equal(keyless.status, 0, keyless.stderr);
+    assert.match(keyless.model, /^claude-/);
   });
 
   test("a bad effort in the config file says where it came from", async () => {
@@ -100,5 +104,28 @@ describe("precedence: flags > environment > project > user", () => {
     const r = await run([], home, tmp());
     assert.equal(r.status, 2);
     assert.match(r.stderr, /effort in the config file must be one of/);
+  });
+});
+
+describe("first-run keys", async () => {
+  const { credentialsFile, envHelp, loadCredentials, saveCredential } = await import("../packages/cli/dist/setup.js");
+
+  test("a saved key is private, merged, and loses to the environment", () => {
+    const home = path.join(tmp(), "home");
+    const file = saveCredential(home, "ARK_API_KEY", "ark-1");
+    saveCredential(home, "OPENAI_API_KEY", "oa-1");
+    assert.equal(file, credentialsFile(home));
+    if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    const env = { OPENAI_API_KEY: "from-env" };
+    loadCredentials(home, env);
+    assert.deepEqual(env, { OPENAI_API_KEY: "from-env", ARK_API_KEY: "ark-1" });
+    const none = {};
+    loadCredentials(tmp(), none);
+    assert.deepEqual(none, {}, "no file, no keys");
+  });
+
+  test("directions name the variable and never a value", () => {
+    assert.match(envHelp("ark", "win32").join("\n"), /setx ARK_API_KEY "<your key>"[\s\S]*ARK_BASE_URL/);
+    assert.match(envHelp("openai", "linux").join("\n"), /export OPENAI_API_KEY="<your key>"/);
   });
 });
