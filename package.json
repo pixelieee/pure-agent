@@ -3,11 +3,13 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "packages/core"
+    "packages/core",
+    "packages/team",
+    "packages/cli"
   ],
   "scripts": {
-    "build": "tsc -b packages/core",
-    "clean": "tsc -b --clean packages/core",
+    "build": "tsc -b packages/core packages/team packages/cli",
+    "clean": "tsc -b --clean packages/core packages/team packages/cli",
     "test": "npm run build && node --test test/*.test.mjs"
   },
   "devDependencies": {

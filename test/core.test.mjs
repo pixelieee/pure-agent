@@ -237,6 +237,35 @@ describe("agent loop", () => {
     assert.ok(agent.log.some((e) => e.type === "approval" && e.allow));
   });
 
+  test("only a literal true approves, from a gate function or an approve input", async () => {
+    const writeOnce = (name) =>
+      fakeClient((n) => (n === 1 ? { stop_reason: "tool_use", content: [toolUse("w1", "write", { path: name, content: "x" })] } : { content: [text("ok")] }));
+    // A gate that returns a truthy non-boolean.
+    await new Agent({ client: writeOnce("g.txt"), executor: exec, canUseTool: () => "yes" }).run("go");
+    assert.equal(fs.existsSync(path.join(dir, "g.txt")), false);
+    // An approve input whose allow is a string.
+    const agent = new Agent({ client: writeOnce("s.txt"), executor: exec, canUseTool: "ask" });
+    const run = agent.stream("go");
+    for await (const env of run) if (env.event.type === "approval_request") run.send({ type: "approve", id: env.event.id, allow: "false" });
+    await run.result;
+    assert.equal(fs.existsSync(path.join(dir, "s.txt")), false);
+    assert.ok(agent.log.some((e) => e.type === "approval" && e.allow === false));
+  });
+
+  test("a finished run leaves no listener on the caller's signal", async () => {
+    const ctrl = new AbortController();
+    let added = 0;
+    let removed = 0;
+    const add = ctrl.signal.addEventListener.bind(ctrl.signal);
+    const remove = ctrl.signal.removeEventListener.bind(ctrl.signal);
+    ctrl.signal.addEventListener = (...a) => (added++, add(...a));
+    ctrl.signal.removeEventListener = (...a) => (removed++, remove(...a));
+    const agent = new Agent({ client: fakeClient(() => ({ content: [text("ok")] })), executor: exec });
+    for (let i = 0; i < 3; i++) await agent.run("go", { signal: ctrl.signal });
+    assert.equal(added, 3);
+    assert.equal(removed, 3);
+  });
+
   test("a running agent refuses a second run; fork() is independent", async () => {
     const agent = new Agent({ client: fakeClient(() => ({ content: [text("ok")], delay: 30 })), executor: exec });
     const p = agent.run("a");

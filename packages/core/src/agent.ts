@@ -187,8 +187,9 @@ export class Agent {
 
     const out = new Channel<Envelope>();
     const ctrl = new AbortController();
+    const onAbort = () => ctrl.abort();
     if (opts.signal?.aborted) ctrl.abort();
-    opts.signal?.addEventListener("abort", () => ctrl.abort(), { once: true });
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
     let seq = 0;
     const path = opts.path ?? this.name;
 
@@ -205,11 +206,14 @@ export class Agent {
     const send = (input: Input) => {
       if (input.type === "interrupt") ctrl.abort();
       else if (input.type === "steer") rt.steers.push(input.content);
-      else if (rt.approvals.has(input.id)) rt.approvals.get(input.id)!(input);
+      // Only a literal `true` approves: inputs can come from JSON, where "false" is truthy.
+      else if (rt.approvals.has(input.id))
+        rt.approvals.get(input.id)!({ allow: input.allow === true, ...(typeof input.reason === "string" ? { reason: input.reason } : {}) });
       else for (const child of rt.children) child(input); // approval for a nested agent
     };
 
     const result = this.drive(input, rt).finally(() => {
+      opts.signal?.removeEventListener("abort", onAbort);
       this.running = false;
       out.close();
     });
@@ -343,7 +347,7 @@ export class Agent {
     } catch {
       return { allow: false, reason: rt.signal.aborted ? "Cancelled: the user interrupted." : "Approval check failed." };
     }
-    if (answer !== "ask") return { allow: answer };
+    if (answer !== "ask") return { allow: answer === true };
     rt.emit({ type: "approval_request", id: call.id, name: call.name, input: call.input, permission: tool.permission });
     return new Promise((resolve) => {
       const onAbort = () => resolve({ allow: false, reason: "Cancelled: the user interrupted." });
