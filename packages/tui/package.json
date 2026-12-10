@@ -1,0 +1,14 @@
+{
+  "name": "@pure-agent/tui",
+  "version": "0.1.0",
+  "description": "Terminal UI for Pure Agent: width, theme, key decoding and a differential renderer, raw ANSI, no dependencies.",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "repository": { "type": "git", "url": "https://github.com/pixelieee/pure-agent", "directory": "packages/tui" },
+  "homepage": "https://pure-agent.dev",
+  "engines": { "node": ">=20" }
+}
