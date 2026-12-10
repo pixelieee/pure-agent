@@ -11,11 +11,45 @@ const parse = (raw: string | undefined) => {
   }
 };
 
-/** True when ANTHROPIC_BASE_URL points somewhere other than anthropic.com: send standard fields only. */
-export function autoCompat(env: Env = process.env): boolean {
-  const host = parse(env.ANTHROPIC_BASE_URL)?.hostname.toLowerCase();
-  return !!host && host !== "anthropic.com" && !host.endsWith(".anthropic.com");
+/** The base URL's host name, lower case, without a trailing dot; undefined when unset or invalid. */
+const hostName = (env: Env) => parse(env.ANTHROPIC_BASE_URL)?.hostname.toLowerCase().replace(/\.+$/, "");
+const within = (host: string, domain: string) => host === domain || host.endsWith("." + domain);
+
+/**
+ * Hosts whose own docs describe an Anthropic-compatible Messages endpoint (a subdomain matches too).
+ * Only these turn compatible mode on by themselves: a gateway or proxy in front of Anthropic must keep
+ * the full request.
+ */
+export const COMPATIBLE_HOSTS = [
+  "volces.com", // Volcengine Ark, .../api/coding: https://docs.volcengine.com/docs/ark/coding-plan-personal-ai-claude-code
+  "api.deepseek.com", // .../anthropic: https://api-docs.deepseek.com/guides/anthropic_api
+  "api.moonshot.cn", // .../anthropic: https://platform.kimi.com/docs/guide/claude-code-kimi.md
+  "open.bigmodel.cn", // .../api/anthropic: https://docs.bigmodel.cn/cn/guide/develop/claude/introduction
+  "api.minimaxi.com", // .../anthropic: https://platform.minimaxi.com/docs/api-reference/text-anthropic-api
+  "dashscope.aliyuncs.com", // .../apps/anthropic: https://help.aliyun.com/zh/model-studio/claude-code
+];
+
+/** True when requests go to Anthropic itself (no base URL, or an anthropic.com host). */
+export function isAnthropic(env: Env = process.env): boolean {
+  const host = hostName(env);
+  return !env.ANTHROPIC_BASE_URL || (!!host && within(host, "anthropic.com"));
 }
+
+/**
+ * Why compatible mode is on, or null when it is off: --no-compat wins, then --compat, then
+ * PURE_COMPAT=1, then a base URL on a known compatible host.
+ */
+export function compatReason(flags: { compat?: boolean; noCompat?: boolean }, env: Env = process.env): string | null {
+  if (flags.noCompat) return null;
+  if (flags.compat) return "--compat";
+  if (env.PURE_COMPAT === "1") return "PURE_COMPAT=1";
+  const host = hostName(env);
+  return host && COMPATIBLE_HOSTS.some((d) => within(host, d)) ? `${host} is a known Anthropic-compatible endpoint` : null;
+}
+
+const ALIASES: Record<string, string> = { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5", fable: "claude-fable-5-2" };
+/** A model id, with the aliases opus, sonnet, haiku and fable mapped to the current ids. */
+export const resolveModel = (id: string): string => ALIASES[id.trim().toLowerCase()] ?? id;
 
 /** The host requests go to, for error messages. */
 export const apiHost = (env: Env = process.env): string => parse(env.ANTHROPIC_BASE_URL)?.host ?? "api.anthropic.com";

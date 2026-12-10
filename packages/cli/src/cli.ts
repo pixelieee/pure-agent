@@ -26,7 +26,7 @@ import {
 } from "@pure-agent/core";
 import { printBanner } from "./banner.js";
 import { commandHelp, complete, parseLine } from "./commands.js";
-import { apiHost, autoCompat, baseURL, credentialSource } from "./endpoint.js";
+import { apiHost, baseURL, compatReason, credentialSource, isAnthropic, resolveModel } from "./endpoint.js";
 import { attachMenu, type Menu } from "./menu.js";
 import { c, PrettyRenderer, previewCall, safe } from "./render.js";
 
@@ -39,7 +39,8 @@ Usage:
 
 Options:
   -C, --cwd <dir>            working directory; file access is confined to it (default: current)
-  -m, --model <id>           model (default: $PURE_MODEL, $ANTHROPIC_MODEL or ${DEFAULT_MODEL})
+  -m, --model <id>           model id, or opus | sonnet | haiku | fable
+                             (default: $PURE_MODEL, $ANTHROPIC_MODEL or ${DEFAULT_MODEL})
   -e, --effort <level>       low | medium | high | xhigh | max (default: high)
   -t, --tools <list>         comma-separated (default: ${coreTools.map((t) => t.name).join(",")})
                              available: ${Object.keys(toolsByName).join(",")}; "none" for no tools
@@ -52,7 +53,8 @@ Options:
       --max-turns <n>        max model turns per task (default: 100)
       --no-thinking          don't stream thinking summaries
       --compat               Anthropic-compatible endpoint: send standard Messages fields only (no
-                             thinking, effort, caching, betas); on when ANTHROPIC_BASE_URL is not anthropic.com
+                             thinking, effort, caching, betas). Also PURE_COMPAT=1; on by itself for
+                             Volcengine Ark, DeepSeek, Moonshot, Zhipu, MiniMax and DashScope hosts
       --no-compat            always send the full request
   -h, --help                 show this help
 
@@ -148,8 +150,14 @@ if (opt.session && fs.existsSync(opt.session)) {
 }
 
 const env = process.env;
-const model = opt.model || env.PURE_MODEL || env.ANTHROPIC_MODEL || DEFAULT_MODEL;
-const compat = !opt["no-compat"] && (opt.compat || autoCompat());
+const model = resolveModel(opt.model || env.PURE_MODEL || env.ANTHROPIC_MODEL || DEFAULT_MODEL);
+const compatWhy = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] });
+const compat = compatWhy !== null;
+// Said once on stderr in every mode, so a run with a weaker request is never silent.
+if (compatWhy)
+  process.stderr.write(
+    `pure: compatible mode (${compatWhy}): not sending thinking, output_config (effort), cache_control, betas, fallbacks or eager_input_streaming, which other endpoints may reject; --no-compat sends them\n`,
+  );
 
 const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && process.stdout.isTTY === true;
 
@@ -219,9 +227,15 @@ const FIX_CREDENTIALS = "set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), or run
 function describeError(err: unknown): string {
   // Name the host, so a wrong ANTHROPIC_BASE_URL is obvious.
   const host = apiHost();
-  if (err instanceof Anthropic.AuthenticationError) return `authentication failed at ${host} — check ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY`;
+  if (err instanceof Anthropic.AuthenticationError) {
+    const fix = credentials === "ant profile" ? "the `ant auth login` profile was rejected; run `ant auth login` again" : credentials ? `check ${credentials}` : FIX_CREDENTIALS;
+    return `authentication failed at ${host} — ${fix}`;
+  }
   if (err instanceof Anthropic.APIConnectionError) return `cannot reach ${host} (${err.message}) — check ANTHROPIC_BASE_URL and the network`;
   if (err instanceof Anthropic.RateLimitError) return "rate limited — try again shortly";
+  // Another endpoint rejecting a field it doesn't know: the full request was sent.
+  if (err instanceof Anthropic.BadRequestError && !compat && !isAnthropic() && /unknown|unsupported|not supported|unrecognized|not allowed|not permitted|extra/i.test(err.message))
+    return `API error 400 from ${host}: ${err.message} — this endpoint may not accept Anthropic-only fields; try --compat (or PURE_COMPAT=1)`;
   if (err instanceof Anthropic.APIError) return `API error ${err.status ?? ""} from ${host}: ${err.message}`;
   if (err instanceof Anthropic.AnthropicError && /authentication/i.test(err.message)) return `no credentials for ${host} — ${FIX_CREDENTIALS}`;
   return err instanceof Error ? err.message : String(err);
@@ -354,7 +368,7 @@ function command(name: string, arg: string): boolean {
       break;
     case "model":
       if (/\s/.test(arg)) console.log(c.red("a model id has no spaces"));
-      else if (arg) reconfigure({ model: arg });
+      else if (arg) reconfigure({ model: resolveModel(arg) });
       row("model", agent.model + (arg ? c.gray(" (from the next task)") : ""));
       break;
     case "effort":
@@ -381,6 +395,7 @@ function command(name: string, arg: string): boolean {
 }
 
 async function main() {
+  credentials = await credentialSource();
   if (mode === "rpc") return rpc();
 
   let task = positionals.join(" ").trim();
@@ -391,8 +406,6 @@ async function main() {
     process.exit(stop === "end_turn" ? 0 : stop === "interrupted" ? 130 : 1);
   }
   if (mode === "json") fail("--json needs a task (as an argument or on stdin)");
-
-  credentials = await credentialSource();
 
   await printBanner([
     `${c.bold("Pure Agent")} ${c.gray("· the real pure agent")}`,

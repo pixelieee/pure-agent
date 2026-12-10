@@ -47,8 +47,14 @@ pure -m <model>                                          # or set PURE_MODEL / A
 
 In PowerShell, use `$env:ANTHROPIC_BASE_URL = "..."` instead of `export`.
 
-When `ANTHROPIC_BASE_URL` is not an anthropic.com host, pure runs in compatible mode: it sends only the standard
-Messages fields and leaves out adaptive thinking, effort (`output_config`), prompt caching, betas and server-side
-fallbacks, which other endpoints may reject. `--compat` turns this on for any URL, and `--no-compat` sends the full
-request. Errors name the endpoint's host, so a wrong URL is easy to spot. The model is `-m`, else `PURE_MODEL`, else
-`ANTHROPIC_MODEL`, else the default.
+Many such endpoints reject fields only Anthropic accepts. In compatible mode pure sends only the standard Messages
+fields and leaves out adaptive thinking, effort (`output_config`), prompt caching, betas and server-side fallbacks.
+Turn it on with `--compat` or `PURE_COMPAT=1`. It is on by itself for the hosts below, whose own docs describe an
+Anthropic-compatible endpoint (subdomains included): `volces.com` (Volcengine Ark), `api.deepseek.com`,
+`api.moonshot.cn`, `open.bigmodel.cn` (Zhipu), `api.minimaxi.com` and `dashscope.aliyuncs.com`. Any other host, such
+as a gateway or proxy in front of Anthropic, gets the full request; if it answers 400 about an unknown field, the
+error suggests `--compat`. `--no-compat` always sends the full request. When compatible mode is on, pure says so in
+one line on stderr, in every mode.
+
+Errors name the endpoint's host, so a wrong URL is easy to spot. The model is `-m`, else `PURE_MODEL`, else
+`ANTHROPIC_MODEL`, else the default; `opus`, `sonnet`, `haiku` and `fable` stand for the current Claude models.
