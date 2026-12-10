@@ -5,3 +5,8 @@ export { createTheme, detectColorLevel, nearest256, parseOsc11, pickTheme, TOKEN
 export type { BgToken, ColorLevel, Theme, ThemeName, Token } from "./theme.js";
 export { detectGlyphs, glyphs } from "./glyphs.js";
 export type { GlyphTier, Glyphs } from "./glyphs.js";
+export { KeyDecoder, keyId, win32Record } from "./keys.js";
+export type { InputEvent, Key } from "./keys.js";
+export { PasteBurst } from "./paste.js";
+export { modes, Terminal } from "./terminal.js";
+export type { TerminalOptions, TtyInput, TtyOutput } from "./terminal.js";
