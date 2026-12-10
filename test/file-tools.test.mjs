@@ -62,26 +62,27 @@ describe("grep", () => {
     fs.writeFileSync(at("g", "blank.txt"), "x\n\ny\n");
     assert.equal(await grep.run({ pattern: "^$", path: "g" }, ctx), "g/blank.txt:2: ");
   });
-  test("a FIFO in the tree does not hang grep past an abort", { skip: process.platform === "win32", timeout: 5000 }, async (t) => {
+  // A FIFO used to be opened with a blocking open(2): it waited in a libuv pool thread for a writer
+  // that never came, so this file's process never exited and CI hung until its 10-minute limit.
+  test("read and grep refuse a FIFO instead of waiting for a writer", { skip: process.platform === "win32", timeout: 5000 }, async () => {
     fs.mkdirSync(at("fifo"));
-    const fifo = at("fifo", "pipe");
-    execFileSync("mkfifo", [fifo]);
-    // Unblock any read still waiting on the FIFO, so the process can exit.
-    t.after(() => {
-      try {
-        fs.closeSync(fs.openSync(fifo, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK));
-      } catch {}
-    });
+    execFileSync("mkfifo", [at("fifo", "pipe")]);
+    fs.writeFileSync(at("fifo", "x.txt"), "x\n");
+    await assert.rejects(read.run({ path: "fifo/pipe" }, ctx), /fifo\/pipe: not a regular file/);
+    assert.equal(await grep.run({ pattern: "x", path: "fifo" }, ctx), "fifo/x.txt:1: x");
+  });
+  test("grep returns at an abort while a read is still pending", { timeout: 5000 }, async () => {
+    fs.mkdirSync(at("stuck"));
+    fs.writeFileSync(at("stuck", "x.txt"), "x\n");
     const ac = new AbortController();
-    // Abort once grep is blocked reading the FIFO.
-    class AbortOnFifo extends LocalExecutor {
-      readFile(p, opts) {
-        const r = super.readFile(p, opts);
-        if (p === fifo) setImmediate(() => ac.abort());
-        return r;
+    // Another executor may not be able to tell a FIFO from a file: its read never settles.
+    class Stuck extends LocalExecutor {
+      readFile() {
+        setImmediate(() => ac.abort());
+        return new Promise(() => {});
       }
     }
-    const res = await grep.run({ pattern: "x", path: "fifo" }, { ...ctx, exec: new AbortOnFifo(dir), signal: ac.signal });
+    const res = await grep.run({ pattern: "x", path: "stuck" }, { ...ctx, exec: new Stuck(dir), signal: ac.signal });
     assert.equal(res, "No matches.");
   });
 });
