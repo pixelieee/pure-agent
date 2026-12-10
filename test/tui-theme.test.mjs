@@ -67,8 +67,8 @@ describe("tui theme", () => {
   });
 
   test("only the user band and diff tints are backgrounds", () => {
-    assert.deepEqual(Object.keys(TOKENS).filter((k) => k.endsWith("Bg")).sort(), ["diffAddBg", "diffDelBg", "userBg"]);
-    for (const k of ["userBg", "diffAddBg", "diffDelBg"]) assert.equal(TOKENS[k].ansi, null, k);
+    assert.deepEqual(Object.keys(TOKENS).filter((k) => k.endsWith("Bg")).sort(), ["diffAddBg", "diffAddWordBg", "diffDelBg", "diffDelWordBg", "userBg"]);
+    for (const k of ["userBg", "diffAddBg", "diffDelBg", "diffAddWordBg", "diffDelWordBg"]) assert.equal(TOKENS[k].ansi, null, k);
   });
 
   test("every token has both values and valid codes", () => {

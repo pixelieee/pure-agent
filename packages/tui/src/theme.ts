@@ -32,6 +32,9 @@ export const TOKENS = {
   diffAddBg: { dark: "#12261A", light: "#E6FFEC", ansi: null, mono: null },
   diffDel: { dark: "#FF6B6B", light: "#CF222E", ansi: 31, mono: null },
   diffDelBg: { dark: "#2D1517", light: "#FFEBE9", ansi: null, mono: null },
+  /** The changed words of a one-for-one changed line, on a stronger tint. */
+  diffAddWordBg: { dark: "#1D4A2B", light: "#ABF2BC", ansi: null, mono: null },
+  diffDelWordBg: { dark: "#5C2328", light: "#FFCECB", ansi: null, mono: null },
   synKeyword: { dark: "#FF7B72", light: "#CF222E", ansi: 35, mono: null },
   synString: { dark: "#A5D6FF", light: "#0A3069", ansi: 32, mono: null },
   synNumber: { dark: "#79C0FF", light: "#0550AE", ansi: 34, mono: null },
