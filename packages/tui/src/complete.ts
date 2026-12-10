@@ -1,7 +1,7 @@
 // Menus that open under the input box while typing: the slash-command menu for a line that is `/`
-// plus a name. The completer sits in front of the editor: while a menu is open it takes the list
-// keys (↑↓, Ctrl+P/N, PgUp/PgDn), Tab, Enter and Esc; every other key goes to the editor, and the
-// menu follows the text.
+// plus a name, and the file list for an `@` word at the cursor. The completer sits in front of the
+// editor: while a menu is open it takes the list keys (↑↓, Ctrl+P/N, PgUp/PgDn), Tab, Enter and
+// Esc; every other key goes to the editor, and the menu follows the text.
 import type { Look } from "./blocks.js";
 import type { Editor, EditorResult } from "./editor.js";
 import { keyId, type InputEvent } from "./keys.js";
@@ -21,6 +21,10 @@ export interface CompleterOptions {
   look: Look;
   /** The commands to offer, read each time the menu opens. */
   commands: () => readonly SlashCommand[];
+  /** Paths for `@` mentions (e.g. `() => repoFiles(cwd)`), read once, when the first `@` is typed. */
+  files?: () => Promise<string[]>;
+  /** Called when the menu changed on its own (the file list arrived), so the caller redraws. */
+  onUpdate?: () => void;
   /** Visible rows of a menu. */
   rows?: number;
 }
@@ -33,13 +37,20 @@ interface Item {
 
 const LIST_KEYS = new Set(["up", "down", "ctrl+p", "ctrl+n", "pageup", "pagedown"]);
 const HANDLED: EditorResult = { kind: "handled" };
+/** Most file rows a filter keeps. */
+const FILE_HITS = 50;
 
 export class Completer {
   private items: Item[] | null = null;
+  private kind: "slash" | "file" = "slash";
   private readonly list: ListState;
   /** The text Esc closed the menu on; it stays closed until the text changes. */
   private dismissed: string | null = null;
   private query: string | null = null;
+  /** Where the `@` word starts. */
+  private start = 0;
+  private files: string[] | null = null;
+  private loading: Promise<void> | null = null;
 
   constructor(readonly editor: Editor, private readonly opts: CompleterOptions) {
     this.list = new ListState(opts.rows ?? 6);
@@ -56,6 +67,11 @@ export class Completer {
       if (LIST_KEYS.has(id)) return this.list.key(id), HANDLED;
       const item = this.items[this.list.selected];
       if (id === "escape") return (this.dismissed = this.editor.text), this.close(), HANDLED;
+      if ((id === "tab" || id === "enter") && item && this.kind === "file") {
+        // A directory keeps the list open on its contents; a file ends the word.
+        this.editor.replace(this.start, this.editor.cursor, item.insert + (item.insert.endsWith("/") ? "" : " "));
+        return this.update(), HANDLED;
+      }
       if (id === "tab" && item) return this.accept(item.insert + " "), HANDLED;
       if (id === "enter" && item) {
         this.accept(item.insert);
@@ -71,11 +87,16 @@ export class Completer {
   update(): void {
     const ed = this.editor;
     if (ed.text !== this.dismissed) this.dismissed = null;
-    const m = ed.mode === "prompt" && this.dismissed === null && ed.cursor === ed.text.length ? /^\/([\w-]*)$/.exec(ed.text) : null;
+    if (ed.mode !== "prompt" || this.dismissed !== null) return this.close();
+    const slash = ed.cursor === ed.text.length ? /^\/([\w-]*)$/.exec(ed.text) : null;
+    const at = slash || !this.opts.files ? null : /(?:^|\s)@([^\s@"]*)$/.exec(ed.text.slice(0, ed.cursor));
+    if (at && /\S/.test(ed.text[ed.cursor] ?? " ")) return this.close();
+    const m = slash ?? at;
     if (!m) return this.close();
-    if (m[1] === this.query && this.items) return;
-    this.query = m[1];
-    this.items = this.slash(m[1]);
+    const kind = slash ? "slash" : "file";
+    if (this.items && kind === this.kind && m[1] === this.query) return;
+    [this.kind, this.query, this.start] = [kind, m[1], ed.cursor - m[1].length - 1];
+    this.items = slash ? this.slash(m[1]) : this.file(m[1]);
     this.list.reset(this.items.length);
   }
 
@@ -84,8 +105,11 @@ export class Completer {
     if (!this.items) return [];
     const look = this.opts.look;
     const rows = this.items.map((i) => i.row);
-    const keys: [string, string][] = rows.length ? [["↑↓", "select"], ["tab", "complete"], ["enter", "run"], ["esc", "close"]] : [["esc", "close"]];
-    return [...renderList(rows, this.list, width, look, { empty: "no matching command" }), "  " + hints(keys, look)];
+    const file = this.kind === "file";
+    const keys: [string, string][] = !rows.length ? [] : file ? [["↑↓", "select"], ["tab", "insert"]] : [["↑↓", "select"], ["tab", "complete"], ["enter", "run"]];
+    const empty = !file ? "no matching command" : this.files ? "no matching file" : "listing files…";
+    const list = renderList(rows, this.list, width, look, { empty, maxLabel: file ? width : undefined });
+    return [...list, "  " + hints([...keys, ["esc", "close"]], look)];
   }
 
   private slash(query: string): Item[] {
@@ -108,6 +132,37 @@ export class Completer {
     return scored.map((s) => s.item);
   }
 
+  /**
+   * Paths matching `query`, a match in the file name counting more. With no query, or one naming a
+   * directory (`src/`), what that directory holds, directories first.
+   */
+  private file(query: string): Item[] {
+    if (!this.files) {
+      this.loading ??= this.opts.files!().then(withDirs, () => []).then((f) => {
+        this.files = f;
+        this.query = null;
+        this.update();
+        this.opts.onUpdate?.();
+      });
+      return [];
+    }
+    const item = (path: string, highlight: number[] = []): Item => ({ row: { label: path, highlight }, insert: "@" + (/\s/.test(path) ? `"${path}"` : path) });
+    if (!query || query.endsWith("/")) {
+      const inside = this.files.filter((p) => p.startsWith(query) && p !== query && !p.slice(query.length, -1).includes("/"));
+      if (inside.length || !query) return inside.map((p) => item(p));
+    }
+    const hits: { path: string; score: number; positions: number[] }[] = [];
+    for (const path of this.files) {
+      const base = path.lastIndexOf("/", path.length - 2) + 1;
+      const whole = fuzzy(query, path);
+      const name = base ? fuzzy(query, path.slice(base)) : null;
+      if (name && (!whole || name.score + 15 > whole.score)) hits.push({ path, score: name.score + 15, positions: name.positions.map((p) => p + base) });
+      else if (whole) hits.push({ path, ...whole });
+    }
+    hits.sort((a, b) => b.score - a.score || a.path.length - b.path.length);
+    return hits.slice(0, FILE_HITS).map((h) => item(h.path, h.positions));
+  }
+
   private accept(text: string): void {
     this.editor.setText(text);
     this.close();
@@ -117,4 +172,11 @@ export class Completer {
     this.items = null;
     this.query = null;
   }
+}
+
+/** Directories (`src/`) first, then the files, each sorted. */
+function withDirs(files: string[]): string[] {
+  const dirs = new Set<string>();
+  for (const f of files) for (let i = f.indexOf("/"); i > 0; i = f.indexOf("/", i + 1)) dirs.add(f.slice(0, i + 1));
+  return [...[...dirs].sort(), ...[...files].sort()];
 }

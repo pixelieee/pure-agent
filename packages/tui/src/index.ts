@@ -28,3 +28,4 @@ export { fuzzy, ListState, renderList } from "./list.js";
 export type { ListOptions, ListRow } from "./list.js";
 export { Completer } from "./complete.js";
 export type { CompleterOptions, SlashCommand } from "./complete.js";
+export { gitignore, repoFiles } from "./files.js";
