@@ -26,7 +26,7 @@ import {
 } from "@pure-agent/core";
 import { printBanner } from "./banner.js";
 import { commandHelp, complete, parseLine } from "./commands.js";
-import { apiHost, baseURL, compatReason, credentialSource, isAnthropic, resolveModel } from "./endpoint.js";
+import { apiHost, baseURL, compatNotice, compatReason, credentialSource, resolveModel, suggestCompat } from "./endpoint.js";
 import { attachMenu, type Menu } from "./menu.js";
 import { c, PrettyRenderer, previewCall, safe } from "./render.js";
 
@@ -154,10 +154,7 @@ const model = resolveModel(opt.model || env.PURE_MODEL || env.ANTHROPIC_MODEL ||
 const compatWhy = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] });
 const compat = compatWhy !== null;
 // Said once on stderr in every mode, so a run with a weaker request is never silent.
-if (compatWhy)
-  process.stderr.write(
-    `pure: compatible mode (${compatWhy}): not sending thinking, output_config (effort), cache_control, betas, fallbacks or eager_input_streaming, which other endpoints may reject; --no-compat sends them\n`,
-  );
+if (compatWhy) process.stderr.write(compatNotice(compatWhy) + "\n");
 
 const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && process.stdout.isTTY === true;
 
@@ -234,7 +231,7 @@ function describeError(err: unknown): string {
   if (err instanceof Anthropic.APIConnectionError) return `cannot reach ${host} (${err.message}) — check ANTHROPIC_BASE_URL and the network`;
   if (err instanceof Anthropic.RateLimitError) return "rate limited — try again shortly";
   // Another endpoint rejecting a field it doesn't know: the full request was sent.
-  if (err instanceof Anthropic.BadRequestError && !compat && !isAnthropic() && /unknown|unsupported|not supported|unrecognized|not allowed|not permitted|extra/i.test(err.message))
+  if (err instanceof Anthropic.BadRequestError && suggestCompat(err.status, err.message, compat))
     return `API error 400 from ${host}: ${err.message} — this endpoint may not accept Anthropic-only fields; try --compat (or PURE_COMPAT=1)`;
   if (err instanceof Anthropic.APIError) return `API error ${err.status ?? ""} from ${host}: ${err.message}`;
   if (err instanceof Anthropic.AnthropicError && /authentication/i.test(err.message)) return `no credentials for ${host} — ${FIX_CREDENTIALS}`;

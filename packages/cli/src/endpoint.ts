@@ -47,6 +47,17 @@ export function compatReason(flags: { compat?: boolean; noCompat?: boolean }, en
   return host && COMPATIBLE_HOSTS.some((d) => within(host, d)) ? `${host} is a known Anthropic-compatible endpoint` : null;
 }
 
+/** The one stderr line said whenever compatible mode is on. */
+export const compatNotice = (reason: string): string =>
+  `pure: compatible mode (${reason}): not sending thinking, output_config (effort), cache_control, betas, fallbacks or eager_input_streaming, which other endpoints may reject; --no-compat sends them`;
+
+/**
+ * Whether a 400 looks like another endpoint rejecting a field only Anthropic accepts, so --compat may fix it:
+ * the full request was sent, to a host that is not Anthropic.
+ */
+export const suggestCompat = (status: number | undefined, message: string, compat: boolean, env: Env = process.env): boolean =>
+  status === 400 && !compat && !isAnthropic(env) && /unknown|unsupported|not supported|unrecognized|not allowed|not permitted|extra/i.test(message);
+
 const ALIASES: Record<string, string> = { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5", fable: "claude-fable-5-2" };
 /** A model id, with the aliases opus, sonnet, haiku and fable mapped to the current ids. */
 export const resolveModel = (id: string): string => ALIASES[id.trim().toLowerCase()] ?? id;
