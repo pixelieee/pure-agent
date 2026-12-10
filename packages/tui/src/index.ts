@@ -17,3 +17,6 @@ export { assistantText, duration, errorBlock, interruptNotice, lineDiff, plainTe
 export type { Look, TextRenderer, ToolCardData, ToolCardOptions, ToolState, TurnSummary } from "./blocks.js";
 export { hints, modeLabel, MODES, SHORTCUTS, shortcutsSheet, statusLine, tokenCount } from "./status.js";
 export type { Mode, StatusInfo } from "./status.js";
+export { Editor } from "./editor.js";
+export type { EditorOptions, EditorResult, InputMode } from "./editor.js";
+export { appendHistory, History, loadHistory } from "./history.js";
