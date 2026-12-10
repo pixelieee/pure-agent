@@ -88,6 +88,13 @@ type Gate = CanUseTool | "ask";
 const GATES = Symbol("pure-agent.gates");
 type GatedContext = ToolContext & { [GATES]?: readonly Gate[] };
 const gatesOf = new WeakMap<object, readonly Gate[]>();
+/*
+ * `?? []`: no caller gates found. That is right for a top-level call, but it is also what a wrapper
+ * gets if it rebuilds the context and replaces both `attach` and `emit`: the caller's gates are then
+ * lost and the sub-agent runs under its own gate only. This is a known, documented gap.
+ * Separately, a copied tool (`{ ...tool }`) evaluates asTool()'s `permission` getter once, so the
+ * copy keeps that permission even if tools are added to the agent later.
+ */
 const callerGates = (ctx: ToolContext): readonly Gate[] =>
   (ctx as GatedContext)[GATES] ?? gatesOf.get(ctx.attach) ?? gatesOf.get(ctx.emit) ?? [];
 

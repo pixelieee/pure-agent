@@ -1,0 +1,87 @@
+// Edge cases of read, write and grep found in review (#6): empty files, EOF, BOMs, FIFOs.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, describe, test } from "node:test";
+import { LocalExecutor, edit, grep, read, write } from "@pure-agent/core";
+
+const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-files-")));
+after(() => fs.rmSync(dir, { recursive: true, force: true }));
+const exec = new LocalExecutor(dir);
+const ctx = { exec, signal: new AbortController().signal, agent: "test", emit() {}, attach: () => () => {} };
+const at = (...p) => path.join(dir, ...p);
+const BOM = String.fromCharCode(0xfeff);
+const BOM_BYTES = [0xef, 0xbb, 0xbf];
+
+describe("read", () => {
+  test("an offset past the last line says so and gives the line count", async () => {
+    fs.writeFileSync(at("two.txt"), "a\nb\n");
+    assert.equal(await read.run({ path: "two.txt", offset: 2 }, ctx), "2\tb");
+    await assert.rejects(read.run({ path: "two.txt", offset: 3 }, ctx), /offset 3 is past the end of two\.txt, which has 2 lines/);
+    await assert.rejects(read.run({ path: "two.txt", offset: 50 }, ctx), /past the end.*2 lines/);
+  });
+  test("an empty file reads as empty, unlike a file holding one newline", async () => {
+    fs.writeFileSync(at("empty.txt"), "");
+    fs.writeFileSync(at("newline.txt"), "\n");
+    assert.equal(await read.run({ path: "empty.txt" }, ctx), "(empty file)");
+    assert.equal(await read.run({ path: "newline.txt" }, ctx), "1\t");
+  });
+  test("a BOM is not shown in line 1, and edit and write keep it in the file", async () => {
+    fs.writeFileSync(at("bom.txt"), Buffer.from([...BOM_BYTES, ...Buffer.from("hello\nworld\n")]));
+    assert.equal(await read.run({ path: "bom.txt" }, ctx), "1\thello\n2\tworld");
+    // The model copies line 1 as read shows it.
+    await edit.run({ path: "bom.txt", old_text: "hello\nworld", new_text: "hi\nworld" }, ctx);
+    assert.deepEqual([...fs.readFileSync(at("bom.txt"))], [...BOM_BYTES, ...Buffer.from("hi\nworld\n")]);
+    await write.run({ path: "bom.txt", content: "new\n" }, ctx);
+    assert.deepEqual([...fs.readFileSync(at("bom.txt"))], [...BOM_BYTES, ...Buffer.from("new\n")]);
+    // A BOM in the content is not doubled.
+    await write.run({ path: "bom.txt", content: BOM + "again\n" }, ctx);
+    assert.deepEqual([...fs.readFileSync(at("bom.txt"))], [...BOM_BYTES, ...Buffer.from("again\n")]);
+  });
+});
+
+describe("write", () => {
+  test("counts lines the way read shows them", async () => {
+    assert.match(await write.run({ path: "w3.txt", content: "1\n2\n3\n" }, ctx), /\(3 lines\)/);
+    assert.equal(await read.run({ path: "w3.txt" }, ctx), "1\t1\n2\t2\n3\t3");
+    assert.match(await write.run({ path: "w3.txt", content: "1\n2\n3" }, ctx), /\(3 lines\)/);
+    assert.match(await write.run({ path: "w1.txt", content: "\n" }, ctx), /\(1 line\)/);
+    assert.match(await write.run({ path: "w0.txt", content: "" }, ctx), /\(0 lines\)/);
+  });
+});
+
+describe("grep", () => {
+  test("the text after a final newline is not a line", async () => {
+    fs.mkdirSync(at("g"));
+    fs.writeFileSync(at("g", "a.txt"), "x\n");
+    fs.writeFileSync(at("g", "crlf.txt"), "y\r\n");
+    fs.writeFileSync(at("g", "empty.txt"), "");
+    assert.equal(await grep.run({ pattern: "^$", path: "g" }, ctx), "No matches.");
+    fs.writeFileSync(at("g", "blank.txt"), "x\n\ny\n");
+    assert.equal(await grep.run({ pattern: "^$", path: "g" }, ctx), "g/blank.txt:2: ");
+  });
+  test("a FIFO in the tree does not hang grep past an abort", { skip: process.platform === "win32", timeout: 5000 }, async (t) => {
+    fs.mkdirSync(at("fifo"));
+    const fifo = at("fifo", "pipe");
+    execFileSync("mkfifo", [fifo]);
+    // Unblock any read still waiting on the FIFO, so the process can exit.
+    t.after(() => {
+      try {
+        fs.closeSync(fs.openSync(fifo, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK));
+      } catch {}
+    });
+    const ac = new AbortController();
+    // Abort once grep is blocked reading the FIFO.
+    class AbortOnFifo extends LocalExecutor {
+      readFile(p, opts) {
+        const r = super.readFile(p, opts);
+        if (p === fifo) setImmediate(() => ac.abort());
+        return r;
+      }
+    }
+    const res = await grep.run({ pattern: "x", path: "fifo" }, { ...ctx, exec: new AbortOnFifo(dir), signal: ac.signal });
+    assert.equal(res, "No matches.");
+  });
+});
