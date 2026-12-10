@@ -89,7 +89,7 @@ export function assistantText(text: string, width: number, look: Look, render: T
 
 /** `∴ Thought for 6s`; expanded, the thinking text follows in muted italic. */
 export function thinkingBlock(ms: number, text: string, width: number, { theme: t, glyphs: g }: Look, expanded = false): string[] {
-  const head = t.fg("muted", t.italic(`${g.thinking} Thought for ${duration(ms, false)}`));
+  const head = t.fg("muted", t.italic(`${g.thinking} Thought for ${duration(ms, ms < 1000)}`));
   if (!expanded || !text.trim()) return [head];
   const body = safe(text.trim()).split("\n").flatMap((l) => wordWrap(l, Math.max(1, Math.min(width - 2, PROSE_MAX))));
   return [head, ...body.map((r) => (r ? "  " + t.fg("muted", t.italic(r)) : ""))];
@@ -202,13 +202,22 @@ export function toolCard(card: ToolCardData, width: number, look: Look, opts: To
   let detail: string[];
   if (card.state === "error") detail = lines(safe(card.output ?? "")).map((l) => t.fg("error", l));
   else if (card.state === "denied") detail = [t.fg("warning", "Denied") + (card.output ? t.fg("muted", ` ${g.separator} ${oneLine(card.output)}`) : "")];
-  else if (d.diff && card.state !== "running") {
+  else if (d.diff && card.state === "ok") {
     const cell = Math.max(1, width - 5);
     detail = d.diff.map(({ op, text }) => {
       const row = fit(`${op === "-" ? g.diffDel : op} ${safe(text)}`, cell);
       return op === "+" ? t.bg("diffAddBg", t.fg("diffAdd", row)) : op === "-" ? t.bg("diffDelBg", t.fg("diffDel", row)) : t.fg("muted", row);
     });
-  } else detail = d.detail.map((l) => truncate(safe(l), Math.max(1, width - 5), g.ellipsis));
+  } else {
+    // Output that holds a unified diff (git diff) gets diff colours.
+    const diff = d.detail.some((l) => l.startsWith("@@ "));
+    const tone = (l: string) => (!diff || /^(\+\+\+|---) /.test(l) ? null : l[0] === "+" ? "diffAdd" : l[0] === "-" ? "diffDel" : null);
+    detail = d.detail.map((l) => {
+      const row = truncate(safe(l), Math.max(1, width - 5), g.ellipsis);
+      const c = tone(l);
+      return c ? t.fg(c, row) : row;
+    });
+  }
 
   const max = opts.max ?? (d.diff ? 10 : 3);
   // Hiding one row behind a hint row saves nothing.

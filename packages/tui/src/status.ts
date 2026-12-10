@@ -55,7 +55,7 @@ export function statusLine(s: StatusInfo, width: number, look: Look): string {
     : s.busy
       ? `${t.fg("accent", g.spinner[s.busy.frame % g.spinner.length])} Working ${t.fg("muted", duration(s.busy.ms, false))}${t.fg("muted", ` ${g.separator} `)}${hints([["esc", "to interrupt"]], look)}`
       : hints([["?", "for shortcuts"]], look);
-  const ctx = s.context === undefined ? "" : `ctx ${Math.round(s.context)}%`;
+  const ctx = s.context === undefined ? "" : `ctx ${s.context > 0 && s.context < 1 ? "<1" : Math.round(s.context)}%`;
   const items = [
     modeLabel(s.mode, look),
     t.fg("muted", s.model),

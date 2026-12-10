@@ -5,6 +5,8 @@
 //   pure --json "task"       one task, events as NDJSON (task may also come on stdin)
 //   pure --rpc               long-lived stdio JSON-lines protocol for IDEs and harnesses
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import readline from "node:readline/promises";
 import { parseArgs } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
@@ -31,6 +33,7 @@ import { commandHelp, complete, parseLine } from "./commands.js";
 import { apiHost, baseURL, compatNotice, compatReason, credentialSource, resolveModel, suggestCompat } from "./endpoint.js";
 import { attachMenu, type Menu } from "./menu.js";
 import { createProvider, DEFAULT_MODELS, endpointLabel, modelLines, PROVIDERS, selectProvider, splitModel, type ProviderName } from "./providers.js";
+import { Interactive } from "./interactive.js";
 import { c, PrettyRenderer, previewCall, safe } from "./render.js";
 
 const HELP = `pure — a minimal, composable coding agent
@@ -62,6 +65,7 @@ Options:
                              thinking, effort, caching, betas). Also PURE_COMPAT=1; on by itself for
                              Volcengine Ark, DeepSeek, Moonshot, Zhipu, MiniMax and DashScope hosts
       --no-compat            always send the full request
+      --plain                interactive mode as plain lines, without the full-screen input and status line
       --banner               print the start-screen portrait and exit
   -h, --help                 show this help
 
@@ -108,6 +112,7 @@ const { values: opt, positionals } = (() => {
         "no-thinking": { type: "boolean", default: false },
         compat: { type: "boolean", default: false },
         "no-compat": { type: "boolean", default: false },
+        plain: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
         banner: { type: "boolean", default: false },
       },
@@ -188,6 +193,8 @@ const compat = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) 
 if (compatWhy) process.stderr.write(compatNotice(compatWhy) + "\n");
 
 const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && process.stdout.isTTY === true;
+/** The TUI, for an interactive session in a terminal that can draw it. */
+let tui: Interactive | null = null;
 
 // ---------- terminal I/O ----------
 
@@ -222,6 +229,7 @@ let inputClosed = false;
 
 const canUseTool: CanUseTool = async (call, tool, signal) => {
   if (allowed.has(tool.permission)) return true;
+  if (tui) return tui.gate(tool.permission, call);
   if (mode === "rpc") {
     if (!inputClosed) return "ask";
     // Nobody can approve any more: deny, and end the run instead of letting the model retry.
@@ -429,6 +437,7 @@ async function command(name: string, arg: string): Promise<boolean> {
       console.log(`${commandHelp()}\n\n${c.gray("//text sends /text to the model; paths like /src/app.ts go as typed. pure --help lists the options.")}`);
       break;
     case "reset":
+    case "clear":
       agent.reset();
       save();
       console.log(c.gray("conversation cleared"));
@@ -478,6 +487,7 @@ async function main() {
   if (mode === "json") fail("--json needs a task (as an argument or on stdin)");
 
   const warn = (text: string) => ({ text, tone: "warn" as const });
+  const useTui = !opt.plain && env.TERM !== "dumb";
   const anthropicCompat = compat && providerName === "anthropic";
   await printBanner(
     [
@@ -494,13 +504,13 @@ async function main() {
             ...(compat ? [{ text: COMPAT_NOTE, tone: "muted" as const }] : []),
             ...(credentials ? [] : [warn("no credentials found — to fix, either:"), warn("  set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN)"), warn("  or run: ant auth login")]),
           ]),
-      { text: "" },
-      { text: "type / for commands · Ctrl+C interrupts", tone: "muted" },
+      ...(useTui ? [] : [{ text: "" }, { text: "type / for commands · Ctrl+C interrupts", tone: "muted" as const }]),
     ],
     c,
   );
   interactive = true;
   void agent.provider.warm?.(); // connect while the user types: a cold TLS connection can take seconds
+  if (useTui) return runTui();
   for (;;) {
     let line: string;
     console.log();
@@ -526,3 +536,44 @@ async function main() {
 }
 
 main();
+
+/** Context windows from the provider's model list, fetched once in the background for the status line. */
+const windows = new Map<string, number>();
+async function loadWindows(): Promise<void> {
+  try {
+    for (const m of (await agent.provider.listModels?.(AbortSignal.timeout(15_000))) ?? []) if (m.contextWindow) windows.set(m.id, m.contextWindow);
+  } catch {
+    // The status line then leaves out the context share.
+  }
+}
+
+/** The interactive session on the TUI (see interactive.ts). */
+async function runTui(): Promise<void> {
+  const ui = new Interactive(
+    {
+      start: (content) => {
+        const run = agent.stream(content);
+        current = run;
+        run.result.then(save, save).finally(() => current === run && (current = null));
+        return run;
+      },
+      info: () => ({
+        model: `${providerName}/${agent.model}`,
+        effort: compat && providerName === "anthropic" ? undefined : effort,
+        contextWindow: windows.get(agent.model),
+      }),
+      command,
+      reset: () => {
+        agent.reset();
+        save();
+      },
+      describeError,
+    },
+    { cwd: agent.executor.cwd, historyFile: path.join(env.PURE_HOME || path.join(os.homedir(), ".pure"), "history.jsonl"), mode: opt.yes || (allowed.has("write") && allowed.has("exec")) ? "auto" : allowed.has("write") ? "accept-edits" : "ask" },
+  );
+  tui = ui;
+  void loadWindows();
+  await ui.start();
+  if (opt.session) console.log(c.gray(`resume with: pure --session ${opt.session}`));
+  process.exit(0);
+}
