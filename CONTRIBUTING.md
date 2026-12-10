@@ -10,11 +10,29 @@ numbers we chose without a source are marked as ours to revisit.
 3. **Check locally before pushing**: `npm test` (build + unit tests, seconds, no network). Model-facing changes are
    also run end to end with `pure -p` on a real model. Cheap checks run before shared CI and review time is spent
    ([Claude Code team][verify]).
-4. **Open the pull request** with the template filled in, including how it was verified.
+4. **Open the pull request** with a title in the format below and the template filled in, including how it was
+   verified.
 5. **CI**: the single required check `ci-ok` passes.
 6. **Review**: one independent review pass, findings fixed or answered on the same branch.
 7. **Merge**: squash, by the agent, once `ci-ok` is green and every finding is fixed or answered.
 8. **Release**: from `main`, after live-model tests pass (below).
+
+## Titles
+
+PR titles follow [Conventional Commits][cc]: `type(scope): summary`. The squash commit on `main` takes the PR
+title, so this is also the shape of the history. opencode, pi and gemini-cli do this: 20, 19 and 18 of their
+last 20 merged PRs (Dec 2026).
+
+- **type**: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`, `chore`, `revert`; it matches
+  the branch prefix. `!` after the scope marks a breaking change.
+- **scope**: the package or area, lower case: `core`, `cli`, `team`, `bench`; several are comma-separated.
+  Leave it out for repo-wide changes (`ci: …`).
+- **summary**: lower case, imperative ("stop …", not "Stops …"), no full stop, whole title ≤ 72 characters.
+
+`scripts/check-pr-title.mjs` checks this in CI, and again when the title is edited.
+
+Issues use the same shape with the problem as the summary: `bug(core): symlinks can read outside the working
+directory`, `feat(cli): …` for a request, `chore: …` for grouped small tasks.
 
 ## Size
 
@@ -48,7 +66,7 @@ reviews; risk does (next section), as at Anthropic, whose size-based router flag
 - **High-risk paths get a stricter pass.** The maintainer delegated merging to the agent, so instead of a human
   approval these PRs get a second, separate review at high effort plus a security review, and the PR description
   says which high-risk path it touches and why:
-  - `.github/**`, `REVIEW.md`, `CONTRIBUTING.md`, `scripts/check-pr-size.mjs`, `scripts/check-pins.mjs` (the rules that judge changes);
+  - `.github/**`, `REVIEW.md`, `CONTRIBUTING.md`, `scripts/check-pr-size.mjs`, `scripts/check-pins.mjs`, `scripts/check-pr-title.mjs` (the rules that judge changes);
   - the kernel's public API and event format: `packages/core/src/index.ts`, `types.ts`, `log.ts`;
   - permissions, credentials or sandbox code, and anything that publishes a release;
   - anything that weakens CI ([GitHub][gh-agents]).
@@ -58,7 +76,8 @@ reviews; risk does (next section), as at Anthropic, whose size-based router flag
 
 One required aggregate check, `ci-ok`, that fails if any job failed or was cancelled, so jobs may be skipped safely
 (codex, changesets, cline, hermes do this). Jobs: build and unit tests on Ubuntu (Node 20, 22) and Windows (Node 22);
-`actionlint` plus a check that every action is pinned to a commit SHA (gemini-cli, changesets); the size check.
+`actionlint` plus a check that every action is pinned to a commit SHA (gemini-cli, changesets); the size and title
+checks.
 Runs on a pull request are cancelled when a newer commit is pushed; runs on `main` always finish. Median PR CI time
 in comparable repos is 4–10 minutes (pi 4.2, hermes 5.4, kimi-code 6.8, MiniMax 10.1); ours should stay under 5.
 
@@ -109,3 +128,4 @@ issue or a chat. `gh secret set OPENAI_API_KEY` prompts for the value without ec
 [gh-agents]: https://blog.github.com/ai-and-ml/github-copilot/agent-pull-requests-are-everywhere-heres-how-to-review-them/
 [postmortem]: https://www.anthropic.com/engineering/april-23-postmortem
 [npm-tp]: https://docs.npmjs.com/trusted-publishers
+[cc]: https://www.conventionalcommits.org/en/v1.0.0/

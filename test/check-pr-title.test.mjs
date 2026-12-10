@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { checkTitle } from "../scripts/check-pr-title.mjs";
+
+describe("check-pr-title", () => {
+  test("accepts type(scope): summary", () => {
+    for (const t of [
+      "fix(core): stop the whole process tree when a shell command times out",
+      "feat(cli,team): add the pure command line and team helpers",
+      "ci: check action pins by parsing yaml",
+      "feat(core)!: rename edit parameters",
+      "docs: explain `pure -p` in the readme",
+    ])
+      assert.equal(checkTitle(t), null, t);
+  });
+
+  test("rejects other shapes", () => {
+    for (const [t, why] of [
+      ["Stop the whole process tree when a shell command times out", /type\(scope\)/],
+      ["small fixes: read's phantom last line", /type\(scope\)/],
+      ["Fix(core): stop it", /type\(scope\)/],
+      ["fix(Core): stop it", /type\(scope\)/],
+      ["fix(core):stop it", /type\(scope\)/],
+      ["fix(core): Stop the process tree", /lower case/],
+      ["fix(core): stop the process tree.", /full stop/],
+      [" fix(core): stop it", /spaces/],
+      ["fix(core): " + "x".repeat(70), /72 characters/],
+      ["", /type\(scope\)/],
+    ])
+      assert.match(checkTitle(t) ?? "", why, JSON.stringify(t));
+  });
+});
