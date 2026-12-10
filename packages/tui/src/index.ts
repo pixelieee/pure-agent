@@ -10,3 +10,6 @@ export type { InputEvent, Key } from "./keys.js";
 export { PasteBurst } from "./paste.js";
 export { modes, Terminal } from "./terminal.js";
 export type { TerminalOptions, TtyInput, TtyOutput } from "./terminal.js";
+export { box, fit, spread, wrap } from "./layout.js";
+export { detectSyncOutput, Screen } from "./screen.js";
+export type { Cursor, ScreenOptions } from "./screen.js";
