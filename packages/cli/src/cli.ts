@@ -569,7 +569,20 @@ async function runTui(): Promise<void> {
       },
       describeError,
     },
-    { cwd: agent.executor.cwd, historyFile: path.join(env.PURE_HOME || path.join(os.homedir(), ".pure"), "history.jsonl"), mode: opt.yes || (allowed.has("write") && allowed.has("exec")) ? "auto" : allowed.has("write") ? "accept-edits" : "ask" },
+    {
+      cwd: agent.executor.cwd,
+      shell: agent.executor.shell,
+      read: (file) => {
+        try {
+          const p = path.resolve(agent.executor.cwd, file);
+          const rel = path.relative(agent.executor.cwd, p);
+          if (rel.startsWith("..") || path.isAbsolute(rel)) return undefined;
+          return fs.statSync(p).size < 2_000_000 ? fs.readFileSync(p, "utf8") : undefined;
+        } catch {
+          return undefined;
+        }
+      },
+      historyFile: path.join(env.PURE_HOME || path.join(os.homedir(), ".pure"), "history.jsonl"), mode: opt.yes || (allowed.has("write") && allowed.has("exec")) ? "auto" : allowed.has("write") ? "accept-edits" : "ask" },
   );
   tui = ui;
   void loadWindows();

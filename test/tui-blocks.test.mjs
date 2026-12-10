@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
+  editHunks,
   assistantText, createTheme, duration, errorBlock, glyphs, interruptNotice, lineDiff, safe, shortcutsSheet, statusLine, stringWidth, stripAnsi,
   thinkingBlock, tokenCount, toolCard, turnFooter, userBlock, wordWrap,
 } from "../packages/tui/dist/index.js";
@@ -49,9 +50,28 @@ describe("tui blocks", () => {
 
   test("an edit card shows its diff stat, duration and tinted diff", () => {
     const rows = toolCard(EDIT, 60, dark);
-    assert.deepEqual(text(rows).map((r) => r.trimEnd()), ["● Edit hello.txt  +1 −0  0.4s", "  ⎿    hello", "     + pure"]);
+    assert.deepEqual(text(rows).map((r) => r.trimEnd()), ["● Edit hello.txt  +1 −0  0.4s", "  ⎿   1  1   hello", "         2 + pure"]);
     assert.match(rows[2], /\x1b\[48;2;18;38;26m/, "added line tinted");
     assert.match(rows[0], /\x1b\[38;2;95;215;135m●/, "done bullet in the success colour");
+  });
+
+  test("edit hunks carry the file's line numbers and 3 lines of context", () => {
+    const file = Array.from({ length: 20 }, (_, i) => `l${i + 1}`).join("\r\n") + "\r\n";
+    const hunks = editHunks("edit", { old_text: "l10\nl11", new_text: "ten\nl11\nl11b" }, file);
+    assert.deepEqual(hunks.flat().map((r) => `${r.old ?? ""}/${r.new ?? ""}${r.op}${r.text}`), [
+      "7/7 l7", "8/8 l8", "9/9 l9", "10/-l10", "/10+ten", "11/11 l11", "/12+l11b", "12/13 l12", "13/14 l13", "14/15 l14",
+    ]);
+    assert.deepEqual(editHunks("edit", { old_text: "l1", new_text: "one" }, "l1\nl2").flat().map((r) => r.text), ["l1", "one", "l2"]);
+    assert.deepEqual(editHunks("edit", { old_text: "zz", new_text: "y" }, file).flat().map((r) => r.old ?? r.new), [1, 1], "not found: numbered from 1");
+    assert.deepEqual(editHunks("write", { content: "a\nB\n" }, "a\nb\n").flat().map((r) => r.op), [" ", "-", "+"]);
+    const card = toolCard({ ...EDIT, hunks: hunks }, 60, plain);
+    assert.match(text(card)[1], /^ {2}⎿ {3}7 {2}7 {3}l7$/);
+  });
+
+  test("shell commands in cards are coloured as the shell's language", () => {
+    const card = toolCard({ ...SHELL, input: { command: "git diff --stat # check" }, state: "running" }, 60, dark, { shell: "sh" });
+    assert.notEqual(card[0], toolCard({ ...SHELL, input: { command: "git diff --stat # check" }, state: "running" }, 60, dark)[0]);
+    assert.match(text(card)[0], /Run git diff --stat # check/);
   });
 
   test("tool output collapses after 3 lines, and expands", () => {

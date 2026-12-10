@@ -47,14 +47,25 @@ describe("tui transcript", () => {
       "  First paragraph done.",
       "",
       "● Edit hello.txt  +1 −0  0.4s",
-      "  ⎿    a",
-      "     + b",
+      "  ⎿   1  1   a",
+      "         2 + b",
       "",
       "─ 24.5s · 1 file",
     ]);
     assert.equal(t.usage.context, 4200);
     assert.equal(t.usage.total, 8400);
     assert.equal(t.active, false);
+  });
+
+  test("edit cards read the file first, so their diff has the real line numbers", () => {
+    const out = [];
+    const file = Array.from({ length: 30 }, (_, i) => `row ${i + 1}`).join("\n");
+    const t = new Transcript({ look, width: () => 60, commit: (rows) => out.push(...rows.map(stripAnsi)), read: (p) => (p === "big.txt" ? file : undefined) });
+    t.push({ agent: "agent", time: 0, event: { type: "tool_call", id: "e", name: "edit", input: { path: "big.txt", old_text: "row 20", new_text: "row twenty" } } });
+    assert.equal(t.hunks("e").flat().find((r) => r.op === "-").old, 20);
+    t.push({ agent: "agent", time: 5, event: { type: "tool_result", id: "e", name: "edit", output: "ok", isError: false } });
+    assert.deepEqual(out.slice(2, 5).map((r) => r.trimEnd()), ["  ⎿  17 17   row 17", "     18 18   row 18", "     19 19   row 19"]);
+    assert.match(out[5], /^ {5}20 {4}− row 20/);
   });
 
   test("code fences are not split while streaming", () => {
@@ -143,7 +154,7 @@ describe("tui approval prompt", () => {
     const { rows } = p.rows(60, 20);
     assert.ok(rows.length <= 20);
     assert.equal(stripAnsi(rows[1]), "Edit a.ts?");
-    assert.match(stripAnsi(rows[2]), /^ {2}− line 0$/);
+    assert.match(stripAnsi(rows[2]), /^ {3}1 {4}− line 0 *$/);
     assert.match(rows.map(stripAnsi).join("\n"), /… \d+ more lines\n\n❯ 1\. Yes\n {2}2\. Yes, allow all edits this session/);
   });
 
