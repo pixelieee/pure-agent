@@ -3,9 +3,11 @@
 
 export type GlyphTier = "unicode" | "ascii";
 
-/** [unicode, ascii] per role (TUI spec §3.2). */
+/** [unicode, ascii] per role (tui-capture FINDINGS §8, TUI spec §3.2). No emoji. */
 const TABLE = {
-  prompt: ["›", ">"],
+  prompt: ["❯", ">"],
+  tool: ["●", "*"],
+  result: ["⎿", "`-"],
   shell: ["!", "!"],
   ok: ["✓", "+"],
   error: ["✗", "x"],
@@ -13,7 +15,6 @@ const TABLE = {
   thinking: ["∴", "~"],
   separator: ["·", "|"],
   queued: ["▸", ">"],
-  collapsed: ["└", "`"],
   ellipsis: ["…", "..."],
   diffDel: ["−", "-"],
   topLeft: ["╭", "+"],
@@ -33,7 +34,7 @@ export type Glyphs = { -readonly [K in keyof typeof TABLE]: string } & {
 export function glyphs(tier: GlyphTier): Glyphs {
   const i = tier === "ascii" ? 1 : 0;
   const out = Object.fromEntries(Object.entries(TABLE).map(([k, v]) => [k, v[i]])) as unknown as Glyphs;
-  out.spinner = tier === "ascii" ? ["-", "\\", "|", "/"] : ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+  out.spinner = tier === "ascii" ? ["|", "/", "-", "\\"] : ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
   out.spinnerInterval = tier === "ascii" ? 120 : 80;
   return out;
 }

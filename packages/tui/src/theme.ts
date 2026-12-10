@@ -1,5 +1,6 @@
-// Colour roles and how they are drawn at each colour depth. Body text always uses the terminal's own
-// foreground; tokens mark roles (accent, muted, diff, syntax, mode badges), never decoration.
+// Colour roles and how they are drawn at each colour depth. Body text and the screen background are
+// always the terminal's own; tokens mark roles (accent, muted, diff, syntax, mode badges), never
+// decoration. Only the user band and diff tints paint a background.
 
 /** 0 no colour, 1 sixteen colours, 2 the xterm 256 palette, 3 truecolor (the FORCE_COLOR levels). */
 export type ColorLevel = 0 | 1 | 2 | 3;
@@ -15,33 +16,36 @@ interface TokenSpec {
 }
 
 /**
- * The palette (TUI spec §3.1). Edit values here; nothing else hard-codes a colour. Tokens ending in
- * `Bg` are backgrounds: in 16 colours they draw no tint.
+ * The palette, from the capture study of other agents' TUIs (tui-capture FINDINGS §8; syntax and
+ * plan-mode values from TUI spec §3.1). Edit values here; nothing else hard-codes a colour. Tokens
+ * ending in `Bg` are the only backgrounds; in 16 colours they draw no tint.
  */
 export const TOKENS = {
-  accent: { dark: "#56C2E6", light: "#0A7EA4", ansi: 36, mono: "bold" },
-  muted: { dark: "#8B949E", light: "#6E7781", ansi: 90, mono: "dim" },
-  faint: { dark: "#3D444D", light: "#D0D7DE", ansi: 90, mono: "dim" },
-  userBg: { dark: "#1E2530", light: "#EEF2F7", ansi: null, mono: null },
-  success: { dark: "#3FB950", light: "#1A7F37", ansi: 32, mono: null },
-  warning: { dark: "#D29922", light: "#9A6700", ansi: 33, mono: "bold" },
-  error: { dark: "#F85149", light: "#CF222E", ansi: 31, mono: "bold" },
-  diffAdd: { dark: "#3FB950", light: "#1A7F37", ansi: 32, mono: null },
-  diffAddBg: { dark: "#12261E", light: "#DAFBE1", ansi: null, mono: null },
-  diffDel: { dark: "#F85149", light: "#CF222E", ansi: 31, mono: null },
+  accent: { dark: "#7AB8FF", light: "#1F6FD1", ansi: 94, mono: "bold" },
+  muted: { dark: "#8A8A8A", light: "#6E7781", ansi: 90, mono: "dim" },
+  rule: { dark: "#3A3A3A", light: "#D0D7DE", ansi: 90, mono: "dim" },
+  userBg: { dark: "#1E1E1E", light: "#EEF1F4", ansi: null, mono: null },
+  success: { dark: "#5FD787", light: "#1A7F37", ansi: 32, mono: null },
+  warning: { dark: "#E5C07B", light: "#9A6700", ansi: 33, mono: "bold" },
+  error: { dark: "#FF6B6B", light: "#CF222E", ansi: 31, mono: "bold" },
+  diffAdd: { dark: "#5FD787", light: "#1A7F37", ansi: 32, mono: null },
+  diffAddBg: { dark: "#12261A", light: "#E6FFEC", ansi: null, mono: null },
+  diffDel: { dark: "#FF6B6B", light: "#CF222E", ansi: 31, mono: null },
   diffDelBg: { dark: "#2D1517", light: "#FFEBE9", ansi: null, mono: null },
   synKeyword: { dark: "#FF7B72", light: "#CF222E", ansi: 35, mono: null },
   synString: { dark: "#A5D6FF", light: "#0A3069", ansi: 32, mono: null },
   synNumber: { dark: "#79C0FF", light: "#0550AE", ansi: 34, mono: null },
-  synComment: { dark: "#8B949E", light: "#6E7781", ansi: 90, mono: null },
+  synComment: { dark: "#8A8A8A", light: "#6E7781", ansi: 90, mono: null },
   synFunction: { dark: "#D2A8FF", light: "#8250DF", ansi: 35, mono: null },
   synType: { dark: "#FFA657", light: "#953800", ansi: 33, mono: null },
-  modeAsk: { dark: "#8B949E", light: "#6E7781", ansi: 90, mono: null },
-  modeEdits: { dark: "#D29922", light: "#9A6700", ansi: 33, mono: null },
+  modeAsk: { dark: "#8A8A8A", light: "#6E7781", ansi: 90, mono: null },
+  modeEdits: { dark: "#E5C07B", light: "#9A6700", ansi: 33, mono: null },
   modePlan: { dark: "#58A6FF", light: "#0969DA", ansi: 34, mono: null },
-  modeYolo: { dark: "#F85149", light: "#CF222E", ansi: 31, mono: "bold" },
+  modeYolo: { dark: "#FF6B6B", light: "#CF222E", ansi: 31, mono: "bold" },
 } satisfies Record<string, TokenSpec>;
 export type Token = keyof typeof TOKENS;
+/** The tokens that may paint a background. */
+export type BgToken = Extract<Token, `${string}Bg`>;
 
 type Env = Record<string, string | undefined>;
 
@@ -101,7 +105,7 @@ export function createTheme(name: ThemeName, level: ColorLevel) {
       return c ? `\x1b[${c}m${s}\x1b[39m` : !colour && mono ? MONO[mono](s) : s;
     },
     /** Text on a token's background; plain when the depth or theme has no tint. */
-    bg(t: Token, s: string): string {
+    bg(t: BgToken, s: string): string {
       const c = colour ? code(t, 10) : null;
       return c ? `\x1b[${c}m${s}\x1b[49m` : s;
     },

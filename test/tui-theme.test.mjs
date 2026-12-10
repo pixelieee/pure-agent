@@ -34,8 +34,8 @@ describe("tui theme", () => {
       assert.equal(t.name, "none");
       for (const token of Object.keys(TOKENS)) {
         assert.doesNotMatch(t.fg(token, "x"), COLOUR_SGR, token);
-        assert.equal(t.bg(token, "x"), "x", token);
       }
+      for (const token of ["userBg", "diffAddBg", "diffDelBg"]) assert.equal(t.bg(token, "x"), "x", token);
       assert.equal(t.fg("accent", "x"), "\x1b[1mx\x1b[22m");
       assert.equal(t.fg("muted", "x"), "\x1b[2mx\x1b[22m");
       assert.equal(t.fg("success", "x"), "x");
@@ -43,27 +43,32 @@ describe("tui theme", () => {
   });
 
   test("truecolor uses the dark or light value", () => {
-    assert.equal(createTheme("dark", 3).fg("accent", "x"), "\x1b[38;2;86;194;230mx\x1b[39m");
-    assert.equal(createTheme("light", 3).fg("accent", "x"), "\x1b[38;2;10;126;164mx\x1b[39m");
-    assert.equal(createTheme("dark", 3).bg("userBg", "x"), "\x1b[48;2;30;37;48mx\x1b[49m");
+    assert.equal(createTheme("dark", 3).fg("accent", "x"), "\x1b[38;2;122;184;255mx\x1b[39m");
+    assert.equal(createTheme("light", 3).fg("accent", "x"), "\x1b[38;2;31;111;209mx\x1b[39m");
+    assert.equal(createTheme("dark", 3).bg("userBg", "x"), "\x1b[48;2;30;30;30mx\x1b[49m");
   });
 
   test("256 colours use the nearest palette entry", () => {
-    assert.equal(createTheme("dark", 2).fg("accent", "x"), "\x1b[38;5;74mx\x1b[39m");
+    assert.equal(createTheme("dark", 2).fg("accent", "x"), "\x1b[38;5;111mx\x1b[39m");
     assert.equal(nearest256("#000000"), 16);
     assert.equal(nearest256("#FFFFFF"), 231);
     assert.equal(nearest256("#808080"), 244); // grey ramp beats the cube
     assert.equal(nearest256("#FF0000"), 196);
-    assert.equal(nearest256("#8B949E"), 246);
+    assert.equal(nearest256("#8A8A8A"), 245);
   });
 
   test("16 colours and theme ansi use SGR codes and draw no tints", () => {
     for (const t of [createTheme("dark", 1), createTheme("ansi", 3)]) {
-      assert.equal(t.fg("accent", "x"), "\x1b[36mx\x1b[39m");
+      assert.equal(t.fg("accent", "x"), "\x1b[94mx\x1b[39m");
       assert.equal(t.fg("muted", "x"), "\x1b[90mx\x1b[39m");
       assert.equal(t.bg("userBg", "x"), "x");
       assert.equal(t.bg("diffAddBg", "x"), "x");
     }
+  });
+
+  test("only the user band and diff tints are backgrounds", () => {
+    assert.deepEqual(Object.keys(TOKENS).filter((k) => k.endsWith("Bg")).sort(), ["diffAddBg", "diffDelBg", "userBg"]);
+    for (const k of ["userBg", "diffAddBg", "diffDelBg"]) assert.equal(TOKENS[k].ansi, null, k);
   });
 
   test("every token has both values and valid codes", () => {
@@ -110,7 +115,8 @@ describe("tui glyphs", () => {
     assert.deepEqual(Object.keys(a).sort(), Object.keys(u).sort());
     for (const [k, v] of Object.entries(a)) if (typeof v === "string") assert.match(v, /^[\x20-\x7e]+$/, k);
     assert.ok(a.spinner.every((s) => /^[\x20-\x7e]$/.test(s)));
-    assert.equal(u.prompt, "›");
+    assert.equal(u.prompt, "❯");
+    assert.equal(a.result, "`-");
     assert.equal(u.spinner.length, 10);
   });
 });
