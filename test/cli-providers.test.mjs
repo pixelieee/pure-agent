@@ -8,6 +8,9 @@ import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
 import { stubServer } from "./helpers.mjs";
 
+// Children read settings from PURE_HOME: an empty one keeps the user's own config out of the tests.
+process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "pure-home-"));
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cli = path.join(root, "packages/cli/dist/cli.js");
 const { createProvider, endpointLabel, groupModels, modelLines, selectProvider, splitModel, tokens } = await import(

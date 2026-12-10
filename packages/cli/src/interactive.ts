@@ -4,8 +4,8 @@
 import type { Content, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
 import {
   appendHistory, ApprovalPrompt, commandPrefix, Completer, createTheme, detectColorLevel, detectGlyphs, detectSyncOutput, Editor, glyphs, History, markdown, repoFiles,
-  loadHistory, MODES, pickTheme, ruleAllows, Screen, sessionPicker, shortcutsSheet, statusLine, Terminal, Transcript, truncate,
-  type ApprovalAnswer, type InputEvent, type Key, type Look, type Mode, type PickerResult, type SessionChoice, type TerminalOptions,
+  EffortPicker, EFFORTS, loadHistory, ModelPicker, MODES, pickTheme, ruleAllows, Screen, sessionPicker, shortcutsSheet, statusLine, Terminal, Transcript, truncate,
+  type ApprovalAnswer, type InputEvent, type Key, type Look, type Mode, type ModelChoice, type PickerResult, type SessionChoice, type TerminalOptions,
 } from "@pure-agent/tui";
 import { COMMANDS, commandHelp, parseLine } from "./commands.js";
 
@@ -23,6 +23,10 @@ export interface Host {
   replay?(): { type: string }[] | undefined;
   /** Saved sessions of this directory for /resume, and the one in use. */
   sessions?(): { list: SessionChoice[]; current?: string };
+  /** Models to offer in /model (every provider with a key). */
+  models?(): Promise<ModelChoice[]>;
+  /** Effort levels of the current model when known; undefined when effort is not sent. */
+  efforts?(): string[] | undefined;
 }
 
 /** A picker shown in the input's place. */
@@ -229,6 +233,10 @@ export class Interactive {
       const { list, current } = this.host.sessions();
       if (!list.length) return this.note("no saved sessions for this directory yet");
       this.pick(sessionPicker(this.look, list, { current, rows: Math.max(3, Math.min(10, this.term.rows - 12)) }), (id) => this.command("resume", id));
+    } else if (name === "model" && !arg && this.host.models) {
+      return this.modelPicker();
+    } else if (name === "effort" && !arg) {
+      this.effortPicker();
     } else if (name === "reset" || name === "clear") {
       this.host.reset();
       this.note("conversation cleared");
@@ -249,6 +257,38 @@ export class Interactive {
       if (!more) return this.exit();
     }
     this.draw();
+  }
+
+  private get pickerRows(): number {
+    return Math.max(3, Math.min(12, this.term.rows - 12));
+  }
+
+  /** /model: the model picker, once the lists are in; choosing runs /model and /effort with the choice. */
+  private async modelPicker(): Promise<void> {
+    const { theme: t } = this.look;
+    const loading: Overlay = { handle: (e) => void (e.kind === "key" && e.name === "escape" && (this.overlay = null)), render: () => ({ lines: ["  " + t.bold("Select model"), "  " + t.fg("muted", "loading the model lists…")] }) };
+    this.overlay = loading;
+    this.draw();
+    const models = await this.host.models!();
+    if (this.overlay !== loading) return;
+    const info = this.host.info();
+    const [provider, id] = [info.model.split("/")[0], info.model.slice(info.model.indexOf("/") + 1)];
+    // The current model first, so it is selected even when another provider lists the same id.
+    const list = [...models.filter((m) => m.provider === provider), ...models.filter((m) => m.provider !== provider)];
+    const picker = new ModelPicker(this.look, { models: list, current: id, effort: info.effort, rows: this.pickerRows, freeText: true, note: models.length ? `${models.length} models` : "no list from the providers: type an id" });
+    this.pick(picker, async ({ model, effort }) => {
+      await this.command("model", `${model.provider}/${model.id}`);
+      if (effort && this.host.info().effort !== undefined && effort !== this.host.info().effort) await this.command("effort", effort);
+    });
+    this.draw();
+  }
+
+  /** /effort and Alt+E: the effort scale for the current model. */
+  private effortPicker(): void {
+    if (this.run) return this.note("effort changes wait for the task to finish (esc interrupts it)", "warning");
+    const info = this.host.info();
+    const off = info.effort === undefined ? "effort is not sent in compatible mode" : undefined;
+    this.pick(new EffortPicker(this.look, info.model, this.host.efforts?.() ?? EFFORTS, info.effort, off), (level) => this.command("effort", level));
   }
 
   /** Show a picker in the input's place; `done` gets the chosen value. Esc or Ctrl+C closes it. */
@@ -316,6 +356,7 @@ export class Interactive {
     const ed = this.editor;
     const sheet = this.sheet;
     this.sheet = false;
+    if (k.alt && k.name === "e") return this.effortPicker();
     if ((k.name === "tab" && k.shift) || (k.alt && k.name === "m")) {
       this.mode = MODES[(MODES.indexOf(this.mode) + 1) % MODES.length];
       return;

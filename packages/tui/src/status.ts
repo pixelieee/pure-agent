@@ -78,6 +78,7 @@ export const SHORTCUTS: [string, string][] = [
   ["/", "commands"],
   ["shift+tab", "cycle mode"],
   ["alt+m", "cycle mode"],
+  ["alt+e", "effort"],
   ["esc", "interrupt"],
   ["tab", "queue while working"],
   ["ctrl+c", "clear · twice to exit"],
