@@ -19,7 +19,7 @@ export function splitLines(text: string): string[] {
   return lines;
 }
 
-const BOM = "﻿";
+const BOM = "\uFEFF";
 
 export const read: Tool<{ path: string; offset?: number; limit?: number }> = {
   name: "read",
