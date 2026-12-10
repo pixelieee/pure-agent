@@ -43,3 +43,38 @@ export function fakeClient(script) {
 export const toolUse = (id, name, input) => ({ type: "tool_use", id, name, input });
 export const text = (t) => ({ type: "text", text: t });
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * A local HTTP server that stands in for a model API. `handler(req, n)` gets each request (method, url,
+ * headers, parsed JSON body) and returns { status?, headers?, sse?: (object | string)[], body?, hang?, cut? }:
+ * `sse` items are sent as `data:` events (strings as is, so "[DONE]" works), `hang` sends headers and then
+ * nothing, `cut` sends the SSE items and then destroys the socket.
+ */
+export async function stubServer(handler) {
+  const { createServer } = await import("node:http");
+  const requests = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", async () => {
+      const r = { method: req.method, url: req.url, headers: req.headers, body: raw ? JSON.parse(raw) : undefined };
+      requests.push(r);
+      const step = await handler(r, requests.length);
+      if (step.sse) {
+        res.writeHead(step.status ?? 200, { "content-type": "text/event-stream", ...step.headers });
+        for (const ev of step.sse) res.write(`data: ${typeof ev === "string" ? ev : JSON.stringify(ev)}\n\n`);
+        if (step.cut) return setTimeout(() => res.socket.destroy(), 20);
+        return res.end();
+      }
+      res.writeHead(step.status ?? 200, { "content-type": "application/json", ...step.headers });
+      if (step.hang) return res.flushHeaders();
+      res.end(typeof step.body === "string" ? step.body : JSON.stringify(step.body ?? {}));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${server.address().port}/v1`,
+    requests,
+    close: () => (server.closeAllConnections(), new Promise((resolve) => server.close(resolve))),
+  };
+}
