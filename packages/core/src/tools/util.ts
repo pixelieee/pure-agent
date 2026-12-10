@@ -17,7 +17,14 @@ export const IGNORED_DIRS = new Set([
   ".git", "node_modules", "dist", "build", "out", ".next", "__pycache__", ".venv", "venv", "target", ".idea", ".vscode",
 ]);
 
+/** Walks stop this deep: an executor that reports a linked dir as a plain dir could loop forever. */
+const MAX_DEPTH = 64;
+
 export async function* walk(exec: Executor, dir: string, signal: AbortSignal): AsyncGenerator<string> {
+  yield* walkFrom(exec, dir, signal, 0);
+}
+
+async function* walkFrom(exec: Executor, dir: string, signal: AbortSignal, depth: number): AsyncGenerator<string> {
   let entries;
   try {
     entries = await exec.list(dir);
@@ -28,11 +35,13 @@ export async function* walk(exec: Executor, dir: string, signal: AbortSignal): A
   for (const e of entries) {
     if (signal.aborted) return;
     const full = pathOf(exec).join(dir, e.name);
-    // A link may lead outside the working directory: skip it unless resolve() allows it.
+    // A link may lead outside the working directory: skip it unless resolve() allows it. Without
+    // the symlink flag every entry is checked.
     if (e.symlink !== false && !(await exec.resolve(full).then(() => true, () => false))) continue;
     if (e.dir) {
-      // Never into a linked dir (it could loop); its target, if inside, is walked where it is.
-      if (!IGNORED_DIRS.has(e.name) && !e.symlink) yield* walk(exec, full, signal);
+      // Not into a dir flagged as a link (it could loop; an inside target is walked where it is).
+      // An unflagged linked dir is entered, so the depth cap ends any loop.
+      if (!IGNORED_DIRS.has(e.name) && !e.symlink && depth < MAX_DEPTH) yield* walkFrom(exec, full, signal, depth + 1);
     } else {
       yield full;
     }

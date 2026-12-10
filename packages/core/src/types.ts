@@ -24,7 +24,8 @@ export interface DirEntry {
   dir: boolean;
   /**
    * A symlink or Windows junction. It may lead outside the working directory, so walks check it
-   * with resolve() and don't descend into it. Unset means unknown: then every entry is checked.
+   * with resolve() and don't descend into it. Unset means unknown: walks then check every entry
+   * with resolve() and do enter linked dirs reported as dirs, down to a fixed depth.
    */
   symlink?: boolean;
 }

@@ -117,41 +117,60 @@ export class LocalExecutor implements Executor {
   async resolve(p: string): Promise<string> {
     const target = path.resolve(this.cwd, p);
     if (isOutside(this.cwd, target)) throw new ToolError(`Path "${p}" is outside the working directory.`);
-    if (!(await this.staysInside(target))) throw new ToolError(`Path "${p}" resolves outside the working directory.`);
+    await this.checkLinks(target, p);
     return target;
   }
 
   /**
-   * Whether `abs`, with every symlink on it followed, stays inside cwd: canonicalize the nearest
-   * existing ancestor. A dangling link fails realpath, so follow it by hand (readlink) instead of
-   * trusting its parent; otherwise writing through it would create its target wherever it points.
+   * Throw ToolError unless `abs`, with every symlink on it followed, stays inside cwd: canonicalize
+   * the nearest existing ancestor. A dangling link fails realpath, so follow it by hand (readlink)
+   * instead of trusting its parent; otherwise writing through it would create its target wherever
+   * it points. Only a missing component moves the check up a level; any other error refuses.
    */
-  private async staysInside(abs: string): Promise<boolean> {
+  private async checkLinks(abs: string, p: string): Promise<void> {
+    const outside = () => new ToolError(`Path "${p}" resolves outside the working directory.`);
+    const unchecked = (why: unknown) =>
+      new ToolError(`Path "${p}" can't be checked (${(why as NodeJS.ErrnoException)?.code ?? why}), so it is refused.`);
+    const missing = (err: unknown): undefined => {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw unchecked(err);
+      return undefined;
+    };
     let probe = abs;
     let rest: string[] = []; // components below probe that don't exist yet
     for (let hops = 0; ; ) {
+      let real: string | undefined;
       try {
-        return !isOutside(this.cwd, path.join(await fsp.realpath(probe), ...rest));
-      } catch {
-        // missing, a dangling link, a link loop, or unreadable
+        real = await fsp.realpath(probe);
+      } catch (err) {
+        missing(err); // or a dangling link: lstat tells
       }
-      const st = await fsp.lstat(probe).catch(() => undefined);
+      if (real !== undefined) {
+        if (isOutside(this.cwd, path.join(real, ...rest))) throw outside();
+        return;
+      }
+      const st = await fsp.lstat(probe).catch(missing);
       if (st?.isSymbolicLink()) {
-        if (++hops > 40) return false; // a loop, as the OS would say (ELOOP)
+        if (++hops > 40) throw unchecked("ELOOP");
+        let link: string;
+        let base: string;
         try {
-          const link = await fsp.readlink(probe);
-          // ".." after a name in the link goes through that name if it is a link, while
-          // path.resolve drops both: refuse rather than guess. Leading ".." from a real dir is exact.
-          const parts = link.split(/[\\/]+/);
-          if (parts.some((s, i) => s === ".." && parts.slice(0, i).some((q) => q !== ".." && q !== "" && q !== "."))) return false;
-          probe = path.resolve(await fsp.realpath(path.dirname(probe)), link);
-        } catch {
-          return false;
+          link = await fsp.readlink(probe);
+          base = await fsp.realpath(path.dirname(probe));
+        } catch (err) {
+          throw unchecked(err);
         }
+        // ".." after a name in the link goes through that name if it is a link, while
+        // path.resolve drops both: refuse rather than guess. Leading ".." from a real dir is exact.
+        const parts = link.split(/[\\/]+/);
+        if (parts.some((s, i) => s === ".." && parts.slice(0, i).some((q) => q !== ".." && q !== "" && q !== "."))) {
+          throw unchecked('".." inside a link');
+        }
+        probe = path.resolve(base, link);
         continue;
       }
       const parent = path.dirname(probe);
-      if (parent === probe) return false;
+      if (parent === probe) throw unchecked("ENOENT");
       rest = [path.basename(probe), ...rest];
       probe = parent;
     }
