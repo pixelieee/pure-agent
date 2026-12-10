@@ -6,7 +6,7 @@ import type { Glyphs } from "./glyphs.js";
 import { highlight } from "./highlight.js";
 import { fit, wrap } from "./layout.js";
 import type { Theme } from "./theme.js";
-import { clusterWidth, graphemes, stringWidth, truncate } from "./width.js";
+import { clusterWidth, graphemes, kinsoku, stringWidth, truncate } from "./width.js";
 
 /** The theme and glyph tier every block is drawn with. */
 export interface Look {
@@ -44,7 +44,8 @@ export type TextRenderer = (text: string, width: number, look: Look) => string[]
 
 /**
  * Word-wrap one line of plain text (no escape sequences) to `width` cells: breaks at spaces, and
- * between any two wide (CJK) characters; a word longer than a row is cut. Leading indentation stays.
+ * between any two wide (CJK) characters, but never before a closing mark such as `。` or `）`; a
+ * word longer than a row is cut. Leading indentation stays.
  */
 export function wordWrap(line: string, width: number): string[] {
   // Pieces: runs of spaces, single wide characters, runs of other characters (words).
@@ -57,18 +58,20 @@ export function wordWrap(line: string, width: number): string[] {
     kind = k;
   }
   const rows: string[] = [];
-  let row = "";
+  let row: string[] = [];
   for (const piece of pieces) {
-    if (stringWidth(row) + stringWidth(piece) <= width) row += piece;
-    else if (/^\s/.test(piece)) rows.push(row), (row = "");
+    const text = row.join("");
+    if (stringWidth(text + piece) <= width) row.push(piece);
+    else if (/^\s/.test(piece)) rows.push(text), (row = []);
     else {
-      if (row.trim()) rows.push(row.trimEnd());
-      const cut = wrap(piece, width);
-      row = cut.pop()!;
+      const carry = row.splice(kinsoku(row, piece, width)).join("");
+      if (row.join("").trim()) rows.push(row.join("").trimEnd());
+      const cut = wrap(carry + piece, width);
+      row = [cut.pop()!];
       rows.push(...cut);
     }
   }
-  rows.push(row.trimEnd());
+  rows.push(row.join("").trimEnd());
   return rows;
 }
 

@@ -7,6 +7,11 @@ import { graphemes, stringWidth, truncate } from "./width.js";
 export interface ListRow {
   label: string;
   description?: string;
+  /**
+   * Muted columns kept whole at the end of the row (a model's context window and efforts): the
+   * description is cut first to make room, then the label.
+   */
+  aside?: string;
   /** Muted text after the label, e.g. `(current)`. */
   tag?: string;
   /** UTF-16 offsets in `label` to draw bold (fuzzy matches). */
@@ -80,7 +85,11 @@ export function renderList(rows: ListRow[], state: ListState, width: number, { t
   const num = (i: number) => (opts.numbered ? `${i + 1}.`.padStart(String(rows.length).length + 1) + " " : "");
   const head = (r: ListRow) => stringWidth(r.label) + (r.tag ? 1 + stringWidth(r.tag) : 0);
   const room = width - pad.length - 2 - stringWidth(num(rows.length - 1));
-  const col = Math.min(Math.max(...rows.map(head)), opts.maxLabel ?? Math.floor(room * 0.45), room);
+  const asideW = Math.max(0, ...rows.map((r) => (r.aside ? stringWidth(r.aside) + 2 : 0)));
+  // The label gives way only once the description is gone; the aside keeps its whole width.
+  let col = Math.min(Math.max(...rows.map(head)), opts.maxLabel ?? Math.floor(room * 0.45), room);
+  if (asideW) col = Math.max(Math.min(8, col), Math.min(col, room - asideW));
+  const descW = Math.min(Math.max(0, ...rows.map((r) => stringWidth(r.description ?? ""))), room - col - 2 - asideW);
   const out: string[] = [];
   const end = Math.min(rows.length, state.top + state.rows);
   const counter = (n: number, arrow: string) => pad + "  " + " ".repeat(stringWidth(num(0))) + t.fg("muted", `${arrow} ${n} more`);
@@ -96,9 +105,10 @@ export function renderList(rows: ListRow[], state: ListState, width: number, { t
     const label = on ? t.bold(t.fg("accent", cut)) : r.dim ? t.fg("muted", cut) : boldMatches(cut, r.highlight, t.bold);
     const tag = tagW ? " " + t.fg("muted", r.tag!) : "";
     const used = stringWidth(cut) + tagW;
-    const descRoom = room - col - 2;
-    const desc = r.description && descRoom > 3 ? " ".repeat(col - used + 2) + t.fg("muted", truncate(r.description, descRoom)) : "";
-    out.push(pad + mark + t.fg(on ? "accent" : "muted", num(i)) + label + tag + desc);
+    const text = descW > 3 ? truncate(r.description ?? "", descW) : "";
+    const aside = r.aside ? (text || descW > 3 ? " ".repeat(Math.max(0, descW - stringWidth(text))) + "  " : "") + truncate(r.aside, room - col - 2) : "";
+    const rest = text || aside ? " ".repeat(col - used + 2) + t.fg("muted", (text + aside).trimEnd()) : "";
+    out.push(pad + mark + t.fg(on ? "accent" : "muted", num(i)) + label + tag + rest);
   }
   if (rows.length > state.rows) out.push(end < rows.length ? counter(rows.length - end, "↓") : "");
   return out;

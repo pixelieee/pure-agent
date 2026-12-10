@@ -6,7 +6,7 @@ import type { Glyphs } from "./glyphs.js";
 import { History } from "./history.js";
 import { keyId, type InputEvent } from "./keys.js";
 import type { Theme } from "./theme.js";
-import { ANSI, graphemes, stringWidth, truncate } from "./width.js";
+import { ANSI, closesLine, graphemes, stringWidth, truncate } from "./width.js";
 
 export type InputMode = "prompt" | "shell";
 /** What a key did: submitted the input, was used, or was left for the caller (null). */
@@ -232,7 +232,10 @@ export class Editor {
     return { kind: "handled" };
   }
 
-  /** Visual rows `width` cells wide, broken after a space where one fits, else between characters. */
+  /**
+   * Visual rows `width` cells wide, broken after a space where one fits, else between characters
+   * but not before a closing mark (`。` `）`): the character before it moves down too.
+   */
   private layout(width: number): Row[] {
     const w = Math.max(1, width);
     const rows: Row[] = [];
@@ -253,6 +256,12 @@ export class Editor {
         if (used + uw > w && used > 0) {
           let end = brk > start ? brk : a;
           if (stringWidth(this.text.slice(end, a)) + uw > w) end = a;
+          if (end === a && closesLine(unit)) {
+            let i = j - 1;
+            const at = (n: number) => this.text.slice(stops[n], stops[n + 1]);
+            while (i >= 0 && stops[i] > start && closesLine(at(i))) i--;
+            if (i >= 0 && stops[i] > start && !/\s/.test(at(i)) && stringWidth(this.text.slice(stops[i], b)) <= w) end = stops[i];
+          }
           rows.push({ start, end, first });
           first = false;
           start = end;

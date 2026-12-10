@@ -12,6 +12,8 @@ export interface PickerItem<T> {
   value: T;
   label: string;
   description?: string;
+  /** Columns after the description that are never cut (see `ListRow.aside`). */
+  aside?: string;
   current?: boolean;
   /** Drawn muted (deprecated, unavailable). */
   dim?: boolean;
@@ -97,7 +99,7 @@ export class Picker<T> {
 
   /** The list rows with a muted heading before each group's first visible row. */
   private body(width: number): string[] {
-    const rows: ListRow[] = this.shown.map((i) => ({ label: i.label, description: i.description, tag: i.current ? "(current)" : undefined, dim: i.dim }));
+    const rows: ListRow[] = this.shown.map((i) => ({ label: i.label, description: i.description, aside: i.aside, tag: i.current ? "(current)" : undefined, dim: i.dim }));
     const list = renderList(rows, this.list, width, this.look, { numbered: true, empty: this.opts.empty ?? "nothing matches" });
     if (!this.shown.some((i) => i.group)) return list;
     const over = rows.length > this.list.rows ? 1 : 0;

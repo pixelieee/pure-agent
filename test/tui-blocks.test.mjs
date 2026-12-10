@@ -36,6 +36,15 @@ describe("tui blocks", () => {
     assert.deepEqual(wordWrap("中文和English混排", 6), ["中文和", "Englis", "h混排"]);
   });
 
+  test("kinsoku: a closing mark never starts a row; the character before it comes down too", () => {
+    const s = "我们先读取文件，然后运行测试。结果（全部通过）」很好！对吗？";
+    assert.deepEqual(wordWrap(s, 14), ["我们先读取文", "件，然后运行测", "试。结果（全部", "通过）」很好！", "对吗？"]);
+    assert.deepEqual(wordWrap("一二三四、五六", 8), ["一二三", "四、五六"]);
+    assert.deepEqual(wordWrap("中文中文!", 8), ["中文中", "文!"], "ASCII marks after CJK too");
+    for (const w of [6, 7, 8, 9, 10, 11, 12, 13]) for (const row of wordWrap(s, w).slice(1)) assert.ok(!/^[，。、）」！？]/.test(row), `${w}: ${row}`);
+    assert.deepEqual(wordWrap("ab 。。。", 4), ["ab", "。。", "。"], "no character to take along: the mark starts the row");
+  });
+
   test("model text cannot carry escape sequences", () => {
     const evil = "ok\x1b]52;c;aGk=\x07 \x1b[2J‮\r\n\tdone";
     for (const rows of [assistantText(evil, 60, plain), userBlock(evil, 60, plain), errorBlock(evil, 60, plain), toolCard({ ...SHELL, output: evil }, 60, plain)])

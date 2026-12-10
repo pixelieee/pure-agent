@@ -99,6 +99,8 @@ describe("tui markdown", () => {
     for (const w of [20, 40, 79]) for (const r of markdown(SAMPLE + "x".repeat(200), w, real)) assert.ok(stringWidth(r) <= w, `${w}: ${stripAnsi(r)}`);
     const cjk = markdown("中文段落也会按宽度正确换行", 9, real);
     assert.deepEqual(cjk, ["中文段落", "也会按宽", "度正确换", "行"]);
+    const marks = markdown("先读取文件，然后**运行测试**。结果（全部通过）！", 12, real).map(stripAnsi);
+    assert.deepEqual(marks, ["先读取文件，", "然后运行测", "试。结果（全", "部通过）！"]);
   });
 
   test("streamed in any chunk sizes, the committed rows equal the whole render", () => {

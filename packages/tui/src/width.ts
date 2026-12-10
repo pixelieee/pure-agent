@@ -107,6 +107,26 @@ export function tokens(s: string): { text: string; width: number; esc: boolean }
   return out;
 }
 
+// Marks that may not start a line (simple kinsoku): closing brackets and quotes, and sentence
+// punctuation, full-width and ASCII.
+const CLOSING = /^[，。、．：；！？）］｝〕〉》」』】〗〙〟’”…‥・,.:;!?)\]}]/u;
+
+/** True when `s` starts with a mark that may not start a line (`，` `。` `、` `）` `」` `！` `？` …). */
+export const closesLine = (s: string): boolean => CLOSING.test(s);
+
+/**
+ * Simple kinsoku for a row of `pieces` (words, runs of spaces, single wide characters) about to
+ * break before `next`: the index from which pieces move down with it, so that a closing mark never
+ * starts a row. The character before the mark (and any marks between) comes along, unless that
+ * would empty the row, start the new row with a space, or not fit in `room` cells.
+ */
+export function kinsoku(pieces: string[], next: string, room: number): number {
+  if (!closesLine(next)) return pieces.length;
+  let k = pieces.length - 1;
+  while (k > 0 && closesLine(pieces[k])) k--;
+  return k > 0 && !/^\s/.test(pieces[k]) && stringWidth(pieces.slice(k).join("") + next) <= room ? k : pieces.length;
+}
+
 /**
  * Cut a string to at most `max` cells, ending with `ellipsis` when something was cut. Escape
  * sequences are kept, so styles opened before the cut still close after it.
