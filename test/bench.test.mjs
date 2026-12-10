@@ -205,9 +205,11 @@ tags = [
       { ...loadCase(makeCase({})), name: "c-model" },
     ];
     const out = tmp();
-    const rs = await runCases(cases, { models: [model], outDir: out, client });
+    // A sandbox that fails to start, as Docker does when it is missing (never the real one in tests).
+    const sandbox = { start: async (image) => Promise.reject(new Error(`docker run ${image} failed: no daemon`)), build: async () => {} };
+    const rs = await runCases(cases, { models: [model], outDir: out, client, sandbox });
     assert.match(rs[0].error, /unknown tool nope/);
-    assert.match(rs[1].error, /needs the Docker executor/);
+    assert.match(rs[1].error, /docker run ubuntu:24.04 failed: no daemon/);
     assert.match(rs[2].error, /API error 529: overloaded/);
     assert.ok(rs.every((r) => r.score === null && fs.existsSync(path.join(r.dir, "result.json"))));
     assert.match(fs.readFileSync(path.join(out, "report.html"), "utf8"), /API error 529/);

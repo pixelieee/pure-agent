@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { DEFAULT_MODEL, LocalExecutor, toolsByName, type Executor, type Tool } from "@pure-agent/core";
 import { attempt, pool, safeName, writeJson, zeroUsage, type Artifact, type BenchOptions, type Client, type ModelSpec, type TrialResult } from "./common.js";
+import { dockerSandbox, shq, type ContainerExecutor, type Sandbox } from "./executors/docker.js";
 import { renderReport } from "./report.js";
 import { parseToml, type TomlTable } from "./toml.js";
 
@@ -89,9 +90,14 @@ export function loadCases(root: string, filter?: RegExp): CaseSpec[] {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function prepare(spec: CaseSpec, trialDir: string, passSecrets: string[]): Promise<Executor> {
-  if (spec.image) throw new Error(`${spec.name}: [environment] image needs the Docker executor, which this version of pure-bench doesn't have yet`);
+async function prepare(spec: CaseSpec, trialDir: string, passSecrets: string[], sandbox: Sandbox): Promise<Executor> {
   const ws = path.join(spec.dir, "workspace");
+  if (spec.image) {
+    const ex = await sandbox.start(spec.image, { workdir: spec.workdir });
+    await ex.exec(`mkdir -p ${shq(spec.workdir)}`);
+    if (fs.existsSync(ws)) await ex.copyIn(ws + path.sep + ".", spec.workdir);
+    return ex;
+  }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `pure-bench-${safeName(spec.name)}-`));
   if (fs.existsSync(ws)) fs.cpSync(ws, dir, { recursive: true });
   // Kept after the trial for inspection; its path is recorded next to the result.
@@ -113,6 +119,9 @@ async function collectArtifacts(ex: Executor, patterns: string[], trialDir: stri
         const content = await ex.readFile(abs, { lossy: true });
         fs.writeFileSync(dest, content);
         out.push({ path: p, content });
+      } else if ("copyOut" in ex) {
+        await (ex as ContainerExecutor).copyOut(abs, dest);
+        out.push({ path: p, content: "" });
       } else {
         fs.copyFileSync(abs, dest);
         out.push({ path: p, content: "" });
@@ -192,7 +201,7 @@ export async function runCases(cases: CaseSpec[], opts: BenchOptions): Promise<T
         opts.log?.(`! ${warning}`);
         base.note = warning;
       }
-      ex = await prepare(spec, dir, granted);
+      ex = await prepare(spec, dir, granted, opts.sandbox ?? dockerSandbox);
       const a = await attempt({ label, dir, executor: ex, task: spec.instruction, spec: model, tools, maxTurns: spec.maxTurns ?? opts.maxTurns, timeoutSec: spec.timeoutSec, client: opts.client, onEvent: opts.onEvent });
       Object.assign(base, { durationMs: a.durationMs });
       if (a.run) Object.assign(base, { stopReason: a.timedOut ? "interrupted" : a.run.stopReason, turns: a.run.turns, usage: a.run.usage, final: a.run.result });

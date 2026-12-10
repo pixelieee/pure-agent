@@ -1,21 +1,26 @@
 #!/usr/bin/env node
-// pure-bench — run Pure Agent on your own cases.
+// pure-bench — run Pure Agent on your own cases, SWE-bench, or Harbor-format tasks (DeepSWE).
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { DEFAULT_MODEL, type Effort } from "@pure-agent/core";
 import { loadCases, runCases } from "./cases.js";
 import type { BenchOptions, ModelSpec, TrialResult } from "./common.js";
+import { dockerAvailable } from "./executors/docker.js";
+import { loadHarborTasks, runHarbor } from "./harbor.js";
+import { loadSwebench, runSwebench, scoringHint, SWEBENCH_DATASETS } from "./swebench.js";
 
 const HELP = `pure-bench — measure what a model can really do, with nothing in the way
 
 Usage:
   pure-bench cases <dir>            your own cases (a folder of cases, or one case)
+  pure-bench swebench [subset]      SWE-bench: verified (default) | lite | full | <hf dataset>
+  pure-bench harbor <dir>           Harbor-format tasks, e.g. a DeepSWE checkout
 
 Options:
   -m, --model <list>       model[:effort], comma-separated (default: ${DEFAULT_MODEL}:high)
   -n, --trials <n>         runs per task and model (default: 1)
   -j, --concurrency <n>    trials in parallel (default: 1)
-  -f, --filter <regex>     only tasks whose name matches
+  -f, --filter <regex>     only tasks whose name/id matches
       --slice <a:b>        only tasks a..b (after filtering)
   -o, --out <dir>          output directory (default: runs/<bench>-<timestamp>)
       --max-turns <n>      max model turns per trial (default: 100)
@@ -23,10 +28,11 @@ Options:
   -v, --verbose            print every tool call
   -h, --help
 
-Cases run in a fresh temp directory on this machine. Their shell commands and graders get your
-environment minus credential-like variables (API keys, tokens, passwords); a case that needs one
-names it in case.toml ([environment] pass_secrets = ["GH_TOKEN"]) and gets it only if you
-also pass --pass-secret GH_TOKEN.
+SWE-bench and Harbor need Docker; containers get none of your environment. Cases run in a fresh
+temp directory on this machine unless case.toml sets an image. Their shell commands and graders
+get your environment minus credential-like variables (API keys, tokens, passwords); a case that
+needs one names it in case.toml ([environment] pass_secrets = ["GH_TOKEN"]) and gets it only if
+you also pass --pass-secret GH_TOKEN.
 Every trial calls the model and costs money.
 Credentials: \`ant auth login\`, or set ANTHROPIC_API_KEY.`;
 
@@ -116,19 +122,46 @@ function summarize(results: TrialResult[]) {
   console.log(`results: ${outDir}`);
 }
 
+async function needDocker() {
+  if (!(await dockerAvailable())) fail("Docker is not available. Install Docker Desktop (or start the daemon) and retry.");
+}
+
 async function main() {
   switch (command) {
     case "cases": {
       if (!target) fail("usage: pure-bench cases <dir>");
       const cases = slice(loadCases(path.resolve(target), filter));
       if (!cases.length) fail(`no cases in ${target} (a case is a folder with instruction.md)`);
+      if (cases.some((c) => c.image)) await needDocker();
       console.log(`${cases.length} cases × ${models.length} models × ${options.trials} trials → ${outDir}\n`);
       summarize(await runCases(cases, options));
       console.log(`report:  ${path.join(outDir, "report.html")}`);
       return;
     }
+    case "swebench": {
+      const subset = target ?? "verified";
+      if (models.length !== 1) fail("swebench takes one model per run");
+      await needDocker();
+      console.log(`loading ${SWEBENCH_DATASETS[subset] ?? subset} …`);
+      const all = await loadSwebench(subset);
+      const instances = slice(filter ? all.filter((i) => filter.test(i.instance_id)) : all);
+      console.log(`${instances.length} instances → ${outDir}\n`);
+      summarize(await runSwebench(instances, options));
+      console.log(`\n${scoringHint(subset, path.join(outDir, "preds.jsonl"), path.basename(outDir))}`);
+      return;
+    }
+    case "harbor": {
+      if (!target) fail("usage: pure-bench harbor <dir>");
+      const tasks = slice(loadHarborTasks(path.resolve(target), filter));
+      if (!tasks.length) fail(`no Harbor tasks in ${target} (a task is a folder with task.toml)`);
+      await needDocker();
+      console.log(`${tasks.length} tasks × ${models.length} models × ${options.trials} trials → ${outDir}\n`);
+      summarize(await runHarbor(tasks, options));
+      console.log(`report:  ${path.join(outDir, "report.html")}`);
+      return;
+    }
     default:
-      fail(`unknown command "${command}" (cases)`);
+      fail(`unknown command "${command}" (cases, swebench, harbor)`);
   }
 }
 
