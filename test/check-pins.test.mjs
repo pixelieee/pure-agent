@@ -1,9 +1,31 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { findUnpinned } from "../scripts/check-pins.mjs";
 
 const SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1";
+const DIGEST = `sha256:${"a".repeat(64)}`;
 const values = (yaml) => findUnpinned(yaml).map((b) => b.value);
+const SCRIPT = fileURLToPath(new URL("../scripts/check-pins.mjs", import.meta.url));
+
+/** Runs the checker as CI does, in a throwaway repo made of `files` ({ relative path: text }). */
+function runInRepo(files) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "check-pins-"));
+  try {
+    for (const [name, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      fs.writeFileSync(path.join(root, name), text);
+    }
+    const r = spawnSync(process.execPath, [SCRIPT], { cwd: root, encoding: "utf8" });
+    return { status: r.status, out: r.stdout + r.stderr };
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
 
 describe("check-pins", () => {
   test("accepts commit SHAs, local actions and digest-pinned images", () => {
@@ -98,5 +120,81 @@ jobs:
       - uses: actions/checkout@${SHA} # uses: z@v1
 `;
     assert.deepEqual(values(yaml), []);
+  });
+
+  test("requires a digest for job containers and service images", () => {
+    const workflow = `
+jobs:
+  a:
+    container: node:22
+    services:
+      db:
+        image: postgres:17
+      cache:
+        image: redis@sha256:short
+      ok:
+        image: postgres@${DIGEST}
+    steps:
+      - uses: docker://alpine:3
+  b:
+    container:
+      image: ghcr.io/owner/img:latest
+  c:
+    container: \${{ matrix.image }}
+  d:
+    container: node:22@${DIGEST}
+    env:
+      container: not-an-image
+      image: not-an-image
+  e:
+    container:
+      image: ghcr.io/owner/img@${DIGEST}
+`;
+    assert.deepEqual(values(workflow).sort(), [
+      "${{ matrix.image }}",
+      "docker://alpine:3",
+      "ghcr.io/owner/img:latest",
+      "node:22",
+      "postgres:17",
+      "redis@sha256:short",
+    ]);
+  });
+
+  test("requires a digest for a Docker action's docker:// image, not its Dockerfile", () => {
+    const action = (image) => values(`runs:\n  using: docker\n  image: ${image}\n`);
+    assert.deepEqual(action("docker://ghcr.io/owner/img:v1"), ["docker://ghcr.io/owner/img:v1"]);
+    assert.deepEqual(action(`docker://alpine@${DIGEST}`), []);
+    assert.deepEqual(action("Dockerfile"), []);
+  });
+
+  test("follows local actions and flags the unpinned actions inside them", () => {
+    const r = runInRepo({
+      ".github/workflows/ci.yml": "jobs:\n  a:\n    steps:\n      - uses: ./.github/actions/outer\n",
+      ".github/actions/outer/action.yml": "runs:\n  using: composite\n  steps:\n    - uses: ./tools/inner\n",
+      "tools/inner/action.yml": "runs:\n  using: composite\n  steps:\n    - uses: foo/unpinned@v1\n",
+    });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /tools[\\/]inner[\\/]action\.yml:4: foo\/unpinned@v1/);
+  });
+
+  test("a local action without action.yml or action.yaml fails", () => {
+    const r = runInRepo({
+      ".github/workflows/ci.yml": `jobs:
+  a:
+    steps:
+      - uses: ./tools/yml
+      - uses: ./tools/yaml
+      - uses: ./tools/missing
+  b:
+    uses: ./.github/workflows/reuse.yml
+`,
+      ".github/workflows/reuse.yml": `on: workflow_call\njobs:\n  r:\n    steps:\n      - uses: foo/bar@${SHA}\n`,
+      "tools/yml/action.yml": "runs:\n  using: composite\n  steps: []\n",
+      "tools/yaml/action.yaml": "runs:\n  using: composite\n  steps: []\n",
+      "tools/missing/README.md": "no action file here\n",
+    });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /\.\/tools\/missing: no action\.yml or action\.yaml/);
+    assert.doesNotMatch(r.out, /tools\/ya?ml:|reuse\.yml:/);
   });
 });
