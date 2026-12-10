@@ -104,10 +104,11 @@ function track(pid: number): void {
  *   AWS_SECRET_ACCESS_KEY, GITHUB_PAT), or ends in "__AUTH" (NPM_CONFIG__AUTH);
  * - a name ending in PASSWORD, with or without "_" (DB_PASSWORD, PGPASSWORD);
  * - everything starting with ANTHROPIC_ or OPENAI_ (the agent's own provider settings).
- * MAX_TOKENS, TOKENIZERS_PARALLELISM and OAUTH_TOKEN_URL don't match.
+ * MAX_TOKENS, TOKENIZERS_PARALLELISM and OAUTH_TOKEN_URL don't match, nor does GOOGLE_APPLICATION_CREDENTIALS,
+ * which holds a file path: hiding it breaks Google tools while the key file stays readable.
  */
 const SECRET_ENV =
-  /(?:^|_)(?:API_?KEY|(?:AUTH)?TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PAT|CREDENTIALS|CONNECTION_STRING)$|__AUTH$|PASSWORD$|^(?:ANTHROPIC|OPENAI)_/i;
+  /^(?!GOOGLE_APPLICATION_CREDENTIALS$)(?:.*(?:^|_)(?:API_?KEY|(?:AUTH)?TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PAT|CREDENTIALS|CONNECTION_STRING)$|.*__AUTH$|.*PASSWORD$|(?:ANTHROPIC|OPENAI)_)/i;
 
 export interface LocalExecutorOptions {
   /**

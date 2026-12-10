@@ -61,7 +61,7 @@ describe("shell environment", () => {
   const names = { PURE_TEST_API_KEY: "dummy-key", PURE_TEST_TOKEN: "dummy-token", ANTHROPIC_PURE_TEST: "dummy-anth", PURE_TEST_PLAIN: "visible" };
   // More secret-looking names (all hidden) and lookalikes that aren't secrets (all passed).
   const hidden = ["PGPASSWORD", "NPM_CONFIG__AUTH", "NPM_CONFIG__AUTHTOKEN", "GITHUB_PAT", "PURE_TEST_CREDENTIALS", "PURE_TEST_CONNECTION_STRING"];
-  const kept = ["TOKENIZERS_PARALLELISM", "PURE_TEST_TOKEN_URL", "MAX_TOKENS"];
+  const kept = ["TOKENIZERS_PARALLELISM", "PURE_TEST_TOKEN_URL", "MAX_TOKENS", "GOOGLE_APPLICATION_CREDENTIALS"];
   const saved = Object.fromEntries([...Object.keys(names), ...hidden, ...kept].map((n) => [n, process.env[n]]));
   Object.assign(process.env, names, Object.fromEntries([...hidden, ...kept].map((n) => [n, "dummy"])));
   after(() => {
