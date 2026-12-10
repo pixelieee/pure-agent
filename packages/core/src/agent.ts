@@ -1,9 +1,11 @@
 // The Pure Agent kernel: one loop. Sample a model turn, run its tool calls, record everything, repeat.
 // Inputs (steer / approve / interrupt) are applied at turn boundaries. No UI, no global state.
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import { Channel } from "./channel.js";
 import { LocalExecutor } from "./local.js";
 import { apply, fold } from "./log.js";
+import type { ModelRequest, Provider } from "./provider.js";
+import { AnthropicProvider } from "./providers/anthropic.js";
 import { coreTools } from "./tools/index.js";
 import {
   ToolError,
@@ -63,6 +65,9 @@ export interface AgentOptions {
    * output_config (effort), cache_control, betas, fallbacks and eager_input_streaming. Default false.
    */
   compat?: boolean;
+  /** The model API. Default: an AnthropicProvider (with `client` and `compat`, if given). */
+  provider?: Provider;
+  /** Shortcut for `provider: new AnthropicProvider({ client })`. */
   client?: Anthropic;
 }
 
@@ -129,7 +134,7 @@ export class Agent {
   readonly tools: readonly Tool[];
   readonly executor: Executor;
   private readonly options: AgentOptions;
-  private readonly client: Anthropic;
+  readonly provider: Provider;
   private readonly toolMap: Map<string, Tool>;
   private readonly system: string;
   private readonly entries: LogEvent[];
@@ -148,7 +153,7 @@ export class Agent {
     this.toolMap = new Map(this.tools.map((t) => [t.name, t]));
     if (this.toolMap.size !== this.tools.length) throw new Error("Tool names must be unique");
     this.executor = options.executor ?? new LocalExecutor(options.cwd);
-    this.client = options.client ?? new Anthropic();
+    this.provider = options.provider ?? new AnthropicProvider({ client: options.client, compat: options.compat });
     this.system = options.system ?? defaultSystemPrompt(this.executor);
     this.entries = structuredClone(options.log ?? []);
     this.messages = fold(this.entries);
@@ -178,7 +183,7 @@ export class Agent {
 
   /** A new agent with the same configuration and an empty log. */
   fork(overrides: AgentOptions = {}): Agent {
-    return new Agent({ ...this.options, client: this.client, executor: this.executor, log: undefined, replay: undefined, ...overrides });
+    return new Agent({ ...this.options, provider: this.provider, executor: this.executor, log: undefined, replay: undefined, ...overrides });
   }
 
   /**
@@ -340,50 +345,19 @@ export class Agent {
       for (const b of replayed.content) if (b.type === "text") rt.emit({ type: "text", delta: b.text });
       return replayed;
     }
-    let started = false;
-    try {
-      const stream = this.client.beta.messages.stream(this.request(), { signal: rt.signal });
-      for await (const ev of stream) {
-        started = true;
-        if (ev.type !== "content_block_delta") continue;
-        if (ev.delta.type === "text_delta") rt.emit({ type: "text", delta: ev.delta.text });
-        else if (ev.delta.type === "thinking_delta" && ev.delta.thinking) rt.emit({ type: "thinking", delta: ev.delta.thinking });
-      }
-      return await stream.finalMessage();
-    } catch (err) {
-      // API errors and failures before the stream starts (credentials, config) are final.
-      // A failure mid-stream is usually a streamed tool input that could not be parsed: retry the turn.
-      if (started && !(err instanceof Anthropic.APIError)) Object.assign(err as object, { retryable: true });
-      throw err;
-    }
+    return this.provider.sample(this.request(), { signal: rt.signal, emit: rt.emit });
   }
 
-  private request() {
-    const display = this.options.showThinking === false ? "omitted" : "summarized";
-    const compat = this.options.compat === true;
+  private request(): ModelRequest {
     return {
       model: this.model,
-      max_tokens: this.options.maxTokens ?? 64000,
       system: this.system,
       messages: this.messages,
-      ...(this.tools.length
-        ? {
-            tools: this.tools.map((t) => ({
-              name: t.name,
-              description: t.description,
-              input_schema: { ...t.inputSchema, type: "object" as const },
-              ...(compat ? {} : { eager_input_streaming: true }), // large inputs (file contents) stream as they are generated
-            })),
-          }
-        : {}),
-      ...(compat
-        ? {}
-        : {
-            thinking: { type: "adaptive" as const, display: display as "omitted" | "summarized" },
-            output_config: { effort: this.options.effort ?? ("high" as Effort) },
-            cache_control: { type: "ephemeral" as const },
-            ...(this.options.fallbacks === false ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
-          }),
+      tools: this.tools,
+      maxTokens: this.options.maxTokens ?? 64000,
+      effort: this.options.effort ?? ("high" as Effort),
+      showThinking: this.options.showThinking !== false,
+      fallbacks: this.options.fallbacks !== false,
     };
   }
 

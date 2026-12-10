@@ -1,0 +1,50 @@
+// The seam between the loop and a model API. The loop speaks one message format (Anthropic Messages, which is
+// also the log format); a provider turns that into its own protocol and its answer back into a ModelMessage.
+import type { Effort, LiveEvent, MessageParam, ModelMessage, Tool } from "./types.js";
+
+/** One model turn, as the loop asks for it. */
+export interface ModelRequest {
+  model: string;
+  system: string;
+  /** The conversation so far: fold(log). */
+  messages: MessageParam[];
+  tools: readonly Tool[];
+  /** Max output tokens for this turn. */
+  maxTokens: number;
+  effort: Effort;
+  /** Stream thinking as `thinking` events (where the API exposes it). */
+  showThinking: boolean;
+  /** Let the API retry a refusal on a fallback model (where the API has that). */
+  fallbacks: boolean;
+}
+
+export interface SampleContext {
+  signal: AbortSignal;
+  /** Streaming progress: `text`, `thinking`, `retry`. */
+  emit(event: LiveEvent): void;
+}
+
+/** A model a provider offers, for pickers. Fields the API doesn't report are left out. */
+export interface ModelInfo {
+  id: string;
+  provider: string;
+  name?: string;
+  /** Vendor or family, for grouping ("deepseek", "glm", "gpt"). */
+  family?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  /** Effort levels the model accepts, when the API says. */
+  efforts?: string[];
+}
+
+export interface Provider {
+  /** "anthropic", "openai", "ark", ... */
+  readonly name: string;
+  /**
+   * Run one model turn: stream text and thinking through `ctx.emit`, resolve with the whole message.
+   * Throw on failure. An error with `retryable: true` makes the loop retry the turn.
+   */
+  sample(request: ModelRequest, ctx: SampleContext): Promise<ModelMessage>;
+  /** Models from the API's model list, when it has one. */
+  listModels?(signal?: AbortSignal): Promise<ModelInfo[]>;
+}
