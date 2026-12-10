@@ -5,6 +5,7 @@ export { LocalExecutor, type LocalExecutorOptions } from "./local.js";
 export { apply, fold, fromJSONL, toJSONL } from "./log.js";
 export type { ModelInfo, ModelRequest, Provider, SampleContext } from "./provider.js";
 export { AnthropicProvider, type AnthropicProviderOptions } from "./providers/anthropic.js";
+export { ProviderError, useEnvProxy, type HttpOptions } from "./providers/http.js";
 export * from "./tools/index.js";
 export { globToRegExp, matchesGlob, pathOf, relPath, truncate, walk } from "./tools/util.js";
 export * from "./types.js";
