@@ -87,6 +87,38 @@ describe("tools", () => {
     const t = await shell.run({ command: win ? "Start-Sleep -Seconds 10" : "sleep 10", timeout_seconds: 1 }, ctx);
     assert.match(t, /timed out after 1s/);
   });
+  test("a timeout also stops processes the command started", async () => {
+    // The command starts a child, writes its PID, and waits for it. After the timeout, the child
+    // must be gone too, not just the shell.
+    fs.rmSync(path.join(dir, "child.pid"), { force: true });
+    const command = win
+      ? "$p = Start-Process ping -ArgumentList '-n','30','127.0.0.1' -PassThru -NoNewWindow; Set-Content child.pid $p.Id; $p.WaitForExit()"
+      : "sleep 30 & echo $! > child.pid; wait";
+    const started = Date.now();
+    const t = await shell.run({ command, timeout_seconds: 2 }, ctx);
+    assert.match(t, /timed out after 2s/);
+    assert.ok(Date.now() - started < 4500, `took ${Date.now() - started} ms`);
+    const pid = Number(fs.readFileSync(path.join(dir, "child.pid"), "utf8").trim());
+    await sleep(300);
+    assert.throws(() => process.kill(pid, 0), /ESRCH/, `child ${pid} is still running`);
+  });
+  test("a background process left holding the output doesn't hang the call", async () => {
+    // The shell exits at once; the process it left behind keeps stdout open.
+    const command = win ? "cmd /c start /b ping -n 15 127.0.0.1" : "(sleep 15 &)";
+    const started = Date.now();
+    // Run it outside the test directory: on Windows the survivor would keep that directory locked.
+    const r = await exec.exec(command, { timeoutMs: 1000, cwd: os.tmpdir() });
+    assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
+    assert.equal(r.killed, undefined, "nothing was killed");
+    assert.match(r.stderr, /stopped waiting/);
+  });
+  test("an already-interrupted call doesn't start the command", async () => {
+    const ctrl = new AbortController();
+    ctrl.abort();
+    const r = await exec.exec(win ? "Set-Content started.txt x" : "echo x > started.txt", { signal: ctrl.signal });
+    assert.equal(r.killed, "interrupted");
+    assert.equal(fs.existsSync(path.join(dir, "started.txt")), false);
+  });
   test("validate", () => {
     assert.equal(validate(write.inputSchema, { path: "a", content: "b" }), null);
     assert.match(validate(write.inputSchema, { path: "a" }), /content is required/);
