@@ -152,7 +152,7 @@ describe("responses provider", () => {
     }
   });
 
-  test("lists text models, newest first, grouped by generation", async () => {
+  test("lists text models, newest first, grouped by generation, with known context windows", async () => {
     const stub = await stubServer(() => ({
       body: {
         object: "list",
@@ -164,15 +164,21 @@ describe("responses provider", () => {
           { id: "tts-1-hd-1106", object: "model", created: 1699053533, owned_by: "system" },
           { id: "o3", object: "model", created: 1744761600, owned_by: "system" },
           { id: "gpt-4.1", object: "model", created: 1744316542, owned_by: "system" },
+          { id: "gpt-5.4-mini", object: "model", created: 1773705600, owned_by: "system" },
+          { id: "gpt-4o", object: "model", created: 1715367049, owned_by: "system" },
+          { id: "codex-next", object: "model", created: 1700000000, owned_by: "system" },
         ],
       },
     }));
     try {
       assert.deepEqual(await provider(stub.url).listModels(), [
-        { id: "gpt-6.2-astra", provider: "openai", family: "gpt-6.2", reasoning: true, created: 1793404800 },
-        { id: "gpt-5.5", provider: "openai", family: "gpt-5.5", reasoning: true, created: 1776816000 },
-        { id: "o3", provider: "openai", family: "o3", reasoning: true, created: 1744761600 },
-        { id: "gpt-4.1", provider: "openai", family: "gpt-4.1", reasoning: false, created: 1744316542 },
+        { id: "gpt-6.2-astra", provider: "openai", family: "gpt-6.2", reasoning: true, contextWindow: 922000, created: 1793404800 },
+        { id: "gpt-5.5", provider: "openai", family: "gpt-5.5", reasoning: true, contextWindow: 922000, created: 1776816000 },
+        { id: "gpt-5.4-mini", provider: "openai", family: "gpt-5.4", reasoning: true, contextWindow: 272000, created: 1773705600 },
+        { id: "o3", provider: "openai", family: "o3", reasoning: true, contextWindow: 200000, created: 1744761600 },
+        { id: "gpt-4.1", provider: "openai", family: "gpt-4.1", reasoning: false, contextWindow: 1047576, created: 1744316542 },
+        { id: "gpt-4o", provider: "openai", family: "gpt-4", reasoning: false, contextWindow: 128000, created: 1715367049 },
+        { id: "codex-next", provider: "openai", family: "codex", reasoning: true, created: 1700000000 },
       ]);
     } finally {
       await stub.close();
