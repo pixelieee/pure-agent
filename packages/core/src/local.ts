@@ -117,18 +117,43 @@ export class LocalExecutor implements Executor {
   async resolve(p: string): Promise<string> {
     const target = path.resolve(this.cwd, p);
     if (isOutside(this.cwd, target)) throw new ToolError(`Path "${p}" is outside the working directory.`);
-    // Canonicalize the nearest existing ancestor so a symlink can't lead outside.
-    let probe = target;
-    for (;;) {
+    if (!(await this.staysInside(target))) throw new ToolError(`Path "${p}" resolves outside the working directory.`);
+    return target;
+  }
+
+  /**
+   * Whether `abs`, with every symlink on it followed, stays inside cwd: canonicalize the nearest
+   * existing ancestor. A dangling link fails realpath, so follow it by hand (readlink) instead of
+   * trusting its parent; otherwise writing through it would create its target wherever it points.
+   */
+  private async staysInside(abs: string): Promise<boolean> {
+    let probe = abs;
+    let rest: string[] = []; // components below probe that don't exist yet
+    for (let hops = 0; ; ) {
       try {
-        if (isOutside(this.cwd, await fsp.realpath(probe))) throw new ToolError(`Path "${p}" resolves outside the working directory.`);
-        return target;
-      } catch (err) {
-        if (err instanceof ToolError) throw err;
-        const parent = path.dirname(probe);
-        if (parent === probe) return target;
-        probe = parent;
+        return !isOutside(this.cwd, path.join(await fsp.realpath(probe), ...rest));
+      } catch {
+        // missing, a dangling link, a link loop, or unreadable
       }
+      const st = await fsp.lstat(probe).catch(() => undefined);
+      if (st?.isSymbolicLink()) {
+        if (++hops > 40) return false; // a loop, as the OS would say (ELOOP)
+        try {
+          const link = await fsp.readlink(probe);
+          // ".." after a name in the link goes through that name if it is a link, while
+          // path.resolve drops both: refuse rather than guess. Leading ".." from a real dir is exact.
+          const parts = link.split(/[\\/]+/);
+          if (parts.some((s, i) => s === ".." && parts.slice(0, i).some((q) => q !== ".." && q !== "" && q !== "."))) return false;
+          probe = path.resolve(await fsp.realpath(path.dirname(probe)), link);
+        } catch {
+          return false;
+        }
+        continue;
+      }
+      const parent = path.dirname(probe);
+      if (parent === probe) return false;
+      rest = [path.basename(probe), ...rest];
+      probe = parent;
     }
   }
 
@@ -150,7 +175,7 @@ export class LocalExecutor implements Executor {
   }
 
   async list(p: string): Promise<DirEntry[]> {
-    return (await fsp.readdir(p, { withFileTypes: true })).map((e) => ({ name: e.name, dir: e.isDirectory() }));
+    return (await fsp.readdir(p, { withFileTypes: true })).map((e) => ({ name: e.name, dir: e.isDirectory(), symlink: e.isSymbolicLink() }));
   }
 
   exists(p: string): Promise<boolean> {

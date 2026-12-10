@@ -22,6 +22,11 @@ export interface ExecResult {
 export interface DirEntry {
   name: string;
   dir: boolean;
+  /**
+   * A symlink or Windows junction. It may lead outside the working directory, so walks check it
+   * with resolve() and don't descend into it. Unset means unknown: then every entry is checked.
+   */
+  symlink?: boolean;
 }
 
 export interface Executor {

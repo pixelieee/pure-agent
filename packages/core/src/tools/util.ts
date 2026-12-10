@@ -28,8 +28,11 @@ export async function* walk(exec: Executor, dir: string, signal: AbortSignal): A
   for (const e of entries) {
     if (signal.aborted) return;
     const full = pathOf(exec).join(dir, e.name);
+    // A link may lead outside the working directory: skip it unless resolve() allows it.
+    if (e.symlink !== false && !(await exec.resolve(full).then(() => true, () => false))) continue;
     if (e.dir) {
-      if (!IGNORED_DIRS.has(e.name)) yield* walk(exec, full, signal);
+      // Never into a linked dir (it could loop); its target, if inside, is walked where it is.
+      if (!IGNORED_DIRS.has(e.name) && !e.symlink) yield* walk(exec, full, signal);
     } else {
       yield full;
     }
