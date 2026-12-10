@@ -63,6 +63,8 @@ function setup({ cols = 100, rows = 24, replay, sessions } = {}) {
     describeError: (e) => String(e),
     replay: () => replay?.splice(0),
     sessions: () => ({ list: sessions ?? [], current: sessions?.[0]?.id }),
+    models: async () => MODELS,
+    efforts: () => ["low", "high", "max"],
   };
   const ui = new Interactive(host, { env: { TERM: "xterm-256color", COLORTERM: "truecolor" }, platform: "linux", terminal: { input, output, process: proc, pasteInterval: 0 } });
   const exited = ui.start();
@@ -81,6 +83,11 @@ function setup({ cols = 100, rows = 24, replay, sessions } = {}) {
 }
 
 const ESC = "\x1b";
+const MODELS = [
+  { id: "test-model", provider: "ark", family: "deepseek", contextWindow: 1_000_000, efforts: ["low", "high", "max"] },
+  { id: "glm-5.4", provider: "ark", family: "glm", contextWindow: 200_000 },
+  { id: "gpt-6.2-astra", provider: "openai", contextWindow: 400_000, efforts: ["low", "medium", "high", "xhigh"] },
+];
 const CALL = { type: "tool_call", id: "t1", name: "shell", input: { command: "git diff --stat" } };
 const ASK = { type: "approval_request", id: "t1", name: "shell", input: { command: "git diff --stat" }, permission: "exec" };
 
@@ -209,6 +216,33 @@ describe("cli interactive", () => {
     await t.type("/resume\r");
     await t.type(ESC);
     await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
+    assert.match(await t.screen(), /Ask anything/);
+  });
+
+  test("/model opens the model picker; the choice runs /model and /effort", async () => {
+    const t = setup({ rows: 30 });
+    await t.type("/model\r");
+    let s = await t.screen();
+    assert.match(s, /Select model +3 models\n {2}Filter:[\s\S]*ark · deepseek\n {2}❯ 1\. test-model \(current\) +1M ctx +low\/high\/max[\s\S]*openai\n[\s\S]*gpt-6\.2-astra +400k ctx +low–xhigh/);
+    assert.match(s, /Effort +low +\[high\] +max/);
+    await t.type("astra");
+    await t.type(`${ESC}[C`); // → raises the effort to xhigh
+    await t.type("\r");
+    s = await t.screen();
+    assert.match(s, / {2}ran \/model openai\/gpt-6\.2-astra[\s\S]* {2}ran \/effort xhigh/);
+    assert.match(s, /Ask anything/);
+  });
+
+  test("/effort and alt+e open the effort scale", async () => {
+    const t = setup();
+    await t.type("/effort\r");
+    assert.match(await t.screen(), /Effort · ark\/test-model\n +low \[high\] max/);
+    await t.type(`${ESC}[D`);
+    await t.type("\r");
+    assert.match(await t.screen(), / {2}ran \/effort low/);
+    await t.type(`${ESC}e`);
+    assert.match(await t.screen(), /Effort · ark\/test-model/);
+    await t.type("\x03");
     assert.match(await t.screen(), /Ask anything/);
   });
 

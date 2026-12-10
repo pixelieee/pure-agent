@@ -8,6 +8,9 @@ import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
 
+// Children read settings from PURE_HOME: an empty one keeps the user's own config out of the tests.
+process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "pure-home-"));
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
 const cli = path.join(root, "packages/cli/dist/cli.js");

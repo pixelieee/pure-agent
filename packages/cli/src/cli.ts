@@ -35,7 +35,8 @@ import { attachMenu, type Menu } from "./menu.js";
 import { createProvider, DEFAULT_MODELS, endpointLabel, modelLines, PROVIDERS, selectProvider, splitModel, type ProviderName } from "./providers.js";
 import { Interactive } from "./interactive.js";
 import { newId, pureHome, replay, SessionStore } from "./sessions.js";
-import { age } from "@pure-agent/tui";
+import { age, type ModelChoice } from "@pure-agent/tui";
+import { loadConfig, saveUserConfig, userConfigFile } from "./config.js";
 import { c, PrettyRenderer, previewCall, safe } from "./render.js";
 
 const HELP = `pure — a minimal, composable coding agent
@@ -53,7 +54,8 @@ Options:
   -m, --model <id>           model id, or <provider>/<id> (openai/gpt-6.2-sol, ark/kimi-k3); for
                              anthropic also opus | sonnet | haiku | fable (default: $PURE_MODEL,
                              $ANTHROPIC_MODEL, or ${Object.entries(DEFAULT_MODELS).filter(([, m]) => m).map(([p, m]) => `${m} on ${p}`).join(", ")})
-  -e, --effort <level>       low | medium | high | xhigh | max (default: high)
+  -e, --effort <level>       low | medium | high | xhigh | max (default: $PURE_EFFORT, else the
+                             config file, else high)
   -t, --tools <list>         comma-separated (default: ${coreTools.map((t) => t.name).join(",")})
                              available: ${Object.keys(toolsByName).join(",")}; "none" for no tools
   -s, --system <text|@file>  replace the system prompt
@@ -105,7 +107,7 @@ const { values: opt, positionals } = (() => {
         cwd: { type: "string", short: "C" },
         provider: { type: "string", short: "P" },
         model: { type: "string", short: "m" },
-        effort: { type: "string", short: "e", default: "high" },
+        effort: { type: "string", short: "e" },
         tools: { type: "string", short: "t" },
         system: { type: "string", short: "s" },
         allow: { type: "string", short: "a" },
@@ -138,8 +140,10 @@ if (opt.banner) await printPortrait().then(() => process.exit(0));
 // ---------- configuration ----------
 
 const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "pretty";
-let effort = opt.effort as Effort;
-if (!EFFORTS.includes(effort)) fail(`--effort must be one of ${EFFORTS.join(", ")}`);
+// Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
+const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), (msg) => process.stderr.write(`pure: ${msg}\n`));
+let effort = (opt.effort ?? (process.env.PURE_EFFORT || config.effort) ?? "high") as Effort;
+if (!EFFORTS.includes(effort)) fail(`${opt.effort ? "--effort" : process.env.PURE_EFFORT ? "PURE_EFFORT" : "effort in the config file"} must be one of ${EFFORTS.join(", ")} (got "${effort}")`);
 const maxTurns = Number(opt["max-turns"]);
 if (!Number.isInteger(maxTurns) || maxTurns < 1) fail("--max-turns must be a positive integer");
 
@@ -202,7 +206,9 @@ let provider: Provider | undefined;
 let model: string;
 let providerWhy: string;
 try {
-  const sel = selectProvider({ provider: opt.provider, model: opt.model }, env, credentials !== null);
+  // The config's provider and model rank below PURE_PROVIDER and PURE_MODEL.
+  const saved = { PURE_PROVIDER: config.provider, PURE_MODEL: config.model && (config.provider ? `${config.provider}/${config.model}` : config.model) };
+  const sel = selectProvider({ provider: opt.provider, model: opt.model }, { ...env, PURE_PROVIDER: env.PURE_PROVIDER || saved.PURE_PROVIDER, PURE_MODEL: env.PURE_MODEL || saved.PURE_MODEL }, credentials !== null);
   if (!sel.model) fail(`the ${sel.provider} provider needs a model: -m <id>`);
   [providerName, providerWhy] = [sel.provider, sel.why];
   model = sel.provider === "anthropic" ? resolveModel(sel.model) : sel.model;
@@ -478,18 +484,29 @@ async function listModels(): Promise<void> {
   }
 }
 
-/** /model <id> or <provider>/<id>: the same conversation, from the next task. */
-function switchModel(arg: string): void {
+/** A model or effort chosen in the session becomes the default in the user's config file. */
+function remember(patch: { provider?: string; model?: string; effort?: string }): void {
+  try {
+    saveUserConfig(pureHome(), patch);
+  } catch (err) {
+    console.log(c.yellow(`cannot save ${userConfigFile(pureHome())}: ${(err as Error).message}`));
+  }
+}
+
+/** /model <id> or <provider>/<id>: the same conversation, from the next task. False when it failed. */
+function switchModel(arg: string): boolean {
   const { provider: name, model: id } = splitModel(arg);
-  if (!id) return void console.log(c.red("which model? /model <id> or <provider>/<id>"));
-  if (!name || name === providerName) return void reconfigure({ model: providerName === "anthropic" ? resolveModel(id) : id });
+  if (!id) return console.log(c.red("which model? /model <id> or <provider>/<id>")), false;
+  if (!name || name === providerName) return reconfigure({ model: providerName === "anthropic" ? resolveModel(id) : id }), true;
   try {
     // createProvider gives undefined for anthropic: the Agent's own default then applies.
     const next = createProvider(name, env);
     agent = new Agent({ model: name === "anthropic" ? resolveModel(id) : id, effort, system, tools, executor: agent.executor, maxTurns, canUseTool, log: agent.log, showThinking: !opt["no-thinking"], compat, provider: next });
     providerName = name;
+    return true;
   } catch (err) {
     console.log(c.red((err as Error).message));
+    return false;
   }
 }
 
@@ -514,13 +531,13 @@ async function command(name: string, arg: string): Promise<boolean> {
       break;
     case "model":
       if (/\s/.test(arg)) console.log(c.red("a model id has no spaces"));
-      else if (arg) switchModel(arg);
+      else if (arg) switchModel(arg) && remember({ provider: providerName, model: agent.model });
       else await listModels();
       row("model", `${providerName}/${agent.model}` + (arg ? c.gray(" (from the next task)") : ""));
       break;
     case "effort":
       if (arg && !EFFORTS.includes(arg as Effort)) console.log(c.red(`effort is one of ${EFFORTS.join(", ")}`));
-      else if (arg) reconfigure({ effort: (effort = arg as Effort) });
+      else if (arg) reconfigure({ effort: (effort = arg as Effort) }), remember({ effort });
       row("effort", effort + (compat && providerName === "anthropic" ? c.gray(" (not sent in compatible mode)") : ""));
       break;
     case "tools":
@@ -609,15 +626,28 @@ async function main() {
 
 main();
 
-/** Context windows from the provider's model list, fetched once in the background for the status line. */
-const windows = new Map<string, number>();
-async function loadWindows(): Promise<void> {
-  try {
-    for (const m of (await agent.provider.listModels?.(AbortSignal.timeout(15_000))) ?? []) if (m.contextWindow) windows.set(m.id, m.contextWindow);
-  } catch {
-    // The status line then leaves out the context share.
-  }
+/**
+ * The models of the current provider and of Ark and OpenAI when their keys are set, for the model
+ * picker and the status line's context share. Fetched once, in the background; a provider that
+ * fails to answer is left out.
+ */
+let catalog: Promise<ModelChoice[]> | null = null;
+let known: ModelChoice[] = [];
+function models(): Promise<ModelChoice[]> {
+  const names = [providerName, ...(["ark", "openai"] as const).filter((n) => n !== providerName)];
+  catalog ??= Promise.all(
+    names.map(async (name) => {
+      try {
+        const p = name === providerName ? agent.provider : createProvider(name, env);
+        return ((await p?.listModels?.(AbortSignal.timeout(15_000))) ?? []).map((m): ModelChoice => ({ ...m, provider: name }));
+      } catch {
+        return [];
+      }
+    }),
+  ).then((lists) => (known = lists.flat()));
+  return catalog;
 }
+const modelInfo = () => known.find((m) => m.provider === providerName && m.id === agent.model);
 
 /** The interactive session on the TUI (see interactive.ts). */
 async function runTui(): Promise<void> {
@@ -632,8 +662,10 @@ async function runTui(): Promise<void> {
       info: () => ({
         model: `${providerName}/${agent.model}`,
         effort: compat && providerName === "anthropic" ? undefined : effort,
-        contextWindow: windows.get(agent.model),
+        contextWindow: modelInfo()?.contextWindow,
       }),
+      models,
+      efforts: () => (compat && providerName === "anthropic" ? undefined : modelInfo()?.efforts),
       command,
       reset: () => {
         agent.reset();
@@ -663,10 +695,12 @@ async function runTui(): Promise<void> {
           return undefined;
         }
       },
-      historyFile: path.join(env.PURE_HOME || path.join(os.homedir(), ".pure"), "history.jsonl"), mode: opt.yes || (allowed.has("write") && allowed.has("exec")) ? "auto" : allowed.has("write") ? "accept-edits" : "ask" },
+      historyFile: path.join(env.PURE_HOME || path.join(os.homedir(), ".pure"), "history.jsonl"), mode: opt.yes || (allowed.has("write") && allowed.has("exec")) ? "auto" : allowed.has("write") ? "accept-edits" : (config.mode ?? "ask"),
+      theme: config.theme,
+    },
   );
   tui = ui;
-  void loadWindows();
+  void models();
   await ui.start();
   farewell();
   process.exit(0);
