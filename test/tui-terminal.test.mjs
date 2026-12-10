@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { constants } from "node:os";
 import { describe, test } from "node:test";
 import { modes, Terminal } from "../packages/tui/dist/index.js";
 
@@ -64,7 +65,7 @@ describe("tui terminal", () => {
     c.proc.noBreak = true;
     c.start();
     c.proc.emit("SIGBREAK", "SIGBREAK");
-    assert.equal(c.proc.exitCode, 149, "exits when the signal can't be re-raised");
+    assert.equal(c.proc.exitCode, 128 + (constants.signals.SIGBREAK ?? 1), "exits when the signal can't be re-raised");
   });
 
   test("a thrown error still restores the terminal", () => {
