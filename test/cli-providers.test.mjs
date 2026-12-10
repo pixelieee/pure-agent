@@ -138,6 +138,21 @@ describe("cli with other providers", () => {
     }
   });
 
+  test("--effort reaches OpenAI as reasoning.effort, fitted to the model's levels", async () => {
+    const done = { type: "response.completed", response: { id: "r", status: "completed", model: "gpt-5.5", output: [], usage: { input_tokens: 3, output_tokens: 2 } } };
+    const stub = await stubServer(() => ({ sse: [{ type: "response.output_text.delta", output_index: 0, delta: "ok" }, done] }));
+    try {
+      const env = { OPENAI_API_KEY: "openai-test", OPENAI_BASE_URL: stub.url };
+      for (const [model, effort] of [["gpt-5.5", "max"], ["gpt-5", "minimal"], ["gpt-6.2-astra", "xhigh"]]) {
+        const r = await run(["-j", "-C", tmp(), "-m", `openai/${model}`, "-e", effort, "hi"], env);
+        assert.equal(r.code, 0, r.err);
+      }
+      assert.deepEqual(stub.requests.filter((q) => q.url === "/v1/responses").map((q) => q.body.reasoning.effort), ["xhigh", "minimal", "xhigh"]);
+    } finally {
+      await stub.close();
+    }
+  });
+
   test("a conversation too long for the model says so plainly", async () => {
     const tooLong = { error: { message: "Your input exceeds the context window of this model. Please adjust your input and try again.", type: "invalid_request_error", param: "input", code: "context_length_exceeded" } };
     const stub = await stubServer(() => ({ status: 400, body: tooLong }));

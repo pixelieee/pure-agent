@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { Agent, LocalExecutor, ResponsesProvider, toResponsesInput } from "@pure-agent/core";
+import { Agent, fitEffort, LocalExecutor, ResponsesProvider, toResponsesInput } from "@pure-agent/core";
 import { stubServer } from "./helpers.mjs";
 
 const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-responses-")));
@@ -94,19 +94,42 @@ describe("responses provider", () => {
   test("an effort the model doesn't take is replaced by the nearest it lists, once", async () => {
     const reject = {
       status: 400,
-      body: { error: { code: "unsupported_value", message: "Unsupported value: 'max' is not supported with the 'gpt-5' model. Supported values are: 'minimal', 'low', 'medium', and 'high'.", param: "reasoning.effort", type: "invalid_request_error" } },
+      body: { error: { code: "unsupported_value", message: "Unsupported value: 'max' is not supported with the 'my-reasoner' model. Supported values are: 'minimal', 'low', 'medium', and 'high'.", param: "reasoning.effort", type: "invalid_request_error" } },
     };
     const stub = await stubServer((q) => (q.body.reasoning.effort === "max" ? reject : { sse: textTurn("ok") }));
     try {
       const events = [];
-      const agent = new Agent({ provider: provider(stub.url), executor: exec, tools: [], effort: "max", model: "gpt-5" });
+      const agent = new Agent({ provider: provider(stub.url), executor: exec, tools: [], effort: "max", model: "my-reasoner" });
       await agent.run("x", { onEvent: (e) => events.push(e.event) });
       await agent.run("y");
       assert.deepEqual(stub.requests.map((q) => q.body.reasoning.effort), ["max", "high", "high"]);
-      assert.deepEqual(events.filter((e) => e.type === "retry").map((e) => e.reason), ["retrying with effort high: gpt-5 doesn't take max"]);
+      assert.deepEqual(events.filter((e) => e.type === "retry").map((e) => e.reason), ["retrying with effort high: my-reasoner doesn't take max"]);
     } finally {
       await stub.close();
     }
+  });
+
+  test("the chosen effort reaches reasoning.effort, fitted to the levels the model's family takes", async () => {
+    const stub = await stubServer(() => ({ sse: textTurn("ok") }));
+    try {
+      const sent = [];
+      for (const [model, effort] of [["gpt-6.2-astra", "max"], ["gpt-6.2-astra", "minimal"], ["gpt-5.5", "max"], ["gpt-5.5", "medium"], ["gpt-5.1", "xhigh"], ["gpt-5", "minimal"], ["gpt-5.4-pro", "low"], ["o3", "max"], ["gpt-4.1", "high"]]) {
+        await new Agent({ provider: provider(stub.url), executor: exec, tools: [], effort, model }).run("x");
+        sent.push(stub.requests.at(-1).body.reasoning?.effort ?? "none");
+      }
+      assert.deepEqual(sent, ["max", "low", "xhigh", "medium", "high", "minimal", "medium", "high", "none"]);
+      assert.equal(stub.requests.length, 9, "no refusals to retry");
+    } finally {
+      await stub.close();
+    }
+  });
+
+  test("fitEffort: the level itself, else the highest below, else the lowest", () => {
+    assert.equal(fitEffort("xhigh", ["low", "medium", "high"]), "high");
+    assert.equal(fitEffort("minimal", ["low", "high", "max"]), "low");
+    assert.equal(fitEffort("medium", ["low", "high", "max"]), "low");
+    assert.equal(fitEffort("max", undefined), "max");
+    assert.equal(fitEffort("max", []), "max");
   });
 
   test("no reasoning setting for models that don't reason: known ones, or after the API refuses it once", async () => {
@@ -152,7 +175,7 @@ describe("responses provider", () => {
     }
   });
 
-  test("lists text models, newest first, grouped by generation, with known context windows", async () => {
+  test("lists text models, newest first, grouped by generation, with known context windows and efforts", async () => {
     const stub = await stubServer(() => ({
       body: {
         object: "list",
@@ -172,10 +195,10 @@ describe("responses provider", () => {
     }));
     try {
       assert.deepEqual(await provider(stub.url).listModels(), [
-        { id: "gpt-6.2-astra", provider: "openai", family: "gpt-6.2", reasoning: true, contextWindow: 922000, created: 1793404800 },
-        { id: "gpt-5.5", provider: "openai", family: "gpt-5.5", reasoning: true, contextWindow: 922000, created: 1776816000 },
-        { id: "gpt-5.4-mini", provider: "openai", family: "gpt-5.4", reasoning: true, contextWindow: 272000, created: 1773705600 },
-        { id: "o3", provider: "openai", family: "o3", reasoning: true, contextWindow: 200000, created: 1744761600 },
+        { id: "gpt-6.2-astra", provider: "openai", family: "gpt-6.2", reasoning: true, contextWindow: 922000, efforts: ["low", "medium", "high", "xhigh", "max"], created: 1793404800 },
+        { id: "gpt-5.5", provider: "openai", family: "gpt-5.5", reasoning: true, contextWindow: 922000, efforts: ["low", "medium", "high", "xhigh"], created: 1776816000 },
+        { id: "gpt-5.4-mini", provider: "openai", family: "gpt-5.4", reasoning: true, contextWindow: 272000, efforts: ["low", "medium", "high", "xhigh"], created: 1773705600 },
+        { id: "o3", provider: "openai", family: "o3", reasoning: true, contextWindow: 200000, efforts: ["low", "medium", "high"], created: 1744761600 },
         { id: "gpt-4.1", provider: "openai", family: "gpt-4.1", reasoning: false, contextWindow: 1047576, created: 1744316542 },
         { id: "gpt-4o", provider: "openai", family: "gpt-4", reasoning: false, contextWindow: 128000, created: 1715367049 },
         { id: "codex-next", provider: "openai", family: "codex", reasoning: true, created: 1700000000 },

@@ -18,6 +18,8 @@ export interface ModelChoice {
 }
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+/** Every level, least first, for ranking (some models also take `minimal`). */
+const SCALE = ["minimal", ...EFFORTS];
 
 /** `200k`, `1M`, `128k`; empty when unknown. */
 export function contextLabel(tokens?: number): string {
@@ -27,9 +29,8 @@ export function contextLabel(tokens?: number): string {
 
 /** `low–max` (or `minimal–max`) for a run of the standard levels, else the levels joined with `/`. */
 function effortSpan(levels: string[] = []): string {
-  const scale = ["minimal", ...EFFORTS];
-  const i = scale.indexOf(levels[0]);
-  const run = levels.length > 2 && i >= 0 && levels.every((l, k) => scale[i + k] === l);
+  const i = SCALE.indexOf(levels[0]);
+  const run = levels.length > 2 && i >= 0 && levels.every((l, k) => SCALE[i + k] === l);
   return run ? `${levels[0]}–${levels.at(-1)}` : levels.join("/");
 }
 
@@ -71,10 +72,10 @@ export class EffortRow {
    */
   setLevels(levels: string[], value = this.value): void {
     this.levels = levels;
-    const rank = EFFORTS.indexOf(value ?? "high");
+    const rank = SCALE.indexOf(value ?? "high");
     const at = levels.indexOf(value ?? "");
     let below = -1;
-    levels.forEach((l, i) => EFFORTS.indexOf(l) <= rank && (below = i));
+    levels.forEach((l, i) => SCALE.indexOf(l) <= rank && (below = i));
     this.index = at >= 0 ? at : Math.max(0, below);
   }
 

@@ -144,6 +144,11 @@ describe("tui effort and session pickers", () => {
     assert.equal(row.value, "high");
     row.key("right");
     assert.equal(row.value, "high");
+    const gpt5 = new EffortRow(["minimal", "low", "medium", "high"], "xhigh");
+    assert.equal(gpt5.value, "high", "xhigh clamps down to high");
+    gpt5.setLevels(["minimal", "low", "medium", "high"], "minimal");
+    gpt5.setLevels(["low", "medium", "high", "xhigh", "max"]);
+    assert.equal(gpt5.value, "low", "minimal clamps up to the lowest level");
     const p = new EffortPicker(look, "gpt-6.1", ["low", "medium", "high"], "medium");
     assert.deepEqual(drive(p, "\x1b[D\r"), { kind: "select", value: "low" });
     assert.deepEqual(plain(p.render(60)), ["  Effort · gpt-6.1", "  [low] medium  high         higher is slower and costs more", "  ←→ change · enter apply · esc cancel"]);

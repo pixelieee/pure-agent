@@ -13,6 +13,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import {
   Agent,
   coreTools,
+  EFFORT_LEVELS,
+  fitEffort,
   fromJSONL,
   ProviderError,
   toJSONL,
@@ -55,8 +57,9 @@ Options:
   -m, --model <id>           model id, or <provider>/<id> (openai/gpt-6.2-sol, ark/kimi-k3); for
                              anthropic also opus | sonnet | haiku | fable (default: $PURE_MODEL,
                              $ANTHROPIC_MODEL, or ${Object.entries(DEFAULT_MODELS).filter(([, m]) => m).map(([p, m]) => `${m} on ${p}`).join(", ")})
-  -e, --effort <level>       low | medium | high | xhigh | max (default: $PURE_EFFORT, else the
-                             config file, else high)
+  -e, --effort <level>       minimal | low | medium | high | xhigh | max (default: $PURE_EFFORT,
+                             else the config file, else high); a level the model doesn't take
+                             becomes the nearest one it does
   -t, --tools <list>         comma-separated (default: ${coreTools.map((t) => t.name).join(",")})
                              available: ${Object.keys(toolsByName).join(",")}; "none" for no tools
   -s, --system <text|@file>  replace the system prompt
@@ -93,7 +96,7 @@ Providers and credentials (without --provider, the first one whose credentials a
   openai-compatible  OPENAI_BASE_URL and OPENAI_API_KEY (Chat Completions), with -m
 HTTPS_PROXY / HTTP_PROXY / NO_PROXY are honoured on Node 24 and later.`;
 
-const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
+const EFFORTS = EFFORT_LEVELS;
 
 function fail(msg: string): never {
   process.stderr.write(`pure: ${msg}\n`);
@@ -547,7 +550,14 @@ async function command(name: string, arg: string): Promise<boolean> {
       break;
     case "effort":
       if (arg && !EFFORTS.includes(arg as Effort)) console.log(c.red(`effort is one of ${EFFORTS.join(", ")}`));
-      else if (arg) reconfigure({ effort: (effort = arg as Effort) }), remember({ effort });
+      else if (arg) {
+        // A level the model doesn't take becomes the nearest one it does (the highest below, else the lowest).
+        const levels = modelInfo()?.efforts;
+        effort = fitEffort(arg as Effort, levels);
+        if (effort !== arg) console.log(c.gray(`${agent.model} takes ${levels!.join(", ")}: using ${effort}`));
+        reconfigure({ effort });
+        remember({ effort });
+      }
       row("effort", effort + (compat && providerName === "anthropic" ? c.gray(" (not sent in compatible mode)") : ""));
       break;
     case "tools":
@@ -673,7 +683,7 @@ async function runTui(firstRun = false): Promise<void> {
       },
       info: () => ({
         model: `${providerName}/${agent.model}`,
-        effort: compat && providerName === "anthropic" ? undefined : effort,
+        effort: compat && providerName === "anthropic" ? undefined : fitEffort(effort, modelInfo()?.efforts),
         contextWindow: modelInfo()?.contextWindow,
       }),
       models,
