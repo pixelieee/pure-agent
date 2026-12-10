@@ -89,6 +89,13 @@ export class Editor {
     this.goal = null;
   }
 
+  /** Replace `text[start, end)` with `s` and put the cursor after it (completions). */
+  replace(start: number, end: number, s: string): void {
+    this.text = this.text.slice(0, start) + s + this.text.slice(end);
+    this.cursor = start + s.length;
+    this.goal = null;
+  }
+
   handle(e: InputEvent): EditorResult {
     if (e.kind === "reply") return null;
     if (e.kind === "paste") return this.paste(e.text), { kind: "handled" };

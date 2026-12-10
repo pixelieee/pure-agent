@@ -1,8 +1,8 @@
-// Input box demo: the editor in the bottom dock with the slash menu, submissions committed above it.
+// Input box demo: the editor in the bottom dock with the slash menu and @file list, submissions committed above it.
 //   npm run build && node packages/tui/examples/input.mjs
 // PURE_THEME=dark|light|ansi|none picks the palette (default: ask the terminal). Ctrl+C quits.
 import {
-  Completer, createTheme, detectColorLevel, detectGlyphs, detectSyncOutput, Editor, glyphs, hints, pickTheme, Screen, spread, Terminal,
+  Completer, createTheme, detectColorLevel, detectGlyphs, detectSyncOutput, Editor, glyphs, hints, pickTheme, repoFiles, Screen, spread, Terminal,
 } from "../dist/index.js";
 
 const term = new Terminal();
@@ -26,7 +26,7 @@ const COMMANDS = [
   { name: "copy", args: "[n]", description: "copy the last reply, or its n-th code block" },
   { name: "exit", description: "quit", aliases: ["quit"] },
 ];
-const menu = new Completer(editor, { look: { theme, glyphs: g }, commands: () => COMMANDS });
+const menu = new Completer(editor, { look: { theme, glyphs: g }, commands: () => COMMANDS, files: () => repoFiles(process.cwd()), onUpdate: () => draw() });
 const hint = (pairs) => hints(pairs, { theme, glyphs: g });
 
 function draw() {
@@ -39,7 +39,7 @@ function draw() {
     ? theme.fg("muted", "esc again to clear")
     : editor.mode === "shell"
       ? hint([["enter", "run"], ["backspace", "leave shell mode"]])
-      : hint([["enter", "send"], ["ctrl+j", "newline"], ["!", "shell"], ["esc esc", "clear"]]);
+      : hint([["enter", "send"], ["ctrl+j", "newline"], ["@", "files"], ["!", "shell"], ["esc esc", "clear"]]);
   screen.render([...lines, ...menu.render(width), spread(" " + left, theme.fg("muted", `ask ${g.separator} demo `), width)], cursor);
 }
 
