@@ -17,18 +17,18 @@ git clone https://github.com/pixelieee/pure-agent.git
 cd pure-agent
 npm ci --ignore-scripts
 npm run build
-node packages/code/dist/cli.js --help
+node packages/code/dist/main.js --help
 ```
 
-The command is `packages/code/dist/cli.js`. To call it as `pure`, add an alias or a small wrapper script
+The command is `packages/code/dist/main.js`. To call it as `pure`, add an alias or a small wrapper script
 on your `PATH`:
 
 ```sh
-alias pure="node $PWD/packages/code/dist/cli.js"          # bash, zsh
+alias pure="node $PWD/packages/code/dist/main.js"          # bash, zsh
 ```
 
 ```powershell
-function pure { node "$PWD\packages\code\dist\cli.js" @args }   # PowerShell profile; use the full path
+function pure { node "$PWD\packages\code\dist\main.js" @args }   # PowerShell profile; use the full path
 ```
 
 The rest of these pages write `pure`.

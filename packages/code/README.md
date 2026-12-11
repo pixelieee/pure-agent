@@ -14,7 +14,7 @@ Not on npm yet. Build it from the repository root (Node.js 20 or later):
 ```sh
 npm ci --ignore-scripts
 npm run build
-node packages/code/dist/cli.js --help
+node packages/code/dist/main.js --help
 ```
 
 [Quickstart](docs/quickstart.md) shows how to call it as `pure` and how to set a key.
