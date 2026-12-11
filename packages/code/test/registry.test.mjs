@@ -29,12 +29,12 @@ describe("command registry", () => {
   test("every command has a unique name and a summary; the menu order is fixed", () => {
     assert.deepEqual(
       COMMANDS.map((c) => c.name),
-      ["help", "model", "effort", "thinking", "tools", "status", "resume", "reset", "clear", "exit", "quit"],
+      ["help", "model", "effort", "thinking", "tools", "status", "resume", "rename", "reset", "clear", "exit", "quit"],
     );
     for (const c of COMMANDS) assert.ok(c.summary && typeof c.run === "function", c.name);
     assert.deepEqual(
       COMMANDS.filter((c) => c.whileBusy).map((c) => c.name),
-      ["help", "thinking", "tools", "status", "exit", "quit"],
+      ["help", "thinking", "tools", "status", "rename", "exit", "quit"],
     );
   });
 

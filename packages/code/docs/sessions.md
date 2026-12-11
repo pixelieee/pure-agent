@@ -58,7 +58,8 @@ The summary file holds:
 |---|---|
 | `id` | The session id |
 | `cwd` | The full working directory |
-| `title` | The first prompt, on one line, at most 200 characters |
+| `title` | The first prompt, on one line, at most 200 characters; or the name `/rename` gave it |
+| `named` | `true` when the title came from `/rename`; saving then keeps it |
 | `model` | `provider/model` at the last save |
 | `created`, `updated` | Milliseconds since the epoch |
 | `turns` | Tasks run |
