@@ -4,7 +4,7 @@
   "description": "The pure command line: interactive, one-shot, NDJSON and stdio RPC modes.",
   "license": "MIT",
   "type": "module",
-  "bin": { "pure": "dist/cli.js" },
+  "bin": { "pure": "dist/main.js" },
   "files": ["dist", "assets"],
   "scripts": { "test": "node --test --test-timeout=60000 test/*.test.mjs" },
   "repository": { "type": "git", "url": "https://github.com/pixelieee/pure-agent", "directory": "packages/code" },

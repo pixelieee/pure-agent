@@ -1,0 +1,199 @@
+#!/usr/bin/env node
+// pure — Pure Code's command, and its composition root: parse the arguments, build the settings and the
+// session, pick a mode. The only module with side effects at import time.
+//   pure                     interactive
+//   pure "task"              one task, human-readable
+//   pure --json "task"       one task, events as NDJSON (task may also come on stdin)
+//   pure --rpc               long-lived stdio JSON-lines protocol for IDEs and harnesses
+import fs from "node:fs";
+import path from "node:path";
+import { createProvider, EFFORT_LEVELS, resolveModel, useEnvProxy, type Effort, type Provider, type ProviderName } from "@pure-agent/ai";
+import { fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
+import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTools } from "./cli/args.js";
+import { loadCredentials } from "./config/credentials.js";
+import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
+import { pureHome } from "./config/paths.js";
+import { selectProvider } from "./config/providers.js";
+import { loadConfig } from "./config/settings.js";
+import { readStdin, type ModeContext } from "./modes/context.js";
+import { printPortrait } from "./modes/interactive/banner.js";
+import { runInteractive } from "./modes/interactive/index.js";
+import { askOnLine, LineInput } from "./modes/interactive/lines.js";
+import { runJson } from "./modes/json.js";
+import { runPrint } from "./modes/print.js";
+import { PrettyRenderer } from "./modes/render.js";
+import { runRpc } from "./modes/rpc.js";
+import { AgentSession } from "./session/agent-session.js";
+import { SessionStore } from "./session/store.js";
+
+const EFFORTS = EFFORT_LEVELS;
+
+function fail(msg: string): never {
+  process.stderr.write(`pure: ${msg}\n`);
+  process.exit(2);
+}
+
+const { opt, positionals } = (() => {
+  try {
+    return parseArgs();
+  } catch (err) {
+    fail((err as Error).message);
+  }
+})();
+
+if (opt.help) {
+  console.log(HELP);
+  process.exit(0);
+}
+if (opt.banner) await printPortrait().then(() => process.exit(0));
+
+// ---------- configuration ----------
+
+const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "pretty";
+// Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
+// Keys saved by the first-run setup (only when the user chose to); the environment wins.
+loadCredentials(pureHome(), process.env);
+const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), (msg) => process.stderr.write(`pure: ${msg}\n`));
+const effort = (opt.effort ?? (process.env.PURE_EFFORT || config.effort) ?? "high") as Effort;
+if (!EFFORTS.includes(effort)) fail(`${opt.effort ? "--effort" : process.env.PURE_EFFORT ? "PURE_EFFORT" : "effort in the config file"} must be one of ${EFFORTS.join(", ")} (got "${effort}")`);
+/** The value, or exit with its error. */
+const check = <T>(f: () => T): T => {
+  try {
+    return f();
+  } catch (err) {
+    fail((err as Error).message);
+  }
+};
+const maxTurns = check(() => parseMaxTurns(opt["max-turns"]));
+const tools: Tool[] = check(() => parseTools(opt.tools));
+const allowed = check(() => parseAllow(opt.yes, opt.allow));
+
+let system = opt.system;
+if (system?.startsWith("@")) {
+  try {
+    system = fs.readFileSync(system.slice(1), "utf8");
+  } catch {
+    fail(`cannot read ${system.slice(1)}`);
+  }
+}
+
+let log: LogEvent[] | undefined;
+if (opt.session && fs.existsSync(opt.session)) {
+  try {
+    log = fromJSONL(fs.readFileSync(opt.session, "utf8"));
+  } catch {
+    fail(`${opt.session} is not a valid session log`);
+  }
+}
+
+// Interactive sessions are saved under ~/.pure/sessions/<project>/ unless --session names a file.
+const store = new SessionStore(pureHome(), path.resolve(opt.cwd ?? "."));
+/** A saved session to continue (-c, --resume), drawn once by the TUI. */
+let resumed: { id: string; created: number } | undefined;
+if (!opt.session && (opt.continue || opt.resume)) {
+  const meta = opt.resume ? store.find(opt.resume) : store.list()[0];
+  if (!meta) fail(opt.resume ? `no saved session "${opt.resume}" for this directory (pure -c continues the latest)` : "no saved session for this directory yet");
+  try {
+    log = store.load(meta.id);
+  } catch {
+    fail(`session ${meta.id} cannot be read`);
+  }
+  resumed = { id: meta.id, created: meta.created };
+}
+
+const env = process.env;
+useEnvProxy(); // HTTPS_PROXY etc., where Node supports it
+/** Where Anthropic credentials come from (see endpoint.ts); checked once at startup. */
+const credentials = await credentialSource();
+let providerName: ProviderName;
+let provider: Provider | undefined;
+let model: string;
+let providerWhy: string;
+try {
+  // The config's provider and model rank below PURE_PROVIDER and PURE_MODEL, and count only while the
+  // provider's key is there (a key given for one session in the setup is gone next time).
+  const keyed = (p?: string) => (p === "ark" ? !!(env.ARK_API_KEY || env.VOLCENGINE_API_KEY) : p === "openai" || p === "openai-compatible" ? !!env.OPENAI_API_KEY : true);
+  if (!keyed(config.provider)) delete config.provider, delete config.model;
+  const saved = { PURE_PROVIDER: config.provider, PURE_MODEL: config.model && (config.provider ? `${config.provider}/${config.model}` : config.model) };
+  const sel = selectProvider({ provider: opt.provider, model: opt.model }, { ...env, PURE_PROVIDER: env.PURE_PROVIDER || saved.PURE_PROVIDER, PURE_MODEL: env.PURE_MODEL || saved.PURE_MODEL }, credentials !== null);
+  if (!sel.model) fail(`the ${sel.provider} provider needs a model: -m <id>`);
+  [providerName, providerWhy] = [sel.provider, sel.why];
+  model = sel.provider === "anthropic" ? resolveModel(sel.model) : sel.model;
+  provider = createProvider(sel.provider, env);
+} catch (err) {
+  fail((err as Error).message);
+}
+// Compatible mode is an Anthropic-protocol setting: other providers ignore it.
+const compatWhy = providerName === "anthropic" ? compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) : null;
+const compat = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) !== null;
+// Said once on stderr in every mode, so a run with a weaker request is never silent.
+if (compatWhy) process.stderr.write(compatNotice(compatWhy) + "\n");
+
+const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && process.stdout.isTTY === true;
+
+/** What the modes share (see modes/context.ts); made once the session exists. */
+let context: ModeContext | undefined;
+const canUseTool: CanUseTool = (call, tool, signal) => (allowed.has(tool.permission) ? true : context!.approve(call, tool, signal));
+
+/** Ctrl+C: interrupt the running task, or quit. */
+function onInterrupt() {
+  if (context?.current) context.current.send({ type: "interrupt" });
+  else {
+    context?.lines.menu?.hide();
+    process.exit(130);
+  }
+}
+process.on("SIGINT", onInterrupt);
+
+// ---------- agent ----------
+
+// Commands don't inherit variables that look like secrets (see LocalExecutor), except these.
+const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
+
+let session: AgentSession;
+try {
+  const executor = passEnv.length ? new LocalExecutor(opt.cwd ?? process.cwd(), { passSecrets: passEnv }) : undefined;
+  session = new AgentSession({
+    agent: { system, tools, cwd: opt.cwd, ...(executor ? { executor } : {}), maxTurns, canUseTool, showThinking: !opt["no-thinking"] },
+    provider: providerName,
+    api: provider,
+    providerWhy,
+    model,
+    effort,
+    compat,
+    env,
+    store,
+    file: opt.session,
+    resume: log && { log, ...resumed, draw: !!resumed },
+  });
+} catch (err) {
+  fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));
+}
+const ctx: ModeContext = (context = {
+  mode,
+  opt,
+  env,
+  config,
+  session,
+  allowed,
+  compat,
+  credentials,
+  current: null,
+  interactive: false,
+  // Write/exec calls --allow doesn't cover: asked on the line prompt in a terminal (below), denied without one.
+  // RPC and the TUI set their own.
+  approve: () => false,
+  renderer: new PrettyRenderer("agent"),
+  lines: new LineInput(onInterrupt),
+});
+if (interactiveTTY) ctx.approve = askOnLine(ctx);
+
+// ---------- run ----------
+
+if (mode === "rpc") await runRpc(ctx);
+let task = positionals.join(" ").trim();
+if (!task && !process.stdin.isTTY) task = await readStdin();
+if (task) await (mode === "json" ? runJson(ctx, task) : runPrint(ctx, task));
+if (mode === "json") fail("--json needs a task (as an argument or on stdin)");
+await runInteractive(ctx);
+

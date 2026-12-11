@@ -13,7 +13,7 @@ process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("nod
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
-const cli = path.join(root, "packages/code/dist/cli.js");
+const cli = path.join(root, "packages/code/dist/main.js");
 
 // A fake Messages API on localhost. `reply` decides each response from the request body.
 let reply = () => ({ text: "hi" });

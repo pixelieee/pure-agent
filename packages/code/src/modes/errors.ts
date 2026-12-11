@@ -1,0 +1,38 @@
+// Errors from a run, in words the user can act on: which variable or host to check, and what to try.
+import { anthropicFailure, ProviderError } from "@pure-agent/ai";
+import { apiHost, suggestCompat } from "../config/endpoint.js";
+import type { ModeContext } from "./context.js";
+
+const FIX_CREDENTIALS = "set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), or run `ant auth login`";
+
+/** A 400 that means the conversation outgrew the model, in the words of OpenAI, Ark's models and Anthropic. */
+const TOO_LONG = /context_length_exceeded|context (window|length)|maximum context|prompt is too long|input (is )?too long/i;
+
+export function describeError(ctx: Pick<ModeContext, "session" | "interactive" | "credentials" | "compat">, err: unknown): string {
+  const { interactive, credentials } = ctx;
+  const status = (err as { status?: number })?.status;
+  if (status === 400 && TOO_LONG.test((err as Error).message))
+    return `the conversation no longer fits ${ctx.session.model}'s context window${interactive ? " — /reset starts over" : ""} (${(err as Error).message})`;
+  if (err instanceof ProviderError) {
+    const key = err.provider === "ark" ? "ARK_API_KEY" : "OPENAI_API_KEY";
+    if (err.status === 401 || err.status === 403) return `${err.message} — check ${key}`;
+    if (err.status === 404 && /model/i.test(err.message) && interactive) return `${err.message} — /model lists the models`;
+    return err.message;
+  }
+  // Name the host, so a wrong ANTHROPIC_BASE_URL is obvious.
+  const host = apiHost();
+  const kind = anthropicFailure(err);
+  const { message } = err as Error;
+  if (kind === "authentication") {
+    const fix = credentials === "ant profile" ? "the `ant auth login` profile was rejected; run `ant auth login` again" : credentials ? `check ${credentials}` : FIX_CREDENTIALS;
+    return `authentication failed at ${host} — ${fix}`;
+  }
+  if (kind === "connection") return `cannot reach ${host} (${message}) — check ANTHROPIC_BASE_URL and the network`;
+  if (kind === "rate_limit") return "rate limited — try again shortly";
+  // Another endpoint rejecting a field it doesn't know: the full request was sent.
+  if (kind === "bad_request" && suggestCompat(status, message, ctx.compat))
+    return `API error 400 from ${host}: ${message} — this endpoint may not accept Anthropic-only fields; try --compat (or PURE_COMPAT=1)`;
+  if (kind === "bad_request" || kind === "api") return `API error ${status ?? ""} from ${host}: ${message}`;
+  if (kind === "no_credentials") return `no credentials for ${host} — ${FIX_CREDENTIALS}`;
+  return err instanceof Error ? err.message : String(err);
+}

@@ -10,7 +10,7 @@ import { after, before, describe, test } from "node:test";
 import { loadConfig, readConfig, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const cli = path.join(root, "packages/code/dist/cli.js");
+const cli = path.join(root, "packages/code/dist/main.js");
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-cfg-")));
 const write = (file, value) => (fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value)));
 

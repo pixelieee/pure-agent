@@ -12,7 +12,7 @@ import { stubServer } from "../../../test/helpers.mjs";
 process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "pure-home-"));
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const cli = path.join(root, "packages/code/dist/cli.js");
+const cli = path.join(root, "packages/code/dist/main.js");
 const { createProvider, endpointLabel, splitModel } = await import("@pure-agent/ai");
 const { groupModels, modelLines, selectProvider, tokens } = await import(
   "file:///" + path.join(root, "packages/code/dist/config/providers.js")

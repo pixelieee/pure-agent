@@ -10,7 +10,7 @@ import { after, before, describe, test } from "node:test";
 import { newId, projectDir, replay, SessionStore } from "../dist/session/store.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const cli = path.join(root, "packages/code/dist/cli.js");
+const cli = path.join(root, "packages/code/dist/main.js");
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-sess-")));
 
 const user = (content) => ({ type: "user", content });
