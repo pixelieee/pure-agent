@@ -82,14 +82,14 @@ describe("tui editor", () => {
     assert.deepEqual(marks.view(12).plain.slice(1, -1), ["❯ 一二三四", "  五，六七八", "  九。"], "kinsoku: no row starts with ， or 。");
   });
 
-  test("newline keys: Shift+Enter (win32-input-mode), Ctrl+J, Alt+Enter, backslash+Enter", () => {
+  test("newline keys: Shift+Enter (win32-input-mode), Ctrl+J, backslash+Enter; Alt+Enter is not one", () => {
     const { ed, feed } = editor();
     feed("a");
     feed("\x1b[13;28;13;1;16;1_", "win32"); // Shift+Enter as a win32-input-mode record
     feed("b\nc\x1b\rd\\\re");
-    assert.equal(ed.text, "a\nb\nc\nd\ne");
+    assert.equal(ed.text, "a\nb\ncd\ne");
     const r = feed("\r");
-    assert.deepEqual(r, { kind: "submit", text: "a\nb\nc\nd\ne", display: "a\nb\nc\nd\ne", mode: "prompt" });
+    assert.deepEqual(r, { kind: "submit", text: "a\nb\ncd\ne", display: "a\nb\ncd\ne", mode: "prompt" });
     assert.equal(ed.text, "");
   });
 

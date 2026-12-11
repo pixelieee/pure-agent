@@ -144,11 +144,12 @@ describe("tui status line", () => {
   test("idle and busy left sides", () => {
     assert.match(stripAnsi(statusLine(info, 100, plain)), /^\? for shortcuts {2,}ask · ark\/doubao-seed · high · ctx 12% · 14\.3k tok · \$0\.04$/);
     const busy = (w, legacy) => stripAnsi(statusLine({ ...info, keys: busyKeys(legacy) }, w, plain));
-    assert.match(busy(120), /^enter queue · ctrl\+enter steer · ctrl\+shift\+enter interrupt & send · esc stop {2,}ask · ark\/doubao-seed/);
-    assert.match(busy(79), /^enter queue · ctrl\+enter steer · ctrl\+shift\+enter interrupt · esc stop {2,}ask$/);
+    assert.match(busy(120), /^enter queue · ctrl\+enter steer · alt\+enter interrupt & send · esc stop {2,}ask · ark\/doubao-seed/);
+    assert.match(busy(79), /^enter queue · ctrl\+enter steer · alt\+enter interrupt & send · esc stop {2,}ask$/);
+    assert.match(busy(68), /^enter queue · ctrl\+enter steer · alt\+enter interrupt · esc stop {2,}ask$/);
     assert.match(busy(60), /^enter queue · ctrl\+enter steer · esc stop {2,}ask$/);
-    assert.match(busy(79, true), /^enter queue · tab steer · esc stop · esc enter interrupt & send {2,}ask/);
-    for (const w of [60, 79, 120]) assert.ok(stringWidth(busy(w)) <= w);
+    assert.match(busy(79, true), /^enter queue · alt\+enter interrupt & send · esc stop {2,}ask/);
+    for (const w of [60, 68, 79, 120]) assert.ok(stringWidth(busy(w)) <= w);
     assert.match(stripAnsi(statusLine({ ...info, notice: "press ctrl+c again to exit" }, 100, plain)), /^press ctrl\+c again to exit/);
   });
 
@@ -185,7 +186,9 @@ describe("tui status line", () => {
     assert.match(stripAnsi(narrow[0]), /^ {2}enter +send · queue if busy$/);
     const at80 = shortcutsSheet(79, plain).map(stripAnsi);
     assert.ok(at80.length <= 8 && at80.every((r) => stringWidth(r) <= 79), at80.join("\n"));
-    assert.match(at80.join("\n"), /ctrl\+shift\+enter +interrupt & send/);
-    assert.match(shortcutsSheet(119, plain, shortcuts(true)).map(stripAnsi).join("\n"), /tab +steer if busy[\s\S]*esc enter +interrupt & send/);
+    assert.match(at80.join("\n"), /alt\+enter +interrupt & send/);
+    const legacy = shortcutsSheet(119, plain, shortcuts(true)).map(stripAnsi).join("\n");
+    assert.match(legacy, /alt\+enter +interrupt & send/);
+    assert.doesNotMatch(legacy, /steer|shift\+enter/);
   });
 });
