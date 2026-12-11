@@ -9,6 +9,7 @@ Enter runs. Commands work in the TUI and in `--plain` mode. They are not availab
 | `/help` | List the commands and the key shortcuts | Yes |
 | `/model [id]` | Pick a model, or switch to `id` | Waits |
 | `/effort [level]` | Pick the effort, or set it to `level` | Waits |
+| `/provider` | Set a provider's endpoint and key, or add a provider | Waits |
 | `/view [setting value]` | Pick how thinking, tool output and colours show, or set one | Yes |
 | `/status` | Model, usage, cache hits and context | Yes |
 | `/tools` | List the tools the agent can use | Yes |
@@ -59,6 +60,23 @@ it, else the lowest the model takes, and says so. The choice is written to `~/.p
 
 With an Anthropic-compatible endpoint in compatible mode, effort is not sent; the picker and `/status` say
 so.
+
+## /provider
+
+Lists Volcengine Ark, OpenAI and your own providers, each with whether its key is set and whether it uses
+its own endpoint (never the URL or the key). Pick one to set its base URL and key, or **Add a provider…** for
+a name, an API (Chat Completions, Responses or Anthropic Messages), a base URL, a key and a default model.
+One field at a time; Enter on an empty field keeps what is there, Esc goes back a step.
+
+The key is typed or pasted hidden: it is never drawn, never goes into the prompt history, the transcript or
+the session log. The last step asks where to keep it:
+
+- **Save it**: keys and a built-in provider's endpoint go to `~/.pure/credentials.json` (private to you), a
+  new provider to `providers` in `~/.pure/config.json` with `keyEnv` set to `<NAME>_API_KEY`.
+- **This session only**: nothing is written to disk.
+
+pure then switches to that provider (its default model, or the model picker when it has none). The
+environment still wins over the saved file. In `--plain` mode, `/provider` says where to set them instead.
 
 ## /view
 

@@ -108,20 +108,30 @@ describe("start screen", () => {
     assert.match(b.markLine(b.WORDMARK[2], "light", "truecolor"), /\x1b\[38;2;154;116;36m▄\x1b\[39m$/);
   });
 
-  test("the card is as wide as what it holds, up to the window", () => {
+  test("the card fills the window; wide, tips and recent sessions get their own pane", () => {
     const short = [
       { text: "Pure Code", note: "v0.1.0", tone: "title" },
       { text: "gpt-6.2-sol", note: "· openai · effort high" },
     ];
-    const card = b.bannerLines(short, screen(160, 40), plain, { tips: "? shortcuts" });
-    const w = 4 + 26 + 4 + "gpt-6.2-sol · openai · effort high".length;
+    const extras = { tips: "/model switch model · ? shortcuts", recent: [{ title: "fix the test", when: "1d ago" }] };
+    const card = b.bannerLines(short, screen(160, 40), plain, extras);
     assert.ok(
-      card.every((l) => [...l].length === w + 2),
+      card.every((l) => [...l].length === 159),
       card.join("\n"),
     );
-    assert.equal(card[3], "│  " + b.WORDMARK[1].padEnd(30) + "gpt-6.2-sol · openai · effort high  │");
-    const wide = b.bannerLines(info, screen(160, 40), plain);
-    assert.equal([...wide[0]].length, 100, "at most 100 columns");
+    const left = 26 + 4 + 34; // the wordmark, the gap, the widest info line
+    assert.equal(
+      card[2],
+      "│  " + b.WORDMARK[0].padEnd(30) + "Pure Code v0.1.0".padEnd(left - 30) + "   │   " + "Tips".padEnd(153 - left - 7) + "  │",
+    );
+    assert.match(card[3], / {3}│ {3}\/model switch model +│$/);
+    assert.match(card[4], / {3}│ {3}\? shortcuts +│$/);
+    assert.match(card[6], / {3}│ {3}Recent +│$/);
+    assert.match(card[7], / {3}│ {3}fix the test · 1d ago +│$/);
+    // Too narrow for the info uncut beside a pane: one pane, still the window's width.
+    const one = b.bannerLines(short, screen(90, 40), plain, extras);
+    assert.ok(one.every((l) => [...l].length === 89));
+    assert.ok(one.some((l) => /│ {2}Tips {4}\/model switch model · \? shortcuts +│/.test(l)));
   });
 
   test("small windows get one header line, plus warnings", () => {

@@ -177,6 +177,13 @@ describe("first-run keys", async () => {
     const env = { OPENAI_API_KEY: "from-env" };
     loadCredentials(home, env);
     assert.deepEqual(env, { OPENAI_API_KEY: "from-env", ARK_API_KEY: "ark-1" });
+    // /provider saves endpoints and other providers' keys too; nothing else is read from the file.
+    saveCredential(home, "ARK_BASE_URL", "https://gateway.test/v3");
+    saveCredential(home, "LOCAL_API_KEY", "l-1");
+    saveCredential(home, "NODE_OPTIONS", "--require evil");
+    const more = {};
+    loadCredentials(home, more);
+    assert.deepEqual(Object.keys(more).sort(), ["ARK_API_KEY", "ARK_BASE_URL", "LOCAL_API_KEY", "OPENAI_API_KEY"]);
     const none = {};
     loadCredentials(tmp(), none);
     assert.deepEqual(none, {}, "no file, no keys");

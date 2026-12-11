@@ -97,7 +97,8 @@ export class AgentSession {
   private readonly base: AgentSessionOptions["agent"];
   private readonly env: Env;
   private readonly modelCache?: string;
-  readonly providers?: CustomProviders;
+  /** The user's own providers; /provider adds to them. */
+  providers: CustomProviders;
   /** A loaded log the front end should draw once (after -c, --resume or /resume). */
   private pendingReplay: LogEvent[] | null = null;
   private catalog: Promise<ModelEntry[]> | null = null;
@@ -107,7 +108,7 @@ export class AgentSession {
     this.base = o.agent;
     this.env = o.env;
     this.modelCache = o.modelCache;
-    this.providers = o.providers;
+    this.providers = { ...o.providers };
     this.providerName = o.provider;
     this.providerWhy = o.providerWhy;
     this.effort = o.effort;

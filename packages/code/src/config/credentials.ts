@@ -20,7 +20,10 @@ export function envHelp(provider: SetupProvider, platform: string): string[] {
 /** Saved keys: ~/.pure/credentials.json, only when the user chose it in setup. */
 export const credentialsFile = (home: string) => path.join(home, "credentials.json");
 
-/** Put saved keys into `env` where it has none; the environment always wins. */
+/** What the credentials file may set: the providers' keys, and *_API_KEY and *_BASE_URL variables (/provider). */
+const SAVED = /^[A-Z][A-Z0-9_]*_(API_KEY|BASE_URL)$/;
+
+/** Put saved keys (and endpoints) into `env` where it has none; the environment always wins. */
 export function loadCredentials(home: string, env: Record<string, string | undefined>): void {
   let saved: unknown;
   try {
@@ -28,10 +31,8 @@ export function loadCredentials(home: string, env: Record<string, string | undef
   } catch {
     return;
   }
-  for (const name of Object.values(KEY_VARS)) {
-    const v = (saved as Record<string, unknown> | null)?.[name];
-    if (typeof v === "string" && v && !env[name]) env[name] = v;
-  }
+  if (!saved || typeof saved !== "object") return;
+  for (const [name, v] of Object.entries(saved)) if (SAVED.test(name) && typeof v === "string" && v && !env[name]) env[name] = v;
 }
 
 /** Save one key, readable only by the user (0600; on Windows the file sits in the user's profile). */

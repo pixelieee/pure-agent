@@ -3,15 +3,15 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DEFAULT_MODELS, endpointLabel, fitEffort } from "@pure-agent/ai";
+import { DEFAULT_MODELS, endpointLabel, fitEffort, hasKey, type CustomProvider } from "@pure-agent/ai";
 import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel, tilde } from "../../commands/shared.js";
 import { parseLine } from "../../commands/parse.js";
-import { KEY_VARS, saveCredential } from "../../config/credentials.js";
+import { credentialsFile, KEY_VARS, saveCredential } from "../../config/credentials.js";
 import { baseURL } from "../../config/endpoint.js";
 import { pureHome } from "../../config/paths.js";
-import { userConfigFile } from "../../config/settings.js";
+import { readConfig, saveUserConfig, userConfigFile } from "../../config/settings.js";
 import type { ModeContext } from "../context.js";
 import { describeError } from "../errors.js";
 import { printOutput } from "../print.js";
@@ -161,6 +161,59 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         return [...out, `provider ${name} saved to ${tilde(userConfigFile(pureHome()))}; now pick the default model`];
       },
       saveView: (view) => remember(quiet, view),
+      providers: () => ({
+        list: [
+          { name: "ark", label: "Volcengine Ark", builtin: true, keySet: hasKey("ark", env), ownURL: !!env.ARK_BASE_URL },
+          { name: "openai", label: "OpenAI", builtin: true, keySet: hasKey("openai", env), ownURL: !!env.OPENAI_BASE_URL },
+          ...Object.keys(session.providers).map((name) => ({
+            name,
+            label: name,
+            builtin: false,
+            keySet: hasKey(name, env, session.providers),
+            ownURL: true,
+          })),
+        ],
+        credentialsFile: tilde(credentialsFile(pureHome())),
+      }),
+      configureProvider: async (r) => {
+        const home = pureHome();
+        const vars: Record<string, string> = {};
+        let spec: CustomProvider | undefined;
+        if (r.builtin) {
+          const [url, key] = r.name === "ark" ? ["ARK_BASE_URL", "ARK_API_KEY"] : ["OPENAI_BASE_URL", "OPENAI_API_KEY"];
+          if (r.baseURL) vars[url] = r.baseURL;
+          if (r.key) vars[key] = r.key;
+        } else {
+          const was = session.providers[r.name];
+          const keyEnv = was?.keyEnv ?? (r.key ? `${r.name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY` : undefined);
+          spec = {
+            api: r.api ?? was?.api ?? "chat",
+            baseURL: r.baseURL ?? was?.baseURL ?? "",
+            ...(keyEnv ? { keyEnv } : {}),
+            ...((r.model ?? was?.model) ? { model: r.model ?? was?.model } : {}),
+          };
+          if (r.key && keyEnv) vars[keyEnv] = r.key;
+          session.providers[r.name] = spec;
+        }
+        Object.assign(env, vars);
+        const lines: string[] = [];
+        const what = [r.baseURL || spec ? "endpoint" : "", r.key ? "key" : ""].filter(Boolean).join(" and ") || "settings";
+        if (r.save) {
+          for (const [name, value] of Object.entries(vars)) saveCredential(home, name, value);
+          if (spec) saveUserConfig(home, { providers: { ...readConfig(userConfigFile(home)).providers, [r.name]: spec } });
+          lines.push(
+            `${r.name}: ${what} saved` +
+              (Object.keys(vars).length ? ` · ${Object.keys(vars).join(", ")} in ${tilde(credentialsFile(home))}` : "") +
+              (spec ? ` · the provider in ${tilde(userConfigFile(home))}` : ""),
+          );
+        } else lines.push(`${r.name}: ${what} set for this session only; nothing was written to disk`);
+        session.forgetModels();
+        const model = spec ? spec.model : DEFAULT_MODELS[r.name as keyof typeof DEFAULT_MODELS];
+        if (!model) return { lines: [...lines, "now pick its model"], pick: true };
+        if (!switchModel(ctx, quiet, `${r.name}/${model}`, true)) throw new Error(`cannot use ${r.name}`);
+        remember(quiet, { provider: r.name, model: session.model });
+        return { lines: [...lines, `using ${session.label}; /model picks another`], pick: false };
+      },
       efforts: () => (session.effortOff ? undefined : session.modelInfo()?.efforts),
       command: (name, arg, out) => runCommand(ctx, out, name, arg),
       sessions: () => ({
