@@ -8,6 +8,7 @@ session. Key bindings cannot be changed yet.
 | Key | Idle | While a task runs |
 |---|---|---|
 | Enter | Send | Queue the message: it is sent as the next task, after this one |
+| Enter twice | Send | Interrupt and send: the first Enter queues the message, the second (on the empty input) stops the task and sends the queue at once |
 | Ctrl+Enter | Send | Steer: add the message to the running task at its next step |
 | Esc | Twice on a non-empty input: clear it | Stop the task. What you typed stays; Enter then sends it as the next task |
 | Ctrl+C | Clear the input; on an empty input, twice within 2 s: quit | Stop the task |
@@ -15,8 +16,8 @@ session. Key bindings cannot be changed yet.
 | Up | On an empty input: the previous prompt | On an empty input: take the last queued message back to edit |
 
 A steer is delivered when the current model step ends, before the next one starts. A queued message waits
-for the whole task. To stop the task and send something else instead, press Esc, then Enter. There is no
-Alt+Enter key: Windows Terminal uses it for full screen. When the task ends, queued messages, and steers it did not take, are sent together
+for the whole task. To stop the task and send something else instead, type it and press Enter twice (or Esc,
+then Enter). There is no Alt+Enter key: Windows Terminal uses it for full screen. When the task ends, queued messages, and steers it did not take, are sent together
 as one new task.
 
 ## Modes and settings

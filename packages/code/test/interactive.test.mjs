@@ -130,7 +130,7 @@ describe("cli interactive", () => {
     assert.deepEqual(t.tasks, ["hello"]);
     assert.match(
       await t.screen(),
-      /❯ hello[\s\S]*\n[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\n─+\n❯[\s\S]*\nenter queue for after · ctrl\+enter steer now · esc stop · ↑ edit queued/,
+      /❯ hello[\s\S]*\n[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\n─+\n❯[\s\S]*\nenter queue for after · enter enter send now · ctrl\+enter steer now · esc stop · ↑ edit queued/,
     );
     t.runs[0].push({ type: "text", delta: "Hi there." });
     t.runs[0].push({ type: "model_response", message: { usage: { input_tokens: 9000, output_tokens: 1000 } } });
@@ -237,7 +237,7 @@ describe("cli interactive", () => {
     let s = await t.screen();
     assert.match(
       s,
-      /\n {2}↳ steer · next step: also this\n {2}↳ steer · next step: and that\n {2}↳ queued · after this task \(↑ edits\): then x\n {2}↳ queued · after this task \(↑ edits\): then y\n─/,
+      /\n {2}↳ steer · next step: also this\n {2}↳ steer · next step: and that\n {2}↳ queued · after this task \(enter sends now · ↑ edits\): then x\n {2}↳ queued · after this task \(enter sends now · ↑ edits\): then y\n─/,
     );
     t.runs[0].push({ type: "user", content: "also this", steer: true });
     s = await t.screen();
@@ -253,6 +253,30 @@ describe("cli interactive", () => {
     await t.screen();
     assert.deepEqual(t.tasks, ["first", "then x\n\nthen y and z"], "queued messages go together, after the task");
     assert.match(await t.screen(), /❯ then x {3,}queued/, "with the queued tag");
+  });
+
+  test("enter twice interrupts and sends: the queue goes at once", async () => {
+    const t = setup();
+    await t.type("first\r");
+    await t.type("\r"); // Enter on the empty input with nothing queued: nothing
+    assert.deepEqual(t.runs[0].sent, []);
+    await t.type("also\x1b[13;5u"); // a steer alone is not a queue
+    await t.type("\r");
+    assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "also" }]);
+    await t.type("now this\r");
+    assert.match(await t.screen(), /queued · after this task \(enter sends now · ↑ edits\): now this/);
+    await t.type("\r"); // the second Enter
+    assert.deepEqual(t.runs[0].sent.at(-1), { type: "interrupt" });
+    assert.match(await t.screen(), /sending now · stopping the task: now this/);
+    t.runs[0].end("interrupted");
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first", "also\n\nnow this"], "the steer the run did not take goes too");
+    assert.doesNotMatch(await t.screen(), /❯ also {3,}queued/, "sent now, not queued");
+    t.runs[1].end();
+    await t.screen();
+    await t.type("again\r");
+    assert.deepEqual(t.tasks, ["first", "also\n\nnow this", "again"], "idle: Enter just sends");
+    assert.doesNotMatch(await t.screen(), /sending now/);
   });
 
   test("esc then enter interrupts and sends; idle ctrl+enter just sends; alt+enter is not a key", async () => {

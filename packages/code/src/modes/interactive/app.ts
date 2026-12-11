@@ -188,6 +188,8 @@ export class Interactive {
    * and queued ones (sent together as the next task).
    */
   private pending: { kind: "steer" | "queue"; text: string }[] = [];
+  /** Enter on the empty input stopped the task so the queue goes now (see keymap.ts). */
+  private sendingNow = false;
   private rules: { prefix: string; exact: boolean }[] = [];
   private allowedTools = new Set<string>();
   private readonly completer: Completer;
@@ -369,8 +371,9 @@ export class Interactive {
       this.approvals = [];
       // Queued messages and steers the run did not take (it was interrupted): together, the next task.
       const rest = this.pending.map((p) => p.text).join("\n\n");
-      this.transcript.queuedNext = this.pending.some((p) => p.kind === "queue");
+      this.transcript.queuedNext = !this.sendingNow && this.pending.some((p) => p.kind === "queue");
       this.pending = [];
+      this.sendingNow = false;
       if (rest) this.startTask(rest);
       this.draw();
     }
@@ -700,6 +703,13 @@ export class Interactive {
       case "shortcuts":
         if (ed.empty) return void (this.sheet = !sheet);
         break;
+      case undefined:
+        // The second Enter: on the empty input, with a message queued, stop the task and send the queue now.
+        if (k.name === "enter" && !k.ctrl && !k.alt && !k.shift && ed.empty && !menu && this.run && this.pending.some((p) => p.kind === "queue")) {
+          this.sendingNow = true;
+          return this.interrupt();
+        }
+        break;
       // While busy Ctrl+Enter steers; when idle it just sends. It is Enter to the editor.
       case "steer":
         k = { ...k, ctrl: false, alt: false, shift: false };
@@ -783,7 +793,12 @@ export class Interactive {
     }
     if (this.run) rows.push(this.phase(this.run.start));
     for (const p of this.pending) {
-      const label = p.kind === "steer" ? "steer · next step:" : "queued · after this task (↑ edits):";
+      const label =
+        p.kind === "steer"
+          ? "steer · next step:"
+          : this.sendingNow
+            ? "sending now · stopping the task:"
+            : "queued · after this task (enter sends now · ↑ edits):";
       const row = truncate(`  ${g.followUp} ${label} ${p.text.replace(/\s+/g, " ")}`, w, g.ellipsis);
       rows.push(p.kind === "steer" ? t.fg("accent", row) : t.fg("muted", row));
     }

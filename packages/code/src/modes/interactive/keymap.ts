@@ -5,13 +5,14 @@
 // send the main key (`fallback`): Alt+M for Shift+Tab, which some Windows consoles swallow, and `\` then
 // Enter for Shift+Enter, which legacy terminals send as plain Enter.
 //
-// No Alt+Enter: Windows Terminal takes it for full screen. To interrupt and send, Esc stops the task and
-// Enter sends what is typed: it is queued until the stop lands, then sent as the next task.
+// No Alt+Enter: Windows Terminal takes it for full screen. To interrupt and send, press Enter twice: the
+// first queues the message, the second (on the now empty input) stops the task and sends the queue at once.
 import type { Key } from "@pure-agent/tui";
 
 export type Intent =
   | "send"
   | "steer"
+  | "interrupt-send"
   | "newline"
   | "stop"
   | "history"
@@ -43,6 +44,7 @@ export interface Binding {
 export const KEYMAP: readonly Binding[] = [
   { intent: "send", key: "enter", does: "send · queue if busy", editor: true },
   { intent: "steer", key: "ctrl+enter", does: "steer if busy", only: "kitty" },
+  { intent: "interrupt-send", key: "enter enter", does: "interrupt & send if busy", editor: true },
   { intent: "newline", key: "shift+enter", does: "newline", editor: true, only: "kitty" },
   { intent: "newline", key: "\\ enter", does: "newline", editor: true, fallback: true, only: "legacy" },
   { intent: "stop", key: "esc", does: "interrupt" },
@@ -88,14 +90,17 @@ export function busyKeys(legacy = false): [string, string][][] {
   const stop: [string, string] = [keyOf("stop", legacy)!, "stop"];
   const steer = keyOf("steer", legacy);
   const edit: [string, string] = [keyOf("history", legacy)!, "edit queued"];
+  const now: [string, string] = [keyOf("interrupt-send", legacy)!, "send now"];
   if (!steer)
     return [
-      [queue, stop, edit],
+      [queue, now, stop, edit],
+      [queue, now, stop],
       [queue, stop],
     ];
   return [
-    [[queue[0], "queue for after"], [steer, "steer now"], stop, edit],
-    [queue, [steer, "steer"], stop, edit],
+    [[queue[0], "queue for after"], now, [steer, "steer now"], stop, edit],
+    [queue, now, [steer, "steer"], stop, edit],
+    [queue, now, [steer, "steer"], stop],
     [queue, [steer, "steer"], stop],
   ];
 }
