@@ -77,8 +77,7 @@ cd my-project
 pure
 ```
 
-The start screen shows the model, the provider, the effort, the working directory, the tools and the
-approval mode. Type a request and press Enter:
+The start screen shows the model and the working directory. Type a request and press Enter:
 
 ```
 ❯ add a --verbose flag to the CLI and a test for it
