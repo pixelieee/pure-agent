@@ -234,6 +234,8 @@ export interface ToolCardOptions {
   max?: number;
   /** Language of shell commands (`sh`, `ps1`), for colouring them. */
   shell?: string;
+  /** Paints the verb of a running card (the shimmer). */
+  paintVerb?: (verb: string) => string;
 }
 
 /**
@@ -248,7 +250,7 @@ export function toolCard(card: ToolCardData, width: number, look: Look, opts: To
       ? t.fg("accent", g.spinner[(opts.frame ?? 0) % g.spinner.length])
       : t.fg(({ waiting: "warning", ok: "success", error: "error", denied: "warning" } as const)[card.state], g.tool);
   const meta = [d.note, card.ms !== undefined && card.ms >= 50 && card.state !== "waiting" ? duration(card.ms) : ""].filter(Boolean).join("  ");
-  const head = `${bullet} ${t.bold(d.verb)} `;
+  const head = `${bullet} ${t.bold(card.state === "running" && opts.paintVerb ? opts.paintVerb(d.verb) : d.verb)} `;
   // The metadata goes before the target is cut short.
   let right = meta ? "  " + t.fg("muted", meta) : "";
   if (stringWidth(head) + 12 + stringWidth(right) > width) right = "";
