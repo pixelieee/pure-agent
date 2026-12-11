@@ -8,7 +8,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
-import { parseArgs } from "node:util";
 import {
   anthropicFailure,
   createProvider,
@@ -25,7 +24,8 @@ import {
   type Provider,
   type ProviderName,
 } from "@pure-agent/ai";
-import { Agent, coreTools, fromJSONL, LocalExecutor, toJSONL, toolsByName, type CanUseTool, type LogEvent, type Permission, type Run, type StopReason, type Tool } from "@pure-agent/core";
+import { Agent, fromJSONL, LocalExecutor, toJSONL, type CanUseTool, type LogEvent, type Permission, type Run, type StopReason, type Tool } from "@pure-agent/core";
+import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTools } from "./cli/args.js";
 import { printBanner, printPortrait } from "./modes/interactive/banner.js";
 import { commandHelp, complete, parseLine } from "./commands/parse.js";
 import { apiHost, baseURL, compatNotice, compatReason, credentialSource, suggestCompat } from "./config/endpoint.js";
@@ -39,63 +39,6 @@ import { loadConfig, saveUserConfig, userConfigFile } from "./config/settings.js
 import { KEY_VARS, loadCredentials, saveCredential } from "./config/credentials.js";
 import { c, PrettyRenderer, previewCall, safe } from "./modes/render.js";
 
-const HELP = `pure — a minimal, composable coding agent
-
-Usage:
-  pure [options]               interactive session
-  pure -c                      continue the latest session of this directory
-  pure [options] "<task>"      run one task and exit (the task may also come on stdin)
-  pure --rpc [options]         stdio JSON-lines protocol (see README)
-
-Options:
-  -C, --cwd <dir>            working directory; file access is confined to it (default: current)
-  -P, --provider <name>      ${PROVIDERS.join(" | ")} (default: $PURE_PROVIDER, else
-                             from the credentials that are set; see below)
-  -m, --model <id>           model id, or <provider>/<id> (openai/gpt-6.2-sol, ark/kimi-k3); for
-                             anthropic also opus | sonnet | haiku | fable (default: $PURE_MODEL,
-                             $ANTHROPIC_MODEL, or ${Object.entries(DEFAULT_MODELS).filter(([, m]) => m).map(([p, m]) => `${m} on ${p}`).join(", ")})
-  -e, --effort <level>       minimal | low | medium | high | xhigh | max (default: $PURE_EFFORT,
-                             else the config file, else high); a level the model doesn't take
-                             becomes the nearest one it does
-  -t, --tools <list>         comma-separated (default: ${coreTools.map((t) => t.name).join(",")})
-                             available: ${Object.keys(toolsByName).join(",")}; "none" for no tools
-  -s, --system <text|@file>  replace the system prompt
-  -a, --allow <list>         run these without asking: write, exec, or all
-  -y, --yes                  same as --allow all
-      --pass-env <names>     let commands see these environment variables, comma-separated or
-                             repeated (default: $PURE_PASS_ENV); keys, tokens and passwords are
-                             otherwise removed from what commands inherit
-  -j, --json                 print events as NDJSON
-      --rpc                  stdio JSON-lines protocol
-      --session <file>       load the log from this .jsonl file and save it back after each task
-  -c, --continue             continue the latest saved session of this directory
-      --resume <id>          continue a saved session (id, id prefix, or number from /resume)
-      --max-turns <n>        max model turns per task (default: 100)
-      --no-thinking          don't stream thinking summaries
-      --compat               Anthropic-compatible endpoint: send standard Messages fields only (no
-                             thinking, effort, caching, betas). Also PURE_COMPAT=1; on by itself for
-                             Volcengine Ark, DeepSeek, Moonshot, Zhipu, MiniMax and DashScope hosts
-      --no-compat            always send the full request
-      --plain                interactive mode as plain lines, without the full-screen input and status line
-      --banner               print the start-screen portrait and exit
-  -h, --help                 show this help
-
-Interactive commands (type / to list them as you type; Tab completes):
-${commandHelp()}
-To send text that starts with /, double it: //text sends /text. "/ " and paths like /src/app.ts go as typed.
-Ctrl+C interrupts the task.
-Without a terminal (or with --json), write/exec calls not covered by --allow are denied.
-Exit status for one task: 0 finished, 1 error or stopped early (max turns, refusal, max tokens), 130 interrupted.
-With --rpc they are sent as approval_request events.
-
-Providers and credentials (without --provider, the first one whose credentials are set is used):
-  anthropic          ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or a profile from \`ant auth login\`;
-                     Anthropic-compatible endpoints: ANTHROPIC_BASE_URL plus ANTHROPIC_AUTH_TOKEN
-  ark                ARK_API_KEY (or VOLCENGINE_API_KEY); ARK_BASE_URL for a gateway (Chat Completions)
-  openai             OPENAI_API_KEY, optional OPENAI_BASE_URL (Responses API)
-  openai-compatible  OPENAI_BASE_URL and OPENAI_API_KEY (Chat Completions), with -m
-HTTPS_PROXY / HTTP_PROXY / NO_PROXY are honoured on Node 24 and later.`;
-
 const EFFORTS = EFFORT_LEVELS;
 
 function fail(msg: string): never {
@@ -103,34 +46,9 @@ function fail(msg: string): never {
   process.exit(2);
 }
 
-const { values: opt, positionals } = (() => {
+const { opt, positionals } = (() => {
   try {
-    return parseArgs({
-      allowPositionals: true,
-      options: {
-        cwd: { type: "string", short: "C" },
-        provider: { type: "string", short: "P" },
-        model: { type: "string", short: "m" },
-        effort: { type: "string", short: "e" },
-        tools: { type: "string", short: "t" },
-        system: { type: "string", short: "s" },
-        allow: { type: "string", short: "a" },
-        "pass-env": { type: "string", multiple: true },
-        yes: { type: "boolean", short: "y", default: false },
-        json: { type: "boolean", short: "j", default: false },
-        rpc: { type: "boolean", default: false },
-        session: { type: "string" },
-        continue: { type: "boolean", short: "c", default: false },
-        resume: { type: "string" },
-        "max-turns": { type: "string", default: "100" },
-        "no-thinking": { type: "boolean", default: false },
-        compat: { type: "boolean", default: false },
-        "no-compat": { type: "boolean", default: false },
-        plain: { type: "boolean", default: false },
-        help: { type: "boolean", short: "h", default: false },
-        banner: { type: "boolean", default: false },
-      },
-    });
+    return parseArgs();
   } catch (err) {
     fail((err as Error).message);
   }
@@ -151,23 +69,17 @@ loadCredentials(pureHome(), process.env);
 const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), (msg) => process.stderr.write(`pure: ${msg}\n`));
 let effort = (opt.effort ?? (process.env.PURE_EFFORT || config.effort) ?? "high") as Effort;
 if (!EFFORTS.includes(effort)) fail(`${opt.effort ? "--effort" : process.env.PURE_EFFORT ? "PURE_EFFORT" : "effort in the config file"} must be one of ${EFFORTS.join(", ")} (got "${effort}")`);
-const maxTurns = Number(opt["max-turns"]);
-if (!Number.isInteger(maxTurns) || maxTurns < 1) fail("--max-turns must be a positive integer");
-
-let tools: Tool[] = coreTools;
-if (opt.tools !== undefined) {
-  const names = opt.tools.split(",").map((s) => s.trim()).filter(Boolean);
-  tools = names.includes("none")
-    ? []
-    : names.map((n) => (Object.hasOwn(toolsByName, n) ? toolsByName[n] : undefined) ?? fail(`unknown tool "${n}" (available: ${Object.keys(toolsByName).join(", ")})`));
-}
-
-const allowed = new Set<Permission>(["read"]);
-for (const a of opt.yes ? ["all"] : (opt.allow ?? "").split(",").map((s) => s.trim()).filter(Boolean)) {
-  if (a === "all") ["write", "exec"].forEach((p) => allowed.add(p as Permission));
-  else if (a === "write" || a === "exec") allowed.add(a);
-  else fail(`--allow takes write, exec or all (got "${a}")`);
-}
+/** The value, or exit with its error. */
+const check = <T>(f: () => T): T => {
+  try {
+    return f();
+  } catch (err) {
+    fail((err as Error).message);
+  }
+};
+const maxTurns = check(() => parseMaxTurns(opt["max-turns"]));
+const tools: Tool[] = check(() => parseTools(opt.tools));
+const allowed = check(() => parseAllow(opt.yes, opt.allow));
 
 let system = opt.system;
 if (system?.startsWith("@")) {
@@ -289,14 +201,8 @@ const canUseTool: CanUseTool = async (call, tool, signal) => {
 
 // ---------- agent ----------
 
-// Commands don't inherit variables that look like secrets (see LocalExecutor). Only the user can let
-// some through, on the command line or in their own environment; never a project's config file, which
-// comes with the repository.
-const passEnv = [...(opt["pass-env"] ?? []), process.env.PURE_PASS_ENV ?? ""]
-  .flatMap((v) => v.split(","))
-  .map((v) => v.trim())
-  .filter(Boolean);
-for (const name of passEnv) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) fail(`--pass-env takes variable names (got "${name}")`);
+// Commands don't inherit variables that look like secrets (see LocalExecutor), except these.
+const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
 
 let agent: Agent;
 try {
