@@ -60,6 +60,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: actions are pinned to commits
         run: node scripts/check-pins.mjs
+      - name: imports follow the dependency rule (ARCHITECTURE.md)
+        run: node scripts/check-deps.mjs
 
   pr-size:
     if: github.event_name == 'pull_request'
