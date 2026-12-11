@@ -50,7 +50,7 @@ describe("keymap", () => {
   test("the ? sheet and the busy hints follow the terminal", () => {
     assert.deepEqual(
       shortcuts().map(([k]) => k),
-      ["enter", "ctrl+enter", "shift+enter", "esc", "↑", "/", "shift+tab", "alt+m", "alt+e", "ctrl+o", "ctrl+c", "ctrl+l", "ctrl+d"],
+      ["enter", "ctrl+enter", "enter enter", "shift+enter", "esc", "↑", "/", "shift+tab", "alt+m", "alt+e", "ctrl+o", "ctrl+c", "ctrl+l", "ctrl+d"],
     );
     const legacy = shortcuts(true);
     assert.deepEqual(
@@ -60,6 +60,7 @@ describe("keymap", () => {
     assert.ok(!legacy.some(([k]) => k === "ctrl+enter" || k === "shift+enter"));
     assert.deepEqual(busyKeys()[0], [
       ["enter", "queue for after"],
+      ["enter enter", "send now"],
       ["ctrl+enter", "steer now"],
       ["esc", "stop"],
       ["↑", "edit queued"],
@@ -67,8 +68,14 @@ describe("keymap", () => {
     assert.deepEqual(busyKeys(true), [
       [
         ["enter", "queue"],
+        ["enter enter", "send now"],
         ["esc", "stop"],
         ["↑", "edit queued"],
+      ],
+      [
+        ["enter", "queue"],
+        ["enter enter", "send now"],
+        ["esc", "stop"],
       ],
       [
         ["enter", "queue"],

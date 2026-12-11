@@ -149,11 +149,12 @@ You can keep typing. What Enter does depends on the key:
 | Key | Effect |
 |---|---|
 | Enter | Queue: the message is sent as the next task, after this one ends |
+| Enter twice | Interrupt and send: the second Enter, on the empty input, stops the task and sends the queue now |
 | Ctrl+Enter | Steer: the message is added to the running task at the next step |
 | Esc | Stop the task; what you typed stays, and Enter then sends it as the next task |
 | Up | On an empty input: take the last queued message back to edit |
 
-Pending messages show above the input, as `steer · next step:` or `queued · after this task (↑ edits):`. Up on an
+Pending messages show above the input, as `steer · next step:` or `queued · after this task (enter sends now · ↑ edits):`; after the second Enter, as `sending now · stopping the task:`. Up on an
 empty input takes the last queued message back to edit. Several queued messages are sent together as one
 task. A steer the task did not take before it stopped is sent with them.
 

@@ -19,8 +19,8 @@ if you can.
 
 On Windows pure turns on win32-input-mode, which makes the console report every key with its modifiers.
 Where it works, Shift+Enter inserts a newline and Ctrl+Enter steers a running task. Where it does not, pure
-falls back to the legacy keys: `\` then Enter for a newline, and no steer key. Esc then Enter (interrupt
-and send) works in both. pure binds no Alt+Enter: Windows Terminal uses it for full screen. See [Key bindings](keybindings.md#terminals-that-cannot-tell-keys-apart).
+falls back to the legacy keys: `\` then Enter for a newline, and no steer key. Enter twice, or Esc then Enter
+(interrupt and send), works in both. pure binds no Alt+Enter: Windows Terminal uses it for full screen. See [Key bindings](keybindings.md#terminals-that-cannot-tell-keys-apart).
 
 Consoles without bracketed paste send a paste as fast keystrokes. pure treats keys that arrive within 30
 ms of each other as one paste, so a pasted newline inserts a line instead of sending the prompt.
