@@ -1,6 +1,6 @@
 // The start screen, printed once into scrollback and never repainted.
 //
-// - card: a rounded box with the "PURE" wordmark (half blocks, an accent-to-violet gradient), the session info
+// - card: a rounded box with the "PURE." wordmark (half blocks in one ink, the full stop in gold), the session info
 //   beside it, then tips and recent sessions. The start screen in every window from 60x16, so it looks the same
 //   everywhere.
 // - full: ../assets/banner.txt, the notes site's 67x45 ASCII portrait with the session info to its right, only
@@ -18,9 +18,11 @@ export const RAMP = " .:-=+*#%@";
 const GAP = 3; // between the art and the info
 const FULL = { width: 67, height: 45 };
 
-/** "PURE" in half blocks: three rows that read as six, sharp in any font with box-drawing glyphs. */
-export const WORDMARK = ["██▀▀▄ ██  ██ ██▀▀▄ ██▀▀▀", "██▄▄▀ ██  ██ ██▄▄▀ ██▀▀", "██    ▀█▄▄█▀ ██ ▀▄ ██▄▄▄"];
-const MARK_WIDTH = 24;
+/** "PURE." in half blocks: three rows that read as six, sharp in any font with box-drawing glyphs. */
+export const WORDMARK = ["██▀▀▄ ██  ██ ██▀▀▄ ██▀▀▀", "██▄▄▀ ██  ██ ██▄▄▀ ██▀▀", "██    ▀█▄▄█▀ ██ ▀▄ ██▄▄▄ ▄"];
+/** Where the full stop is: the only gold in the mark. */
+const STOP = 25;
+const MARK_WIDTH = 26;
 
 export type Layout = { kind: "full" } | { kind: "card" } | { kind: "line" };
 
@@ -34,21 +36,19 @@ export function chooseLayout(columns: number, rows: number, setting = ""): Layou
   return rows < 16 || columns < 60 ? { kind: "line" } : { kind: "card" };
 }
 
-/** The wordmark's gradient ends, black, white and gold: white to gold on a dark background, black to deep gold on a light one. */
-const GRADIENT: Record<Theme, [string, string]> = { dark: ["#F4F1EA", "#D4A72C"], light: ["#1C1C1C", "#A8740F"] };
+/**
+ * The wordmark's colours: one ink (near-white on dark, near-black on light), and gold for the full stop alone.
+ * Truecolor, the nearest of 256 colours, or plain.
+ */
+const INK: Record<Theme, { rgb: string; c256: number }> = { dark: { rgb: "236;234;228", c256: 255 }, light: { rgb: "20;20;20", c256: 234 } };
+const GOLD: Record<Theme, { rgb: string; c256: number }> = { dark: { rgb: "201;161;74", c256: 178 }, light: { rgb: "154;116;36", c256: 136 } };
 
-/** One wordmark line in a left-to-right gradient (truecolor), gold (256 colours), or plain. */
-export function gradient(line: string, theme: Theme, mode: ColorMode): string {
+/** One wordmark line, painted: ink, with the full stop in gold. */
+export function markLine(line: string, theme: Theme, mode: ColorMode): string {
   if (mode === "none") return line;
-  if (mode === "256") return `\x1b[38;5;${theme === "dark" ? 178 : 136}m${line}\x1b[39m`;
-  const [a, b] = GRADIENT[theme].map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
-  let out = "";
-  [...line].forEach((ch, i) => {
-    const t = Math.min(1, i / (MARK_WIDTH - 1));
-    const [r, g, bl] = a.map((v, k) => Math.round(v + (b[k] - v) * t));
-    out += ch === " " ? ch : `\x1b[38;2;${r};${g};${bl}m${ch}`;
-  });
-  return out + "\x1b[39m";
+  const fg = (c: { rgb: string; c256: number }) => (mode === "256" ? `\x1b[38;5;${c.c256}m` : `\x1b[38;2;${c.rgb}m`);
+  const [mark, stop] = [line.slice(0, STOP), line.slice(STOP)];
+  return fg(INK[theme]) + mark + (stop ? fg(GOLD[theme]) + stop : "") + "\x1b[39m";
 }
 
 /** Darkness level 0..9 of an art character: its place in RAMP; the portrait's strokes count as mid. */
@@ -200,11 +200,11 @@ export function cardLines(info: InfoLine[], screen: Screen, paint: Paint, extras
     for (let i = 0; i < Math.max(WORDMARK.length, lines.length); i++) {
       const mark = WORDMARK[i] ?? "";
       const t = lines[i] ? text(lines[i], room) : { painted: "", shown: 0 };
-      const left = gradient(mark, screen.theme, screen.color) + " ".repeat(MARK_WIDTH + MARK_GAP - mark.length);
+      const left = markLine(mark, screen.theme, screen.color) + " ".repeat(MARK_WIDTH + MARK_GAP - mark.length);
       out.push(row(left + t.painted, MARK_WIDTH + MARK_GAP + t.shown));
     }
   } else {
-    for (const mark of WORDMARK) out.push(row(gradient(mark, screen.theme, screen.color), stringWidth(mark)));
+    for (const mark of WORDMARK) out.push(row(markLine(mark, screen.theme, screen.color), stringWidth(mark)));
     out.push(row("", 0));
     for (const l of lines) {
       const t = text(l, width);

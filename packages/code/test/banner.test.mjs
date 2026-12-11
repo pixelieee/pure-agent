@@ -43,7 +43,7 @@ describe("start screen", () => {
     assert.ok(full.every((l) => /^[\x20-\x7e]*$/.test(l) && l.length <= 67 && !l.endsWith(" ")));
     assert.deepEqual(b.portrait({ kind: "line" }), []);
     assert.equal(b.WORDMARK.length, 3);
-    assert.ok(b.WORDMARK.every((l) => /^[ █▀▄]*$/.test(l) && !l.endsWith(" ") && l.length <= 24));
+    assert.ok(b.WORDMARK.every((l) => /^[ █▀▄]*$/.test(l) && !l.endsWith(" ") && l.length <= 26));
   });
 
   test("nothing wraps; the shorter of art and info is centred against the other", () => {
@@ -86,7 +86,7 @@ describe("start screen", () => {
     );
     assert.match(card[0], /^╭─+╮$/);
     assert.match(card.at(-1), /^╰─+╯$/);
-    assert.equal(card[2], "│  " + b.WORDMARK[0].padEnd(28) + "Pure Agent · the real pure agent".padEnd(73 - 28) + "  │");
+    assert.equal(card[2], "│  " + b.WORDMARK[0].padEnd(30) + "Pure Agent · the real pure agent".padEnd(73 - 30) + "  │");
     assert.ok(
       card.some((l) => /│ {2}██▄▄▀.* claude-opus-5-5 · effort high +│/.test(l)),
       "labels are left out in the card",
@@ -99,13 +99,13 @@ describe("start screen", () => {
     const narrow = b.bannerLines(info, screen(60, 20), plain);
     assert.equal(narrow[2], "│  " + b.WORDMARK[0].padEnd(53) + "  │");
     assert.ok(narrow.some((l) => /^│ {2}Pure Agent · the real pure agent +│$/.test(l)));
-    // Coloured: the same text under the escapes; the wordmark runs white to gold (dark), black to deep gold (light).
+    // Coloured: the same text under the escapes; the wordmark in one ink, the full stop in gold.
     const coloured = b.bannerLines(info, screen(80, 24, { color: "truecolor" }), plain, extras);
     assert.deepEqual(coloured.map(strip), card);
-    assert.match(coloured[2], /\x1b\[38;2;244;241;234m█/);
-    assert.match(coloured[2], /\x1b\[38;2;212;167;44m▀/);
-    assert.match(b.gradient("█", "light", "truecolor"), /\x1b\[38;2;28;28;28m█/);
-    assert.equal(b.gradient("█", "dark", "256"), "\x1b[38;5;178m█\x1b[39m", "gold");
+    assert.match(coloured[2], /\x1b\[38;2;236;234;228m██▀▀▄ ██  ██ ██▀▀▄ ██▀▀▀\x1b\[39m/, "one ink, no gradient");
+    assert.match(coloured[4], /\x1b\[38;2;236;234;228m██ {4}▀█▄▄█▀ ██ ▀▄ ██▄▄▄ \x1b\[38;2;201;161;74m▄\x1b\[39m/, "a gold full stop");
+    assert.equal(b.markLine(b.WORDMARK[0], "light", "256"), `\x1b[38;5;234m${b.WORDMARK[0]}\x1b[39m`);
+    assert.match(b.markLine(b.WORDMARK[2], "light", "truecolor"), /\x1b\[38;2;154;116;36m▄\x1b\[39m$/);
   });
 
   test("the card is as wide as what it holds, up to the window", () => {
@@ -114,12 +114,12 @@ describe("start screen", () => {
       { text: "gpt-6.2-sol", note: "· openai · effort high" },
     ];
     const card = b.bannerLines(short, screen(160, 40), plain, { tips: "? shortcuts" });
-    const w = 4 + 24 + 4 + "gpt-6.2-sol · openai · effort high".length;
+    const w = 4 + 26 + 4 + "gpt-6.2-sol · openai · effort high".length;
     assert.ok(
       card.every((l) => [...l].length === w + 2),
       card.join("\n"),
     );
-    assert.equal(card[3], "│  " + b.WORDMARK[1].padEnd(28) + "gpt-6.2-sol · openai · effort high  │");
+    assert.equal(card[3], "│  " + b.WORDMARK[1].padEnd(30) + "gpt-6.2-sol · openai · effort high  │");
     const wide = b.bannerLines(info, screen(160, 40), plain);
     assert.equal([...wide[0]].length, 100, "at most 100 columns");
   });
