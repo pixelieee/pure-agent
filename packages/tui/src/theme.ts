@@ -17,14 +17,15 @@ interface TokenSpec {
 
 /**
  * The palette, from the capture study of other agents' TUIs (tui-capture FINDINGS §8; syntax and
- * plan-mode values from TUI spec §3.1). Edit values here; nothing else hard-codes a colour. Tokens
+ * plan-mode values from TUI spec §3.1), with the light muted and accent and the dark word tint
+ * darkened to meet CONTRAST_RULES. Edit values here; nothing else hard-codes a colour. Tokens
  * ending in `Bg` are the only backgrounds; in 16 colours they draw no tint.
  */
 export const TOKENS = {
-  accent: { dark: "#7AB8FF", light: "#1F6FD1", ansi: 94, mono: "bold" },
+  accent: { dark: "#7AB8FF", light: "#1E6BC9", ansi: 94, mono: "bold" },
   /** The user's own words on their band: a step brighter than body text (default fg in 16 colours). */
   strong: { dark: "#F2F2F2", light: "#1F2328", ansi: null, mono: null },
-  muted: { dark: "#8A8A8A", light: "#6E7781", ansi: 90, mono: "dim" },
+  muted: { dark: "#8A8A8A", light: "#656D77", ansi: 90, mono: "dim" },
   rule: { dark: "#3A3A3A", light: "#D0D7DE", ansi: 90, mono: "dim" },
   userBg: { dark: "#1E1E1E", light: "#EEF1F4", ansi: null, mono: null },
   success: { dark: "#5FD787", light: "#1A7F37", ansi: 32, mono: null },
@@ -35,15 +36,15 @@ export const TOKENS = {
   diffDel: { dark: "#FF6B6B", light: "#CF222E", ansi: 31, mono: null },
   diffDelBg: { dark: "#2D1517", light: "#FFEBE9", ansi: null, mono: null },
   /** The changed words of a one-for-one changed line, on a stronger tint. */
-  diffAddWordBg: { dark: "#1D4A2B", light: "#ABF2BC", ansi: null, mono: null },
+  diffAddWordBg: { dark: "#1A4126", light: "#ABF2BC", ansi: null, mono: null },
   diffDelWordBg: { dark: "#5C2328", light: "#FFCECB", ansi: null, mono: null },
   synKeyword: { dark: "#FF7B72", light: "#CF222E", ansi: 35, mono: null },
   synString: { dark: "#A5D6FF", light: "#0A3069", ansi: 32, mono: null },
   synNumber: { dark: "#79C0FF", light: "#0550AE", ansi: 34, mono: null },
-  synComment: { dark: "#8A8A8A", light: "#6E7781", ansi: 90, mono: null },
+  synComment: { dark: "#8A8A8A", light: "#656D77", ansi: 90, mono: null },
   synFunction: { dark: "#D2A8FF", light: "#8250DF", ansi: 35, mono: null },
   synType: { dark: "#FFA657", light: "#953800", ansi: 33, mono: null },
-  modeAsk: { dark: "#8A8A8A", light: "#6E7781", ansi: 90, mono: null },
+  modeAsk: { dark: "#8A8A8A", light: "#656D77", ansi: 90, mono: null },
   modeEdits: { dark: "#E5C07B", light: "#9A6700", ansi: 33, mono: null },
   modePlan: { dark: "#58A6FF", light: "#0969DA", ansi: 34, mono: null },
   modeYolo: { dark: "#FF6B6B", light: "#CF222E", ansi: 31, mono: "bold" },
@@ -84,6 +85,49 @@ export function nearest256(hex: string): number {
   const grey = Math.max(0, Math.min(23, Math.round(((c[0] + c[1] + c[2]) / 3 - 8) / 10)));
   const g = 8 + grey * 10;
   return dist([g, g, g]) < dist(idx.map((i) => CUBE[i])) ? 232 + grey : 16 + idx[0] * 36 + idx[1] * 6 + idx[2];
+}
+
+/** WCAG 2 relative luminance of a #RRGGBB colour. */
+function luminance(hex: string): number {
+  const [r, g, b] = rgb(hex).map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG 2 contrast ratio of two #RRGGBB colours, 1 to 21. */
+export function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/**
+ * Where each text colour is drawn, and the contrast it must reach there (TUI spec v2 C.8): body text
+ * 7:1, everything else that is read 4.5:1, on the typical backgrounds of each theme (Campbell and
+ * VS Code dark, plain and off-white light), the user band and the diff tints. `fg` stands for the
+ * terminal's default foreground, at the Campbell / One Half Light values.
+ */
+export const CONTRAST_RULES: { theme: "dark" | "light"; fg: (Token | "fg")[]; on: (BgToken | string)[]; min: number }[] = (() => {
+  const read: Token[] = ["accent", "muted", "success", "warning", "error", "diffAdd", "diffDel", "synKeyword", "synString", "synNumber", "synComment", "synFunction", "synType", "modeAsk", "modeEdits", "modePlan", "modeYolo"];
+  return (["dark", "light"] as const).flatMap((theme) => {
+    const screen = theme === "dark" ? ["#0C0C0C", "#1E1E1E"] : ["#FFFFFF", "#FAFAFA"];
+    return [
+      { theme, fg: ["fg", "strong"], on: screen, min: 7 },
+      { theme, fg: read, on: screen, min: 4.5 },
+      { theme, fg: ["strong"], on: ["userBg"], min: 7 },
+      { theme, fg: ["accent", "muted"], on: ["userBg"], min: 4.5 },
+      { theme, fg: ["fg"], on: ["diffAddBg", "diffDelBg", "diffAddWordBg", "diffDelWordBg"], min: 7 },
+      { theme, fg: ["diffAdd"], on: ["diffAddBg"], min: 4.5 },
+      { theme, fg: ["diffDel"], on: ["diffDelBg"], min: 4.5 },
+    ];
+  });
+})();
+
+/** Every pair of CONTRAST_RULES with its ratio, worst first. */
+export function contrastReport(): { theme: string; fg: string; on: string; ratio: number; min: number }[] {
+  const hex = (theme: "dark" | "light", t: string) =>
+    t.startsWith("#") ? t : t === "fg" ? (theme === "dark" ? "#CCCCCC" : "#383A42") : (TOKENS[t as Token] as TokenSpec)[theme];
+  return CONTRAST_RULES.flatMap(({ theme, fg, on, min }) =>
+    fg.flatMap((f) => on.map((b) => ({ theme, fg: f, on: b, ratio: contrast(hex(theme, f), hex(theme, b)), min }))),
+  ).sort((a, b) => a.ratio / a.min - b.ratio / b.min);
 }
 
 const wrap = (open: string, close: string) => (s: string) => `\x1b[${open}m${s}\x1b[${close}m`;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { createTheme, detectColorLevel, detectGlyphs, glyphs, nearest256, parseOsc11, pickTheme, TOKENS } from "../packages/tui/dist/index.js";
+import { contrast, contrastReport, createTheme, detectColorLevel, detectGlyphs, glyphs, nearest256, parseOsc11, pickTheme, TOKENS } from "../packages/tui/dist/index.js";
 
 const COLOUR_SGR = /\x1b\[(?:[0-9;]*;)?(?:3[0-9]|4[0-9]|9[0-7]|10[0-7])(?:;[0-9;]*)?m/;
 
@@ -44,7 +44,7 @@ describe("tui theme", () => {
 
   test("truecolor uses the dark or light value", () => {
     assert.equal(createTheme("dark", 3).fg("accent", "x"), "\x1b[38;2;122;184;255mx\x1b[39m");
-    assert.equal(createTheme("light", 3).fg("accent", "x"), "\x1b[38;2;31;111;209mx\x1b[39m");
+    assert.equal(createTheme("light", 3).fg("accent", "x"), "\x1b[38;2;30;107;201mx\x1b[39m");
     assert.equal(createTheme("dark", 3).bg("userBg", "x"), "\x1b[48;2;30;30;30mx\x1b[49m");
   });
 
@@ -118,5 +118,22 @@ describe("tui glyphs", () => {
     assert.equal(u.prompt, "❯");
     assert.equal(a.result, "`-");
     assert.equal(u.spinner.length, 10);
+  });
+});
+
+describe("tui contrast", () => {
+  test("WCAG ratios", () => {
+    assert.equal(contrast("#000000", "#FFFFFF"), 21);
+    assert.equal(contrast("#777777", "#777777"), 1);
+    assert.equal(contrast("#FFFFFF", "#767676").toFixed(2), "4.54");
+  });
+
+  test("every text colour reaches its minimum where it is drawn (body 7:1, the rest 4.5:1)", () => {
+    const rows = contrastReport();
+    assert.ok(rows.length > 80);
+    const low = rows.filter((r) => r.ratio < r.min).map((r) => `${r.theme} ${r.fg} on ${r.on}: ${r.ratio.toFixed(2)} < ${r.min}`);
+    assert.deepEqual(low, []);
+    for (const theme of ["dark", "light"]) for (const bg of theme === "dark" ? ["#0C0C0C", "#1E1E1E"] : ["#FFFFFF", "#FAFAFA"])
+      assert.ok(rows.some((r) => r.theme === theme && r.fg === "muted" && r.on === bg), `muted on ${bg} is checked`);
   });
 });
