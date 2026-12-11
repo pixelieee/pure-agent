@@ -111,6 +111,7 @@ after(() => server.close());
 const run = (args, home, cwd, extra = {}) =>
   new Promise((resolve) => {
     const child = spawn(process.execPath, [cli, "-C", cwd, ...args, "hi"], {
+      windowsHide: true,
       env: {
         ...process.env,
         ARK_API_KEY: "",

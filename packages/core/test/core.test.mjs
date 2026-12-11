@@ -67,7 +67,7 @@ describe("tools", () => {
   test("a working directory given by its Windows short name still works", { skip: process.platform !== "win32" }, async (t) => {
     // `for %I in (dir) do @echo %~sI` prints the 8.3 short form, when the volume has one.
     const { execSync } = await import("node:child_process");
-    const short = execSync(`for %I in ("${dir}") do @echo %~sI`, { shell: "cmd.exe", encoding: "utf8" }).trim();
+    const short = execSync(`for %I in ("${dir}") do @echo %~sI`, { shell: "cmd.exe", encoding: "utf8", windowsHide: true }).trim();
     if (short.toLowerCase() === dir.toLowerCase()) return t.skip("no 8.3 name on this volume");
     const viaShort = new LocalExecutor(short);
     assert.equal(await viaShort.resolve("x.txt"), path.join(dir, "x.txt"));

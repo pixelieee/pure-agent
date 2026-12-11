@@ -162,7 +162,7 @@ describe("http transport", () => {
     const { execFile } = await import("node:child_process");
     const run = (use) =>
       new Promise((resolve, reject) =>
-        execFile(process.execPath, ["--input-type=module", "-e", script(use)], { env, timeout: 30000 }, (err, out) =>
+        execFile(process.execPath, ["--input-type=module", "-e", script(use)], { windowsHide: true, env, timeout: 30000 }, (err, out) =>
           err ? reject(err) : resolve(JSON.parse(out)),
         ),
       );

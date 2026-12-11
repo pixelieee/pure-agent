@@ -141,6 +141,7 @@ describe("pure -c", () => {
   const run = (args, home, cwd) =>
     new Promise((resolve) => {
       const child = spawn(process.execPath, [cli, "-C", cwd, ...args], {
+        windowsHide: true,
         env: {
           ...process.env,
           ARK_API_KEY: "",

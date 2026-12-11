@@ -85,7 +85,7 @@ describe("tui terminal", () => {
       new Terminal({ input, output, platform: "linux" }).start(() => {});
       fs.writeSync(1, "<started>");
       throw new Error("boom");`;
-    const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { windowsHide: true, encoding: "utf8" });
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /boom/);
     assert.ok(r.stdout.endsWith("<started>" + modes("linux").disable), JSON.stringify(r.stdout));
