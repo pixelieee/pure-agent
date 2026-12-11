@@ -25,6 +25,8 @@ export { Editor } from "./editor.js";
 export type { EditorOptions, EditorResult, InputMode } from "./editor.js";
 export { appendHistory, History, loadHistory } from "./history.js";
 export { Transcript } from "./transcript.js";
+export { FrameLog, Frames, Reveal } from "./motion.js";
+export type { FramesOptions } from "./motion.js";
 export type { AgentEnvelope, TranscriptOptions } from "./transcript.js";
 export { ApprovalPrompt, commandPrefix, ruleAllows } from "./approval.js";
 export type { ApprovalAnswer, ApprovalRequest } from "./approval.js";

@@ -6,6 +6,7 @@ import {
   assistantText, duration, editHunks, errorBlock, interruptNotice, plainText, thinkingBlock, toolCard, turnFooter, userBlock,
   type Look, type TextRenderer, type ToolCardData,
 } from "./blocks.js";
+import { Reveal } from "./motion.js";
 
 export interface AgentEnvelope {
   agent: string;
@@ -28,6 +29,8 @@ export interface TranscriptOptions {
   read?: (path: string) => string | undefined;
   /** Language of shell commands (`sh`, `ps1`), for colouring them. */
   shell?: string;
+  /** Reveal streamed text smoothly: `tick()` each frame shows the next part (see Reveal). */
+  smooth?: boolean;
 }
 
 interface Card extends ToolCardData {
@@ -41,10 +44,29 @@ const STOPPED: Record<string, string> = { max_turns: "hit the turn limit", max_t
 const textOf = (content: unknown): string =>
   typeof content === "string" ? content : Array.isArray(content) ? (content.find((b) => b?.type === "text")?.text ?? "") : "";
 
+/**
+ * A long code block stays live until its fence closes, but only the bottom of the live region is on
+ * screen: draw its opening line and the last `height` lines, not hundreds of rows each frame. The
+ * whole block is rendered once, when it is committed.
+ */
+function tail(text: string, height: number): string {
+  if (!Number.isFinite(height)) return text;
+  const lines = text.split("\n");
+  let open = -1;
+  for (let i = 0; i < lines.length; i++) if (/^\s*(```|~~~)/.test(lines[i])) open = open < 0 ? i : -1;
+  if (open < 0 || lines.length - open <= 2 * height) return text;
+  return [...lines.slice(0, open + 1), ...lines.slice(-height)].join("\n");
+}
+
 export class Transcript {
   /** Context in use after the last model turn, and tokens used in the session. */
   readonly usage = { context: 0, total: 0 };
+  /** The next task's message is queued ones sent together: it carries the `queued` tag. */
+  queuedNext = false;
+  /** Streamed text shown so far (uncommitted), and what is still to be revealed. */
   private text = "";
+  private readonly reveal: Reveal | null;
+  private ticked = -1;
   private thinking: { start: number; text: string } | null = null;
   private cards: Card[] = [];
   /** The last block shown collapsed, for Ctrl+O. */
@@ -56,6 +78,21 @@ export class Transcript {
   constructor(private readonly o: TranscriptOptions) {
     this.root = o.root ?? "agent";
     this.now = o.now ?? Date.now;
+    this.reveal = o.smooth ? new Reveal() : null;
+  }
+
+  /** True while streamed text waits to be revealed: frames should keep coming. */
+  get revealing(): boolean {
+    return !!this.reveal?.pending;
+  }
+
+  /** One frame: reveal the next part of the streamed text, and commit the paragraphs it finishes. */
+  tick(now = this.now()): void {
+    const dt = this.ticked < 0 ? 16 : now - this.ticked;
+    this.ticked = now;
+    if (!this.reveal?.pending) return;
+    this.text += this.reveal.take(dt);
+    this.commitParagraphs();
   }
 
   /** The change an edit or write makes, read from the file before it runs. */
@@ -72,7 +109,7 @@ export class Transcript {
 
   /** True while text, thinking or a tool card is still in progress. */
   get active(): boolean {
-    return !!(this.text || this.thinking || this.cards.length);
+    return !!(this.text || this.reveal?.pending || this.thinking || this.cards.length);
   }
 
   /** A reply's first block carries the `●` marker; its later paragraphs hang under it. */
@@ -100,7 +137,8 @@ export class Transcript {
       case "user":
         if (!e.steer) this.turn = { start: time, files: new Set(), commands: 0 };
         this.flushText();
-        this.user(textOf(e.content), e.steer ? "steer" : undefined);
+        this.user(textOf(e.content), e.steer ? "steer" : this.queuedNext ? "queued" : undefined);
+        if (!e.steer) this.queuedNext = false;
         return;
       case "thinking":
         this.thinking ??= { start: time, text: "" };
@@ -108,6 +146,7 @@ export class Transcript {
         return;
       case "text":
         this.endThinking(time);
+        if (this.reveal) return this.reveal.push(e.delta);
         this.text += e.delta;
         this.commitParagraphs();
         return;
@@ -180,11 +219,11 @@ export class Transcript {
   }
 
   /** Rows still in progress, for the live region. */
-  live(width: number, frame: number): string[] {
+  live(width: number, frame: number, height = Infinity): string[] {
     const { theme: t, glyphs: g } = this.o.look;
     const rows: string[] = [];
     if (this.thinking) rows.push("", t.fg("muted", t.italic(`${g.thinking} Thinking ${duration(this.now() - this.thinking.start, false)}`)));
-    if (this.text.trim()) rows.push("", ...assistantText(this.text.trimEnd(), width, this.o.look, this.o.render ?? plainText, !this.speaking));
+    if (this.text.trim()) rows.push("", ...assistantText(tail(this.text.trimEnd(), height), width, this.o.look, this.o.render ?? plainText, !this.speaking));
     for (const c of this.cards) rows.push("", ...toolCard({ ...c, ms: this.now() - c.start }, width, this.o.look, { frame, shell: this.o.shell }));
     return rows;
   }
@@ -230,6 +269,7 @@ export class Transcript {
   }
 
   private flushText(): void {
+    if (this.reveal?.pending) this.text += this.reveal.flush();
     if (this.text.trim()) this.commitText(this.text);
     this.text = "";
   }

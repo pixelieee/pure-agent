@@ -76,7 +76,7 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun } = {}) {
     ui, runs, tasks, exited, setups,
     type: async (s) => (input.emit("data", s), await tick(), await tick()),
     screen: async () => {
-      await tick();
+      await new Promise((r) => setTimeout(r, 25)); // a frame is at most 16 ms away
       await done;
       const b = term.buffer.active;
       return Array.from({ length: b.length }, (_, y) => b.getLine(y).translateToString(true)).join("\n");
@@ -184,6 +184,7 @@ describe("cli interactive", () => {
     t.runs[0].end();
     await t.screen();
     assert.deepEqual(t.tasks, ["first", "then x\n\nthen y and z"], "queued messages go together, after the task");
+    assert.match(await t.screen(), /❯ then x {3,}queued/, "with the queued tag");
   });
 
   test("ctrl+shift+enter interrupts and sends; when idle ctrl+enter just sends", async () => {
