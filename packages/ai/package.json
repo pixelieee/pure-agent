@@ -1,0 +1,16 @@
+{
+  "name": "@pure-agent/ai",
+  "version": "0.1.0",
+  "description": "Pure Agent's model layer: message types, the Provider interface, Anthropic / OpenAI Responses / Chat Completions adapters, the model catalog.",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "scripts": { "test": "node --test --test-timeout=60000 test/*.test.mjs" },
+  "repository": { "type": "git", "url": "https://github.com/pixelieee/pure-agent", "directory": "packages/ai" },
+  "homepage": "https://pure-agent.dev",
+  "dependencies": { "@anthropic-ai/sdk": "^1.18.0" },
+  "engines": { "node": ">=20" }
+}

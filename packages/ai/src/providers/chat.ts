@@ -2,7 +2,8 @@
 // vLLM, Ollama, ...). Thinking arrives as `reasoning_content` (or `reasoning`) and goes back the same way.
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
 import type { ModelMessage } from "../types.js";
-import { familyOf, ownThinking, resultText, toMessage, turnStart, type Draft } from "./common.js";
+import { familyOf } from "../models/index.js";
+import { ownThinking, resultText, toMessage, turnStart, type Draft } from "./common.js";
 import { events, json, ProviderError, send, warm, type HttpOptions } from "./http.js";
 
 export interface ChatProviderOptions extends Omit<HttpOptions, "provider"> {

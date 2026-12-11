@@ -234,7 +234,8 @@ describe("cli", () => {
   });
 
   test("endpoint helpers", async () => {
-    const { apiHost, baseURL: shown, compatReason, credentialSource, isAnthropic, resolveModel } = await import("file:///" + path.join(root, "packages/code/dist/endpoint.js"));
+    const { resolveModel } = await import("@pure-agent/ai");
+    const { apiHost, baseURL: shown, compatReason, credentialSource, isAnthropic } = await import("file:///" + path.join(root, "packages/code/dist/endpoint.js"));
     const why = (url, flags = {}, env = {}) => compatReason(flags, { ANTHROPIC_BASE_URL: url, ...env });
     // Only known compatible hosts turn it on; case and a trailing dot don't matter; look-alikes don't count.
     assert.equal(why("https://ark.cn-beijing.volces.com/api/coding"), "ark.cn-beijing.volces.com is a known Anthropic-compatible endpoint");

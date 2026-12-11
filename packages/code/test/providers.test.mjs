@@ -13,7 +13,8 @@ process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("nod
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const cli = path.join(root, "packages/code/dist/cli.js");
-const { createProvider, endpointLabel, groupModels, modelLines, selectProvider, splitModel, tokens } = await import(
+const { createProvider, endpointLabel, splitModel } = await import("@pure-agent/ai");
+const { groupModels, modelLines, selectProvider, tokens } = await import(
   "file:///" + path.join(root, "packages/code/dist/providers.js")
 );
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));

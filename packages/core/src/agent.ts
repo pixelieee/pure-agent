@@ -1,11 +1,9 @@
 // The Pure Agent kernel: one loop. Sample a model turn, run its tool calls, record everything, repeat.
 // Inputs (steer / approve / interrupt) are applied at turn boundaries. No UI, no global state.
-import type Anthropic from "@anthropic-ai/sdk";
+import { AnthropicProvider, DEFAULT_MODEL, type AnthropicProviderOptions, type ModelRequest, type Provider, type ToolUseBlock } from "@pure-agent/ai";
 import { Channel } from "./channel.js";
 import { LocalExecutor } from "./local.js";
 import { apply, fold } from "./log.js";
-import type { ModelRequest, Provider } from "./provider.js";
-import { AnthropicProvider } from "./providers/anthropic.js";
 import { coreTools } from "./tools/index.js";
 import {
   ToolError,
@@ -28,8 +26,6 @@ import {
   type Usage,
 } from "./types.js";
 import { validate } from "./validate.js";
-
-export const DEFAULT_MODEL = "claude-opus-5-5";
 
 export interface AgentOptions {
   /** Name used as the root of event paths. Default "agent". */
@@ -68,7 +64,7 @@ export interface AgentOptions {
   /** The model API. Default: an AnthropicProvider (with `client` and `compat`, if given). */
   provider?: Provider;
   /** Shortcut for `provider: new AnthropicProvider({ client })`. */
-  client?: Anthropic;
+  client?: AnthropicProviderOptions["client"];
 }
 
 export interface StreamOptions {
@@ -332,7 +328,7 @@ export class Agent {
       if (text) result = text;
       if (message.stop_reason === "pause_turn") continue;
 
-      const calls = message.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === "tool_use");
+      const calls = message.content.filter((b): b is ToolUseBlock => b.type === "tool_use");
       if (calls.length === 0) {
         if (rt.steers.length && !rt.signal.aborted) continue; // the user added something; keep going
         return finish(message.stop_reason === "max_tokens" ? "max_tokens" : "end_turn");
@@ -377,7 +373,7 @@ export class Agent {
    * Decide whether a write/exec call may run. null = no gate configured (allowed, not logged).
    * Every gate must allow it: one refusal refuses it, and if any gate says "ask", it is asked once.
    */
-  private async authorize(call: Anthropic.Beta.BetaToolUseBlock, tool: Tool, rt: Runtime): Promise<{ allow: boolean; reason?: string } | null> {
+  private async authorize(call: ToolUseBlock, tool: Tool, rt: Runtime): Promise<{ allow: boolean; reason?: string } | null> {
     const gates = this.gates();
     if (!gates.length) return null;
     let ask = false;
@@ -405,9 +401,9 @@ export class Agent {
   }
 
   /** Check, approve and run one turn's tool calls. Every call gets exactly one result. */
-  private async runTools(calls: Anthropic.Beta.BetaToolUseBlock[], truncated: boolean, rt: Runtime): Promise<void> {
-    const approved: { call: Anthropic.Beta.BetaToolUseBlock; tool: Tool }[] = [];
-    const fail = (call: Anthropic.Beta.BetaToolUseBlock, output: string) =>
+  private async runTools(calls: ToolUseBlock[], truncated: boolean, rt: Runtime): Promise<void> {
+    const approved: { call: ToolUseBlock; tool: Tool }[] = [];
+    const fail = (call: ToolUseBlock, output: string) =>
       this.record({ type: "tool_result", id: call.id, name: call.name, output, isError: true }, rt);
 
     for (const [i, call] of calls.entries()) {

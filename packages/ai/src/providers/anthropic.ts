@@ -2,9 +2,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
 import { fitEffort, type ContentBlockParam, type MessageParam, type ModelMessage } from "../types.js";
+import { ANTHROPIC_EFFORTS } from "../models/anthropic.js";
 import { isForeign } from "./common.js";
-
-const ANTHROPIC_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 export interface AnthropicProviderOptions {
   /** Default: `new Anthropic()`, which reads ANTHROPIC_API_KEY and friends. */

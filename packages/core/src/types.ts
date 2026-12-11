@@ -1,23 +1,8 @@
-import type Anthropic from "@anthropic-ai/sdk";
+// The agent's own types: executors, tools, runs and the log. Model-level types come from @pure-agent/ai.
+import type { Content, ModelEvent, ModelMessage, ToolDefinition, Usage } from "@pure-agent/ai";
 
-export type Effort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-
-/** Effort levels, least thinking first. */
-export const EFFORT_LEVELS: readonly Effort[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
-
-/**
- * The level to send for `want` to a model that takes `levels`: `want` itself when it is among them
- * (or they are unknown or empty), else the highest level below it, else the lowest one.
- */
-export function fitEffort(want: Effort, levels?: readonly string[]): Effort {
-  const known = EFFORT_LEVELS.filter((l) => levels?.includes(l));
-  if (!known.length || known.includes(want)) return want;
-  return known.filter((l) => EFFORT_LEVELS.indexOf(l) <= EFFORT_LEVELS.indexOf(want)).at(-1) ?? known[0];
-}
-export type MessageParam = Anthropic.Beta.BetaMessageParam;
-export type ContentBlockParam = Anthropic.Beta.BetaContentBlockParam;
-export type ModelMessage = Anthropic.Beta.BetaMessage;
-export type Content = string | ContentBlockParam[];
+// Re-exported: they appear in this package's own signatures.
+export type { Content, ContentBlockParam, Effort, JSONSchema, MessageParam, ModelEvent, ModelMessage, Provider, ToolDefinition, Usage } from "@pure-agent/ai";
 
 // ---------------------------------------------------------------------------
 // Executor: where tools act. The local machine, a container, a remote sandbox.
@@ -74,18 +59,6 @@ export interface Executor {
  */
 export type Permission = "read" | "write" | "exec";
 
-/** The JSON Schema subset used for tool inputs (also validated locally). */
-export interface JSONSchema {
-  type?: "object" | "string" | "integer" | "number" | "boolean" | "array";
-  description?: string;
-  properties?: Record<string, JSONSchema>;
-  required?: string[];
-  items?: JSONSchema;
-  enum?: unknown[];
-  minimum?: number;
-  maximum?: number;
-}
-
 export interface ToolContext {
   exec: Executor;
   signal: AbortSignal;
@@ -97,10 +70,7 @@ export interface ToolContext {
   attach(send: (input: Input) => void): () => void;
 }
 
-export interface Tool<I = any> {
-  name: string;
-  description: string;
-  inputSchema: JSONSchema;
+export interface Tool<I = any> extends ToolDefinition {
   permission: Permission;
   /** Return text for the model. Throw ToolError for an expected failure the model should see. */
   run(input: I, ctx: ToolContext): Promise<string>;
@@ -133,13 +103,6 @@ export type Input =
   /** Stop the run (also aborts nested agents). */
   | { type: "interrupt" };
 
-export interface Usage {
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheWriteTokens: number;
-}
-
 export type StopReason = "end_turn" | "max_tokens" | "max_turns" | "refusal" | "interrupted";
 
 export interface RunResult {
@@ -163,11 +126,9 @@ export type LogEvent =
 
 /** Ephemeral events: streaming and progress, not part of the log. */
 export type LiveEvent =
-  | { type: "text"; delta: string }
-  | { type: "thinking"; delta: string }
+  | ModelEvent
   | { type: "tool_call"; id: string; name: string; input: unknown }
   | { type: "approval_request"; id: string; name: string; input: unknown; permission: Permission }
-  | { type: "retry"; reason: string }
   | { type: "fallback"; from: string; to: string };
 
 export type AgentEvent = LogEvent | LiveEvent;

@@ -5,7 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { Agent, ChatProvider, LocalExecutor, ProviderError } from "@pure-agent/core";
+import { ChatProvider, ProviderError } from "@pure-agent/ai";
+import { Agent, LocalExecutor } from "@pure-agent/core";
 import { fakeClient, stubServer, text } from "../../../test/helpers.mjs";
 
 const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-chat-")));

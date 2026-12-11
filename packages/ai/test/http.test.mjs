@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
 import { describe, test } from "node:test";
-import { ProviderError } from "@pure-agent/core";
+import { ProviderError } from "@pure-agent/ai";
 import { events, send, warm } from "../dist/providers/http.js";
 import { stubServer } from "../../../test/helpers.mjs";
 
