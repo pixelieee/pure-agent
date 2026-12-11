@@ -38,7 +38,7 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 - `core` knows nothing about terminals, settings files or which provider a user picked.
 - `tui` knows nothing about agents or models. It renders data handed to it.
 - Only `code` reads `process.argv`, the user's settings files, or the terminal.
-- `scripts/check-deps.mjs` enforces this rule in CI.
+- `scripts/check-deps.mjs` enforces this rule. It reads the table above, so the table is the rule. CI runs it as part of `npm run check`.
 
 ## Core abstractions
 
@@ -46,16 +46,16 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 |---|---|---|---|
 | `Message`, `ContentBlock`, `Usage`, `Effort` | ai `types.ts` | Shared kernel | One vocabulary for every layer. The JSON shape matches the Anthropic Messages format, so session logs stay portable, but no vendor SDK type leaks into the API. |
 | `Provider` | ai `provider.ts` | Strategy + Adapter | One interface (`sample`, `listModels`) that each API adapts to. The loop never knows which API it talks to. |
-| Model catalog | ai `models/` | Registry, data not code | Aliases, defaults, context windows and effort levels per model family live in one table, not spread across adapters and the CLI. |
+| Model catalog | ai `models/` | Registry, data not code | Default models, aliases, families, context windows and effort levels live in `models/` (one file per vendor), not spread across adapters and the CLI. |
 | `createProvider(name, env)` | ai `registry.ts` | Factory | The one place that turns a provider name and environment variables into a `Provider`. |
 | `Agent` / `Run` | core `agent.ts` | Event stream | A run is an `AsyncIterable` of envelopes: thinking, text, tool calls, approvals, results. Front ends only consume events. |
 | Log | core `log.ts` | Event sourcing | The conversation is an append-only list of events. `fold` rebuilds messages from it. Resume, fork and replay are all folds. |
-| `Executor` | core `types.ts`, `executors/local.ts` | Port and adapter | Tools touch files and processes only through this interface, so the same agent runs on the local machine or in a Docker container (bench). |
+| `Executor` | core `types.ts`, `local.ts` | Port and adapter | Tools touch files and processes only through this interface, so the same agent runs on the local machine or in a Docker container (bench). |
 | `Tool` | core `tools/` | Command object | A name, a JSON schema, a permission level and `run(input, ctx)`. Tools are data, so a front end can list, filter or wrap them. |
 | Permission gates | core `agent.ts` | Chain of responsibility | Every `canUseTool` gate from the agent and the agents above it (a sub-agent run as a tool) is asked in turn, outermost first; one deny stops the call. |
-| `AgentSession` | code `session/` | Facade | Owns the agent, provider, model, effort, permission mode and session file. Every mode drives it the same way, so switching models or resuming works identically in the TUI, print, JSON and RPC modes. |
-| Slash commands | code `commands/` | Command + Registry | Each command is an object `{ name, summary, whileBusy, run(ctx, arg) }` in one registry, shared by every mode. Adding a command is adding a file. |
-| Key bindings | code `modes/interactive/keymap.ts` | Table, data not code | Keys map to intents (`send`, `steer`, `interrupt`, `newline`...), so hints, the `?` sheet and the handler all come from one table. |
+| `AgentSession` | code `session/agent-session.ts` | Facade | Owns the agent, provider, model, effort and session file (`stream`, `save`, `switchModel`, `setEffort`, `resume`, `replay`, `models`). Every mode drives it the same way, so switching models or resuming works identically in the TUI, print, JSON and RPC modes. The permission mode belongs to the TUI. |
+| Slash commands | code `commands/` | Command + Registry | Each command is an object `{ name, args?, summary, whileBusy?, open?(ui, arg), run(ctx, arg) }` in one registry, shared by every mode. `run` prints through a `CommandOutput`. `open` lets the TUI take a command over with a picker. Adding a command is adding a file and a line in `commands/index.ts`. |
+| Key bindings | code `modes/interactive/keymap.ts` | Table, data not code | Keys map to intents (`send`, `steer`, `newline`, `stop`...), so hints, the `?` sheet and the handler all come from one table. Each intent has one key, except for two keys marked as fallbacks for terminals that cannot send the main one: Alt+M for Shift+Tab, and `\` then Enter for Shift+Enter. A test enforces this. |
 | `Transcript`, `Screen` | tui | Retained model + immediate render | The transcript keeps state; each frame renders it. Finished blocks go to scrollback once and are never redrawn. |
 
 ## Inside Pure Code
@@ -63,13 +63,18 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 ```
 packages/code/src/
 ├─ main.ts            composition root: parse args, build settings and session, pick a mode
-├─ cli/               argument parsing and validation, --help text
-├─ config/            settings files and their precedence (flags > env > project > user), credentials, paths
-├─ session/           AgentSession, SessionStore (JSONL logs + sidecar metadata), resume and replay
-├─ commands/          one file per slash command, plus the registry
+├─ cli/args.ts        argument parsing and validation, --help text
+├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
+│                     endpoint.ts, providers.ts (picking a provider), paths.ts
+├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata)
+├─ commands/          one file per slash command, index.ts (the registry), parse.ts (matching,
+│                     completion, parsing a line), types.ts, shared.ts, format.ts
 └─ modes/
-   ├─ interactive/    the TUI app: app.ts (state and run lifecycle), keymap.ts, view.ts (frame layout),
-   │                  setup.ts (first-run), banner.ts
+   ├─ context.ts      ModeContext: what the modes share, including the approval each mode sets
+   ├─ task.ts         one task with a mode's output; errors.ts: describeError; render.ts: plain output
+   ├─ interactive/    index.ts (start screen, TUI host, plain line prompt), app.ts (the TUI: state, keys,
+   │                  run lifecycle, drawing), keymap.ts, setup.ts (first run), banner.ts (start card),
+   │                  lines.ts and menu.ts (the readline prompt and its slash menu)
    ├─ print.ts        `pure "task"`: human-readable output, no TUI
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out
@@ -79,17 +84,17 @@ packages/code/src/
 
 ## A turn, end to end
 
-1. The front end (a mode) calls `session.send(text)`.
-2. `AgentSession` appends the user event and starts `agent.stream()`.
+1. The front end (a mode) calls `session.stream(content)`, through `runTask` in `modes/task.ts` or the TUI's run lifecycle.
+2. `AgentSession` starts `agent.stream()`, which appends the user event to the log.
 3. The loop asks the `Provider` for a sample. The adapter turns the request into its API's format, streams the response, and emits `thinking` and `text` events as they arrive.
 4. For each tool call, the loop validates the input against the tool's schema, runs the permission gates (which may emit `approval_request` and wait), then runs the tool through the `Executor`.
 5. Results go back to the model. The loop repeats until the model stops, a limit is hit, or the user interrupts.
-6. Every log event is appended to the session file as it happens. The front end renders the live events.
+6. The front end renders the live events. When the task ends, the session is saved (`session.save()`: the JSONL log and its metadata).
 
 ## Conventions
 
-- **ESM, strict TypeScript, Node ≥ 20.** No runtime dependencies beyond `@anthropic-ai/sdk` (only in ai's Anthropic adapter) and `smol-toml` (only in bench).
+- **ESM, strict TypeScript, Node ≥ 20.** No runtime dependencies beyond `@anthropic-ai/sdk` and `smol-toml` (only in bench). The SDK is used by ai's Anthropic adapter, by code's credential lookup (`config/endpoint.ts`, which reads the SDK's credential sources) and, optionally, by bench's LLM grader.
 - **Errors.** Expected failures are typed (`ProviderError`, `ToolError`) and carry a message fit to show the user. Anything else is a bug and surfaces with its stack.
 - **Tests.** `node:test`, hermetic: fake providers, temporary directories, `@xterm/headless` for screens. No test calls a real model.
-- **Lint and format.** Biome, checked in CI.
+- **Lint and format.** Biome, pinned in the root `package.json` and configured in `biome.json`. `npm run check` runs `biome check`, the TypeScript build and `check-deps`, and CI runs it before the tests. `npm run format` formats.
 - **Commits.** Conventional Commits, small PRs (see `CONTRIBUTING.md`).
