@@ -100,7 +100,7 @@ describe("cli interactive", () => {
     await t.type("hello");
     await t.type("\r");
     assert.deepEqual(t.tasks, ["hello"]);
-    assert.match(await t.screen(), /❯ hello[\s\S]*\n[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\n─+\n❯ [\s\S]*\nenter queue · ctrl\+enter steer · ctrl\+shift\+enter interrupt & send · esc stop/);
+    assert.match(await t.screen(), /❯ hello[\s\S]*\n[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\n─+\n❯ [\s\S]*\nenter queue · ctrl\+enter steer · alt\+enter interrupt & send · esc stop/);
     t.runs[0].push({ type: "text", delta: "Hi there." });
     t.runs[0].push({ type: "model_response", message: { usage: { input_tokens: 9000, output_tokens: 1000 } } });
     t.runs[0].end();
@@ -185,11 +185,11 @@ describe("cli interactive", () => {
     assert.equal(t.ui.gate("exec", { id: "w", name: "shell", input: { command: "rm -rf x" } }), true);
   });
 
-  test("while busy: enter queues, ctrl+enter and tab steer, ↑ takes a queued message back", async () => {
+  test("while busy: enter queues, ctrl+enter steers, ↑ takes a queued message back", async () => {
     const t = setup();
     await t.type("first\r");
     await t.type("also this\x1b[13;5u"); // Ctrl+Enter (kitty)
-    await t.type("and that\t");
+    await t.type("and that\x1b[27;5;13~"); // Ctrl+Enter (modifyOtherKeys)
     assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "also this" }, { type: "steer", content: "and that" }]);
     await t.type("then x\r");
     await t.type("then y\r");
@@ -211,16 +211,24 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /❯ then x {3,}queued/, "with the queued tag");
   });
 
-  test("ctrl+shift+enter interrupts and sends; when idle ctrl+enter just sends", async () => {
+  test("alt+enter interrupts and sends; when idle ctrl+enter and alt+enter just send", async () => {
     const t = setup();
     await t.type("hi\x1b[13;5u");
     assert.deepEqual(t.tasks, ["hi"]);
-    await t.type("later\r");
-    await t.type("now\x1b[27;6;13~"); // Ctrl+Shift+Enter (modifyOtherKeys)
+    await t.type("tab\t");
+    assert.deepEqual(t.runs[0].sent, [], "tab does not steer");
+    await t.type("\x15later\r");
+    await t.type("now\x1b\r"); // Alt+Enter (legacy: Esc then Enter)
     assert.deepEqual(t.runs[0].sent.at(-1), { type: "interrupt" });
     t.runs[0].end("interrupted");
     await t.screen();
     assert.deepEqual(t.tasks, ["hi", "later\n\nnow"]);
+    t.runs[1].end();
+    await t.screen();
+    await t.type("again\x1b[13;3u"); // Alt+Enter (kitty), idle
+    assert.deepEqual(t.tasks, ["hi", "later\n\nnow", "again"]);
+    t.runs[2].end();
+    await t.screen();
     assert.match(await t.screen(), /Interrupted · tell pure what to do instead/);
     await t.type("a\x1b[13;2ub"); // Shift+Enter is a newline
     assert.match(await t.screen(), /❯ a\n {2}b/);

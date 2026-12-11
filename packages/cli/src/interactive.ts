@@ -80,7 +80,7 @@ export class Interactive {
   private approvals: ApprovalPrompt[] = [];
   /**
    * Messages typed while a task runs: steers (already sent to the run, shown until it delivers them)
-   * and queued ones (sent together as the next task); and the message Ctrl+Shift+Enter interrupts for.
+   * and queued ones (sent together as the next task); and the message Alt+Enter interrupts for.
    */
   private pending: { kind: "steer" | "queue"; text: string }[] = [];
   private next: string | null = null;
@@ -213,7 +213,7 @@ export class Interactive {
       this.run = null;
       this.approvals = [];
       // Queued messages, steers the run did not take (it was interrupted) and the message
-      // Ctrl+Shift+Enter interrupted for: together, the next task.
+      // Alt+Enter interrupted for: together, the next task.
       const rest = [...this.pending.map((p) => p.text), ...(this.next ? [this.next] : [])].join("\n\n");
       this.transcript.queuedNext = this.pending.some((p) => p.kind === "queue");
       this.pending = [];
@@ -416,10 +416,9 @@ export class Interactive {
     }
     const menu = this.completer.open;
     if (k.name === "escape" && this.run && !menu) return this.interrupt();
-    // Ctrl+Enter (or Tab, with text, while busy) steers; Ctrl+Shift+Enter interrupts and sends. Both are Enter to the editor.
+    // While busy Ctrl+Enter steers and Alt+Enter interrupts and sends; when idle both just send. Both are Enter to the editor.
     let intent: "send" | "steer" | "interrupt" = "send";
-    if (k.name === "enter" && k.ctrl && !k.alt) (intent = k.shift ? "interrupt" : "steer"), (k = { ...k, ctrl: false, shift: false });
-    else if (k.name === "tab" && !k.shift && !k.ctrl && this.run && !menu && ed.text.trim() && ed.mode === "prompt") (intent = "steer"), (k = { ...k, name: "enter" });
+    if (k.name === "enter" && (k.ctrl || k.alt)) (intent = k.alt ? "interrupt" : "steer"), (k = { ...k, ctrl: false, alt: false, shift: false });
     if (k.name === "up" && !k.ctrl && !k.alt && ed.empty && !menu) {
       // ↑ on an empty input takes the last queued message back to edit.
       const i = this.pending.map((p) => p.kind).lastIndexOf("queue");

@@ -79,15 +79,14 @@ export function statusLine(s: StatusInfo, width: number, look: Look): string {
 
 /**
  * Keys while a task runs, longest first. `legacy`: the terminal cannot tell Ctrl+Enter from Enter,
- * so Tab steers and Esc then Enter interrupts and sends (Enter queues; the queue starts once the
- * interrupted task ends).
+ * so there is no steer key (Alt+Enter still arrives, as Esc then Enter).
  */
 export function busyKeys(legacy = false): [string, string][][] {
   const stop: [string, string] = ["esc", "stop"];
-  if (legacy) return [[["enter", "queue"], ["tab", "steer"], stop, ["esc enter", "interrupt & send"]], [["enter", "queue"], ["tab", "steer"], stop]];
+  if (legacy) return [[["enter", "queue"], ["alt+enter", "interrupt & send"], stop], [["enter", "queue"], stop]];
   return [
-    [["enter", "queue"], ["ctrl+enter", "steer"], ["ctrl+shift+enter", "interrupt & send"], stop],
-    [["enter", "queue"], ["ctrl+enter", "steer"], ["ctrl+shift+enter", "interrupt"], stop],
+    [["enter", "queue"], ["ctrl+enter", "steer"], ["alt+enter", "interrupt & send"], stop],
+    [["enter", "queue"], ["ctrl+enter", "steer"], ["alt+enter", "interrupt"], stop],
     [["enter", "queue"], ["ctrl+enter", "steer"], stop],
   ];
 }
@@ -96,9 +95,9 @@ export function busyKeys(legacy = false): [string, string][][] {
 export function shortcuts(legacy = false): [string, string][] {
   return [
     ["enter", "send · queue if busy"],
-    ...(legacy
-      ? ([["tab", "steer if busy"], ["esc enter", "interrupt & send"], ["alt+enter", "newline"]] as [string, string][])
-      : ([["ctrl+enter", "steer if busy (or tab)"], ["ctrl+shift+enter", "interrupt & send"], ["shift+enter", "newline"]] as [string, string][])),
+    ...(legacy ? [] : ([["ctrl+enter", "steer if busy"]] as [string, string][])),
+    ["alt+enter", "interrupt & send"],
+    ...(legacy ? [] : ([["shift+enter", "newline"]] as [string, string][])),
     ["ctrl+j", "newline"],
     ["esc", "interrupt"],
     ["↑", "history · edit queued"],
