@@ -149,7 +149,7 @@ describe("cli interactive", () => {
     assert.equal(t.ui.gate("exec", { id: "w", name: "shell", input: { command: "ls" } }), "ask");
     await t.type(`${ESC}m`);
     assert.equal(t.ui.mode, "plan");
-    assert.match(await t.screen(), /Plan mode: pure reads and proposes[\s\S]*plan · ark\/test-model/);
+    assert.match(await t.screen(), /Plan mode: pure reads and proposes[\s\S]* plan  · ark\/test-model/, "the mode as a pill");
     await t.type("think\r");
     assert.equal(t.tasks[0][0].text, "think");
     assert.match(t.tasks[0][1].text, /Plan mode is on/);

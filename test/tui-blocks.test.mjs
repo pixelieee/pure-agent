@@ -162,7 +162,11 @@ describe("tui status line", () => {
   });
 
   test("the mode word and a filling context are coloured", () => {
-    assert.match(statusLine({ ...info, mode: "plan" }, 100, dark), /\x1b\[38;2;88;166;255mplan/);
+    assert.match(statusLine({ ...info, mode: "plan" }, 100, dark), /\x1b\[48;2;42;35;66m\x1b\[38;2;195;166;255m plan \x1b\[39m\x1b\[49m/, "a pill");
+    assert.match(statusLine(info, 100, dark), /\x1b\[38;2;138;138;138mask\x1b\[39m/, "the default mode is a muted word");
+    assert.match(stripAnsi(statusLine({ ...info, mode: "auto" }, 100, dark)), / {2} auto {2}· ark/);
+    assert.match(stripAnsi(statusLine({ ...info, mode: "auto" }, 100, plain)), /\s{2}auto · ark/, "no tint, no padding");
+    for (const w of [20, 40, 70]) assert.ok(stringWidth(statusLine({ ...info, mode: "accept-edits" }, w, dark)) <= w, String(w));
     assert.match(statusLine({ ...info, context: 90 }, 100, dark), /\x1b\[38;2;255;107;107mctx 90%/);
     assert.match(statusLine({ ...info, context: 65 }, 100, dark), /\x1b\[38;2;229;192;123mctx 65%/);
     assert.match(stripAnsi(statusLine({ ...info, context: 0.3 }, 100, dark)), /ctx <1%/);
