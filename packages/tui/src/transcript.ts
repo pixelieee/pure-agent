@@ -272,10 +272,13 @@ export class Transcript {
         this.out = { real: this.out.real + (u.output_tokens ?? 0), estimate: 0 };
         return;
       }
-      case "retry":
+      case "retry": {
         this.stage = { kind: "sending", since: time };
-        this.note(`Retrying ${this.o.look.glyphs.separator} ${String(e.reason).split("\n")[0]}`);
+        // Providers word their own ("retrying (2/4) after 503 busy"): capitalised, not prefixed a second time.
+        const reason = String(e.reason).split("\n")[0];
+        this.note(/^retrying\b/i.test(reason) ? reason[0].toUpperCase() + reason.slice(1) : `Retrying ${this.o.look.glyphs.separator} ${reason}`);
         return;
+      }
       case "fallback":
         this.note(`${e.from} declined; continued on ${e.to}`);
         return;

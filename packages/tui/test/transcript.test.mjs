@@ -129,6 +129,16 @@ describe("tui transcript", () => {
     assert.equal(t.printed, 1);
   });
 
+  test("a retry note says retrying once", () => {
+    const { out, feed } = setup();
+    feed({ type: "retry", reason: "retrying (2/4) after cannot connect (ECONNRESET)" }, 0);
+    feed({ type: "retry", reason: "overloaded\nmore detail" }, 10);
+    assert.deepEqual(
+      out.map((r) => r.trim()),
+      ["⎿  Retrying (2/4) after cannot connect (ECONNRESET)", "⎿  Retrying · overloaded"],
+    );
+  });
+
   test("steered messages and nested agents", () => {
     const { t, out } = setup();
     t.push({ agent: "agent/research#1", time: 0, event: { type: "text", delta: "hidden" } });
