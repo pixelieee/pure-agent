@@ -4,7 +4,7 @@
 import type { Content, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
 import {
   appendHistory, ApprovalPrompt, commandPrefix, Completer, createTheme, detectColorLevel, detectGlyphs, detectSyncOutput, Editor, glyphs, History, markdown, repoFiles,
-  EffortPicker, EFFORTS, loadHistory, ModelPicker, MODES, pickTheme, ruleAllows, Screen, sessionPicker, shortcutsSheet, statusLine, Terminal, Transcript, truncate,
+  busyKeys, EffortPicker, EFFORTS, loadHistory, ModelPicker, MODES, pickTheme, ruleAllows, Screen, sessionPicker, shortcuts, shortcutsSheet, statusLine, Terminal, Transcript, truncate, workingLine,
   type ApprovalAnswer, type InputEvent, type Key, type Look, type Mode, type ModelChoice, type PickerResult, type SessionChoice, type TerminalOptions,
 } from "@pure-agent/tui";
 import { COMMANDS, commandHelp, parseLine } from "./commands.js";
@@ -76,8 +76,11 @@ export class Interactive {
   private readonly editor: Editor;
   private run: { run: Run; start: number } | null = null;
   private approvals: ApprovalPrompt[] = [];
-  /** Messages queued with Tab while a task runs (sent as steers), and the task to start after an interrupt. */
-  private queued: string[] = [];
+  /**
+   * Messages typed while a task runs: steers (already sent to the run, shown until it delivers them)
+   * and queued ones (sent together as the next task); and the message Ctrl+Shift+Enter interrupts for.
+   */
+  private pending: { kind: "steer" | "queue"; text: string }[] = [];
   private next: string | null = null;
   private rules: { prefix: string; exact: boolean }[] = [];
   private allowedTools = new Set<string>();
@@ -140,6 +143,7 @@ export class Interactive {
     return new Promise((resolve) => {
       this.finish = resolve;
       this.term.start((e) => this.input(e), () => this.draw());
+      this.term.queryKeyboard();
       this.replay();
       this.draw();
     });
@@ -193,9 +197,10 @@ export class Interactive {
       clearInterval(this.timer);
       this.run = null;
       this.approvals = [];
-      // Steers not delivered (the run was interrupted), or the message Enter sent: start it now.
-      const rest = [...this.queued, ...(this.next ? [this.next] : [])].join("\n\n");
-      this.queued = [];
+      // Queued messages, steers the run did not take (it was interrupted) and the message
+      // Ctrl+Shift+Enter interrupted for: together, the next task.
+      const rest = [...this.pending.map((p) => p.text), ...(this.next ? [this.next] : [])].join("\n\n");
+      this.pending = [];
       this.next = null;
       if (rest) this.startTask(rest);
       this.draw();
@@ -205,7 +210,10 @@ export class Interactive {
   private event(env: Envelope): void {
     this.transcript.push(env);
     const e = env.event;
-    if (e.type === "user" && e.steer) this.queued.shift();
+    if (e.type === "user" && e.steer) {
+      const i = this.pending.findIndex((p) => p.kind === "steer");
+      if (i >= 0) this.pending.splice(i, 1);
+    }
     if (e.type === "approval_request") {
       if (this.mode === "plan") this.run?.run.send({ type: "approve", id: e.id, allow: false, reason: PLAN_DENIAL });
       else this.approvals.push(new ApprovalPrompt(e, this.look, { hunks: this.transcript.hunks(e.id), shell: this.shell }));
@@ -234,7 +242,7 @@ export class Interactive {
     if (name === "exit" || name === "quit") return this.exit();
     if (this.run && !WHILE_BUSY.has(name)) return this.note(`/${name} waits for the task to finish (esc interrupts it)`, "warning");
     if (name === "help") {
-      this.transcript.print([...commandHelp().split("\n"), "", ...shortcutsSheet(this.width, this.look)]);
+      this.transcript.print([...commandHelp().split("\n"), "", ...shortcutsSheet(this.width, this.look, shortcuts(this.legacyKeys))]);
     } else if (name === "resume" && !arg && this.host.sessions) {
       const { list, current } = this.host.sessions();
       if (!list.length) return this.note("no saved sessions for this directory yet");
@@ -385,14 +393,14 @@ export class Interactive {
     }
     const menu = this.completer.open;
     if (k.name === "escape" && this.run && !menu) return this.interrupt();
-    if (k.name === "tab" && !k.shift && this.run && !menu && ed.text.trim() && ed.mode === "prompt") {
-      // Tab while busy: queue the message for the next turn boundary.
-      const r = ed.handle({ ...k, name: "enter" });
-      if (r?.kind === "submit") {
-        this.queued.push(r.text);
-        this.run.run.send({ type: "steer", content: r.text });
-      }
-      return;
+    // Ctrl+Enter (or Tab, with text, while busy) steers; Ctrl+Shift+Enter interrupts and sends. Both are Enter to the editor.
+    let intent: "send" | "steer" | "interrupt" = "send";
+    if (k.name === "enter" && k.ctrl && !k.alt) (intent = k.shift ? "interrupt" : "steer"), (k = { ...k, ctrl: false, shift: false });
+    else if (k.name === "tab" && !k.shift && !k.ctrl && this.run && !menu && ed.text.trim() && ed.mode === "prompt") (intent = "steer"), (k = { ...k, name: "enter" });
+    if (k.name === "up" && !k.ctrl && !k.alt && ed.empty && !menu) {
+      // ↑ on an empty input takes the last queued message back to edit.
+      const i = this.pending.map((p) => p.kind).lastIndexOf("queue");
+      if (i >= 0) return void ed.setText(this.pending.splice(i, 1)[0].text);
     }
     if (k.ctrl && k.name === "o") return void this.transcript.expand();
     if (k.ctrl && k.name === "l") return this.screen.redraw();
@@ -402,9 +410,15 @@ export class Interactive {
     if (r?.kind !== "submit") return;
     const text = r.mode === "shell" ? `Run this shell command and show me its output: ${r.text}` : r.text;
     if (!this.run || parseLine(text).kind === "command") return this.submit(text);
-    // Enter while busy: interrupt, then send.
-    this.next = text;
-    this.interrupt();
+    if (this.historyFile) appendHistory(this.historyFile, text);
+    if (intent === "interrupt") return (this.next = text), this.interrupt();
+    this.pending.push({ kind: intent === "steer" ? "steer" : "queue", text });
+    if (intent === "steer") this.run.run.send({ type: "steer", content: text });
+  }
+
+  /** True when the terminal cannot tell Ctrl+Enter from Enter (the hints show the fallbacks). */
+  private get legacyKeys(): boolean {
+    return this.term.keyboard === "legacy";
   }
 
   // ---------- drawing ----------
@@ -414,7 +428,12 @@ export class Interactive {
     const w = this.width;
     const { theme: t, glyphs: g } = this.look;
     const rows = [...this.transcript.live(w, this.frame), ""];
-    for (const q of this.queued) rows.push(t.fg("muted", truncate(`  ↳ queued: ${q.replace(/\s+/g, " ")}`, w, g.ellipsis)));
+    if (this.run) rows.push(workingLine(Date.now() - this.run.start, this.frame, this.look));
+    for (const p of this.pending) {
+      const label = p.kind === "steer" ? "steer · next step:" : "queued · after this task:";
+      const row = truncate(`  ${g.followUp} ${label} ${p.text.replace(/\s+/g, " ")}`, w, g.ellipsis);
+      rows.push(p.kind === "steer" ? t.fg("accent", row) : t.fg("muted", row));
+    }
     let cursor: { row: number; col: number } | undefined;
     const prompt = this.approvals[0];
     if (prompt) {
@@ -427,12 +446,12 @@ export class Interactive {
       if (o.cursor) cursor = { row: rows.length + o.cursor.row, col: o.cursor.col };
       rows.push(...o.lines);
     } else {
-      this.editor.placeholder = this.run ? "type to steer · enter interrupts and sends · tab queues for after" : PLACEHOLDER[this.mode];
+      this.editor.placeholder = this.run ? "Type a message for after this task, or to steer it now" : PLACEHOLDER[this.mode];
       const box = this.editor.render(w);
       cursor = { row: rows.length + box.cursor.row, col: box.cursor.col };
       rows.push(...box.lines);
       rows.push(...this.completer.render(w));
-      if (this.sheet) rows.push(...shortcutsSheet(w, this.look));
+      if (this.sheet) rows.push(...shortcutsSheet(w, this.look, shortcuts(this.legacyKeys)));
     }
     rows.push(this.status(w));
     this.screen.render(rows, cursor);
@@ -448,7 +467,7 @@ export class Interactive {
         effort: info.effort,
         context: info.contextWindow && used.context ? (100 * used.context) / info.contextWindow : undefined,
         tokens: used.total || undefined,
-        busy: this.run ? { ms: Date.now() - this.run.start, frame: this.frame } : undefined,
+        keys: this.run ? busyKeys(this.legacyKeys) : undefined,
         notice: Date.now() - this.exitArmed < 2000 ? "press ctrl+c again to exit" : undefined,
       },
       w,

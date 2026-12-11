@@ -33,8 +33,8 @@ export interface StatusInfo {
   tokens?: number;
   /** Dollars, only when a price is known. */
   cost?: number;
-  /** A running task: elapsed ms and spinner frame. */
-  busy?: { ms: number; frame: number };
+  /** Key hints for the left, longest first; the first that fits beside the mode is shown. */
+  keys?: [string, string][][];
   /** Replaces the left hint (e.g. `press ctrl+c again to exit`). */
   notice?: string;
 }
@@ -50,11 +50,9 @@ export function hints(pairs: [string, string][], { theme: t, glyphs: g }: Look):
  */
 export function statusLine(s: StatusInfo, width: number, look: Look): string {
   const { theme: t, glyphs: g } = look;
-  const left = s.notice
-    ? t.fg("muted", s.notice)
-    : s.busy
-      ? `${t.fg("accent", g.spinner[s.busy.frame % g.spinner.length])} Working ${t.fg("muted", duration(s.busy.ms, false))}${t.fg("muted", ` ${g.separator} `)}${hints([["esc", "to interrupt"]], look)}`
-      : hints([["?", "for shortcuts"]], look);
+  const variants = (s.keys ?? [[["?", "for shortcuts"]]]).map((k) => hints(k, look));
+  const room = width - 2 - stringWidth(s.mode);
+  const left = s.notice ? t.fg("muted", s.notice) : (variants.find((v) => stringWidth(v) <= room) ?? variants.at(-1)!);
   const ctx = s.context === undefined ? "" : `ctx ${s.context > 0 && s.context < 1 ? "<1" : Math.round(s.context)}%`;
   const items = [
     modeLabel(s.mode, look),
@@ -71,37 +69,60 @@ export function statusLine(s: StatusInfo, width: number, look: Look): string {
   return gap >= 2 ? left + " ".repeat(gap) + right : fit(left, width);
 }
 
-/** The shortcuts sheet: key and action pairs in as many columns as fit. */
-export const SHORTCUTS: [string, string][] = [
-  ["enter", "send"],
-  ["ctrl+j", "newline"],
-  ["/", "commands"],
-  ["shift+tab", "cycle mode"],
-  ["alt+m", "cycle mode"],
-  ["alt+e", "effort"],
-  ["esc", "interrupt"],
-  ["tab", "queue while working"],
-  ["ctrl+c", "clear · twice to exit"],
-  ["ctrl+o", "expand output"],
-  ["↑ ↓", "history"],
-  ["ctrl+l", "redraw"],
-  ["ctrl+d", "exit"],
-];
+/**
+ * Keys while a task runs, longest first. `legacy`: the terminal cannot tell Ctrl+Enter from Enter,
+ * so Tab steers and Esc then Enter interrupts and sends (Enter queues; the queue starts once the
+ * interrupted task ends).
+ */
+export function busyKeys(legacy = false): [string, string][][] {
+  const stop: [string, string] = ["esc", "stop"];
+  if (legacy) return [[["enter", "queue"], ["tab", "steer"], stop, ["esc enter", "interrupt & send"]], [["enter", "queue"], ["tab", "steer"], stop]];
+  return [
+    [["enter", "queue"], ["ctrl+enter", "steer"], ["ctrl+shift+enter", "interrupt & send"], stop],
+    [["enter", "queue"], ["ctrl+enter", "steer"], ["ctrl+shift+enter", "interrupt"], stop],
+    [["enter", "queue"], ["ctrl+enter", "steer"], stop],
+  ];
+}
 
+/** The `?` sheet; `legacy` as for busyKeys. */
+export function shortcuts(legacy = false): [string, string][] {
+  return [
+    ["enter", "send · queue if busy"],
+    ...(legacy
+      ? ([["tab", "steer if busy"], ["esc enter", "interrupt & send"], ["alt+enter", "newline"]] as [string, string][])
+      : ([["ctrl+enter", "steer if busy (or tab)"], ["ctrl+shift+enter", "interrupt & send"], ["shift+enter", "newline"]] as [string, string][])),
+    ["ctrl+j", "newline"],
+    ["esc", "interrupt"],
+    ["↑", "history · edit queued"],
+    ["/", "commands"],
+    ["shift+tab", "cycle mode"],
+    ["alt+m", "cycle mode"],
+    ["alt+e", "effort"],
+    ["ctrl+o", "expand output"],
+    ["ctrl+c", "clear · twice to exit"],
+    ["ctrl+l", "redraw"],
+    ["ctrl+d", "exit"],
+  ];
+}
+export const SHORTCUTS = shortcuts();
+
+/** The shortcuts sheet: key and action pairs, column by column, in as many columns (up to 3) as fit. */
 export function shortcutsSheet(width: number, look: Look, pairs = SHORTCUTS): string[] {
   const { theme: t } = look;
-  const keyW = Math.max(...pairs.map(([k]) => stringWidth(k))) + 2;
-  const cellW = keyW + Math.max(...pairs.map(([, v]) => stringWidth(v))) + 3;
-  const cols = Math.max(1, Math.min(3, Math.floor((width - 2) / cellW)));
-  const per = Math.ceil(pairs.length / cols);
-  const rows: string[] = [];
-  for (let r = 0; r < per; r++) {
-    let row = "  ";
-    for (let c = 0; c < cols; c++) {
-      const p = pairs[c * per + r];
-      if (p) row += t.bold(fit(p[0], keyW)) + (c < cols - 1 ? fit(t.fg("muted", p[1]), cellW - keyW) : t.fg("muted", p[1]));
-    }
-    rows.push(row);
+  for (let cols = Math.min(3, pairs.length); ; cols--) {
+    const per = Math.ceil(pairs.length / cols);
+    const groups = Array.from({ length: cols }, (_, c) => pairs.slice(c * per, (c + 1) * per)).filter((x) => x.length);
+    const keyW = groups.map((p) => Math.max(...p.map(([k]) => stringWidth(k))) + 2);
+    const verbW = groups.map((p) => Math.max(...p.map(([, v]) => stringWidth(v))));
+    if (cols > 1 && 2 + keyW.reduce((a, b) => a + b) + verbW.reduce((a, b) => a + b) + 3 * (groups.length - 1) > width) continue;
+    return Array.from({ length: per }, (_, r) =>
+      "  " + groups.map((p, c) => (p[r] ? t.bold(fit(p[r][0], keyW[c])) + (c < groups.length - 1 ? fit(t.fg("muted", p[r][1]), verbW[c] + 3) : t.fg("muted", p[r][1])) : " ".repeat(keyW[c] + verbW[c] + 3))).join("").trimEnd(),
+    );
   }
-  return rows;
+}
+
+/** The row above the input while a task runs: `⠹ Working 12s · esc to interrupt`. */
+export function workingLine(ms: number, frame: number, look: Look): string {
+  const { theme: t, glyphs: g } = look;
+  return `${t.fg("accent", g.spinner[frame % g.spinner.length])} Working ${t.fg("muted", duration(ms, false))}`;
 }

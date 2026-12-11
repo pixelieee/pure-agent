@@ -59,6 +59,8 @@ export class Terminal {
   private onResize: () => void = () => {};
   private replies: ((data: string) => void)[] = [];
   private active = false;
+  /** What replies to the keyboard query said: kitty flags, modifyOtherKeys level, and whether DA1 came after it. */
+  private kb = { queried: false, kitty: false, modify: false, answered: false };
 
   constructor(opts: TerminalOptions = {}) {
     this.input = opts.input ?? process.stdin;
@@ -126,6 +128,34 @@ export class Terminal {
     });
   }
 
+  /**
+   * Whether the terminal tells Ctrl+Enter from Enter: "enhanced" once the input or a reply shows
+   * win32-input-mode, kitty's protocol or modifyOtherKeys ≥ 2; "legacy" when the input on Windows
+   * came as plain bytes, or the terminal answered the query (its DA1 came back) without either.
+   */
+  get keyboard(): "enhanced" | "legacy" | "unknown" {
+    const p = this.decoder.protocol;
+    if ((p && p !== "legacy") || this.kb.kitty || this.kb.modify) return "enhanced";
+    if (p === "legacy" || this.kb.answered) return "legacy";
+    return "unknown";
+  }
+
+  /** Ask which keyboard protocols took effect (kitty `CSI ? u`, xterm `CSI ? 4 m`), then DA1. Not on Windows. */
+  queryKeyboard(): void {
+    if (!this.active || this.platform === "win32" || this.kb.queried) return;
+    this.kb.queried = true;
+    this.write("\x1b[?u\x1b[?4m\x1b[c");
+  }
+
+  private reply(data: string): void {
+    const kitty = /^\x1b\[\?(\d+)u$/.exec(data);
+    if (kitty && +kitty[1] & 1) this.kb.kitty = true; // the disambiguate flag took
+    const mok = /^\x1b\[>4;(\d+)m$/.exec(data);
+    if (mok && +mok[1] >= 2) this.kb.modify = true;
+    if (this.kb.queried && /^\x1b\[\?[\d;]*c$/.test(data)) this.kb.answered = true;
+    for (const f of [...this.replies]) f(data);
+  }
+
   private readonly restore = () => {
     this.output.write(modes(this.platform).disable);
     this.input.setRawMode?.(false);
@@ -151,7 +181,7 @@ export class Terminal {
     clearTimeout(this.timer);
     const now = this.now();
     for (const e of this.burst ? this.burst.push(events, now) : events) {
-      if (e.kind === "reply") for (const f of [...this.replies]) f(e.data);
+      if (e.kind === "reply") this.reply(e.data);
       else this.onEvent(e);
     }
     if (this.decoder.pending) this.timer = setTimeout(() => this.dispatch(this.decoder.flush()), this.escTimeout);

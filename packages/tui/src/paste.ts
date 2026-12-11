@@ -4,13 +4,14 @@
 // one paste event, so a pasted newline inserts a line instead of submitting.
 import type { InputEvent, Key } from "./keys.js";
 
-/** What a key contributes to pasted text: its text, or the control character of Enter, Ctrl+J and Tab. */
+/** What a key contributes to pasted text: its text, or the control character of Enter, Ctrl+J (Ctrl+Enter) and Tab. */
 const pasted = (e: InputEvent): string | undefined => {
   if (e.kind !== "key") return undefined;
   if (e.text !== undefined) return e.text;
   const bare = !e.ctrl && !e.alt && !e.shift;
   if (e.name === "enter" && bare) return "\r";
   if (e.name === "j" && e.ctrl && !e.alt) return "\n";
+  if (e.name === "enter" && e.ctrl && !e.alt && !e.shift) return "\n"; // a win32-input-mode record of LF
   return e.name === "tab" && bare ? "\t" : undefined;
 };
 
@@ -48,7 +49,7 @@ export class PasteBurst {
     const held = this.held;
     this.held = [];
     if (held.length < this.minChars) return held;
-    // The console turns a pasted CRLF into Enter followed by Ctrl+J.
+    // The console turns a pasted CRLF into Enter followed by Ctrl+J (as a win32 record, Ctrl+Enter).
     return [{ kind: "paste", text: held.map(pasted).join("").replace(/\r\n?/g, "\n") }];
   }
 }
