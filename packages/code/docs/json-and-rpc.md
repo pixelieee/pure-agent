@@ -1,0 +1,176 @@
+# JSON and RPC
+
+Two modes make pure usable from scripts, editors and test harnesses:
+
+| Mode | Lifetime | Input | Output |
+|---|---|---|---|
+| `pure --json "task"` | One task | The task, as an argument or on stdin | One JSON event per line on stdout |
+| `pure --rpc` | Until stdin closes | JSON lines on stdin | JSON lines on stdout |
+
+Both print nothing but JSON lines on stdout. Warnings (a bad settings file, compatible mode) go to stderr.
+All other flags apply: provider, model, effort, tools, `--allow`, `--session`, `-c`, `--resume`.
+
+## Envelopes
+
+Every agent event is wrapped in an envelope:
+
+```json
+{"seq":3,"agent":"agent","time":1796974536493,"event":{"type":"text","delta":"hello"}}
+```
+
+| Field | Meaning |
+|---|---|
+| `seq` | Increases by one per event within the stream |
+| `agent` | Which agent produced it: `agent` for pure itself |
+| `time` | Milliseconds since the epoch |
+| `event` | The event (below) |
+
+## Events
+
+Durable events are part of the conversation log and are saved in the session file (see
+[Sessions](sessions.md#the-log-format)). Live events report progress and are not saved.
+
+| `type` | Kind | Fields | Meaning |
+|---|---|---|---|
+| `user` | Durable | `content`, `steer?` | The task, or a steer delivered at a step boundary |
+| `thinking` | Live | `delta` | A piece of the model's thinking |
+| `text` | Live | `delta` | A piece of the model's answer |
+| `model_response` | Durable | `message` | The whole model turn, in the Anthropic Messages format (`content`, `stop_reason`, `usage`) |
+| `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
+| `approval_request` | Live | `id`, `name`, `input`, `permission` | The call waits for an answer (`--rpc` only) |
+| `approval` | Durable | `id`, `allow`, `reason?` | The answer, from `--allow`, the mode, or the client |
+| `tool_result` | Durable | `id`, `name`, `output`, `isError` | What the tool returned to the model |
+| `retry` | Live | `reason` | A request failed and is being retried |
+| `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
+| `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
+
+`stopReason` is `end_turn`, `max_tokens`, `max_turns`, `refusal` or `interrupted`. `result` is the text of
+the last answer that had text. `usage` has `inputTokens`, `outputTokens`, `cacheReadTokens` and
+`cacheWriteTokens`.
+
+When a task fails (a network or API error), pure prints one line without an envelope instead of `done`:
+
+```json
+{"type":"error","message":"openai: the stream stalled (nothing for 120 s)"}
+```
+
+New event types and fields may be added. Ignore what you do not know.
+
+## --json
+
+```sh
+pure --json -P openai -e low -t none "Reply with exactly: hello there"
+```
+
+Output from a real run (message id shortened):
+
+```json
+{"seq":0,"agent":"agent","time":1796974527195,"event":{"type":"user","content":"Reply with exactly: hello there"}}
+{"seq":1,"agent":"agent","time":1796974536425,"event":{"type":"text","delta":"hello"}}
+{"seq":2,"agent":"agent","time":1796974536425,"event":{"type":"text","delta":" there"}}
+{"seq":3,"agent":"agent","time":1796974536493,"event":{"type":"model_response","message":{"id":"resp_031a…","type":"message","role":"assistant","model":"gpt-6.2-astra","content":[{"type":"text","text":"hello there","citations":null}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":79,"output_tokens":6,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}
+{"seq":4,"agent":"agent","time":1796974536494,"event":{"type":"done","result":"hello there","stopReason":"end_turn","turns":1,"usage":{"inputTokens":79,"outputTokens":6,"cacheReadTokens":0,"cacheWriteTokens":0}}}
+```
+
+`--json` cannot ask. Edits and commands not covered by `--allow` are denied, and the model sees the
+denial:
+
+```json
+{"seq":7,"agent":"agent","time":1796975892048,"event":{"type":"tool_call","id":"call_1_0","name":"shell","input":{"command":"echo hi"}}}
+{"seq":8,"agent":"agent","time":1796975892048,"event":{"type":"approval","id":"call_1_0","allow":false}}
+{"seq":9,"agent":"agent","time":1796975892048,"event":{"type":"tool_result","id":"call_1_0","name":"shell","output":"Permission denied by the user. Don't retry it; ask how to proceed.","isError":true}}
+```
+
+Exit status: `0` when the task ended with `end_turn`, `1` on an error or any other stop reason, `130` when
+interrupted (Ctrl+C or SIGINT), `2` on bad arguments, including `--json` without a task.
+
+Extract the answer with `jq`:
+
+```sh
+pure --json "summarise README.md" | jq -r 'select(.event.type == "done") | .event.result'
+```
+
+## --rpc
+
+`pure --rpc` starts, prints a `ready` line, and waits for commands, one JSON object per line.
+
+```json
+{"type":"ready","provider":"openai","model":"gpt-6.2-astra","cwd":"/home/me/project","tools":["read","write","edit","shell"]}
+```
+
+### Input
+
+| Message | Effect |
+|---|---|
+| `{"type":"prompt","content":"..."}` | Start a task. While a task runs, the same as `steer` |
+| `{"type":"steer","content":"..."}` | Add a message to the running task at its next step |
+| `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`. Optional `"reason"` is shown to the model on a denial |
+| `{"type":"interrupt"}` | Stop the running task |
+| `{"type":"reset"}` | Clear the conversation (not while a task runs) |
+
+Only the literal `true` approves; any other `allow` value denies. `content` must be a non-empty string.
+
+### Output
+
+Envelopes, as in `--json`, for every task; `{"type":"error","message":"..."}` for a failed task or a bad
+input line:
+
+| Message | Cause |
+|---|---|
+| `invalid JSON` | The line is not JSON |
+| `expected a JSON object` | The line is JSON but not an object |
+| `prompt needs a non-empty string "content"` | Missing or empty `content` (also for `steer`) |
+| `approve needs a string "id"` | Missing `id` |
+| `nothing is running` | `steer`, `approve` or `interrupt` with no task running |
+| `busy` | `reset` while a task runs |
+| `unknown type: <type>` | Anything else |
+
+### Approvals
+
+Calls not covered by `--allow` become `approval_request` events. The task waits until you answer with the
+same `id`. A typical sequence:
+
+```json
+{"seq":2,"agent":"agent","time":1796974550863,"event":{"type":"tool_call","id":"call_1_0","name":"shell","input":{"command":"echo hi"}}}
+{"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"approval_request","id":"call_1_0","name":"shell","input":{"command":"echo hi"},"permission":"exec"}}
+```
+
+```json
+{"type":"approve","id":"call_1_0","allow":true}
+```
+
+```json
+{"seq":4,"agent":"agent","time":1796974550864,"event":{"type":"approval","id":"call_1_0","allow":true}}
+{"seq":5,"agent":"agent","time":1796974551265,"event":{"type":"tool_result","id":"call_1_0","name":"shell","output":"Exit code: 0\n\nstdout:\nhi\r\n","isError":false}}
+```
+
+### Ending
+
+Close stdin to end the session. pure denies pending approvals (reason "The client closed its input."),
+lets the running task finish, denies any approval it asks for after that and stops it, saves the session
+if there is one, and exits with status 0.
+
+Slash commands do not exist in RPC mode. To change model or provider, start a new process; use
+`--session <file>` or `--resume` to keep the conversation.
+
+### A minimal client
+
+```js
+// rpc-client.mjs: node rpc-client.mjs "task"
+import { spawn } from "node:child_process";
+import readline from "node:readline";
+
+const pure = spawn("pure", ["--rpc"], { stdio: ["pipe", "pipe", "inherit"], shell: process.platform === "win32" });
+const send = (msg) => pure.stdin.write(JSON.stringify(msg) + "\n");
+
+for await (const line of readline.createInterface({ input: pure.stdout })) {
+  const msg = JSON.parse(line);
+  const event = msg.event ?? msg;
+  if (event.type === "ready") send({ type: "prompt", content: process.argv[2] });
+  if (event.type === "text") process.stdout.write(event.delta);
+  if (event.type === "approval_request") send({ type: "approve", id: event.id, allow: event.permission === "write" });
+  if (event.type === "done" || event.type === "error") pure.stdin.end();
+}
+```
+
+This client allows edits, denies commands and ends after one task.
