@@ -1,6 +1,6 @@
 // Colour roles and how they are drawn at each colour depth. Body text and the screen background are
 // always the terminal's own; tokens mark roles (accent, muted, diff, syntax, mode badges), never
-// decoration. Only the user band and diff tints paint a background.
+// decoration. Only the user band, diff tints and mode pills paint a background.
 
 /** 0 no colour, 1 sixteen colours, 2 the xterm 256 palette, 3 truecolor (the FORCE_COLOR levels). */
 export type ColorLevel = 0 | 1 | 2 | 3;
@@ -45,9 +45,13 @@ export const TOKENS = {
   synFunction: { dark: "#D2A8FF", light: "#8250DF", ansi: 35, mono: null },
   synType: { dark: "#FFA657", light: "#953800", ansi: 33, mono: null },
   modeAsk: { dark: "#8A8A8A", light: "#656D77", ansi: 90, mono: null },
-  modeEdits: { dark: "#E5C07B", light: "#9A6700", ansi: 33, mono: null },
-  modePlan: { dark: "#58A6FF", light: "#0969DA", ansi: 34, mono: null },
-  modeYolo: { dark: "#FF6B6B", light: "#CF222E", ansi: 31, mono: "bold" },
+  /** Non-default modes are pills: the mode's colour on its own tint (just the colour in 16 colours). */
+  modeEdits: { dark: "#5FD787", light: "#116329", ansi: 32, mono: null },
+  modeEditsBg: { dark: "#15301F", light: "#DAFBE1", ansi: null, mono: null },
+  modePlan: { dark: "#C3A6FF", light: "#7A45D6", ansi: 35, mono: null },
+  modePlanBg: { dark: "#2A2342", light: "#F0E7FF", ansi: null, mono: null },
+  modeAuto: { dark: "#E5C07B", light: "#7D5300", ansi: 33, mono: "bold" },
+  modeAutoBg: { dark: "#3A2F14", light: "#FFF3C4", ansi: null, mono: null },
 } satisfies Record<string, TokenSpec>;
 export type Token = keyof typeof TOKENS;
 /** The tokens that may paint a background. */
@@ -106,7 +110,7 @@ export function contrast(a: string, b: string): number {
  * terminal's default foreground, at the Campbell / One Half Light values.
  */
 export const CONTRAST_RULES: { theme: "dark" | "light"; fg: (Token | "fg")[]; on: (BgToken | string)[]; min: number }[] = (() => {
-  const read: Token[] = ["accent", "muted", "success", "warning", "error", "diffAdd", "diffDel", "synKeyword", "synString", "synNumber", "synComment", "synFunction", "synType", "modeAsk", "modeEdits", "modePlan", "modeYolo"];
+  const read: Token[] = ["accent", "muted", "success", "warning", "error", "diffAdd", "diffDel", "synKeyword", "synString", "synNumber", "synComment", "synFunction", "synType", "modeAsk", "modeEdits", "modePlan", "modeAuto"];
   return (["dark", "light"] as const).flatMap((theme) => {
     const screen = theme === "dark" ? ["#0C0C0C", "#1E1E1E"] : ["#FFFFFF", "#FAFAFA"];
     return [
@@ -117,6 +121,9 @@ export const CONTRAST_RULES: { theme: "dark" | "light"; fg: (Token | "fg")[]; on
       { theme, fg: ["fg"], on: ["diffAddBg", "diffDelBg", "diffAddWordBg", "diffDelWordBg"], min: 7 },
       { theme, fg: ["diffAdd"], on: ["diffAddBg"], min: 4.5 },
       { theme, fg: ["diffDel"], on: ["diffDelBg"], min: 4.5 },
+      { theme, fg: ["modeEdits"], on: ["modeEditsBg"], min: 4.5 },
+      { theme, fg: ["modePlan"], on: ["modePlanBg"], min: 4.5 },
+      { theme, fg: ["modeAuto"], on: ["modeAutoBg"], min: 4.5 },
     ];
   });
 })();

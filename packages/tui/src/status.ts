@@ -3,17 +3,25 @@
 import type { Look } from "./blocks.js";
 import { duration } from "./blocks.js";
 import { fit } from "./layout.js";
-import type { Token } from "./theme.js";
+import type { BgToken, Token } from "./theme.js";
 import { stringWidth } from "./width.js";
 
 /** Permission modes, in Shift+Tab order. */
 export const MODES = ["ask", "accept-edits", "plan", "auto"] as const;
 export type Mode = (typeof MODES)[number];
 
-const MODE_TOKEN: Record<Mode, Token> = { ask: "modeAsk", "accept-edits": "modeEdits", plan: "modePlan", auto: "modeYolo" };
+const MODE_TOKEN: Record<Mode, Token> = { ask: "modeAsk", "accept-edits": "modeEdits", plan: "modePlan", auto: "modeAuto" };
+const MODE_BG: Partial<Record<Mode, BgToken>> = { "accept-edits": "modeEditsBg", plan: "modePlanBg", auto: "modeAutoBg" };
 
-/** The mode word in its colour. */
-export const modeLabel = (mode: Mode, { theme: t }: Look) => t.fg(MODE_TOKEN[mode], mode);
+/**
+ * The mode: `ask` (the default) as a muted word; the others as a small pill, the mode's colour on its
+ * tint (green accept-edits, violet plan, amber auto). Where the theme has no tint, just the coloured word.
+ */
+export function modeLabel(mode: Mode, { theme: t }: Look): string {
+  const bg = MODE_BG[mode];
+  const pill = bg && t.bg(bg, " ") !== " ";
+  return pill ? t.bg(bg, t.fg(MODE_TOKEN[mode], ` ${mode} `)) : t.fg(MODE_TOKEN[mode], mode);
+}
 
 /** `14.3k`, `1.2M`. */
 export function tokenCount(n: number): string {
@@ -51,7 +59,7 @@ export function hints(pairs: [string, string][], { theme: t, glyphs: g }: Look):
 export function statusLine(s: StatusInfo, width: number, look: Look): string {
   const { theme: t, glyphs: g } = look;
   const variants = (s.keys ?? [[["?", "for shortcuts"]]]).map((k) => hints(k, look));
-  const room = width - 2 - stringWidth(s.mode);
+  const room = width - 2 - stringWidth(modeLabel(s.mode, look));
   const left = s.notice ? t.fg("muted", s.notice) : (variants.find((v) => stringWidth(v) <= room) ?? variants.at(-1)!);
   const ctx = s.context === undefined ? "" : `ctx ${s.context > 0 && s.context < 1 ? "<1" : Math.round(s.context)}%`;
   const items = [
