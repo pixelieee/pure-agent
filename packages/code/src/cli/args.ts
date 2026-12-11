@@ -1,0 +1,138 @@
+// The command line: options, --help, and checks of option values that need nothing but the values.
+// Each check throws an Error whose message is what pure prints after "pure: ".
+import { parseArgs as parseNodeArgs } from "node:util";
+import { DEFAULT_MODELS, PROVIDERS } from "@pure-agent/ai";
+import { coreTools, toolsByName, type Permission, type Tool } from "@pure-agent/core";
+import { commandHelp } from "../commands/parse.js";
+
+export const HELP = `pure — a minimal, composable coding agent
+
+Usage:
+  pure [options]               interactive session
+  pure -c                      continue the latest session of this directory
+  pure [options] "<task>"      run one task and exit (the task may also come on stdin)
+  pure --rpc [options]         stdio JSON-lines protocol (see README)
+
+Options:
+  -C, --cwd <dir>            working directory; file access is confined to it (default: current)
+  -P, --provider <name>      ${PROVIDERS.join(" | ")} (default: $PURE_PROVIDER, else
+                             from the credentials that are set; see below)
+  -m, --model <id>           model id, or <provider>/<id> (openai/gpt-6.2-sol, ark/kimi-k3); for
+                             anthropic also opus | sonnet | haiku | fable (default: $PURE_MODEL,
+                             $ANTHROPIC_MODEL, or ${Object.entries(DEFAULT_MODELS).filter(([, m]) => m).map(([p, m]) => `${m} on ${p}`).join(", ")})
+  -e, --effort <level>       minimal | low | medium | high | xhigh | max (default: $PURE_EFFORT,
+                             else the config file, else high); a level the model doesn't take
+                             becomes the nearest one it does
+  -t, --tools <list>         comma-separated (default: ${coreTools.map((t) => t.name).join(",")})
+                             available: ${Object.keys(toolsByName).join(",")}; "none" for no tools
+  -s, --system <text|@file>  replace the system prompt
+  -a, --allow <list>         run these without asking: write, exec, or all
+  -y, --yes                  same as --allow all
+      --pass-env <names>     let commands see these environment variables, comma-separated or
+                             repeated (default: $PURE_PASS_ENV); keys, tokens and passwords are
+                             otherwise removed from what commands inherit
+  -j, --json                 print events as NDJSON
+      --rpc                  stdio JSON-lines protocol
+      --session <file>       load the log from this .jsonl file and save it back after each task
+  -c, --continue             continue the latest saved session of this directory
+      --resume <id>          continue a saved session (id, id prefix, or number from /resume)
+      --max-turns <n>        max model turns per task (default: 100)
+      --no-thinking          don't stream thinking summaries
+      --compat               Anthropic-compatible endpoint: send standard Messages fields only (no
+                             thinking, effort, caching, betas). Also PURE_COMPAT=1; on by itself for
+                             Volcengine Ark, DeepSeek, Moonshot, Zhipu, MiniMax and DashScope hosts
+      --no-compat            always send the full request
+      --plain                interactive mode as plain lines, without the full-screen input and status line
+      --banner               print the start-screen portrait and exit
+  -h, --help                 show this help
+
+Interactive commands (type / to list them as you type; Tab completes):
+${commandHelp()}
+To send text that starts with /, double it: //text sends /text. "/ " and paths like /src/app.ts go as typed.
+Ctrl+C interrupts the task.
+Without a terminal (or with --json), write/exec calls not covered by --allow are denied.
+Exit status for one task: 0 finished, 1 error or stopped early (max turns, refusal, max tokens), 130 interrupted.
+With --rpc they are sent as approval_request events.
+
+Providers and credentials (without --provider, the first one whose credentials are set is used):
+  anthropic          ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or a profile from \`ant auth login\`;
+                     Anthropic-compatible endpoints: ANTHROPIC_BASE_URL plus ANTHROPIC_AUTH_TOKEN
+  ark                ARK_API_KEY (or VOLCENGINE_API_KEY); ARK_BASE_URL for a gateway (Chat Completions)
+  openai             OPENAI_API_KEY, optional OPENAI_BASE_URL (Responses API)
+  openai-compatible  OPENAI_BASE_URL and OPENAI_API_KEY (Chat Completions), with -m
+HTTPS_PROXY / HTTP_PROXY / NO_PROXY are honoured on Node 24 and later.`;
+
+const OPTIONS = {
+  cwd: { type: "string", short: "C" },
+  provider: { type: "string", short: "P" },
+  model: { type: "string", short: "m" },
+  effort: { type: "string", short: "e" },
+  tools: { type: "string", short: "t" },
+  system: { type: "string", short: "s" },
+  allow: { type: "string", short: "a" },
+  "pass-env": { type: "string", multiple: true },
+  yes: { type: "boolean", short: "y", default: false },
+  json: { type: "boolean", short: "j", default: false },
+  rpc: { type: "boolean", default: false },
+  session: { type: "string" },
+  continue: { type: "boolean", short: "c", default: false },
+  resume: { type: "string" },
+  "max-turns": { type: "string", default: "100" },
+  "no-thinking": { type: "boolean", default: false },
+  compat: { type: "boolean", default: false },
+  "no-compat": { type: "boolean", default: false },
+  plain: { type: "boolean", default: false },
+  help: { type: "boolean", short: "h", default: false },
+  banner: { type: "boolean", default: false },
+} as const;
+
+/** The options and positional words of `argv` (without the node and script paths). Throws on an unknown or malformed option. */
+export function parseArgs(argv: string[] = process.argv.slice(2)) {
+  const { values, positionals } = parseNodeArgs({ args: argv, allowPositionals: true, options: OPTIONS });
+  return { opt: values, positionals };
+}
+
+export type CliOptions = ReturnType<typeof parseArgs>["opt"];
+
+/** --tools: the named tools; "none" for no tools; unset for the default set. */
+export function parseTools(spec: string | undefined): Tool[] {
+  if (spec === undefined) return coreTools;
+  const names = spec.split(",").map((s) => s.trim()).filter(Boolean);
+  if (names.includes("none")) return [];
+  return names.map((n) => {
+    const tool = Object.hasOwn(toolsByName, n) ? toolsByName[n] : undefined;
+    if (!tool) throw new Error(`unknown tool "${n}" (available: ${Object.keys(toolsByName).join(", ")})`);
+    return tool;
+  });
+}
+
+/** --allow and --yes: the permissions that run without asking (read always does). */
+export function parseAllow(yes: boolean, allow: string | undefined): Set<Permission> {
+  const allowed = new Set<Permission>(["read"]);
+  for (const a of yes ? ["all"] : (allow ?? "").split(",").map((s) => s.trim()).filter(Boolean)) {
+    if (a === "all") ["write", "exec"].forEach((p) => allowed.add(p as Permission));
+    else if (a === "write" || a === "exec") allowed.add(a);
+    else throw new Error(`--allow takes write, exec or all (got "${a}")`);
+  }
+  return allowed;
+}
+
+/** --max-turns: a positive integer. */
+export function parseMaxTurns(value: string): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) throw new Error("--max-turns must be a positive integer");
+  return n;
+}
+
+/**
+ * Variables commands may see although they look like secrets: --pass-env (repeatable, comma-separated) and
+ * PURE_PASS_ENV. Only the user sets these, never a project's config file, which comes with the repository.
+ */
+export function parsePassEnv(flags: readonly string[] | undefined, env: Record<string, string | undefined>): string[] {
+  const names = [...(flags ?? []), env.PURE_PASS_ENV ?? ""]
+    .flatMap((v) => v.split(","))
+    .map((v) => v.trim())
+    .filter(Boolean);
+  for (const name of names) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`--pass-env takes variable names (got "${name}")`);
+  return names;
+}
