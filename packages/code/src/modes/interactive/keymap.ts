@@ -88,7 +88,11 @@ export function busyKeys(legacy = false): [string, string][][] {
   const stop: [string, string] = [keyOf("stop", legacy)!, "stop"];
   const steer = keyOf("steer", legacy);
   const edit: [string, string] = [keyOf("history", legacy)!, "edit queued"];
-  if (!steer) return [[queue, stop, edit], [queue, stop]];
+  if (!steer)
+    return [
+      [queue, stop, edit],
+      [queue, stop],
+    ];
   return [
     [[queue[0], "queue for after"], [steer, "steer now"], stop, edit],
     [queue, [steer, "steer"], stop, edit],
