@@ -1,4 +1,4 @@
-// Your own cases. A case is a folder (see cases/ in the repo root for two examples):
+// Your own cases. A case is a folder (see packages/bench/cases for two examples):
 //
 //   cases/pelican/
 //     instruction.md     the task, given to the agent verbatim

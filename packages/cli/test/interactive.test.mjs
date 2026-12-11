@@ -1,0 +1,362 @@
+// The interactive TUI session, driven through a fake terminal into a headless xterm, with a scripted run.
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { afterEach, describe, test } from "node:test";
+import xterm from "@xterm/headless";
+import { Interactive } from "../dist/interactive.js";
+
+/** A run whose events the test pushes; inputs sent to it are recorded. */
+function fakeRun() {
+  const queue = [];
+  let wake = () => {};
+  let closed = false;
+  let finish;
+  const sent = [];
+  const run = {
+    sent,
+    result: new Promise((r) => (finish = r)),
+    send: (input) => sent.push(input),
+    push(event) {
+      queue.push({ seq: 0, agent: "agent", time: Date.now(), event });
+      wake();
+    },
+    end(stopReason = "end_turn") {
+      run.push({ type: "done", stopReason, turns: 1, result: "", usage: {} });
+      closed = true;
+      finish({ stopReason });
+      wake();
+    },
+    async *[Symbol.asyncIterator]() {
+      for (;;) {
+        while (queue.length) yield queue.shift();
+        if (closed) return;
+        await new Promise((r) => (wake = r));
+      }
+    },
+  };
+  return run;
+}
+
+const open = [];
+afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
+
+function setup({ cols = 100, rows = 24, replay, sessions, firstRun } = {}) {
+  const setups = [];
+  const term = new xterm.Terminal({ cols, rows, scrollback: 500, allowProposedApi: true });
+  const input = Object.assign(new EventEmitter(), { isTTY: true, setRawMode() {}, resume() {}, pause() {} });
+  const output = Object.assign(new EventEmitter(), { columns: cols, rows });
+  let done = Promise.resolve();
+  output.write = (s) => ((done = done.then(() => new Promise((r) => term.write(s, r)))), true);
+  const proc = Object.assign(new EventEmitter(), { pid: 1, kill() {} });
+  const runs = [];
+  const tasks = [];
+  const host = {
+    start(content) {
+      tasks.push(content);
+      const run = fakeRun();
+      runs.push(run);
+      queueMicrotask(() => run.push({ type: "user", content }));
+      return run;
+    },
+    info: () => ({ model: "ark/test-model", effort: "high", contextWindow: 100_000 }),
+    command: async (name, arg) => (console.log(`ran /${name}${arg ? " " + arg : ""}`), true),
+    reset() {},
+    describeError: (e) => String(e),
+    replay: () => replay?.splice(0),
+    sessions: () => ({ list: sessions ?? [], current: sessions?.[0]?.id }),
+    models: async () => MODELS,
+    setup: async (r) => (setups.push(r), [`key for ${r.provider} taken`]),
+    efforts: () => ["low", "high", "max"],
+  };
+  const ui = new Interactive(host, { env: { TERM: "xterm-256color", COLORTERM: "truecolor" }, platform: "linux", terminal: { input, output, process: proc, pasteInterval: 0 }, ...(firstRun ? { firstRun } : {}) });
+  const exited = ui.start();
+  open.push(ui);
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  return {
+    ui, runs, tasks, exited, setups,
+    type: async (s) => (input.emit("data", s), await tick(), await tick()),
+    screen: async () => {
+      await new Promise((r) => setTimeout(r, 25)); // a frame is at most 16 ms away
+      await done;
+      const b = term.buffer.active;
+      return Array.from({ length: b.length }, (_, y) => b.getLine(y).translateToString(true)).join("\n");
+    },
+  };
+}
+
+const ESC = "\x1b";
+const MODELS = [
+  { id: "test-model", provider: "ark", family: "deepseek", contextWindow: 1_000_000, efforts: ["low", "high", "max"] },
+  { id: "glm-5.4", provider: "ark", family: "glm", contextWindow: 200_000 },
+  { id: "gpt-6.2-astra", provider: "openai", contextWindow: 400_000, efforts: ["low", "medium", "high", "xhigh"] },
+];
+const CALL = { type: "tool_call", id: "t1", name: "shell", input: { command: "git diff --stat" } };
+const ASK = { type: "approval_request", id: "t1", name: "shell", input: { command: "git diff --stat" }, permission: "exec" };
+
+describe("cli interactive", () => {
+  test("a prompt starts a task; the dock and status line are drawn", async () => {
+    const t = setup();
+    assert.match(await t.screen(), /❯ Ask anything · edits and commands ask first[\s\S]*\? for shortcuts +ask · ark\/test-model · high/);
+    await t.type("hello");
+    await t.type("\r");
+    assert.deepEqual(t.tasks, ["hello"]);
+    assert.match(await t.screen(), /❯ hello[\s\S]*\n[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\n─+\n❯ [\s\S]*\nenter queue · ctrl\+enter steer · alt\+enter interrupt & send · esc stop/);
+    t.runs[0].push({ type: "text", delta: "Hi there." });
+    t.runs[0].push({ type: "model_response", message: { usage: { input_tokens: 9000, output_tokens: 1000 } } });
+    t.runs[0].end();
+    const s = await t.screen();
+    assert.match(s, /● Hi there\.\n\n── \d+\.\ds ─+\n/);
+    assert.match(s, /ctx 10% · 10\.0k tok/);
+  });
+
+  test("the status verb follows the run: sending, thinking, writing, running, waiting", async () => {
+    const t = setup();
+    await t.type("go\r");
+    const run = t.runs[0];
+    await new Promise((r) => setTimeout(r, 320));
+    const phase = async () => (await t.screen()).split("\n").findLast((l) => /^\S \S.* \d+s/.test(l));
+    assert.match(await phase(), /^\S Sending \d+s$/, "after 300 ms with nothing back");
+    run.push({ type: "thinking", delta: "Let me look at the files first. ".repeat(4) });
+    assert.match(await phase(), /^\S Thinking \d+s · ↓ 32 tokens$/);
+    run.push({ type: "text", delta: "Reading." });
+    assert.match(await phase(), /^\S Writing \d+s · ↓ 34 tokens$/);
+    run.push({ type: "model_response", message: { usage: { input_tokens: 10, output_tokens: 57 } } });
+    run.push(CALL);
+    assert.match(await phase(), /^\S Running shell \d+s · ↓ 57 tokens$/, "the real count replaces the estimate");
+    run.push(ASK);
+    assert.match(await phase(), /^● Waiting for approval \d+s · ↓ 57 tokens$/);
+    await t.type("y");
+    run.push({ type: "tool_result", id: "t1", name: "shell", output: "Exit code: 0", isError: false });
+    assert.match((await t.screen()).split("\n").findLast((l) => /^\S$/.test(l)) ?? "", /^\S$/, "the spinner alone at first");
+    await new Promise((r) => setTimeout(r, 320));
+    assert.match(await phase(), /^\S Sending \d+s/, "results on their way back to the model");
+  });
+
+  test("approval: the prompt replaces the input; a allows the prefix for the session", async () => {
+    const t = setup();
+    await t.type("check\r");
+    const run = t.runs[0];
+    run.push(CALL);
+    run.push(ASK);
+    const s = await t.screen();
+    assert.match(s, /Run this command\?\n {2}\$ git diff --stat\n\n❯ 1\. Yes\n {2}2\. Yes, always for 'git diff' this session\n {2}3\. No, tell pure why/);
+    assert.doesNotMatch(s, /Ask anything/);
+    assert.doesNotMatch(s, /enter queue/, "the busy keys give way to the prompt's own");
+    await t.type("a");
+    assert.deepEqual(run.sent, [{ type: "approve", id: "t1", allow: true }]);
+    assert.equal(t.ui.gate("exec", { id: "x", name: "shell", input: { command: "git diff HEAD" } }), true);
+    assert.equal(t.ui.gate("exec", { id: "x", name: "shell", input: { command: "git diff; rm -rf /" } }), "ask");
+    assert.match(await t.screen(), /Ask anything|Type a message for after this task/);
+  });
+
+  test("no with a reason, and esc interrupts", async () => {
+    const t = setup();
+    await t.type("go\r");
+    const run = t.runs[0];
+    run.push(CALL);
+    run.push(ASK);
+    await t.screen();
+    await t.type("n");
+    await t.type("use npm");
+    await t.type("\r");
+    assert.deepEqual(run.sent, [{ type: "approve", id: "t1", allow: false, reason: "use npm" }]);
+    await t.type(ESC);
+    await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
+    assert.deepEqual(run.sent.at(-1), { type: "interrupt" });
+  });
+
+  test("shift+tab and alt+m cycle the mode; plan mode denies at once", async () => {
+    const t = setup();
+    await t.type(`${ESC}[Z`);
+    assert.equal(t.ui.mode, "accept-edits");
+    assert.equal(t.ui.gate("write", { id: "w", name: "edit", input: {} }), true);
+    assert.equal(t.ui.gate("exec", { id: "w", name: "shell", input: { command: "ls" } }), "ask");
+    await t.type(`${ESC}m`);
+    assert.equal(t.ui.mode, "plan");
+    assert.match(await t.screen(), /Plan mode: pure reads and proposes[\s\S]* plan  · ark\/test-model/, "the mode as a pill");
+    await t.type("think\r");
+    assert.equal(t.tasks[0][0].text, "think");
+    assert.match(t.tasks[0][1].text, /Plan mode is on/);
+    t.runs[0].push(ASK);
+    await t.screen();
+    assert.deepEqual(t.runs[0].sent, [{ type: "approve", id: "t1", allow: false, reason: "plan mode: propose the change instead" }]);
+    await t.type(`${ESC}[Z`);
+    assert.equal(t.ui.mode, "auto");
+    assert.equal(t.ui.gate("exec", { id: "w", name: "shell", input: { command: "rm -rf x" } }), true);
+  });
+
+  test("while busy: enter queues, ctrl+enter steers, ↑ takes a queued message back", async () => {
+    const t = setup();
+    await t.type("first\r");
+    await t.type("also this\x1b[13;5u"); // Ctrl+Enter (kitty)
+    await t.type("and that\x1b[27;5;13~"); // Ctrl+Enter (modifyOtherKeys)
+    assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "also this" }, { type: "steer", content: "and that" }]);
+    await t.type("then x\r");
+    await t.type("then y\r");
+    let s = await t.screen();
+    assert.match(s, /\n {2}↳ steer · next step: also this\n {2}↳ steer · next step: and that\n {2}↳ queued · after this task: then x\n {2}↳ queued · after this task: then y\n─/);
+    t.runs[0].push({ type: "user", content: "also this", steer: true });
+    s = await t.screen();
+    assert.doesNotMatch(s, /next step: also this/);
+    assert.match(s, /next step: and that/);
+    await t.type("\x1b[A"); // ↑ on the empty input
+    s = await t.screen();
+    assert.match(s, /❯ then y/);
+    assert.doesNotMatch(s, /after this task: then y/);
+    await t.type(" and z\r");
+    t.runs[0].push({ type: "user", content: "and that", steer: true });
+    t.runs[0].end();
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first", "then x\n\nthen y and z"], "queued messages go together, after the task");
+    assert.match(await t.screen(), /❯ then x {3,}queued/, "with the queued tag");
+  });
+
+  test("alt+enter interrupts and sends; when idle ctrl+enter and alt+enter just send", async () => {
+    const t = setup();
+    await t.type("hi\x1b[13;5u");
+    assert.deepEqual(t.tasks, ["hi"]);
+    await t.type("tab\t");
+    assert.deepEqual(t.runs[0].sent, [], "tab does not steer");
+    await t.type("\x15later\r");
+    await t.type("now\x1b\r"); // Alt+Enter (legacy: Esc then Enter)
+    assert.deepEqual(t.runs[0].sent.at(-1), { type: "interrupt" });
+    t.runs[0].end("interrupted");
+    await t.screen();
+    assert.deepEqual(t.tasks, ["hi", "later\n\nnow"]);
+    t.runs[1].end();
+    await t.screen();
+    await t.type("again\x1b[13;3u"); // Alt+Enter (kitty), idle
+    assert.deepEqual(t.tasks, ["hi", "later\n\nnow", "again"]);
+    t.runs[2].end();
+    await t.screen();
+    assert.match(await t.screen(), /Interrupted · tell pure what to do instead/);
+    await t.type("a\x1b[13;2ub"); // Shift+Enter is a newline
+    assert.match(await t.screen(), /❯ a\n {2}b/);
+  });
+
+  test("slash menu, commands, the ? sheet, and ctrl+c twice to exit", async () => {
+    const t = setup();
+    await t.type("/st");
+    assert.match(await t.screen(), /❯ \/status +session settings/);
+    await t.type("\r");
+    assert.match(await t.screen(), / {2}ran \/status/);
+    await t.type("?");
+    assert.match(await t.screen(), /shift\+tab +cycle mode/);
+    await t.type("\x03");
+    assert.match(await t.screen(), /press ctrl\+c again to exit/);
+    await t.type("\x03");
+    await t.exited;
+  });
+
+  test("/thinking hides and shows the live thinking, also while busy", async () => {
+    const t = setup();
+    await t.type("go\r");
+    t.runs[0].push({ type: "thinking", delta: "weighing the options" });
+    await new Promise((r) => setTimeout(r, 320)); // revealed over ~250 ms
+    assert.match(await t.screen(), /∴ Thinking\n {2}weighing the options/);
+    await t.type("/thinking\r");
+    let s = await t.screen();
+    assert.match(s, /thinking is hidden while it happens/);
+    assert.doesNotMatch(s, / {2}weighing the options/);
+    await t.type("/thinking show\r");
+    assert.match(await t.screen(), /∴ Thinking\n {2}weighing the options/);
+  });
+
+  test("commands that change the agent wait for the task", async () => {
+    const t = setup();
+    await t.type("work\r");
+    await t.type("/model x\r");
+    assert.match(await t.screen(), /\/model waits for the task to finish/);
+  });
+
+  test("/resume opens the session picker; enter resumes, esc closes", async () => {
+    const now = Date.now();
+    const t = setup({
+      sessions: [
+        { id: "aaaa1111", updated: now - 60_000, firstPrompt: "fix the build", turns: 2 },
+        { id: "bbbb2222", updated: now - 7200_000, firstPrompt: "write the docs", turns: 5 },
+      ],
+    });
+    await t.type("/resume\r");
+    let s = await t.screen();
+    assert.match(s, /Resume a session[\s\S]*fix the build \(current\) +1m ago · aaaa1111 · 2 turns[\s\S]*write the docs +2h ago/);
+    assert.doesNotMatch(s, /Ask anything/);
+    await t.type("docs");
+    await t.type("\r");
+    s = await t.screen();
+    assert.match(s, / {2}ran \/resume bbbb2222/);
+    assert.match(s, /Ask anything/);
+    await t.type("/resume\r");
+    await t.type(ESC);
+    await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
+    assert.match(await t.screen(), /Ask anything/);
+  });
+
+  test("/model opens the model picker; the choice runs /model and /effort", async () => {
+    const t = setup({ rows: 30 });
+    await t.type("/model\r");
+    let s = await t.screen();
+    assert.match(s, /Select model +3 models\n {2}Filter:[\s\S]*ark · deepseek\n {2}❯ 1\. test-model \(current\) +1M ctx +low\/high\/max[\s\S]*openai\n[\s\S]*gpt-6\.2-astra +400k ctx +low–xhigh/);
+    assert.match(s, /Effort +low +\[high\] +max/);
+    await t.type("astra");
+    await t.type(`${ESC}[C`); // → raises the effort to xhigh
+    await t.type("\r");
+    s = await t.screen();
+    assert.match(s, / {2}ran \/model openai\/gpt-6\.2-astra[\s\S]* {2}ran \/effort xhigh/);
+    assert.match(s, /Ask anything/);
+  });
+
+  test("/effort and alt+e open the effort scale", async () => {
+    const t = setup();
+    await t.type("/effort\r");
+    assert.match(await t.screen(), /Effort · ark\/test-model\n +low \[high\] max/);
+    await t.type(`${ESC}[D`);
+    await t.type("\r");
+    assert.match(await t.screen(), / {2}ran \/effort low/);
+    await t.type(`${ESC}e`);
+    assert.match(await t.screen(), /Effort · ark\/test-model/);
+    await t.type("\x03");
+    assert.match(await t.screen(), /Ask anything/);
+  });
+
+  test("first run: provider, then a key pasted for this session, then the model picker", async () => {
+    const t = setup({ rows: 30, firstRun: { home: "/h/.pure" } });
+    let s = await t.screen();
+    assert.match(s, /Welcome to pure · no API key found +step 1 of 2\n {2}❯ 1\. Volcengine Ark +ARK_API_KEY\n {4}2\. OpenAI +OPENAI_API_KEY\n {4}3\. Anthropic +ANTHROPIC_API_KEY/);
+    await t.type("2");
+    s = await t.screen();
+    assert.match(s, /How should pure get OPENAI_API_KEY\?[\s\S]*I'll set OPENAI_API_KEY myself +recommended[\s\S]*for this session only +nothing is written to disk[\s\S]*save it +to ~\/\.pure, readable only by you \(0600\)\n {2}↑↓ select · enter choose · esc cancel/);
+    await t.type("2");
+    await t.type("\x1b[200~sk-test 123\x1b[201~");
+    s = await t.screen();
+    assert.match(s, /Key: •{10} +10 characters\n {2}it is kept in memory for this session only/);
+    assert.doesNotMatch(s, /sk-test/, "the key is never drawn");
+    await t.type("\r");
+    s = await t.screen();
+    assert.deepEqual(t.setups, [{ kind: "key", provider: "openai", key: "sk-test123", save: false }]);
+    assert.match(s, /key for openai taken[\s\S]*Select model/);
+  });
+
+  test("first run: setting the variable yourself prints how, then quits", async () => {
+    const t = setup({ firstRun: { home: "/h/.pure" } });
+    await t.type("1");
+    await t.type("1");
+    await t.exited;
+    assert.match(await t.screen(), /ARK_API_KEY[\s\S]*Then run pure again\./);
+    assert.deepEqual(t.setups, []);
+  });
+
+  test("a resumed conversation is drawn above a rule", async () => {
+    const t = setup({
+      replay: [
+        { type: "user", content: "fix the build" },
+        { type: "text", delta: "Looking." },
+        CALL,
+        { type: "model_response", message: { content: [], usage: { input_tokens: 2000, output_tokens: 10 } } },
+        { type: "tool_result", id: "t1", name: "shell", output: "Exit code: 0\n\nstdout:\n a.ts | 2 +-", isError: false },
+      ],
+    });
+    const s = await t.screen();
+    assert.match(s, /❯ fix the build *\n *\n\n● Looking\.\n\n● Run git diff --stat[\s\S]*── resumed ─+\n[\s\S]*ctx 2%/);
+  });
+});

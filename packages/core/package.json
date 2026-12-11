@@ -8,6 +8,7 @@
   "types": "dist/index.d.ts",
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
   "files": ["dist"],
+  "scripts": { "test": "node --test --test-timeout=60000 test/*.test.mjs" },
   "repository": { "type": "git", "url": "https://github.com/pixelieee/pure-agent", "directory": "packages/core" },
   "homepage": "https://pure-agent.dev",
   "dependencies": { "@anthropic-ai/sdk": "^1.18.0" },

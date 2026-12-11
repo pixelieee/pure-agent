@@ -14,7 +14,7 @@ if (!base) {
   process.exit(2);
 }
 
-const ignored = [/^test\//, /\.test\.[cm]?[jt]s$/, /\.md$/, /package-lock\.json$/, /^assets\//, /^docs\//, /^cases\//];
+const ignored = [/(^|\/)test\//, /\.test\.[cm]?[jt]s$/, /\.md$/, /package-lock\.json$/, /^assets\//, /^docs\//, /(^|\/)cases\//];
 // On a pull_request run, HEAD is GitHub's merge of the PR into the base as it is now, so its first
 // parent is the current base: diffing against it counts exactly the PR's changes. The event's base
 // sha can be older than that (it isn't refreshed when only the base branch moves), and diffing a
