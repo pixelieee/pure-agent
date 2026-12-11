@@ -116,6 +116,27 @@ describe("tui motion", () => {
     assert.equal(row({ verb: "Waiting for approval", waiting: true, paint: () => "x" }), "● Waiting for approval 4s");
   });
 
+  test("thinking that arrives in bursts is revealed a little every frame, not a burst at a time", () => {
+    let now = 0;
+    const committed = [];
+    const t = new Transcript({ look, width: () => 80, commit: (rows) => committed.push(...rows.map(stripAnsi)), smooth: true, now: () => now });
+    const glimpse = () => t.live(80, 0).map(stripAnsi).slice(2).join(" ").trim();
+    t.push({ agent: "agent", time: now, event: { type: "thinking", delta: "Let ones = x. Then hundreds = x + 2, tens = 2x." } });
+    assert.ok(t.revealing, "frames keep coming while thinking waits to be shown");
+    const seen = [];
+    for (let i = 0; i < 20; i++) (now += 16), t.tick(now), seen.push(glimpse().length);
+    assert.ok(seen[0] > 0 && seen[0] < 10, `starts small: ${seen}`);
+    assert.ok(seen.every((n, i) => i === 0 || n >= seen[i - 1]), "only grows");
+    assert.ok(new Set(seen).size >= 10, `grows over many frames: ${seen}`);
+    assert.equal(glimpse(), "Let ones = x. Then hundreds = x + 2, tens = 2x.");
+    assert.ok(!t.revealing);
+    t.push({ agent: "agent", time: now, event: { type: "thinking", delta: " Sum = 4x + 2 = 12." } });
+    t.push({ agent: "agent", time: now + 4000, event: { type: "text", delta: "No." } });
+    assert.deepEqual(committed, ["", "∴ Thought for 4s"], "text arriving ends it, unrevealed rest and all");
+    t.expand();
+    assert.match(committed.join(" "), /tens = 2x\. Sum = 4x \+ 2 = 12\./, "the full thinking is kept for ctrl+o");
+  });
+
   test("thinking shows its latest two lines while it happens, then collapses", () => {
     let now = 0;
     const committed = [];
