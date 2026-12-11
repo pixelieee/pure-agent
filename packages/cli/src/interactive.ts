@@ -515,6 +515,7 @@ export class Interactive {
       rows.push(...o.lines);
     } else {
       this.editor.placeholder = this.run ? "Type a message for after this task, or to steer it now" : PLACEHOLDER[this.mode];
+      this.editor.busy = !!this.run;
       const box = this.editor.render(w);
       cursor = { row: rows.length + box.cursor.row, col: box.cursor.col };
       rows.push(...box.lines);
