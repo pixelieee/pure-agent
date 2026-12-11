@@ -1,8 +1,8 @@
 // The start screen, printed once into scrollback and never repainted.
 //
-// - card: a rounded box with the "PURE." wordmark (half blocks in one ink, the full stop in gold), the session info
-//   beside it, then tips and recent sessions. The start screen in every window from 60x16, so it looks the same
-//   everywhere.
+// - card: a rounded box with the "PURE." wordmark (half blocks in one ink, the full stop in gold, lifted by a soft
+//   shadow), the session info beside it, then tips and recent sessions. The start screen in every window from
+//   60x16, so it looks the same everywhere.
 // - full: ../assets/banner.txt, the notes site's 67x45 ASCII portrait with the session info to its right, only
 //   when asked for (PURE_BANNER=full). `pure --banner` prints the portrait alone.
 // - line: one header line, for small windows, PURE_BANNER=off and PURE_NO_BANNER.
@@ -51,13 +51,51 @@ function schemeMark(scheme: string, theme: Theme): [{ rgb: string; c256: number 
   return [c(t.hex("strong")), c(t.hex("accent"))];
 }
 
-/** One wordmark line, painted: ink, with the full stop in gold (or the scheme's ink and accent). */
-export function markLine(line: string, theme: Theme, mode: ColorMode, scheme = "pure"): string {
-  if (mode === "none") return line;
-  const [ink, gold] = schemeMark(scheme, theme);
-  const fg = (c: { rgb: string; c256: number }) => (mode === "256" ? `\x1b[38;5;${c.c256}m` : `\x1b[38;2;${c.rgb}m`);
-  const [mark, stop] = [line.slice(0, STOP), line.slice(STOP)];
-  return fg(ink) + mark + (stop ? fg(gold) + stop : "") + "\x1b[39m";
+/** Roughly the terminal's background, which the shadow fades toward. */
+const BACKDROP: Record<Theme, [number, number, number]> = { dark: [12, 12, 12], light: [250, 249, 246] };
+/** How far the shadow fades from the ink toward the background. */
+const SHADE = 0.72;
+
+type Rgb = [number, number, number];
+type Cell = { painted: string; shown: number };
+
+/**
+ * The wordmark, painted: ink with a gold full stop (or the scheme's ink and accent), lifted by a soft shadow one
+ * half block down and one column right, which adds a row. Plain when there is no colour: the three glyph rows.
+ */
+export function markRows(theme: Theme, mode: ColorMode, scheme = "pure"): Cell[] {
+  if (mode === "none") return WORDMARK.map((l) => ({ painted: l, shown: l.length }));
+  const [ink, gold] = schemeMark(scheme, theme).map((c) => c.rgb.split(";").map(Number) as Rgb);
+  const fade = (c: Rgb): Rgb => c.map((v, k) => Math.round(v + (BACKDROP[theme][k] - v) * SHADE)) as Rgb;
+  const half: Record<string, [number, number]> = { "█": [1, 1], "▀": [1, 0], "▄": [0, 1] };
+  const face = (x: number, y: number) => (half[WORDMARK[y >> 1]?.[x] ?? ""] ?? [0, 0])[y & 1] === 1;
+  const colour = (x: number) => (x >= STOP ? gold : ink);
+  const pixel = (x: number, y: number): Rgb | undefined => (face(x, y) ? colour(x) : face(x - 1, y - 1) ? fade(colour(x - 1)) : undefined);
+  const hex = (c: Rgb) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
+  const code = (c: Rgb, layer: 38 | 48) => (mode === "256" ? `\x1b[${layer};5;${nearest256(hex(c))}m` : `\x1b[${layer};2;${c.join(";")}m`);
+  const rows: Cell[] = [];
+  for (let r = 0; r <= WORDMARK.length; r++) {
+    let painted = "";
+    let shown = 0;
+    let fg = "";
+    let bg = "";
+    const pen = (f: string, b: string) => {
+      if (f && f !== fg) painted += fg = f;
+      if (b !== bg) painted += (bg = b) || "\x1b[49m";
+    };
+    for (let x = 0; x <= MARK_WIDTH; x++) {
+      const [top, bottom] = [pixel(x, 2 * r), pixel(x, 2 * r + 1)];
+      if (top || bottom) shown = x + 1;
+      if (!top && !bottom) pen("", ""), (painted += " ");
+      else if (top && bottom && top.join() === bottom.join()) pen(code(top, 38), ""), (painted += "█");
+      else if (top && bottom) pen(code(top, 38), code(bottom, 48)), (painted += "▀");
+      else if (top) pen(code(top, 38), ""), (painted += "▀");
+      else if (bottom) pen(code(bottom, 38), ""), (painted += "▄");
+    }
+    painted = painted.replace(/ +$/, "");
+    rows.push({ painted: painted + (bg ? "\x1b[49m" : "") + "\x1b[39m", shown });
+  }
+  return rows;
 }
 
 /** Darkness level 0..9 of an art character: its place in RAMP; the portrait's strokes count as mid. */
@@ -201,18 +239,15 @@ export function cardLines(info: InfoLine[], screen: Screen, paint: Paint, extras
   const infoWidth = Math.max(0, ...lines.map((l) => text(l, 1000).shown));
   const tips = extras.tips ? extras.tips.split(" · ") : [];
   const recent = (extras.recent ?? []).slice(0, 3);
-  type Cell = { painted: string; shown: number };
   const cell = (painted: string, shown: number): Cell => ({ painted, shown });
 
   /** The wordmark with the info beside it, in `w` columns. */
+  const mark = markRows(screen.theme, screen.color, screen.scheme);
   const markAndInfo = (w: number): Cell[] =>
-    Array.from({ length: Math.max(WORDMARK.length, lines.length) }, (_, i) => {
-      const mark = WORDMARK[i] ?? "";
+    Array.from({ length: Math.max(mark.length, lines.length) }, (_, i) => {
+      const m = mark[i] ?? cell("", 0);
       const t = lines[i] ? text(lines[i], w - MARK_WIDTH - MARK_GAP) : cell("", 0);
-      return cell(
-        markLine(mark, screen.theme, screen.color, screen.scheme) + " ".repeat(MARK_WIDTH + MARK_GAP - mark.length) + t.painted,
-        MARK_WIDTH + MARK_GAP + t.shown,
-      );
+      return cell(m.painted + " ".repeat(MARK_WIDTH + MARK_GAP - m.shown) + t.painted, MARK_WIDTH + MARK_GAP + t.shown);
     });
 
   const out = [paint.gray("╭" + "─".repeat(inner) + "╮"), row("", 0)];
@@ -240,7 +275,7 @@ export function cardLines(info: InfoLine[], screen: Screen, paint: Paint, extras
     // One pane.
     if (width - MARK_WIDTH - MARK_GAP >= PANE_MIN) for (const c of markAndInfo(width)) out.push(row(c.painted, c.shown));
     else {
-      for (const mark of WORDMARK) out.push(row(markLine(mark, screen.theme, screen.color, screen.scheme), stringWidth(mark)));
+      for (const m of mark) out.push(row(m.painted, m.shown));
       out.push(row("", 0));
       for (const l of lines) {
         const t = text(l, width);

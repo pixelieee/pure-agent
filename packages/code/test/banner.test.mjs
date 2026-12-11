@@ -99,13 +99,37 @@ describe("start screen", () => {
     const narrow = b.bannerLines(info, screen(60, 20), plain);
     assert.equal(narrow[2], "│  " + b.WORDMARK[0].padEnd(53) + "  │");
     assert.ok(narrow.some((l) => /^│ {2}Pure Agent · the real pure agent +│$/.test(l)));
-    // Coloured: the same text under the escapes; the wordmark in one ink, the full stop in gold.
-    const coloured = b.bannerLines(info, screen(80, 24, { color: "truecolor" }), plain, extras);
-    assert.deepEqual(coloured.map(strip), card);
-    assert.match(coloured[2], /\x1b\[38;2;236;234;228m██▀▀▄ ██ {2}██ ██▀▀▄ ██▀▀▀\x1b\[39m/, "one ink, no gradient");
-    assert.match(coloured[4], /\x1b\[38;2;236;234;228m██ {4}▀█▄▄█▀ ██ ▀▄ ██▄▄▄ \x1b\[38;2;201;161;74m▄\x1b\[39m/, "a gold full stop");
-    assert.equal(b.markLine(b.WORDMARK[0], "light", "256"), `\x1b[38;5;234m${b.WORDMARK[0]}\x1b[39m`);
-    assert.match(b.markLine(b.WORDMARK[2], "light", "truecolor"), /\x1b\[38;2;154;116;36m▄\x1b\[39m$/);
+    // Coloured: the wordmark gains a shadow; the info and the box stay where they were.
+    const coloured = b.bannerLines(info, screen(80, 24, { color: "truecolor" }), plain, extras).map(strip);
+    assert.ok(coloured.every((l) => width(l) === 79));
+    assert.deepEqual(
+      coloured.map((l) => l.slice(33)),
+      card.map((l) => l.slice(33)),
+    );
+  });
+
+  test("the wordmark is lifted by a soft shadow one half block down and one column right", () => {
+    const rows = b.markRows("dark", "truecolor");
+    assert.equal(rows.length, 4);
+    assert.deepEqual(
+      rows.map((r) => r.shown),
+      [25, 24, 26, 27],
+    );
+    const ink = "\x1b[38;2;236;234;228m";
+    const shade = "\x1b[38;2;75;74;72m";
+    assert.ok(rows[0].painted.startsWith(ink + "██"), "the face in one ink");
+    assert.ok(rows[3].painted.includes(shade + "▀▀"), "the shadow under the last row");
+    assert.ok(rows[3].painted.endsWith("\x1b[38;2;65;54;29m▀\x1b[39m"), "the full stop's shadow fades from gold");
+    assert.match(rows[2].painted, /\x1b\[38;2;201;161;74m▄/, "a gold full stop");
+    // Light terminals: dark ink, a light shadow; 256 colours: the nearest; no colour: the plain glyph rows.
+    assert.ok(b.markRows("light", "truecolor")[0].painted.startsWith("\x1b[38;2;20;20;20m██"));
+    assert.ok(b.markRows("light", "256").every((r) => !r.painted.includes(";2;")));
+    assert.deepEqual(
+      b.markRows("dark", "none").map((r) => r.painted),
+      b.WORDMARK,
+    );
+    // Other schemes: their own ink, faded the same way.
+    assert.ok(!b.markRows("dark", "truecolor", "dracula")[0].painted.startsWith(ink));
   });
 
   test("the card fills the window; wide, tips and recent sessions get their own pane", () => {
@@ -149,8 +173,10 @@ describe("start screen", () => {
       [120, 30],
       [120, 52],
     ]) {
+      // The same text under the escapes, past the wordmark (which gains a shadow in colour).
+      const past = (l) => l.slice(33);
       const coloured = b.bannerLines(info, screen(...size, { color: "truecolor" }), plain);
-      assert.deepEqual(coloured.map(strip), b.bannerLines(info, screen(...size), plain));
+      assert.deepEqual(coloured.map(strip).map(past), b.bannerLines(info, screen(...size), plain).map(past));
     }
   });
 
