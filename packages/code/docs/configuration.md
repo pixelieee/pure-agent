@@ -101,7 +101,7 @@ A bad flag or value stops pure with exit status 2 and a one-line message, such a
 | `PURE_THEME` | `dark`, `light`, `ansi` (the terminal's 16 colours), `none` (no colour), or `auto` |
 | `PURE_THINKING` | `full`, `brief` or `hide`: how the TUI shows thinking, over the config |
 | `PURE_REDUCED_MOTION` | Any value but `0` turns off the shimmer on the status verb; the spinner stays |
-| `PURE_BANNER` | `full` shows the portrait from 110 columns at any height; `off` or `small` keeps the start screen to one line |
+| `PURE_BANNER` | `full` shows the ASCII portrait instead of the card (from 110 columns); `off` or `small` keeps the start screen to one line |
 | `PURE_NO_BANNER` | Any value: same as `PURE_BANNER=off` |
 | `PURE_DEBUG_FRAMES` | `1` logs TUI frame times and bytes written to `pure-frames.log` in the temp directory; a path logs there |
 

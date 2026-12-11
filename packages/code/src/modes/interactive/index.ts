@@ -58,7 +58,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   // No key for any provider and none asked for: the TUI starts with the setup.
   const firstRun = useTui && !credentials && !opt.provider && !opt.model && !env.ARK_API_KEY && !env.VOLCENGINE_API_KEY && !env.OPENAI_API_KEY;
   const anthropicCompat = session.effortOff;
-  await printBanner(
+  const header = await printBanner(
     [
       { text: "Pure Code", note: version(), tone: "title" },
       { text: "" },
@@ -86,11 +86,12 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
     ],
     c,
     useTui ? startExtras(ctx) : {},
+    useTui,
   );
   ctx.interactive = true;
   void session.agent.provider.warm?.(); // connect while the user types: a cold TLS connection can take seconds
   if (!session.file && !session.id) session.newSession();
-  if (useTui) return runTui(ctx, firstRun);
+  if (useTui) return runTui(ctx, firstRun, header);
   const out = printOutput(ctx);
   /** Command output on the line prompt: as printed, notes grey or yellow. */
   const lineOut: CommandOutput = {
@@ -124,7 +125,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
 }
 
 /** The interactive session on the TUI (see app.ts). */
-async function runTui(ctx: ModeContext, firstRun = false): Promise<never> {
+async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[]): Promise<never> {
   const { session, env, opt, config, allowed } = ctx;
   /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
@@ -186,6 +187,7 @@ async function runTui(ctx: ModeContext, firstRun = false): Promise<never> {
       mode: opt.yes || (allowed.has("write") && allowed.has("exec")) ? "auto" : allowed.has("write") ? "accept-edits" : (config.mode ?? "ask"),
       theme: config.theme,
       thinking: config.thinking,
+      header,
       ...(firstRun ? { firstRun: { home: pureHome() } } : {}),
     },
   );
