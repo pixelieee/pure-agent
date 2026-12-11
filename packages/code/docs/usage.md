@@ -1,0 +1,192 @@
+# Using the TUI
+
+`pure` with no task starts an interactive session. In a terminal it draws a full-screen input and a
+status line (the TUI). This page walks through it. [Key bindings](keybindings.md) lists every key.
+
+## The screen
+
+```
+  ...finished blocks, in the terminal's scrollback...
+
+● Edit src/cli.ts  +3 −1  0.4s             <- live region: what is still moving
+  ⎿ ...diff...
+
+⠹ Running shell 4s · ↓ 312 tokens          <- phase row, while a task runs
+────────────────────────────────────────
+❯ type here                                <- input box
+────────────────────────────────────────
+? for shortcuts       ask · openai/gpt-6.2-astra · high · ctx 12% · 14.3k tok
+```
+
+- **Scrollback.** A block goes into the terminal's own scrollback once it is finished and is never
+  redrawn. Scroll and select text with your terminal as usual.
+- **Live region.** Text still streaming, thinking, and tool calls that have not finished.
+- **Phase row.** While a task runs: a spinner, what pure is doing (`Sending`, `Thinking`, `Writing`,
+  `Running <tool>`, `Waiting for approval`), the time since the task started, and output tokens so far.
+- **Input box.** Between two rules. It grows to 10 rows, then scrolls.
+- **Status line.** Left: a key hint (`? for shortcuts`, or the busy keys while a task runs). Right: the
+  permission mode, `provider/model`, the effort, the share of the context window in use, and the tokens
+  used in the session. The context share turns yellow from 60% and red from 85%. Items drop from the
+  right when the window is narrow.
+
+## The start screen
+
+pure prints a start screen once, into scrollback: ASCII art, and to its right the model, provider,
+effort, working directory, tools and approval mode.
+
+| Window | Start screen |
+|---|---|
+| 110 columns and 52 rows or more | The full portrait |
+| 70 columns and 24 rows or more | A `pure` wordmark |
+| Smaller | One header line |
+
+`PURE_BANNER=full` shows the portrait from 110 columns at any height. `PURE_BANNER=off` or
+`PURE_NO_BANNER=1` keeps it to one line. `pure --banner` prints the portrait and exits.
+
+## Writing a prompt
+
+- **Enter** sends. **Shift+Enter** or **Ctrl+J** inserts a newline. A `\` at the end of the line
+  followed by Enter also inserts a newline (the `\` is removed); this works in every terminal.
+- **Up** and **Down** move between rows of a multi-line input, and past the first or last row walk the
+  prompt history. History is kept in `~/.pure/history.jsonl`; the last 1000 entries are offered.
+- **Paste.** A paste of more than 10 lines or 1000 characters shows as one chip, such as
+  `[pasted 120 lines]`. The full text is sent. Smaller pastes are inserted as typed. Newlines in a paste
+  never send the prompt.
+- **Esc twice** on a non-empty input clears it. The cleared text goes into the history.
+
+### Mention files with `@`
+
+Type `@` and a part of a path. A menu lists matching files: inside a git work tree, every file git would
+track (tracked and untracked, minus ignored files); elsewhere, a walk that skips `.git`, `node_modules`
+and what the root `.gitignore` names. Tab or Enter inserts the path as `@path` (quoted when it contains
+spaces).
+
+The mention is text. pure does not attach the file; the model reads it with its `read` tool.
+
+### Shell mode with `!`
+
+Type `!` on an empty input to switch to shell mode, then a command. pure sends the model the request
+"Run this shell command and show me its output: <command>". The model runs it with its `shell` tool, so
+the normal approval applies. Backspace on an empty shell-mode input leaves shell mode.
+
+### Commands with `/`
+
+Type `/` for the command menu. It narrows as you type. Tab completes, Enter runs, Esc closes. See
+[Slash commands](slash-commands.md).
+
+## The transcript
+
+| Block | What it shows |
+|---|---|
+| Your prompt | On a shaded band |
+| Assistant text | Rendered Markdown: headings, lists, code with syntax colours, tables |
+| `∴ Thinking` | The model's thinking, where the provider streams it; the latest lines while it happens |
+| Tool card | `●` coloured by state (a spinner while running), the action and its target, then the result under `⎿`: the first 3 lines of output, or 10 of a diff. Edits and writes show a diff with the file's real line numbers. Shell commands are coloured as bash or PowerShell |
+| Turn footer | A rule with the task's duration and the number of files changed and commands run |
+
+Longer output is collapsed with a `… 18 more lines · ctrl+o` row. **Ctrl+O** prints the last collapsed
+tool output or thinking in full.
+
+`/thinking hide` (or `PURE_THINKING=hide`) hides thinking while it happens; Ctrl+O still shows it after.
+
+## Approvals
+
+Before an edit, a write or a shell command, the prompt takes the input's place. A command is shown
+with syntax colours; an edit or write is shown as a diff with the file's line numbers.
+
+```
+Run this command?
+  $ git diff --stat
+
+❯ 1. Yes
+  2. Yes, always for 'git diff' this session
+  3. No, tell pure why
+
+  y yes · a always · n no · ↑↓ move · esc deny
+```
+
+| Answer | Effect |
+|---|---|
+| `y`, `1` | Run this call |
+| `a`, `2` | Run it, and stop asking for this kind of call for the rest of the session (below) |
+| `n`, `3` | Deny, and type a reason for the model (Enter sends it; Esc denies without one) |
+| Esc | Deny |
+
+What "always" covers:
+
+- **A shell command:** commands that start with the same program and subcommand. `git diff --stat`
+  allows `git diff ...`; `ls -la` allows `ls ...`. A command that chains or redirects (`;`, `&&`, `|`,
+  `>`, `$`, backticks and similar) or starts an interpreter (`bash`, `python`, `node`, `npx`, `sudo`,
+  `env` and others) is allowed only exactly as written.
+- **An edit or write in `ask` mode:** switches the session to `accept-edits` mode.
+- **Any other tool:** that tool, for the session.
+
+These rules last until you quit. They are not saved.
+
+## Permission modes
+
+The mode decides which calls ask first. Shift+Tab (or Alt+M) cycles through them. The status line shows
+the mode; every mode but `ask` is drawn as a coloured pill.
+
+| Mode | Reads | Edits and writes | Shell commands |
+|---|---|---|---|
+| `ask` | Run | Ask | Ask |
+| `accept-edits` | Run | Run | Ask |
+| `plan` | Run | Denied | Denied |
+| `auto` | Run | Run | Run |
+
+In `plan` mode pure tells the model to investigate and propose a plan, and denies edits and commands
+with the reason "plan mode: propose the change instead". See
+[Permissions and security](permissions-and-security.md) for how the starting mode is chosen.
+
+## While a task runs
+
+You can keep typing. What Enter does depends on the key:
+
+| Key | Effect |
+|---|---|
+| Enter | Queue: the message is sent as the next task, after this one ends |
+| Ctrl+Enter | Steer: the message is added to the running task at the next step |
+| Alt+Enter | Interrupt the task, then send the message as a new task |
+| Esc | Stop the task |
+
+Pending messages show above the input, as `steer · next step:` or `queued · after this task:`. Up on an
+empty input takes the last queued message back to edit. Several queued messages are sent together as one
+task. A steer the task did not take before it stopped is sent with them.
+
+Only `/help`, `/status`, `/tools`, `/thinking`, `/exit` and `/quit` run while a task does. The other
+commands, and Alt+E, say they wait for the task to finish.
+
+## Pickers
+
+`/model`, `/effort` (or Alt+E) and `/resume` open a picker in the input's place. Type to filter, Up and
+Down to select, Enter to choose, Esc or Ctrl+C to close. In the model picker, Left and Right set the
+effort for the chosen model, and you may type a model id that is not in the list.
+
+## Leaving
+
+Ctrl+C on an empty input, pressed twice within two seconds, quits. So do Ctrl+D on an empty input and
+`/exit`. Ctrl+C with text in the input clears it; with a task running it interrupts the task.
+
+On exit pure prints how to continue the conversation, for example `resume with: pure -c`. See
+[Sessions](sessions.md).
+
+## Plain mode
+
+`pure --plain` (also used when `TERM=dumb`) runs the interactive session as plain lines: a `›` prompt,
+no full-screen input, no status line. Slash commands work. In a terminal that can move the cursor, the
+command menu still opens as you type `/`; otherwise Tab completes and a second Tab lists the matches.
+Approvals are a line:
+
+```
+  Allow? [y/N/a=always]
+```
+
+`a` allows every call of that permission (all writes, or all commands) for the rest of the session.
+Ctrl+C interrupts a task, and at the prompt quits.
+
+## One task
+
+`pure "task"` prints the same events as plain text and exits. See
+[Quickstart](quickstart.md#one-task-from-the-shell) for exit codes and `--allow`, and
+[JSON and RPC](json-and-rpc.md) for machine-readable output.
