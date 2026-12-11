@@ -1,0 +1,142 @@
+# Providers and models
+
+pure speaks three model APIs through four providers.
+
+| Provider | API | Credentials | Default model |
+|---|---|---|---|
+| `anthropic` | Anthropic Messages | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or a profile from `ant auth login` | `claude-opus-5-5` |
+| `openai` | OpenAI Responses | `OPENAI_API_KEY`; optional `OPENAI_BASE_URL` | `gpt-6.2-astra` |
+| `ark` | Chat Completions, on Volcengine Ark or a gateway in front of it | `ARK_API_KEY` (or `VOLCENGINE_API_KEY`); optional `ARK_BASE_URL` | `deepseek-v4-pro` |
+| `openai-compatible` | Chat Completions on any compatible host (DeepSeek, Kimi, GLM, Qwen, vLLM, Ollama, ...) | `OPENAI_BASE_URL`, and usually `OPENAI_API_KEY` | none: pass `-m` |
+
+Without `ARK_BASE_URL`, Ark requests go to Volcengine's own endpoint. pure never prints the value of
+`ARK_BASE_URL` or `OPENAI_BASE_URL`: the start screen and `/status` show the variable's name.
+
+## Choosing a provider
+
+The first of these that is set decides:
+
+1. `--provider <name>` (`-P`).
+2. A provider prefix on `-m`: `-m openai/gpt-6.2-sol`, `-m ark/kimi-k3`.
+3. `PURE_PROVIDER`.
+4. The provider saved in `~/.pure/config.json` or `.pure/config.json` (`/model` and the first-run setup
+   write it). A saved `ark`, `openai` or `openai-compatible` counts only while that provider's key is set.
+5. A provider prefix on `PURE_MODEL`.
+6. The credentials that are set: Anthropic's, else `ARK_API_KEY` or `VOLCENGINE_API_KEY`, else
+   `OPENAI_API_KEY`.
+7. `anthropic`, which then reports the missing credentials.
+
+Only a provider name counts as a prefix. A gateway id such as `ark/volcengine/glm-5.4` keeps everything
+after `ark/`. `--provider` and a different prefix on `-m` together are an error.
+
+`/status` shows the provider and why it was chosen.
+
+## Choosing a model
+
+1. `-m <id>` (`--model`).
+2. `PURE_MODEL`, else the model saved in a settings file. Without a prefix it applies to the provider the
+   environment picks, not to a different one chosen with `--provider`.
+3. For `anthropic`: `ANTHROPIC_MODEL`.
+4. The provider's default (table above). `openai-compatible` has none: pure stops with
+   `the openai-compatible provider needs a model: -m <id>`.
+
+On `anthropic`, `opus`, `sonnet`, `haiku` and `fable` stand for the current Claude models.
+
+`/model` switches model or provider during a session and keeps the conversation. See
+[Slash commands](slash-commands.md#model).
+
+### Examples
+
+```sh
+pure -m openai/gpt-6.2-sol                          # OpenAI, chosen by the prefix
+ARK_API_KEY=... pure                                 # Ark, chosen by its key
+pure -P ark -m kimi-k3                               # Ark, another model
+OPENAI_BASE_URL=http://localhost:11434/v1 pure -P openai-compatible -m qwen3   # a local server
+pure -m sonnet                                       # Anthropic, an alias
+```
+
+## Effort
+
+Effort is how much the model reasons before it answers. Levels, least first: `minimal`, `low`, `medium`,
+`high`, `xhigh`, `max`. The default is `high`. Set it with `-e`, `PURE_EFFORT`, the `effort` setting,
+`/effort` or Alt+E.
+
+| API | Sent as | When the model does not take the level |
+|---|---|---|
+| Anthropic Messages | `output_config` effort (not in compatible mode) | Claude has no `minimal`; `low` is the least |
+| OpenAI Responses | `reasoning.effort` | pure knows the levels of each OpenAI model family and sends the nearest one the model takes. If the API still rejects a level, pure asks again with the nearest level the error lists |
+| Chat Completions (Ark, compatible hosts) | `reasoning_effort` | A host that rejects the field is asked again without it |
+
+The nearest level is the highest one below the level you chose, else the lowest one the model takes.
+pure says when it changes the level. Models that do not reason (the GPT-4 generation, for example) get no
+effort setting.
+
+## Thinking
+
+pure streams the model's thinking where the API returns it: Claude's thinking summaries,
+`reasoning_content` on Ark and other Chat Completions hosts, and reasoning summaries on OpenAI (not every
+OpenAI account receives them). `--no-thinking` stops pure from asking for it. `/thinking` only changes
+whether the TUI shows it.
+
+## Model lists
+
+`/model` asks each provider for its models: the current provider's, plus Ark's and OpenAI's when their
+keys are set. The TUI fetches them once per session, in the background; a provider that does not answer
+within 15 seconds is left out. pure adds what the APIs do not report, such as the context window and effort
+levels of OpenAI models; the context window feeds the `ctx` share on the status line.
+
+## Network behaviour
+
+- **Retries.** A failed connection, a 408, 409, 429 or 5xx response is retried up to three times, with
+  backoff, before anything has streamed. A line in the transcript says so. A spent quota is not retried.
+  Nothing is retried once output has started, so streamed text is never repeated.
+- **Stalls.** A stream that sends nothing for 120 seconds is stopped with an error.
+- **Warm start.** In an interactive session pure opens the connection while you type the first prompt.
+- **Tool call ids.** pure gives every tool call its own id, so a model that reuses ids cannot mix up
+  results.
+
+### Proxies
+
+`HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` are honoured on Node 24 and later. On Node 22.21 or later, run
+with `NODE_USE_ENV_PROXY=1`. When a proxy is set but this Node ignores it, a connection error says so.
+
+## Anthropic
+
+pure looks for credentials in this order: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, then the profile
+that `ant auth login` saves. When none is found, the start screen says so and `/status` shows
+`credentials no`. pure checks only whether a profile exists; it does not read the token file.
+
+### Anthropic-compatible endpoints
+
+Point pure at any endpoint that speaks the Anthropic Messages API:
+
+```sh
+export ANTHROPIC_BASE_URL=https://llm.example.com/api   # your provider's Anthropic-compatible URL
+export ANTHROPIC_AUTH_TOKEN="<your key>"
+pure -m <model>
+```
+
+Many such endpoints reject fields that only Anthropic accepts. In compatible mode pure sends only the
+standard Messages fields and leaves out thinking, `output_config` (effort), `cache_control`, betas,
+fallbacks and eager input streaming. Compatible mode is on when:
+
+1. `--compat` is given, or
+2. `PURE_COMPAT=1` is set, or
+3. `ANTHROPIC_BASE_URL` is on a host whose own documentation describes an Anthropic-compatible endpoint
+   (subdomains included): `volces.com`, `api.deepseek.com`, `api.moonshot.cn`, `open.bigmodel.cn`,
+   `api.minimaxi.com`, `dashscope.aliyuncs.com`.
+
+`--no-compat` always sends the full request and wins over all three. Any other host, such as a gateway in
+front of Anthropic, gets the full request; if it answers 400 about an unknown field, the error suggests
+`--compat`. When compatible mode is on, pure says so in one line on stderr, in every mode.
+
+## Errors
+
+| Error | What it means |
+|---|---|
+| `... 401` or `403` `— check OPENAI_API_KEY` (or `ARK_API_KEY`) | The key was rejected |
+| `authentication failed at <host> — ...` | Anthropic credentials were rejected; the host is named so a wrong `ANTHROPIC_BASE_URL` is easy to spot |
+| `cannot reach <host> ...` | No connection to the Anthropic endpoint |
+| `... — /model lists the models` | The model id does not exist on this provider |
+| `the conversation no longer fits <model>'s context window — /reset starts over` | The conversation outgrew the model |
+| `the stream stalled (nothing for 120 s)` | The provider stopped sending; try again |

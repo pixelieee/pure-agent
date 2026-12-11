@@ -1,0 +1,144 @@
+# Permissions and security
+
+pure runs a model's tool calls on your machine, as you. This page explains what asks first, what is
+confined, and what is not. To report a vulnerability, see [SECURITY.md](../../../SECURITY.md).
+
+## Tools and permissions
+
+Every tool has a permission level.
+
+| Permission | Tools | Asks first |
+|---|---|---|
+| `read` | `read`, `ls`, `glob`, `grep` | Never. Several reads in one turn run in parallel |
+| `write` | `write`, `edit` | Depends on the mode (below) |
+| `exec` | `shell` | Depends on the mode (below) |
+
+The default tool set is `read`, `write`, `edit` and `shell`. `--tools` changes it: `--tools read,ls,glob,grep`
+gives a read-only agent, `--tools none` an agent with no tools.
+
+## How a call is decided
+
+For each `write` or `exec` call, in this order:
+
+1. **`--allow` and `--yes`.** `--allow write` runs edits and writes without asking, `--allow exec` runs
+   commands, `--allow all` or `--yes` both. This is checked first, in every mode.
+2. **The front end:**
+
+| Front end | Decision |
+|---|---|
+| TUI | The permission mode and the session's "always" rules decide; otherwise the approval prompt asks |
+| `--plain`, or `pure "task"` in a terminal | `Allow? [y/N/a=always]`; `a` allows every call of that permission for the session |
+| `pure "task"` without a terminal, `--json` | Denied |
+| `--rpc` | An `approval_request` event; the client answers. After the client closes stdin, pending requests are denied, and a later request is denied and stops the task |
+
+A denial goes back to the model as the tool's result, with your reason if you gave one, so the model can
+change course.
+
+## Permission modes
+
+The TUI has four modes. Shift+Tab or Alt+M cycles them during a session.
+
+| Mode | Edits and writes | Shell commands |
+|---|---|---|
+| `ask` | Ask | Ask |
+| `accept-edits` | Run | Ask |
+| `plan` | Denied | Denied |
+| `auto` | Run | Run |
+
+In `plan` mode pure adds a note to each prompt asking the model to investigate and propose a plan, and
+denies edits and commands with the reason "plan mode: propose the change instead". `--allow` still
+applies in plan mode, because it is checked first.
+
+The starting mode is:
+
+1. `auto` with `--yes`, or with `--allow` covering both `write` and `exec`;
+2. `accept-edits` with `--allow write`;
+3. else the `mode` setting from the settings files;
+4. else `ask`.
+
+"Yes, always" in the approval prompt adds a rule for the rest of the session: a command prefix such as
+`git diff`, all edits (by switching to `accept-edits`), or one tool. Commands that chain, redirect or
+start an interpreter are only ever allowed exactly as written. See [Using the TUI](usage.md#approvals).
+
+### Settings from a repository
+
+`.pure/config.json` in the working directory is read like your own settings, and it comes with the
+repository. It can set `mode`, including `auto`. Before you run pure in a repository you do not trust,
+check that file, and check the mode on the status line when the session starts. A project file cannot set
+`--allow`, `--pass-env` or keys.
+
+## What is confined
+
+**File tools are confined to the working directory** (`-C`, else the current directory):
+
+- A path outside it is refused, whether relative (`../x`) or absolute.
+- Symlinks and Windows junctions are followed and checked: a link inside the directory that points
+  outside is refused, and so is writing through a dangling link to a target outside. Directory walks
+  (`ls`, `glob`, `grep`) do not descend into links.
+- FIFOs, sockets and devices are not read.
+
+**Shell commands are not confined.** They run as you, with `/bin/bash` (Linux, macOS) or Windows
+PowerShell (Windows), starting in the working directory. A command can read and write anywhere you can,
+use the network, and start other programs. The approval prompt is the control: read each command before
+you allow it, and be careful with `--allow exec`, `--yes` and `auto` mode.
+
+**pure is not a sandbox.** For untrusted tasks or code, run it inside a container or a virtual machine that
+holds only what the task needs. The Pure Agent Core SDK lets an embedder supply its own executor; the
+benchmark runner uses one that runs every tool inside Docker.
+
+## Commands and limits
+
+- A shell command times out after 120 seconds unless the model asks for longer (up to 3600).
+- On a timeout, Esc or Ctrl+C, pure stops the command and every process it started (the whole process
+  tree). Commands still running when pure exits are stopped too.
+- Commands do not get a terminal and their stdin is empty, so a command that reads input gets end of file
+  instead of waiting.
+- A task stops after 100 model turns (`--max-turns`).
+
+## Secrets in the environment
+
+Shell commands inherit your environment minus variables that look like credentials, so a command that
+prints its environment does not put your keys into the conversation (and from there into the provider's
+logs and the session file).
+
+Removed, matched without regard to case:
+
+| Rule | Examples |
+|---|---|
+| Name is, or ends in `_` plus: `API_KEY`, `APIKEY`, `TOKEN`, `AUTHTOKEN`, `SECRET`, `SECRET_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `PAT`, `CREDENTIALS`, `CONNECTION_STRING` | `OPENAI_API_KEY`, `ARK_API_KEY`, `GITHUB_TOKEN`, `NPM_TOKEN`, `AWS_SECRET_ACCESS_KEY`, `GITHUB_PAT` |
+| Ends in `__AUTH` | `NPM_CONFIG__AUTH` |
+| Ends in `PASSWORD` | `DB_PASSWORD`, `PGPASSWORD` |
+| Starts with `ANTHROPIC_` or `OPENAI_` | `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` |
+
+Kept: everything else, for example `MAX_TOKENS`, `TOKENIZERS_PARALLELISM`, `ARK_BASE_URL` and
+`GOOGLE_APPLICATION_CREDENTIALS` (a file path; the key file itself stays readable).
+
+To let commands see some of them, name them:
+
+```sh
+pure --pass-env GH_TOKEN,NPM_TOKEN
+pure --pass-env GH_TOKEN --pass-env NPM_TOKEN
+PURE_PASS_ENV=GH_TOKEN pure
+```
+
+Names must be valid variable names. Only you can pass secrets through, on the command line or in your
+environment; a project's settings file cannot.
+
+This prevents accidental leaks. It is not a boundary: a command that goes looking can still find the
+values, for example on Linux in `/proc/$PPID/environ`, or in files such as `~/.pure/credentials.json`
+and your shell profile.
+
+## Keys and logs
+
+- pure reads keys from the environment. It writes a key to disk only if you choose "Paste it now and save
+  it" in the first-run setup (`~/.pure/credentials.json`, mode 0600).
+- The start screen and `/status` never print a key or the value of `ARK_BASE_URL` or `OPENAI_BASE_URL`;
+  they print the variable's name. `ANTHROPIC_BASE_URL` is shown without user info, query or fragment.
+- Session logs hold the whole conversation, including file contents and command output the model saw.
+  They are readable only by you, but they are plain text: treat them like the project itself.
+
+## Terminal output
+
+Text from the model and from tools is shown with control characters made visible (`^[`, `‮`).
+Output cannot move the cursor, change the window title, write the clipboard (OSC 52), reorder text with
+bidirectional overrides, or draw a fake approval prompt.

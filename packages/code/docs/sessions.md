@@ -1,0 +1,113 @@
+# Sessions
+
+pure saves every interactive conversation, so you can quit and continue later.
+
+## What is saved
+
+| Mode | Saved |
+|---|---|
+| `pure` (TUI or `--plain`) | Yes, under `~/.pure/sessions/`, after every task |
+| `pure "task"`, `pure --json "task"` | No, unless you continue a session (`-c`, `--resume`) or name a file (`--session`) |
+| `pure --rpc` | Only with `--session <file>`, `-c` or `--resume` |
+| Any mode with `--session <file>` | Yes, to that file, after every task |
+
+A conversation is saved after each task ends, also when it ends with an error or an interrupt. A session
+with no tasks is not written.
+
+## Continuing
+
+```sh
+pure -c                          # the latest session of this directory
+pure --resume 3fa91c07           # a session by id
+pure --resume 3fa                # by a unique id prefix
+pure --resume 2                  # by its number in /resume
+pure -c "now add tests"          # continue, run one task, exit
+```
+
+Inside a session, `/resume` lists this directory's sessions and continues one; see
+[Slash commands](slash-commands.md#resume). The TUI draws the last 10 tasks of a resumed conversation,
+then a `── resumed ──` rule.
+
+Sessions belong to a directory: `-c` and `/resume` only see sessions started in the same working
+directory. On exit pure prints the command that continues the conversation:
+
+```
+resume with: pure -c
+resume with: pure --resume 3fa91c07
+```
+
+`/reset` (or `/clear`) starts a new session. The old one stays on disk.
+
+## Where sessions live
+
+```
+~/.pure/sessions/<project>/<id>.jsonl         the conversation log
+~/.pure/sessions/<project>/<id>.meta.json     a small summary for /resume
+```
+
+- `~/.pure` is `%USERPROFILE%\.pure` on Windows; `PURE_HOME` replaces it.
+- `<project>` is the working directory's base name plus the first 8 hex digits of a SHA-256 of its full
+  path, for example `my-app-1a2b3c4d`. On Windows the path is lower-cased first.
+- `<id>` is 8 random hex digits, for example `3fa91c07`.
+- The files are readable only by you (mode 0600, in directories with mode 0700, on Linux and macOS).
+- The log is rewritten whole after each task.
+
+The summary file holds:
+
+| Field | Meaning |
+|---|---|
+| `id` | The session id |
+| `cwd` | The full working directory |
+| `title` | The first prompt, on one line, at most 200 characters |
+| `model` | `provider/model` at the last save |
+| `created`, `updated` | Milliseconds since the epoch |
+| `turns` | Tasks run |
+
+A damaged summary hides the session from `/resume`; the log stays on disk. To delete a session, delete
+both files.
+
+## A session in a file of your choice
+
+```sh
+pure --session work.jsonl "start the refactor"
+pure --session work.jsonl "continue"
+```
+
+`--session <file>` loads the conversation from the file if it exists and writes it back after every task.
+It works in every mode and takes precedence over `-c` and `--resume`. A session kept this way is not listed
+in `/resume`, and `/resume` is not available in it.
+
+## The log format
+
+A session log is JSON Lines: one event per line, in the order they happened. It is the agent's own
+append-only log (the same events `--json` prints, without the streaming ones and without the envelope).
+The conversation the model sees is rebuilt from it, so a log can be resumed, replayed or inspected with
+standard tools.
+
+| `type` | Fields | Meaning |
+|---|---|---|
+| `user` | `content`, `steer?` | A prompt, or a steer (`steer: true`) delivered while a task ran. `content` is a string or an array of content blocks |
+| `model_response` | `message` | One model turn, in the Anthropic Messages format, whichever provider produced it: `content` blocks of type `text`, `thinking` or `tool_use`, plus `stop_reason` and `usage` |
+| `tool_result` | `id`, `name`, `output`, `isError` | What a tool returned to the model |
+| `approval` | `id`, `allow`, `reason?` | The answer to an approval request |
+| `done` | `result`, `stopReason`, `turns`, `usage` | The end of a task |
+
+`stopReason` is one of `end_turn`, `max_tokens`, `max_turns`, `refusal`, `interrupted`. `usage` counts
+`inputTokens`, `outputTokens`, `cacheReadTokens` and `cacheWriteTokens`.
+
+A short task, from a real run (ids shortened):
+
+```json
+{"type":"user","content":"Use the shell tool to run: echo hi. Then reply done."}
+{"type":"model_response","message":{"id":"resp_00f5…","type":"message","role":"assistant","model":"gpt-6.2-astra","content":[{"type":"tool_use","id":"call_1_0","name":"shell","input":{"command":"echo hi"}}],"stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":388,"output_tokens":18,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}
+{"type":"approval","id":"call_1_0","allow":true}
+{"type":"tool_result","id":"call_1_0","name":"shell","output":"Exit code: 0\n\nstdout:\nhi\r\n","isError":false}
+```
+
+Because every provider's answer is stored in one format, a conversation started on one provider can be
+continued on another with `/model <provider>/<id>`.
+
+## Prompt history
+
+Prompts you send in the TUI also go to `~/.pure/history.jsonl`, one JSON string per line, shared by all
+projects. Up and Down on the input walk it. It is separate from the session logs.
