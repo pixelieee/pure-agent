@@ -269,7 +269,7 @@ export class Transcript {
     const { theme: t, glyphs: g } = this.o.look;
     const rows: string[] = [];
     if (this.thinking) {
-      rows.push("", t.fg("muted", t.italic(`${g.thinking} Thinking ${duration(this.now() - this.thinking.start, false)}`)));
+      rows.push("", t.fg("muted", t.italic(`${g.thinking} Thinking`)));
       if (this.showThinking) rows.push(...latest(this.thinking.text, width - GUTTER).map((r) => " ".repeat(GUTTER) + t.fg("muted", t.italic(r))));
     }
     if (this.text.trim()) rows.push("", ...assistantText(tail(this.text.trimEnd(), height), width, this.o.look, this.o.render ?? plainText, !this.speaking));
