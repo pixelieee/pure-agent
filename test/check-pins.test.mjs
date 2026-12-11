@@ -151,6 +151,7 @@ jobs:
       image: ghcr.io/owner/img@${DIGEST}
 `;
     assert.deepEqual(values(workflow).sort(), [
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a GitHub Actions expression, not a template
       "${{ matrix.image }}",
       "docker://alpine:3",
       "ghcr.io/owner/img:latest",

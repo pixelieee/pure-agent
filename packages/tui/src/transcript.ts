@@ -4,19 +4,15 @@
 // Envelope structurally, so this package does not depend on core.
 import {
   assistantText,
-  duration,
   editHunks,
   errorBlock,
-  GUTTER,
   interruptNotice,
   plainText,
-  safe,
   thinkingBlock,
   thinkingRows,
   toolCard,
   turnFooter,
   userBlock,
-  wordWrap,
   type Look,
   type TextRenderer,
   type ToolCardData,
@@ -26,6 +22,7 @@ import { Reveal } from "./motion.js";
 export interface AgentEnvelope {
   agent: string;
   time: number;
+  // biome-ignore lint/suspicious/noExplicitAny: core's events, mirrored structurally (no dependency); fields are read per type
   event: { type: string } & Record<string, any>;
 }
 

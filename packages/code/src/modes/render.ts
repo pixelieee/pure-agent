@@ -64,7 +64,7 @@ export function shortenPadding(line: string): string {
 /** What a write/exec call will do, shown before asking for approval. */
 export function previewCall(call: ToolCall): string {
   const raw = (call.input ?? {}) as Record<string, unknown>;
-  const o = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, typeof v === "string" ? safe(v) : v])) as Record<string, any>;
+  const o = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, typeof v === "string" ? safe(v) : v])) as Record<string, unknown>;
   const clip = (lines: string[], max = 30) => (lines.length > max ? [...lines.slice(0, max), c.gray(`  … ${lines.length - max} more lines`)] : lines);
   if (call.name === "edit" && typeof o.old_text === "string") {
     const diff = [

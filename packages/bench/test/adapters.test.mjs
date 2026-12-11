@@ -32,7 +32,7 @@ const client = () => fakeClient(() => ({ content: [text("done")] }));
 function fakeSandbox(reply = () => ({}), exists = () => false, overrides = {}) {
   const log = { built: [], started: [], commands: [], copiedIn: [], copiedOut: [], disposed: 0 };
   const sandbox = {
-    async build(dir, tag) {
+    async build(_dir, tag) {
       log.built.push(tag);
     },
     async start(image, opts) {
@@ -305,11 +305,11 @@ describe("bench adapters", () => {
     }
   });
 
-  test("harbor: an artifact that comes out as a symlink is refused, never read on the host", async (t) => {
+  test("harbor: an artifact that comes out as a symlink is refused, never read on the host", async () => {
     const secret = path.join(tmp(), "secret.txt");
     fs.writeFileSync(secret, "host secret");
     const dir = harborTask(`artifacts = ["/logs/artifacts/model.patch"]\n[environment]\ndocker_image = "img"\n`);
-    const copyOut = async (container, host) => {
+    const copyOut = async (_container, host) => {
       // docker cp copies a link as a link; on Windows a junction stands in for it (no privilege needed).
       if (process.platform === "win32") fs.symlinkSync(path.dirname(secret), host, "junction");
       else fs.symlinkSync(secret, host);

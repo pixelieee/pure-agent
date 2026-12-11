@@ -83,6 +83,7 @@ export interface ToolContext {
   attach(send: (input: Input) => void): () => void;
 }
 
+// biome-ignore lint/suspicious/noExplicitAny: a Tool[] holds tools with different inputs; with unknown, none would fit
 export interface Tool<I = any> extends ToolDefinition {
   permission: Permission;
   /** Return text for the model. Throw ToolError for an expected failure the model should see. */

@@ -35,6 +35,6 @@ export interface SlashCommand {
   whileBusy?: boolean;
   /** Let an interactive front end handle it (see CommandUI). True when it did. */
   open?(ui: CommandUI, arg: string): boolean;
-  /** Run it. Return false to quit. */
-  run(ctx: CommandContext, arg: string): void | boolean | Promise<void | boolean>;
+  /** Run it. Return false (or a promise of false) to quit; anything else carries on. */
+  run(ctx: CommandContext, arg: string): unknown;
 }

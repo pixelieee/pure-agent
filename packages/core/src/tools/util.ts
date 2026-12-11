@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { Executor } from "../types.js";
+import type { DirEntry, Executor } from "../types.js";
 
 /** Path functions matching the executor's platform. */
 export const pathOf = (exec: Executor) => (exec.platform === "win32" ? path.win32 : path.posix);
@@ -36,7 +36,7 @@ export async function* walk(exec: Executor, dir: string, signal: AbortSignal): A
 }
 
 async function* walkFrom(exec: Executor, dir: string, signal: AbortSignal, depth: number): AsyncGenerator<string> {
-  let entries;
+  let entries: DirEntry[];
   try {
     entries = await exec.list(dir);
   } catch {

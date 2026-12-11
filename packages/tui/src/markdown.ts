@@ -30,7 +30,7 @@ function inline(s: string, base = 0): Cell[] {
     const rest = s.slice(i);
     let m: RegExpExecArray | null;
     if (rest[0] === "\\" && /^\\[\\`*_~[\]()#>!|-]/.test(rest)) add(rest[1], f), (i += 2);
-    else if ((m = /^(`+)([^]*?[^`])\1(?!`)/.exec(rest))) add(m[2].replace(/^ (.*) $/, "$1"), f | CODE), (i += m[0].length);
+    else if ((m = /^(`+)([\s\S]*?[^`])\1(?!`)/.exec(rest))) add(m[2].replace(/^ (.*) $/, "$1"), f | CODE), (i += m[0].length);
     else if ((m = /^\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/.exec(rest))) {
       const label = inline(m[1], f | base | LINK);
       out.push(...label);
@@ -287,7 +287,7 @@ export class MarkdownStream {
       const depth = Math.min(4, Math.floor(m[1].replace(/\t/g, "    ").length / 2));
       const marker = /\d/.test(m[2]) ? m[2] : depth % 2 ? look.glyphs.subBullet : look.glyphs.bullet;
       const indent = "  ".repeat(depth);
-      return para(m[3], w, look, indent + marker + " ", undefined, 0, (s) => indent + t.fg("muted", marker) + " ");
+      return para(m[3], w, look, indent + marker + " ", undefined, 0, () => indent + t.fg("muted", marker) + " ");
     }
     const indent = /^\s*/.exec(l)![0].length;
     return para(l.trim(), w, look, " ".repeat(Math.min(indent, 8)));

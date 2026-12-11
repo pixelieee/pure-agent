@@ -197,7 +197,7 @@ describe("tui model picker", () => {
     const row = (y) => buf.getLine(y).translateToString(true);
     assert.equal(row(2), "  anthropic · claude");
     assert.equal(buf.getLine(2).getCell(2).getFgColor(), 0x8a8a8a);
-    assert.match(row(3), /^  ❯ 1\. claude-opus-5-5 \(current\)/);
+    assert.match(row(3), /^ {2}❯ 1\. claude-opus-5-5 \(current\)/);
     assert.equal(buf.getLine(3).getCell(7).getFgColor(), 0x7ab8ff);
     assert.equal(buf.getLine(3).getCell(24).getFgColor(), 0x8a8a8a);
     assert.deepEqual({ x: buf.cursorX, y: buf.cursorY }, { x: 10, y: 1 });
