@@ -100,7 +100,7 @@ describe("tui screen", () => {
     const cells = (y) => t.term.buffer.active.getLine(y);
     for (let y = 0; y < rows.length; y++)
       assert.equal(cells(y).getCell(29).getChars(), y === 0 ? "╮" : y === 4 ? "╯" : "│", trimEnd(t.view()).join("\n"));
-    assert.match(t.view()[3], /│ col4    END +│/, "a tab runs to the next stop instead of vanishing");
+    assert.match(t.view()[3], /│ col4 {4}END +│/, "a tab runs to the next stop instead of vanishing");
   });
 
   test("styled rows reset before erasing to the end, so the erase never paints a background", () => {
@@ -143,7 +143,7 @@ describe("tui screen", () => {
     const n = t.frames.length;
     t.screen.commit(["done"]);
     assert.equal(t.frames.length, n + 1);
-    assert.match(t.frames.at(-1), /done\x1b\[K\r\n\x1b\[J[^]*live/);
+    assert.match(t.frames.at(-1), /done\x1b\[K\r\n\x1b\[J[\s\S]*live/);
   });
 
   test("a deferred commit goes out with the next render, never beside the stale live region", () => {
@@ -154,7 +154,7 @@ describe("tui screen", () => {
     assert.equal(t.frames.length, n, "nothing written yet");
     t.screen.render(["next"]);
     assert.equal(t.frames.length, n + 1);
-    assert.match(t.frames.at(-1), /● Run ls\x1b\[K\r\n\x1b\[J[^]*next/);
+    assert.match(t.frames.at(-1), /● Run ls\x1b\[K\r\n\x1b\[J[\s\S]*next/);
     assert.doesNotMatch(t.frames.at(-1), /⠋/);
   });
 

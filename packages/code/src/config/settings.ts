@@ -40,7 +40,7 @@ export function readConfig(file: string, warn: (msg: string) => void = () => {})
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw)) {
     const ok = Object.hasOwn(FIELDS, k) ? FIELDS[k as keyof PureConfig] : undefined;
-    if (ok && ok(v)) out[k] = v;
+    if (ok?.(v)) out[k] = v;
     else warn(`${file}: ${ok ? `bad value for "${k}"` : `unknown setting "${k}"`}, ignored`);
   }
   return out as PureConfig;

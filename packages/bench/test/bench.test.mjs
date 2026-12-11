@@ -82,6 +82,7 @@ tags = [
   test("toml: __proto__, constructor and prototype keys stay data and never reach Object.prototype", () => {
     try {
       const t = parseToml("[__proto__]\npassSecrets = true\n[constructor.prototype]\npolluted = 1\n[a]\n__proto__ = { passSecrets = true }\n");
+      // biome-ignore lint/suspicious/noProto: the test is that a [__proto__] table stays an own key
       assert.equal(t.__proto__.passSecrets, true);
       const dir = makeCase({ "case.toml": "[__proto__]\npassSecrets = true\n[environment.__proto__]\npassSecrets = true\n" });
       assert.deepEqual(loadCase(dir).passSecrets, []);

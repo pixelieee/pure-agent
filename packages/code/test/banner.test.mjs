@@ -88,17 +88,17 @@ describe("start screen", () => {
     assert.match(card.at(-1), /^╰─+╯$/);
     assert.equal(card[2], "│  " + b.WORDMARK[0].padEnd(28) + "Pure Agent · the real pure agent".padEnd(73 - 28) + "  │");
     assert.ok(
-      card.some((l) => /│  ██▄▄▀.* claude-opus-5-5 · effort high +│/.test(l)),
+      card.some((l) => /│ {2}██▄▄▀.* claude-opus-5-5 · effort high +│/.test(l)),
       "labels are left out in the card",
     );
     assert.ok(card.some((l) => /C:\/Users\/someone\/.*….*\/pure-agent/.test(l)));
-    assert.ok(card.some((l) => /│  Tips    \/model switch model · \? shortcuts +│/.test(l)));
-    assert.ok(card.some((l) => /│  Recent  查一下内存 · 2h ago +│/.test(l)));
-    assert.ok(card.some((l) => /│          fix the test · 1d ago +│/.test(l)));
+    assert.ok(card.some((l) => /│ {2}Tips {4}\/model switch model · \? shortcuts +│/.test(l)));
+    assert.ok(card.some((l) => /│ {2}Recent {2}查一下内存 · 2h ago +│/.test(l)));
+    assert.ok(card.some((l) => /│ {10}fix the test · 1d ago +│/.test(l)));
     // Narrow: the info goes under the wordmark.
     const narrow = b.bannerLines(info, screen(60, 20), plain);
     assert.equal(narrow[2], "│  " + b.WORDMARK[0].padEnd(53) + "  │");
-    assert.ok(narrow.some((l) => /^│  Pure Agent · the real pure agent +│$/.test(l)));
+    assert.ok(narrow.some((l) => /^│ {2}Pure Agent · the real pure agent +│$/.test(l)));
     // Coloured: the same text under the escapes; the wordmark runs accent to violet.
     const coloured = b.bannerLines(info, screen(80, 24, { color: "truecolor" }), plain, extras);
     assert.deepEqual(coloured.map(strip), card);

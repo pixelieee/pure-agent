@@ -6,6 +6,16 @@ import { familyOf } from "../models/index.js";
 import { ownThinking, resultText, toMessage, turnStart, type Draft } from "./common.js";
 import { events, json, ProviderError, send, warm, type HttpOptions } from "./http.js";
 
+/** A model as `GET /models` lists it; providers add fields beyond OpenAI's `id`. */
+interface ListedModel {
+  id: unknown;
+  name?: unknown;
+  context_window?: number;
+  context_length?: number;
+  max_output_tokens?: number;
+  effort?: { supported_levels?: unknown[] };
+}
+
 export interface ChatProviderOptions extends Omit<HttpOptions, "provider"> {
   /** Name shown in errors and status. Default "openai-compatible". */
   name?: string;
@@ -173,7 +183,7 @@ export class ChatProvider implements Provider {
 
   async listModels(signal: AbortSignal = new AbortController().signal): Promise<ModelInfo[]> {
     const res = await send(this.http, "/models", { method: "GET" }, { signal, emit: () => {} });
-    const body = (await res.json()) as { data?: Record<string, any>[] };
+    const body = (await res.json()) as { data?: ListedModel[] };
     return (body.data ?? []).map((m) => ({
       id: String(m.id),
       provider: this.name,

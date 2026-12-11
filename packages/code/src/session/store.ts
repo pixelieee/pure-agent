@@ -36,7 +36,7 @@ export const newId = (): string => randomBytes(4).toString("hex");
 
 const firstPrompt = (log: readonly LogEvent[]): string => {
   const u = log.find((e) => e.type === "user");
-  if (!u || u.type !== "user") return "";
+  if (u?.type !== "user") return "";
   const c = u.content;
   const text = typeof c === "string" ? c : ((c.find((b) => b.type === "text") as { text?: string } | undefined)?.text ?? "");
   return text.replace(/\s+/g, " ").trim().slice(0, 200);

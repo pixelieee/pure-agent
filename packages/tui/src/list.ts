@@ -148,12 +148,12 @@ export function fuzzy(query: string, text: string): { score: number; positions: 
   if (!q) return { score: 0, positions: [] };
   const exact = s.indexOf(q);
   if (exact >= 0) {
-    const atStart = exact === 0 || /[\/\-_. ]/.test(s[exact - 1]);
+    const atStart = exact === 0 || /[-/_. ]/.test(s[exact - 1]);
     const positions = Array.from({ length: q.length }, (_, i) => exact + i);
     return { score: 100 + (exact === 0 ? 50 : atStart ? 30 : 0) + q.length * 6 - s.length * 0.1, positions };
   }
   // Two greedy scans, one taking each character at the next word start when there is one; the better wins.
-  const starts = (i: number) => i === 0 || /[\/\-_. ]/.test(s[i - 1]);
+  const starts = (i: number) => i === 0 || /[-/_. ]/.test(s[i - 1]);
   let best: { score: number; positions: number[] } | null = null;
   for (const preferStarts of [true, false]) {
     const positions: number[] = [];

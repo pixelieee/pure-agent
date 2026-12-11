@@ -129,7 +129,7 @@ describe("http transport", () => {
   test("SSE: events split mid-line, CRLF, event names, multi-line data, comments; ends at [DONE]", async () => {
     const payload =
       ': keep-alive\r\nevent: response.created\r\ndata: {"a":\r\ndata: 1}\r\n\r\ndata: {"b":2}\n\ndata: [DONE]\n\ndata: {"after":1}\n\n';
-    const server = http.createServer((req, res) => {
+    const server = http.createServer((_req, res) => {
       res.writeHead(200, { "content-type": "text/event-stream" });
       (async () => {
         for (let i = 0; i < payload.length; i += 5) res.write(payload.slice(i, i + 5));
