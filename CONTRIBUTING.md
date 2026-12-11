@@ -5,11 +5,13 @@ numbers we chose without a source are marked as ours to revisit.
 
 ## The loop
 
-1. **Pick** one item from the roadmap in [DESIGN.md](DESIGN.md). One pull request = one change.
+1. **Pick** one item: an open issue, or the next step of the layout in [ARCHITECTURE.md](ARCHITECTURE.md). One
+   pull request = one change.
 2. **Branch** from `main`: `feat/…`, `fix/…`, `chore/…`, `docs/…`.
 3. **Check locally before pushing**: `npm test` (build + unit tests, seconds, no network). Model-facing changes are
-   also run end to end with `pure -p` on a real model. Cheap checks run before shared CI and review time is spent
-   ([Claude Code team][verify]).
+   also run end to end with `pure "<task>"` on a real model. Cheap checks run before shared CI and review time is
+   spent ([Claude Code team][verify]). The commands, the code style and the docs rules are in
+   [AGENTS.md](AGENTS.md).
 4. **Open the pull request** with a title in the format below and the template filled in, including how it was
    verified.
 5. **CI**: the single required check `ci-ok` passes.
@@ -25,7 +27,7 @@ opencode, kimi-code and hermes 20, pi 19, gemini-cli 18, goose 16; cline 8 and c
 
 - **type**: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`, `chore`, `revert`; it matches
   the branch prefix. `!` after the scope marks a breaking change.
-- **scope**: the package or area, lower case: `core`, `tui`, `code`, `team`, `bench`; several are comma-separated.
+- **scope**: the package or area, lower case: `ai`, `core`, `tui`, `code`, `team`, `bench`; several are comma-separated.
   Leave it out for repo-wide changes (`ci: …`).
 - **summary**: imperative ("stop …", not "Stops …"), starting in lower case; names and acronyms keep their case
   (`UTF-8`, `YAML`, `CI`). No full stop; the whole title is at most 72 characters.
@@ -124,7 +126,8 @@ PRs into REVIEW.md rules; delete rules that stopped catching anything ([PRs doub
 ## Secrets
 
 API keys live only in GitHub Actions secrets or your own environment, never in the repository, a pull request, an
-issue or a chat. `gh secret set OPENAI_API_KEY` prompts for the value without echoing it.
+issue or a chat. `gh secret set OPENAI_API_KEY` prompts for the value without echoing it. Vulnerabilities are
+reported privately, as [SECURITY.md](SECURITY.md) describes, never in a public issue.
 
 [verify]: https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/
 [prs]: https://claude.dev/blog/our-prs-doubled-every-45-days/
