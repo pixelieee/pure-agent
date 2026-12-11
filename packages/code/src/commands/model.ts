@@ -1,4 +1,4 @@
-import { PROVIDERS } from "@pure-agent/ai";
+import { providerNames } from "@pure-agent/ai";
 import { modelLines } from "../config/providers.js";
 import { describeError } from "../modes/errors.js";
 import { c, safe } from "../modes/render.js";
@@ -12,7 +12,7 @@ async function listModels(ctx: CommandContext): Promise<void> {
     const models = await session.agent.provider.listModels?.(AbortSignal.timeout(30_000));
     if (!models?.length) return void out.print(c.gray(`${session.providerName} lists no models; /model <id> switches`));
     for (const line of modelLines(models, session.model)) out.print(/^[ *]/.test(line) ? line : c.bold(line));
-    out.print(c.gray(`/model <id> switches; /model <provider>/<id> switches provider too (${PROVIDERS.join(", ")})`));
+    out.print(c.gray(`/model <id> switches; /model <provider>/<id> switches provider too (${providerNames(session.providers).join(", ")})`));
   } catch (err) {
     out.print(c.red(`cannot list models: ${safe(describeError(ctx, err))}`));
   }

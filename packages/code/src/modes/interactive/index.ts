@@ -70,7 +70,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
       { label: "cwd", text: safe(session.agent.executor.cwd), elide: "middle" },
       { text: approvals(ctx), tone: ctx.allowed.size > 1 ? "warn" : "muted" },
       ...(session.providerName !== "anthropic"
-        ? [{ label: "api", text: endpointLabel(session.providerName, env)! }]
+        ? [{ label: "api", text: endpointLabel(session.providerName, env, session.providers)! }]
         : [
             ...(baseURL() ? [{ label: "api", text: safe(baseURL()!) }] : []),
             ...(compat ? [{ text: COMPAT_NOTE, tone: "muted" as const }] : []),

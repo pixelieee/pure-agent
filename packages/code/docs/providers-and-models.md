@@ -55,6 +55,35 @@ OPENAI_BASE_URL=http://localhost:11434/v1 pure -P openai-compatible -m qwen3   #
 pure -m sonnet                                       # Anthropic, an alias
 ```
 
+## Your own providers
+
+Add providers under `providers` in `~/.pure/config.json`. Each has a name, the API it speaks, its base URL,
+and the environment variable that holds its key:
+
+```json
+{
+  "providers": {
+    "deepseek": { "api": "chat", "baseURL": "https://api.deepseek.com/v1", "keyEnv": "DEEPSEEK_API_KEY", "model": "deepseek-chat" },
+    "local": { "api": "chat", "baseURL": "http://localhost:11434/v1", "model": "qwen3" },
+    "relay": { "api": "anthropic", "baseURL": "https://relay.example.com", "keyEnv": "RELAY_KEY" }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `api` | `chat` (OpenAI Chat Completions; most compatible hosts), `responses` (OpenAI Responses) or `anthropic` (Messages, in compatible mode) |
+| `baseURL` | Where requests go: `http://` or `https://` |
+| `keyEnv` | The variable with the key. Leave it out for a server that needs none |
+| `model` | The model when none is given. Without it, pass `-m` |
+
+Use one with `-P <name>`, `-m <name>/<id>`, `PURE_PROVIDER`, or `/model <name>/<id>`; its models join the
+`/model` picker under its name while its key is set. A key never goes in the settings file (a provider with
+an `apiKey` field is rejected), and `/status` shows `providers.<name> in config.json`, not the URL. Names
+may not be those of built-in providers. Providers are read only from your own settings file: a
+`.pure/config.json` in a project could otherwise send your keys to a host of its choosing, so one there is
+ignored with a warning.
+
 ## Effort
 
 Effort is how much the model reasons before it answers. Levels, least first: `minimal`, `low`, `medium`,
@@ -80,9 +109,12 @@ whether the TUI shows it.
 
 ## Model lists
 
-`/model` asks each provider for its models: the current provider's, plus Ark's and OpenAI's when their
-keys are set. The TUI fetches them once per session, in the background; a provider that does not answer
-within 15 seconds is left out. pure adds what the APIs do not report, such as the context window and effort
+`/model` asks each provider for its models: the current provider's, plus Ark's, OpenAI's and your own
+providers' when their keys are set. The picker groups them by provider. The lists are kept in
+`~/.pure/models.json` (keyed by provider and a hash of its base URL, never the URL), so `/model` opens at
+once with the last run's lists while the providers are asked again in the background. With no saved lists,
+it waits for the current provider and then up to 3 seconds for the others; a provider that does not answer
+within 15 seconds keeps its saved list, if any. pure adds what the APIs do not report, such as the context window and effort
 levels of OpenAI models; the context window feeds the `ctx` share on the status line.
 
 ## Network behaviour

@@ -7,8 +7,10 @@ import path from "node:path";
 import {
   createProvider,
   fitEffort,
+  hasKey,
   resolveModel,
   splitModel,
+  type CustomProviders,
   type Effort,
   type Env,
   type ModelInfo,
@@ -22,8 +24,10 @@ import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 type ModelCache = Record<string, ModelEntry[]>;
 
 /** A provider's cache key: its name, and a hash of its base URL so a private host is never written down. */
-function cacheKey(name: string, env: Env): string {
-  const base = name === "ark" ? env.ARK_BASE_URL : name === "openai" || name === "openai-compatible" ? env.OPENAI_BASE_URL : env.ANTHROPIC_BASE_URL;
+function cacheKey(name: string, env: Env, providers?: CustomProviders): string {
+  const base =
+    providers?.[name]?.baseURL ??
+    (name === "ark" ? env.ARK_BASE_URL : name === "openai" || name === "openai-compatible" ? env.OPENAI_BASE_URL : env.ANTHROPIC_BASE_URL);
   return `${name}:${createHash("sha256")
     .update(base ?? "")
     .digest("hex")
@@ -73,6 +77,8 @@ export interface AgentSessionOptions {
   file?: string;
   /** Where the model lists are kept between runs, so /model opens at once (refreshed in the background). */
   modelCache?: string;
+  /** The user's own providers, from their settings. */
+  providers?: CustomProviders;
   /** A conversation to continue: its log, and its id and creation time in the store when it came from there. */
   resume?: { log: LogEvent[]; id?: string; created?: number; draw?: boolean };
 }
@@ -91,6 +97,7 @@ export class AgentSession {
   private readonly base: AgentSessionOptions["agent"];
   private readonly env: Env;
   private readonly modelCache?: string;
+  readonly providers?: CustomProviders;
   /** A loaded log the front end should draw once (after -c, --resume or /resume). */
   private pendingReplay: LogEvent[] | null = null;
   private catalog: Promise<ModelEntry[]> | null = null;
@@ -100,6 +107,7 @@ export class AgentSession {
     this.base = o.agent;
     this.env = o.env;
     this.modelCache = o.modelCache;
+    this.providers = o.providers;
     this.providerName = o.provider;
     this.providerWhy = o.providerWhy;
     this.effort = o.effort;
@@ -197,12 +205,12 @@ export class AgentSession {
    * even for the current one (after a key was given). Throws with a message for the user.
    */
   switchModel(arg: string, fresh = false): void {
-    const { provider: given, model: id } = splitModel(arg);
+    const { provider: given, model: id } = splitModel(arg, this.providers);
     const name = given ?? this.providerName;
     if (!id) throw new Error("which model? /model <id> or <provider>/<id>");
     if (!fresh && name === this.providerName) return this.reconfigure({ model: this.providerName === "anthropic" ? resolveModel(id) : id });
     // createProvider gives undefined for anthropic: the Agent's own default then applies.
-    const next = createProvider(name, this.env);
+    const next = createProvider(name, this.env, this.providers);
     this.agent = new Agent({
       ...this.base,
       executor: this.agent.executor,
@@ -235,16 +243,17 @@ export class AgentSession {
    */
   models(): Promise<ModelEntry[]> {
     if (this.catalog) return this.catalog;
-    const names = [this.providerName, ...(["ark", "openai"] as const).filter((n) => n !== this.providerName)];
+    const custom = Object.keys(this.providers ?? {}).filter((n) => hasKey(n, this.env, this.providers));
+    const names = [this.providerName, ...["ark", "openai", ...custom].filter((n) => n !== this.providerName)];
     const cache = readModelCache(this.modelCache);
-    const cached = names.flatMap((name) => cache[cacheKey(name, this.env)] ?? []);
+    const cached = names.flatMap((name) => cache[cacheKey(name, this.env, this.providers)] ?? []);
     // Each list goes into the cache as it comes. With nothing cached, the picker waits for the current provider's
     // list and then up to 3 s for the others; a slow one still lands in the cache for next time.
-    const lists: ModelEntry[][] = names.map((name) => cache[cacheKey(name, this.env)] ?? []);
+    const lists: ModelEntry[][] = names.map((name) => cache[cacheKey(name, this.env, this.providers)] ?? []);
     const each = names.map(async (name, i) => {
-      const key = cacheKey(name, this.env);
+      const key = cacheKey(name, this.env, this.providers);
       try {
-        const p = name === this.providerName ? this.agent.provider : createProvider(name, this.env);
+        const p = name === this.providerName ? this.agent.provider : createProvider(name, this.env, this.providers);
         const list = ((await p?.listModels?.(AbortSignal.timeout(15_000))) ?? []).map((m): ModelEntry => ({ ...m, provider: name }));
         if (!list.length) return;
         lists[i] = cache[key] = list;
