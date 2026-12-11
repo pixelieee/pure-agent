@@ -350,7 +350,7 @@ describe("cli interactive", () => {
     let s = await t.screen();
     assert.match(
       s,
-      /Select model +3 models\n {2}Filter:[\s\S]*ark · deepseek\n {2}❯ 1\. test-model \(current\) +1M ctx +low\/high\/max[\s\S]*openai\n[\s\S]*gpt-6\.2-astra +400k ctx +low–xhigh/,
+      /Select model +3 models\n {2}Filter:[\s\S]*Ark · Volcengine\n {2}❯ 1\. test-model \(current\) +deepseek +1M ctx +low\/high\/max[\s\S]*OpenAI\n[\s\S]*gpt-6\.2-astra +400k ctx +low–xhigh/,
     );
     assert.match(s, /Effort +low +\[high\] +max/);
     await t.type("astra");

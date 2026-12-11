@@ -82,7 +82,7 @@ describe("tui picker", () => {
 });
 
 describe("tui model picker", () => {
-  test("rows grouped by provider and family with name, context and effort columns", () => {
+  test("rows grouped by provider, families together, with name, context and effort columns", () => {
     const rows = modelItems(MODELS, "gpt-6.1");
     assert.deepEqual(
       rows.map((r) => r.label),
@@ -90,7 +90,7 @@ describe("tui model picker", () => {
     );
     assert.deepEqual(
       rows.map((r) => r.group),
-      ["anthropic · claude", "anthropic · claude", "openai · gpt", "ark · deepseek"],
+      ["Anthropic", "Anthropic", "OpenAI", "Ark · Volcengine"],
     );
     assert.deepEqual(
       rows.map((r) => [r.description, r.aside]),
@@ -119,7 +119,7 @@ describe("tui model picker", () => {
     const v = plain(p.render(80));
     assert.match(v.at(-2), /^ {2}Effort {2}\[low\] medium {2}high {2}xhigh {2}max +higher is slower and costs more$/);
     assert.equal(v.at(-1), "  ↑↓ model · ←→ effort · enter choose · esc cancel");
-    assert.ok(v.includes("  ark · deepseek"));
+    assert.ok(v.includes("  Ark · Volcengine"));
     for (const l of v) assert.ok(stringWidth(l) <= 80, l);
   });
 
@@ -127,7 +127,7 @@ describe("tui model picker", () => {
     const p = new ModelPicker(look, { models: MODELS, current: "claude-opus-5-5", freeText: true });
     drive(p, "deep");
     assert.deepEqual(plain(p.render(80)).slice(2, 6), [
-      "  ark · deepseek",
+      "  Ark · Volcengine",
       "  ❯ 1. deepseek-v4.1           DeepSeek V4.1  128k ctx",
       "  other",
       '    2. Use "deep" as model id',
@@ -195,7 +195,7 @@ describe("tui model picker", () => {
     await done;
     const buf = term.buffer.active;
     const row = (y) => buf.getLine(y).translateToString(true);
-    assert.equal(row(2), "  anthropic · claude");
+    assert.equal(row(2), "  Anthropic");
     assert.equal(buf.getLine(2).getCell(2).getFgColor(), 0x8a8a8a);
     assert.match(row(3), /^ {2}❯ 1\. claude-opus-5-5 \(current\)/);
     assert.equal(buf.getLine(3).getCell(7).getFgColor(), 0x7ab8ff);

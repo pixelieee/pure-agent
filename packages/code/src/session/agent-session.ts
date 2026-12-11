@@ -1,7 +1,9 @@
 // AgentSession: the one object every mode drives. It owns the agent and what it is made of (provider, model,
 // effort) and where the conversation is kept (a saved session under ~/.pure, or a --session file), so switching
 // models, resuming and saving work the same in the TUI, the plain REPL, print, JSON and RPC modes.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import {
   createProvider,
   fitEffort,
@@ -15,6 +17,38 @@ import {
 } from "@pure-agent/ai";
 import { Agent, toJSONL, type AgentOptions, type Content, type LogEvent, type Run } from "@pure-agent/core";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
+
+/** Model lists by provider and endpoint (`cacheKey`), as the last run got them. */
+type ModelCache = Record<string, ModelEntry[]>;
+
+/** A provider's cache key: its name, and a hash of its base URL so a private host is never written down. */
+function cacheKey(name: string, env: Env): string {
+  const base = name === "ark" ? env.ARK_BASE_URL : name === "openai" || name === "openai-compatible" ? env.OPENAI_BASE_URL : env.ANTHROPIC_BASE_URL;
+  return `${name}:${createHash("sha256")
+    .update(base ?? "")
+    .digest("hex")
+    .slice(0, 12)}`;
+}
+
+function readModelCache(file: string | undefined): ModelCache {
+  if (!file) return {};
+  try {
+    const data = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
+    return data && typeof data === "object" && !Array.isArray(data) ? (data as ModelCache) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeModelCache(file: string | undefined, cache: ModelCache): void {
+  if (!file) return;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(cache));
+  } catch {
+    // A cache that can't be written only costs the next /model a wait.
+  }
+}
 
 /** A model a picker can offer, with the provider that lists it. */
 export type ModelEntry = ModelInfo & { provider: string };
@@ -37,6 +71,8 @@ export interface AgentSessionOptions {
   store: SessionStore;
   /** --session: the conversation lives in this file instead of the store. */
   file?: string;
+  /** Where the model lists are kept between runs, so /model opens at once (refreshed in the background). */
+  modelCache?: string;
   /** A conversation to continue: its log, and its id and creation time in the store when it came from there. */
   resume?: { log: LogEvent[]; id?: string; created?: number; draw?: boolean };
 }
@@ -54,6 +90,7 @@ export class AgentSession {
   created = Date.now();
   private readonly base: AgentSessionOptions["agent"];
   private readonly env: Env;
+  private readonly modelCache?: string;
   /** A loaded log the front end should draw once (after -c, --resume or /resume). */
   private pendingReplay: LogEvent[] | null = null;
   private catalog: Promise<ModelEntry[]> | null = null;
@@ -62,6 +99,7 @@ export class AgentSession {
   constructor(o: AgentSessionOptions) {
     this.base = o.agent;
     this.env = o.env;
+    this.modelCache = o.modelCache;
     this.providerName = o.provider;
     this.providerWhy = o.providerWhy;
     this.effort = o.effort;
@@ -175,20 +213,38 @@ export class AgentSession {
 
   /**
    * The models of the current provider and of Ark and OpenAI when their keys are set, for the model picker and
-   * the status line's context share. Fetched once, in the background; a provider that fails to answer is left out.
+   * the status line's context share. The lists from the last run come back at once when there are any (a cold
+   * list call takes seconds); the providers are asked again in the background either way, once per run, and a
+   * provider that fails to answer keeps its cached list.
    */
   models(): Promise<ModelEntry[]> {
+    if (this.catalog) return this.catalog;
     const names = [this.providerName, ...(["ark", "openai"] as const).filter((n) => n !== this.providerName)];
-    this.catalog ??= Promise.all(
-      names.map(async (name) => {
-        try {
-          const p = name === this.providerName ? this.agent.provider : createProvider(name, this.env);
-          return ((await p?.listModels?.(AbortSignal.timeout(15_000))) ?? []).map((m): ModelEntry => ({ ...m, provider: name }));
-        } catch {
-          return [];
-        }
-      }),
-    ).then((lists) => (this.known = lists.flat()));
+    const cache = readModelCache(this.modelCache);
+    const cached = names.flatMap((name) => cache[cacheKey(name, this.env)] ?? []);
+    // Each list goes into the cache as it comes. With nothing cached, the picker waits for the current provider's
+    // list and then up to 3 s for the others; a slow one still lands in the cache for next time.
+    const lists: ModelEntry[][] = names.map((name) => cache[cacheKey(name, this.env)] ?? []);
+    const each = names.map(async (name, i) => {
+      const key = cacheKey(name, this.env);
+      try {
+        const p = name === this.providerName ? this.agent.provider : createProvider(name, this.env);
+        const list = ((await p?.listModels?.(AbortSignal.timeout(15_000))) ?? []).map((m): ModelEntry => ({ ...m, provider: name }));
+        if (!list.length) return;
+        lists[i] = cache[key] = list;
+        writeModelCache(this.modelCache, cache);
+      } catch {
+        // Not answering: its cached list (if any) stays.
+      }
+    });
+    const all = Promise.all(each).then(() => {
+      this.known = lists.flat();
+      this.catalog = Promise.resolve(this.known);
+      return this.known;
+    });
+    const fresh = each[0].then(() => Promise.race([all, new Promise((r) => setTimeout(r, 3000).unref?.())])).then(() => (this.known = lists.flat()));
+    if (cached.length) this.known = cached;
+    this.catalog = cached.length ? Promise.resolve(cached) : fresh;
     return this.catalog;
   }
 

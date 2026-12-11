@@ -50,6 +50,52 @@ function make(extra = {}) {
 }
 
 describe("AgentSession", () => {
+  test("model lists come from the last run's cache at once, and are refreshed in the background", async () => {
+    const file = path.join(tmp(), "models.json");
+    const listing = (ids, ms = 0) => {
+      const api = fakeProvider();
+      api.calls = 0;
+      api.listModels = async () => (api.calls++, await new Promise((r) => setTimeout(r, ms)), ids.map((id) => ({ id })));
+      return api;
+    };
+    // No cache yet: wait for the provider, then keep its list.
+    const first = make({ api: listing(["m1", "m2"]), modelCache: file });
+    assert.deepEqual(
+      (await first.session.models()).map((m) => m.id),
+      ["m1", "m2"],
+    );
+    assert.ok(fs.existsSync(file));
+    assert.doesNotMatch(fs.readFileSync(file, "utf8"), /http/, "keys are names and hashes, no URLs");
+    // Next run: the cached list at once, while a slow provider is asked again.
+    const slow = listing(["m1", "m2", "m3"], 300);
+    const second = make({ api: slow, modelCache: file });
+    const t = Date.now();
+    assert.deepEqual(
+      (await second.session.models()).map((m) => m.id),
+      ["m1", "m2"],
+    );
+    assert.ok(Date.now() - t < 200, "did not wait for the provider");
+    assert.equal(slow.calls, 1, "asked again in the background");
+    await new Promise((r) => setTimeout(r, 400));
+    assert.deepEqual(
+      (await second.session.models()).map((m) => m.id),
+      ["m1", "m2", "m3"],
+      "the fresh list once it is in",
+    );
+    // A provider that fails keeps its cached list.
+    const broken = fakeProvider();
+    broken.listModels = async () => {
+      throw new Error("offline");
+    };
+    const third = make({ api: broken, modelCache: file });
+    await third.session.models();
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(
+      (await third.session.models()).map((m) => m.id),
+      ["m1", "m2", "m3"],
+    );
+  });
+
   test("runs tasks on its agent and saves them to the store once it has an id", async () => {
     const { session, api } = make();
     assert.equal(session.label, "openai/m1");
