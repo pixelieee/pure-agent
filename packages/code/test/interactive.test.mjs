@@ -124,7 +124,7 @@ const ASK = { type: "approval_request", id: "t1", name: "shell", input: { comman
 describe("cli interactive", () => {
   test("a prompt starts a task; the dock and status line are drawn", async () => {
     const t = setup();
-    assert.match(await t.screen(), /❯ *\n── Ask anything · edits and commands ask first[\s\S]*\? for shortcuts +ask · ark\/test-model · high/);
+    assert.match(await t.screen(), /❯ *\n─+\n\? for shortcuts +ask · ark\/test-model · high/);
     await t.type("hello");
     await t.type("\r");
     assert.deepEqual(t.tasks, ["hello"]);
@@ -174,13 +174,13 @@ describe("cli interactive", () => {
       s,
       /Run this command\?\n {2}\$ git diff --stat\n\n❯ 1\. Yes\n {2}2\. Yes, always for 'git diff' this session\n {2}3\. No, tell pure why/,
     );
-    assert.doesNotMatch(s, /Ask anything/);
+    assert.doesNotMatch(s, /❯ *\n─+\n/, "no input box");
     assert.doesNotMatch(s, /enter queue/, "the busy keys give way to the prompt's own");
     await t.type("a");
     assert.deepEqual(run.sent, [{ type: "approve", id: "t1", allow: true }]);
     assert.equal(t.ui.gate("exec", { id: "x", name: "shell", input: { command: "git diff HEAD" } }), true);
     assert.equal(t.ui.gate("exec", { id: "x", name: "shell", input: { command: "git diff; rm -rf /" } }), "ask");
-    assert.match(await t.screen(), /Ask anything|Type a message for after this task/);
+    assert.match(await t.screen(), /enter queue for after/, "the box is back, busy");
   });
 
   test("no with a reason, and esc interrupts", async () => {
@@ -207,7 +207,11 @@ describe("cli interactive", () => {
     assert.equal(t.ui.gate("exec", { id: "w", name: "shell", input: { command: "ls" } }), "ask");
     await t.type(`${ESC}m`);
     assert.equal(t.ui.mode, "plan");
-    assert.match(await t.screen(), /Plan mode: pure reads and proposes[\s\S]* plan {2}· ark\/test-model/, "the mode as a pill");
+    assert.match(
+      await t.screen(),
+      /❯ *\n─+\nread-only, proposes a plan · shift\+tab to cycle +plan {2}· ark\/test-model/,
+      "the mode as a pill, what it does at the left",
+    );
     await t.type("think\r");
     assert.equal(t.tasks[0][0].text, "think");
     assert.match(t.tasks[0][1].text, /Plan mode is on/);
@@ -411,16 +415,16 @@ describe("cli interactive", () => {
     await t.type("/resume\r");
     let s = await t.screen();
     assert.match(s, /Resume a session[\s\S]*fix the build \(current\) +1m ago · aaaa1111 · 2 turns[\s\S]*write the docs +2h ago/);
-    assert.doesNotMatch(s, /Ask anything/);
+    assert.doesNotMatch(s, /❯ *\n─+\n/, "no input box");
     await t.type("docs");
     await t.type("\r");
     s = await t.screen();
     assert.match(s, / {2}ran \/resume bbbb2222/);
-    assert.match(s, /Ask anything/);
+    assert.match(s, /❯ *\n─+\n\? for shortcuts/);
     await t.type("/resume\r");
     await t.type(ESC);
     await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
-    assert.match(await t.screen(), /Ask anything/);
+    assert.match(await t.screen(), /❯ *\n─+\n\? for shortcuts/);
   });
 
   test("/model opens the model picker; the choice runs /model and /effort", async () => {
@@ -437,7 +441,7 @@ describe("cli interactive", () => {
     await t.type("\r");
     s = await t.screen();
     assert.match(s, / {2}ran \/model openai\/gpt-6\.2-astra[\s\S]* {2}ran \/effort xhigh/);
-    assert.match(s, /Ask anything/);
+    assert.match(s, /❯ *\n─+\n\? for shortcuts/);
   });
 
   test("/effort and alt+e open the effort scale", async () => {
@@ -450,7 +454,7 @@ describe("cli interactive", () => {
     await t.type(`${ESC}e`);
     assert.match(await t.screen(), /Effort · ark\/test-model/);
     await t.type("\x03");
-    assert.match(await t.screen(), /Ask anything/);
+    assert.match(await t.screen(), /❯ *\n─+\n\? for shortcuts/);
   });
 
   test("first run: provider, then a key pasted for this session, then the model picker", async () => {

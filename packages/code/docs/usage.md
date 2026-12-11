@@ -23,9 +23,9 @@ status line (the TUI). This page walks through it. [Key bindings](keybindings.md
 - **Live region.** Text still streaming, thinking, and tool calls that have not finished.
 - **Phase row.** While a task runs: a spinner, what pure is doing (`Sending`, `Thinking`, `Writing`,
   `Running <tool>`, `Waiting for approval`), the time since the task started, and output tokens so far.
-- **Input box.** Between two rules. It grows to 10 rows, then scrolls. While it is empty, a hint for the
-  current permission mode sits on the bottom rule.
-- **Status line.** Left: a key hint (`? for shortcuts`, or the busy keys while a task runs). Right: the
+- **Input box.** Between two plain rules. It grows to 10 rows, then scrolls.
+- **Status line.** Left: a key hint (`? for shortcuts`, what a non-default permission mode does, or the
+  busy keys while a task runs). Right: the
   permission mode, `provider/model`, the effort, the share of the context window in use, and the tokens
   used in the session. The context share turns yellow from 60% and red from 85%. Items drop from the
   right when the window is narrow.

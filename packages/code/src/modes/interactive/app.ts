@@ -116,11 +116,11 @@ export interface InteractiveOptions {
   firstRun?: { home: string };
 }
 
-const PLACEHOLDER: Record<Mode, string> = {
-  ask: "Ask anything · edits and commands ask first (shift+tab to cycle)",
-  "accept-edits": "Accept-edits mode: edits run without asking, commands ask (shift+tab to cycle)",
-  plan: "Plan mode: pure reads and proposes, edits and commands are off (shift+tab to cycle)",
-  auto: "Auto mode: edits and commands run without asking (shift+tab to cycle)",
+/** The status row's left while the box is idle, in place of `? for shortcuts`: what a non-default mode does. */
+const MODE_HINT: Partial<Record<Mode, string>> = {
+  "accept-edits": "edits run, commands ask · shift+tab to cycle",
+  plan: "read-only, proposes a plan · shift+tab to cycle",
+  auto: "edits and commands run unasked · shift+tab to cycle",
 };
 const PLAN_NOTE = "(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)";
 const PLAN_DENIAL = "plan mode: propose the change instead";
@@ -799,7 +799,6 @@ export class Interactive {
       if (o.cursor) cursor = { row: rows.length + o.cursor.row, col: o.cursor.col };
       rows.push(...o.lines);
     } else {
-      this.editor.placeholder = this.run ? "Type a message for after this task, or to steer it now" : PLACEHOLDER[this.mode];
       this.editor.busy = !!this.run;
       const box = this.editor.render(w);
       cursor = { row: rows.length + box.cursor.row, col: box.cursor.col };
@@ -825,6 +824,7 @@ export class Interactive {
         // An approval prompt has its own keys; the busy ones would not apply to it.
         keys: this.run ? (this.approvals.length ? [[]] : busyKeys(this.legacyKeys)) : undefined,
         notice: Date.now() - this.exitArmed < 2000 ? "press ctrl+c again to exit" : undefined,
+        hint: this.editor.mode === "shell" ? "shell command · backspace leaves shell mode" : MODE_HINT[this.mode],
       },
       w,
       this.look,
