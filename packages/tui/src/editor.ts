@@ -169,8 +169,12 @@ export class Editor {
     const rule = paintRule(width);
     const prompt = (dimmed ? t.fg("accent", g.prompt) : t.bold(t.fg(shell ? "warning" : "accent", shell ? g.shell : g.prompt))) + " ";
     if (this.text === "") {
+      // The hint goes on the bottom rule, not after the cursor: an IME draws its composition at the
+      // cursor, and text to the right of it would run into what is being composed.
       const hint = shell ? "shell command · backspace to leave shell mode" : this.placeholder;
-      return { lines: [rule, prompt + t.fg("muted", truncate(hint, Math.max(0, width - 2))), rule], cursor: { row: 1, col: 2 } };
+      const label = hint ? ` ${truncate(hint, Math.max(0, width - 6))} ` : "";
+      const bottom = label ? paintRule(2) + t.fg("muted", label) + paintRule(width - 2 - stringWidth(label)) : rule;
+      return { lines: [rule, prompt, bottom], cursor: { row: 1, col: 2 } };
     }
     const rows = this.layout(width - 2);
     const at = this.rowOf(rows, this.cursor);

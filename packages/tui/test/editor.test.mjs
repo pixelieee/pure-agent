@@ -43,16 +43,18 @@ async function onScreen(ed, cols, rows = 12) {
 }
 
 describe("tui editor", () => {
-  test("empty box: rules, prompt in bold accent and a muted placeholder", async () => {
+  test("empty box: rules, prompt in bold accent, the placeholder on the bottom rule (nothing after the cursor, for IMEs)", async () => {
     const { ed, view } = editor({ placeholder: "ask mode: writes and commands ask first" });
-    assert.deepEqual(view(30).plain, ["─".repeat(30), "❯ ask mode: writes and comman…", "─".repeat(30)]);
+    assert.deepEqual(view(30).plain, ["─".repeat(30), "❯ ", "── ask mode: writes and co… ──"]);
     const s = await onScreen(ed, 60);
-    assert.equal(s.rows[1], "❯ ask mode: writes and commands ask first");
+    assert.equal(s.rows[1].trimEnd(), "❯");
+    assert.equal(s.rows[2], "── ask mode: writes and commands ask first " + "─".repeat(16));
     assert.deepEqual(s.cursor, { x: 2, y: 1 });
     const prompt = s.cell(0, 1);
     assert.ok(prompt.isBold() && prompt.getFgColor() === 0x7ab8ff);
-    assert.equal(s.cell(2, 1).getFgColor(), 0x8a8a8a);
+    assert.equal(s.cell(3, 2).getFgColor(), 0x8a8a8a);
     assert.equal(s.cell(0, 0).getFgColor(), 0x3a3a3a);
+    assert.equal(s.cell(0, 2).getFgColor(), 0x3a3a3a);
   });
 
   test("CJK and emoji: the cursor lands after the cells they take", async () => {
