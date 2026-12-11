@@ -133,10 +133,9 @@ export class Interactive {
   private approvals: ApprovalPrompt[] = [];
   /**
    * Messages typed while a task runs: steers (already sent to the run, shown until it delivers them)
-   * and queued ones (sent together as the next task); and the message Alt+Enter interrupts for.
+   * and queued ones (sent together as the next task).
    */
   private pending: { kind: "steer" | "queue"; text: string }[] = [];
-  private next: string | null = null;
   private rules: { prefix: string; exact: boolean }[] = [];
   private allowedTools = new Set<string>();
   private readonly completer: Completer;
@@ -298,12 +297,10 @@ export class Interactive {
     } finally {
       this.run = null;
       this.approvals = [];
-      // Queued messages, steers the run did not take (it was interrupted) and the message
-      // Alt+Enter interrupted for: together, the next task.
-      const rest = [...this.pending.map((p) => p.text), ...(this.next ? [this.next] : [])].join("\n\n");
+      // Queued messages and steers the run did not take (it was interrupted): together, the next task.
+      const rest = this.pending.map((p) => p.text).join("\n\n");
       this.transcript.queuedNext = this.pending.some((p) => p.kind === "queue");
       this.pending = [];
-      this.next = null;
       if (rest) this.startTask(rest);
       this.draw();
     }
@@ -540,9 +537,8 @@ export class Interactive {
       case "shortcuts":
         if (ed.empty) return void (this.sheet = !sheet);
         break;
-      // While busy Ctrl+Enter steers and Alt+Enter interrupts and sends; when idle both just send. Both are Enter to the editor.
+      // While busy Ctrl+Enter steers; when idle it just sends. It is Enter to the editor.
       case "steer":
-      case "interrupt-send":
         k = { ...k, ctrl: false, alt: false, shift: false };
         break;
     }
@@ -552,7 +548,6 @@ export class Interactive {
     const text = r.mode === "shell" ? `Run this shell command and show me its output: ${r.text}` : r.text;
     if (!this.run || parseLine(text).kind === "command") return this.submit(text);
     if (this.historyFile) appendHistory(this.historyFile, text);
-    if (intent === "interrupt-send") return ((this.next = text), this.interrupt());
     this.pending.push({ kind: intent === "steer" ? "steer" : "queue", text });
     if (intent === "steer") this.run.run.send({ type: "steer", content: text });
   }
@@ -616,7 +611,7 @@ export class Interactive {
     const rows = [...this.transcript.live(w, this.frame, this.term.rows), ""];
     if (this.run) rows.push(this.phase(this.run.start));
     for (const p of this.pending) {
-      const label = p.kind === "steer" ? "steer · next step:" : "queued · after this task:";
+      const label = p.kind === "steer" ? "steer · next step:" : "queued · after this task (↑ edits):";
       const row = truncate(`  ${g.followUp} ${label} ${p.text.replace(/\s+/g, " ")}`, w, g.ellipsis);
       rows.push(p.kind === "steer" ? t.fg("accent", row) : t.fg("muted", row));
     }

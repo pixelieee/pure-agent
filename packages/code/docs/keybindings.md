@@ -9,14 +9,14 @@ session. Key bindings cannot be changed yet.
 |---|---|---|
 | Enter | Send | Queue the message: it is sent as the next task, after this one |
 | Ctrl+Enter | Send | Steer: add the message to the running task at its next step |
-| Alt+Enter | Send | Interrupt the task, then send the message as a new task |
-| Esc | Twice on a non-empty input: clear it | Stop the task |
+| Esc | Twice on a non-empty input: clear it | Stop the task. What you typed stays; Enter then sends it as the next task |
 | Ctrl+C | Clear the input; on an empty input, twice within 2 s: quit | Stop the task |
 | Ctrl+D | On an empty input: quit | On an empty input: quit |
 | Up | On an empty input: the previous prompt | On an empty input: take the last queued message back to edit |
 
 A steer is delivered when the current model step ends, before the next one starts. A queued message waits
-for the whole task. When the task ends, queued messages, and steers it did not take, are sent together
+for the whole task. To stop the task and send something else instead, press Esc, then Enter. There is no
+Alt+Enter key: Windows Terminal uses it for full screen. When the task ends, queued messages, and steers it did not take, are sent together
 as one new task.
 
 ## Modes and settings
@@ -105,7 +105,6 @@ the terminal answers its query without either protocol elsewhere), the terminal 
 |---|---|
 | Shift+Enter | Arrives as Enter: it sends. Type `\` then Enter for a newline; the `?` sheet shows this |
 | Ctrl+Enter | Arrives as Enter (queues) or as Ctrl+J (ignored). There is no steer key |
-| Alt+Enter | Still works: it arrives as Esc followed by Enter |
 
 The status line hints and the `?` sheet leave out keys the terminal cannot send. Windows Terminal, kitty,
 WezTerm, foot, Ghostty and recent xterm support a richer protocol. See

@@ -36,7 +36,7 @@ describe("keymap", () => {
     assert.equal(intentOf(key("m", { alt: true })), "cycle-mode");
     assert.equal(intentOf(key("tab")), undefined);
     assert.equal(intentOf(key("enter", { ctrl: true })), "steer");
-    assert.equal(intentOf(key("enter", { alt: true })), "interrupt-send");
+    assert.equal(intentOf(key("enter", { alt: true })), undefined, "Alt+Enter is Windows Terminal's full screen");
     assert.equal(intentOf(key("enter")), undefined, "the editor's");
     assert.equal(intentOf(key("e", { alt: true })), "effort");
     assert.equal(intentOf(key("escape")), "stop");
@@ -50,7 +50,7 @@ describe("keymap", () => {
   test("the ? sheet and the busy hints follow the terminal", () => {
     assert.deepEqual(
       shortcuts().map(([k]) => k),
-      ["enter", "ctrl+enter", "alt+enter", "shift+enter", "esc", "↑", "/", "shift+tab", "alt+m", "alt+e", "ctrl+o", "ctrl+c", "ctrl+l", "ctrl+d"],
+      ["enter", "ctrl+enter", "shift+enter", "esc", "↑", "/", "shift+tab", "alt+m", "alt+e", "ctrl+o", "ctrl+c", "ctrl+l", "ctrl+d"],
     );
     const legacy = shortcuts(true);
     assert.deepEqual(
@@ -59,16 +59,16 @@ describe("keymap", () => {
     );
     assert.ok(!legacy.some(([k]) => k === "ctrl+enter" || k === "shift+enter"));
     assert.deepEqual(busyKeys()[0], [
-      ["enter", "queue"],
-      ["ctrl+enter", "steer"],
-      ["alt+enter", "interrupt & send"],
+      ["enter", "queue for after"],
+      ["ctrl+enter", "steer now"],
       ["esc", "stop"],
+      ["↑", "edit queued"],
     ]);
     assert.deepEqual(busyKeys(true), [
       [
         ["enter", "queue"],
-        ["alt+enter", "interrupt & send"],
         ["esc", "stop"],
+        ["↑", "edit queued"],
       ],
       [
         ["enter", "queue"],
