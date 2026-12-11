@@ -43,6 +43,7 @@ afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
 function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header } = {}) {
   const setups = [];
   const saved = [];
+  const configured = [];
   const term = new xterm.Terminal({ cols, rows, scrollback: 500, allowProposedApi: true });
   const input = Object.assign(new EventEmitter(), { isTTY: true, setRawMode() {}, resume() {}, pause() {} });
   const output = Object.assign(new EventEmitter(), { columns: cols, rows });
@@ -67,6 +68,14 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header } = {
     models: async () => MODELS,
     setup: async (r) => (setups.push(r), [`key for ${r.provider} taken`]),
     saveView: (v) => saved.push(v),
+    providers: () => ({
+      list: [
+        { name: "ark", label: "Volcengine Ark", builtin: true, keySet: true, ownURL: true },
+        { name: "openai", label: "OpenAI", builtin: true, keySet: false, ownURL: false },
+      ],
+      credentialsFile: "~/.pure/credentials.json",
+    }),
+    configureProvider: async (r) => (configured.push(r), { lines: [`${r.name} set up`], pick: false }),
     efforts: () => ["low", "high", "max"],
   };
   const ui = new Interactive(host, {
@@ -86,6 +95,7 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header } = {
     exited,
     setups,
     saved,
+    configured,
     resize: async (c, r = rows) => {
       Object.assign(output, { columns: c, rows: r });
       term.resize(c, r);
@@ -311,6 +321,50 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /thinking: full · tool output: full/);
     assert.deepEqual(t.saved.at(-1), { thinking: "full", toolOutput: "full", theme: "dark" });
     assert.match(await t.screen(), /∴ Thinking\n {2}weighing the options/);
+  });
+
+  test("/provider: pick a provider or add one, one field at a time; the key is hidden", async () => {
+    const t = setup();
+    await t.type("/provider\r");
+    let s = await t.screen();
+    assert.match(s, /Providers/);
+    assert.match(s, /Volcengine Ark +key set · own endpoint/);
+    assert.match(s, /OpenAI +no key · default endpoint/);
+    assert.match(s, /Add a provider…/);
+    await t.type("3"); // Add a provider…
+    assert.match(await t.screen(), /Name +step 1 of 6/);
+    await t.type("open ai\r"); // a space is not a name
+    assert.match(await t.screen(), /letters, digits, - and _/);
+    await t.type("\x15local\r"); // ctrl+u clears
+    assert.match(await t.screen(), /Chat Completions/);
+    await t.type("1");
+    await t.type("localhost\r");
+    assert.match(await t.screen(), /an http:\/\/ or https:\/\/ URL/);
+    await t.type("\x15http://localhost:11434/v1\r");
+    assert.match(await t.screen(), /API key +step 4 of 6/);
+    await t.type("sk-very-secret");
+    s = await t.screen();
+    assert.doesNotMatch(s, /very-secret/, "never drawn");
+    assert.match(s, /❯ •{14} +14 characters/);
+    await t.type("\r");
+    await t.type("qwen3\r");
+    assert.match(await t.screen(), /This session only/);
+    await t.type("2");
+    await t.screen();
+    assert.deepEqual(t.configured, [
+      { name: "local", builtin: false, api: "chat", baseURL: "http://localhost:11434/v1", key: "sk-very-secret", model: "qwen3", save: false },
+    ]);
+    s = await t.screen();
+    assert.match(s, /local set up/);
+    assert.doesNotMatch(s, /very-secret/);
+    // A built-in one: base URL and key, both may be kept as they are.
+    await t.type("/provider\r");
+    await t.type("1");
+    assert.match(await t.screen(), /Volcengine Ark: base URL +step 1 of 3\n.*\n {2}enter keeps your current endpoint/);
+    await t.type("\r\r");
+    await t.type("1");
+    await t.screen();
+    assert.deepEqual(t.configured[1], { name: "ark", builtin: true, save: true });
   });
 
   test("the start card is live until the first output: it follows the window, then goes into the scrollback", async () => {

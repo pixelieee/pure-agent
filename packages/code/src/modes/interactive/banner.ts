@@ -167,25 +167,19 @@ export interface CardExtras {
   recent?: { title: string; when: string }[];
 }
 
-const CARD_MAX = 100;
 const MARK_GAP = 4;
+/** Between the card's two panes: spaces, a rule, spaces. */
+const DIVIDER = 7;
+const PANE_MIN = 28;
 
 /**
- * The card: a rounded box, the wordmark with the info beside it (or under it when narrow), tips, recent sessions.
- * As wide as what it holds (up to the window, and 100 columns), so no empty band on the right.
+ * The card: a rounded box as wide as the window. In a wide window, two panes: the wordmark with the session
+ * info on the left, a rule, then tips and recent sessions on the right. Narrower, one pane: the info beside
+ * the wordmark (or under it), then tips and recent sessions under them.
  */
 export function cardLines(info: InfoLine[], screen: Screen, paint: Paint, extras: CardExtras = {}): string[] {
   const plain: Paint = { bold: (x) => x, gray: (x) => x, yellow: (x) => x };
-  const room = Math.min(screen.columns - 1, CARD_MAX) - 6; // the most the content may take: borders and two columns of padding a side
-  const full = (l: InfoLine) => stringWidth(infoLine({ ...l, label: undefined }, 1000, plain));
-  const infoWidth = Math.max(0, ...info.filter((l) => l.text || l.note).map(full));
-  const sideFits = room - MARK_WIDTH - MARK_GAP >= 28;
-  const want = Math.max(
-    sideFits ? MARK_WIDTH + MARK_GAP + infoWidth : Math.max(MARK_WIDTH, infoWidth),
-    extras.tips ? 8 + stringWidth(extras.tips) : 0,
-    ...(extras.recent ?? []).slice(0, 3).map((r) => 8 + stringWidth(r.title + " · " + r.when)),
-  );
-  const width = Math.max(1, Math.min(room, want));
+  const width = Math.max(1, screen.columns - 1 - 6); // the content: the window less the borders and two columns of padding a side
   const inner = width + 4;
   const row = (painted: string, shown: number) => paint.gray("│") + "  " + painted + " ".repeat(Math.max(0, width - shown)) + "  " + paint.gray("│");
   const text = (l: InfoLine, room: number) => {
@@ -193,35 +187,67 @@ export function cardLines(info: InfoLine[], screen: Screen, paint: Paint, extras
     return { painted: infoLine(line, room, paint), shown: stringWidth(infoLine(line, room, plain)) };
   };
   const lines = info.filter((l) => l.text || l.note);
-  const side = sideFits;
-  const out = [paint.gray("╭" + "─".repeat(inner) + "╮"), row("", 0)];
-  if (side) {
-    const room = width - MARK_WIDTH - MARK_GAP;
-    for (let i = 0; i < Math.max(WORDMARK.length, lines.length); i++) {
+  const infoWidth = Math.max(0, ...lines.map((l) => text(l, 1000).shown));
+  const tips = extras.tips ? extras.tips.split(" · ") : [];
+  const recent = (extras.recent ?? []).slice(0, 3);
+  type Cell = { painted: string; shown: number };
+  const cell = (painted: string, shown: number): Cell => ({ painted, shown });
+
+  /** The wordmark with the info beside it, in `w` columns. */
+  const markAndInfo = (w: number): Cell[] =>
+    Array.from({ length: Math.max(WORDMARK.length, lines.length) }, (_, i) => {
       const mark = WORDMARK[i] ?? "";
-      const t = lines[i] ? text(lines[i], room) : { painted: "", shown: 0 };
-      const left = markLine(mark, screen.theme, screen.color) + " ".repeat(MARK_WIDTH + MARK_GAP - mark.length);
-      out.push(row(left + t.painted, MARK_WIDTH + MARK_GAP + t.shown));
+      const t = lines[i] ? text(lines[i], w - MARK_WIDTH - MARK_GAP) : cell("", 0);
+      return cell(
+        markLine(mark, screen.theme, screen.color) + " ".repeat(MARK_WIDTH + MARK_GAP - mark.length) + t.painted,
+        MARK_WIDTH + MARK_GAP + t.shown,
+      );
+    });
+
+  const out = [paint.gray("╭" + "─".repeat(inner) + "╮"), row("", 0)];
+  // Two panes only when the info fits uncut on the left and the right still gets PANE_MIN columns.
+  const leftWidth = MARK_WIDTH + MARK_GAP + Math.max(PANE_MIN, infoWidth);
+  if ((tips.length || recent.length) && leftWidth + DIVIDER + PANE_MIN <= width) {
+    // Two panes.
+    const rightWidth = width - leftWidth - DIVIDER;
+    const left = markAndInfo(leftWidth);
+    const right: Cell[] = [];
+    const item = (s: string, note = ""): Cell => {
+      const body = elide(s, Math.max(4, rightWidth - stringWidth(note)));
+      return cell(body + paint.gray(note), stringWidth(body + note));
+    };
+    if (tips.length) right.push(cell(paint.bold("Tips"), 4), ...tips.map((t) => item(t)));
+    if (tips.length && recent.length) right.push(cell("", 0));
+    if (recent.length) right.push(cell(paint.bold("Recent"), 6), ...recent.map((r) => item(r.title, " · " + r.when)));
+    for (let i = 0; i < Math.max(left.length, right.length); i++) {
+      const l = left[i] ?? cell("", 0);
+      const r = right[i] ?? cell("", 0);
+      const painted = l.painted + " ".repeat(leftWidth - l.shown) + "   " + paint.gray("│") + "   " + r.painted;
+      out.push(row(painted, leftWidth + DIVIDER + r.shown));
     }
   } else {
-    for (const mark of WORDMARK) out.push(row(markLine(mark, screen.theme, screen.color), stringWidth(mark)));
-    out.push(row("", 0));
-    for (const l of lines) {
-      const t = text(l, width);
-      out.push(row(t.painted, t.shown));
+    // One pane.
+    if (width - MARK_WIDTH - MARK_GAP >= PANE_MIN) for (const c of markAndInfo(width)) out.push(row(c.painted, c.shown));
+    else {
+      for (const mark of WORDMARK) out.push(row(markLine(mark, screen.theme, screen.color), stringWidth(mark)));
+      out.push(row("", 0));
+      for (const l of lines) {
+        const t = text(l, width);
+        out.push(row(t.painted, t.shown));
+      }
     }
+    const label = (name: string) => name.padEnd(8);
+    if (tips.length || recent.length) out.push(row("", 0));
+    if (tips.length) {
+      const t = elide(tips.join(" · "), width - 8);
+      out.push(row(paint.gray(label("Tips")) + t, 8 + stringWidth(t)));
+    }
+    recent.forEach((r, i) => {
+      const when = " · " + r.when;
+      const title = elide(r.title, Math.max(4, width - 8 - stringWidth(when)));
+      out.push(row(paint.gray(label(i === 0 ? "Recent" : "")) + title + paint.gray(when), 8 + stringWidth(title + when)));
+    });
   }
-  const label = (name: string) => name.padEnd(8);
-  if (extras.tips || extras.recent?.length) out.push(row("", 0));
-  if (extras.tips) {
-    const tips = elide(extras.tips, width - 8);
-    out.push(row(paint.gray(label("Tips")) + tips, 8 + stringWidth(tips)));
-  }
-  extras.recent?.slice(0, 3).forEach((r, i) => {
-    const when = " · " + r.when;
-    const title = elide(r.title, Math.max(4, width - 8 - stringWidth(when)));
-    out.push(row(paint.gray(label(i === 0 ? "Recent" : "")) + title + paint.gray(when), 8 + stringWidth(title + when)));
-  });
   out.push(row("", 0), paint.gray("╰" + "─".repeat(inner) + "╯"));
   return out;
 }

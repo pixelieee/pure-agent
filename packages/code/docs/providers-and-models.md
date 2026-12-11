@@ -57,6 +57,9 @@ pure -m sonnet                                       # Anthropic, an alias
 
 ## Your own providers
 
+In the TUI, `/provider` adds one (or sets Ark's or OpenAI's endpoint and key) without leaving the session;
+see [/provider](slash-commands.md#provider). By hand:
+
 Add providers under `providers` in `~/.pure/config.json`. Each has a name, the API it speaks, its base URL,
 and the environment variable that holds its key:
 

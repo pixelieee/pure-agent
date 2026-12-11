@@ -130,8 +130,10 @@ and your shell profile.
 
 ## Keys and logs
 
-- pure reads keys from the environment. It writes a key to disk only if you choose "Paste it now and save
-  it" in the first-run setup (`~/.pure/credentials.json`, mode 0600).
+- pure reads keys from the environment. It writes a key to disk only if you choose to save it, in the
+  first-run setup or in `/provider` (`~/.pure/credentials.json`, mode 0600). That file is read only for
+  `*_API_KEY` and `*_BASE_URL` variables, and never over ones already set. A key typed in `/provider` is
+  hidden and kept out of the prompt history, the transcript and the session log.
 - The start screen and `/status` never print a key or the value of `ARK_BASE_URL` or `OPENAI_BASE_URL`;
   they print the variable's name. `ANTHROPIC_BASE_URL` is shown without user info, query or fragment.
 - Session logs hold the whole conversation, including file contents and command output the model saw.

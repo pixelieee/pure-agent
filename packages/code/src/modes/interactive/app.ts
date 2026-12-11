@@ -53,6 +53,7 @@ import { COMMANDS, findCommand, type CommandOutput, type CommandUI } from "../..
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import { envHelp } from "../../config/credentials.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
+import { ProviderForm, type ProviderChoice, type ProviderSetup } from "./provider-form.js";
 import { Setup, type SetupResult } from "./setup.js";
 
 export interface Host {
@@ -75,6 +76,9 @@ export interface Host {
   saveView?(view: ViewSettings): void;
   /** First run: use the key the user gave; returns lines saying where it went. */
   setup?(r: Extract<SetupResult, { kind: "key" }>): Promise<string[]>;
+  /** /provider: the providers to list, where keys are saved, and applying what the form got (lines to print; `pick`: choose a model next). */
+  providers?(): { list: ProviderChoice[]; credentialsFile: string };
+  configureProvider?(r: ProviderSetup): Promise<{ lines: string[]; pick: boolean }>;
 }
 
 /** A picker shown in the input's place. */
@@ -398,12 +402,18 @@ export class Interactive {
     pickModel: () => void this.modelPicker(),
     pickEffort: () => this.effortPicker(),
     view: (arg) => this.view(arg),
+    provider: () => this.providerForm(),
   };
 
   /** The pickers this host can back. */
   private get commandUI(): CommandUI {
-    const { sessions, models } = this.host;
-    return { ...this.ui, pickSession: sessions && this.ui.pickSession, pickModel: models && this.ui.pickModel };
+    const { sessions, models, configureProvider } = this.host;
+    return {
+      ...this.ui,
+      pickSession: sessions && this.ui.pickSession,
+      pickModel: models && this.ui.pickModel,
+      provider: configureProvider && this.ui.provider,
+    };
   }
 
   private async command(name: string, arg: string): Promise<void> {
@@ -505,6 +515,27 @@ export class Interactive {
     const info = this.host.info();
     const off = info.effort === undefined ? "effort is not sent in compatible mode" : undefined;
     this.pick(new EffortPicker(this.look, info.model, this.host.efforts?.() ?? EFFORTS, info.effort, off), (level) => this.command("effort", level));
+  }
+
+  /** /provider: the form in the input's place; then the provider is set up, and the model picker opens when it has no model yet. */
+  private providerForm(): void {
+    if (this.run) return this.note("/provider waits for the task to finish (esc interrupts it)", "warning");
+    const got = this.host.providers?.();
+    if (!got || !this.host.configureProvider) return;
+    this.overlay = new ProviderForm(this.look, got.list, got.credentialsFile, (r) => void this.providerDone(r));
+  }
+
+  private async providerDone(r: ProviderSetup | null): Promise<void> {
+    this.overlay = null;
+    if (!r) return this.draw();
+    try {
+      const { lines, pick } = await this.host.configureProvider!(r);
+      this.transcript.print(lines.map((l) => "  " + this.look.theme.fg("muted", l)));
+      if (pick) await this.modelPicker();
+    } catch (err) {
+      this.note(this.host.describeError(err), "warning");
+    }
+    this.draw();
   }
 
   /** After the first-run setup: quit with directions, or take the key and pick the default model. */

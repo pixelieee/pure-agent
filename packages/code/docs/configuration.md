@@ -142,7 +142,7 @@ Everything pure keeps is under `~/.pure` (or `PURE_HOME`):
 | Path | Contents |
 |---|---|
 | `config.json` | User settings |
-| `credentials.json` | Keys, only if you chose "Paste it now and save it" in the first-run setup |
+| `credentials.json` | Keys (and endpoints set with `/provider`), only when you chose to save them in the first-run setup or `/provider` |
 | `history.jsonl` | Prompt history, one JSON string per line |
 | `sessions/<project>/` | Saved conversations; see [Sessions](sessions.md) |
 

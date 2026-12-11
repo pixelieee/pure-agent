@@ -17,6 +17,7 @@ export interface CommandUI {
   pickModel?(): void;
   pickEffort?(): void;
   view?(arg: string): void;
+  provider?(): void;
 }
 
 export interface CommandContext extends ModeContext {
