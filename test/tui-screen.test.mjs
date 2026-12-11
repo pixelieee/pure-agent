@@ -135,6 +135,18 @@ describe("tui screen", () => {
     assert.match(t.frames.at(-1), /done\x1b\[K\r\n\x1b\[J[^]*live/);
   });
 
+  test("a deferred commit goes out with the next render, never beside the stale live region", () => {
+    const t = fakeTty(40, 8);
+    t.screen.render(["⠋ Run ls"]);
+    const n = t.frames.length;
+    t.screen.commit(["● Run ls"], false);
+    assert.equal(t.frames.length, n, "nothing written yet");
+    t.screen.render(["next"]);
+    assert.equal(t.frames.length, n + 1);
+    assert.match(t.frames.at(-1), /● Run ls\x1b\[K\r\n\x1b\[J[^]*next/);
+    assert.doesNotMatch(t.frames.at(-1), /⠋/);
+  });
+
   test("long committed rows wrap at cols - 1 and keep their style", async () => {
     const t = fakeTty(10, 6);
     t.screen.commit(["\x1b[31m" + "abcdefghijklmnop" + "\x1b[39m", "中文中文中文"]);

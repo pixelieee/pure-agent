@@ -67,6 +67,9 @@ export class Transcript {
   private text = "";
   private readonly reveal: Reveal | null;
   private ticked = -1;
+  /** What the model is doing (tool cards and approvals aside), since when; and the run's output tokens. */
+  private stage: { kind: "sending" | "writing"; since: number } = { kind: "sending", since: 0 };
+  private out = { real: 0, estimate: 0 };
   private thinking: { start: number; text: string } | null = null;
   private cards: Card[] = [];
   /** The last block shown collapsed, for Ctrl+O. */
@@ -86,13 +89,40 @@ export class Transcript {
     return !!this.reveal?.pending;
   }
 
-  /** One frame: reveal the next part of the streamed text, and commit the paragraphs it finishes. */
-  tick(now = this.now()): void {
+  /** One frame: reveal the next part of the streamed text, and commit the paragraphs it finishes. Returns what it revealed. */
+  tick(now = this.now()): number {
     const dt = this.ticked < 0 ? 16 : now - this.ticked;
     this.ticked = now;
-    if (!this.reveal?.pending) return;
-    this.text += this.reveal.take(dt);
+    if (!this.reveal?.pending) return 0;
+    const more = this.reveal.take(dt);
+    this.text += more;
     this.commitParagraphs();
+    return more.length;
+  }
+
+  /**
+   * The status verb: `Waiting for approval`, `Running <tool>`, `Thinking`, `Writing`, or `Sending`
+   * (a request is out and nothing came back yet), and since when.
+   */
+  phase(): { verb: string; since: number; waiting?: boolean } {
+    const waiting = this.cards.find((c) => c.state === "waiting");
+    if (waiting) return { verb: "Waiting for approval", since: waiting.start, waiting: true };
+    const running = this.cards.find((c) => c.state === "running");
+    if (running) return { verb: `Running ${running.name}`, since: running.start };
+    if (this.thinking) return { verb: "Thinking", since: this.thinking.start };
+    if (this.text || this.reveal?.pending || this.stage.kind === "writing") return { verb: "Writing", since: this.stage.since };
+    return { verb: "Sending", since: this.stage.since };
+  }
+
+  /** Output tokens of the run: the real count of finished model turns, plus an estimate of the one streaming. */
+  get outputTokens(): number {
+    return this.out.real + Math.round(this.out.estimate);
+  }
+
+  private streamed(time: number, delta: string, writing: boolean): void {
+    if (writing && this.stage.kind !== "writing") this.stage = { kind: "writing", since: time };
+    // About 4 characters a token in English and code, a little under one a character in CJK.
+    for (const ch of delta) this.out.estimate += ch.charCodeAt(0) < 0x80 ? 0.25 : 0.8;
   }
 
   /** The change an edit or write makes, read from the file before it runs. */
@@ -135,7 +165,7 @@ export class Transcript {
     if (agent !== this.root) return;
     switch (e.type) {
       case "user":
-        if (!e.steer) this.turn = { start: time, files: new Set(), commands: 0 };
+        if (!e.steer) (this.turn = { start: time, files: new Set(), commands: 0 }), (this.out = { real: 0, estimate: 0 }), (this.stage = { kind: "sending", since: time });
         this.flushText();
         this.user(textOf(e.content), e.steer ? "steer" : this.queuedNext ? "queued" : undefined);
         if (!e.steer) this.queuedNext = false;
@@ -143,9 +173,11 @@ export class Transcript {
       case "thinking":
         this.thinking ??= { start: time, text: "" };
         this.thinking.text += e.delta;
+        this.streamed(time, e.delta, false);
         return;
       case "text":
         this.endThinking(time);
+        this.streamed(time, e.delta, true);
         if (this.reveal) return this.reveal.push(e.delta);
         this.text += e.delta;
         this.commitParagraphs();
@@ -169,6 +201,7 @@ export class Transcript {
           if (c.state === "ok" && (c.name === "edit" || c.name === "write")) this.turn.files.add(String((c.input as { path?: string })?.path));
           if (c.name === "shell" && c.state !== "denied") this.turn.commands++;
           this.cards = this.cards.filter((x) => x !== c);
+          if (!this.cards.length) this.stage = { kind: "sending", since: time }; // the results go back to the model
           this.commitCard(c);
         });
         return;
@@ -179,9 +212,11 @@ export class Transcript {
         const input = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
         this.usage.context = input + (u.output_tokens ?? 0);
         this.usage.total += input + (u.output_tokens ?? 0);
+        this.out = { real: this.out.real + (u.output_tokens ?? 0), estimate: 0 };
         return;
       }
       case "retry":
+        this.stage = { kind: "sending", since: time };
         this.note(`Retrying ${this.o.look.glyphs.separator} ${String(e.reason).split("\n")[0]}`);
         return;
       case "fallback":

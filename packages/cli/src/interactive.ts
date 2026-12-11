@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Content, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
 import {
   appendHistory, ApprovalPrompt, commandPrefix, Completer, createTheme, detectColorLevel, detectGlyphs, detectSyncOutput, Editor, glyphs, History, markdown, repoFiles,
-  busyKeys, EffortPicker, EFFORTS, FrameLog, Frames, loadHistory, ModelPicker, MODES, pickTheme, ruleAllows, Screen, sessionPicker, shortcuts, shortcutsSheet, statusLine, Terminal, Transcript, truncate, workingLine,
+  busyKeys, EffortPicker, EFFORTS, FrameLog, Frames, loadHistory, ModelPicker, MODES, pickTheme, ruleAllows, Screen, sessionPicker, phaseLine, shimmer, shortcuts, shortcutsSheet, statusLine, Terminal, Transcript, truncate,
   type ApprovalAnswer, type InputEvent, type Key, type Look, type Mode, type ModelChoice, type PickerResult, type SessionChoice, type TerminalOptions,
 } from "@pure-agent/tui";
 import { COMMANDS, commandHelp, parseLine } from "./commands.js";
@@ -96,6 +96,8 @@ export class Interactive {
   private readonly frames: Frames;
   private readonly frameLog?: FrameLog;
   private written = 0;
+  /** PURE_REDUCED_MOTION=1: no shimmer (the spinner stays). */
+  private readonly still: boolean;
   private finish: () => void = () => {};
   private readonly historyFile?: string;
 
@@ -109,9 +111,10 @@ export class Interactive {
       theme: createTheme(pickTheme(env.PURE_THEME as never, env, opts.theme), detectColorLevel(env, true)),
       glyphs: glyphs(detectGlyphs(env, platform)),
     };
+    this.still = !!env.PURE_REDUCED_MOTION && env.PURE_REDUCED_MOTION !== "0";
     const debug = env.PURE_DEBUG_FRAMES;
     if (debug) this.frameLog = new FrameLog(debug === "1" ? join(tmpdir(), "pure-frames.log") : debug);
-    this.frames = new Frames({ draw: () => this.paint(), next: () => this.nextFrame(), measured: (ms) => this.frameLog?.frame(ms, this.written, this.rowsDrawn) });
+    this.frames = new Frames({ draw: () => this.paint(), next: () => this.nextFrame(), measured: (ms) => this.frameLog?.frame(ms, this.written, this.rowsDrawn, this.revealed) });
     this.screen = new Screen({ write: (s) => ((this.written += s.length), this.term.write(s)), columns: () => this.term.columns, rows: () => this.term.rows, sync: detectSyncOutput(env, platform) });
     this.historyFile = opts.historyFile;
     this.editor = new Editor({ ...this.look, history: new History(opts.historyFile ? loadHistory(opts.historyFile) : []) });
@@ -124,7 +127,7 @@ export class Interactive {
       onUpdate: () => this.draw(),
     });
     if (opts.firstRun) this.overlay = new Setup(this.look, opts.firstRun.home, platform, (r) => void this.setupDone(r));
-    this.transcript = new Transcript({ look: this.look, width: () => this.width, commit: (rows) => this.screen.commit(rows), render: markdown, read: opts.read, shell: this.shell, smooth: true });
+    this.transcript = new Transcript({ look: this.look, width: () => this.width, commit: (rows) => (this.screen.commit(rows, false), this.draw()), render: markdown, read: opts.read, shell: this.shell, smooth: true });
   }
 
   private get width(): number {
@@ -447,6 +450,7 @@ export class Interactive {
     if (this.transcript.revealing) return 16;
     const now = Date.now();
     const spin = this.look.glyphs.spinnerInterval;
+    if (this.run && this.shimmering) return 50;
     if (this.run || this.transcript.active) return spin - (now % spin);
     const notice = this.exitArmed + 2000 - now;
     return notice > 0 ? notice + 1 : Infinity;
@@ -458,16 +462,34 @@ export class Interactive {
   }
 
   private rowsDrawn = 0;
+  private revealed = 0;
+
+  /** True while the status verb shimmers: a task runs, nothing waits for the user, motion is on, the colours allow it. */
+  private get shimmering(): boolean {
+    return !this.still && this.look.theme.level >= 2 && !this.approvals.length;
+  }
+
+  /** The row above the input while a task runs. `Sending` shows only after 300 ms: before that, the spinner alone. */
+  private phase(start: number): string {
+    const now = Date.now();
+    const p = this.transcript.phase();
+    const waiting = p.waiting || this.approvals.length > 0;
+    const verb = waiting ? "Waiting for approval" : p.verb === "Sending" && now - Math.max(p.since, start) < 300 ? "" : p.verb;
+    const tokens = this.transcript.outputTokens;
+    if (!verb) return phaseLine({ verb: "", ms: now - start, frame: this.frame }, this.look).replace(/ \S*$/, "");
+    const paint = this.shimmering ? (v: string) => shimmer(v, now, this.look.theme) : undefined;
+    return phaseLine({ verb, ms: now - start, tokens, frame: this.frame, waiting, paint }, this.look);
+  }
 
   private paint(): void {
     if (this.ended) return;
     this.written = 0;
-    this.transcript.tick();
+    this.revealed = this.transcript.tick();
     if (this.frameLog && !this.firstText && this.transcript.active) (this.firstText = true), this.frameLog.mark("first-visible-live");
     const w = this.width;
     const { theme: t, glyphs: g } = this.look;
     const rows = [...this.transcript.live(w, this.frame, this.term.rows), ""];
-    if (this.run) rows.push(workingLine(Date.now() - this.run.start, this.frame, this.look));
+    if (this.run) rows.push(this.phase(this.run.start));
     for (const p of this.pending) {
       const label = p.kind === "steer" ? "steer · next step:" : "queued · after this task:";
       const row = truncate(`  ${g.followUp} ${label} ${p.text.replace(/\s+/g, " ")}`, w, g.ellipsis);
