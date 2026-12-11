@@ -25,7 +25,7 @@ opencode, kimi-code and hermes 20, pi 19, gemini-cli 18, goose 16; cline 8 and c
 
 - **type**: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`, `chore`, `revert`; it matches
   the branch prefix. `!` after the scope marks a breaking change.
-- **scope**: the package or area, lower case: `core`, `cli`, `team`, `bench`; several are comma-separated.
+- **scope**: the package or area, lower case: `core`, `tui`, `code`, `team`, `bench`; several are comma-separated.
   Leave it out for repo-wide changes (`ci: …`).
 - **summary**: imperative ("stop …", not "Stops …"), starting in lower case; names and acronyms keep their case
   (`UTF-8`, `YAML`, `CI`). No full stop; the whole title is at most 72 characters.

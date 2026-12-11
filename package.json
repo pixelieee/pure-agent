@@ -6,12 +6,12 @@
     "packages/core",
     "packages/tui",
     "packages/team",
-    "packages/cli",
+    "packages/code",
     "packages/bench"
   ],
   "scripts": {
-    "build": "tsc -b packages/core packages/tui packages/team packages/cli packages/bench",
-    "clean": "tsc -b --clean packages/core packages/tui packages/team packages/cli packages/bench",
+    "build": "tsc -b packages/core packages/tui packages/team packages/code packages/bench",
+    "clean": "tsc -b --clean packages/core packages/tui packages/team packages/code packages/bench",
     "test": "npm run build && node --test --test-timeout=60000 packages/*/test/*.test.mjs test/*.test.mjs"
   },
   "devDependencies": {

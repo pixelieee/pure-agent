@@ -13,7 +13,7 @@ const theme = createTheme(pickTheme(process.env.PURE_THEME ?? "auto", process.en
 const g = glyphs(detectGlyphs(process.env, process.platform));
 const screen = new Screen({ write: (s) => term.write(s), columns: () => term.columns, rows: () => term.rows, sync: detectSyncOutput(process.env, process.platform) });
 const editor = new Editor({ theme, glyphs: g, placeholder: "Ask mode: edits and commands ask first (shift+tab to cycle)" });
-// The same shape as the cli's command registry (packages/cli/src/commands.ts).
+// The same shape as the cli's command registry (packages/code/src/commands.ts).
 const COMMANDS = [
   { name: "help", description: "list commands and how to send text that starts with /" },
   { name: "model", args: "[id]", description: "show the model, or switch it for the next task" },

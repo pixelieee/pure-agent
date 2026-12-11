@@ -1,5 +1,5 @@
 {
-  "name": "@pure-agent/cli",
+  "name": "@pure-agent/code",
   "version": "0.1.0",
   "description": "The pure command line: interactive, one-shot, NDJSON and stdio RPC modes.",
   "license": "MIT",
@@ -7,7 +7,7 @@
   "bin": { "pure": "dist/cli.js" },
   "files": ["dist", "assets"],
   "scripts": { "test": "node --test --test-timeout=60000 test/*.test.mjs" },
-  "repository": { "type": "git", "url": "https://github.com/pixelieee/pure-agent", "directory": "packages/cli" },
+  "repository": { "type": "git", "url": "https://github.com/pixelieee/pure-agent", "directory": "packages/code" },
   "homepage": "https://pure-agent.dev",
   "dependencies": { "@anthropic-ai/sdk": "^1.18.0", "@pure-agent/core": "0.1.0", "@pure-agent/tui": "0.1.0" },
   "engines": { "node": ">=20" }

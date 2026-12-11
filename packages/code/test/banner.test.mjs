@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "pure-home-"));
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const b = await import("file:///" + path.join(root, "packages/cli/dist/banner.js"));
+const b = await import("file:///" + path.join(root, "packages/code/dist/banner.js"));
 const plain = { bold: (s) => s, gray: (s) => s, yellow: (s) => s };
 const info = [
   { text: "Pure Agent", note: "· the real pure agent", tone: "title" },
@@ -89,7 +89,7 @@ describe("start screen", () => {
   });
 
   test("piped input or output prints only the info, never the portrait", () => {
-    const r = spawnSync(process.execPath, [path.join(root, "packages/cli/dist/cli.js"), "-C", root], {
+    const r = spawnSync(process.execPath, [path.join(root, "packages/code/dist/cli.js"), "-C", root], {
       input: "",
       encoding: "utf8",
       env: { ...process.env, ANTHROPIC_API_KEY: "x", ANTHROPIC_BASE_URL: "", NO_COLOR: "1" },
@@ -100,8 +100,8 @@ describe("start screen", () => {
   });
 
   test("pure --banner prints the full portrait and exits", () => {
-    const r = spawnSync(process.execPath, [path.join(root, "packages/cli/dist/cli.js"), "--banner"], { encoding: "utf8", timeout: 20000 });
+    const r = spawnSync(process.execPath, [path.join(root, "packages/code/dist/cli.js"), "--banner"], { encoding: "utf8", timeout: 20000 });
     assert.equal(r.status, 0);
-    assert.equal(r.stdout, fs.readFileSync(path.join(root, "packages/cli/assets/banner.txt"), "utf8").replace(/\r/g, "").split("\n").map((l) => l.trimEnd()).join("\n").replace(/\n*$/, "\n"));
+    assert.equal(r.stdout, fs.readFileSync(path.join(root, "packages/code/assets/banner.txt"), "utf8").replace(/\r/g, "").split("\n").map((l) => l.trimEnd()).join("\n").replace(/\n*$/, "\n"));
   });
 });
