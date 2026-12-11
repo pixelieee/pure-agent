@@ -115,15 +115,18 @@ describe("tui transcript", () => {
     assert.match(text, /⎿ {2}Interrupted · tell pure what to do instead\n\n── 1\.0s ─+$/);
   });
 
-  test("ctrl+o prints the last collapsed output in full", () => {
+  test("ctrl+o's view: the transcript with every folded output unfolded; the scrollback is left alone", () => {
     const { t, out, feed } = setup();
     const lines = Array.from({ length: 10 }, (_, i) => `l${i}`).join("\n");
     feed({ type: "tool_call", id: "s", name: "shell", input: { command: "ls" } }, 0);
     feed({ type: "tool_result", id: "s", name: "shell", output: `Exit code: 0\n\nstdout:\n${lines}\n`, isError: false }, 100);
     assert.equal(out.length, 1 + 1 + 4);
-    assert.ok(t.expand());
-    assert.equal(out.length, 6 + 1 + 1 + 10);
-    assert.equal(t.expand(), false);
+    assert.ok(t.folded);
+    const all = t.expanded();
+    assert.equal(all.length, 1 + 10, "the card with all ten lines");
+    assert.match(all.join("\n"), /l0[\s\S]*l9/);
+    assert.equal(out.length, 6, "nothing more printed");
+    assert.equal(t.printed, 1);
   });
 
   test("steered messages and nested agents", () => {

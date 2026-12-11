@@ -75,8 +75,8 @@ function tail(text: string, height: number): string {
 /**
  * How thinking shows while it happens:
  * - full: it streams into the transcript and stays there, line by line, like the answer (muted italic).
- * - brief: the latest few lines under `∴ Thinking`, then one `∴ Thought for 9s` line; Ctrl+O prints it all.
- * - hide: only `∴ Thinking` and the one line after; Ctrl+O prints it all.
+ * - brief: the latest few lines under `∴ Thinking`, then one `∴ Thought for 9s` line; Ctrl+O shows it all.
+ * - hide: only `∴ Thinking` and the one line after; Ctrl+O shows it all.
  */
 export type ThinkingView = "full" | "brief" | "hide";
 export const THINKING_VIEWS: readonly ThinkingView[] = ["full", "brief", "hide"];
@@ -105,8 +105,18 @@ export class Transcript {
   /** Thinking arrives in bursts too (a few words every ~200 ms from some gateways): it is revealed like text. */
   private readonly thought: Reveal | null;
   private cards: Card[] = [];
-  /** The last block shown collapsed, for Ctrl+O. */
-  private collapsed: (() => string[]) | null = null;
+  /**
+   * Everything committed, in order: the rows as printed and, for a block printed folded (a tool card's first
+   * lines, a thinking line), how to draw it unfolded. Ctrl+O shows it all unfolded (see expanded()).
+   */
+  private past: { rows: string[]; full?: () => string[] }[] = [];
+  /** Whether anything was printed folded: Ctrl+O has something to unfold. */
+  folded = false;
+
+  /** How many blocks were printed: the expanded view draws again when it changes. */
+  get printed(): number {
+    return this.past.length;
+  }
   private turn = { start: -1, files: new Set<string>(), commands: 0 };
   private readonly root: string;
   private readonly now: () => number;
@@ -181,8 +191,15 @@ export class Transcript {
   private speaking = false;
 
   /** Commit a block: exactly one blank row between blocks, none inside one. */
-  private block(rows: string[]): void {
-    if (rows.length) this.o.commit(["", ...rows]);
+  private block(rows: string[], full?: () => string[]): void {
+    if (!rows.length) return;
+    this.commit(["", ...rows], full && (() => ["", ...full()]));
+  }
+
+  private commit(rows: string[], full?: () => string[]): void {
+    this.past.push(full ? { rows, full } : { rows });
+    if (full) this.folded = true;
+    this.o.commit(rows);
   }
 
   /** Print the user's message (also how steered and queued messages appear, with their tag). */
@@ -292,12 +309,9 @@ export class Transcript {
     this.block(errorBlock(message, this.o.width(), this.o.look));
   }
 
-  /** Ctrl+O: print the last collapsed tool output or thinking in full. Returns false if there is none. */
-  expand(): boolean {
-    if (!this.collapsed) return false;
-    this.block(this.collapsed());
-    this.collapsed = null;
-    return true;
+  /** Everything printed so far, with every folded tool output and thinking block unfolded (Ctrl+O's view). */
+  expanded(): string[] {
+    return this.past.flatMap((e) => (e.full ? e.full() : e.rows)).slice(1);
   }
 
   /** Rows still in progress, for the live region. */
@@ -340,13 +354,12 @@ export class Transcript {
     const w = this.o.width();
     const full = toolCard(c, w, this.o.look, { expanded: true, shell: this.o.shell });
     const rows = this.toolView === "full" ? full : toolCard(c, w, this.o.look, { shell: this.o.shell });
-    if (full.length > rows.length) this.collapsed = () => toolCard(c, this.o.width(), this.o.look, { expanded: true, shell: this.o.shell });
-    this.block(rows);
+    this.block(rows, full.length > rows.length ? () => toolCard(c, this.o.width(), this.o.look, { expanded: true, shell: this.o.shell }) : undefined);
   }
 
   private note(text: string, tone: "muted" | "warning" = "muted"): void {
     const { theme: t, glyphs: g } = this.o.look;
-    this.o.commit([`  ${t.fg("muted", g.result)}  ${t.fg(tone, text)}`]);
+    this.commit([`  ${t.fg("muted", g.result)}  ${t.fg(tone, text)}`]);
   }
 
   /** Full view: put the finished lines of thinking in the transcript, under one `∴ Thinking` heading. */
@@ -362,7 +375,7 @@ export class Transcript {
     // A blank line between paragraphs: the one the model wrote, also when it falls exactly between two commits.
     const gap = th.headed && (/^\n/.test(text) || /\n[ \t]*\n\s*$/.test(th.shown.slice(0, th.done - text.length))) ? [""] : [];
     if (!th.headed) this.block([t.fg("muted", t.italic(`${g.thinking} Thinking`)), ...rows]);
-    else this.o.commit([...gap, ...rows]);
+    else this.commit([...gap, ...rows]);
     th.headed = true;
   }
 
@@ -375,8 +388,8 @@ export class Transcript {
     const { start, text } = th;
     // Full view: it is all above already; the other views fold it into one line that Ctrl+O opens.
     if (th.headed) return;
-    this.collapsed = text.trim() ? () => thinkingBlock(time - start, text, this.o.width(), this.o.look, true) : this.collapsed;
-    this.block(thinkingBlock(time - start, text, this.o.width(), this.o.look));
+    const full = text.trim() ? () => thinkingBlock(time - start, text, this.o.width(), this.o.look, true) : undefined;
+    this.block(thinkingBlock(time - start, text, this.o.width(), this.o.look), full);
   }
 
   /** Commit finished paragraphs of streaming text, but never inside an open code fence. */

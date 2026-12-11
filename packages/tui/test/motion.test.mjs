@@ -140,8 +140,7 @@ describe("tui motion", () => {
     t.push({ agent: "agent", time: now, event: { type: "thinking", delta: " Sum = 4x + 2 = 12." } });
     t.push({ agent: "agent", time: now + 4000, event: { type: "text", delta: "No." } });
     assert.deepEqual(committed, ["", "∴ Thought for 4s"], "text arriving ends it, unrevealed rest and all");
-    t.expand();
-    assert.match(committed.join(" "), /tens = 2x\. Sum = 4x \+ 2 = 12\./, "the full thinking is kept for ctrl+o");
+    assert.match(t.expanded().map(stripAnsi).join(" "), /tens = 2x\. Sum = 4x \+ 2 = 12\./, "the full thinking is kept for ctrl+o");
   });
 
   test("brief: the latest lines, a third of the window at most, then one line; hide: only the heading", () => {
@@ -167,8 +166,8 @@ describe("tui motion", () => {
     assert.deepEqual(t.live(40, 0).map(stripAnsi), ["", "∴ Thinking"]);
     t.push(env({ type: "text", delta: "Done." }));
     assert.deepEqual(committed, ["", "∴ Thought for 4s"]);
-    t.expand();
-    assert.match(committed.join(" "), /First I read the file\./, "ctrl+o prints it all");
+    assert.ok(t.folded);
+    assert.match(t.expanded().map(stripAnsi).join(" "), /First I read the file\./, "ctrl+o shows it all");
   });
 
   test("full: thinking goes into the transcript line by line as it is written, under one heading", () => {
@@ -184,7 +183,8 @@ describe("tui motion", () => {
     now = 3000;
     t.push(env({ type: "text", delta: "Done." }));
     assert.deepEqual(committed.slice(7), ["", "  Ok"], "the rest goes in when the answer starts; no folded line after");
-    assert.equal(t.expand(), false, "nothing folded for ctrl+o");
+    assert.equal(t.folded, false, "nothing folded for ctrl+o");
+    assert.deepEqual(t.expanded().map(stripAnsi), committed.slice(1), "its view is the transcript as printed");
   });
 
   test("reasoning the model keeps to itself says so", () => {

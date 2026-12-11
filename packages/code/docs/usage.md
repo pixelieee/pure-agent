@@ -85,11 +85,14 @@ Type `/` for the command menu. It narrows as you type. Tab completes, Enter runs
 | Tool card | `●` coloured by state (a spinner while running), the action and its target, then the result under `⎿`: the first 3 lines of output, or 10 of a diff. Edits and writes show a diff with the file's real line numbers. Shell commands are coloured as bash or PowerShell |
 | Turn footer | A rule with the task's duration and the number of files changed and commands run |
 
-Longer output is collapsed with a `… 18 more lines · ctrl+o` row. **Ctrl+O** prints the last collapsed
-tool output or thinking in full.
+Longer output is collapsed with a `… 18 more lines · ctrl+o` row. **Ctrl+O** expands it: a full-screen view
+of the session so far, with every folded tool output and thinking block in full. It opens at the latest
+output and follows new output while a task runs. Up, Down, PgUp, PgDn, Home and End scroll it (the mouse wheel
+too, in most terminals). **Ctrl+O** or **Esc** collapses it again, and the screen comes back as it was: the
+view is drawn on the terminal's alternate screen, so the scrollback is never touched.
 
 Thinking streams into the transcript in full by default. `/view` changes that (brief: its latest lines,
-then one line; hide, or `PURE_THINKING=hide`: hidden while it happens; Ctrl+O prints it after), and whether
+then one line; hide, or `PURE_THINKING=hide`: hidden while it happens; Ctrl+O shows it after), and whether
 tool cards show their first lines or all of the output.
 
 ## Approvals
