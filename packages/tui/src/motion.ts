@@ -3,6 +3,7 @@
 // model's text arrives in bursts (deltas 0 ms apart, then a 76–150 ms gap) and is revealed at a
 // steady, adaptive rate instead, so it flows rather than jumps.
 import { appendFileSync } from "node:fs";
+import { nearest256, TOKENS, type Theme } from "./theme.js";
 import { graphemes } from "./width.js";
 
 export interface FramesOptions {
@@ -126,9 +127,10 @@ export class FrameLog {
   private readonly t0 = performance.now();
   constructor(readonly path: string) {}
 
-  frame(ms: number, bytes: number, rows: number): void {
+  /** One frame: draw time, bytes written, live rows, graphemes of text revealed. */
+  frame(ms: number, bytes: number, rows: number, revealed = 0): void {
     this.times.push(ms);
-    this.add(`frame\t${ms.toFixed(3)}\t${bytes}\t${rows}`);
+    this.add(`frame\t${ms.toFixed(3)}\t${bytes}\t${rows}\t${revealed}`);
   }
 
   mark(name: string): void {
@@ -156,4 +158,32 @@ export class FrameLog {
     }
     this.lines = [];
   }
+}
+
+const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const hex = (c: number[]) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
+
+/**
+ * Text with a highlight sweeping left to right once every `period` ms: each grapheme takes one of
+ * four tints between the muted colour and the strongest foreground, by its distance from the band.
+ * Truecolor, or the nearest greys in 256 colours; with fewer colours (or the `ansi` theme) the text
+ * comes back as it is.
+ */
+export function shimmer(text: string, ms: number, theme: Theme, period = 1400): string {
+  const name = theme.name;
+  if (theme.level < 2 || (name !== "dark" && name !== "light")) return text;
+  const [lo, hi] = [rgb(TOKENS.muted[name]), rgb(TOKENS.strong[name])];
+  const units = graphemes(text);
+  const w = 3;
+  const at = ((((ms % period) + period) % period) / period) * (units.length + 2 * w) - w;
+  let out = "";
+  let last = "";
+  units.forEach((g, i) => {
+    const k = Math.round(Math.max(0, 1 - Math.abs(i - at) / w) * 3) / 3;
+    const c = lo.map((v, j) => Math.round(v + (hi[j] - v) * k));
+    const code = theme.level === 3 ? `38;2;${c.join(";")}` : `38;5;${nearest256(hex(c))}`;
+    if (code !== last) (out += `\x1b[${code}m`), (last = code);
+    out += g;
+  });
+  return out + "\x1b[39m";
 }

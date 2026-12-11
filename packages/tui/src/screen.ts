@@ -76,11 +76,13 @@ export class Screen {
 
   /**
    * Print lines above the live region, once and for good. Lines wider than the terminal are
-   * wrapped, never cut. The live region is drawn again below them, in the same write.
+   * wrapped, never cut. The live region is drawn again below them, in the same write: at once, or
+   * (`draw` false) with the next `render()`, so what moved from the live region into the
+   * scrollback never shows in both places.
    */
-  commit(lines: string[]): void {
+  commit(lines: string[], draw = true): void {
     this.queue.push(...lines);
-    this.frame();
+    if (draw) this.frame();
   }
 
   /** Clear the live region and draw it again in full (Ctrl+L). */

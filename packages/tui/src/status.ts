@@ -129,8 +129,25 @@ export function shortcutsSheet(width: number, look: Look, pairs = SHORTCUTS): st
   }
 }
 
-/** The row above the input while a task runs: `⠹ Working 12s · esc to interrupt`. */
-export function workingLine(ms: number, frame: number, look: Look): string {
+export interface PhaseInfo {
+  /** `Sending`, `Thinking`, `Writing`, `Running shell`, `Waiting for approval`. */
+  verb: string;
+  /** Since the task started. */
+  ms: number;
+  /** Output tokens so far. */
+  tokens?: number;
+  frame: number;
+  /** Nothing moves until the user answers: a still bullet, no shimmer. */
+  waiting?: boolean;
+  /** Paint the verb (the shimmer); plain when absent. */
+  paint?: (verb: string) => string;
+}
+
+/** The row above the input while a task runs: `⠹ Thinking 4s · ↓ 312 tokens`. */
+export function phaseLine(p: PhaseInfo, look: Look): string {
   const { theme: t, glyphs: g } = look;
-  return `${t.fg("accent", g.spinner[frame % g.spinner.length])} Working ${t.fg("muted", duration(ms, false))}`;
+  const mark = p.waiting ? t.fg("warning", g.tool) : t.fg("accent", g.spinner[p.frame % g.spinner.length]);
+  const verb = p.waiting || !p.paint ? p.verb : p.paint(p.verb);
+  const tokens = p.tokens ? t.fg("muted", ` ${g.separator} ↓ ${tokenCount(p.tokens)} tokens`) : "";
+  return `${mark} ${verb} ${t.fg("muted", duration(p.ms, false))}${tokens}`;
 }

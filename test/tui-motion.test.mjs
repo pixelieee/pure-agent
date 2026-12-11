@@ -1,7 +1,7 @@
 // The frame scheduler and the smooth reveal of streamed text.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { createTheme, Frames, glyphs, Reveal, stripAnsi, Transcript } from "../packages/tui/dist/index.js";
+import { createTheme, Frames, glyphs, phaseLine, Reveal, shimmer, stripAnsi, Transcript } from "../packages/tui/dist/index.js";
 
 const look = { theme: createTheme("none", 0), glyphs: glyphs("unicode") };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -94,5 +94,25 @@ describe("tui motion", () => {
     assert.ok(t.live(80, 0).length > 300, "no height: everything");
     t.push({ agent: "agent", time: 0, event: { type: "text", delta: "```\n\nafter\n\n" } });
     assert.match(committed.join("\n"), /line 0\b[\s\S]*line 100\b[\s\S]*line 299/, "the committed block is whole");
+  });
+
+  test("shimmer: a band of up to four tints sweeps left to right; none below 256 colours", () => {
+    const dark = createTheme("dark", 3);
+    const tints = (s) => [...s.matchAll(/\x1b\[38;2;([\d;]+)m/g)].map((m) => m[1]);
+    const at = (ms) => shimmer("Thinking", ms, dark);
+    assert.equal(stripAnsi(at(0)), "Thinking");
+    assert.ok(new Set(tints(at(700))).size >= 3 && new Set(tints(at(700))).size <= 4, tints(at(700)).join(" "));
+    assert.ok(tints(at(700)).includes("242;242;242"), "the peak is the strongest foreground");
+    assert.notEqual(at(500), at(900), "it moves");
+    assert.equal(at(300), at(1700), "with a 1.4 s period");
+    assert.match(shimmer("Writing", 700, createTheme("light", 2)), /\x1b\[38;5;\d+m/, "256 colours: nearest greys");
+    for (const t of [createTheme("dark", 1), createTheme("ansi", 3), createTheme("none", 0)]) assert.equal(shimmer("Writing", 700, t), "Writing");
+  });
+
+  test("the phase row: spinner, verb, elapsed, tokens; a still bullet while waiting", () => {
+    const row = (p) => stripAnsi(phaseLine({ frame: 2, ms: 4200, ...p }, look));
+    assert.equal(row({ verb: "Thinking", tokens: 312 }), "⠹ Thinking 4s · ↓ 312 tokens");
+    assert.equal(row({ verb: "Writing", tokens: 14_300 }), "⠹ Writing 4s · ↓ 14.3k tokens");
+    assert.equal(row({ verb: "Waiting for approval", waiting: true, paint: () => "x" }), "● Waiting for approval 4s");
   });
 });

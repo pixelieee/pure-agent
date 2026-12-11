@@ -100,13 +100,36 @@ describe("cli interactive", () => {
     await t.type("hello");
     await t.type("\r");
     assert.deepEqual(t.tasks, ["hello"]);
-    assert.match(await t.screen(), /❯ hello[\s\S]*Working \d+s\n─+\n❯ [\s\S]*\nenter queue · ctrl\+enter steer · ctrl\+shift\+enter interrupt & send · esc stop/);
+    assert.match(await t.screen(), /❯ hello[\s\S]*\n[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\n─+\n❯ [\s\S]*\nenter queue · ctrl\+enter steer · ctrl\+shift\+enter interrupt & send · esc stop/);
     t.runs[0].push({ type: "text", delta: "Hi there." });
     t.runs[0].push({ type: "model_response", message: { usage: { input_tokens: 9000, output_tokens: 1000 } } });
     t.runs[0].end();
     const s = await t.screen();
     assert.match(s, /● Hi there\.\n\n── \d+\.\ds ─+\n/);
     assert.match(s, /ctx 10% · 10\.0k tok/);
+  });
+
+  test("the status verb follows the run: sending, thinking, writing, running, waiting", async () => {
+    const t = setup();
+    await t.type("go\r");
+    const run = t.runs[0];
+    await new Promise((r) => setTimeout(r, 320));
+    const phase = async () => (await t.screen()).split("\n").findLast((l) => /^\S \S.* \d+s/.test(l));
+    assert.match(await phase(), /^\S Sending \d+s$/, "after 300 ms with nothing back");
+    run.push({ type: "thinking", delta: "Let me look at the files first. ".repeat(4) });
+    assert.match(await phase(), /^\S Thinking \d+s · ↓ 32 tokens$/);
+    run.push({ type: "text", delta: "Reading." });
+    assert.match(await phase(), /^\S Writing \d+s · ↓ 34 tokens$/);
+    run.push({ type: "model_response", message: { usage: { input_tokens: 10, output_tokens: 57 } } });
+    run.push(CALL);
+    assert.match(await phase(), /^\S Running shell \d+s · ↓ 57 tokens$/, "the real count replaces the estimate");
+    run.push(ASK);
+    assert.match(await phase(), /^● Waiting for approval \d+s · ↓ 57 tokens$/);
+    await t.type("y");
+    run.push({ type: "tool_result", id: "t1", name: "shell", output: "Exit code: 0", isError: false });
+    assert.match((await t.screen()).split("\n").findLast((l) => /^\S$/.test(l)) ?? "", /^\S$/, "the spinner alone at first");
+    await new Promise((r) => setTimeout(r, 320));
+    assert.match(await phase(), /^\S Sending \d+s/, "results on their way back to the model");
   });
 
   test("approval: the prompt replaces the input; a allows the prefix for the session", async () => {
