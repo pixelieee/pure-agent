@@ -77,6 +77,18 @@ describe("AgentSession", () => {
     assert.equal(file.session.rename("x"), false, "--session files have no name");
   });
 
+  test("/model <custom>/<id> switches to a provider from the settings; its list joins the picker's", async () => {
+    const providers = {
+      local: { api: "chat", baseURL: "http://127.0.0.1:9/v1", model: "qwen3" },
+      keyed: { api: "chat", baseURL: "http://127.0.0.1:9/v1", keyEnv: "NOT_SET_KEY" },
+    };
+    const { session } = make({ providers });
+    session.switchModel("local/qwen3");
+    assert.equal(session.providerName, "local");
+    assert.equal(session.label, "local/qwen3");
+    assert.throws(() => session.switchModel("keyed/x"), /needs NOT_SET_KEY/);
+  });
+
   test("model lists come from the last run's cache at once, and are refreshed in the background", async () => {
     const file = path.join(tmp(), "models.json");
     const listing = (ids, ms = 0) => {

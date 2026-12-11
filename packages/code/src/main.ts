@@ -7,7 +7,17 @@
 //   pure --rpc               long-lived stdio JSON-lines protocol for IDEs and harnesses
 import fs from "node:fs";
 import path from "node:path";
-import { createProvider, EFFORT_LEVELS, resolveModel, useEnvProxy, type Effort, type Provider, type ProviderName } from "@pure-agent/ai";
+import {
+  createProvider,
+  EFFORT_LEVELS,
+  hasKey,
+  isProvider,
+  resolveModel,
+  useEnvProxy,
+  type Effort,
+  type Provider,
+  type ProviderName,
+} from "@pure-agent/ai";
 import { fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
 import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTools } from "./cli/args.js";
 import { loadCredentials } from "./config/credentials.js";
@@ -118,9 +128,9 @@ let providerWhy: string;
 try {
   // The config's provider and model rank below PURE_PROVIDER and PURE_MODEL, and count only while the
   // provider's key is there (a key given for one session in the setup is gone next time).
-  const keyed = (p?: string) =>
-    p === "ark" ? !!(env.ARK_API_KEY || env.VOLCENGINE_API_KEY) : p === "openai" || p === "openai-compatible" ? !!env.OPENAI_API_KEY : true;
-  if (!keyed(config.provider)) delete config.provider, delete config.model;
+  const providers = config.providers;
+  if (config.provider && (!isProvider(config.provider, providers) || !hasKey(config.provider, env, providers)))
+    delete config.provider, delete config.model;
   const saved = {
     PURE_PROVIDER: config.provider,
     PURE_MODEL: config.model && (config.provider ? `${config.provider}/${config.model}` : config.model),
@@ -129,11 +139,12 @@ try {
     { provider: opt.provider, model: opt.model },
     { ...env, PURE_PROVIDER: env.PURE_PROVIDER || saved.PURE_PROVIDER, PURE_MODEL: env.PURE_MODEL || saved.PURE_MODEL },
     credentials !== null,
+    providers,
   );
   if (!sel.model) fail(`the ${sel.provider} provider needs a model: -m <id>`);
   [providerName, providerWhy] = [sel.provider, sel.why];
   model = sel.provider === "anthropic" ? resolveModel(sel.model) : sel.model;
-  provider = createProvider(sel.provider, env);
+  provider = createProvider(sel.provider, env, providers);
 } catch (err) {
   fail((err as Error).message);
 }
@@ -178,6 +189,7 @@ try {
     env,
     store,
     modelCache: path.join(pureHome(), "models.json"),
+    providers: config.providers,
     file: opt.session,
     resume: log && { log, ...resumed, draw: !!resumed },
   });

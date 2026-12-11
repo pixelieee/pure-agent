@@ -20,6 +20,6 @@ export const status: SlashCommand = {
       if (baseURL()) row(out, "base URL", safe(baseURL()!));
       row(out, "request", compat ? COMPAT_NOTE : "full: thinking, effort and caching");
       row(out, "credentials", ctx.credentials ? "yes" : "no");
-    } else row(out, "endpoint", endpointLabel(session.providerName, ctx.env)!);
+    } else row(out, "endpoint", endpointLabel(session.providerName, ctx.env, session.providers)!);
   },
 };

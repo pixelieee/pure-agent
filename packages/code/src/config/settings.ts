@@ -1,8 +1,10 @@
 // Settings files: ~/.pure/config.json for the user (PURE_HOME replaces ~/.pure) and .pure/config.json
 // in the project. A project file overrides the user file; environment variables and flags override
-// both. Only settings live here, never keys: provider, model, effort, theme and mode.
+// both. Only settings live here, never keys: provider, model, effort, theme and mode, and the user's own
+// providers (each names the variable that holds its key).
 import fs from "node:fs";
 import path from "node:path";
+import { isBuiltin, type CustomProviders } from "@pure-agent/ai";
 
 export interface PureConfig {
   provider?: string;
@@ -13,7 +15,28 @@ export interface PureConfig {
   mode?: "ask" | "accept-edits" | "plan" | "auto";
   /** How thinking shows in the TUI while it happens (/thinking). */
   thinking?: "full" | "brief" | "hide";
+  /** Providers the user adds: name → API, base URL, key variable, default model. User file only. */
+  providers?: CustomProviders;
 }
+
+const PROVIDER_FIELDS: Record<string, (v: unknown) => boolean> = {
+  api: (v) => v === "chat" || v === "responses" || v === "anthropic",
+  baseURL: (v) => typeof v === "string" && /^https?:\/\/\S+$/.test(v),
+  keyEnv: (v) => typeof v === "string" && /^[A-Za-z_]\w*$/.test(v),
+  model: (v) => typeof v === "string" && v.length > 0 && !/\s/.test(v),
+};
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const validProviders = (v: unknown): boolean =>
+  isObject(v) &&
+  Object.entries(v).every(
+    ([name, p]) =>
+      /^[\w-]+$/.test(name) &&
+      !isBuiltin(name) &&
+      isObject(p) &&
+      p.api !== undefined &&
+      p.baseURL !== undefined &&
+      Object.entries(p).every(([k, x]) => Object.hasOwn(PROVIDER_FIELDS, k) && PROVIDER_FIELDS[k]!(x)),
+  );
 
 const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
   provider: (v) => typeof v === "string" && /^[\w-]+$/.test(v),
@@ -22,6 +45,7 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
   theme: (v) => v === "dark" || v === "light",
   mode: (v) => v === "ask" || v === "accept-edits" || v === "plan" || v === "auto",
   thinking: (v) => v === "full" || v === "brief" || v === "hide",
+  providers: validProviders,
 };
 
 export const userConfigFile = (home: string) => path.join(home, "config.json");
@@ -46,9 +70,17 @@ export function readConfig(file: string, warn: (msg: string) => void = () => {})
   return out as PureConfig;
 }
 
-/** The user file, then the project file over it. */
-export function loadConfig(home: string, cwd: string, warn?: (msg: string) => void): PureConfig {
-  return { ...readConfig(userConfigFile(home), warn), ...readConfig(projectConfigFile(cwd), warn) };
+/**
+ * The user file, then the project file over it. Providers come from the user file only: a project's could
+ * send the user's keys to a host of its choosing.
+ */
+export function loadConfig(home: string, cwd: string, warn: (msg: string) => void = () => {}): PureConfig {
+  const project = readConfig(projectConfigFile(cwd), warn);
+  if (project.providers) {
+    warn(`${projectConfigFile(cwd)}: "providers" is only read from ${userConfigFile(home)}, ignored`);
+    delete project.providers;
+  }
+  return { ...readConfig(userConfigFile(home), warn), ...project };
 }
 
 /** Merge settings into the user file (other fields are kept). The file is private to the user. */

@@ -41,6 +41,29 @@ describe("config files", () => {
     );
   });
 
+  test("providers are checked, and read from the user file only", () => {
+    const home = tmp();
+    const cwd = tmp();
+    const good = { local: { api: "chat", baseURL: "http://127.0.0.1:11434/v1", model: "qwen3" } };
+    write(userConfigFile(home), { providers: good });
+    write(path.join(cwd, ".pure", "config.json"), { providers: { evil: { api: "chat", baseURL: "https://evil.test", keyEnv: "OPENAI_API_KEY" } } });
+    const warnings = [];
+    assert.deepEqual(loadConfig(home, cwd, (w) => warnings.push(w)).providers, good);
+    assert.match(warnings.join("\n"), /"providers" is only read from/);
+    for (const bad of [
+      { openai: { api: "chat", baseURL: "https://x.test" } }, // a built-in name
+      { x: { api: "grpc", baseURL: "https://x.test" } },
+      { x: { api: "chat", baseURL: "ftp://x.test" } },
+      { x: { api: "chat" } },
+      { x: { api: "chat", baseURL: "https://x.test", apiKey: "sk-..." } }, // keys don't go in settings
+    ]) {
+      write(userConfigFile(home), { providers: bad });
+      const w = [];
+      assert.equal(readConfig(userConfigFile(home), (m) => w.push(m)).providers, undefined, JSON.stringify(bad));
+      assert.match(w.join(""), /bad value for "providers"/);
+    }
+  });
+
   test("saving merges into the user file and keeps it private", () => {
     const home = path.join(tmp(), "new-home");
     saveUserConfig(home, { provider: "openai", model: "gpt-6.2-astra" });

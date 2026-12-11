@@ -13,7 +13,7 @@ process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("nod
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const cli = path.join(root, "packages/code/dist/main.js");
-const { createProvider, endpointLabel, splitModel } = await import("@pure-agent/ai");
+const { createProvider, endpointLabel, hasKey, providerNames, splitModel } = await import("@pure-agent/ai");
 const { groupModels, modelLines, selectProvider, tokens } = await import("file:///" + path.join(root, "packages/code/dist/config/providers.js"));
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
 
@@ -138,6 +138,60 @@ function run(args, env) {
     ),
   );
 }
+
+describe("custom providers", () => {
+  const providers = {
+    local: { api: "chat", baseURL: "http://127.0.0.1:11434/v1", model: "qwen3" },
+    corp: { api: "responses", baseURL: "https://llm.example.test/v1", keyEnv: "CORP_KEY" },
+    relay: { api: "anthropic", baseURL: "https://relay.example.test", keyEnv: "RELAY_KEY", model: "claude-x" },
+  };
+
+  test("are chosen by name, with their own default model", () => {
+    assert.deepEqual(providerNames(providers), ["anthropic", "openai", "ark", "openai-compatible", "local", "corp", "relay"]);
+    assert.deepEqual(selectProvider({ provider: "local" }, {}, false, providers), { provider: "local", model: "qwen3", why: "--provider" });
+    assert.deepEqual(selectProvider({ model: "corp/gpt-z" }, {}, false, providers), { provider: "corp", model: "gpt-z", why: "-m corp/…" });
+    assert.deepEqual(selectProvider({}, { PURE_PROVIDER: "relay" }, false, providers).model, "claude-x");
+    assert.deepEqual(splitModel("local/qwen3", providers), { provider: "local", model: "qwen3" });
+    assert.deepEqual(splitModel("local/qwen3"), { model: "local/qwen3" }, "unknown without the settings");
+    assert.throws(() => selectProvider({ provider: "nope" }, {}, false, providers), /one of anthropic, .*local, corp, relay/);
+    // Credentials alone never pick a custom provider.
+    assert.equal(selectProvider({}, { CORP_KEY: "k" }, false, providers).provider, "anthropic");
+  });
+
+  test("speak the API they name, with the key from their variable; the endpoint is never shown", () => {
+    assert.equal(createProvider("local", {}, providers).name, "local");
+    assert.equal(createProvider("corp", { CORP_KEY: "k" }, providers).name, "corp");
+    assert.equal(createProvider("relay", { RELAY_KEY: "k" }, providers).name, "anthropic");
+    assert.throws(() => createProvider("corp", {}, providers), /the corp provider needs CORP_KEY/);
+    assert.deepEqual(
+      ["local", "corp"].map((n) => hasKey(n, {}, providers)),
+      [true, false],
+    );
+    assert.equal(endpointLabel("corp", {}, providers), "providers.corp in config.json");
+    assert.throws(() => createProvider("ghost", {}, providers), /unknown provider "ghost"/);
+  });
+
+  test("the CLI sends a custom chat provider's requests to its base URL with its key", async () => {
+    const chunk = (d, extra = {}) => ({ id: "c", object: "chat.completion.chunk", model: "m", choices: [{ index: 0, delta: d, ...extra }] });
+    const stub = await stubServer(() => ({ sse: [chunk({ content: "hello from local" }), chunk({}, { finish_reason: "stop" }), "[DONE]"] }));
+    const home = tmp();
+    fs.writeFileSync(
+      path.join(home, "config.json"),
+      JSON.stringify({ providers: { local: { api: "chat", baseURL: stub.url, keyEnv: "LOCAL_KEY", model: "qwen3" } } }),
+    );
+    try {
+      const r = await run(["-j", "-C", tmp(), "-P", "local", "hi"], { PURE_HOME: home, LOCAL_KEY: "local-test", OPENAI_API_KEY: "openai-test" });
+      assert.equal(r.code, 0, r.err);
+      const [req] = stub.requests;
+      assert.equal(req.url, "/v1/chat/completions");
+      assert.equal(req.headers.authorization, "Bearer local-test");
+      assert.equal(req.body.model, "qwen3");
+      assert.equal(r.events.find((e) => e.event?.type === "done").event.result, "hello from local");
+    } finally {
+      await stub.close();
+    }
+  });
+});
 
 describe("cli with other providers", () => {
   test("Ark is chosen from ARK_API_KEY and ARK_BASE_URL and gets a Chat Completions request", async () => {

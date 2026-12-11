@@ -1,6 +1,16 @@
 // Which model API to use, and with what model, from flags and the environment; and the model list as text.
 // Reads only whether variables are set; never prints them. No other I/O, so it can be tested on its own.
-import { DEFAULT_MODELS, isProvider, PROVIDERS, splitModel, type Env, type ModelInfo, type ProviderName } from "@pure-agent/ai";
+import {
+  DEFAULT_MODELS,
+  isBuiltin,
+  isProvider,
+  providerNames,
+  splitModel,
+  type CustomProviders,
+  type Env,
+  type ModelInfo,
+  type ProviderName,
+} from "@pure-agent/ai";
 
 export interface Selection {
   provider: ProviderName;
@@ -16,16 +26,21 @@ export interface Selection {
  * token or `ant` profile; `anthropicCredentials`), else ARK_API_KEY (ARK_BASE_URL defaults to Volcengine's
  * endpoint), else OPENAI_API_KEY, else Anthropic (which then reports the missing credentials). An unprefixed
  * PURE_MODEL is for the provider the environment picks, so it doesn't follow --provider elsewhere. Throws on an
- * unknown or conflicting provider.
+ * unknown or conflicting provider. `providers` adds the user's own (settings' `providers`), chosen only by name.
  */
-export function selectProvider(flags: { provider?: string; model?: string }, env: Env, anthropicCredentials: boolean): Selection {
-  const fromFlag = splitModel(flags.model);
-  const fromEnv = splitModel(env.PURE_MODEL || undefined);
+export function selectProvider(
+  flags: { provider?: string; model?: string },
+  env: Env,
+  anthropicCredentials: boolean,
+  providers?: CustomProviders,
+): Selection {
+  const fromFlag = splitModel(flags.model, providers);
+  const fromEnv = splitModel(env.PURE_MODEL || undefined, providers);
   for (const [name, value] of [
     ["--provider", flags.provider],
     ["PURE_PROVIDER", env.PURE_PROVIDER],
   ] as const)
-    if (value && !isProvider(value)) throw new Error(`${name} must be one of ${PROVIDERS.join(", ")} (got "${value}")`);
+    if (value && !isProvider(value, providers)) throw new Error(`${name} must be one of ${providerNames(providers).join(", ")} (got "${value}")`);
   if (flags.provider && fromFlag.provider && flags.provider !== fromFlag.provider)
     throw new Error(`--provider ${flags.provider} and -m ${flags.model} name different providers`);
 
@@ -45,9 +60,14 @@ export function selectProvider(flags: { provider?: string; model?: string }, env
 
   // A model from the environment applies to the provider it names, or, unprefixed, to the one the environment picks.
   const envModel = (fromEnv.provider ?? detected[0]) === provider ? fromEnv.model : undefined;
-  const model = fromFlag.model ?? envModel ?? (provider === "anthropic" ? env.ANTHROPIC_MODEL || undefined : undefined) ?? DEFAULT_MODELS[provider];
+  const model =
+    fromFlag.model ?? envModel ?? (provider === "anthropic" ? env.ANTHROPIC_MODEL || undefined : undefined) ?? defaultModel(provider, providers);
   return { provider, model, why };
 }
+
+/** A provider's model when none is given: the built-in default, or the one its settings name. */
+export const defaultModel = (name: ProviderName, providers?: CustomProviders): string | undefined =>
+  isBuiltin(name) ? DEFAULT_MODELS[name] : providers?.[name]?.model;
 
 /** Models grouped by family (the vendor or generation), families and models in a stable order. For pickers. */
 export function groupModels(models: readonly ModelInfo[]): { family: string; models: ModelInfo[] }[] {
