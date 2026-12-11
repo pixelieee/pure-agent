@@ -89,7 +89,7 @@ describe("start screen", () => {
   });
 
   test("piped input or output prints only the info, never the portrait", () => {
-    const r = spawnSync(process.execPath, [path.join(root, "packages/code/dist/cli.js"), "-C", root], {
+    const r = spawnSync(process.execPath, [path.join(root, "packages/code/dist/main.js"), "-C", root], {
       input: "",
       encoding: "utf8",
       env: { ...process.env, ANTHROPIC_API_KEY: "x", ANTHROPIC_BASE_URL: "", NO_COLOR: "1" },
@@ -100,7 +100,7 @@ describe("start screen", () => {
   });
 
   test("pure --banner prints the full portrait and exits", () => {
-    const r = spawnSync(process.execPath, [path.join(root, "packages/code/dist/cli.js"), "--banner"], { encoding: "utf8", timeout: 20000 });
+    const r = spawnSync(process.execPath, [path.join(root, "packages/code/dist/main.js"), "--banner"], { encoding: "utf8", timeout: 20000 });
     assert.equal(r.status, 0);
     assert.equal(r.stdout, fs.readFileSync(path.join(root, "packages/code/assets/banner.txt"), "utf8").replace(/\r/g, "").split("\n").map((l) => l.trimEnd()).join("\n").replace(/\n*$/, "\n"));
   });
