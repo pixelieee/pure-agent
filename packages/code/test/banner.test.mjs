@@ -23,11 +23,11 @@ const screen = (columns, rows, more = {}) => ({ columns, rows, theme: "dark", co
 const strip = (s) => s.replace(/\x1b\[[\d;]*m/g, "");
 
 describe("start screen", () => {
-  test("the layout follows the window: full portrait, card, or one line", () => {
-    assert.deepEqual(b.chooseLayout(120, 52), { kind: "full" });
-    assert.deepEqual(b.chooseLayout(110, 52), { kind: "full" });
-    assert.deepEqual(b.chooseLayout(109, 60), { kind: "card" }, "too narrow for the portrait");
-    assert.deepEqual(b.chooseLayout(120, 51), { kind: "card" });
+  test("the card everywhere it fits, else one line; the portrait only when asked for", () => {
+    assert.deepEqual(b.chooseLayout(200, 80), { kind: "card" }, "a tall window gets the card too");
+    assert.deepEqual(b.chooseLayout(120, 52), { kind: "card" });
+    assert.deepEqual(b.chooseLayout(110, 52, "full"), { kind: "full" });
+    assert.deepEqual(b.chooseLayout(109, 60, "full"), { kind: "card" }, "too narrow for the portrait");
     assert.deepEqual(b.chooseLayout(80, 24), { kind: "card" });
     assert.deepEqual(b.chooseLayout(60, 16), { kind: "card" });
     assert.deepEqual(b.chooseLayout(120, 15), { kind: "line" });
@@ -63,7 +63,7 @@ describe("start screen", () => {
       );
     }
     // Full portrait: the info is centred against its 45 rows.
-    const full = b.bannerLines(info, screen(120, 52), plain);
+    const full = b.bannerLines(info, screen(120, 52, { setting: "full" }), plain);
     assert.equal(full.length, 45);
     const at = full.findIndex((l) => l.includes("Pure Agent"));
     assert.equal(at, Math.floor((45 - info.length) / 2));
@@ -99,11 +99,29 @@ describe("start screen", () => {
     const narrow = b.bannerLines(info, screen(60, 20), plain);
     assert.equal(narrow[2], "│  " + b.WORDMARK[0].padEnd(53) + "  │");
     assert.ok(narrow.some((l) => /^│ {2}Pure Agent · the real pure agent +│$/.test(l)));
-    // Coloured: the same text under the escapes; the wordmark runs accent to violet.
+    // Coloured: the same text under the escapes; the wordmark runs white to gold (dark), black to deep gold (light).
     const coloured = b.bannerLines(info, screen(80, 24, { color: "truecolor" }), plain, extras);
     assert.deepEqual(coloured.map(strip), card);
-    assert.match(coloured[2], /\x1b\[38;2;122;184;255m█/);
-    assert.match(coloured[2], /\x1b\[38;2;195;166;255m▀/);
+    assert.match(coloured[2], /\x1b\[38;2;244;241;234m█/);
+    assert.match(coloured[2], /\x1b\[38;2;212;167;44m▀/);
+    assert.match(b.gradient("█", "light", "truecolor"), /\x1b\[38;2;28;28;28m█/);
+    assert.equal(b.gradient("█", "dark", "256"), "\x1b[38;5;178m█\x1b[39m", "gold");
+  });
+
+  test("the card is as wide as what it holds, up to the window", () => {
+    const short = [
+      { text: "Pure Code", note: "v0.1.0", tone: "title" },
+      { text: "gpt-6.2-sol", note: "· openai · effort high" },
+    ];
+    const card = b.bannerLines(short, screen(160, 40), plain, { tips: "? shortcuts" });
+    const w = 4 + 24 + 4 + "gpt-6.2-sol · openai · effort high".length;
+    assert.ok(
+      card.every((l) => [...l].length === w + 2),
+      card.join("\n"),
+    );
+    assert.equal(card[3], "│  " + b.WORDMARK[1].padEnd(28) + "gpt-6.2-sol · openai · effort high  │");
+    const wide = b.bannerLines(info, screen(160, 40), plain);
+    assert.equal([...wide[0]].length, 100, "at most 100 columns");
   });
 
   test("small windows get one header line, plus warnings", () => {

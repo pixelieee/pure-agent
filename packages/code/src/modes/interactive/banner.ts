@@ -1,9 +1,10 @@
 // The start screen, printed once into scrollback and never repainted.
 //
-// - full: ../assets/banner.txt, the notes site's 67x45 ASCII portrait with the session info to its right, when
-//   the window has the rows for all of it. `pure --banner` prints the portrait alone.
 // - card: a rounded box with the "PURE" wordmark (half blocks, an accent-to-violet gradient), the session info
-//   beside it, then tips and recent sessions. The usual start screen.
+//   beside it, then tips and recent sessions. The start screen in every window from 60x16, so it looks the same
+//   everywhere.
+// - full: ../assets/banner.txt, the notes site's 67x45 ASCII portrait with the session info to its right, only
+//   when asked for (PURE_BANNER=full). `pure --banner` prints the portrait alone.
 // - line: one header line, for small windows, PURE_BANNER=off and PURE_NO_BANNER.
 //
 // The portrait is shaded by density in three muted greys, for a dark or light background.
@@ -24,22 +25,22 @@ const MARK_WIDTH = 24;
 export type Layout = { kind: "full" } | { kind: "card" } | { kind: "line" };
 
 /**
- * Which start screen fits: the full portrait from 52 rows and 110 columns (PURE_BANNER=full: from 110 columns,
- * scrolling if it must), the card from 16 rows and 60 columns, else one line.
+ * Which start screen: the card from 16 rows and 60 columns, else one line. The portrait only with
+ * PURE_BANNER=full, from 110 columns (scrolling if the window is short).
  */
 export function chooseLayout(columns: number, rows: number, setting = ""): Layout {
   if (setting === "off" || setting === "small") return { kind: "line" };
-  if (columns >= FULL.width + GAP + 40 && (rows >= 52 || setting === "full")) return { kind: "full" };
+  if (setting === "full" && columns >= FULL.width + GAP + 40) return { kind: "full" };
   return rows < 16 || columns < 60 ? { kind: "line" } : { kind: "card" };
 }
 
-/** The wordmark's gradient ends: the accent, then the plan-mode violet. */
-const GRADIENT: Record<Theme, [string, string]> = { dark: ["#7AB8FF", "#C3A6FF"], light: ["#1E6BC9", "#7A4FD6"] };
+/** The wordmark's gradient ends, black, white and gold: white to gold on a dark background, black to deep gold on a light one. */
+const GRADIENT: Record<Theme, [string, string]> = { dark: ["#F4F1EA", "#D4A72C"], light: ["#1C1C1C", "#A8740F"] };
 
-/** One wordmark line in a left-to-right gradient (truecolor), the accent (256 colours), or plain. */
+/** One wordmark line in a left-to-right gradient (truecolor), gold (256 colours), or plain. */
 export function gradient(line: string, theme: Theme, mode: ColorMode): string {
   if (mode === "none") return line;
-  if (mode === "256") return `\x1b[38;5;${theme === "dark" ? 111 : 26}m${line}\x1b[39m`;
+  if (mode === "256") return `\x1b[38;5;${theme === "dark" ? 178 : 136}m${line}\x1b[39m`;
   const [a, b] = GRADIENT[theme].map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
   let out = "";
   [...line].forEach((ch, i) => {
@@ -169,19 +170,30 @@ export interface CardExtras {
 const CARD_MAX = 100;
 const MARK_GAP = 4;
 
-/** The card: a rounded box, the wordmark with the info beside it (or under it when narrow), tips, recent sessions. */
+/**
+ * The card: a rounded box, the wordmark with the info beside it (or under it when narrow), tips, recent sessions.
+ * As wide as what it holds (up to the window, and 100 columns), so no empty band on the right.
+ */
 export function cardLines(info: InfoLine[], screen: Screen, paint: Paint, extras: CardExtras = {}): string[] {
-  const outer = Math.min(screen.columns - 1, CARD_MAX);
-  const inner = outer - 2;
-  const width = inner - 4; // two columns of padding on each side
   const plain: Paint = { bold: (x) => x, gray: (x) => x, yellow: (x) => x };
+  const room = Math.min(screen.columns - 1, CARD_MAX) - 6; // the most the content may take: borders and two columns of padding a side
+  const full = (l: InfoLine) => stringWidth(infoLine({ ...l, label: undefined }, 1000, plain));
+  const infoWidth = Math.max(0, ...info.filter((l) => l.text || l.note).map(full));
+  const sideFits = room - MARK_WIDTH - MARK_GAP >= 28;
+  const want = Math.max(
+    sideFits ? MARK_WIDTH + MARK_GAP + infoWidth : Math.max(MARK_WIDTH, infoWidth),
+    extras.tips ? 8 + stringWidth(extras.tips) : 0,
+    ...(extras.recent ?? []).slice(0, 3).map((r) => 8 + stringWidth(r.title + " · " + r.when)),
+  );
+  const width = Math.max(1, Math.min(room, want));
+  const inner = width + 4;
   const row = (painted: string, shown: number) => paint.gray("│") + "  " + painted + " ".repeat(Math.max(0, width - shown)) + "  " + paint.gray("│");
   const text = (l: InfoLine, room: number) => {
     const line = { ...l, label: undefined };
     return { painted: infoLine(line, room, paint), shown: stringWidth(infoLine(line, room, plain)) };
   };
   const lines = info.filter((l) => l.text || l.note);
-  const side = width - MARK_WIDTH - MARK_GAP >= 28;
+  const side = sideFits;
   const out = [paint.gray("╭" + "─".repeat(inner) + "╮"), row("", 0)];
   if (side) {
     const room = width - MARK_WIDTH - MARK_GAP;
@@ -302,7 +314,16 @@ function colorMode(): ColorMode {
  * Print the start screen once. With a terminal on both ends, the layout that fits; otherwise (piped input or
  * output) only the info lines. Never throws.
  */
-export async function printBanner(info: InfoLine[], paint: Paint, extras: CardExtras = {}): Promise<void> {
+/**
+ * Print the start screen. With `live` (the TUI), when it is the card, it is not printed but returned: the TUI
+ * draws it at the top of its live region, laid out again for each window size, until the first output.
+ */
+export async function printBanner(
+  info: InfoLine[],
+  paint: Paint,
+  extras: CardExtras = {},
+  live = false,
+): Promise<((columns: number, rows: number) => string[]) | undefined> {
   const out = process.stdout;
   const env = process.env;
   try {
@@ -318,6 +339,8 @@ export async function printBanner(info: InfoLine[], paint: Paint, extras: CardEx
       color,
       setting: env.PURE_NO_BANNER ? "off" : env.PURE_BANNER?.toLowerCase(),
     };
+    if (live && chooseLayout(screen.columns, screen.rows, screen.setting).kind === "card")
+      return (columns, rows) => bannerLines(info, { ...screen, columns, rows }, paint, extras);
     out.write(bannerLines(info, screen, paint, extras).join("\n") + "\n");
   } catch {
     out.write(info.map((l) => l.text).join("\n") + "\n");

@@ -96,6 +96,8 @@ export interface InteractiveOptions {
   read?: (path: string) => string | undefined;
   /** The shell commands run in ("bash", "PowerShell"), for colouring them. */
   shell?: string;
+  /** The start card, drawn live (and again on resize) until the first output commits it. */
+  header?: (columns: number, rows: number) => string[];
   /** How thinking shows, from the config (PURE_THINKING wins). */
   thinking?: ThinkingView;
   /** No key for any provider: run the first-run setup, with the pure directory it may save to. */
@@ -195,11 +197,12 @@ export class Interactive {
       files: opts.cwd === undefined ? undefined : () => repoFiles(opts.cwd!),
       onUpdate: () => this.draw(),
     });
+    this.header = opts.header ?? null;
     if (opts.firstRun) this.overlay = new Setup(this.look, opts.firstRun.home, platform, (r) => void this.setupDone(r));
     this.transcript = new Transcript({
       look: this.look,
       width: () => this.width,
-      commit: (rows) => (this.screen.commit(rows, false), this.draw()),
+      commit: (rows) => (this.commitHeader(), this.screen.commit(rows, false), this.draw()),
       render: markdown,
       read: opts.read,
       shell: this.shell,
@@ -207,6 +210,17 @@ export class Interactive {
       paint: (s) => (this.shimmering ? shimmer(s, Date.now(), this.look.theme) : s),
     });
     this.transcript.thinkingView = thinkingView(env.PURE_THINKING) ?? opts.thinking ?? "full";
+  }
+
+  /** The start card while it is live; null once it is in the scrollback. */
+  private header: ((columns: number, rows: number) => string[]) | null = null;
+
+  /** Put the start card in the scrollback, at the window's size now: before the first output, or on exit. */
+  private commitHeader(): void {
+    if (!this.header) return;
+    const rows = this.header(this.term.columns, this.term.rows);
+    this.header = null;
+    this.screen.commit(rows, false);
   }
 
   private get width(): number {
@@ -248,6 +262,7 @@ export class Interactive {
     this.frames.stop();
     this.frameLog?.close();
     this.run?.run.send({ type: "interrupt" });
+    this.commitHeader();
     this.screen.render([]);
     this.screen.stop();
     this.term.stop();
@@ -609,6 +624,15 @@ export class Interactive {
     const w = this.width;
     const { theme: t, glyphs: g } = this.look;
     const rows = [...this.transcript.live(w, this.frame, this.term.rows), ""];
+    if (this.header) {
+      // The start card is part of the live region, so it follows the window; a window too short for it and
+      // the input gets it in the scrollback instead. Two blank rows go above it: some terminals (xterm.js)
+      // move the cursor down by the rows that reflow below it too, so the redraw after a shrink can start a
+      // row or two low, and what it leaves above must be blank, not a strip of the old card.
+      const head = this.header(this.term.columns, this.term.rows);
+      if (head.length + 10 > this.term.rows) this.commitHeader();
+      else rows.unshift("", "", ...head);
+    }
     if (this.run) rows.push(this.phase(this.run.start));
     for (const p of this.pending) {
       const label = p.kind === "steer" ? "steer · next step:" : "queued · after this task (↑ edits):";

@@ -40,7 +40,7 @@ function fakeRun() {
 const open = [];
 afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
 
-function setup({ cols = 100, rows = 24, replay, sessions, firstRun } = {}) {
+function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header } = {}) {
   const setups = [];
   const term = new xterm.Terminal({ cols, rows, scrollback: 500, allowProposedApi: true });
   const input = Object.assign(new EventEmitter(), { isTTY: true, setRawMode() {}, resume() {}, pause() {} });
@@ -72,6 +72,7 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun } = {}) {
     platform: "linux",
     terminal: { input, output, process: proc, pasteInterval: 0 },
     ...(firstRun ? { firstRun } : {}),
+    header,
   });
   const exited = ui.start();
   open.push(ui);
@@ -82,6 +83,12 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun } = {}) {
     tasks,
     exited,
     setups,
+    resize: async (c, r = rows) => {
+      Object.assign(output, { columns: c, rows: r });
+      term.resize(c, r);
+      output.emit("resize");
+      await new Promise((res) => setTimeout(res, 150)); // the size has to hold still for 100 ms
+    },
     type: async (s) => (input.emit("data", s), await tick(), await tick()),
     screen: async () => {
       await new Promise((r) => setTimeout(r, 25)); // a frame is at most 16 ms away
@@ -290,6 +297,21 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /∴ Thinking\n {2}weighing the options/);
     await t.type("/thinking loud\r");
     assert.match(await t.screen(), /\/thinking takes full, brief, hide/);
+  });
+
+  test("the start card is live until the first output: it follows the window, then goes into the scrollback", async () => {
+    const t = setup({ header: (cols) => [`[card ${cols}]`] });
+    assert.match(await t.screen(), /^\n\n\[card 100\]\n/);
+    await t.resize(80);
+    let s = await t.screen();
+    assert.match(s, /\[card 80\]/);
+    assert.doesNotMatch(s, /\[card 100\]/);
+    await t.type("hi\r");
+    s = await t.screen();
+    assert.match(s, /\[card 80\][\s\S]*❯ hi/, "committed above the first message");
+    assert.equal(s.match(/\[card/g).length, 1);
+    await t.resize(90);
+    assert.doesNotMatch(await t.screen(), /\[card 90\]/, "in the scrollback it stays as it was");
   });
 
   test("commands that change the agent wait for the task", async () => {
