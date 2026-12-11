@@ -35,7 +35,7 @@ The input box follows readline.
 
 | Key | Effect |
 |---|---|
-| Shift+Enter, Ctrl+J | Insert a newline |
+| Shift+Enter | Insert a newline |
 | `\` then Enter | Insert a newline (the `\` is removed); works in every terminal |
 | Left, Right, Ctrl+B, Ctrl+F | Move one character |
 | Alt+B, Alt+F, Ctrl+Left, Ctrl+Right | Move one word |
@@ -103,8 +103,8 @@ the terminal answers its query without either protocol elsewhere), the terminal 
 
 | Key | In a legacy terminal |
 |---|---|
-| Shift+Enter | Arrives as Enter: it sends. Use Ctrl+J or `\` then Enter for a newline |
-| Ctrl+Enter | Arrives as Enter (queues) or as Ctrl+J (newline). There is no steer key |
+| Shift+Enter | Arrives as Enter: it sends. Type `\` then Enter for a newline; the `?` sheet shows this |
+| Ctrl+Enter | Arrives as Enter (queues) or as Ctrl+J (ignored). There is no steer key |
 | Alt+Enter | Still works: it arrives as Esc followed by Enter |
 
 The status line hints and the `?` sheet leave out keys the terminal cannot send. Windows Terminal, kitty,

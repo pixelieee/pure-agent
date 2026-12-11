@@ -23,7 +23,8 @@ status line (the TUI). This page walks through it. [Key bindings](keybindings.md
 - **Live region.** Text still streaming, thinking, and tool calls that have not finished.
 - **Phase row.** While a task runs: a spinner, what pure is doing (`Sending`, `Thinking`, `Writing`,
   `Running <tool>`, `Waiting for approval`), the time since the task started, and output tokens so far.
-- **Input box.** Between two rules. It grows to 10 rows, then scrolls.
+- **Input box.** Between two rules. It grows to 10 rows, then scrolls. While it is empty, a hint for the
+  current permission mode sits on the bottom rule.
 - **Status line.** Left: a key hint (`? for shortcuts`, or the busy keys while a task runs). Right: the
   permission mode, `provider/model`, the effort, the share of the context window in use, and the tokens
   used in the session. The context share turns yellow from 60% and red from 85%. Items drop from the
@@ -45,7 +46,7 @@ effort, working directory, tools and approval mode.
 
 ## Writing a prompt
 
-- **Enter** sends. **Shift+Enter** or **Ctrl+J** inserts a newline. A `\` at the end of the line
+- **Enter** sends. **Shift+Enter** inserts a newline. A `\` at the end of the line
   followed by Enter also inserts a newline (the `\` is removed); this works in every terminal.
 - **Up** and **Down** move between rows of a multi-line input, and past the first or last row walk the
   prompt history. History is kept in `~/.pure/history.jsonl`; the last 1000 entries are offered.
