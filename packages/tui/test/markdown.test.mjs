@@ -59,7 +59,11 @@ describe("tui markdown", () => {
       "<b><accent>Sub</></b>",
       "The <b>bold</b>, <i>it</i>, <i>it</i>, <accent>co*de</>, <muted>gone</> and snake_case_name.",
     ]);
-    assert.deepEqual(md("Intro\n### Small `x`\ntext"), ["Intro", "", "<b>Small </b><b><accent>x</></b>", "text"], "a blank row above every heading; h3 and below bold only");
+    assert.deepEqual(
+      md("Intro\n### Small `x`\ntext"),
+      ["Intro", "", "<b>Small </b><b><accent>x</></b>", "text"],
+      "a blank row above every heading; h3 and below bold only",
+    );
     assert.deepEqual(md("See [the docs](https://x.dev/a) or <https://y.dev> or https://z.dev/p. \\*not em\\*"), [
       "See <u><accent>the docs</></u><muted> (https://x.dev/a)</> or <u><accent>https://y.dev</></u> or",
       "<u><accent>https://z.dev/p</></u>. *not em*",
@@ -96,7 +100,10 @@ describe("tui markdown", () => {
     const ascii = markdown("| a | b |\n|---|---|\n| 1 | 2 |", 30, { theme: createTheme("none", 0), glyphs: glyphs("ascii") }).map(stripAnsi);
     assert.deepEqual(ascii, ["+-----+-----+", "| a   | b   |", "+-----+-----+", "| 1   | 2   |", "+-----+-----+"]);
     const narrow = markdown("| col | text |\n|---|---|\n| 1 | " + "word ".repeat(20) + "|", 20, real).map(stripAnsi);
-    assert.ok(narrow.every((r) => stringWidth(r) <= 20), narrow.join("\n"));
+    assert.ok(
+      narrow.every((r) => stringWidth(r) <= 20),
+      narrow.join("\n"),
+    );
     assert.ok(narrow[3].endsWith("… │"), narrow[3]);
     assert.deepEqual(md("| not | a table |\nnext"), ["| not | a table |", "next"], "no separator row: plain text");
   });
@@ -119,7 +126,8 @@ describe("tui markdown", () => {
   });
 
   test("every row fits the width, with CJK and long words", () => {
-    for (const w of [20, 40, 79]) for (const r of markdown(SAMPLE + "x".repeat(200), w, real)) assert.ok(stringWidth(r) <= w, `${w}: ${stripAnsi(r)}`);
+    for (const w of [20, 40, 79])
+      for (const r of markdown(SAMPLE + "x".repeat(200), w, real)) assert.ok(stringWidth(r) <= w, `${w}: ${stripAnsi(r)}`);
     const cjk = markdown("中文段落也会按宽度正确换行", 9, real);
     assert.deepEqual(cjk, ["中文段落", "也会按宽", "度正确换", "行"]);
     const marks = markdown("先读取文件，然后**运行测试**。结果（全部通过）！", 12, real).map(stripAnsi);
@@ -129,7 +137,7 @@ describe("tui markdown", () => {
   test("streamed in any chunk sizes, the committed rows equal the whole render", () => {
     const whole = markdown(SAMPLE, 50, real);
     let seed = 7;
-    const rand = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+    const rand = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
     for (let run = 0; run < 40; run++) {
       const s = new MarkdownStream(50, real);
       const rows = [];

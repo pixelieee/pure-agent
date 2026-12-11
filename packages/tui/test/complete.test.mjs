@@ -57,7 +57,11 @@ describe("tui list", () => {
     const out = renderList(rows, s, 50, look, { numbered: true }).map(stripAnsi);
     assert.deepEqual(out, ["", "  ❯ 1. alpha (current)  the first letter of the G…", "    2. beta-longer      second", "       ↓ 1 more"]);
     for (const l of out) assert.ok(stringWidth(l) <= 50);
-    assert.equal(stripAnsi(renderList(rows, s, 34, look)[1]), "  ❯ alpha          the first lett…", "the tag goes first when the label column is short");
+    assert.equal(
+      stripAnsi(renderList(rows, s, 34, look)[1]),
+      "  ❯ alpha          the first lett…",
+      "the tag goes first when the label column is short",
+    );
     s.move(2);
     assert.deepEqual(renderList(rows, s, 40, look).map(stripAnsi).at(0), "    ↑ 1 more");
     assert.deepEqual(renderList([], s, 40, look).map(stripAnsi), ["    no matches"]);
@@ -89,7 +93,12 @@ describe("tui slash menu", () => {
   test("typing narrows fuzzily; aliases match; no match says so", () => {
     const { feed, view } = setup();
     feed("/mo");
-    assert.deepEqual(view().slice(0, 2).map((l) => l.trim().split(/\s{2,}/)[0]), ["❯ /mode [ask|edits|plan]", "/model [id]"]);
+    assert.deepEqual(
+      view()
+        .slice(0, 2)
+        .map((l) => l.trim().split(/\s{2,}/)[0]),
+      ["❯ /mode [ask|edits|plan]", "/model [id]"],
+    );
     feed("\x7f\x7fcle");
     assert.match(view()[0], /❯ \/new .*start an empty session \(\/clear\)/);
     feed("zz");

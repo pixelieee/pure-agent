@@ -35,6 +35,8 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci --ignore-scripts
+      - name: formatted (Biome; npm run format fixes it)
+        run: npx biome format
       - run: npm test
 
   workflows:

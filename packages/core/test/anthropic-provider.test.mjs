@@ -17,11 +17,15 @@ const fixture = new URL("./fixtures/anthropic-requests.json", import.meta.url);
 /** Run a two-turn task (a tool call, then text) and return every request body, as JSON text. */
 async function requests(options) {
   const client = fakeClient((n) =>
-    n === 1 ? { stop_reason: "tool_use", content: [text("Reading."), toolUse("toolu_1", "read", { path: "a.txt" })] } : { content: [text("It says alpha.")] },
+    n === 1
+      ? { stop_reason: "tool_use", content: [text("Reading."), toolUse("toolu_1", "read", { path: "a.txt" })] }
+      : { content: [text("It says alpha.")] },
   );
   const seen = [];
   const stream = client.beta.messages.stream;
-  client.beta.messages.stream = (params, opts) => (seen.push({ params: JSON.stringify(params), opts: Object.keys(opts ?? {}) }), stream(params, opts));
+  client.beta.messages.stream = (params, opts) => (
+    seen.push({ params: JSON.stringify(params), opts: Object.keys(opts ?? {}) }), stream(params, opts)
+  );
   await new Agent({ client, executor: exec, system: "You are a test.", ...options }).run([{ type: "text", text: "read a.txt" }]);
   return seen;
 }

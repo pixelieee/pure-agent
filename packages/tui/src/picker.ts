@@ -47,7 +47,10 @@ export class Picker<T> {
   private shown: PickerItem<T>[] = [];
   private height = 0;
 
-  constructor(private readonly look: Look, readonly opts: PickerOptions<T>) {
+  constructor(
+    private readonly look: Look,
+    readonly opts: PickerOptions<T>,
+  ) {
     this.list = new ListState(Math.max(1, opts.rows ?? 8));
     this.refilter();
   }
@@ -93,13 +96,31 @@ export class Picker<T> {
     this.height = Math.max(this.height, body.length);
     while (body.length < this.height) body.push("");
     lines.push(...body);
-    lines.push("  " + hints([...(this.opts.keys ?? [["↑↓", "select"], ["enter", "choose"]]), ["esc", "cancel"]], this.look));
+    lines.push(
+      "  " +
+        hints(
+          [
+            ...(this.opts.keys ?? [
+              ["↑↓", "select"],
+              ["enter", "choose"],
+            ]),
+            ["esc", "cancel"],
+          ],
+          this.look,
+        ),
+    );
     return { lines, cursor };
   }
 
   /** The list rows with a muted heading before each group's first visible row. */
   private body(width: number): string[] {
-    const rows: ListRow[] = this.shown.map((i) => ({ label: i.label, description: i.description, aside: i.aside, tag: i.current ? "(current)" : undefined, dim: i.dim }));
+    const rows: ListRow[] = this.shown.map((i) => ({
+      label: i.label,
+      description: i.description,
+      aside: i.aside,
+      tag: i.current ? "(current)" : undefined,
+      dim: i.dim,
+    }));
     const list = renderList(rows, this.list, width, this.look, { numbered: true, empty: this.opts.empty ?? "nothing matches" });
     if (!this.shown.some((i) => i.group)) return list;
     const over = rows.length > this.list.rows ? 1 : 0;
@@ -143,7 +164,12 @@ export class Picker<T> {
     }
     this.shown = shown;
     this.height = 0;
-    const current = q ? 0 : Math.max(0, shown.findIndex((i) => i.current));
+    const current = q
+      ? 0
+      : Math.max(
+          0,
+          shown.findIndex((i) => i.current),
+        );
     this.list.reset(shown.length, current);
   }
 }

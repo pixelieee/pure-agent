@@ -21,7 +21,13 @@ describe("anthropic adapter", () => {
     const p = new AnthropicProvider({ client: {} });
     const messages = [
       { role: "user", content: "hi" },
-      { role: "assistant", content: [{ type: "thinking", thinking: "t", signature: "sig" }, { type: "tool_use", id: "a", name: "read", input: { path: "x" } }] },
+      {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "t", signature: "sig" },
+          { type: "tool_use", id: "a", name: "read", input: { path: "x" } },
+        ],
+      },
       { role: "user", content: [{ type: "tool_result", tool_use_id: "a", content: "ok" }] },
     ];
     const body = p.body({ model: "m", system: "s", messages, tools: [], maxTokens: 10, effort: "high", showThinking: true, fallbacks: false });

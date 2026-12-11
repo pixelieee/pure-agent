@@ -29,23 +29,31 @@ function inline(s: string, base = 0): Cell[] {
   while (i < s.length) {
     const rest = s.slice(i);
     let m: RegExpExecArray | null;
-    if (rest[0] === "\\" && /^\\[\\`*_~[\]()#>!|-]/.test(rest)) (add(rest[1], f), (i += 2));
-    else if ((m = /^(`+)([^]*?[^`])\1(?!`)/.exec(rest))) (add(m[2].replace(/^ (.*) $/, "$1"), f | CODE), (i += m[0].length));
+    if (rest[0] === "\\" && /^\\[\\`*_~[\]()#>!|-]/.test(rest)) add(rest[1], f), (i += 2);
+    else if ((m = /^(`+)([^]*?[^`])\1(?!`)/.exec(rest))) add(m[2].replace(/^ (.*) $/, "$1"), f | CODE), (i += m[0].length);
     else if ((m = /^\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/.exec(rest))) {
       const label = inline(m[1], f | base | LINK);
       out.push(...label);
       if (label.map((c) => c.g).join("") !== m[2]) add(` (${m[2]})`, f | MUTED);
       i += m[0].length;
-    } else if ((m = /^<((?:https?|file):[^>\s]+)>/.exec(rest)) || (!/\w/.test(s[i - 1] ?? "") && (m = /^https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"]/.exec(rest))))
-      (add(m[1] ?? m[0], f | LINK), (i += m[0].length));
-    else if ((m = /^(\*\*|__|~~)(?=\S)/.exec(rest)) && (f & (m[1] === "~~" ? MUTED : BOLD)) === 0 && s.indexOf(m[1], i + 2) > i + 2 && !(m[1] === "__" && /\w/.test(s[i - 1] ?? "")))
+    } else if (
+      (m = /^<((?:https?|file):[^>\s]+)>/.exec(rest)) ||
+      (!/\w/.test(s[i - 1] ?? "") && (m = /^https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"]/.exec(rest)))
+    )
+      add(m[1] ?? m[0], f | LINK), (i += m[0].length);
+    else if (
+      (m = /^(\*\*|__|~~)(?=\S)/.exec(rest)) &&
+      (f & (m[1] === "~~" ? MUTED : BOLD)) === 0 &&
+      s.indexOf(m[1], i + 2) > i + 2 &&
+      !(m[1] === "__" && /\w/.test(s[i - 1] ?? ""))
+    )
       (f |= m[1] === "~~" ? MUTED : BOLD), (i += 2);
     else if ((m = /^(\*\*|__|~~)/.exec(rest)) && f & (m[1] === "~~" ? MUTED : BOLD) && !/\s/.test(s[i - 1]))
       (f &= ~(m[1] === "~~" ? MUTED : BOLD)), (i += 2);
     else if ((m = /^[*_](?=\S)/.exec(rest)) && !(f & ITALIC) && s.indexOf(m[0], i + 1) > i + 1 && !(m[0] === "_" && /\w/.test(s[i - 1] ?? "")))
       (f |= ITALIC), i++;
     else if (/^[*_]/.test(rest) && f & ITALIC && !/\s/.test(s[i - 1]) && !(rest[0] === "_" && /\w/.test(s[i + 1] ?? ""))) (f &= ~ITALIC), i++;
-    else (add(rest[0], f), i++);
+    else add(rest[0], f), i++;
   }
   return out;
 }
@@ -72,7 +80,7 @@ function wrapCells(cells: Cell[], width: number, hang = 0): Cell[][] {
   const cellsW = (p: Cell[]) => p.reduce((n, c) => n + c.w, 0);
   for (const p of pieces) {
     const pw = cellsW(p);
-    if (w + pw <= room()) (rows[rows.length - 1].push(...p), on.push(p), (w += pw));
+    if (w + pw <= room()) rows[rows.length - 1].push(...p), on.push(p), (w += pw);
     else if (p[0].g === " ") rows.push([]), (w = 0), (on = []);
     else if (pw <= width - hang && w > 0) {
       const moved = on.splice(kinsoku(on.map(text), text(p), width - hang));
@@ -123,7 +131,13 @@ function para(text: string, width: number, look: Look, lead = "", hang = stringW
 }
 
 /** Table cells of a `| a | b |` row; pipes escaped as `\|` stay in the cell. */
-const cellsOf = (row: string) => row.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+const cellsOf = (row: string) =>
+  row
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/(?<!\\)\|$/, "")
+    .split(/(?<!\\)\|/)
+    .map((c) => c.trim().replace(/\\\|/g, "|"));
 const SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
 /** A table in a muted box, the header bold, columns narrowed (widest first) until it fits `width`. */
@@ -143,7 +157,11 @@ function table(lines: string[], width: number, look: Look): string[] {
   };
   const bar = t.fg("muted", g.vertical);
   const line = (r: string[], head = false) =>
-    `${bar} ${r.slice(0, n).concat(Array(Math.max(0, n - r.length)).fill("")).map((c, j) => (head ? t.bold(cell(c, j)) : cell(c, j))).join(` ${bar} `)} ${bar}`;
+    `${bar} ${r
+      .slice(0, n)
+      .concat(Array(Math.max(0, n - r.length)).fill(""))
+      .map((c, j) => (head ? t.bold(cell(c, j)) : cell(c, j)))
+      .join(` ${bar} `)} ${bar}`;
   const rule = (l: string, m: string, r: string) => t.fg("muted", l + widths.map((w) => g.horizontal.repeat(w + 2)).join(m) + r);
   return [
     rule(g.topLeft, g.teeDown, g.topRight),
@@ -157,7 +175,13 @@ function table(lines: string[], width: number, look: Look): string[] {
 /** Fenced code: its language as a muted label row, then the code indented 2, highlighted. */
 function fenceRows(lang: string, lines: string[], width: number, look: Look): string[] {
   const hunks = lang === "diff" || lang === "patch" ? parseUnified(lines.join("\n")) : [];
-  const body = hunks.length ? diffView(hunks.map((h) => h.rows), width - 2, look) : highlight(lines, lang, look.theme);
+  const body = hunks.length
+    ? diffView(
+        hunks.map((h) => h.rows),
+        width - 2,
+        look,
+      )
+    : highlight(lines, lang, look.theme);
   const label = lang ? [look.theme.fg("muted", truncate(lang, width, look.glyphs.ellipsis))] : [];
   return [...label, ...body.flatMap((l) => wrap(l, width - 2)).map((l) => "  " + l)];
 }
@@ -195,7 +219,11 @@ export class MarkdownStream {
   }
 
   pending(): string[] {
-    if (this.fence) return this.space(fenceRows(this.fence.lang, this.partial ? [...this.fence.lines, safe(this.partial)] : this.fence.lines, this.full, this.look), true);
+    if (this.fence)
+      return this.space(
+        fenceRows(this.fence.lang, this.partial ? [...this.fence.lines, safe(this.partial)] : this.fence.lines, this.full, this.look),
+        true,
+      );
     const rows = this.tableLines.length ? table(this.tableLines, this.full, this.look) : [];
     const line = safe(this.partial);
     if (!line.trim()) return rows.length ? this.space(rows, true) : [];
@@ -235,11 +263,11 @@ export class MarkdownStream {
       this.fence.lines.push(l);
       return [];
     }
-    if (l.trimStart().startsWith("|")) return this.tableLines.push(l), [];
+    if (l.trimStart().startsWith("|")) return (this.tableLines.push(l), []);
     const rows = this.flushTable();
-    if (!l.trim()) return (this.gap = true), rows;
+    if (!l.trim()) return ((this.gap = true), rows);
     const open = FENCE.exec(l);
-    if (open) return (this.fence = { marker: open[1], lang: open[2].toLowerCase(), lines: [] }), rows;
+    if (open) return ((this.fence = { marker: open[1], lang: open[2].toLowerCase(), lines: [] }), rows);
     if (HEADING.test(l)) this.gap = true;
     return rows.concat(this.space(this.block(l)));
   }

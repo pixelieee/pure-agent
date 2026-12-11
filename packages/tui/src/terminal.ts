@@ -75,9 +75,15 @@ export class Terminal {
     this.pasteTimeout = opts.pasteTimeout ?? 1000;
   }
 
-  get columns(): number { return this.output.columns || 80; }
-  get rows(): number { return this.output.rows || 24; }
-  write(s: string): void { this.output.write(s); }
+  get columns(): number {
+    return this.output.columns || 80;
+  }
+  get rows(): number {
+    return this.output.rows || 24;
+  }
+  write(s: string): void {
+    this.output.write(s);
+  }
 
   start(onEvent: (e: InputEvent) => void, onResize: () => void = () => {}): void {
     if (this.active) return;

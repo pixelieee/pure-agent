@@ -58,7 +58,10 @@ export function modelItems(models: ModelChoice[], current?: string): PickerItem<
 /** A horizontal scale of effort levels, `low  medium [high] xhigh  max`, moved with ←/→. */
 export class EffortRow {
   index = 0;
-  constructor(public levels: string[] = EFFORTS, value?: string) {
+  constructor(
+    public levels: string[] = EFFORTS,
+    value?: string,
+  ) {
     this.setLevels(levels, value ?? "high");
   }
 
@@ -111,14 +114,21 @@ export class ModelPicker {
   readonly picker: Picker<ModelChoice>;
   readonly effort: EffortRow;
 
-  constructor(private readonly look: Look, opts: ModelPickerOptions) {
+  constructor(
+    private readonly look: Look,
+    opts: ModelPickerOptions,
+  ) {
     const provider = opts.models.find((m) => m.id === opts.current)?.provider ?? opts.models[0]?.provider ?? "";
     this.picker = new Picker(look, {
       title: "Select model",
       note: opts.note,
       items: modelItems(opts.models, opts.current),
       rows: opts.rows,
-      keys: [["↑↓", "model"], ["←→", "effort"], ["enter", "choose"]],
+      keys: [
+        ["↑↓", "model"],
+        ["←→", "effort"],
+        ["enter", "choose"],
+      ],
       empty: "no model matches",
       freeText: opts.freeText ? (q) => ({ value: { id: q, provider }, label: `Use "${safe(q)}" as model id`, group: "other" }) : undefined,
     });
@@ -148,7 +158,13 @@ export class ModelPicker {
 /** The effort scale on its own (`/effort`): ←→ change, Enter returns the level. */
 export class EffortPicker {
   readonly row: EffortRow;
-  constructor(private readonly look: Look, private readonly model: string, levels: string[] = EFFORTS, current?: string, private readonly disabled?: string) {
+  constructor(
+    private readonly look: Look,
+    private readonly model: string,
+    levels: string[] = EFFORTS,
+    current?: string,
+    private readonly disabled?: string,
+  ) {
     this.row = new EffortRow(levels, current);
   }
 
@@ -165,7 +181,13 @@ export class EffortPicker {
     const { theme: t } = this.look;
     const title = "  " + t.bold("Effort") + t.fg("muted", ` · ${safe(this.model)}`);
     const row = this.disabled ? "  " + t.fg("muted", this.disabled) : this.row.render(width, this.look, "");
-    const keys: [string, string][] = this.disabled ? [["esc", "close"]] : [["←→", "change"], ["enter", "apply"], ["esc", "cancel"]];
+    const keys: [string, string][] = this.disabled
+      ? [["esc", "close"]]
+      : [
+          ["←→", "change"],
+          ["enter", "apply"],
+          ["esc", "cancel"],
+        ];
     return { lines: [title, row, "  " + hints(keys, this.look)] };
   }
 }
@@ -192,14 +214,34 @@ export function age(then: number, now = Date.now()): string {
 }
 
 /** The resume picker: newest first; label is the title (else the first prompt), then age, id and prompt. */
-export function sessionPicker(look: Look, sessions: SessionChoice[], opts: { current?: string; note?: string; rows?: number; now?: number } = {}): Picker<string> {
+export function sessionPicker(
+  look: Look,
+  sessions: SessionChoice[],
+  opts: { current?: string; note?: string; rows?: number; now?: number } = {},
+): Picker<string> {
   const line = (s: string) => safe(s.replace(/\s+/g, " ").trim());
   const items = [...sessions]
     .sort((a, b) => b.updated - a.updated)
     .map((s): PickerItem<string> => {
       const prompt = line(s.firstPrompt);
       const meta = [age(s.updated, opts.now), s.id.slice(0, 8), s.turns ? `${s.turns} turns` : "", s.title ? prompt : ""];
-      return { value: s.id, label: s.title ? line(s.title) : prompt, description: meta.filter(Boolean).join(" · "), current: s.id === opts.current, search: `${s.id} ${s.title ?? ""} ${prompt}` };
+      return {
+        value: s.id,
+        label: s.title ? line(s.title) : prompt,
+        description: meta.filter(Boolean).join(" · "),
+        current: s.id === opts.current,
+        search: `${s.id} ${s.title ?? ""} ${prompt}`,
+      };
     });
-  return new Picker(look, { title: "Resume a session", note: opts.note, items, rows: opts.rows, keys: [["↑↓", "select"], ["enter", "resume"]], empty: "no session matches" });
+  return new Picker(look, {
+    title: "Resume a session",
+    note: opts.note,
+    items,
+    rows: opts.rows,
+    keys: [
+      ["↑↓", "select"],
+      ["enter", "resume"],
+    ],
+    empty: "no session matches",
+  });
 }

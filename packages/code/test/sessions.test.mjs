@@ -14,7 +14,10 @@ const cli = path.join(root, "packages/code/dist/main.js");
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-sess-")));
 
 const user = (content) => ({ type: "user", content });
-const answer = (text) => ({ type: "model_response", message: { role: "assistant", content: [{ type: "text", text }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } } });
+const answer = (text) => ({
+  type: "model_response",
+  message: { role: "assistant", content: [{ type: "text", text }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } },
+});
 const done = { type: "done", stopReason: "end_turn", turns: 1, result: "", usage: {} };
 
 describe("session store", () => {
@@ -23,13 +26,30 @@ describe("session store", () => {
     const store = new SessionStore(home, home);
     store.save("20261201-0900-aaaa", [user("first   task\nwith lines"), answer("ok"), done], "ark/m", 1);
     await new Promise((r) => setTimeout(r, 5));
-    store.save("20261202-0900-bbbb", [user([{ type: "text", text: "second" }, { type: "text", text: "plan note" }]), answer("ok"), done, user("more"), done], "openai/x", 2);
+    store.save(
+      "20261202-0900-bbbb",
+      [
+        user([
+          { type: "text", text: "second" },
+          { type: "text", text: "plan note" },
+        ]),
+        answer("ok"),
+        done,
+        user("more"),
+        done,
+      ],
+      "openai/x",
+      2,
+    );
     store.save("20261203-0900-cccc", [], "ark/m", 3); // an empty conversation is not saved
     const list = store.list();
-    assert.deepEqual(list.map((m) => [m.id, m.title, m.turns, m.model]), [
-      ["20261202-0900-bbbb", "second", 2, "openai/x"],
-      ["20261201-0900-aaaa", "first task with lines", 1, "ark/m"],
-    ]);
+    assert.deepEqual(
+      list.map((m) => [m.id, m.title, m.turns, m.model]),
+      [
+        ["20261202-0900-bbbb", "second", 2, "openai/x"],
+        ["20261201-0900-aaaa", "first task with lines", 1, "ark/m"],
+      ],
+    );
     assert.equal(store.find("2")?.id, "20261201-0900-aaaa");
     assert.equal(store.find("20261202")?.id, "20261202-0900-bbbb");
     assert.equal(store.find("2026"), undefined, "an ambiguous prefix finds nothing");
@@ -37,7 +57,10 @@ describe("session store", () => {
     if (process.platform !== "win32") assert.equal(fs.statSync(store.file("20261201-0900-aaaa")).mode & 0o777, 0o600);
     // A damaged sidecar hides only that session.
     fs.writeFileSync(path.join(store.dir, "20261201-0900-aaaa.meta.json"), "{");
-    assert.deepEqual(store.list().map((m) => m.id), ["20261202-0900-bbbb"]);
+    assert.deepEqual(
+      store.list().map((m) => m.id),
+      ["20261202-0900-bbbb"],
+    );
     // Another directory has its own list.
     assert.deepEqual(new SessionStore(home, path.join(home, "other")).list(), []);
   });
@@ -50,10 +73,32 @@ describe("session store", () => {
   });
 
   test("replay splits model turns back into text and tool calls and keeps the last tasks", () => {
-    const turn = { type: "model_response", message: { content: [{ type: "text", text: "Reading." }, { type: "tool_use", id: "t1", name: "read", input: { path: "a" } }] } };
-    const log = [user("one"), answer("1"), done, user("two"), turn, { type: "tool_result", id: "t1", name: "read", output: "x", isError: false }, done];
-    assert.deepEqual(replay(log).map((e) => e.type), ["user", "text", "model_response", "user", "text", "tool_call", "model_response", "tool_result"]);
-    assert.deepEqual(replay(log, 1).map((e) => e.type), ["user", "text", "tool_call", "model_response", "tool_result"]);
+    const turn = {
+      type: "model_response",
+      message: {
+        content: [
+          { type: "text", text: "Reading." },
+          { type: "tool_use", id: "t1", name: "read", input: { path: "a" } },
+        ],
+      },
+    };
+    const log = [
+      user("one"),
+      answer("1"),
+      done,
+      user("two"),
+      turn,
+      { type: "tool_result", id: "t1", name: "read", output: "x", isError: false },
+      done,
+    ];
+    assert.deepEqual(
+      replay(log).map((e) => e.type),
+      ["user", "text", "model_response", "user", "text", "tool_call", "model_response", "tool_result"],
+    );
+    assert.deepEqual(
+      replay(log, 1).map((e) => e.type),
+      ["user", "text", "tool_call", "model_response", "tool_result"],
+    );
   });
 });
 
@@ -65,7 +110,18 @@ const server = http.createServer((req, res) => {
   req.on("end", () => {
     const n = JSON.parse(body).messages.length;
     const events = [
-      { type: "message_start", message: { id: "m", type: "message", role: "assistant", model: "x", content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 1 } } },
+      {
+        type: "message_start",
+        message: {
+          id: "m",
+          type: "message",
+          role: "assistant",
+          model: "x",
+          content: [],
+          stop_reason: null,
+          usage: { input_tokens: 1, output_tokens: 1 },
+        },
+      },
       { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
       { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `saw ${n}` } },
       { type: "content_block_stop", index: 0 },
@@ -85,7 +141,21 @@ describe("pure -c", () => {
   const run = (args, home, cwd) =>
     new Promise((resolve) => {
       const child = spawn(process.execPath, [cli, "-C", cwd, ...args], {
-        env: { ...process.env, ARK_API_KEY: "", ARK_BASE_URL: "", VOLCENGINE_API_KEY: "", OPENAI_API_KEY: "", OPENAI_BASE_URL: "", PURE_PROVIDER: "", PURE_MODEL: "", ANTHROPIC_MODEL: "", ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL, NO_COLOR: "1", PURE_HOME: home },
+        env: {
+          ...process.env,
+          ARK_API_KEY: "",
+          ARK_BASE_URL: "",
+          VOLCENGINE_API_KEY: "",
+          OPENAI_API_KEY: "",
+          OPENAI_BASE_URL: "",
+          PURE_PROVIDER: "",
+          PURE_MODEL: "",
+          ANTHROPIC_MODEL: "",
+          ANTHROPIC_API_KEY: "test-key",
+          ANTHROPIC_BASE_URL: baseURL,
+          NO_COLOR: "1",
+          PURE_HOME: home,
+        },
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "";

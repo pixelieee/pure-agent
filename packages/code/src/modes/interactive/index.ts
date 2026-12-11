@@ -61,7 +61,11 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
     [
       { text: "Pure Code", note: version(), tone: "title" },
       { text: "" },
-      { label: "model", text: session.model, note: `· ${session.providerName} · ${anthropicCompat ? "effort not sent" : `effort ${session.effort}`}` },
+      {
+        label: "model",
+        text: session.model,
+        note: `· ${session.providerName} · ${anthropicCompat ? "effort not sent" : `effort ${session.effort}`}`,
+      },
       { label: "cwd", text: safe(session.agent.executor.cwd), elide: "middle" },
       { text: approvals(ctx), tone: ctx.allowed.size > 1 ? "warn" : "muted" },
       ...(session.providerName !== "anthropic"
@@ -69,7 +73,13 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
         : [
             ...(baseURL() ? [{ label: "api", text: safe(baseURL()!) }] : []),
             ...(compat ? [{ text: COMPAT_NOTE, tone: "muted" as const }] : []),
-            ...(credentials || firstRun ? [] : [warn("no credentials found — to fix, either:"), warn("  set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN)"), warn("  or run: ant auth login")]),
+            ...(credentials || firstRun
+              ? []
+              : [
+                  warn("no credentials found — to fix, either:"),
+                  warn("  set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN)"),
+                  warn("  or run: ant auth login"),
+                ]),
           ]),
       ...(useTui ? [] : [{ text: "" }, { text: "type / for commands · Ctrl+C interrupts", tone: "muted" as const }]),
     ],
@@ -82,7 +92,10 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   if (useTui) return runTui(ctx, firstRun);
   const out = printOutput(ctx);
   /** Command output on the line prompt: as printed, notes grey or yellow. */
-  const lineOut: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: (text, tone) => console.log(tone === "warning" ? c.yellow(text) : c.gray(text)) };
+  const lineOut: CommandOutput = {
+    print: (...lines) => lines.forEach((l) => console.log(l)),
+    note: (text, tone) => console.log(tone === "warning" ? c.yellow(text) : c.gray(text)),
+  };
   for (;;) {
     let line: string;
     console.log();
@@ -135,7 +148,10 @@ async function runTui(ctx: ModeContext, firstRun = false): Promise<never> {
         const out = [];
         if (keep) {
           const file = saveCredential(pureHome(), variable, key);
-          out.push(`saved ${variable} to ${tilde(file)}` + (process.platform === "win32" ? " (in your user profile)" : " with permissions 0600, so only you can read it"));
+          out.push(
+            `saved ${variable} to ${tilde(file)}` +
+              (process.platform === "win32" ? " (in your user profile)" : " with permissions 0600, so only you can read it"),
+          );
         } else out.push(`${variable} is set for this session only; nothing was written to disk`);
         if (!switchModel(ctx, quiet, `${name}/${DEFAULT_MODELS[name]}`, true)) throw new Error(`cannot use ${variable}`);
         remember(quiet, { provider: name, model: session.model });
@@ -165,7 +181,8 @@ async function runTui(ctx: ModeContext, firstRun = false): Promise<never> {
           return undefined;
         }
       },
-      historyFile: path.join(env.PURE_HOME || path.join(os.homedir(), ".pure"), "history.jsonl"), mode: opt.yes || (allowed.has("write") && allowed.has("exec")) ? "auto" : allowed.has("write") ? "accept-edits" : (config.mode ?? "ask"),
+      historyFile: path.join(env.PURE_HOME || path.join(os.homedir(), ".pure"), "history.jsonl"),
+      mode: opt.yes || (allowed.has("write") && allowed.has("exec")) ? "auto" : allowed.has("write") ? "accept-edits" : (config.mode ?? "ask"),
       theme: config.theme,
       thinking: config.thinking,
       ...(firstRun ? { firstRun: { home: pureHome() } } : {}),

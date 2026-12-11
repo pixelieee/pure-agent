@@ -102,9 +102,7 @@ export class AnthropicProvider implements Provider {
         ...(m.line ? { family: m.line } : {}),
         ...(m.max_input_tokens ? { contextWindow: m.max_input_tokens } : {}),
         ...(m.max_tokens ? { maxOutputTokens: m.max_tokens } : {}),
-        ...(effort?.supported
-          ? { efforts: ANTHROPIC_EFFORTS.filter((l) => effort[l]?.supported) }
-          : {}),
+        ...(effort?.supported ? { efforts: ANTHROPIC_EFFORTS.filter((l) => effort[l]?.supported) } : {}),
       });
     }
     return out;

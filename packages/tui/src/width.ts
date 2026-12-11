@@ -132,7 +132,12 @@ export function kinsoku(pieces: string[], next: string, room: number): number {
  * sequences are kept, so styles opened before the cut still close after it.
  */
 export function truncate(s: string, max: number, ellipsis = "…"): string {
-  if (stringWidth(s) <= max) return s.includes("\t") ? tokens(s).map((t) => t.text).join("") : s;
+  if (stringWidth(s) <= max)
+    return s.includes("\t")
+      ? tokens(s)
+          .map((t) => t.text)
+          .join("")
+      : s;
   const room = max - stringWidth(ellipsis);
   if (room < 0) return "";
   let out = "";

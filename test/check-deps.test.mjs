@@ -50,7 +50,7 @@ describe("check-deps", () => {
       'let t: typeof import("@pure-agent/core");',
       '// import x from "@pure-agent/tui";',
       ' * import y from "@pure-agent/tui";',
-      'const s = "import z from \'@pure-agent/tui\'";',
+      "const s = \"import z from '@pure-agent/tui'\";",
     ].join("\n");
     assert.deepEqual(importsOf(text), [
       { spec: "node:fs", line: 1 },

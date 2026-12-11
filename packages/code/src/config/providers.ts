@@ -21,7 +21,10 @@ export interface Selection {
 export function selectProvider(flags: { provider?: string; model?: string }, env: Env, anthropicCredentials: boolean): Selection {
   const fromFlag = splitModel(flags.model);
   const fromEnv = splitModel(env.PURE_MODEL || undefined);
-  for (const [name, value] of [["--provider", flags.provider], ["PURE_PROVIDER", env.PURE_PROVIDER]] as const)
+  for (const [name, value] of [
+    ["--provider", flags.provider],
+    ["PURE_PROVIDER", env.PURE_PROVIDER],
+  ] as const)
     if (value && !isProvider(value)) throw new Error(`${name} must be one of ${PROVIDERS.join(", ")} (got "${value}")`);
   if (flags.provider && fromFlag.provider && flags.provider !== fromFlag.provider)
     throw new Error(`--provider ${flags.provider} and -m ${flags.model} name different providers`);
@@ -62,7 +65,8 @@ export function groupModels(models: readonly ModelInfo[]): { family: string; mod
 }
 
 /** 1048576 → "1M", 262144 → "256k". */
-export const tokens = (n: number): string => (n >= 1 << 20 && n % (1 << 20) === 0 ? `${n / (1 << 20)}M` : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1024)}k`);
+export const tokens = (n: number): string =>
+  n >= 1 << 20 && n % (1 << 20) === 0 ? `${n / (1 << 20)}M` : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1024)}k`;
 
 /** One line per model, under a line per family: id, context window, effort levels. */
 export function modelLines(models: readonly ModelInfo[], current?: string): string[] {

@@ -68,7 +68,12 @@ function agentFor(protocol: string): http.Agent {
 }
 
 /** One request, as a fetch Response. The connect timeout covers TCP, a proxy tunnel and TLS; not the wait for headers. */
-function request(url: URL, init: { method: string; headers: Record<string, string>; body?: string }, signal: AbortSignal, connectTimeoutMs: number): Promise<Response> {
+function request(
+  url: URL,
+  init: { method: string; headers: Record<string, string>; body?: string },
+  signal: AbortSignal,
+  connectTimeoutMs: number,
+): Promise<Response> {
   return new Promise((resolve, reject) => {
     const lib = url.protocol === "http:" ? http : https;
     const req = lib.request(url, { method: init.method, headers: init.headers, agent: agentFor(url.protocol), signal }, (res) => {
@@ -76,7 +81,13 @@ function request(url: URL, init: { method: string; headers: Record<string, strin
       for (const [k, v] of Object.entries(res.headers)) for (const x of Array.isArray(v) ? v : v === undefined ? [] : [v]) headers.append(k, x);
       const empty = res.statusCode === 204 || res.statusCode === 205 || res.statusCode === 304;
       if (empty) res.resume();
-      resolve(new Response(empty ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>), { status: res.statusCode ?? 0, statusText: res.statusMessage, headers }));
+      resolve(
+        new Response(empty ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>), {
+          status: res.statusCode ?? 0,
+          statusText: res.statusMessage,
+          headers,
+        }),
+      );
     });
     const timer = setTimeout(() => req.destroy(Object.assign(new Error("connect timeout"), { code: "CONNECT_TIMEOUT" })), connectTimeoutMs);
     req.on("socket", (socket) => {
@@ -99,7 +110,12 @@ export function warm(opts: HttpOptions): Promise<void> {
   const origin = new URL(opts.baseURL).origin;
   const run = async () => {
     try {
-      const res = await send({ ...opts, maxRetries: 0 }, "/models", { method: "GET", warmUp: true }, { signal: AbortSignal.timeout(60_000), emit: () => {} });
+      const res = await send(
+        { ...opts, maxRetries: 0 },
+        "/models",
+        { method: "GET", warmUp: true },
+        { signal: AbortSignal.timeout(60_000), emit: () => {} },
+      );
       await res.arrayBuffer();
     } catch {
       // only a head start: the real call reports any problem
@@ -167,7 +183,12 @@ const retryableStatus = (s: number) => s === 408 || s === 409 || s === 429 || s 
  * retried with capped, jittered backoff (honouring retry-after up to a minute), and each retry is announced
  * with a `retry` event. Nothing is retried once a response is accepted, so streamed output is never repeated.
  */
-export async function send(opts: HttpOptions, path: string, init: { method?: string; body?: unknown; warmUp?: boolean }, ctx: Pick<SampleContext, "signal" | "emit">): Promise<Response> {
+export async function send(
+  opts: HttpOptions,
+  path: string,
+  init: { method?: string; body?: unknown; warmUp?: boolean },
+  ctx: Pick<SampleContext, "signal" | "emit">,
+): Promise<Response> {
   const attempts = 1 + (opts.maxRetries ?? 3);
   const url = new URL(opts.baseURL.replace(/\/+$/, "") + path);
   const headers: Record<string, string> = { accept: "application/json, text/event-stream", ...opts.headers };

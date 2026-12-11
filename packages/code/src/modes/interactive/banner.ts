@@ -17,11 +17,7 @@ const GAP = 3; // between the art and the info
 const FULL = { width: 67, height: 45 };
 
 /** "PURE" in half blocks: three rows that read as six, sharp in any font with box-drawing glyphs. */
-export const WORDMARK = [
-  "██▀▀▄ ██  ██ ██▀▀▄ ██▀▀▀",
-  "██▄▄▀ ██  ██ ██▄▄▀ ██▀▀",
-  "██    ▀█▄▄█▀ ██ ▀▄ ██▄▄▄",
-];
+export const WORDMARK = ["██▀▀▄ ██  ██ ██▀▀▄ ██▀▀▀", "██▄▄▀ ██  ██ ██▄▄▀ ██▀▀", "██    ▀█▄▄█▀ ██ ▀▄ ██▄▄▄"];
 const MARK_WIDTH = 24;
 
 export type Layout = { kind: "full" } | { kind: "card" } | { kind: "line" };
@@ -258,7 +254,11 @@ export async function printPortrait(): Promise<void> {
   const out = process.stdout;
   const color = colorMode();
   const theme = color === "none" || !out.isTTY ? "dark" : await detectTheme();
-  out.write(portrait({ kind: "full" }).map((l) => shade(l, theme, out.isTTY ? color : "none")).join("\n") + "\n");
+  out.write(
+    portrait({ kind: "full" })
+      .map((l) => shade(l, theme, out.isTTY ? color : "none"))
+      .join("\n") + "\n",
+  );
 }
 
 /**

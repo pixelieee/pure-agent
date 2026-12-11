@@ -23,8 +23,7 @@ export function ownThinking(b: ContentBlock, protocol: string): string | undefin
  * messages so far), so ids are unique across the conversation even when a model reuses its own (kimi-k3 sends
  * `read_file_0` every turn). Results are matched by these ids, never by the provider's.
  */
-export const callId = (messages: readonly Message[], n: number): string =>
-  `call_${messages.filter((m) => m.role === "assistant").length + 1}_${n}`;
+export const callId = (messages: readonly Message[], n: number): string => `call_${messages.filter((m) => m.role === "assistant").length + 1}_${n}`;
 
 /** Text of a tool result's content (a string, or text blocks). */
 export function resultText(content: unknown): string {
@@ -71,7 +70,11 @@ export interface Draft {
 export function toMessage(protocol: string, draft: Draft, messages: readonly Message[]): ModelMessage {
   const content: unknown[] = [];
   if (draft.thinking || draft.thinkingState)
-    content.push({ type: "thinking", thinking: draft.thinking, signature: `${FOREIGN}${protocol}${draft.thinkingState ? ":" + draft.thinkingState : ""}` });
+    content.push({
+      type: "thinking",
+      thinking: draft.thinking,
+      signature: `${FOREIGN}${protocol}${draft.thinkingState ? ":" + draft.thinkingState : ""}`,
+    });
   if (draft.text) content.push({ type: "text", text: draft.text, citations: null });
   draft.calls.forEach((c, n) => content.push({ type: "tool_use", id: callId(messages, n), name: c.name, input: parseArgs(c.args) }));
   return {
@@ -91,4 +94,3 @@ export function toMessage(protocol: string, draft: Draft, messages: readonly Mes
     },
   } as unknown as ModelMessage;
 }
-

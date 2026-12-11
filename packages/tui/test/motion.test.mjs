@@ -36,7 +36,10 @@ describe("tui motion", () => {
     f.stop();
     const gaps = times.slice(1).map((t, i) => t - times[i]);
     assert.ok(times.length >= 3 && times.length <= 11, `${times.length} frames`);
-    assert.ok(gaps.every((g) => g >= 14), gaps.join(" ")); // timers may fire a hair early
+    assert.ok(
+      gaps.every((g) => g >= 14),
+      gaps.join(" "),
+    ); // timers may fire a hair early
   });
 
   test("reveal: a burst drains in about 250 ms at a steady rate", () => {
@@ -127,7 +130,10 @@ describe("tui motion", () => {
     const seen = [];
     for (let i = 0; i < 20; i++) (now += 16), t.tick(now), seen.push(glimpse().length);
     assert.ok(seen[0] > 0 && seen[0] < 10, `starts small: ${seen}`);
-    assert.ok(seen.every((n, i) => i === 0 || n >= seen[i - 1]), "only grows");
+    assert.ok(
+      seen.every((n, i) => i === 0 || n >= seen[i - 1]),
+      "only grows",
+    );
     assert.ok(new Set(seen).size >= 10, `grows over many frames: ${seen}`);
     assert.equal(glimpse(), "Let ones = x. Then hundreds = x + 2, tens = 2x.");
     assert.ok(!t.revealing);
@@ -144,11 +150,17 @@ describe("tui motion", () => {
     const t = new Transcript({ look, width: () => 40, commit: (rows) => committed.push(...rows.map(stripAnsi)), now: () => now });
     t.thinkingView = "brief";
     const env = (event) => ({ agent: "agent", time: now, event });
-    t.push(env({ type: "thinking", delta: "First I read the file.\nThen I check the tests, which take a while to run because there are many of them.\n" }));
+    t.push(
+      env({ type: "thinking", delta: "First I read the file.\nThen I check the tests, which take a while to run because there are many of them.\n" }),
+    );
     now = 4200;
     const live = t.live(40, 0, 9).map(stripAnsi);
     assert.equal(live[1], "∴ Thinking");
-    assert.deepEqual(live.slice(2), ["  Then I check the tests, which take a", "  while to run because there are many of", "  them."], "the newest three rows, wrapped");
+    assert.deepEqual(
+      live.slice(2),
+      ["  Then I check the tests, which take a", "  while to run because there are many of", "  them."],
+      "the newest three rows, wrapped",
+    );
     assert.equal(t.live(40, 0, 60).length, 2 + 4, "a tall window shows more, up to 8");
     assert.deepEqual(committed, [], "nothing in the transcript yet");
     t.thinkingView = "hide";

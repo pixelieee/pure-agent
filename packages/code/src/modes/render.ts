@@ -68,14 +68,21 @@ export function previewCall(call: ToolCall): string {
   const clip = (lines: string[], max = 30) => (lines.length > max ? [...lines.slice(0, max), c.gray(`  … ${lines.length - max} more lines`)] : lines);
   if (call.name === "edit" && typeof o.old_text === "string") {
     const diff = [
-      ...String(o.old_text).split("\n").map((l) => c.red(`  - ${l}`)),
-      ...String(o.new_text ?? "").split("\n").map((l) => c.green(`  + ${l}`)),
+      ...String(o.old_text)
+        .split("\n")
+        .map((l) => c.red(`  - ${l}`)),
+      ...String(o.new_text ?? "")
+        .split("\n")
+        .map((l) => c.green(`  + ${l}`)),
     ];
     return `${c.bold(`edit ${o.path}`)}${o.replace_all ? c.gray(" (all occurrences)") : ""}\n${clip(diff).join("\n")}`;
   }
   if (call.name === "write" && typeof o.content === "string") {
     const lines = String(o.content).split("\n");
-    return `${c.bold(`write ${o.path}`)} ${c.gray(`(${lines.length} lines)`)}\n${clip(lines.map((l) => c.green(`  + ${l}`)), 15).join("\n")}`;
+    return `${c.bold(`write ${o.path}`)} ${c.gray(`(${lines.length} lines)`)}\n${clip(
+      lines.map((l) => c.green(`  + ${l}`)),
+      15,
+    ).join("\n")}`;
   }
   if (call.name === "shell") {
     // Everything that will run is shown; nothing is clipped. Only padding is shortened, because
@@ -171,7 +178,9 @@ export class PrettyRenderer {
         if (ev.stopReason !== "end_turn") this.out(c.yellow(`[stopped: ${ev.stopReason}]`) + "\n");
         const u = ev.usage;
         this.out(
-          c.gray(`· ${ev.turns} turn${ev.turns === 1 ? "" : "s"} · in ${u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens} (cached ${u.cacheReadTokens}) · out ${u.outputTokens}`) + "\n",
+          c.gray(
+            `· ${ev.turns} turn${ev.turns === 1 ? "" : "s"} · in ${u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens} (cached ${u.cacheReadTokens}) · out ${u.outputTokens}`,
+          ) + "\n",
         );
         return;
       }

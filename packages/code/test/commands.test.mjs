@@ -6,7 +6,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, test } from "node:test";
 
 const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../dist");
-const { COMMANDS, closest, commonPrefix, complete, matchCommands, parseLine, typedName } = await import(pathToFileURL(path.join(dist, "commands/parse.js")).href);
+const { COMMANDS, closest, commonPrefix, complete, matchCommands, parseLine, typedName } = await import(
+  pathToFileURL(path.join(dist, "commands/parse.js")).href
+);
 const { attachMenu } = await import(pathToFileURL(path.join(dist, "modes/interactive/menu.js")).href);
 
 describe("slash commands", () => {
@@ -18,8 +20,14 @@ describe("slash commands", () => {
 
   test("matching by prefix", () => {
     assert.equal(matchCommands("").length, COMMANDS.length);
-    assert.deepEqual(matchCommands("e").map((c) => c.name), ["effort", "exit"]);
-    assert.deepEqual(matchCommands("ST").map((c) => c.name), ["status"]);
+    assert.deepEqual(
+      matchCommands("e").map((c) => c.name),
+      ["effort", "exit"],
+    );
+    assert.deepEqual(
+      matchCommands("ST").map((c) => c.name),
+      ["status"],
+    );
     assert.deepEqual(matchCommands("x"), []);
   });
 

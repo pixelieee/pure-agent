@@ -2,16 +2,39 @@
 //   npm run build && node packages/tui/examples/input.mjs
 // PURE_THEME=dark|light|ansi|none picks the palette (default: ask the terminal). Ctrl+C quits.
 import {
-  Completer, createTheme, detectColorLevel, detectGlyphs, detectSyncOutput, Editor, glyphs, hints, pickTheme, repoFiles, Screen, spread, Terminal,
+  Completer,
+  createTheme,
+  detectColorLevel,
+  detectGlyphs,
+  detectSyncOutput,
+  Editor,
+  glyphs,
+  hints,
+  pickTheme,
+  repoFiles,
+  Screen,
+  spread,
+  Terminal,
 } from "../dist/index.js";
 
 const term = new Terminal();
 let ready = false; // keys that arrive while the background is being asked for are dropped
-term.start((e) => onEvent(e), () => draw());
+term.start(
+  (e) => onEvent(e),
+  () => draw(),
+);
 const background = await term.queryBackground();
-const theme = createTheme(pickTheme(process.env.PURE_THEME ?? "auto", process.env, background), detectColorLevel(process.env, !!process.stdout.isTTY));
+const theme = createTheme(
+  pickTheme(process.env.PURE_THEME ?? "auto", process.env, background),
+  detectColorLevel(process.env, !!process.stdout.isTTY),
+);
 const g = glyphs(detectGlyphs(process.env, process.platform));
-const screen = new Screen({ write: (s) => term.write(s), columns: () => term.columns, rows: () => term.rows, sync: detectSyncOutput(process.env, process.platform) });
+const screen = new Screen({
+  write: (s) => term.write(s),
+  columns: () => term.columns,
+  rows: () => term.rows,
+  sync: detectSyncOutput(process.env, process.platform),
+});
 const editor = new Editor({ theme, glyphs: g, placeholder: "Ask mode: edits and commands ask first (shift+tab to cycle)" });
 // The same shape as the cli's command registry (packages/code/src/commands.ts).
 const COMMANDS = [
@@ -26,7 +49,12 @@ const COMMANDS = [
   { name: "copy", args: "[n]", description: "copy the last reply, or its n-th code block" },
   { name: "exit", description: "quit", aliases: ["quit"] },
 ];
-const menu = new Completer(editor, { look: { theme, glyphs: g }, commands: () => COMMANDS, files: () => repoFiles(process.cwd()), onUpdate: () => draw() });
+const menu = new Completer(editor, {
+  look: { theme, glyphs: g },
+  commands: () => COMMANDS,
+  files: () => repoFiles(process.cwd()),
+  onUpdate: () => draw(),
+});
 const hint = (pairs) => hints(pairs, { theme, glyphs: g });
 
 function draw() {
@@ -36,10 +64,19 @@ function draw() {
   const left = menu.open
     ? ""
     : editor.escArmed
-    ? theme.fg("muted", "esc again to clear")
-    : editor.mode === "shell"
-      ? hint([["enter", "run"], ["backspace", "leave shell mode"]])
-      : hint([["enter", "send"], ["ctrl+j", "newline"], ["@", "files"], ["!", "shell"], ["esc esc", "clear"]]);
+      ? theme.fg("muted", "esc again to clear")
+      : editor.mode === "shell"
+        ? hint([
+            ["enter", "run"],
+            ["backspace", "leave shell mode"],
+          ])
+        : hint([
+            ["enter", "send"],
+            ["ctrl+j", "newline"],
+            ["@", "files"],
+            ["!", "shell"],
+            ["esc esc", "clear"],
+          ]);
   screen.render([...lines, ...menu.render(width), spread(" " + left, theme.fg("muted", `ask ${g.separator} demo `), width)], cursor);
 }
 

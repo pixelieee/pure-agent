@@ -16,12 +16,19 @@ if (!version) throw new Error("not an EastAsianWidth.txt file");
 
 const width = new Map(); // code point -> "W" | "A"
 // Unassigned code points in these blocks default to W (header of EastAsianWidth.txt).
-for (const [a, b] of [[0x3400, 0x4dbf], [0x4e00, 0x9fff], [0xf900, 0xfaff], [0x20000, 0x2fffd], [0x30000, 0x3fffd]])
+for (const [a, b] of [
+  [0x3400, 0x4dbf],
+  [0x4e00, 0x9fff],
+  [0xf900, 0xfaff],
+  [0x20000, 0x2fffd],
+  [0x30000, 0x3fffd],
+])
   for (let cp = a; cp <= b; cp++) width.set(cp, "W");
 for (const line of text.split("\n")) {
   const m = /^([0-9A-F]+)(?:\.\.([0-9A-F]+))?\s*;\s*(\w+)/.exec(line);
   if (!m) continue;
-  const a = parseInt(m[1], 16), b = m[2] ? parseInt(m[2], 16) : a;
+  const a = parseInt(m[1], 16),
+    b = m[2] ? parseInt(m[2], 16) : a;
   const v = m[3] === "W" || m[3] === "F" ? "W" : m[3] === "A" ? "A" : null;
   for (let cp = a; cp <= b; cp++) v ? width.set(cp, v) : width.delete(cp);
 }

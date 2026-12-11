@@ -30,7 +30,13 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     },
   };
 
-  emit({ type: "ready", provider: session.providerName, model: session.model, cwd: session.agent.executor.cwd, tools: session.agent.tools.map((t) => t.name) });
+  emit({
+    type: "ready",
+    provider: session.providerName,
+    model: session.model,
+    cwd: session.agent.executor.cwd,
+    tools: session.agent.tools.map((t) => t.name),
+  });
   const lines = readline.createInterface({ input: process.stdin, terminal: false });
   let running: Promise<unknown> | null = null;
   for await (const line of lines) {

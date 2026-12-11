@@ -109,7 +109,8 @@ export class ApprovalPrompt {
     const { theme: t, glyphs: g } = this.look;
     const { name, input } = this.request;
     const path = safe(field(input, "path"));
-    const question = name === "shell" ? "Run this command?" : name === "edit" ? `Edit ${path}?` : name === "write" ? `Write ${path}?` : `Allow ${safe(name)}?`;
+    const question =
+      name === "shell" ? "Run this command?" : name === "edit" ? `Edit ${path}?` : name === "write" ? `Write ${path}?` : `Allow ${safe(name)}?`;
     let preview: string[];
     if (name === "shell") {
       const cmd = safe(field(input, "command")).split("\n");
@@ -126,12 +127,29 @@ export class ApprovalPrompt {
     });
     const hint =
       this.reason !== null
-        ? hints([["enter", "send"], ["esc", "deny without a reason"]], this.look)
-        : hints([["y", "yes"], ["a", "always"], ["n", "no"], ["↑↓", "move"], ["esc", "deny"]], this.look);
+        ? hints(
+            [
+              ["enter", "send"],
+              ["esc", "deny without a reason"],
+            ],
+            this.look,
+          )
+        : hints(
+            [
+              ["y", "yes"],
+              ["a", "always"],
+              ["n", "no"],
+              ["↑↓", "move"],
+              ["esc", "deny"],
+            ],
+            this.look,
+          );
 
     const room = Math.max(1, maxRows - options.length - 5);
     if (preview.length > room) preview = [...preview.slice(0, room - 1), t.fg("muted", `  ${g.ellipsis} ${preview.length - room + 1} more lines`)];
-    const rows = [t.fg("rule", g.horizontal.repeat(width)), t.bold(question), ...preview, "", ...options, "", "  " + hint].map((r) => truncate(r, width, g.ellipsis));
+    const rows = [t.fg("rule", g.horizontal.repeat(width)), t.bold(question), ...preview, "", ...options, "", "  " + hint].map((r) =>
+      truncate(r, width, g.ellipsis),
+    );
     if (this.reason === null) return { rows };
     const row = rows.length - 3;
     return { rows, cursor: { row, col: Math.min(width, stringWidth(rows[row])) } };

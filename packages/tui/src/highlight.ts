@@ -89,15 +89,54 @@ const LANGS: Record<string, Lang> = {
     nocase: true,
   },
   yaml: { keywords: words("true false null yes no on off"), line: ["#"], strings: ['"', "'"] },
-  c: { keywords: words(C_KEYWORDS), types: words("int char float double long short unsigned signed bool string auto size_t"), caps: true, line: ["//"], block: ["/*", "*/"], strings: ['"', "'"] },
+  c: {
+    keywords: words(C_KEYWORDS),
+    types: words("int char float double long short unsigned signed bool string auto size_t"),
+    caps: true,
+    line: ["//"],
+    block: ["/*", "*/"],
+    strings: ['"', "'"],
+  },
 };
 
 const ALIASES: Record<string, string> = {
-  js: "ts", javascript: "ts", typescript: "ts", tsx: "ts", jsx: "ts", mjs: "ts", cjs: "ts", mts: "ts", cts: "ts",
-  jsonc: "json", json5: "json", python: "py", py3: "py", rust: "rs", golang: "go",
-  bash: "sh", zsh: "sh", shell: "sh", console: "sh", shellsession: "sh", powershell: "ps1", pwsh: "ps1", ps: "ps1",
-  yml: "yaml", h: "c", cpp: "c", "c++": "c", cc: "c", hpp: "c", java: "c", cs: "c", csharp: "c", kotlin: "c", kt: "c", swift: "c",
-  markdown: "md", patch: "diff",
+  js: "ts",
+  javascript: "ts",
+  typescript: "ts",
+  tsx: "ts",
+  jsx: "ts",
+  mjs: "ts",
+  cjs: "ts",
+  mts: "ts",
+  cts: "ts",
+  jsonc: "json",
+  json5: "json",
+  python: "py",
+  py3: "py",
+  rust: "rs",
+  golang: "go",
+  bash: "sh",
+  zsh: "sh",
+  shell: "sh",
+  console: "sh",
+  shellsession: "sh",
+  powershell: "ps1",
+  pwsh: "ps1",
+  ps: "ps1",
+  yml: "yaml",
+  h: "c",
+  cpp: "c",
+  "c++": "c",
+  cc: "c",
+  hpp: "c",
+  java: "c",
+  cs: "c",
+  csharp: "c",
+  kotlin: "c",
+  kt: "c",
+  swift: "c",
+  markdown: "md",
+  patch: "diff",
 };
 
 /** The highlighter's name for a fence tag or file extension (`TypeScript`, `tsx`, `.py`), if it has one. */
@@ -127,7 +166,15 @@ export class Highlighter {
   line(s: string): string {
     const t = this.theme;
     if (this.id === "diff")
-      return /^(\+\+\+|---|diff |index )/.test(s) ? t.bold(s) : s[0] === "+" ? t.fg("diffAdd", s) : s[0] === "-" ? t.fg("diffDel", s) : s.startsWith("@@") ? t.fg("accent", s) : s;
+      return /^(\+\+\+|---|diff |index )/.test(s)
+        ? t.bold(s)
+        : s[0] === "+"
+          ? t.fg("diffAdd", s)
+          : s[0] === "-"
+            ? t.fg("diffDel", s)
+            : s.startsWith("@@")
+              ? t.fg("accent", s)
+              : s;
     if (this.id === "md") return /^#{1,6} /.test(s) ? t.bold(s) : s;
     const L = this.lang;
     if (!L) return s;
@@ -147,8 +194,8 @@ export class Highlighter {
       const c = s[i];
       const rest = s.slice(i);
       let m: RegExpExecArray | null;
-      if (startsAt(s, i, L.line) && !(L.vars && /[$\w]/.test(s[i - 1] ?? ""))) (paint("synComment", rest), (i = s.length));
-      else if (this.id === "py" && c === "@" && (m = /^@[\w.]+/.exec(rest))) (paint("synFunction", m[0]), (i += m[0].length));
+      if (startsAt(s, i, L.line) && !(L.vars && /[$\w]/.test(s[i - 1] ?? ""))) paint("synComment", rest), (i = s.length);
+      else if (this.id === "py" && c === "@" && (m = /^@[\w.]+/.exec(rest))) paint("synFunction", m[0]), (i += m[0].length);
       else if (L.block && s.startsWith(L.block[0], i)) close(L.block[1], "synComment", i + L.block[0].length);
       else if (startsAt(s, i, L.strings)) {
         const d = startsAt(s, i, L.strings)!;
@@ -159,8 +206,8 @@ export class Highlighter {
           paint(this.id === "json" && /^\s*:/.test(s.slice(j + 1)) ? "synType" : "synString", s.slice(i, j + 1));
           i = Math.min(s.length, j + 1);
         }
-      } else if (L.vars && c === "$" && (m = /^\$(?:\{[^}]*\}|[\w:]+|[?#@*!$0-9])/.exec(rest))) (paint("synType", m[0]), (i += m[0].length));
-      else if (/[\d]/.test(c) && !/[\w$]/.test(s[i - 1] ?? "") && (m = NUMBER.exec(rest))) (paint("synNumber", m[0]), (i += m[0].length));
+      } else if (L.vars && c === "$" && (m = /^\$(?:\{[^}]*\}|[\w:]+|[?#@*!$0-9])/.exec(rest))) paint("synType", m[0]), (i += m[0].length);
+      else if (/[\d]/.test(c) && !/[\w$]/.test(s[i - 1] ?? "") && (m = NUMBER.exec(rest))) paint("synNumber", m[0]), (i += m[0].length);
       else if ((m = IDENT.exec(rest)) && !/[\w$]/.test(s[i - 1] ?? "")) {
         // Hyphens belong to names only in PowerShell cmdlets and YAML keys.
         const word = this.id === "ps1" || this.id === "yaml" ? m[0] : m[0].replace(/-.*/, "");
@@ -177,7 +224,7 @@ export class Highlighter {
                 : null;
         paint(token, word);
         i += word.length;
-      } else (paint(null, c), i++);
+      } else paint(null, c), i++;
     }
     return out;
   }

@@ -30,7 +30,8 @@ export function fakeClient(script) {
                 const t = setTimeout(resolve, step.delay ?? 0);
                 opts.signal?.addEventListener("abort", () => (clearTimeout(t), reject(new Error("Request was aborted."))), { once: true });
               });
-              for (const b of msg.content) if (b.type === "text") yield { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: b.text } };
+              for (const b of msg.content)
+                if (b.type === "text") yield { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: b.text } };
             },
             finalMessage: async () => msg,
           };
@@ -63,7 +64,8 @@ export async function stubServer(handler) {
       if (step.sse) {
         res.writeHead(step.status ?? 200, { "content-type": "text/event-stream", ...step.headers });
         // Objects with a Responses-style `type` also get an `event:` line, as OpenAI sends them.
-        for (const ev of step.sse) res.write(`${typeof ev?.type === "string" ? `event: ${ev.type}\n` : ""}data: ${typeof ev === "string" ? ev : JSON.stringify(ev)}\n\n`);
+        for (const ev of step.sse)
+          res.write(`${typeof ev?.type === "string" ? `event: ${ev.type}\n` : ""}data: ${typeof ev === "string" ? ev : JSON.stringify(ev)}\n\n`);
         if (step.cut) return setTimeout(() => res.socket.destroy(), 20);
         return res.end();
       }

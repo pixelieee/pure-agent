@@ -13,9 +13,11 @@
   "scripts": {
     "build": "tsc -b packages/ai packages/core packages/tui packages/team packages/code packages/bench",
     "clean": "tsc -b --clean packages/ai packages/core packages/tui packages/team packages/code packages/bench",
+    "format": "biome format --write",
     "test": "npm run build && node --test --test-timeout=60000 packages/*/test/*.test.mjs test/*.test.mjs"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@types/node": "^22.0.0",
     "@xterm/headless": "6.0.0",
     "typescript": "^5.6.0",

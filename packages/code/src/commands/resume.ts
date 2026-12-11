@@ -12,9 +12,13 @@ export const resume: SlashCommand = {
     const all = session.store.list();
     if (!arg) {
       if (!all.length) return out.print(c.gray("no saved sessions for this directory yet"));
-      all.slice(0, 15).forEach((m, i) =>
-        out.print(`${String(i + 1).padStart(2)}. ${c.gray(age(m.updated).padEnd(9))} ${safe(m.title) || c.gray("(empty)")} ${c.gray(`· ${m.turns} task${m.turns === 1 ? "" : "s"} · ${safe(m.model)}`)}`),
-      );
+      all
+        .slice(0, 15)
+        .forEach((m, i) =>
+          out.print(
+            `${String(i + 1).padStart(2)}. ${c.gray(age(m.updated).padEnd(9))} ${safe(m.title) || c.gray("(empty)")} ${c.gray(`· ${m.turns} task${m.turns === 1 ? "" : "s"} · ${safe(m.model)}`)}`,
+          ),
+        );
       return out.print(c.gray("/resume <n> continues one; pure -c continues the latest"));
     }
     const meta = session.store.find(arg);

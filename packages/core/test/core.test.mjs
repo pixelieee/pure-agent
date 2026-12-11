@@ -133,7 +133,15 @@ describe("agent loop", () => {
   test("tool loop, permission gate, history, request shape", async () => {
     const client = fakeClient((n) =>
       n === 1
-        ? { stop_reason: "tool_use", content: [text("Let me look."), toolUse("t1", "read", { path: "src/a.ts" }), toolUse("t2", "write", { path: "new.txt", content: "x" }), toolUse("t3", "read", { nope: 1 })] }
+        ? {
+            stop_reason: "tool_use",
+            content: [
+              text("Let me look."),
+              toolUse("t1", "read", { path: "src/a.ts" }),
+              toolUse("t2", "write", { path: "new.txt", content: "x" }),
+              toolUse("t3", "read", { nope: 1 }),
+            ],
+          }
         : { content: [text("Done.")] },
     );
     const asked = [];
@@ -151,7 +159,10 @@ describe("agent loop", () => {
     assert.equal(results.find((e) => e.id === "t1").isError, false);
     assert.match(results.find((e) => e.id === "t2").output, /Permission denied/);
     assert.match(results.find((e) => e.id === "t3").output, /path is required/);
-    assert.deepEqual(agent.history.map((m) => m.role), ["user", "assistant", "user", "assistant"]);
+    assert.deepEqual(
+      agent.history.map((m) => m.role),
+      ["user", "assistant", "user", "assistant"],
+    );
     assert.deepEqual(agent.history[2].content.map((b) => b.tool_use_id).sort(), ["t1", "t2", "t3"]);
     assert.ok(events.every((e, i) => e.seq === i && e.agent === "agent"));
     const req = client.requests[0];
@@ -202,12 +213,22 @@ describe("agent loop", () => {
 
   test("replay reproduces a run without the API or side effects", async () => {
     const client = fakeClient((n) =>
-      n === 1 ? { stop_reason: "tool_use", content: [toolUse("w1", "write", { path: "replayed.txt", content: "v1" })] } : { content: [text("wrote it")] },
+      n === 1
+        ? { stop_reason: "tool_use", content: [toolUse("w1", "write", { path: "replayed.txt", content: "v1" })] }
+        : { content: [text("wrote it")] },
     );
     const live = new Agent({ client, executor: exec });
     await live.run("write it");
     fs.rmSync(path.join(dir, "replayed.txt"));
-    const dead = { beta: { messages: { stream() { throw new Error("no API in replay"); } } } };
+    const dead = {
+      beta: {
+        messages: {
+          stream() {
+            throw new Error("no API in replay");
+          },
+        },
+      },
+    };
     const replay = new Agent({ client: dead, executor: exec, replay: { log: live.log } });
     const r = await replay.run("write it");
     assert.equal(r.result, "wrote it");
@@ -267,7 +288,9 @@ describe("agent loop", () => {
 
   test("only a literal true approves, from a gate function or an approve input", async () => {
     const writeOnce = (name) =>
-      fakeClient((n) => (n === 1 ? { stop_reason: "tool_use", content: [toolUse("w1", "write", { path: name, content: "x" })] } : { content: [text("ok")] }));
+      fakeClient((n) =>
+        n === 1 ? { stop_reason: "tool_use", content: [toolUse("w1", "write", { path: name, content: "x" })] } : { content: [text("ok")] },
+      );
     // A gate that returns a truthy non-boolean.
     await new Agent({ client: writeOnce("g.txt"), executor: exec, canUseTool: () => "yes" }).run("go");
     assert.equal(fs.existsSync(path.join(dir, "g.txt")), false);
@@ -311,7 +334,12 @@ describe("nesting", () => {
         ? { stop_reason: "tool_use", content: ["A", "B", "C"].map((t, i) => toolUse("w" + i, "worker", { task: t })) }
         : { content: [text("merged")] },
     );
-    const lead = new Agent({ name: "lead", client: parentClient, executor: exec, tools: [worker.asTool({ name: "worker", description: "does work" })] });
+    const lead = new Agent({
+      name: "lead",
+      client: parentClient,
+      executor: exec,
+      tools: [worker.asTool({ name: "worker", description: "does work" })],
+    });
     const envs = [];
     const t0 = Date.now();
     const r = await lead.run("split it", { onEvent: (e) => envs.push(e) });
@@ -321,15 +349,22 @@ describe("nesting", () => {
     assert.equal(worker.log.length, 0);
     const paths = new Set(envs.map((e) => e.agent));
     assert.deepEqual([...paths].sort(), ["lead", "lead/worker#1", "lead/worker#2", "lead/worker#3"]);
-    assert.ok(envs.every((e, i) => e.seq === i), "seq is renumbered in the parent stream");
+    assert.ok(
+      envs.every((e, i) => e.seq === i),
+      "seq is renumbered in the parent stream",
+    );
   });
 
   test("approvals reach nested agents", async () => {
     const subClient = fakeClient((n) =>
-      n === 1 ? { stop_reason: "tool_use", content: [toolUse("n1", "write", { path: "nested.txt", content: "z" })] } : { content: [text("sub done")] },
+      n === 1
+        ? { stop_reason: "tool_use", content: [toolUse("n1", "write", { path: "nested.txt", content: "z" })] }
+        : { content: [text("sub done")] },
     );
     const worker = new Agent({ client: subClient, executor: exec, canUseTool: "ask" });
-    const leadClient = fakeClient((n) => (n === 1 ? { stop_reason: "tool_use", content: [toolUse("L1", "worker", { task: "go" })] } : { content: [text("ok")] }));
+    const leadClient = fakeClient((n) =>
+      n === 1 ? { stop_reason: "tool_use", content: [toolUse("L1", "worker", { task: "go" })] } : { content: [text("ok")] },
+    );
     const lead = new Agent({ client: leadClient, executor: exec, tools: [worker.asTool({ name: "worker", description: "w" })] });
     const run = lead.stream("go");
     let asked;
@@ -348,7 +383,9 @@ describe("nesting", () => {
   const shellWorker = (file, opts = {}) =>
     new Agent({
       client: fakeClient((_, p) =>
-        p.messages.length === 1 ? { stop_reason: "tool_use", content: [toolUse("sh1", "shell", { command: `echo x > ${file}` })] } : { content: [text("ran")] },
+        p.messages.length === 1
+          ? { stop_reason: "tool_use", content: [toolUse("sh1", "shell", { command: `echo x > ${file}` })] }
+          : { content: [text("ran")] },
       ),
       executor: exec,
       tools: [shell],
@@ -356,7 +393,9 @@ describe("nesting", () => {
     });
   const delegate = (worker, opts) =>
     new Agent({
-      client: fakeClient((n) => (n === 1 ? { stop_reason: "tool_use", content: [toolUse("L1", "worker", { task: "go" })] } : { content: [text("ok")] })),
+      client: fakeClient((n) =>
+        n === 1 ? { stop_reason: "tool_use", content: [toolUse("L1", "worker", { task: "go" })] } : { content: [text("ok")] },
+      ),
       executor: exec,
       tools: [worker.asTool({ name: "worker", description: "w" })],
       ...opts,
@@ -433,7 +472,8 @@ describe("nesting", () => {
   });
 
   test("asTool's permission is the highest among the worker's tools", () => {
-    const perm = (tools) => new Agent({ client: fakeClient(() => ({ content: [] })), executor: exec, tools }).asTool({ name: "w", description: "w" }).permission;
+    const perm = (tools) =>
+      new Agent({ client: fakeClient(() => ({ content: [] })), executor: exec, tools }).asTool({ name: "w", description: "w" }).permission;
     assert.equal(perm([]), "read");
     assert.equal(perm([read, grep]), "read");
     assert.equal(perm([read, write]), "write");
@@ -443,8 +483,10 @@ describe("nesting", () => {
 
   test("a worker tool with a missing or unknown permission counts as exec", () => {
     const perm = (permission) =>
-      new Agent({ client: fakeClient(() => ({ content: [] })), executor: exec, tools: [read, { ...write, name: "odd", permission }] }).asTool({ name: "w", description: "w" })
-        .permission;
+      new Agent({ client: fakeClient(() => ({ content: [] })), executor: exec, tools: [read, { ...write, name: "odd", permission }] }).asTool({
+        name: "w",
+        description: "w",
+      }).permission;
     assert.equal(perm(undefined), "exec");
     assert.equal(perm("admin"), "exec");
     assert.equal(perm("write"), "write");
@@ -468,7 +510,9 @@ describe("nesting", () => {
       },
     };
     const worker = new Agent({
-      client: fakeClient((_, p) => (p.messages.length === 1 ? { stop_reason: "tool_use", content: [toolUse("n1", "note", {})] } : { content: [text("done")] })),
+      client: fakeClient((_, p) =>
+        p.messages.length === 1 ? { stop_reason: "tool_use", content: [toolUse("n1", "note", {})] } : { content: [text("done")] },
+      ),
       executor: exec,
       tools: [note],
     });

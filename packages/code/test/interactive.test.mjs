@@ -67,12 +67,21 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun } = {}) {
     setup: async (r) => (setups.push(r), [`key for ${r.provider} taken`]),
     efforts: () => ["low", "high", "max"],
   };
-  const ui = new Interactive(host, { env: { TERM: "xterm-256color", COLORTERM: "truecolor" }, platform: "linux", terminal: { input, output, process: proc, pasteInterval: 0 }, ...(firstRun ? { firstRun } : {}) });
+  const ui = new Interactive(host, {
+    env: { TERM: "xterm-256color", COLORTERM: "truecolor" },
+    platform: "linux",
+    terminal: { input, output, process: proc, pasteInterval: 0 },
+    ...(firstRun ? { firstRun } : {}),
+  });
   const exited = ui.start();
   open.push(ui);
   const tick = () => new Promise((r) => setTimeout(r, 5));
   return {
-    ui, runs, tasks, exited, setups,
+    ui,
+    runs,
+    tasks,
+    exited,
+    setups,
     type: async (s) => (input.emit("data", s), await tick(), await tick()),
     screen: async () => {
       await new Promise((r) => setTimeout(r, 25)); // a frame is at most 16 ms away
@@ -99,7 +108,10 @@ describe("cli interactive", () => {
     await t.type("hello");
     await t.type("\r");
     assert.deepEqual(t.tasks, ["hello"]);
-    assert.match(await t.screen(), /❯ hello[\s\S]*\n[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\n─+\n❯[\s\S]*\nenter queue · ctrl\+enter steer · alt\+enter interrupt & send · esc stop/);
+    assert.match(
+      await t.screen(),
+      /❯ hello[\s\S]*\n[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\n─+\n❯[\s\S]*\nenter queue · ctrl\+enter steer · alt\+enter interrupt & send · esc stop/,
+    );
     t.runs[0].push({ type: "text", delta: "Hi there." });
     t.runs[0].push({ type: "model_response", message: { usage: { input_tokens: 9000, output_tokens: 1000 } } });
     t.runs[0].end();
@@ -138,7 +150,10 @@ describe("cli interactive", () => {
     run.push(CALL);
     run.push(ASK);
     const s = await t.screen();
-    assert.match(s, /Run this command\?\n {2}\$ git diff --stat\n\n❯ 1\. Yes\n {2}2\. Yes, always for 'git diff' this session\n {2}3\. No, tell pure why/);
+    assert.match(
+      s,
+      /Run this command\?\n {2}\$ git diff --stat\n\n❯ 1\. Yes\n {2}2\. Yes, always for 'git diff' this session\n {2}3\. No, tell pure why/,
+    );
     assert.doesNotMatch(s, /Ask anything/);
     assert.doesNotMatch(s, /enter queue/, "the busy keys give way to the prompt's own");
     await t.type("a");
@@ -189,11 +204,17 @@ describe("cli interactive", () => {
     await t.type("first\r");
     await t.type("also this\x1b[13;5u"); // Ctrl+Enter (kitty)
     await t.type("and that\x1b[27;5;13~"); // Ctrl+Enter (modifyOtherKeys)
-    assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "also this" }, { type: "steer", content: "and that" }]);
+    assert.deepEqual(t.runs[0].sent, [
+      { type: "steer", content: "also this" },
+      { type: "steer", content: "and that" },
+    ]);
     await t.type("then x\r");
     await t.type("then y\r");
     let s = await t.screen();
-    assert.match(s, /\n {2}↳ steer · next step: also this\n {2}↳ steer · next step: and that\n {2}↳ queued · after this task: then x\n {2}↳ queued · after this task: then y\n─/);
+    assert.match(
+      s,
+      /\n {2}↳ steer · next step: also this\n {2}↳ steer · next step: and that\n {2}↳ queued · after this task: then x\n {2}↳ queued · after this task: then y\n─/,
+    );
     t.runs[0].push({ type: "user", content: "also this", steer: true });
     s = await t.screen();
     assert.doesNotMatch(s, /next step: also this/);
@@ -299,7 +320,10 @@ describe("cli interactive", () => {
     const t = setup({ rows: 30 });
     await t.type("/model\r");
     let s = await t.screen();
-    assert.match(s, /Select model +3 models\n {2}Filter:[\s\S]*ark · deepseek\n {2}❯ 1\. test-model \(current\) +1M ctx +low\/high\/max[\s\S]*openai\n[\s\S]*gpt-6\.2-astra +400k ctx +low–xhigh/);
+    assert.match(
+      s,
+      /Select model +3 models\n {2}Filter:[\s\S]*ark · deepseek\n {2}❯ 1\. test-model \(current\) +1M ctx +low\/high\/max[\s\S]*openai\n[\s\S]*gpt-6\.2-astra +400k ctx +low–xhigh/,
+    );
     assert.match(s, /Effort +low +\[high\] +max/);
     await t.type("astra");
     await t.type(`${ESC}[C`); // → raises the effort to xhigh
@@ -325,10 +349,16 @@ describe("cli interactive", () => {
   test("first run: provider, then a key pasted for this session, then the model picker", async () => {
     const t = setup({ rows: 30, firstRun: { home: "/h/.pure" } });
     let s = await t.screen();
-    assert.match(s, /Welcome to pure · no API key found +step 1 of 2\n {2}❯ 1\. Volcengine Ark +ARK_API_KEY\n {4}2\. OpenAI +OPENAI_API_KEY\n {4}3\. Anthropic +ANTHROPIC_API_KEY/);
+    assert.match(
+      s,
+      /Welcome to pure · no API key found +step 1 of 2\n {2}❯ 1\. Volcengine Ark +ARK_API_KEY\n {4}2\. OpenAI +OPENAI_API_KEY\n {4}3\. Anthropic +ANTHROPIC_API_KEY/,
+    );
     await t.type("2");
     s = await t.screen();
-    assert.match(s, /How should pure get OPENAI_API_KEY\?[\s\S]*I'll set OPENAI_API_KEY myself +recommended[\s\S]*for this session only +nothing is written to disk[\s\S]*save it +to ~\/\.pure, readable only by you \(0600\)\n {2}↑↓ select · enter choose · esc cancel/);
+    assert.match(
+      s,
+      /How should pure get OPENAI_API_KEY\?[\s\S]*I'll set OPENAI_API_KEY myself +recommended[\s\S]*for this session only +nothing is written to disk[\s\S]*save it +to ~\/\.pure, readable only by you \(0600\)\n {2}↑↓ select · enter choose · esc cancel/,
+    );
     await t.type("2");
     await t.type("\x1b[200~sk-test 123\x1b[201~");
     s = await t.screen();

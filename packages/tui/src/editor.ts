@@ -100,12 +100,12 @@ export class Editor {
 
   handle(e: InputEvent): EditorResult {
     if (e.kind === "reply") return null;
-    if (e.kind === "paste") return this.paste(e.text), { kind: "handled" };
+    if (e.kind === "paste") return (this.paste(e.text), { kind: "handled" });
     const id = keyId(e);
     if (id !== "escape") this.lastEsc = -Infinity;
     if (id === "escape") {
       if (this.empty) return null;
-      if (!this.escArmed) return (this.lastEsc = this.opts.now()), null;
+      if (!this.escArmed) return ((this.lastEsc = this.opts.now()), null);
       this.history.push(this.serialized());
       this.clear();
       return { kind: "handled" };
@@ -120,35 +120,76 @@ export class Editor {
     if (lineEnd < 0) lineEnd = this.text.length;
     switch (id) {
       case "enter":
-        if (this.text[this.cursor - 1] === "\\") return this.cut(this.cursor - 1, this.cursor), this.insert("\n"), { kind: "handled" };
+        if (this.text[this.cursor - 1] === "\\") return (this.cut(this.cursor - 1, this.cursor), this.insert("\n"), { kind: "handled" });
         return this.submit();
       case "shift+enter": // one newline key (and \ then Enter); Ctrl+Enter and Alt+Enter are the caller's
         this.insert("\n");
         break;
-      case "backspace": case "ctrl+h":
+      case "backspace":
+      case "ctrl+h":
         if (this.cursor === 0 && this.text === "" && this.mode === "shell") this.mode = "prompt";
         else this.cut(this.prev(this.cursor), this.cursor);
         break;
-      case "delete": case "ctrl+d":
+      case "delete":
+      case "ctrl+d":
         if (this.empty && id === "ctrl+d") return null;
         this.cut(this.cursor, this.next(this.cursor));
         break;
-      case "left": case "ctrl+b": this.move(this.prev(this.cursor)); break;
-      case "right": case "ctrl+f": this.move(this.next(this.cursor)); break;
-      case "alt+b": case "ctrl+left": this.move(this.wordLeft(this.cursor)); break;
-      case "alt+f": case "ctrl+right": this.move(this.wordRight(this.cursor)); break;
-      case "home": case "ctrl+a": this.move(lineStart); break;
-      case "end": case "ctrl+e": this.move(lineEnd); break;
-      case "ctrl+home": this.move(0); break;
-      case "ctrl+end": this.move(this.text.length); break;
-      case "ctrl+k": this.kill(this.cursor, lineEnd === this.cursor ? Math.min(lineEnd + 1, this.text.length) : lineEnd); break;
-      case "ctrl+u": this.kill(lineStart === this.cursor ? Math.max(0, lineStart - 1) : lineStart, this.cursor); break;
-      case "ctrl+w": case "alt+backspace": case "ctrl+backspace": this.kill(this.wordLeft(this.cursor), this.cursor); break;
-      case "alt+d": this.kill(this.cursor, this.wordRight(this.cursor)); break;
-      case "ctrl+y": this.insert(this.killed); break;
-      case "up": case "ctrl+p": return this.vertical(-1);
-      case "down": case "ctrl+n": return this.vertical(1);
-      default: return null;
+      case "left":
+      case "ctrl+b":
+        this.move(this.prev(this.cursor));
+        break;
+      case "right":
+      case "ctrl+f":
+        this.move(this.next(this.cursor));
+        break;
+      case "alt+b":
+      case "ctrl+left":
+        this.move(this.wordLeft(this.cursor));
+        break;
+      case "alt+f":
+      case "ctrl+right":
+        this.move(this.wordRight(this.cursor));
+        break;
+      case "home":
+      case "ctrl+a":
+        this.move(lineStart);
+        break;
+      case "end":
+      case "ctrl+e":
+        this.move(lineEnd);
+        break;
+      case "ctrl+home":
+        this.move(0);
+        break;
+      case "ctrl+end":
+        this.move(this.text.length);
+        break;
+      case "ctrl+k":
+        this.kill(this.cursor, lineEnd === this.cursor ? Math.min(lineEnd + 1, this.text.length) : lineEnd);
+        break;
+      case "ctrl+u":
+        this.kill(lineStart === this.cursor ? Math.max(0, lineStart - 1) : lineStart, this.cursor);
+        break;
+      case "ctrl+w":
+      case "alt+backspace":
+      case "ctrl+backspace":
+        this.kill(this.wordLeft(this.cursor), this.cursor);
+        break;
+      case "alt+d":
+        this.kill(this.cursor, this.wordRight(this.cursor));
+        break;
+      case "ctrl+y":
+        this.insert(this.killed);
+        break;
+      case "up":
+      case "ctrl+p":
+        return this.vertical(-1);
+      case "down":
+      case "ctrl+n":
+        return this.vertical(1);
+      default:
+        return null;
     }
     return { kind: "handled" };
   }
@@ -193,7 +234,7 @@ export class Editor {
     const s = raw.replace(ANSI, "").replace(/\r\n?/g, "\n").replace(/\t/g, "    ").replace(UNSAFE, "");
     const lines = s.split("\n").length;
     // A one-line paste into an empty box is typed text (conhost's paste-burst detection sends fast typing this way).
-    if (this.empty && lines === 1 && s.startsWith("!")) return (this.mode = "shell"), this.insert(s.slice(1));
+    if (this.empty && lines === 1 && s.startsWith("!")) return ((this.mode = "shell"), this.insert(s.slice(1)));
     if (lines <= this.opts.pasteLines && s.length <= this.opts.pasteChars) return this.insert(s);
     const base = `pasted ${lines > 1 ? `${lines} lines` : `${s.length.toLocaleString("en-US")} chars`}`;
     let label = `[${base}]`;
@@ -311,7 +352,7 @@ export class Editor {
   }
 
   private chips(): [number, number][] {
-    return this.stops(), this.stopsFor.chips;
+    return (this.stops(), this.stopsFor.chips);
   }
 
   /** Offsets the cursor may rest on: grapheme boundaries outside chips. */

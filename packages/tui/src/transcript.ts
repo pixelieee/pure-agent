@@ -3,8 +3,23 @@
 // running tool cards) is drawn by `live()` on every frame. The event types mirror @pure-agent/core's
 // Envelope structurally, so this package does not depend on core.
 import {
-  assistantText, duration, editHunks, errorBlock, GUTTER, interruptNotice, plainText, safe, thinkingBlock, thinkingRows, toolCard, turnFooter, userBlock, wordWrap,
-  type Look, type TextRenderer, type ToolCardData,
+  assistantText,
+  duration,
+  editHunks,
+  errorBlock,
+  GUTTER,
+  interruptNotice,
+  plainText,
+  safe,
+  thinkingBlock,
+  thinkingRows,
+  toolCard,
+  turnFooter,
+  userBlock,
+  wordWrap,
+  type Look,
+  type TextRenderer,
+  type ToolCardData,
 } from "./blocks.js";
 import { Reveal } from "./motion.js";
 
@@ -186,7 +201,10 @@ export class Transcript {
     if (agent !== this.root) return;
     switch (e.type) {
       case "user":
-        if (!e.steer) (this.turn = { start: time, files: new Set(), commands: 0 }), (this.out = { real: 0, estimate: 0 }), (this.stage = { kind: "sending", since: time });
+        if (!e.steer)
+          (this.turn = { start: time, files: new Set(), commands: 0 }),
+            (this.out = { real: 0, estimate: 0 }),
+            (this.stage = { kind: "sending", since: time });
         this.flushText();
         this.user(textOf(e.content), e.steer ? "steer" : this.queuedNext ? "queued" : undefined);
         if (!e.steer) this.queuedNext = false;
@@ -250,7 +268,13 @@ export class Transcript {
         this.speaking = false;
         if (e.stopReason === "interrupted") this.block(interruptNotice(this.o.look));
         else if (STOPPED[e.stopReason]) this.note(`Stopped: ${STOPPED[e.stopReason]}`, "warning");
-        this.block(turnFooter({ ms: this.turn.start < 0 ? 0 : time - this.turn.start, files: this.turn.files.size, commands: this.turn.commands }, this.o.look, this.o.width()));
+        this.block(
+          turnFooter(
+            { ms: this.turn.start < 0 ? 0 : time - this.turn.start, files: this.turn.files.size, commands: this.turn.commands },
+            this.o.look,
+            this.o.width(),
+          ),
+        );
         return;
     }
   }
@@ -259,7 +283,8 @@ export class Transcript {
   flush(): void {
     this.endThinking(this.now());
     this.flushText();
-    for (const c of this.cards.splice(0)) this.commitCard({ ...c, state: c.state === "denied" ? "denied" : "error", output: c.output ?? "Cancelled" });
+    for (const c of this.cards.splice(0))
+      this.commitCard({ ...c, state: c.state === "denied" ? "denied" : "error", output: c.output ?? "Cancelled" });
   }
 
   /** An error the run ended with. */
@@ -286,12 +311,24 @@ export class Transcript {
       if (!(view === "full" && th.headed)) rows.push("", t.fg("muted", t.italic(`${g.thinking} Thinking`)));
       // full: the line being written (the finished ones are in the transcript); brief: the latest rows, a third of
       // the window at most, so the answer and the tool cards stay in view.
-      const n = view === "full" ? (Number.isFinite(height) ? Math.max(3, height - 4) : Infinity) : Math.max(3, Math.min(8, Number.isFinite(height) ? Math.floor(height / 3) : 6));
+      const n =
+        view === "full"
+          ? Number.isFinite(height)
+            ? Math.max(3, height - 4)
+            : Infinity
+          : Math.max(3, Math.min(8, Number.isFinite(height) ? Math.floor(height / 3) : 6));
       const text = view === "full" ? th.shown.slice(th.done) : th.shown.slice(-width * n * 2);
-      if (view !== "hide") rows.push(...thinkingRows(text.replace(/^\n+/, ""), width, this.o.look).filter((r, i, a) => r || (i > 0 && i < a.length - 1)).slice(-n));
+      if (view !== "hide")
+        rows.push(
+          ...thinkingRows(text.replace(/^\n+/, ""), width, this.o.look)
+            .filter((r, i, a) => r || (i > 0 && i < a.length - 1))
+            .slice(-n),
+        );
     }
-    if (this.text.trim()) rows.push("", ...assistantText(tail(this.text.trimEnd(), height), width, this.o.look, this.o.render ?? plainText, !this.speaking));
-    for (const c of this.cards) rows.push("", ...toolCard({ ...c, ms: this.now() - c.start }, width, this.o.look, { frame, shell: this.o.shell, paintVerb: this.o.paint }));
+    if (this.text.trim())
+      rows.push("", ...assistantText(tail(this.text.trimEnd(), height), width, this.o.look, this.o.render ?? plainText, !this.speaking));
+    for (const c of this.cards)
+      rows.push("", ...toolCard({ ...c, ms: this.now() - c.start }, width, this.o.look, { frame, shell: this.o.shell, paintVerb: this.o.paint }));
     return rows;
   }
 

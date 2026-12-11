@@ -15,9 +15,16 @@ const exec = new LocalExecutor(dir);
 
 let seq = 0;
 const ev = (type, fields) => ({ type, sequence_number: seq++, ...fields });
-const usage = { input_tokens: 1000, input_tokens_details: { cached_tokens: 200, cache_write_tokens: 0 }, output_tokens: 50, output_tokens_details: { reasoning_tokens: 40 }, total_tokens: 1050 };
+const usage = {
+  input_tokens: 1000,
+  input_tokens_details: { cached_tokens: 200, cache_write_tokens: 0 },
+  output_tokens: 50,
+  output_tokens_details: { reasoning_tokens: 40 },
+  total_tokens: 1050,
+};
 const created = ev("response.created", { response: { id: "resp_1", object: "response", status: "in_progress", model: "gpt-6.2-sol", output: [] } });
-const completed = (output, extra = {}) => ev("response.completed", { response: { id: "resp_1", object: "response", status: "completed", model: "gpt-6.2-sol", output, usage, ...extra } });
+const completed = (output, extra = {}) =>
+  ev("response.completed", { response: { id: "resp_1", object: "response", status: "completed", model: "gpt-6.2-sol", output, usage, ...extra } });
 const reasoning = { type: "reasoning", id: "rs_1", summary: [], content: [], encrypted_content: "gAAAAENC1" };
 const call = { type: "function_call", id: "fc_1", call_id: "call_3e67", name: "read", arguments: '{"path":"a.txt"}', status: "completed" };
 const toolTurn = [
@@ -32,7 +39,14 @@ const toolTurn = [
   ev("response.output_item.done", { output_index: 1, item: call }),
   completed([reasoning, call]),
 ];
-const msg = (t) => ({ type: "message", id: "msg_1", role: "assistant", status: "completed", content: [{ type: "output_text", text: t, annotations: [] }], phase: "final_answer" });
+const msg = (t) => ({
+  type: "message",
+  id: "msg_1",
+  role: "assistant",
+  status: "completed",
+  content: [{ type: "output_text", text: t, annotations: [] }],
+  phase: "final_answer",
+});
 const textTurn = (t, done = completed([msg(t)])) => [
   created,
   ev("response.output_item.added", { output_index: 0, item: { ...msg(""), content: [], status: "in_progress" } }),
@@ -75,8 +89,18 @@ describe("responses provider", () => {
       assert.equal(second.input[3].type, "function_call_output");
       assert.equal(second.input[3].call_id, "call_1_0");
       assert.match(second.input[3].output, /alpha/);
-      assert.deepEqual(events.filter((e) => e.type === "thinking").map((e) => e.delta), ["", "Need the file."], "an empty delta first: reasoning started");
-      assert.equal(events.filter((e) => e.type === "text").map((e) => e.delta).join(""), "It says alpha.");
+      assert.deepEqual(
+        events.filter((e) => e.type === "thinking").map((e) => e.delta),
+        ["", "Need the file."],
+        "an empty delta first: reasoning started",
+      );
+      assert.equal(
+        events
+          .filter((e) => e.type === "text")
+          .map((e) => e.delta)
+          .join(""),
+        "It says alpha.",
+      );
     } finally {
       await stub.close();
     }
@@ -95,7 +119,15 @@ describe("responses provider", () => {
   test("an effort the model doesn't take is replaced by the nearest it lists, once", async () => {
     const reject = {
       status: 400,
-      body: { error: { code: "unsupported_value", message: "Unsupported value: 'max' is not supported with the 'my-reasoner' model. Supported values are: 'minimal', 'low', 'medium', and 'high'.", param: "reasoning.effort", type: "invalid_request_error" } },
+      body: {
+        error: {
+          code: "unsupported_value",
+          message:
+            "Unsupported value: 'max' is not supported with the 'my-reasoner' model. Supported values are: 'minimal', 'low', 'medium', and 'high'.",
+          param: "reasoning.effort",
+          type: "invalid_request_error",
+        },
+      },
     };
     const stub = await stubServer((q) => (q.body.reasoning.effort === "max" ? reject : { sse: textTurn("ok") }));
     try {
@@ -103,8 +135,14 @@ describe("responses provider", () => {
       const agent = new Agent({ provider: provider(stub.url), executor: exec, tools: [], effort: "max", model: "my-reasoner" });
       await agent.run("x", { onEvent: (e) => events.push(e.event) });
       await agent.run("y");
-      assert.deepEqual(stub.requests.map((q) => q.body.reasoning.effort), ["max", "high", "high"]);
-      assert.deepEqual(events.filter((e) => e.type === "retry").map((e) => e.reason), ["retrying with effort high: my-reasoner doesn't take max"]);
+      assert.deepEqual(
+        stub.requests.map((q) => q.body.reasoning.effort),
+        ["max", "high", "high"],
+      );
+      assert.deepEqual(
+        events.filter((e) => e.type === "retry").map((e) => e.reason),
+        ["retrying with effort high: my-reasoner doesn't take max"],
+      );
     } finally {
       await stub.close();
     }
@@ -114,7 +152,17 @@ describe("responses provider", () => {
     const stub = await stubServer(() => ({ sse: textTurn("ok") }));
     try {
       const sent = [];
-      for (const [model, effort] of [["gpt-6.2-astra", "max"], ["gpt-6.2-astra", "minimal"], ["gpt-5.5", "max"], ["gpt-5.5", "medium"], ["gpt-5.1", "xhigh"], ["gpt-5", "minimal"], ["gpt-5.4-pro", "low"], ["o3", "max"], ["gpt-4.1", "high"]]) {
+      for (const [model, effort] of [
+        ["gpt-6.2-astra", "max"],
+        ["gpt-6.2-astra", "minimal"],
+        ["gpt-5.5", "max"],
+        ["gpt-5.5", "medium"],
+        ["gpt-5.1", "xhigh"],
+        ["gpt-5", "minimal"],
+        ["gpt-5.4-pro", "low"],
+        ["o3", "max"],
+        ["gpt-4.1", "high"],
+      ]) {
         await new Agent({ provider: provider(stub.url), executor: exec, tools: [], effort, model }).run("x");
         sent.push(stub.requests.at(-1).body.reasoning?.effort ?? "none");
       }
@@ -136,7 +184,14 @@ describe("responses provider", () => {
   test("no reasoning setting for models that don't reason: known ones, or after the API refuses it once", async () => {
     const refuse = {
       status: 400,
-      body: { error: { code: "unsupported_parameter", message: "Unsupported parameter: 'reasoning.effort' is not supported with this model.", param: "reasoning.effort", type: "invalid_request_error" } },
+      body: {
+        error: {
+          code: "unsupported_parameter",
+          message: "Unsupported parameter: 'reasoning.effort' is not supported with this model.",
+          param: "reasoning.effort",
+          type: "invalid_request_error",
+        },
+      },
     };
     const stub = await stubServer((q) => (q.body.reasoning && q.body.model === "my-ft-model" ? refuse : { sse: textTurn("ok") }));
     try {
@@ -146,15 +201,27 @@ describe("responses provider", () => {
       const ft = new Agent({ provider: p, executor: exec, tools: [], model: "my-ft-model" });
       await ft.run("y", { onEvent: (e) => events.push(e.event) });
       await ft.run("z");
-      assert.deepEqual(stub.requests.map((q) => [q.body.model, "reasoning" in q.body, "include" in q.body]), [
-        ["gpt-4.1", false, false],
-        ["my-ft-model", true, true],
-        ["my-ft-model", false, false],
-        ["my-ft-model", false, false],
-      ]);
-      assert.deepEqual(events.filter((e) => e.type === "retry").map((e) => e.reason), ["retrying without reasoning: my-ft-model doesn't take it"]);
+      assert.deepEqual(
+        stub.requests.map((q) => [q.body.model, "reasoning" in q.body, "include" in q.body]),
+        [
+          ["gpt-4.1", false, false],
+          ["my-ft-model", true, true],
+          ["my-ft-model", false, false],
+          ["my-ft-model", false, false],
+        ],
+      );
+      assert.deepEqual(
+        events.filter((e) => e.type === "retry").map((e) => e.reason),
+        ["retrying without reasoning: my-ft-model doesn't take it"],
+      );
       // Earlier encrypted reasoning isn't replayed to a model that doesn't reason.
-      const thinking = { role: "assistant", content: [{ type: "thinking", thinking: "t", signature: 'pure:responses:["gAAAA1"]' }, { type: "text", text: "a" }] };
+      const thinking = {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "t", signature: 'pure:responses:["gAAAA1"]' },
+          { type: "text", text: "a" },
+        ],
+      };
       const req = { messages: [{ role: "user", content: "q" }, thinking, { role: "user", content: "q2" }] };
       assert.equal(toResponsesInput(req).filter((i) => i.type === "reasoning").length, 1);
       assert.equal(toResponsesInput(req, false).filter((i) => i.type === "reasoning").length, 0);
@@ -164,13 +231,20 @@ describe("responses provider", () => {
   });
 
   test("an incomplete response stops at max_tokens; a failed one is an error", async () => {
-    const incomplete = ev("response.incomplete", { response: { id: "resp_2", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [], usage } });
-    const failed = ev("response.failed", { response: { id: "resp_3", status: "failed", error: { code: "server_error", message: "The model failed." } } });
+    const incomplete = ev("response.incomplete", {
+      response: { id: "resp_2", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [], usage },
+    });
+    const failed = ev("response.failed", {
+      response: { id: "resp_3", status: "failed", error: { code: "server_error", message: "The model failed." } },
+    });
     const stub = await stubServer((_, n) => ({ sse: n === 1 ? textTurn("cut", incomplete) : [created, failed] }));
     try {
       const r = await new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("x");
       assert.equal(r.stopReason, "max_tokens");
-      await assert.rejects(new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("y"), { message: "openai: The model failed.", code: "server_error" });
+      await assert.rejects(new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("y"), {
+        message: "openai: The model failed.",
+        code: "server_error",
+      });
     } finally {
       await stub.close();
     }
@@ -196,10 +270,42 @@ describe("responses provider", () => {
     }));
     try {
       assert.deepEqual(await provider(stub.url).listModels(), [
-        { id: "gpt-6.2-astra", provider: "openai", family: "gpt-6.2", reasoning: true, contextWindow: 922000, efforts: ["low", "medium", "high", "xhigh", "max"], created: 1793404800 },
-        { id: "gpt-5.5", provider: "openai", family: "gpt-5.5", reasoning: true, contextWindow: 922000, efforts: ["low", "medium", "high", "xhigh"], created: 1776816000 },
-        { id: "gpt-5.4-mini", provider: "openai", family: "gpt-5.4", reasoning: true, contextWindow: 272000, efforts: ["low", "medium", "high", "xhigh"], created: 1773705600 },
-        { id: "o3", provider: "openai", family: "o3", reasoning: true, contextWindow: 200000, efforts: ["low", "medium", "high"], created: 1744761600 },
+        {
+          id: "gpt-6.2-astra",
+          provider: "openai",
+          family: "gpt-6.2",
+          reasoning: true,
+          contextWindow: 922000,
+          efforts: ["low", "medium", "high", "xhigh", "max"],
+          created: 1793404800,
+        },
+        {
+          id: "gpt-5.5",
+          provider: "openai",
+          family: "gpt-5.5",
+          reasoning: true,
+          contextWindow: 922000,
+          efforts: ["low", "medium", "high", "xhigh"],
+          created: 1776816000,
+        },
+        {
+          id: "gpt-5.4-mini",
+          provider: "openai",
+          family: "gpt-5.4",
+          reasoning: true,
+          contextWindow: 272000,
+          efforts: ["low", "medium", "high", "xhigh"],
+          created: 1773705600,
+        },
+        {
+          id: "o3",
+          provider: "openai",
+          family: "o3",
+          reasoning: true,
+          contextWindow: 200000,
+          efforts: ["low", "medium", "high"],
+          created: 1744761600,
+        },
         { id: "gpt-4.1", provider: "openai", family: "gpt-4.1", reasoning: false, contextWindow: 1047576, created: 1744316542 },
         { id: "gpt-4o", provider: "openai", family: "gpt-4", reasoning: false, contextWindow: 128000, created: 1715367049 },
         { id: "codex-next", provider: "openai", family: "codex", reasoning: true, created: 1700000000 },

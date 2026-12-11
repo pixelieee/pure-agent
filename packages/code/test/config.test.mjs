@@ -12,7 +12,9 @@ import { loadConfig, readConfig, saveUserConfig, userConfigFile } from "../dist/
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const cli = path.join(root, "packages/code/dist/main.js");
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-cfg-")));
-const write = (file, value) => (fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value)));
+const write = (file, value) => (
+  fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value))
+);
 
 describe("config files", () => {
   test("fields are checked; the project file overrides the user file", () => {
@@ -21,13 +23,22 @@ describe("config files", () => {
     const warnings = [];
     write(userConfigFile(home), { provider: "ark", model: "deepseek-v4-pro", effort: "low", theme: "light", colour: "red", mode: "yolo" });
     write(path.join(cwd, ".pure", "config.json"), { model: "glm-5.4", mode: "plan" });
-    assert.deepEqual(loadConfig(home, cwd, (w) => warnings.push(w)), { provider: "ark", model: "glm-5.4", effort: "low", theme: "light", mode: "plan" });
+    assert.deepEqual(
+      loadConfig(home, cwd, (w) => warnings.push(w)),
+      { provider: "ark", model: "glm-5.4", effort: "low", theme: "light", mode: "plan" },
+    );
     assert.equal(warnings.length, 2);
     assert.match(warnings.join("\n"), /unknown setting "colour"[\s\S]*bad value for "mode"/);
     write(userConfigFile(home), "{ nope");
-    assert.deepEqual(readConfig(userConfigFile(home), (w) => warnings.push(w)), {});
+    assert.deepEqual(
+      readConfig(userConfigFile(home), (w) => warnings.push(w)),
+      {},
+    );
     assert.match(warnings.at(-1), /not valid JSON/);
-    assert.deepEqual(readConfig(path.join(home, "missing.json"), () => assert.fail("a missing file is not an error")), {});
+    assert.deepEqual(
+      readConfig(path.join(home, "missing.json"), () => assert.fail("a missing file is not an error")),
+      {},
+    );
   });
 
   test("saving merges into the user file and keeps it private", () => {
@@ -48,7 +59,18 @@ const server = http.createServer((req, res) => {
   req.on("end", () => {
     seen.push(JSON.parse(body).model);
     const events = [
-      { type: "message_start", message: { id: "m", type: "message", role: "assistant", model: "x", content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 1 } } },
+      {
+        type: "message_start",
+        message: {
+          id: "m",
+          type: "message",
+          role: "assistant",
+          model: "x",
+          content: [],
+          stop_reason: null,
+          usage: { input_tokens: 1, output_tokens: 1 },
+        },
+      },
       { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
       { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
       { type: "content_block_stop", index: 0 },
@@ -67,8 +89,21 @@ const run = (args, home, cwd, extra = {}) =>
   new Promise((resolve) => {
     const child = spawn(process.execPath, [cli, "-C", cwd, ...args, "hi"], {
       env: {
-        ...process.env, ARK_API_KEY: "", ARK_BASE_URL: "", VOLCENGINE_API_KEY: "", OPENAI_API_KEY: "", OPENAI_BASE_URL: "", PURE_PROVIDER: "", PURE_MODEL: "", PURE_EFFORT: "",
-        ANTHROPIC_MODEL: "", ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL, NO_COLOR: "1", PURE_HOME: home, ...extra,
+        ...process.env,
+        ARK_API_KEY: "",
+        ARK_BASE_URL: "",
+        VOLCENGINE_API_KEY: "",
+        OPENAI_API_KEY: "",
+        OPENAI_BASE_URL: "",
+        PURE_PROVIDER: "",
+        PURE_MODEL: "",
+        PURE_EFFORT: "",
+        ANTHROPIC_MODEL: "",
+        ANTHROPIC_API_KEY: "test-key",
+        ANTHROPIC_BASE_URL: baseURL,
+        NO_COLOR: "1",
+        PURE_HOME: home,
+        ...extra,
       },
       stdio: ["ignore", "pipe", "pipe"],
     });

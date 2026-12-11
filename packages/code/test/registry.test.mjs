@@ -15,21 +15,46 @@ function recorder() {
 const fakeCtx = (over = {}) => ({
   opt: {},
   allowed: new Set(["read"]),
-  session: { resets: 0, reset() { this.resets++; }, agent: { tools: [{ name: "read", permission: "read", description: "Read a file.\nMore." }] } },
+  session: {
+    resets: 0,
+    reset() {
+      this.resets++;
+    },
+    agent: { tools: [{ name: "read", permission: "read", description: "Read a file.\nMore." }] },
+  },
   ...over,
 });
 
 describe("command registry", () => {
   test("every command has a unique name and a summary; the menu order is fixed", () => {
-    assert.deepEqual(COMMANDS.map((c) => c.name), ["help", "model", "effort", "thinking", "tools", "status", "resume", "reset", "clear", "exit", "quit"]);
+    assert.deepEqual(
+      COMMANDS.map((c) => c.name),
+      ["help", "model", "effort", "thinking", "tools", "status", "resume", "reset", "clear", "exit", "quit"],
+    );
     for (const c of COMMANDS) assert.ok(c.summary && typeof c.run === "function", c.name);
-    assert.deepEqual(COMMANDS.filter((c) => c.whileBusy).map((c) => c.name), ["help", "thinking", "tools", "status", "exit", "quit"]);
+    assert.deepEqual(
+      COMMANDS.filter((c) => c.whileBusy).map((c) => c.name),
+      ["help", "thinking", "tools", "status", "exit", "quit"],
+    );
   });
 
   test("a front end with pickers takes over the commands that have one", () => {
     const opened = [];
-    const ui = { help: () => opened.push("help"), pickSession: () => opened.push("session"), pickModel: () => opened.push("model"), pickEffort: () => opened.push("effort"), thinking: (a) => opened.push(`thinking ${a}`) };
-    for (const [name, arg] of [["help", ""], ["resume", ""], ["model", ""], ["effort", ""], ["thinking", "hide"]]) assert.equal(findCommand(name).open(ui, arg), true, name);
+    const ui = {
+      help: () => opened.push("help"),
+      pickSession: () => opened.push("session"),
+      pickModel: () => opened.push("model"),
+      pickEffort: () => opened.push("effort"),
+      thinking: (a) => opened.push(`thinking ${a}`),
+    };
+    for (const [name, arg] of [
+      ["help", ""],
+      ["resume", ""],
+      ["model", ""],
+      ["effort", ""],
+      ["thinking", "hide"],
+    ])
+      assert.equal(findCommand(name).open(ui, arg), true, name);
     assert.deepEqual(opened, ["help", "session", "model", "effort", "thinking hide"]);
     // With an argument, or without the picker, the command runs as in the plain prompt.
     assert.equal(findCommand("model").open(ui, "gpt-x"), false);

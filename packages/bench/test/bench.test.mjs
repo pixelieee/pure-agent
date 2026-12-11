@@ -74,16 +74,16 @@ tags = [
     assert.throws(() => parseToml('ok = 1\na = "x" b = 2\n'), /^Error: line 2, column \d+:/);
     assert.throws(() => parseToml("[[a]\nx = 1\n"), /^Error: line 1/);
     assert.throws(() => parseToml("[a]]\nx = 1\n"), /^Error: line 1/);
-    assert.throws(() => parseToml('x = 1\n[t]\ny = { z = 1 } extra\n'), /^Error: line 3/);
+    assert.throws(() => parseToml("x = 1\n[t]\ny = { z = 1 } extra\n"), /^Error: line 3/);
     // commas inside strings belong to the string, not the inline table
     assert.deepEqual({ ...parseToml('d = { x = "a,b", y = "}" }\n').d }, { x: "a,b", y: "}" });
   });
 
   test("toml: __proto__, constructor and prototype keys stay data and never reach Object.prototype", () => {
     try {
-      const t = parseToml('[__proto__]\npassSecrets = true\n[constructor.prototype]\npolluted = 1\n[a]\n__proto__ = { passSecrets = true }\n');
+      const t = parseToml("[__proto__]\npassSecrets = true\n[constructor.prototype]\npolluted = 1\n[a]\n__proto__ = { passSecrets = true }\n");
       assert.equal(t.__proto__.passSecrets, true);
-      const dir = makeCase({ "case.toml": '[__proto__]\npassSecrets = true\n[environment.__proto__]\npassSecrets = true\n' });
+      const dir = makeCase({ "case.toml": "[__proto__]\npassSecrets = true\n[environment.__proto__]\npassSecrets = true\n" });
       assert.deepEqual(loadCase(dir).passSecrets, []);
       assert.equal({}.passSecrets, undefined);
       assert.equal({}.polluted, undefined);
@@ -95,18 +95,27 @@ tags = [
 
   test("the example cases load", () => {
     const cases = loadCases(path.join(root, "packages/bench/cases"));
-    assert.deepEqual(cases.map((c) => c.name), ["fix-the-bug", "pelican"]);
+    assert.deepEqual(
+      cases.map((c) => c.name),
+      ["fix-the-bug", "pelican"],
+    );
     const pelican = cases.find((c) => c.name === "pelican");
     assert.deepEqual(pelican.artifacts, ["pelican.svg"]);
     assert.deepEqual(pelican.tools, ["read", "write", "edit"]);
-    assert.deepEqual(pelican.graders.map((g) => g.type), ["command", "human"]);
-    assert.deepEqual(loadCases(path.join(root, "packages/bench/cases"), /pel/).map((c) => c.name), ["pelican"]);
+    assert.deepEqual(
+      pelican.graders.map((g) => g.type),
+      ["command", "human"],
+    );
+    assert.deepEqual(
+      loadCases(path.join(root, "packages/bench/cases"), /pel/).map((c) => c.name),
+      ["pelican"],
+    );
   });
 
   test("case.toml mistakes are refused when loading, before any model call", () => {
     assert.throws(() => loadCase(makeCase({ "case.toml": '[[grade]]\ntype = "comand"\nrun = "true"\n' })), /unknown grader type "comand"/);
     assert.throws(() => loadCase(makeCase({ "case.toml": '[[grade]]\ntype = "llm"\n' })), /llm grader needs rubric/);
-    assert.throws(() => loadCase(makeCase({ "case.toml": '[[grade]]\nrun = 1\n' })), /command grader needs run/);
+    assert.throws(() => loadCase(makeCase({ "case.toml": "[[grade]]\nrun = 1\n" })), /command grader needs run/);
     assert.throws(() => loadCase(makeCase({ "case.toml": 'artifacts = ["../escape.txt"]\n' })), /relative path inside the workspace/);
     assert.throws(() => loadCase(makeCase({ "case.toml": "not toml\n" })), /case\.toml: line 1, column \d+:/);
     assert.throws(() => loadCase(makeCase({ "case.toml": '[environment]\npass_secrets = "GH_TOKEN"\n' })), /pass_secrets must be a list/);
@@ -118,8 +127,14 @@ tags = [
       const task = JSON.stringify(p.messages[0].content);
       if (p.messages.length > 1) return { content: [text("done")] };
       if (task.includes("pelican"))
-        return { stop_reason: "tool_use", content: [toolUse("p" + n, "write", { path: "pelican.svg", content: '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>' })] };
-      return { stop_reason: "tool_use", content: [toolUse("e" + n, "edit", { path: "stats.js", old_text: "[...values].sort()", new_text: "[...values].sort((a, b) => a - b)" })] };
+        return {
+          stop_reason: "tool_use",
+          content: [toolUse("p" + n, "write", { path: "pelican.svg", content: '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>' })],
+        };
+      return {
+        stop_reason: "tool_use",
+        content: [toolUse("e" + n, "edit", { path: "stats.js", old_text: "[...values].sort()", new_text: "[...values].sort((a, b) => a - b)" })],
+      };
     });
     const out = tmp();
     const results = await runCases(loadCases(path.join(root, "packages/bench/cases")), { models: [model], outDir: out, client });
@@ -179,7 +194,8 @@ tags = [
   test("an llm grader uses the given client, weights scores, and reads the named files", async () => {
     const dir = makeCase({
       "workspace/answer.txt": "forty-two",
-      "case.toml": '[[grade]]\ntype = "llm"\nrubric = "Is it 42?"\nfiles = ["answer.txt", "missing.txt"]\nweight = 3\n\n[[grade]]\nrun = "node -e \\"process.exit(0)\\""\n',
+      "case.toml":
+        '[[grade]]\ntype = "llm"\nrubric = "Is it 42?"\nfiles = ["answer.txt", "missing.txt"]\nweight = 3\n\n[[grade]]\nrun = "node -e \\"process.exit(0)\\""\n',
     });
     const client = fakeClient(() => ({ content: [text("ok")] }));
     const graded = [];
@@ -216,8 +232,23 @@ tags = [
   });
 
   test("report: links are relative to the report and content is escaped", () => {
-    const base = { bench: "cases", model: "m", effort: "high", trial: 1, stopReason: "end_turn", turns: 1, usage: { inputTokens: 0, outputTokens: 7, cacheReadTokens: 0, cacheWriteTokens: 0 }, durationMs: 0, passed: true, score: 1, artifacts: [] };
-    const html = renderReport([{ ...base, task: "<t>", final: "<script>x</script>", dir: path.join("out", "trials", "t", "1") }], path.resolve("out"));
+    const base = {
+      bench: "cases",
+      model: "m",
+      effort: "high",
+      trial: 1,
+      stopReason: "end_turn",
+      turns: 1,
+      usage: { inputTokens: 0, outputTokens: 7, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      durationMs: 0,
+      passed: true,
+      score: 1,
+      artifacts: [],
+    };
+    const html = renderReport(
+      [{ ...base, task: "<t>", final: "<script>x</script>", dir: path.join("out", "trials", "t", "1") }],
+      path.resolve("out"),
+    );
     assert.match(html, /href="trials\/t\/1\/log.jsonl"/);
     assert.match(html, /&lt;script&gt;x&lt;\/script&gt;/);
     assert.doesNotMatch(html, /<t>|<script>x/);

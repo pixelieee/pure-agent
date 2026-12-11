@@ -52,7 +52,10 @@ export class Completer {
   private files: string[] | null = null;
   private loading: Promise<void> | null = null;
 
-  constructor(readonly editor: Editor, private readonly opts: CompleterOptions) {
+  constructor(
+    readonly editor: Editor,
+    private readonly opts: CompleterOptions,
+  ) {
     this.list = new ListState(opts.rows ?? 6);
   }
 
@@ -64,15 +67,15 @@ export class Completer {
   handle(e: InputEvent): EditorResult {
     if (this.items && e.kind === "key") {
       const id = keyId(e);
-      if (LIST_KEYS.has(id)) return this.list.key(id), HANDLED;
+      if (LIST_KEYS.has(id)) return (this.list.key(id), HANDLED);
       const item = this.items[this.list.selected];
-      if (id === "escape") return (this.dismissed = this.editor.text), this.close(), HANDLED;
+      if (id === "escape") return ((this.dismissed = this.editor.text), this.close(), HANDLED);
       if ((id === "tab" || id === "enter") && item && this.kind === "file") {
         // A directory keeps the list open on its contents; a file ends the word.
         this.editor.replace(this.start, this.editor.cursor, item.insert + (item.insert.endsWith("/") ? "" : " "));
-        return this.update(), HANDLED;
+        return (this.update(), HANDLED);
       }
-      if (id === "tab" && item) return this.accept(item.insert + " "), HANDLED;
+      if (id === "tab" && item) return (this.accept(item.insert + " "), HANDLED);
       if (id === "enter" && item) {
         this.accept(item.insert);
         return this.editor.handle(e);
@@ -106,7 +109,18 @@ export class Completer {
     const look = this.opts.look;
     const rows = this.items.map((i) => i.row);
     const file = this.kind === "file";
-    const keys: [string, string][] = !rows.length ? [] : file ? [["↑↓", "select"], ["tab", "insert"]] : [["↑↓", "select"], ["tab", "complete"], ["enter", "run"]];
+    const keys: [string, string][] = !rows.length
+      ? []
+      : file
+        ? [
+            ["↑↓", "select"],
+            ["tab", "insert"],
+          ]
+        : [
+            ["↑↓", "select"],
+            ["tab", "complete"],
+            ["enter", "run"],
+          ];
     const empty = !file ? "no matching command" : this.files ? "no matching file" : "listing files…";
     const list = renderList(rows, this.list, width, look, { empty, maxLabel: file ? width : undefined });
     return [...list, "  " + hints([...keys, ["esc", "close"]], look)];
@@ -138,15 +152,20 @@ export class Completer {
    */
   private file(query: string): Item[] {
     if (!this.files) {
-      this.loading ??= this.opts.files!().then(withDirs, () => []).then((f) => {
-        this.files = f;
-        this.query = null;
-        this.update();
-        this.opts.onUpdate?.();
-      });
+      this.loading ??= this.opts.files!()
+        .then(withDirs, () => [])
+        .then((f) => {
+          this.files = f;
+          this.query = null;
+          this.update();
+          this.opts.onUpdate?.();
+        });
       return [];
     }
-    const item = (path: string, highlight: number[] = []): Item => ({ row: { label: path, highlight }, insert: "@" + (/\s/.test(path) ? `"${path}"` : path) });
+    const item = (path: string, highlight: number[] = []): Item => ({
+      row: { label: path, highlight },
+      insert: "@" + (/\s/.test(path) ? `"${path}"` : path),
+    });
     if (!query || query.endsWith("/")) {
       const inside = this.files.filter((p) => p.startsWith(query) && p !== query && !p.slice(query.length, -1).includes("/"));
       if (inside.length || !query) return inside.map((p) => item(p));
@@ -156,7 +175,8 @@ export class Completer {
       const base = path.lastIndexOf("/", path.length - 2) + 1;
       const whole = fuzzy(query, path);
       const name = base ? fuzzy(query, path.slice(base)) : null;
-      if (name && (!whole || name.score + 15 > whole.score)) hits.push({ path, score: name.score + 15, positions: name.positions.map((p) => p + base) });
+      if (name && (!whole || name.score + 15 > whole.score))
+        hits.push({ path, score: name.score + 15, positions: name.positions.map((p) => p + base) });
       else if (whole) hits.push({ path, ...whole });
     }
     hits.sort((a, b) => b.score - a.score || a.path.length - b.path.length);

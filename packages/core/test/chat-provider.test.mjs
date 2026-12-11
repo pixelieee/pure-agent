@@ -18,8 +18,18 @@ const exec = new LocalExecutor(dir);
 // Chunks as Ark sends them: no `event:` lines, `reasoning_content`, usage on the last choice and again alone.
 const base = { id: "0217969", object: "chat.completion.chunk", created: 1796909476, model: "deepseek-v4-flash-ga-260731", service_tier: "default" };
 const delta = (d, extra = {}) => ({ ...base, choices: [{ delta: { content: "", role: "assistant", ...d }, index: 0 }], usage: null, ...extra });
-const usage = { completion_tokens: 62, prompt_tokens: 360, total_tokens: 422, prompt_tokens_details: { cached_tokens: 256 }, completion_tokens_details: { reasoning_tokens: 17 } };
-const finish = (reason) => [{ ...base, choices: [{ delta: { content: "", role: "assistant" }, finish_reason: reason, index: 0 }], usage }, { ...base, choices: [], usage }, "[DONE]"];
+const usage = {
+  completion_tokens: 62,
+  prompt_tokens: 360,
+  total_tokens: 422,
+  prompt_tokens_details: { cached_tokens: 256 },
+  completion_tokens_details: { reasoning_tokens: 17 },
+};
+const finish = (reason) => [
+  { ...base, choices: [{ delta: { content: "", role: "assistant" }, finish_reason: reason, index: 0 }], usage },
+  { ...base, choices: [], usage },
+  "[DONE]",
+];
 /** A turn that calls read_file on `file` with the id kimi-k3 reuses every turn, its arguments split. */
 const readCall = (file) => [
   delta({ reasoning_content: "I'll read" }),
@@ -45,18 +55,39 @@ describe("chat provider", () => {
       assert.equal(r.turns, 3);
       // Each turn's call got its own id, and each result went to the call that asked for it.
       const results = events.filter((e) => e.type === "tool_result");
-      assert.deepEqual(results.map((e) => e.id), ["call_1_0", "call_2_0"]);
+      assert.deepEqual(
+        results.map((e) => e.id),
+        ["call_1_0", "call_2_0"],
+      );
       assert.match(results[0].output, /alpha/);
       assert.match(results[1].output, /beta/);
       const third = stub.requests[2].body.messages;
       const tools = third.filter((m) => m.role === "tool");
-      assert.deepEqual(tools.map((m) => m.tool_call_id), ["call_1_0", "call_2_0"]);
+      assert.deepEqual(
+        tools.map((m) => m.tool_call_id),
+        ["call_1_0", "call_2_0"],
+      );
       assert.match(tools[0].content, /alpha/);
       assert.match(tools[1].content, /beta/);
-      assert.deepEqual(third.filter((m) => m.tool_calls).map((m) => m.tool_calls[0].id), ["call_1_0", "call_2_0"]);
+      assert.deepEqual(
+        third.filter((m) => m.tool_calls).map((m) => m.tool_calls[0].id),
+        ["call_1_0", "call_2_0"],
+      );
       // Thinking streamed as events and was logged with this protocol's marker.
-      assert.equal(events.filter((e) => e.type === "thinking").map((e) => e.delta).join(""), "I'll read a.txt.I'll read b.txt.");
-      assert.equal(events.filter((e) => e.type === "text").map((e) => e.delta).join(""), "Both read.");
+      assert.equal(
+        events
+          .filter((e) => e.type === "thinking")
+          .map((e) => e.delta)
+          .join(""),
+        "I'll read a.txt.I'll read b.txt.",
+      );
+      assert.equal(
+        events
+          .filter((e) => e.type === "text")
+          .map((e) => e.delta)
+          .join(""),
+        "Both read.",
+      );
       assert.deepEqual(agent.history[1].content[0], { type: "thinking", thinking: "I'll read a.txt.", signature: "pure:chat" });
     } finally {
       await stub.close();
@@ -79,12 +110,17 @@ describe("chat provider", () => {
       await agent.run("read both");
       const sent = stub.requests[1].body.messages;
       const asked = sent.find((m) => m.tool_calls).tool_calls.map((c) => [c.id, JSON.parse(c.function.arguments).path]);
-      assert.deepEqual(asked, [["call_1_0", "a.txt"], ["call_1_1", "b.txt"]]);
+      assert.deepEqual(asked, [
+        ["call_1_0", "a.txt"],
+        ["call_1_1", "b.txt"],
+      ]);
       const result = (id) => sent.find((m) => m.role === "tool" && m.tool_call_id === id).content;
       assert.match(result("call_1_0"), /alpha/);
       assert.match(result("call_1_1"), /beta/);
-      await assert.rejects(new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("x"), (err) =>
-        err instanceof ProviderError && err.message === "ark: upstream model overloaded" && err.code === "ServiceUnavailable");
+      await assert.rejects(
+        new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("x"),
+        (err) => err instanceof ProviderError && err.message === "ark: upstream model overloaded" && err.code === "ServiceUnavailable",
+      );
     } finally {
       await stub.close();
     }
@@ -95,7 +131,15 @@ describe("chat provider", () => {
     try {
       const log = [
         { type: "user", content: "earlier" },
-        { type: "model_response", message: { role: "assistant", content: [{ type: "thinking", thinking: "old", signature: "pure:chat" }, text("ok")], stop_reason: "end_turn", usage: {} } },
+        {
+          type: "model_response",
+          message: {
+            role: "assistant",
+            content: [{ type: "thinking", thinking: "old", signature: "pure:chat" }, text("ok")],
+            stop_reason: "end_turn",
+            usage: {},
+          },
+        },
       ];
       await new Agent({ provider: provider(stub.url), executor: exec, system: "SYS", effort: "low", maxTokens: 999, log }).run("now");
       const [first, second] = stub.requests.map((r) => r.body);
@@ -133,18 +177,26 @@ describe("chat provider", () => {
   });
 
   test("retries a 503 and says so; a long retry-after is not waited for", async () => {
-    const stub = await stubServer((_, n) => (n === 1 ? { status: 503, body: { error: { message: "busy" } }, headers: { "retry-after": "0" } } : { sse: answer("ok") }));
+    const stub = await stubServer((_, n) =>
+      n === 1 ? { status: 503, body: { error: { message: "busy" } }, headers: { "retry-after": "0" } } : { sse: answer("ok") },
+    );
     try {
       const events = [];
       const r = await new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("x", { onEvent: (e) => events.push(e.event) });
       assert.equal(r.result, "ok");
-      assert.deepEqual(events.filter((e) => e.type === "retry").map((e) => e.reason), ["retrying (2/4) after 503 busy"]);
+      assert.deepEqual(
+        events.filter((e) => e.type === "retry").map((e) => e.reason),
+        ["retrying (2/4) after 503 busy"],
+      );
     } finally {
       await stub.close();
     }
     const slow = await stubServer(() => ({ status: 429, body: { error: { message: "slow down" } }, headers: { "retry-after": "3600" } }));
     try {
-      await assert.rejects(new Agent({ provider: provider(slow.url), executor: exec, tools: [] }).run("x"), (e) => e instanceof ProviderError && e.status === 429);
+      await assert.rejects(
+        new Agent({ provider: provider(slow.url), executor: exec, tools: [] }).run("x"),
+        (e) => e instanceof ProviderError && e.status === 429,
+      );
       assert.equal(slow.requests.length, 1);
     } finally {
       await slow.close();
@@ -155,7 +207,10 @@ describe("chat provider", () => {
     const stub = await stubServer(() => ({ sse: [delta({ content: "partial" })], cut: true }));
     try {
       const events = [];
-      await assert.rejects(new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("x", { onEvent: (e) => events.push(e.event) }), /ark: the stream broke off/);
+      await assert.rejects(
+        new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("x", { onEvent: (e) => events.push(e.event) }),
+        /ark: the stream broke off/,
+      );
       assert.equal(stub.requests.length, 1);
       assert.equal(events.filter((e) => e.type === "retry").length, 0);
     } finally {
@@ -165,14 +220,19 @@ describe("chat provider", () => {
 
   test("a host that rejects reasoning_effort is asked again without it", async () => {
     const stub = await stubServer((r) =>
-      r.body.reasoning_effort ? { status: 400, body: { error: { message: "Unrecognized request argument supplied: reasoning_effort" } } } : { sse: answer("fine") },
+      r.body.reasoning_effort
+        ? { status: 400, body: { error: { message: "Unrecognized request argument supplied: reasoning_effort" } } }
+        : { sse: answer("fine") },
     );
     try {
       const p = provider(stub.url);
       const agent = new Agent({ provider: p, executor: exec, tools: [] });
       assert.equal((await agent.run("x")).result, "fine");
       await agent.run("y");
-      assert.deepEqual(stub.requests.map((r) => "reasoning_effort" in r.body), [true, false, false]);
+      assert.deepEqual(
+        stub.requests.map((r) => "reasoning_effort" in r.body),
+        [true, false, false],
+      );
     } finally {
       await stub.close();
     }
@@ -183,7 +243,16 @@ describe("chat provider", () => {
       body: {
         object: "list",
         data: [
-          { id: "deepseek-v4-pro", object: "model", owned_by: "APIG_Volcengine", name: "DeepSeek V4 Pro", context_window: 1048576, max_output_tokens: 393216, effort: { supported_levels: ["low", "high", "max"], default_level: "high" }, supported_protocols: ["chat", "response", "anthropic"] },
+          {
+            id: "deepseek-v4-pro",
+            object: "model",
+            owned_by: "APIG_Volcengine",
+            name: "DeepSeek V4 Pro",
+            context_window: 1048576,
+            max_output_tokens: 393216,
+            effort: { supported_levels: ["low", "high", "max"], default_level: "high" },
+            supported_protocols: ["chat", "response", "anthropic"],
+          },
           { id: "volcengine/glm-5.4", object: "model", context_window: 1048576 },
           { id: "local-model", object: "model" },
         ],
@@ -193,7 +262,15 @@ describe("chat provider", () => {
       const models = await provider(stub.url).listModels();
       assert.equal(stub.requests[0].url, "/v1/models");
       assert.deepEqual(models, [
-        { id: "deepseek-v4-pro", provider: "ark", family: "deepseek", name: "DeepSeek V4 Pro", contextWindow: 1048576, maxOutputTokens: 393216, efforts: ["low", "high", "max"] },
+        {
+          id: "deepseek-v4-pro",
+          provider: "ark",
+          family: "deepseek",
+          name: "DeepSeek V4 Pro",
+          contextWindow: 1048576,
+          maxOutputTokens: 393216,
+          efforts: ["low", "high", "max"],
+        },
         { id: "volcengine/glm-5.4", provider: "ark", family: "glm", contextWindow: 1048576 },
         { id: "local-model", provider: "ark", family: "local" },
       ]);

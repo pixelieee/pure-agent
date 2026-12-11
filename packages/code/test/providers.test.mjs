@@ -14,9 +14,7 @@ process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("nod
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const cli = path.join(root, "packages/code/dist/main.js");
 const { createProvider, endpointLabel, splitModel } = await import("@pure-agent/ai");
-const { groupModels, modelLines, selectProvider, tokens } = await import(
-  "file:///" + path.join(root, "packages/code/dist/config/providers.js")
-);
+const { groupModels, modelLines, selectProvider, tokens } = await import("file:///" + path.join(root, "packages/code/dist/config/providers.js"));
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
 
 describe("provider selection", () => {
@@ -75,7 +73,14 @@ describe("provider selection", () => {
       { id: "volcengine/deepseek-v4.1-flash", provider: "ark", family: "deepseek", contextWindow: 262144 },
       { id: "MiniMax-M3", provider: "ark", family: "minimax", contextWindow: 1000000 },
     ];
-    assert.deepEqual(groupModels(models).map((g) => [g.family, g.models.length]), [["deepseek", 2], ["kimi", 1], ["minimax", 1]]);
+    assert.deepEqual(
+      groupModels(models).map((g) => [g.family, g.models.length]),
+      [
+        ["deepseek", 2],
+        ["kimi", 1],
+        ["minimax", 1],
+      ],
+    );
     assert.deepEqual(modelLines(models, "deepseek-v4-pro"), [
       "deepseek",
       "* deepseek-v4-pro                 1M context · effort low/high/max",
@@ -98,19 +103,53 @@ describe("provider selection", () => {
 
 /** Run the CLI once with only these credentials (no Anthropic ones, no `ant` profile). */
 function run(args, env) {
-  const clean = { ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_BASE_URL: "", ANTHROPIC_CONFIG_DIR: tmp(), ANTHROPIC_PROFILE: "", ARK_API_KEY: "", ARK_BASE_URL: "", VOLCENGINE_API_KEY: "", OPENAI_API_KEY: "", OPENAI_BASE_URL: "", PURE_PROVIDER: "", PURE_MODEL: "", NO_COLOR: "1" };
+  const clean = {
+    ANTHROPIC_API_KEY: "",
+    ANTHROPIC_AUTH_TOKEN: "",
+    ANTHROPIC_BASE_URL: "",
+    ANTHROPIC_CONFIG_DIR: tmp(),
+    ANTHROPIC_PROFILE: "",
+    ARK_API_KEY: "",
+    ARK_BASE_URL: "",
+    VOLCENGINE_API_KEY: "",
+    OPENAI_API_KEY: "",
+    OPENAI_BASE_URL: "",
+    PURE_PROVIDER: "",
+    PURE_MODEL: "",
+    NO_COLOR: "1",
+  };
   const child = spawn(process.execPath, [cli, ...args], { env: { ...process.env, ...clean, ...env }, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   let err = "";
   child.stdout.on("data", (d) => (out += d));
   child.stderr.on("data", (d) => (err += d));
-  return new Promise((resolve) => child.on("close", (code) => resolve({ code, out, err, events: out.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) })));
+  return new Promise((resolve) =>
+    child.on("close", (code) =>
+      resolve({
+        code,
+        out,
+        err,
+        events: out
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => JSON.parse(l)),
+      }),
+    ),
+  );
 }
 
 describe("cli with other providers", () => {
   test("Ark is chosen from ARK_API_KEY and ARK_BASE_URL and gets a Chat Completions request", async () => {
-    const chunk = (d, extra = {}) => ({ id: "c", object: "chat.completion.chunk", model: "deepseek-v4-pro-260731", choices: [{ index: 0, delta: d, ...extra }] });
-    const stub = await stubServer(() => ({ sse: [chunk({ reasoning_content: "ok" }), chunk({ content: "hello from ark" }), chunk({}, { finish_reason: "stop" }), "[DONE]"] }));
+    const chunk = (d, extra = {}) => ({
+      id: "c",
+      object: "chat.completion.chunk",
+      model: "deepseek-v4-pro-260731",
+      choices: [{ index: 0, delta: d, ...extra }],
+    });
+    const stub = await stubServer(() => ({
+      sse: [chunk({ reasoning_content: "ok" }), chunk({ content: "hello from ark" }), chunk({}, { finish_reason: "stop" }), "[DONE]"],
+    }));
     try {
       const r = await run(["-j", "-C", tmp(), "hi"], { ARK_API_KEY: "ark-test", ARK_BASE_URL: stub.url, OPENAI_API_KEY: "openai-test" });
       assert.equal(r.code, 0, r.err);
@@ -125,7 +164,10 @@ describe("cli with other providers", () => {
   });
 
   test("-m openai/<id> picks OpenAI's Responses API", async () => {
-    const done = { type: "response.completed", response: { id: "r", status: "completed", model: "gpt-x", output: [], usage: { input_tokens: 3, output_tokens: 2 } } };
+    const done = {
+      type: "response.completed",
+      response: { id: "r", status: "completed", model: "gpt-x", output: [], usage: { input_tokens: 3, output_tokens: 2 } },
+    };
     const stub = await stubServer(() => ({ sse: [{ type: "response.output_text.delta", output_index: 0, delta: "hello from openai" }, done] }));
     try {
       const env = { ARK_API_KEY: "ark-test", ARK_BASE_URL: "http://127.0.0.1:9/v1", OPENAI_API_KEY: "openai-test", OPENAI_BASE_URL: stub.url };
@@ -140,28 +182,48 @@ describe("cli with other providers", () => {
   });
 
   test("--effort reaches OpenAI as reasoning.effort, fitted to the model's levels", async () => {
-    const done = { type: "response.completed", response: { id: "r", status: "completed", model: "gpt-5.5", output: [], usage: { input_tokens: 3, output_tokens: 2 } } };
+    const done = {
+      type: "response.completed",
+      response: { id: "r", status: "completed", model: "gpt-5.5", output: [], usage: { input_tokens: 3, output_tokens: 2 } },
+    };
     const stub = await stubServer(() => ({ sse: [{ type: "response.output_text.delta", output_index: 0, delta: "ok" }, done] }));
     try {
       const env = { OPENAI_API_KEY: "openai-test", OPENAI_BASE_URL: stub.url };
-      for (const [model, effort] of [["gpt-5.5", "max"], ["gpt-5", "minimal"], ["gpt-6.2-astra", "xhigh"]]) {
+      for (const [model, effort] of [
+        ["gpt-5.5", "max"],
+        ["gpt-5", "minimal"],
+        ["gpt-6.2-astra", "xhigh"],
+      ]) {
         const r = await run(["-j", "-C", tmp(), "-m", `openai/${model}`, "-e", effort, "hi"], env);
         assert.equal(r.code, 0, r.err);
       }
-      assert.deepEqual(stub.requests.filter((q) => q.url === "/v1/responses").map((q) => q.body.reasoning.effort), ["xhigh", "minimal", "xhigh"]);
+      assert.deepEqual(
+        stub.requests.filter((q) => q.url === "/v1/responses").map((q) => q.body.reasoning.effort),
+        ["xhigh", "minimal", "xhigh"],
+      );
     } finally {
       await stub.close();
     }
   });
 
   test("a conversation too long for the model says so plainly", async () => {
-    const tooLong = { error: { message: "Your input exceeds the context window of this model. Please adjust your input and try again.", type: "invalid_request_error", param: "input", code: "context_length_exceeded" } };
+    const tooLong = {
+      error: {
+        message: "Your input exceeds the context window of this model. Please adjust your input and try again.",
+        type: "invalid_request_error",
+        param: "input",
+        code: "context_length_exceeded",
+      },
+    };
     const stub = await stubServer(() => ({ status: 400, body: tooLong }));
     try {
       const r = await run(["-j", "-C", tmp(), "--provider", "openai", "hi"], { OPENAI_API_KEY: "o", OPENAI_BASE_URL: stub.url });
       assert.equal(r.code, 1);
       // No slash-command hint outside the interactive prompt.
-      assert.match(r.events.find((e) => e.type === "error").message, /^the conversation no longer fits gpt-6\.2-astra's context window \(openai: 400 Your input exceeds/);
+      assert.match(
+        r.events.find((e) => e.type === "error").message,
+        /^the conversation no longer fits gpt-6\.2-astra's context window \(openai: 400 Your input exceeds/,
+      );
     } finally {
       await stub.close();
     }

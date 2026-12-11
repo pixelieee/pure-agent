@@ -24,12 +24,21 @@ describe("team", () => {
   test("parallel keeps task order", async () => {
     const a = new Agent({ client: echo(), cwd: tmp(), tools: [] });
     const rs = await parallel(a, ["x", "y", "z"]);
-    assert.deepEqual(rs.map((r) => r.result), ["did: x", "did: y", "did: z"]);
+    assert.deepEqual(
+      rs.map((r) => r.result),
+      ["did: x", "did: y", "did: z"],
+    );
   });
 
   test("pipeline passes results along", async () => {
     const a = new Agent({ client: echo(), cwd: tmp(), tools: [] });
-    const rs = await pipeline([{ agent: a, task: (p) => `plan ${p}` }, { agent: a, task: (p) => `build <${p}>` }], "app");
+    const rs = await pipeline(
+      [
+        { agent: a, task: (p) => `plan ${p}` },
+        { agent: a, task: (p) => `build <${p}>` },
+      ],
+      "app",
+    );
     assert.equal(rs.at(-1).result, "did: build <did: plan app>");
   });
 
@@ -71,7 +80,13 @@ describe("team", () => {
   test("pipeline stops after a step that did not finish", async () => {
     const stuck = new Agent({ client: fakeClient(() => ({ content: [text("no")], stop_reason: "refusal" })), cwd: tmp(), tools: [] });
     const a = new Agent({ client: echo(), cwd: tmp(), tools: [] });
-    const rs = await pipeline([{ agent: stuck, task: (p) => p }, { agent: a, task: (p) => p }], "x");
+    const rs = await pipeline(
+      [
+        { agent: stuck, task: (p) => p },
+        { agent: a, task: (p) => p },
+      ],
+      "x",
+    );
     assert.equal(rs.length, 1);
     assert.equal(rs[0].stopReason, "refusal");
   });
@@ -88,6 +103,9 @@ describe("team", () => {
   test("team() gives the lead its members as tools", () => {
     const lead = new Agent({ client: echo(), cwd: tmp(), tools: [] });
     const t = team(lead, [{ name: "researcher", description: "r", agent: lead }]);
-    assert.deepEqual(t.tools.map((x) => x.name), ["researcher"]);
+    assert.deepEqual(
+      t.tools.map((x) => x.name),
+      ["researcher"],
+    );
   });
 });

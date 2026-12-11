@@ -29,7 +29,8 @@ export function toResponsesInput(req: ModelRequest, reasoning = true): unknown[]
       for (const b of m.content) {
         if (b.type === "tool_result") out.push({ type: "function_call_output", call_id: b.tool_use_id, output: resultText(b.content) });
         else if (b.type === "text") parts.push({ type: "input_text", text: b.text });
-        else if (b.type === "image" && b.source.type === "base64") parts.push({ type: "input_image", image_url: `data:${b.source.media_type};base64,${b.source.data}` });
+        else if (b.type === "image" && b.source.type === "base64")
+          parts.push({ type: "input_image", image_url: `data:${b.source.media_type};base64,${b.source.data}` });
       }
       if (parts.length) out.push({ role: "user", content: parts });
       continue;
@@ -97,7 +98,15 @@ export class ResponsesProvider implements Provider {
       instructions: req.system,
       input: toResponsesInput(req, this.reasons(req.model)),
       ...(req.tools.length
-        ? { tools: req.tools.map((t) => ({ type: "function", name: t.name, description: t.description, parameters: { ...t.inputSchema, type: "object" }, strict: false })) }
+        ? {
+            tools: req.tools.map((t) => ({
+              type: "function",
+              name: t.name,
+              description: t.description,
+              parameters: { ...t.inputSchema, type: "object" },
+              strict: false,
+            })),
+          }
         : {}),
       max_output_tokens: req.maxTokens,
       ...(this.reasons(req.model)

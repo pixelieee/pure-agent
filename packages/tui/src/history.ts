@@ -9,7 +9,10 @@ export class History {
   private index: number;
   private draft = "";
 
-  constructor(entries: string[] = [], readonly max = 1000) {
+  constructor(
+    entries: string[] = [],
+    readonly max = 1000,
+  ) {
     this.entries = entries.slice(-max);
     this.index = this.entries.length;
   }

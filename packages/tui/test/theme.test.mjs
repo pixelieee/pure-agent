@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { contrast, contrastReport, createTheme, detectColorLevel, detectGlyphs, glyphs, nearest256, parseOsc11, pickTheme, TOKENS } from "../dist/index.js";
+import {
+  contrast,
+  contrastReport,
+  createTheme,
+  detectColorLevel,
+  detectGlyphs,
+  glyphs,
+  nearest256,
+  parseOsc11,
+  pickTheme,
+  TOKENS,
+} from "../dist/index.js";
 
 const COLOUR_SGR = /\x1b\[(?:[0-9;]*;)?(?:3[0-9]|4[0-9]|9[0-7]|10[0-7])(?:;[0-9;]*)?m/;
 
@@ -68,7 +79,12 @@ describe("tui theme", () => {
 
   test("only the user band, diff tints and mode pills are backgrounds", () => {
     const bgs = ["diffAddBg", "diffAddWordBg", "diffDelBg", "diffDelWordBg", "modeAutoBg", "modeEditsBg", "modePlanBg", "userBg"];
-    assert.deepEqual(Object.keys(TOKENS).filter((k) => k.endsWith("Bg")).sort(), bgs);
+    assert.deepEqual(
+      Object.keys(TOKENS)
+        .filter((k) => k.endsWith("Bg"))
+        .sort(),
+      bgs,
+    );
     for (const k of bgs) assert.equal(TOKENS[k].ansi, null, k);
   });
 
@@ -134,7 +150,11 @@ describe("tui contrast", () => {
     assert.ok(rows.length > 80);
     const low = rows.filter((r) => r.ratio < r.min).map((r) => `${r.theme} ${r.fg} on ${r.on}: ${r.ratio.toFixed(2)} < ${r.min}`);
     assert.deepEqual(low, []);
-    for (const theme of ["dark", "light"]) for (const bg of theme === "dark" ? ["#0C0C0C", "#1E1E1E"] : ["#FFFFFF", "#FAFAFA"])
-      assert.ok(rows.some((r) => r.theme === theme && r.fg === "muted" && r.on === bg), `muted on ${bg} is checked`);
+    for (const theme of ["dark", "light"])
+      for (const bg of theme === "dark" ? ["#0C0C0C", "#1E1E1E"] : ["#FFFFFF", "#FAFAFA"])
+        assert.ok(
+          rows.some((r) => r.theme === theme && r.fg === "muted" && r.on === bg),
+          `muted on ${bg} is checked`,
+        );
   });
 });

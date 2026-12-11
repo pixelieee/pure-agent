@@ -19,7 +19,10 @@ Options:
                              from the credentials that are set; see below)
   -m, --model <id>           model id, or <provider>/<id> (openai/gpt-6.2-sol, ark/kimi-k3); for
                              anthropic also opus | sonnet | haiku | fable (default: $PURE_MODEL,
-                             $ANTHROPIC_MODEL, or ${Object.entries(DEFAULT_MODELS).filter(([, m]) => m).map(([p, m]) => `${m} on ${p}`).join(", ")})
+                             $ANTHROPIC_MODEL, or ${Object.entries(DEFAULT_MODELS)
+                               .filter(([, m]) => m)
+                               .map(([p, m]) => `${m} on ${p}`)
+                               .join(", ")})
   -e, --effort <level>       minimal | low | medium | high | xhigh | max (default: $PURE_EFFORT,
                              else the config file, else high); a level the model doesn't take
                              becomes the nearest one it does
@@ -97,7 +100,10 @@ export type CliOptions = ReturnType<typeof parseArgs>["opt"];
 /** --tools: the named tools; "none" for no tools; unset for the default set. */
 export function parseTools(spec: string | undefined): Tool[] {
   if (spec === undefined) return coreTools;
-  const names = spec.split(",").map((s) => s.trim()).filter(Boolean);
+  const names = spec
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
   if (names.includes("none")) return [];
   return names.map((n) => {
     const tool = Object.hasOwn(toolsByName, n) ? toolsByName[n] : undefined;
@@ -109,7 +115,12 @@ export function parseTools(spec: string | undefined): Tool[] {
 /** --allow and --yes: the permissions that run without asking (read always does). */
 export function parseAllow(yes: boolean, allow: string | undefined): Set<Permission> {
   const allowed = new Set<Permission>(["read"]);
-  for (const a of yes ? ["all"] : (allow ?? "").split(",").map((s) => s.trim()).filter(Boolean)) {
+  for (const a of yes
+    ? ["all"]
+    : (allow ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)) {
     if (a === "all") ["write", "exec"].forEach((p) => allowed.add(p as Permission));
     else if (a === "write" || a === "exec") allowed.add(a);
     else throw new Error(`--allow takes write, exec or all (got "${a}")`);

@@ -36,7 +36,7 @@ export function readConfig(file: string, warn: (msg: string) => void = () => {})
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") warn(`${file} is not valid JSON; it is ignored`);
     return {};
   }
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return warn(`${file} should hold a JSON object; it is ignored`), {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return (warn(`${file} should hold a JSON object; it is ignored`), {});
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw)) {
     const ok = Object.hasOwn(FIELDS, k) ? FIELDS[k as keyof PureConfig] : undefined;

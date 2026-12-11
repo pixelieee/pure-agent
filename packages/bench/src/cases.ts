@@ -9,7 +9,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DEFAULT_MODEL, LocalExecutor, toolsByName, type Executor, type Tool } from "@pure-agent/core";
-import { attempt, pool, safeName, writeJson, zeroUsage, type Artifact, type BenchOptions, type Client, type ModelSpec, type TrialResult } from "./common.js";
+import {
+  attempt,
+  pool,
+  safeName,
+  writeJson,
+  zeroUsage,
+  type Artifact,
+  type BenchOptions,
+  type Client,
+  type ModelSpec,
+  type TrialResult,
+} from "./common.js";
 import { checkImageRef, copyOutFile, dockerSandbox, shq, type Sandbox } from "./executors/docker.js";
 import { renderReport } from "./report.js";
 import { parseToml, type TomlTable } from "./toml.js";
@@ -70,8 +81,11 @@ export function loadCase(dir: string): CaseSpec {
   const env = (t.environment ?? {}) as TomlTable;
   const artifacts = (t.artifacts as string[] | undefined) ?? [];
   const passSecrets = (env.pass_secrets as string[] | undefined) ?? [];
-  if (!Array.isArray(passSecrets) || passSecrets.some((s) => typeof s !== "string")) throw new Error(`${tomlFile}: [environment] pass_secrets must be a list of variable names`);
-  for (const a of artifacts) if (typeof a !== "string" || path.isAbsolute(a) || a.split(/[\\/]/).includes("..")) throw new Error(`${tomlFile}: artifact ${JSON.stringify(a)} must be a relative path inside the workspace`);
+  if (!Array.isArray(passSecrets) || passSecrets.some((s) => typeof s !== "string"))
+    throw new Error(`${tomlFile}: [environment] pass_secrets must be a list of variable names`);
+  for (const a of artifacts)
+    if (typeof a !== "string" || path.isAbsolute(a) || a.split(/[\\/]/).includes(".."))
+      throw new Error(`${tomlFile}: artifact ${JSON.stringify(a)} must be a relative path inside the workspace`);
   return {
     name,
     dir,
@@ -149,7 +163,10 @@ async function collectArtifacts(ex: Executor, patterns: string[], trialDir: stri
 
 async function gradeCommand(ex: Executor, g: Extract<Grader, { type: "command" }>) {
   const r = await ex.exec(g.run, { timeoutMs: (g.timeout_sec ?? 300) * 1000 });
-  return { score: r.exitCode === 0 ? 1 : 0, note: `$ ${g.run} → exit ${r.exitCode ?? r.killed}${r.exitCode === 0 ? "" : `\n${(r.stdout + r.stderr).trim().slice(-800)}`}` };
+  return {
+    score: r.exitCode === 0 ? 1 : 0,
+    note: `$ ${g.run} → exit ${r.exitCode ?? r.killed}${r.exitCode === 0 ? "" : `\n${(r.stdout + r.stderr).trim().slice(-800)}`}`,
+  };
 }
 
 async function gradeLlm(ex: Executor, g: Extract<Grader, { type: "llm" }>, spec: CaseSpec, final: string, client: Client) {
@@ -191,7 +208,8 @@ async function sdkClient(): Promise<Client> {
 export async function runCases(cases: CaseSpec[], opts: BenchOptions): Promise<TrialResult[]> {
   let grader: Promise<Client> | undefined = opts.client && Promise.resolve(opts.client);
   const jobs: { spec: CaseSpec; model: ModelSpec; trial: number }[] = [];
-  for (const spec of cases) for (const model of opts.models) for (let trial = 1; trial <= (opts.trials ?? 1); trial++) jobs.push({ spec, model, trial });
+  for (const spec of cases)
+    for (const model of opts.models) for (let trial = 1; trial <= (opts.trials ?? 1); trial++) jobs.push({ spec, model, trial });
   const results: TrialResult[] = [];
 
   await pool(jobs, opts.concurrency ?? 1, async ({ spec, model, trial }) => {
@@ -200,12 +218,30 @@ export async function runCases(cases: CaseSpec[], opts: BenchOptions): Promise<T
     opts.log?.(`▶ ${label}`);
     let ex: Executor | undefined;
     const base: TrialResult = {
-      bench: "cases", task: spec.name, model: model.model, effort: model.effort, trial,
-      stopReason: "error", turns: 0, usage: zeroUsage(), durationMs: 0, score: null, passed: null, final: "", dir, artifacts: [],
+      bench: "cases",
+      task: spec.name,
+      model: model.model,
+      effort: model.effort,
+      trial,
+      stopReason: "error",
+      turns: 0,
+      usage: zeroUsage(),
+      durationMs: 0,
+      score: null,
+      passed: null,
+      final: "",
+      dir,
+      artifacts: [],
     };
     try {
       fs.mkdirSync(dir, { recursive: true });
-      const tools: Tool[] | undefined = spec.tools?.map((n) => toolsByName[n] ?? (() => { throw new Error(`${spec.name}: unknown tool ${n}`); })());
+      const tools: Tool[] | undefined = spec.tools?.map(
+        (n) =>
+          toolsByName[n] ??
+          (() => {
+            throw new Error(`${spec.name}: unknown tool ${n}`);
+          })(),
+      );
       // A case file may ask for secrets but never grant them: only names the user allowed pass.
       const allowed = new Set((opts.passSecrets ?? []).map((n) => n.toUpperCase()));
       const granted = spec.passSecrets.filter((n) => allowed.has(n.toUpperCase()));
@@ -216,9 +252,26 @@ export async function runCases(cases: CaseSpec[], opts: BenchOptions): Promise<T
         base.note = warning;
       }
       ex = await prepare(spec, dir, granted, opts.sandbox ?? dockerSandbox);
-      const a = await attempt({ label, dir, executor: ex, task: spec.instruction, spec: model, tools, maxTurns: spec.maxTurns ?? opts.maxTurns, timeoutSec: spec.timeoutSec, client: opts.client, onEvent: opts.onEvent });
+      const a = await attempt({
+        label,
+        dir,
+        executor: ex,
+        task: spec.instruction,
+        spec: model,
+        tools,
+        maxTurns: spec.maxTurns ?? opts.maxTurns,
+        timeoutSec: spec.timeoutSec,
+        client: opts.client,
+        onEvent: opts.onEvent,
+      });
       Object.assign(base, { durationMs: a.durationMs });
-      if (a.run) Object.assign(base, { stopReason: a.timedOut ? "interrupted" : a.run.stopReason, turns: a.run.turns, usage: a.run.usage, final: a.run.result });
+      if (a.run)
+        Object.assign(base, {
+          stopReason: a.timedOut ? "interrupted" : a.run.stopReason,
+          turns: a.run.turns,
+          usage: a.run.usage,
+          final: a.run.result,
+        });
       if (a.error) base.error = a.error;
       if (a.timedOut) base.note = [base.note, `timed out after ${spec.timeoutSec}s`].filter(Boolean).join("; ");
 
@@ -253,11 +306,16 @@ export async function runCases(cases: CaseSpec[], opts: BenchOptions): Promise<T
     }
     writeJson(path.join(dir, "result.json"), { ...base, artifacts: base.artifacts.map((a) => a.path) });
     results.push(base);
-    opts.log?.(`${base.error ? "✗" : base.passed === false ? "·" : "✓"} ${label}${base.score !== null ? ` score ${base.score.toFixed(2)}` : ""}${base.error ? ` — ${base.error}` : ""}`);
+    opts.log?.(
+      `${base.error ? "✗" : base.passed === false ? "·" : "✓"} ${label}${base.score !== null ? ` score ${base.score.toFixed(2)}` : ""}${base.error ? ` — ${base.error}` : ""}`,
+    );
   });
 
   results.sort((a, b) => a.task.localeCompare(b.task) || a.model.localeCompare(b.model) || a.trial - b.trial);
-  writeJson(path.join(opts.outDir, "results.json"), results.map((r) => ({ ...r, artifacts: r.artifacts.map((a) => a.path) })));
+  writeJson(
+    path.join(opts.outDir, "results.json"),
+    results.map((r) => ({ ...r, artifacts: r.artifacts.map((a) => a.path) })),
+  );
   fs.writeFileSync(path.join(opts.outDir, "report.html"), renderReport(results, path.resolve(opts.outDir)));
   return results;
 }
