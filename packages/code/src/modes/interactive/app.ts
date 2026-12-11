@@ -9,7 +9,8 @@ import {
   busyKeys, EffortPicker, EFFORTS, FrameLog, Frames, loadHistory, ModelPicker, MODES, pickTheme, ruleAllows, Screen, sessionPicker, phaseLine, shimmer, shortcuts, shortcutsSheet, statusLine, Terminal, Transcript, truncate,
   type ApprovalAnswer, type InputEvent, type Key, type Look, type Mode, type ModelChoice, type PickerResult, type SessionChoice, type TerminalOptions,
 } from "@pure-agent/tui";
-import { COMMANDS, commandHelp, parseLine } from "../../commands/parse.js";
+import { COMMANDS, findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
+import { commandHelp, parseLine } from "../../commands/parse.js";
 import { envHelp } from "../../config/credentials.js";
 import { Setup, type SetupResult } from "./setup.js";
 
@@ -18,10 +19,8 @@ export interface Host {
   start(content: Content): Run;
   /** For the status line: `provider/model`, effort, and the model's context window when known. */
   info(): { model: string; effort?: string; contextWindow?: number };
-  /** Run a slash command; what it prints with console.log is shown in the transcript. False quits. */
-  command(name: string, arg: string): Promise<boolean>;
-  /** Clear the conversation. */
-  reset(): void;
+  /** Run a slash command from the registry, printing to `out`. False quits. */
+  command(name: string, arg: string, out: CommandOutput): Promise<boolean>;
   describeError(err: unknown): string;
   /** Log events of a conversation just loaded (-c, /resume), to draw once. */
   replay?(): { type: string }[] | undefined;
@@ -67,8 +66,6 @@ const PLACEHOLDER: Record<Mode, string> = {
 };
 const PLAN_NOTE = "(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)";
 const PLAN_DENIAL = "plan mode: propose the change instead";
-/** Commands that may run while a task does. */
-const WHILE_BUSY = new Set(["help", "status", "tools", "thinking", "exit", "quit"]);
 
 export class Interactive {
   mode: Mode;
@@ -120,7 +117,7 @@ export class Interactive {
     this.historyFile = opts.historyFile;
     this.editor = new Editor({ ...this.look, history: new History(opts.historyFile ? loadHistory(opts.historyFile) : []) });
     // /quit is shown as an alias of /exit.
-    const commands = COMMANDS.filter((c) => c.name !== "quit").map((c) => (c.name === "exit" ? { ...c, aliases: ["quit"] } : c));
+    const commands = COMMANDS.filter((c) => c.name !== "quit").map((c) => ({ name: c.name, args: c.args, description: c.summary, ...(c.name === "exit" ? { aliases: ["quit"] } : {}) }));
     this.completer = new Completer(this.editor, {
       look: this.look,
       commands: () => commands,
@@ -259,42 +256,46 @@ export class Interactive {
 
   // ---------- commands ----------
 
-  private async command(name: string, arg: string): Promise<void> {
-    if (name === "exit" || name === "quit") return this.exit();
-    if (this.run && !WHILE_BUSY.has(name)) return this.note(`/${name} waits for the task to finish (esc interrupts it)`, "warning");
-    if (name === "help") {
-      this.transcript.print([...commandHelp().split("\n"), "", ...shortcutsSheet(this.width, this.look, shortcuts(this.legacyKeys))]);
-    } else if (name === "resume" && !arg && this.host.sessions) {
-      const { list, current } = this.host.sessions();
+  /** What the TUI does in a command's place (see SlashCommand.open): pickers, the help sheet, the thinking toggle. */
+  private readonly ui: CommandUI = {
+    help: () => this.transcript.print([...commandHelp().split("\n"), "", ...shortcutsSheet(this.width, this.look, shortcuts(this.legacyKeys))]),
+    pickSession: () => {
+      const { list, current } = this.host.sessions!();
       if (!list.length) return this.note("no saved sessions for this directory yet");
       this.pick(sessionPicker(this.look, list, { current, rows: Math.max(3, Math.min(10, this.term.rows - 12)) }), (id) => this.command("resume", id));
-    } else if (name === "model" && !arg && this.host.models) {
-      return this.modelPicker();
-    } else if (name === "thinking") {
+    },
+    pickModel: () => void this.modelPicker(),
+    pickEffort: () => this.effortPicker(),
+    thinking: (arg) => {
       const show = arg === "show" ? true : arg === "hide" ? false : !this.transcript.showThinking;
       this.transcript.showThinking = show;
       this.note(show ? "thinking is shown while it happens" : "thinking is hidden while it happens (ctrl+o still expands it after)");
-    } else if (name === "effort" && !arg) {
-      this.effortPicker();
-    } else if (name === "reset" || name === "clear") {
-      this.host.reset();
-      this.note("conversation cleared");
-    } else {
-      const lines: string[] = [];
-      const log = console.log;
-      console.log = (...a: unknown[]) => void lines.push(...a.map(String).join(" ").split("\n"));
-      let more = true;
-      try {
-        more = await this.host.command(name, arg);
-      } catch (err) {
-        lines.push(this.host.describeError(err));
-      } finally {
-        console.log = log;
-      }
-      if (lines.length) this.transcript.print(lines.map((l) => "  " + l));
-      this.replay();
-      if (!more) return this.exit();
+    },
+  };
+
+  /** The pickers this host can back. */
+  private get commandUI(): CommandUI {
+    const { sessions, models } = this.host;
+    return { ...this.ui, pickSession: sessions && this.ui.pickSession, pickModel: models && this.ui.pickModel };
+  }
+
+  private async command(name: string, arg: string): Promise<void> {
+    const command = findCommand(name);
+    if (!command) return;
+    if (this.run && !command.whileBusy) return this.note(`/${name} waits for the task to finish (esc interrupts it)`, "warning");
+    if (command.open?.(this.commandUI, arg)) return this.draw();
+    // Printed lines go to the transcript indented, together once the command is done; notes go at once.
+    const lines: string[] = [];
+    const out: CommandOutput = { print: (...l) => void lines.push(...l.join("\n").split("\n")), note: (text, tone) => this.note(text, tone) };
+    let more = true;
+    try {
+      more = await this.host.command(name, arg, out);
+    } catch (err) {
+      lines.push(this.host.describeError(err));
     }
+    if (lines.length) this.transcript.print(lines.map((l) => "  " + l));
+    this.replay();
+    if (!more) return this.exit();
     this.draw();
   }
 
