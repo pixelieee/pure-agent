@@ -256,7 +256,7 @@ tags = [
   });
 
   test("pure-bench: --help, and bad arguments fail before any model call", () => {
-    const run = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+    const run = (...args) => spawnSync(process.execPath, [cli, ...args], { windowsHide: true, encoding: "utf8" });
     const help = run("--help");
     assert.equal(help.status, 0);
     assert.match(help.stdout, /pure-bench cases <dir>/);

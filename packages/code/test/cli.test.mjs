@@ -74,7 +74,7 @@ function start(args, extraEnv = {}) {
     ANTHROPIC_MODEL: "",
     ...extraEnv,
   };
-  const child = spawn(process.execPath, [cli, ...args], { env, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [cli, ...args], { windowsHide: true, env, stdio: ["pipe", "pipe", "pipe"] });
   const lines = readline.createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const exited = new Promise((ok) => child.on("close", (code) => ok(code)));
   let stderr = "";
@@ -85,21 +85,21 @@ const toolThenDone = (tool) => (body) => (body.messages.length === 1 ? { tool } 
 
 describe("cli", () => {
   test("--help", () => {
-    const r = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
+    const r = spawnSync(process.execPath, [cli, "--help"], { windowsHide: true, encoding: "utf8" });
     assert.equal(r.status, 0);
     assert.match(r.stdout, /--rpc/);
   });
   test("bad arguments exit 2", () => {
-    const r = spawnSync(process.execPath, [cli, "--effort", "huge", "x"], { encoding: "utf8" });
+    const r = spawnSync(process.execPath, [cli, "--effort", "huge", "x"], { windowsHide: true, encoding: "utf8" });
     assert.equal(r.status, 2);
     assert.match(r.stderr, /--effort/);
     // Names inherited from Object.prototype are not tools.
-    assert.equal(spawnSync(process.execPath, [cli, "-t", "constructor", "x"], { encoding: "utf8" }).status, 2);
+    assert.equal(spawnSync(process.execPath, [cli, "-t", "constructor", "x"], { windowsHide: true, encoding: "utf8" }).status, 2);
   });
   test("--rpc: ready, then errors for bad input, and it keeps going", () => {
     const input =
       ['{"type":"bogus"}', "not json", "null", "[1]", '{"type":"prompt"}', '{"type":"interrupt"}', '{"type":"approve","id":1}'].join("\n") + "\n";
-    const r = spawnSync(process.execPath, [cli, "--rpc", "-C", tmp()], { input, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [cli, "--rpc", "-C", tmp()], { windowsHide: true, input, encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     const lines = r.stdout
       .trim()
