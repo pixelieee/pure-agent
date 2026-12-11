@@ -124,12 +124,12 @@ describe("tui motion", () => {
     t.push(env({ type: "thinking", delta: "First I read the file.\nThen I check the tests, which take a while to run because there are many of them.\n" }));
     now = 4200;
     const live = t.live(40, 0).map(stripAnsi);
-    assert.equal(live[1], "∴ Thinking 4s");
+    assert.equal(live[1], "∴ Thinking");
     assert.equal(live.length, 4, "two preview rows");
     assert.ok(live.slice(2).every((r) => r.startsWith("  ") && r.length <= 40));
     assert.deepEqual(live.slice(2), ["  while to run because there are many of", "  them."], "the newest text, wrapped");
     t.showThinking = false;
-    assert.deepEqual(t.live(40, 0).map(stripAnsi), ["", "∴ Thinking 4s"]);
+    assert.deepEqual(t.live(40, 0).map(stripAnsi), ["", "∴ Thinking"]);
     t.push(env({ type: "text", delta: "Done." }));
     assert.deepEqual(committed, ["", "∴ Thought for 4s"]);
   });
