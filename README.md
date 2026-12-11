@@ -1,92 +1,77 @@
 # Pure Agent
 
-[pure-agent.dev](https://pure-agent.dev/)
+Pure Agent is a small TypeScript toolkit for coding agents, and a coding agent built on it. The agent is one
+loop: ask the model, run the tools it calls, record everything in an append-only log, repeat. It talks to
+Anthropic, OpenAI, Volcengine Ark and any OpenAI-compatible host, asks before it edits a file or runs a
+command, and runs the same way in a terminal, a script or an editor.
 
-## CLI
+Website: [pure-agent.dev](https://pure-agent.dev/)
 
-```
-pure                 interactive session
-pure "<task>"        run one task and exit
-pure --json "<task>" events as NDJSON
-pure --rpc           stdio JSON-lines protocol
-```
+## Install
 
-`pure --help` lists the options. In an interactive session, type `/` to see the commands; the list narrows as you
-type, Tab completes, and Esc or Enter closes it. Without a terminal that can move the cursor, Tab completes and a
-second Tab lists the matches.
-
-| Command | |
-|---|---|
-| `/help` | list the commands |
-| `/model [id]` | list the provider's models (grouped by family, newest first where dated, with context window and effort levels or "no reasoning"), or switch: `/model <id>`, or `/model <provider>/<id>` to change provider too; the conversation is kept |
-| `/effort [level]` | show the effort, or set it: `low`, `medium`, `high`, `xhigh`, `max` |
-| `/tools` | list the tools the agent can use |
-| `/status` | provider (and why it was chosen), model, effort, cwd, tools, approval mode; for Anthropic the base URL if set and whether credentials are set, for others the endpoint's variable |
-| `/reset` | clear the conversation |
-| `/exit`, `/quit` | quit |
-
-An unknown `/word` is not sent to the model: pure names the closest command instead. To send text that starts with
-a slash, double the slash: `//model` sends `/model`. Text starting with `/ ` or a path such as `/src/app.ts` goes to
-the model as typed.
-Ctrl+C interrupts a running task, and at the prompt it quits.
-
-The start screen is printed once, with the session info to the right of some ASCII art: the 67x45 portrait from 52
-rows and 110 columns, a `pure` wordmark from 24 rows and 70 columns, and one header line below that.
-`PURE_BANNER=full` shows the portrait whenever the window is 110 columns wide; `PURE_BANNER=off` (or
-`PURE_NO_BANNER=1`) keeps to one line. `pure --banner` prints the portrait on its own. `NO_COLOR` turns the shading
-off.
-
-### Providers
-
-pure speaks three model APIs:
-
-| Provider | API | Credentials | Default model |
-|---|---|---|---|
-| `anthropic` | Anthropic Messages | see below | `claude-opus-5-5` |
-| `ark` | Chat Completions (Volcengine Ark, and gateways in front of it) | `ARK_API_KEY` (or `VOLCENGINE_API_KEY`); `ARK_BASE_URL` for a gateway, else Volcengine's endpoint | `deepseek-v4-pro` |
-| `openai` | OpenAI Responses | `OPENAI_API_KEY`, optional `OPENAI_BASE_URL` | `gpt-6.2-astra` |
-| `openai-compatible` | Chat Completions on any compatible host (DeepSeek, Kimi, GLM, Qwen, vLLM, Ollama) | `OPENAI_BASE_URL`, `OPENAI_API_KEY` | none: pass `-m` |
-
-Choose with `--provider <name>` (`-P`), or put the provider in front of the model: `-m openai/gpt-6.2-sol`,
-`-m ark/kimi-k3`. Only a provider name counts as a prefix, so gateway ids such as `ark/volcengine/glm-5.4` keep
-their slashes. Flags win over the environment (`PURE_PROVIDER`, and `PURE_MODEL`, which may carry a prefix too; without
-one, `PURE_MODEL` is for the provider the environment picks, not for a different `--provider`). With no choice, the
-credentials decide: Anthropic's if set, else Ark when `ARK_API_KEY` is set, else OpenAI. The start screen and `/status` show the provider and model; the Ark endpoint is shown as
-`$ARK_BASE_URL`, never as the URL.
-
-Effort maps to each API's own setting: `reasoning_effort` on Chat Completions (Ark takes all five levels; a host that
-rejects the field is asked again without it) and `reasoning.effort` on Responses (a model that rejects a level is
-asked again with the nearest level it lists). Thinking streams where the API returns it: `reasoning_content` on Ark,
-reasoning summaries on OpenAI (which not every account gets). Tool calls get pure's own ids, so a model that reuses
-ids can't mix up results. Failed connects, 429 and 5xx are retried up to three times before anything streams, with a
-line saying so. `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` are honoured on Node 24 and later; on older Node, run
-with `NODE_USE_ENV_PROXY=1` (Node 22.21 and later).
-
-### Anthropic credentials
-
-pure uses `ANTHROPIC_API_KEY`, then `ANTHROPIC_AUTH_TOKEN`, then the profile `ant auth login` saves. When none is
-set, the start screen says so and `/status` shows `credentials no`.
-
-### Other Anthropic-compatible endpoints
-
-Point pure at any endpoint that speaks the Anthropic Messages API:
+Pure Agent is not on npm yet. Build it from source (Node.js 20 or later):
 
 ```sh
-export ANTHROPIC_BASE_URL=https://llm.example.com/api   # your provider's Anthropic-compatible URL
-export ANTHROPIC_AUTH_TOKEN=...                          # the key your provider gave you
-pure -m <model>                                          # or set PURE_MODEL / ANTHROPIC_MODEL
+git clone https://github.com/pixelieee/pure-agent.git
+cd pure-agent
+npm ci --ignore-scripts
+npm run build
 ```
 
-In PowerShell, use `$env:ANTHROPIC_BASE_URL = "..."` instead of `export`.
+## Use it in 30 seconds
 
-Many such endpoints reject fields only Anthropic accepts. In compatible mode pure sends only the standard Messages
-fields and leaves out adaptive thinking, effort (`output_config`), prompt caching, betas and server-side fallbacks.
-Turn it on with `--compat` or `PURE_COMPAT=1`. It is on by itself for the hosts below, whose own docs describe an
-Anthropic-compatible endpoint (subdomains included): `volces.com` (Volcengine Ark), `api.deepseek.com`,
-`api.moonshot.cn`, `open.bigmodel.cn` (Zhipu), `api.minimaxi.com` and `dashscope.aliyuncs.com`. Any other host, such
-as a gateway or proxy in front of Anthropic, gets the full request; if it answers 400 about an unknown field, the
-error suggests `--compat`. `--no-compat` always sends the full request. When compatible mode is on, pure says so in
-one line on stderr, in every mode.
+```sh
+export OPENAI_API_KEY="<your key>"            # or ARK_API_KEY, or ANTHROPIC_API_KEY
+cd your-project
+node /path/to/pure-agent/packages/code/dist/cli.js
+```
 
-Errors name the endpoint's host, so a wrong URL is easy to spot. The model is `-m`, else `PURE_MODEL`, else
-`ANTHROPIC_MODEL`, else the default; `opus`, `sonnet`, `haiku` and `fable` stand for the current Claude models.
+Type what you want done and press Enter. pure asks before each edit and command; `?` lists the keys and
+`/` the commands. One task from the shell:
+
+```sh
+node packages/code/dist/cli.js "explain what src/index.ts exports"
+```
+
+The [quickstart](packages/code/docs/quickstart.md) has the details, including how to call it as `pure`.
+
+## Two products
+
+| Product | What it is | Packages |
+|---|---|---|
+| **Pure Code** | A coding agent for the terminal, the `pure` command: a full-screen TUI, one-task mode, JSON output and a stdio RPC protocol | `@pure-agent/code` |
+| **Pure Agent Core** | An SDK for building agents: models, the agent loop, tools, permission gates, an executor for where tools act | `@pure-agent/ai`, `@pure-agent/core` |
+
+## Packages
+
+| Package | Description |
+|---|---|
+| [`@pure-agent/ai`](packages/ai) | Talking to models: message types, the `Provider` interface, Anthropic, OpenAI Responses and Chat Completions adapters, the model catalog |
+| [`@pure-agent/core`](packages/core) | The agent: the loop, the append-only log, tools, permission gates, the `Executor` port and its local adapter |
+| [`@pure-agent/tui`](packages/tui) | A terminal UI kit with no dependencies: key decoding, text width, themes, a differential renderer, the editor, Markdown, pickers |
+| [`@pure-agent/code`](packages/code) | Pure Code, the `pure` command |
+| [`@pure-agent/team`](packages/team) | Several agents together: lead and members, parallel, pipeline, race, review loop |
+| [`@pure-agent/bench`](packages/bench) | `pure-bench`: run agents on your own cases, SWE-bench and Harbor-format tasks |
+
+## Documentation
+
+- [Pure Code documentation](packages/code/docs/index.md): quickstart, the TUI, keys, commands,
+  providers, configuration, sessions, permissions, JSON and RPC, terminals.
+- Each package's README for its API.
+- [ARCHITECTURE.md](ARCHITECTURE.md): how the code is organised and which way dependencies point.
+- [AGENTS.md](AGENTS.md): development rules, for people and coding agents.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how changes are proposed, reviewed and merged.
+- [SECURITY.md](SECURITY.md): how to report a vulnerability.
+
+## Development
+
+```sh
+npm ci --ignore-scripts
+npm test                 # build, then every unit test; no network, no keys
+```
+
+See [AGENTS.md](AGENTS.md) for running one test, the dependency rule and the code style.
+
+## License
+
+[MIT](LICENSE)
