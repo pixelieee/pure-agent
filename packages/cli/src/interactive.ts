@@ -67,7 +67,7 @@ const PLACEHOLDER: Record<Mode, string> = {
 const PLAN_NOTE = "(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)";
 const PLAN_DENIAL = "plan mode: propose the change instead";
 /** Commands that may run while a task does. */
-const WHILE_BUSY = new Set(["help", "status", "tools", "exit", "quit"]);
+const WHILE_BUSY = new Set(["help", "status", "tools", "thinking", "exit", "quit"]);
 
 export class Interactive {
   mode: Mode;
@@ -127,7 +127,10 @@ export class Interactive {
       onUpdate: () => this.draw(),
     });
     if (opts.firstRun) this.overlay = new Setup(this.look, opts.firstRun.home, platform, (r) => void this.setupDone(r));
-    this.transcript = new Transcript({ look: this.look, width: () => this.width, commit: (rows) => (this.screen.commit(rows, false), this.draw()), render: markdown, read: opts.read, shell: this.shell, smooth: true });
+    this.transcript = new Transcript({ look: this.look, width: () => this.width, commit: (rows) => (this.screen.commit(rows, false), this.draw()), render: markdown, read: opts.read, shell: this.shell, smooth: true,
+      paint: (s) => (this.shimmering ? shimmer(s, Date.now(), this.look.theme) : s),
+    });
+    this.transcript.showThinking = env.PURE_THINKING !== "hide";
   }
 
   private get width(): number {
@@ -266,6 +269,10 @@ export class Interactive {
       this.pick(sessionPicker(this.look, list, { current, rows: Math.max(3, Math.min(10, this.term.rows - 12)) }), (id) => this.command("resume", id));
     } else if (name === "model" && !arg && this.host.models) {
       return this.modelPicker();
+    } else if (name === "thinking") {
+      const show = arg === "show" ? true : arg === "hide" ? false : !this.transcript.showThinking;
+      this.transcript.showThinking = show;
+      this.note(show ? "thinking is shown while it happens" : "thinking is hidden while it happens (ctrl+o still expands it after)");
     } else if (name === "effort" && !arg) {
       this.effortPicker();
     } else if (name === "reset" || name === "clear") {

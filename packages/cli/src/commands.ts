@@ -11,6 +11,7 @@ export const COMMANDS: readonly Command[] = [
   { name: "help", description: "list commands and how to send text that starts with /" },
   { name: "model", args: "[id]", description: "list the models, or switch: <id> or <provider>/<id>" },
   { name: "effort", args: "[level]", description: "show the effort, or set it: low, medium, high, xhigh, max" },
+  { name: "thinking", args: "[show|hide]", description: "show the model's thinking while it happens, or hide it" },
   { name: "tools", description: "list the tools the agent can use" },
   { name: "status", description: "session settings, endpoint and whether credentials are set" },
   { name: "resume", args: "[n|id]", description: "list this directory's saved sessions, or continue one" },

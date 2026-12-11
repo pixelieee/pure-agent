@@ -115,4 +115,31 @@ describe("tui motion", () => {
     assert.equal(row({ verb: "Writing", tokens: 14_300 }), "⠹ Writing 4s · ↓ 14.3k tokens");
     assert.equal(row({ verb: "Waiting for approval", waiting: true, paint: () => "x" }), "● Waiting for approval 4s");
   });
+
+  test("thinking shows its latest two lines while it happens, then collapses", () => {
+    let now = 0;
+    const committed = [];
+    const t = new Transcript({ look, width: () => 40, commit: (rows) => committed.push(...rows.map(stripAnsi)), now: () => now });
+    const env = (event) => ({ agent: "agent", time: now, event });
+    t.push(env({ type: "thinking", delta: "First I read the file.\nThen I check the tests, which take a while to run because there are many of them.\n" }));
+    now = 4200;
+    const live = t.live(40, 0).map(stripAnsi);
+    assert.equal(live[1], "∴ Thinking 4s");
+    assert.equal(live.length, 4, "two preview rows");
+    assert.ok(live.slice(2).every((r) => r.startsWith("  ") && r.length <= 40));
+    assert.deepEqual(live.slice(2), ["  while to run because there are many of", "  them."], "the newest text, wrapped");
+    t.showThinking = false;
+    assert.deepEqual(t.live(40, 0).map(stripAnsi), ["", "∴ Thinking 4s"]);
+    t.push(env({ type: "text", delta: "Done." }));
+    assert.deepEqual(committed, ["", "∴ Thought for 4s"]);
+  });
+
+  test("a running card's verb is painted (the shimmer); a finished one is not", () => {
+    const committed = [];
+    const t = new Transcript({ look, width: () => 60, commit: (rows) => committed.push(...rows), paint: (s) => `<${s}>` });
+    t.push({ agent: "agent", time: 0, event: { type: "tool_call", id: "1", name: "shell", input: { command: "ls" } } });
+    assert.match(stripAnsi(t.live(60, 0).join("\n")), /<Run> ls/);
+    t.push({ agent: "agent", time: 0, event: { type: "tool_result", id: "1", name: "shell", output: "Exit code: 0", isError: false } });
+    assert.doesNotMatch(committed.join("\n"), /</);
+  });
 });

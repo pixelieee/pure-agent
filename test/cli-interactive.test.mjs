@@ -239,6 +239,19 @@ describe("cli interactive", () => {
     await t.exited;
   });
 
+  test("/thinking hides and shows the live thinking, also while busy", async () => {
+    const t = setup();
+    await t.type("go\r");
+    t.runs[0].push({ type: "thinking", delta: "weighing the options" });
+    assert.match(await t.screen(), /∴ Thinking \d+s\n {2}weighing the options/);
+    await t.type("/thinking\r");
+    let s = await t.screen();
+    assert.match(s, /thinking is hidden while it happens/);
+    assert.doesNotMatch(s, / {2}weighing the options/);
+    await t.type("/thinking show\r");
+    assert.match(await t.screen(), /∴ Thinking \d+s\n {2}weighing the options/);
+  });
+
   test("commands that change the agent wait for the task", async () => {
     const t = setup();
     await t.type("work\r");
