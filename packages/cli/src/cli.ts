@@ -16,6 +16,7 @@ import {
   EFFORT_LEVELS,
   fitEffort,
   fromJSONL,
+  LocalExecutor,
   ProviderError,
   toJSONL,
   toolsByName,
@@ -65,6 +66,9 @@ Options:
   -s, --system <text|@file>  replace the system prompt
   -a, --allow <list>         run these without asking: write, exec, or all
   -y, --yes                  same as --allow all
+      --pass-env <names>     let commands see these environment variables, comma-separated or
+                             repeated (default: $PURE_PASS_ENV); keys, tokens and passwords are
+                             otherwise removed from what commands inherit
   -j, --json                 print events as NDJSON
       --rpc                  stdio JSON-lines protocol
       --session <file>       load the log from this .jsonl file and save it back after each task
@@ -115,6 +119,7 @@ const { values: opt, positionals } = (() => {
         tools: { type: "string", short: "t" },
         system: { type: "string", short: "s" },
         allow: { type: "string", short: "a" },
+        "pass-env": { type: "string", multiple: true },
         yes: { type: "boolean", short: "y", default: false },
         json: { type: "boolean", short: "j", default: false },
         rpc: { type: "boolean", default: false },
@@ -288,9 +293,19 @@ const canUseTool: CanUseTool = async (call, tool, signal) => {
 
 // ---------- agent ----------
 
+// Commands don't inherit variables that look like secrets (see LocalExecutor). Only the user can let
+// some through, on the command line or in their own environment; never a project's config file, which
+// comes with the repository.
+const passEnv = [...(opt["pass-env"] ?? []), process.env.PURE_PASS_ENV ?? ""]
+  .flatMap((v) => v.split(","))
+  .map((v) => v.trim())
+  .filter(Boolean);
+for (const name of passEnv) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) fail(`--pass-env takes variable names (got "${name}")`);
+
 let agent: Agent;
 try {
-  agent = new Agent({ model, effort, system, tools, cwd: opt.cwd, maxTurns, canUseTool, log, showThinking: !opt["no-thinking"], compat, provider });
+  const executor = passEnv.length ? new LocalExecutor(opt.cwd ?? process.cwd(), { passSecrets: passEnv }) : undefined;
+  agent = new Agent({ model, effort, system, tools, cwd: opt.cwd, ...(executor ? { executor } : {}), maxTurns, canUseTool, log, showThinking: !opt["no-thinking"], compat, provider });
 } catch (err) {
   fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));
 }
