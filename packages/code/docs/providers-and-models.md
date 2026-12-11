@@ -104,7 +104,7 @@ effort setting.
 
 pure streams the model's thinking where the API returns it: Claude's thinking summaries,
 `reasoning_content` on Ark and other Chat Completions hosts, and reasoning summaries on OpenAI (not every
-OpenAI account receives them). `--no-thinking` stops pure from asking for it. `/thinking` only changes
+OpenAI account receives them). `--no-thinking` stops pure from asking for it. `/view` only changes
 whether the TUI shows it.
 
 ## Model lists
@@ -170,5 +170,5 @@ front of Anthropic, gets the full request; if it answers 400 about an unknown fi
 | `authentication failed at <host> — ...` | Anthropic credentials were rejected; the host is named so a wrong `ANTHROPIC_BASE_URL` is easy to spot |
 | `cannot reach <host> ...` | No connection to the Anthropic endpoint |
 | `... — /model lists the models` | The model id does not exist on this provider |
-| `the conversation no longer fits <model>'s context window — /reset starts over` | The conversation outgrew the model |
+| `the conversation no longer fits <model>'s context window — /new starts over` | The conversation outgrew the model |
 | `the stream stalled (nothing for 120 s)` | The provider stopped sending; try again |

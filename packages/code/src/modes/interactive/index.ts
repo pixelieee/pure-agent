@@ -160,7 +160,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         session.forgetModels();
         return [...out, `provider ${name} saved to ${tilde(userConfigFile(pureHome()))}; now pick the default model`];
       },
-      saveThinking: (view) => remember(quiet, { thinking: view }),
+      saveView: (view) => remember(quiet, view),
       efforts: () => (session.effortOff ? undefined : session.modelInfo()?.efforts),
       command: (name, arg, out) => runCommand(ctx, out, name, arg),
       sessions: () => ({
@@ -187,6 +187,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       mode: opt.yes || (allowed.has("write") && allowed.has("exec")) ? "auto" : allowed.has("write") ? "accept-edits" : (config.mode ?? "ask"),
       theme: config.theme,
       thinking: config.thinking,
+      toolOutput: config.toolOutput,
       header,
       ...(firstRun ? { firstRun: { home: pureHome() } } : {}),
     },

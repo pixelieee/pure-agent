@@ -53,7 +53,8 @@ export function parseLine(line: string): Parsed {
   if (word.slice(1).includes("/")) return { kind: "prompt", text };
   const name = word.slice(1).toLowerCase();
   const arg = text.slice(word.length).trim();
-  if (COMMANDS.some((c) => c.name === name)) return { kind: "command", name, arg };
+  const known = COMMANDS.find((c) => c.name === name || c.aliases?.includes(name));
+  if (known) return { kind: "command", name: known.name, arg };
   return { kind: "unknown", word, suggestion: closest(name) };
 }
 

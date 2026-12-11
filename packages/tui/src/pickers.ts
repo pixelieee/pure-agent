@@ -211,6 +211,68 @@ export class EffortPicker {
   }
 }
 
+/** One setting in an OptionsPicker: a label and the values ←→ moves through. */
+export interface OptionRow {
+  key: string;
+  label: string;
+  values: string[];
+  value: string;
+  /** What the chosen value does, shown at the right. */
+  notes?: Record<string, string>;
+}
+
+/** Settings with a few values each: ↑↓ choose the setting, ←→ its value, Enter returns them all. Like the effort row. */
+export class OptionsPicker {
+  index = 0;
+  readonly rows: OptionRow[];
+  constructor(
+    private readonly look: Look,
+    private readonly title: string,
+    rows: OptionRow[],
+  ) {
+    this.rows = rows.map((r) => ({ ...r, value: r.values.includes(r.value) ? r.value : r.values[0]! }));
+  }
+
+  get values(): Record<string, string> {
+    return Object.fromEntries(this.rows.map((r) => [r.key, r.value]));
+  }
+
+  handle(e: InputEvent): PickerResult<Record<string, string>> {
+    if (e.kind !== "key") return null;
+    const id = keyId(e);
+    if (id === "escape") return { kind: "cancel" };
+    if (id === "enter") return { kind: "select", value: this.values };
+    const dy = id === "up" || id === "ctrl+p" ? -1 : id === "down" || id === "ctrl+n" || id === "tab" ? 1 : 0;
+    if (dy) return ((this.index = (this.index + dy + this.rows.length) % this.rows.length), { kind: "handled" });
+    const dx = id === "left" || id === "ctrl+b" ? -1 : id === "right" || id === "ctrl+f" ? 1 : 0;
+    if (!dx) return null;
+    const r = this.rows[this.index]!;
+    r.value = r.values[Math.max(0, Math.min(r.values.length - 1, r.values.indexOf(r.value) + dx))]!;
+    return { kind: "handled" };
+  }
+
+  render(width: number): { lines: string[] } {
+    const { theme: t } = this.look;
+    const pad = Math.max(...this.rows.map((r) => r.label.length)) + 2;
+    const lines = ["  " + t.bold(this.title)];
+    this.rows.forEach((r, i) => {
+      const on = i === this.index;
+      const label = (on ? r.label : t.fg("muted", r.label)) + " ".repeat(pad - r.label.length);
+      const scale = r.values.map((v) => (v === r.value ? t.bold(on ? t.fg("accent", `[${v}]`) : `[${v}]`) : t.fg("muted", ` ${v} `))).join("");
+      const note = on ? t.fg("muted", r.notes?.[r.value] ?? "") : "";
+      lines.push(spread("  " + (on ? t.fg("accent", "❯ ") : "  ") + label + scale, note, width));
+    });
+    const keys: [string, string][] = [
+      ["↑↓", "setting"],
+      ["←→", "change"],
+      ["enter", "apply"],
+      ["esc", "cancel"],
+    ];
+    lines.push("  " + hints(keys, this.look));
+    return { lines };
+  }
+}
+
 /** A saved session as the resume picker shows it. */
 export interface SessionChoice {
   id: string;

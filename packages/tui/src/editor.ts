@@ -59,7 +59,11 @@ export class Editor {
   constructor(opts: EditorOptions) {
     this.history = opts.history ?? new History();
     this.placeholder = opts.placeholder ?? "";
-    this.opts = { maxRows: 10, pasteLines: 10, pasteChars: 1000, now: Date.now, ...opts };
+    // Descriptors, not a spread: a `theme` getter keeps following the app's theme.
+    this.opts = Object.defineProperties(
+      { maxRows: 10, pasteLines: 10, pasteChars: 1000, now: Date.now },
+      Object.getOwnPropertyDescriptors(opts),
+    ) as typeof this.opts;
   }
 
   /** True between a first Esc on a non-empty box and the moment a second one would clear it. */

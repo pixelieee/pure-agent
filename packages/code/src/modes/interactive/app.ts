@@ -25,6 +25,7 @@ import {
   loadHistory,
   ModelPicker,
   MODES,
+  OptionsPicker,
   THINKING_VIEWS,
   pickTheme,
   ruleAllows,
@@ -70,8 +71,8 @@ export interface Host {
   models?(): Promise<ModelChoice[]>;
   /** Effort levels of the current model when known; undefined when effort is not sent. */
   efforts?(): string[] | undefined;
-  /** Keep the /thinking view for the next start. */
-  saveThinking?(view: ThinkingView): void;
+  /** Keep the /view choices for the next start. */
+  saveView?(view: ViewSettings): void;
   /** First run: use the key the user gave; returns lines saying where it went. */
   setup?(r: Extract<SetupResult, { kind: "key" }>): Promise<string[]>;
 }
@@ -100,6 +101,8 @@ export interface InteractiveOptions {
   header?: (columns: number, rows: number) => string[];
   /** How thinking shows, from the config (PURE_THINKING wins). */
   thinking?: ThinkingView;
+  /** Tool cards: first lines, or all of the output. */
+  toolOutput?: "brief" | "full";
   /** No key for any provider: run the first-run setup, with the pure directory it may save to. */
   firstRun?: { home: string };
 }
@@ -113,22 +116,43 @@ const PLACEHOLDER: Record<Mode, string> = {
 const PLAN_NOTE = "(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)";
 const PLAN_DENIAL = "plan mode: propose the change instead";
 
-/** A /thinking argument or PURE_THINKING value; `show` is the old name for full. */
+/** What /view sets. */
+export interface ViewSettings {
+  thinking: ThinkingView;
+  toolOutput: "brief" | "full";
+  theme: "dark" | "light";
+}
+const VIEW_ROWS = {
+  thinking: {
+    label: "Thinking",
+    values: [...THINKING_VIEWS],
+    notes: { full: "streams in full and stays", brief: "latest lines, then one line", hide: "hidden; ctrl+o prints it" },
+  },
+  toolOutput: { label: "Tool output", values: ["brief", "full"], notes: { brief: "first lines; ctrl+o prints the rest", full: "all of it" } },
+  theme: { label: "Theme", values: ["dark", "light"], notes: { dark: "for a dark background", light: "for a light background" } },
+} as const;
+/** /view arguments: a setting's name (or a short one) and a value. */
+const VIEW_NAMES: Record<string, keyof ViewSettings> = {
+  thinking: "thinking",
+  tools: "toolOutput",
+  tool: "toolOutput",
+  output: "toolOutput",
+  theme: "theme",
+};
+
+/** A /view thinking value or PURE_THINKING value; `show` is the old name for full. */
 export function thinkingView(v: string | undefined): ThinkingView | undefined {
   const name = v?.trim().toLowerCase() === "show" ? "full" : v?.trim().toLowerCase();
   return THINKING_VIEWS.find((x) => x === name);
 }
-const THINKING_NOTES: Record<ThinkingView, string> = {
-  full: "thinking streams into the transcript as it happens",
-  brief: "thinking shows its latest lines, then folds to one line (ctrl+o prints it)",
-  hide: "thinking is hidden while it happens (ctrl+o prints it after)",
-};
 
 export class Interactive {
   mode: Mode;
   private readonly term: Terminal;
   private readonly screen: Screen;
   private readonly look: Look;
+  private readonly colorLevel: ReturnType<typeof detectColorLevel>;
+  private themeName: ReturnType<typeof pickTheme>;
   private readonly transcript: Transcript;
   private readonly editor: Editor;
   private run: { run: Run; start: number } | null = null;
@@ -164,8 +188,10 @@ export class Interactive {
     this.mode = opts.mode ?? "ask";
     this.shell = opts.shell && (/powershell|pwsh/i.test(opts.shell) ? "ps1" : "sh");
     this.term = new Terminal({ env, platform, ...opts.terminal });
+    this.colorLevel = detectColorLevel(env, true);
+    this.themeName = pickTheme(env.PURE_THEME as never, env, opts.theme);
     this.look = {
-      theme: createTheme(pickTheme(env.PURE_THEME as never, env, opts.theme), detectColorLevel(env, true)),
+      theme: createTheme(this.themeName, this.colorLevel),
       glyphs: glyphs(detectGlyphs(env, platform)),
     };
     this.still = !!env.PURE_REDUCED_MOTION && env.PURE_REDUCED_MOTION !== "0";
@@ -183,14 +209,16 @@ export class Interactive {
       sync: detectSyncOutput(env, platform),
     });
     this.historyFile = opts.historyFile;
-    this.editor = new Editor({ ...this.look, history: new History(opts.historyFile ? loadHistory(opts.historyFile) : []) });
-    // /quit is shown as an alias of /exit.
-    const commands = COMMANDS.filter((c) => c.name !== "quit").map((c) => ({
-      name: c.name,
-      args: c.args,
-      description: c.summary,
-      ...(c.name === "exit" ? { aliases: ["quit"] } : {}),
-    }));
+    const look = this.look;
+    // A getter, so /view's theme reaches the input too.
+    this.editor = new Editor({
+      get theme() {
+        return look.theme;
+      },
+      glyphs: look.glyphs,
+      history: new History(opts.historyFile ? loadHistory(opts.historyFile) : []),
+    });
+    const commands = COMMANDS.map((c) => ({ name: c.name, args: c.args, description: c.summary, ...(c.aliases ? { aliases: c.aliases } : {}) }));
     this.completer = new Completer(this.editor, {
       look: this.look,
       commands: () => commands,
@@ -210,6 +238,7 @@ export class Interactive {
       paint: (s) => (this.shimmering ? shimmer(s, Date.now(), this.look.theme) : s),
     });
     this.transcript.thinkingView = thinkingView(env.PURE_THINKING) ?? opts.thinking ?? "full";
+    this.transcript.toolView = opts.toolOutput ?? "brief";
   }
 
   /** The start card while it is live; null once it is in the scrollback. */
@@ -368,15 +397,7 @@ export class Interactive {
     },
     pickModel: () => void this.modelPicker(),
     pickEffort: () => this.effortPicker(),
-    thinking: (arg) => {
-      const views = THINKING_VIEWS;
-      const now = this.transcript.thinkingView;
-      const view = arg ? thinkingView(arg) : views[(views.indexOf(now) + 1) % views.length];
-      if (!view) return this.note(`/thinking takes ${views.join(", ")}`);
-      this.transcript.thinkingView = view;
-      this.host.saveThinking?.(view);
-      this.note(THINKING_NOTES[view]);
-    },
+    view: (arg) => this.view(arg),
   };
 
   /** The pickers this host can back. */
@@ -437,6 +458,45 @@ export class Interactive {
       if (effort && this.host.info().effort !== undefined && effort !== this.host.info().effort) await this.command("effort", effort);
     });
     this.draw();
+  }
+
+  /** The current /view settings. */
+  private get viewSettings(): ViewSettings {
+    return { thinking: this.transcript.thinkingView, toolOutput: this.transcript.toolView, theme: this.themeName === "light" ? "light" : "dark" };
+  }
+
+  /** /view: a picker of the display settings; `/view <setting> <value>` sets one. Applied at once and saved. */
+  private view(arg: string): void {
+    const now = this.viewSettings;
+    if (!arg.trim()) {
+      const rows = (Object.keys(VIEW_ROWS) as (keyof ViewSettings)[]).map((key) => ({
+        key,
+        ...VIEW_ROWS[key],
+        values: [...VIEW_ROWS[key].values],
+        value: now[key],
+      }));
+      return this.pick(new OptionsPicker(this.look, "View", rows), (v) => this.applyView({ ...now, ...(v as Partial<ViewSettings>) }));
+    }
+    const [name = "", value = ""] = arg.trim().toLowerCase().split(/\s+/);
+    const key = VIEW_NAMES[name];
+    const v = key === "thinking" ? thinkingView(value) : value;
+    if (!key || !(VIEW_ROWS[key].values as readonly string[]).includes(v ?? ""))
+      return this.note("/view takes thinking full|brief|hide, tools brief|full, theme dark|light — or nothing, for the picker", "warning");
+    this.applyView({ ...now, [key]: v });
+  }
+
+  private applyView(next: ViewSettings): void {
+    const was = this.viewSettings;
+    this.transcript.thinkingView = next.thinking;
+    this.transcript.toolView = next.toolOutput;
+    if (next.theme !== was.theme) {
+      this.themeName = next.theme;
+      this.look.theme = createTheme(next.theme, this.colorLevel);
+    }
+    const changed = (Object.keys(next) as (keyof ViewSettings)[]).filter((k) => next[k] !== was[k]);
+    if (!changed.length) return;
+    this.host.saveView?.(next);
+    this.note(changed.map((k) => `${VIEW_ROWS[k].label.toLowerCase()}: ${next[k]}`).join(" · "));
   }
 
   /** /effort and Alt+E: the effort scale for the current model. */

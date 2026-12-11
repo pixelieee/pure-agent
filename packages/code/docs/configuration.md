@@ -19,7 +19,8 @@ Both are JSON objects with these optional fields:
 | `effort` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | `high` |
 | `theme` | `dark`, `light` | From `COLORFGBG`, else `dark` |
 | `mode` | `ask`, `accept-edits`, `plan`, `auto` | `ask` |
-| `thinking` | `full`, `brief`, `hide` (what `/thinking` saves) | `full` |
+| `thinking` | `full`, `brief`, `hide` (what `/view` saves) | `full` |
+| `toolOutput` | `brief`, `full` (what `/view` saves) | `brief` |
 | `providers` | Your own providers: name → `api`, `baseURL`, `keyEnv`, `model` ([details](providers-and-models.md#your-own-providers)). User file only | none |
 
 ```json
