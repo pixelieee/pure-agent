@@ -59,8 +59,7 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun } = {}) {
       return run;
     },
     info: () => ({ model: "ark/test-model", effort: "high", contextWindow: 100_000 }),
-    command: async (name, arg) => (console.log(`ran /${name}${arg ? " " + arg : ""}`), true),
-    reset() {},
+    command: async (name, arg, out) => (out.print(`ran /${name}${arg ? " " + arg : ""}`), true),
     describeError: (e) => String(e),
     replay: () => replay?.splice(0),
     sessions: () => ({ list: sessions ?? [], current: sessions?.[0]?.id }),

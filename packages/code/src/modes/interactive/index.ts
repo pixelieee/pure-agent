@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DEFAULT_MODELS, endpointLabel, fitEffort } from "@pure-agent/ai";
-import { approvals, COMPAT_NOTE, remember, runCommand, switchModel, tilde } from "../../commands/index.js";
+import { runCommand, type CommandOutput } from "../../commands/index.js";
+import { approvals, COMPAT_NOTE, remember, switchModel, tilde } from "../../commands/shared.js";
 import { parseLine } from "../../commands/parse.js";
 import { KEY_VARS, saveCredential } from "../../config/credentials.js";
 import { baseURL } from "../../config/endpoint.js";
@@ -58,6 +59,8 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   if (!session.file && !session.id) session.newSession();
   if (useTui) return runTui(ctx, firstRun);
   const out = printOutput(ctx);
+  /** Command output on the line prompt: as printed, notes grey or yellow. */
+  const lineOut: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: (text, tone) => console.log(tone === "warning" ? c.yellow(text) : c.gray(text)) };
   for (;;) {
     let line: string;
     console.log();
@@ -77,7 +80,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
     else if (parsed.kind === "unknown") {
       const hint = parsed.suggestion ? `did you mean /${parsed.suggestion}?` : "/help lists the commands";
       console.log(`${c.yellow(`unknown command ${safe(parsed.word)}`)} ${c.gray(`— ${hint} · //${safe(parsed.word.slice(1))} sends it as text`)}`);
-    } else if (!(await runCommand(ctx, parsed.name, parsed.arg))) break;
+    } else if (!(await runCommand(ctx, lineOut, parsed.name, parsed.arg))) break;
   }
   ctx.lines.close();
   farewell(ctx);
@@ -87,6 +90,8 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
 /** The interactive session on the TUI (see app.ts). */
 async function runTui(ctx: ModeContext, firstRun = false): Promise<never> {
   const { session, env, opt, config, allowed } = ctx;
+  /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
+  const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
   const ui = new Interactive(
     {
       start: (content) => {
@@ -110,14 +115,13 @@ async function runTui(ctx: ModeContext, firstRun = false): Promise<never> {
           const file = saveCredential(pureHome(), variable, key);
           out.push(`saved ${variable} to ${tilde(file)}` + (process.platform === "win32" ? " (in your user profile)" : " with permissions 0600, so only you can read it"));
         } else out.push(`${variable} is set for this session only; nothing was written to disk`);
-        if (!switchModel(ctx, `${name}/${DEFAULT_MODELS[name]}`, true)) throw new Error(`cannot use ${variable}`);
-        remember({ provider: name, model: session.model });
+        if (!switchModel(ctx, quiet, `${name}/${DEFAULT_MODELS[name]}`, true)) throw new Error(`cannot use ${variable}`);
+        remember(quiet, { provider: name, model: session.model });
         session.forgetModels();
         return [...out, `provider ${name} saved to ${tilde(userConfigFile(pureHome()))}; now pick the default model`];
       },
       efforts: () => (session.effortOff ? undefined : session.modelInfo()?.efforts),
-      command: (name, arg) => runCommand(ctx, name, arg),
-      reset: () => session.reset(),
+      command: (name, arg, out) => runCommand(ctx, out, name, arg),
       sessions: () => ({
         list: session.store.list().map((m) => ({ id: m.id, updated: m.updated, firstPrompt: m.title, turns: m.turns, model: m.model })),
         current: session.id ?? undefined,

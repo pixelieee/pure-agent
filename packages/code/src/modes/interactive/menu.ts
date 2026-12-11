@@ -58,7 +58,7 @@ export function attachMenu(rl: Interface, { input, output }: MenuStreams, style:
     // Every row is clipped to the window width minus one, so no row wraps and the cursor maths holds.
     const lines = hits.slice(0, MAX).map((c) => {
       const left = `/${c.name}${c.args ? " " + c.args : ""}`;
-      const row = ("  " + left.padEnd(width) + c.description).slice(0, cols);
+      const row = ("  " + left.padEnd(width) + c.summary).slice(0, cols);
       const nameEnd = 2 + left.length;
       return row.slice(0, 2) + style.name(row.slice(2, nameEnd)) + row.slice(nameEnd, 2 + width) + (row.length > 2 + width ? style.desc(row.slice(2 + width)) : "");
     });

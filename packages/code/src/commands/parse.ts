@@ -1,25 +1,9 @@
-// Slash commands of the interactive session: the list, matching, Tab completion and parsing.
-// No I/O here, so it can be tested on its own.
+// Reading slash commands as they are typed: matching, Tab completion and parsing a submitted line.
+// No I/O here, so it can be tested on its own. The commands themselves are in the registry (index.ts).
+import { formatHelp } from "./format.js";
+import { COMMANDS, type SlashCommand } from "./index.js";
 
-export interface Command {
-  name: string;
-  args?: string;
-  description: string;
-}
-
-export const COMMANDS: readonly Command[] = [
-  { name: "help", description: "list commands and how to send text that starts with /" },
-  { name: "model", args: "[id]", description: "list the models, or switch: <id> or <provider>/<id>" },
-  { name: "effort", args: "[level]", description: "show the effort, or set it: low, medium, high, xhigh, max" },
-  { name: "thinking", args: "[show|hide]", description: "show the model's thinking while it happens, or hide it" },
-  { name: "tools", description: "list the tools the agent can use" },
-  { name: "status", description: "session settings, endpoint and whether credentials are set" },
-  { name: "resume", args: "[n|id]", description: "list this directory's saved sessions, or continue one" },
-  { name: "reset", description: "clear the conversation" },
-  { name: "clear", description: "clear the conversation (same as /reset)" },
-  { name: "exit", description: "quit" },
-  { name: "quit", description: "quit" },
-];
+export { COMMANDS };
 
 /** The command name being typed, if the line is "/" followed by letters only; otherwise null. */
 export function typedName(line: string): string | null {
@@ -28,7 +12,7 @@ export function typedName(line: string): string | null {
 }
 
 /** Commands whose name starts with `prefix` (without the slash). */
-export const matchCommands = (prefix: string): Command[] => COMMANDS.filter((c) => c.name.startsWith(prefix.toLowerCase()));
+export const matchCommands = (prefix: string): SlashCommand[] => COMMANDS.filter((c) => c.name.startsWith(prefix.toLowerCase()));
 
 /**
  * readline completer. A unique match completes in full (plus a space if it takes an argument); several
@@ -97,5 +81,4 @@ function distance(a: string, b: string): number {
 }
 
 /** The command list, one per line, for /help and --help. */
-export const commandHelp = (indent = "  "): string =>
-  COMMANDS.map((c) => `${indent}${`/${c.name}${c.args ? " " + c.args : ""}`.padEnd(18)} ${c.description}`).join("\n");
+export const commandHelp = (indent = "  "): string => formatHelp(COMMANDS, indent);
