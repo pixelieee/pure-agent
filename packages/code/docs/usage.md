@@ -32,17 +32,9 @@ status line (the TUI). This page walks through it. [Key bindings](keybindings.md
 
 ## The start screen
 
-pure prints a start screen once, into scrollback: ASCII art, and to its right the model, provider,
-effort, working directory, tools and approval mode.
-
-| Window | Start screen |
-|---|---|
-| 110 columns and 52 rows or more | The full portrait |
-| 70 columns and 24 rows or more | A `pure` wordmark |
-| Smaller | One header line |
-
-`PURE_BANNER=full` shows the portrait from 110 columns at any height. `PURE_BANNER=off` or
-`PURE_NO_BANNER=1` keeps it to one line. `pure --banner` prints the portrait and exits.
+pure prints a start screen once, into scrollback, with the model, the working directory and other facts
+about the session. It adapts to the window size. [Configuration](configuration.md) lists the flags and
+variables that change it.
 
 ## Writing a prompt
 

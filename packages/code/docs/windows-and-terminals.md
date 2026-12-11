@@ -77,9 +77,6 @@ The TUI uses `PURE_THEME` (also `auto`), else `theme` from the settings files, e
 `dark`. It does not query the terminal's background, so in a light terminal that does not set
 `COLORFGBG` (Windows Terminal, for example), set `PURE_THEME=light` or `"theme": "light"`.
 
-The start screen asks the terminal for its background colour separately (an OSC 11 query, 150 ms at most)
-to shade the portrait.
-
 ## Symbols
 
 pure uses Unicode symbols (`❯ ● ⎿ ✓ ∴`, box drawing, a braille spinner) or an ASCII set (`> * x ~`,
