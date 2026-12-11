@@ -141,6 +141,7 @@ describe("cli interactive", () => {
     const s = await t.screen();
     assert.match(s, /Run this command\?\n {2}\$ git diff --stat\n\n❯ 1\. Yes\n {2}2\. Yes, always for 'git diff' this session\n {2}3\. No, tell pure why/);
     assert.doesNotMatch(s, /Ask anything/);
+    assert.doesNotMatch(s, /enter queue/, "the busy keys give way to the prompt's own");
     await t.type("a");
     assert.deepEqual(run.sent, [{ type: "approve", id: "t1", allow: true }]);
     assert.equal(t.ui.gate("exec", { id: "x", name: "shell", input: { command: "git diff HEAD" } }), true);
@@ -237,6 +238,19 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /press ctrl\+c again to exit/);
     await t.type("\x03");
     await t.exited;
+  });
+
+  test("/thinking hides and shows the live thinking, also while busy", async () => {
+    const t = setup();
+    await t.type("go\r");
+    t.runs[0].push({ type: "thinking", delta: "weighing the options" });
+    assert.match(await t.screen(), /∴ Thinking \d+s\n {2}weighing the options/);
+    await t.type("/thinking\r");
+    let s = await t.screen();
+    assert.match(s, /thinking is hidden while it happens/);
+    assert.doesNotMatch(s, / {2}weighing the options/);
+    await t.type("/thinking show\r");
+    assert.match(await t.screen(), /∴ Thinking \d+s\n {2}weighing the options/);
   });
 
   test("commands that change the agent wait for the task", async () => {

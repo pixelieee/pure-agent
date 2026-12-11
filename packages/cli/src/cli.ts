@@ -575,6 +575,9 @@ async function command(name: string, arg: string): Promise<boolean> {
       }
       row("effort", effort + (compat && providerName === "anthropic" ? c.gray(" (not sent in compatible mode)") : ""));
       break;
+    case "thinking":
+      console.log(c.gray(opt["no-thinking"] ? "thinking is off (--no-thinking)" : "thinking streams here as it happens; --no-thinking turns it off"));
+      break;
     case "tools":
       if (!agent.tools.length) console.log(c.gray("no tools"));
       for (const t of agent.tools) row(t.name, `${c.gray(t.permission.padEnd(6))} ${t.description.split("\n")[0].slice(0, 80)}`);

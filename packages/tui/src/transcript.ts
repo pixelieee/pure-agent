@@ -3,7 +3,7 @@
 // running tool cards) is drawn by `live()` on every frame. The event types mirror @pure-agent/core's
 // Envelope structurally, so this package does not depend on core.
 import {
-  assistantText, duration, editHunks, errorBlock, interruptNotice, plainText, thinkingBlock, toolCard, turnFooter, userBlock,
+  assistantText, duration, editHunks, errorBlock, GUTTER, interruptNotice, plainText, safe, thinkingBlock, toolCard, turnFooter, userBlock, wordWrap,
   type Look, type TextRenderer, type ToolCardData,
 } from "./blocks.js";
 import { Reveal } from "./motion.js";
@@ -31,6 +31,8 @@ export interface TranscriptOptions {
   shell?: string;
   /** Reveal streamed text smoothly: `tick()` each frame shows the next part (see Reveal). */
   smooth?: boolean;
+  /** Paints what moves: the verb of a running tool card (the shimmer). */
+  paint?: (text: string) => string;
 }
 
 interface Card extends ToolCardData {
@@ -58,9 +60,18 @@ function tail(text: string, height: number): string {
   return [...lines.slice(0, open + 1), ...lines.slice(-height)].join("\n");
 }
 
+/** The last `n` rows of thinking text wrapped to `width`: a live glimpse, not the whole of it. */
+function latest(text: string, width: number, n = 2): string[] {
+  const w = Math.max(1, width);
+  const lines = safe(text.slice(-w * 6)).split("\n").filter((l) => l.trim());
+  return lines.slice(-n).flatMap((l) => wordWrap(l.trim(), w)).slice(-n);
+}
+
 export class Transcript {
   /** Context in use after the last model turn, and tokens used in the session. */
   readonly usage = { context: 0, total: 0 };
+  /** Show the latest lines of thinking under `∴ Thinking` while it happens (`/thinking`, PURE_THINKING=hide). */
+  showThinking = true;
   /** The next task's message is queued ones sent together: it carries the `queued` tag. */
   queuedNext = false;
   /** Streamed text shown so far (uncommitted), and what is still to be revealed. */
@@ -257,9 +268,12 @@ export class Transcript {
   live(width: number, frame: number, height = Infinity): string[] {
     const { theme: t, glyphs: g } = this.o.look;
     const rows: string[] = [];
-    if (this.thinking) rows.push("", t.fg("muted", t.italic(`${g.thinking} Thinking ${duration(this.now() - this.thinking.start, false)}`)));
+    if (this.thinking) {
+      rows.push("", t.fg("muted", t.italic(`${g.thinking} Thinking ${duration(this.now() - this.thinking.start, false)}`)));
+      if (this.showThinking) rows.push(...latest(this.thinking.text, width - GUTTER).map((r) => " ".repeat(GUTTER) + t.fg("muted", t.italic(r))));
+    }
     if (this.text.trim()) rows.push("", ...assistantText(tail(this.text.trimEnd(), height), width, this.o.look, this.o.render ?? plainText, !this.speaking));
-    for (const c of this.cards) rows.push("", ...toolCard({ ...c, ms: this.now() - c.start }, width, this.o.look, { frame, shell: this.o.shell }));
+    for (const c of this.cards) rows.push("", ...toolCard({ ...c, ms: this.now() - c.start }, width, this.o.look, { frame, shell: this.o.shell, paintVerb: this.o.paint }));
     return rows;
   }
 
