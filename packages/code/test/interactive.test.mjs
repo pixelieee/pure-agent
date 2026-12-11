@@ -96,11 +96,11 @@ const ASK = { type: "approval_request", id: "t1", name: "shell", input: { comman
 describe("cli interactive", () => {
   test("a prompt starts a task; the dock and status line are drawn", async () => {
     const t = setup();
-    assert.match(await t.screen(), /❯ Ask anything · edits and commands ask first[\s\S]*\? for shortcuts +ask · ark\/test-model · high/);
+    assert.match(await t.screen(), /❯ *\n── Ask anything · edits and commands ask first[\s\S]*\? for shortcuts +ask · ark\/test-model · high/);
     await t.type("hello");
     await t.type("\r");
     assert.deepEqual(t.tasks, ["hello"]);
-    assert.match(await t.screen(), /❯ hello[\s\S]*\n[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\n─+\n❯ [\s\S]*\nenter queue · ctrl\+enter steer · alt\+enter interrupt & send · esc stop/);
+    assert.match(await t.screen(), /❯ hello[\s\S]*\n[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\n─+\n❯[\s\S]*\nenter queue · ctrl\+enter steer · alt\+enter interrupt & send · esc stop/);
     t.runs[0].push({ type: "text", delta: "Hi there." });
     t.runs[0].push({ type: "model_response", message: { usage: { input_tokens: 9000, output_tokens: 1000 } } });
     t.runs[0].end();
