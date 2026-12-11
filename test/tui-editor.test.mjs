@@ -210,4 +210,17 @@ describe("tui editor", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("while a task runs the rules dim and the prompt is the spinner colour, not bold; idle restores both", () => {
+    const ed = new Editor({ theme: createTheme("dark", 3), glyphs: glyphs("unicode") });
+    const idle = ed.render(40).lines;
+    ed.busy = true;
+    const busy = ed.render(40).lines;
+    assert.match(busy[0], /^\x1b\[2m\x1b\[38;2;/, "rule dimmed");
+    assert.doesNotMatch(idle[0], /\x1b\[2m/);
+    assert.match(busy[1], /^\x1b\[38;2;122;184;255m❯/, "accent, no bold");
+    assert.match(idle[1], /^\x1b\[1m\x1b\[38;2;122;184;255m❯/);
+    ed.busy = false;
+    assert.deepEqual(ed.render(40).lines, idle);
+  });
 });

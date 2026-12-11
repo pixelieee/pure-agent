@@ -44,6 +44,8 @@ export class Editor {
   cursor = 0;
   mode: InputMode = "prompt";
   placeholder: string;
+  /** A task runs: the rules dim and the prompt takes the spinner's colour (not bold), so the box steps back. */
+  busy = false;
   readonly history: History;
   private readonly opts: Required<Omit<EditorOptions, "history" | "placeholder">>;
   private readonly pastes = new Map<string, string>();
@@ -159,9 +161,13 @@ export class Editor {
     this.width = width;
     const { theme: t, glyphs: g } = this.opts;
     const shell = this.mode === "shell";
-    const paintRule = (n: number) => t.fg(shell ? "warning" : "rule", g.horizontal.repeat(Math.max(0, n)));
+    const dimmed = this.busy && !shell;
+    const paintRule = (n: number) => {
+      const r = t.fg(shell ? "warning" : "rule", g.horizontal.repeat(Math.max(0, n)));
+      return dimmed ? t.dim(r) : r;
+    };
     const rule = paintRule(width);
-    const prompt = t.bold(t.fg(shell ? "warning" : "accent", shell ? g.shell : g.prompt)) + " ";
+    const prompt = (dimmed ? t.fg("accent", g.prompt) : t.bold(t.fg(shell ? "warning" : "accent", shell ? g.shell : g.prompt))) + " ";
     if (this.text === "") {
       const hint = shell ? "shell command · backspace to leave shell mode" : this.placeholder;
       return { lines: [rule, prompt + t.fg("muted", truncate(hint, Math.max(0, width - 2))), rule], cursor: { row: 1, col: 2 } };
