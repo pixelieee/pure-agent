@@ -38,11 +38,30 @@ function effortSpan(levels: string[] = []): string {
  * Rows for a model list: grouped by provider and family; the name is the description, and the
  * context window and efforts are the aside, so a narrow terminal cuts the name before them.
  */
+/** How a provider is named over its models in the picker. */
+const PROVIDER_LABELS: Record<string, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  ark: "Ark · Volcengine",
+  "openai-compatible": "OpenAI-compatible",
+};
+export const providerLabel = (name: string): string => PROVIDER_LABELS[name] ?? name;
+
+/** One group per provider, in the order they come; inside it, each family's models together. */
 export function modelItems(models: ModelChoice[], current?: string): PickerItem<ModelChoice>[] {
-  const group = (m: ModelChoice) => (m.family ? `${m.provider} · ${m.family}` : m.provider);
-  const order = [...new Set(models.map(group))];
-  const sorted = [...models].sort((a, b) => order.indexOf(group(a)) - order.indexOf(group(b)));
-  const cols = sorted.map((m) => [safe(m.name ?? ""), m.contextWindow ? `${contextLabel(m.contextWindow)} ctx` : "", effortSpan(m.efforts)]);
+  const providers = [...new Set(models.map((m) => m.provider))];
+  const families = [...new Set(models.map((m) => `${m.provider}\0${m.family ?? ""}`))];
+  const sorted = [...models].sort(
+    (a, b) =>
+      providers.indexOf(a.provider) - providers.indexOf(b.provider) ||
+      families.indexOf(`${a.provider}\0${a.family ?? ""}`) - families.indexOf(`${b.provider}\0${b.family ?? ""}`),
+  );
+  const group = (m: ModelChoice) => providerLabel(m.provider);
+  const cols = sorted.map((m) => [
+    safe(m.name ?? m.family ?? ""),
+    m.contextWindow ? `${contextLabel(m.contextWindow)} ctx` : "",
+    effortSpan(m.efforts),
+  ]);
   const ctxW = Math.max(0, ...cols.map((r) => r[1].length));
   return sorted.map((m, i) => ({
     value: m,

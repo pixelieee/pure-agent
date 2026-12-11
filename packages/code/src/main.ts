@@ -177,6 +177,7 @@ try {
     compat,
     env,
     store,
+    modelCache: path.join(pureHome(), "models.json"),
     file: opt.session,
     resume: log && { log, ...resumed, draw: !!resumed },
   });

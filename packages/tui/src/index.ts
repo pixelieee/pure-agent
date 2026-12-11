@@ -52,5 +52,5 @@ export type { CompleterOptions, SlashCommand } from "./complete.js";
 export { gitignore, repoFiles } from "./files.js";
 export { Picker } from "./picker.js";
 export type { PickerItem, PickerOptions, PickerResult } from "./picker.js";
-export { age, contextLabel, EFFORTS, EffortPicker, EffortRow, modelItems, ModelPicker, sessionPicker } from "./pickers.js";
+export { age, contextLabel, EFFORTS, EffortPicker, EffortRow, modelItems, ModelPicker, providerLabel, sessionPicker } from "./pickers.js";
 export type { ModelChoice, ModelPickerOptions, SessionChoice } from "./pickers.js";
