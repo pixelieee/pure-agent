@@ -1,0 +1,159 @@
+# @pure-agent/core
+
+The agent of Pure Agent Core: one loop that asks a model for a turn, runs the tools it calls, records
+everything in an append-only log, and repeats until the model stops. Around the loop: built-in tools for
+files and the shell, permission gates for anything that writes or runs, and an `Executor` port that decides
+where tools act.
+
+It knows nothing about terminals, settings files or which provider a user picked. Models come from
+[`@pure-agent/ai`](../ai); Pure Code ([`@pure-agent/code`](../code)) is one front end on top.
+
+## Install
+
+Not on npm yet. Build the repository (see the [root README](../../README.md#install)), then import
+`@pure-agent/core` from inside the workspace. Node.js 20 or later.
+
+## Example
+
+A read-only agent on OpenAI, in the current directory:
+
+```ts
+import { createProvider } from "@pure-agent/ai";
+import { Agent, readOnlyTools } from "@pure-agent/core";
+
+const agent = new Agent({
+  provider: createProvider("openai", process.env), // needs OPENAI_API_KEY
+  model: "gpt-6.2-astra",
+  effort: "low",
+  cwd: process.cwd(),
+  tools: readOnlyTools, // read, ls, glob, grep
+});
+
+const result = await agent.run("How many .mjs files are in this directory? Answer with a number.", {
+  onEvent: ({ event }) => event.type === "tool_call" && console.log(`> ${event.name} ${JSON.stringify(event.input)}`),
+});
+console.log(result.result, `(${result.stopReason}, ${result.turns} turns)`);
+```
+
+```
+> ls {}
+4 (end_turn, 2 turns)
+```
+
+Without `provider`, the agent uses Anthropic (`ANTHROPIC_API_KEY` or an `ant auth login` profile) and
+`claude-opus-5-5`.
+
+### Approvals
+
+By default every tool call runs. With `canUseTool: "ask"`, each `write` or `exec` call becomes an
+`approval_request` event, and the run waits for an answer:
+
+```ts
+const agent = new Agent({ provider: createProvider("openai", process.env), model: "gpt-6.2-astra", canUseTool: "ask" });
+
+const run = agent.stream("Create hello.txt containing the word hi, then say done.");
+for await (const { event } of run) {
+  if (event.type === "text") process.stdout.write(event.delta);
+  if (event.type === "approval_request") run.send({ type: "approve", id: event.id, allow: event.permission === "write" });
+}
+console.log((await run.result).stopReason);
+```
+
+`canUseTool` may also be a function `(call, tool, signal) => boolean | "ask"` (or a promise of one).
+
+### A tool of your own
+
+```ts
+import { Agent, coreTools, ToolError, type Tool } from "@pure-agent/core";
+
+const now: Tool<{ zone?: string }> = {
+  name: "now",
+  description: "The current date and time, in ISO 8601.",
+  permission: "read",
+  inputSchema: { type: "object", properties: { zone: { type: "string", description: "IANA time zone" } } },
+  async run({ zone }) {
+    try {
+      return new Date().toLocaleString("sv-SE", { timeZone: zone ?? "UTC" });
+    } catch {
+      throw new ToolError(`unknown time zone: ${zone}`);
+    }
+  },
+};
+
+const agent = new Agent({ tools: [...coreTools, now] });
+```
+
+The input is validated against `inputSchema` before `run` is called. A `ToolError` goes back to the model as
+an error result; any other exception is a bug.
+
+## API
+
+### Agent
+
+| Member | What it does |
+|---|---|
+| `new Agent(options)` | See the options below |
+| `run(input, { onEvent?, signal? })` | Run a task to the end; resolves with `{ result, stopReason, turns, usage }` |
+| `stream(input, { signal? })` | Start a task; returns a `Run`: an async iterable of envelopes, plus `send(input)` and `result` |
+| `fork(overrides)` | A new agent with the same options, the same executor and provider, and an empty log; pass `log` to carry a conversation over |
+| `asTool({ name, description })` | This agent as a tool another agent can call; its permission is the highest of its tools |
+| `reset()` | Clear the conversation |
+| `log`, `history` | The append-only log, and the messages the model sees (`fold(log)`) |
+| `model`, `tools`, `executor`, `provider`, `name` | What the agent was built with |
+
+| Option | Default |
+|---|---|
+| `provider` | An `AnthropicProvider` (with `client` and `compat` if given) |
+| `model` | `claude-opus-5-5` |
+| `effort` | `high` |
+| `system` | `defaultSystemPrompt(executor)`: working directory, platform and shell |
+| `tools` | `coreTools`: `read`, `write`, `edit`, `shell` |
+| `executor` / `cwd` | A `LocalExecutor` at `cwd` (default `process.cwd()`) |
+| `canUseTool` | Allow every call; `"ask"` or a function to gate `write` and `exec` calls |
+| `maxTurns`, `maxTokens` | 100 model turns per run; 64000 output tokens per turn |
+| `log` | A log to resume from |
+| `replay` | A recorded log to replay, with recorded or re-executed tool results |
+| `showThinking`, `fallbacks`, `compat` | `true`, `true`, `false` |
+
+### Runs and events
+
+| Export | What it is |
+|---|---|
+| `Run` | `AsyncIterable<Envelope>`, `send(input)`, `result` |
+| `Input` | `steer` (a message at the next step), `approve` (`id`, `allow`, `reason?`), `interrupt` |
+| `Envelope` | `{ seq, agent, time, event }` |
+| `LogEvent` | Durable: `user`, `model_response`, `tool_result`, `approval`, `done` |
+| `LiveEvent` | Progress: `text`, `thinking`, `tool_call`, `approval_request`, `retry`, `fallback` |
+| `RunResult`, `StopReason` | `end_turn`, `max_tokens`, `max_turns`, `refusal`, `interrupted` |
+| `fold`, `apply`, `toJSONL`, `fromJSONL` | Rebuild messages from a log; read and write logs as JSON Lines |
+
+The event format is documented for users in [JSON and RPC](../code/docs/json-and-rpc.md).
+
+### Tools
+
+| Export | What it is |
+|---|---|
+| `read`, `write`, `edit`, `shell`, `ls`, `glob`, `grep` | The built-in tools |
+| `coreTools`, `allTools`, `readOnlyTools`, `toolsByName` | Sets of them |
+| `Tool`, `ToolContext`, `ToolError`, `Permission` | Writing your own: `read` tools run without approval and in parallel; `write` and `exec` pass the gates and run in order |
+| `validate(schema, value)` | The JSON Schema subset tool inputs are checked against |
+| `walk`, `globToRegExp`, `matchesGlob`, `pathOf`, `relPath`, `truncate` | Helpers the built-in tools use |
+
+The file tools keep encoding, BOM, line endings and the final newline, and refuse files that are not UTF-8.
+
+### Executors
+
+| Export | What it is |
+|---|---|
+| `Executor` | Where tools act: `cwd`, `platform`, `shell`, `exec`, `resolve`, `readFile`, `writeFile`, `list`, `exists` |
+| `LocalExecutor(cwd, { passSecrets })` | This machine. File access is confined to `cwd`, symlinks included. Shell commands run in bash (PowerShell on Windows) with credential-like variables removed from their environment unless `passSecrets` names them; a timeout or interrupt kills the whole process tree |
+
+`LocalExecutor` confines file tools, not shell commands. It is not a sandbox; see
+[Permissions and security](../code/docs/permissions-and-security.md). For isolation, implement `Executor`
+over a container; `@pure-agent/bench` has a Docker one.
+
+## Documentation
+
+- [ARCHITECTURE.md](../../ARCHITECTURE.md): the loop, the log and the executor port.
+- [@pure-agent/team](../team): ready-made topologies on `fork()` and `asTool()`.
+- [CHANGELOG.md](CHANGELOG.md).

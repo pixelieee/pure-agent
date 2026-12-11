@@ -1,7 +1,7 @@
 {
   "name": "@pure-agent/core",
   "version": "0.1.0",
-  "description": "Pure Agent kernel: one loop, four tools, an executor seam, an append-only log.",
+  "description": "Pure Agent's agent loop: built-in tools, permission gates, an executor seam and an append-only log.",
   "license": "MIT",
   "type": "module",
   "main": "dist/index.js",
