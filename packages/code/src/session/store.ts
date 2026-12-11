@@ -4,7 +4,6 @@
 //   ~/.pure/sessions/<project>/<id>.meta.json    { id, cwd, title, model, created, updated, turns }
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fromJSONL, toJSONL, type LogEvent } from "@pure-agent/core";
 
@@ -20,8 +19,6 @@ export interface SessionMeta {
   turns: number;
 }
 
-/** pure's directory for user state: $PURE_HOME, else ~/.pure (%USERPROFILE%\.pure on Windows). */
-export const pureHome = (env: Record<string, string | undefined> = process.env): string => env.PURE_HOME || path.join(os.homedir(), ".pure");
 
 /** The folder for one project: its base name plus a short hash of the full path, so it is readable and unique. */
 export function projectDir(home: string, cwd: string): string {

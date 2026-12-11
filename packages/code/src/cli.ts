@@ -26,17 +26,18 @@ import {
   type ProviderName,
 } from "@pure-agent/ai";
 import { Agent, coreTools, fromJSONL, LocalExecutor, toJSONL, toolsByName, type CanUseTool, type LogEvent, type Permission, type Run, type StopReason, type Tool } from "@pure-agent/core";
-import { printBanner, printPortrait } from "./banner.js";
-import { commandHelp, complete, parseLine } from "./commands.js";
-import { apiHost, baseURL, compatNotice, compatReason, credentialSource, suggestCompat } from "./endpoint.js";
-import { attachMenu, type Menu } from "./menu.js";
-import { modelLines, selectProvider } from "./providers.js";
-import { Interactive } from "./interactive.js";
-import { newId, pureHome, replay, SessionStore } from "./sessions.js";
+import { printBanner, printPortrait } from "./modes/interactive/banner.js";
+import { commandHelp, complete, parseLine } from "./commands/parse.js";
+import { apiHost, baseURL, compatNotice, compatReason, credentialSource, suggestCompat } from "./config/endpoint.js";
+import { attachMenu, type Menu } from "./modes/interactive/menu.js";
+import { modelLines, selectProvider } from "./config/providers.js";
+import { Interactive } from "./modes/interactive/app.js";
+import { pureHome } from "./config/paths.js";
+import { newId, replay, SessionStore } from "./session/store.js";
 import { age, type ModelChoice } from "@pure-agent/tui";
-import { loadConfig, saveUserConfig, userConfigFile } from "./config.js";
-import { KEY_VARS, loadCredentials, saveCredential } from "./setup.js";
-import { c, PrettyRenderer, previewCall, safe } from "./render.js";
+import { loadConfig, saveUserConfig, userConfigFile } from "./config/settings.js";
+import { KEY_VARS, loadCredentials, saveCredential } from "./config/credentials.js";
+import { c, PrettyRenderer, previewCall, safe } from "./modes/render.js";
 
 const HELP = `pure — a minimal, composable coding agent
 

@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
-import { loadConfig, readConfig, saveUserConfig, userConfigFile } from "../dist/config.js";
+import { loadConfig, readConfig, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const cli = path.join(root, "packages/code/dist/cli.js");
@@ -108,7 +108,7 @@ describe("precedence: flags > environment > project > user", () => {
 });
 
 describe("first-run keys", async () => {
-  const { credentialsFile, envHelp, loadCredentials, saveCredential } = await import("../dist/setup.js");
+  const { credentialsFile, envHelp, loadCredentials, saveCredential } = await import("../dist/config/credentials.js");
 
   test("a saved key is private, merged, and loses to the environment", () => {
     const home = path.join(tmp(), "home");

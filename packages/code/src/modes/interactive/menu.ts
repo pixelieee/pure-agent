@@ -3,7 +3,7 @@
 // and draws with relative cursor moves (CSI A/B/C, CSI J), which Windows Terminal, conhost (through
 // libuv) and POSIX terminals all support; it never moves readline's cursor or edits its line.
 import type { Interface } from "node:readline";
-import { matchCommands, typedName } from "./commands.js";
+import { matchCommands, typedName } from "../../commands/parse.js";
 
 export interface MenuStreams {
   input: NodeJS.EventEmitter;

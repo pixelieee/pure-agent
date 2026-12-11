@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ASSETS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "assets");
+const ASSETS = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..", "assets");
 export const RAMP = " .:-=+*#%@";
 const GAP = 3; // between the art and the info
 const FULL = { width: 67, height: 45 };

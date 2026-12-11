@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, test } from "node:test";
 import xterm from "@xterm/headless";
-import { Interactive } from "../dist/interactive.js";
+import { Interactive } from "../dist/modes/interactive/app.js";
 
 /** A run whose events the test pushes; inputs sent to it are recorded. */
 function fakeRun() {

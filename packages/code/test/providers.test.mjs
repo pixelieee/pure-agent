@@ -15,7 +15,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.
 const cli = path.join(root, "packages/code/dist/cli.js");
 const { createProvider, endpointLabel, splitModel } = await import("@pure-agent/ai");
 const { groupModels, modelLines, selectProvider, tokens } = await import(
-  "file:///" + path.join(root, "packages/code/dist/providers.js")
+  "file:///" + path.join(root, "packages/code/dist/config/providers.js")
 );
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
 
