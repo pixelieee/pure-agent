@@ -33,7 +33,7 @@ describe("slash commands", () => {
 
   test("Tab completes a unique match, or the common prefix", () => {
     assert.deepEqual(complete("/mo"), [["/model "], "/mo"], "a command with an argument gets a space");
-    assert.deepEqual(complete("/rese"), [["/reset"], "/rese"]);
+    assert.deepEqual(complete("/ne"), [["/new"], "/ne"]);
     assert.deepEqual(complete("/e"), [["/effort", "/exit"], "/e"], "plain terminals: readline lists them on a second Tab");
     assert.deepEqual(complete("/e", true), [["/e"], "/e"], "with the live menu: no list printed over it");
     assert.deepEqual(complete("/"), [COMMANDS.map((c) => `/${c.name}`), "/"]);
@@ -47,7 +47,8 @@ describe("slash commands", () => {
   test("parsing a submitted line", () => {
     assert.deepEqual(parseLine("  /model  ark-code-latest "), { kind: "command", name: "model", arg: "ark-code-latest" });
     assert.deepEqual(parseLine("/HELP"), { kind: "command", name: "help", arg: "" });
-    assert.deepEqual(parseLine("/quit"), { kind: "command", name: "quit", arg: "" });
+    assert.deepEqual(parseLine("/quit"), { kind: "command", name: "exit", arg: "" }, "an alias runs its command");
+    assert.deepEqual(parseLine("/clear"), { kind: "command", name: "new", arg: "" });
     // Escapes and paths go to the model as typed.
     // "//" escapes: one slash is removed.
     assert.deepEqual(parseLine("//model is a command"), { kind: "prompt", text: "/model is a command" });

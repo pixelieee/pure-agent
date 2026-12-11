@@ -84,7 +84,9 @@ export const THINKING_VIEWS: readonly ThinkingView[] = ["full", "brief", "hide"]
 export class Transcript {
   /** Context in use after the last model turn, and tokens used in the session. */
   readonly usage = { context: 0, total: 0 };
-  /** How thinking shows while it happens (`/thinking`, PURE_THINKING). */
+  /** Tool cards: their first lines with Ctrl+O for the rest, or all of the output (`/view`). */
+  toolView: "brief" | "full" = "brief";
+  /** How thinking shows while it happens (`/view`, PURE_THINKING). */
   thinkingView: ThinkingView = "full";
   /** The next task's message is queued ones sent together: it carries the `queued` tag. */
   queuedNext = false;
@@ -336,8 +338,8 @@ export class Transcript {
 
   private commitCard(c: Card): void {
     const w = this.o.width();
-    const rows = toolCard(c, w, this.o.look, { shell: this.o.shell });
     const full = toolCard(c, w, this.o.look, { expanded: true, shell: this.o.shell });
+    const rows = this.toolView === "full" ? full : toolCard(c, w, this.o.look, { shell: this.o.shell });
     if (full.length > rows.length) this.collapsed = () => toolCard(c, this.o.width(), this.o.look, { expanded: true, shell: this.o.shell });
     this.block(rows);
   }

@@ -13,8 +13,10 @@ export interface PureConfig {
   effort?: string;
   theme?: "dark" | "light";
   mode?: "ask" | "accept-edits" | "plan" | "auto";
-  /** How thinking shows in the TUI while it happens (/thinking). */
+  /** How thinking shows in the TUI while it happens (/view). */
   thinking?: "full" | "brief" | "hide";
+  /** Tool cards: their first lines (Ctrl+O prints the rest), or all of the output (/view). */
+  toolOutput?: "brief" | "full";
   /** Providers the user adds: name → API, base URL, key variable, default model. User file only. */
   providers?: CustomProviders;
 }
@@ -45,6 +47,7 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
   theme: (v) => v === "dark" || v === "light",
   mode: (v) => v === "ask" || v === "accept-edits" || v === "plan" || v === "auto",
   thinking: (v) => v === "full" || v === "brief" || v === "hide",
+  toolOutput: (v) => v === "brief" || v === "full",
   providers: validProviders,
 };
 

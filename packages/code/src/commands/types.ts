@@ -16,7 +16,7 @@ export interface CommandUI {
   pickSession?(): void;
   pickModel?(): void;
   pickEffort?(): void;
-  thinking?(arg: string): void;
+  view?(arg: string): void;
 }
 
 export interface CommandContext extends ModeContext {
@@ -27,6 +27,8 @@ export interface CommandContext extends ModeContext {
 
 export interface SlashCommand {
   name: string;
+  /** Other names it answers to (/quit for /exit), shown only when typed. */
+  aliases?: string[];
   /** Argument synopsis, e.g. `[id]`. */
   args?: string;
   /** One line for /help and the menu. */

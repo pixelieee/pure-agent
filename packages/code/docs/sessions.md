@@ -36,7 +36,7 @@ resume with: pure -c
 resume with: pure --resume 3fa91c07
 ```
 
-`/reset` (or `/clear`) starts a new session. The old one stays on disk.
+`/new` (or `/clear`) starts a new session. The old one stays on disk.
 
 ## Where sessions live
 

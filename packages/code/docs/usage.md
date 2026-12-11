@@ -80,9 +80,9 @@ Type `/` for the command menu. It narrows as you type. Tab completes, Enter runs
 Longer output is collapsed with a `… 18 more lines · ctrl+o` row. **Ctrl+O** prints the last collapsed
 tool output or thinking in full.
 
-Thinking streams into the transcript in full by default. `/thinking brief` shows only its latest lines and
-folds it to one line after; `/thinking hide` (or `PURE_THINKING=hide`) hides it while it happens. In both,
-Ctrl+O prints it after.
+Thinking streams into the transcript in full by default. `/view` changes that (brief: its latest lines,
+then one line; hide, or `PURE_THINKING=hide`: hidden while it happens; Ctrl+O prints it after), and whether
+tool cards show their first lines or all of the output.
 
 ## Approvals
 
@@ -149,7 +149,7 @@ Pending messages show above the input, as `steer · next step:` or `queued · af
 empty input takes the last queued message back to edit. Several queued messages are sent together as one
 task. A steer the task did not take before it stopped is sent with them.
 
-Only `/help`, `/status`, `/tools`, `/thinking`, `/exit` and `/quit` run while a task does. The other
+Only `/help`, `/view`, `/status`, `/tools`, `/rename` and `/exit` run while a task does. The other
 commands, and Alt+E, say they wait for the task to finish.
 
 ## Pickers

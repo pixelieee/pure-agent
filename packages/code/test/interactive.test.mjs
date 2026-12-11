@@ -42,6 +42,7 @@ afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
 
 function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header } = {}) {
   const setups = [];
+  const saved = [];
   const term = new xterm.Terminal({ cols, rows, scrollback: 500, allowProposedApi: true });
   const input = Object.assign(new EventEmitter(), { isTTY: true, setRawMode() {}, resume() {}, pause() {} });
   const output = Object.assign(new EventEmitter(), { columns: cols, rows });
@@ -65,6 +66,7 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header } = {
     sessions: () => ({ list: sessions ?? [], current: sessions?.[0]?.id }),
     models: async () => MODELS,
     setup: async (r) => (setups.push(r), [`key for ${r.provider} taken`]),
+    saveView: (v) => saved.push(v),
     efforts: () => ["low", "high", "max"],
   };
   const ui = new Interactive(host, {
@@ -83,6 +85,7 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header } = {
     tasks,
     exited,
     setups,
+    saved,
     resize: async (c, r = rows) => {
       Object.assign(output, { columns: c, rows: r });
       term.resize(c, r);
@@ -270,7 +273,7 @@ describe("cli interactive", () => {
   test("slash menu, commands, the ? sheet, and ctrl+c twice to exit", async () => {
     const t = setup();
     await t.type("/st");
-    assert.match(await t.screen(), /❯ \/status +session settings/);
+    assert.match(await t.screen(), /❯ \/status +model, usage, cache hits and context/);
     await t.type("\r");
     assert.match(await t.screen(), / {2}ran \/status/);
     await t.type("?");
@@ -281,22 +284,33 @@ describe("cli interactive", () => {
     await t.exited;
   });
 
-  test("/thinking hides and shows the live thinking, also while busy", async () => {
+  test("/view: a picker like effort's, or one setting by name; applied at once, also while busy", async () => {
     const t = setup();
     await t.type("go\r");
     t.runs[0].push({ type: "thinking", delta: "weighing the options" });
     await new Promise((r) => setTimeout(r, 320)); // revealed over ~250 ms
     assert.match(await t.screen(), /∴ Thinking\n {2}weighing the options/);
-    await t.type("/thinking hide\r");
-    const s = await t.screen();
-    assert.match(s, /thinking is hidden while it happens/);
+    await t.type("/view thinking hide\r");
+    let s = await t.screen();
+    assert.match(s, /thinking: hide/);
     assert.doesNotMatch(s, / {2}weighing the options/);
-    await t.type("/thinking\r");
-    assert.match(await t.screen(), /thinking streams into the transcript/, "no argument: the next view, hide → full");
-    await t.type("/thinking brief\r");
+    await t.type("/view thinking loud\r");
+    assert.match(await t.screen(), /\/view takes thinking full\|brief\|hide/);
+    // No argument: the picker, ↑↓ the setting, ←→ its value.
+    await t.type("/view\r");
+    s = await t.screen();
+    assert.match(
+      s,
+      / {2}View\n {2}❯ Thinking +full +brief +\[hide\] +hidden; ctrl\+o prints it\n {4}Tool output +\[brief\] +full \n {4}Theme +\[dark\] +light/,
+    );
+    assert.match(s, /↑↓ setting · ←→ change · enter apply · esc cancel/);
+    await t.type("\x1b[D\x1b[D"); // thinking: full
+    await t.type("\x1b[B\x1b[C"); // tool output: full
+    assert.match(await t.screen(), /❯ Tool output +brief +\[full\] +all of it/);
+    await t.type("\r");
+    assert.match(await t.screen(), /thinking: full · tool output: full/);
+    assert.deepEqual(t.saved.at(-1), { thinking: "full", toolOutput: "full", theme: "dark" });
     assert.match(await t.screen(), /∴ Thinking\n {2}weighing the options/);
-    await t.type("/thinking loud\r");
-    assert.match(await t.screen(), /\/thinking takes full, brief, hide/);
   });
 
   test("the start card is live until the first output: it follows the window, then goes into the scrollback", async () => {

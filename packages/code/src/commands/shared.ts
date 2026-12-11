@@ -2,7 +2,7 @@
 import os from "node:os";
 import path from "node:path";
 import { pureHome } from "../config/paths.js";
-import { saveUserConfig, userConfigFile } from "../config/settings.js";
+import { saveUserConfig, userConfigFile, type PureConfig } from "../config/settings.js";
 import type { ModeContext } from "../modes/context.js";
 import { c } from "../modes/render.js";
 import type { CommandOutput } from "./types.js";
@@ -19,10 +19,7 @@ export const approvals = (ctx: Pick<ModeContext, "allowed">): string => {
 export const tilde = (p: string) => (p.startsWith(os.homedir() + path.sep) ? "~" + p.slice(os.homedir().length) : p);
 
 /** A model or effort chosen in the session becomes the default in the user's config file. */
-export function remember(
-  out: CommandOutput,
-  patch: { provider?: string; model?: string; effort?: string; thinking?: "full" | "brief" | "hide" },
-): void {
+export function remember(out: CommandOutput, patch: Pick<PureConfig, "provider" | "model" | "effort" | "thinking" | "toolOutput" | "theme">): void {
   try {
     saveUserConfig(pureHome(), patch);
   } catch (err) {

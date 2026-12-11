@@ -169,7 +169,7 @@ export class AgentSession {
     }
   }
 
-  /** The next task starts a new saved session (after /reset, or when an interactive session begins). */
+  /** The next task starts a new saved session (after /new, or when an interactive session begins). */
   newSession(): void {
     if (!this.file) [this.id, this.created] = [newId(), Date.now()];
     this.pendingName = null;
@@ -228,6 +228,27 @@ export class AgentSession {
     this.effort = fitEffort(level, this.modelInfo()?.efforts);
     this.reconfigure({ effort: this.effort });
     return this.effort;
+  }
+
+  /**
+   * What this conversation has used, from its log: tasks, model turns, tokens (input counts cache reads and
+   * writes), and the size of the last request, which is how full the context is.
+   */
+  stats(): { tasks: number; turns: number; input: number; output: number; cacheRead: number; context: number } {
+    const n = { tasks: 0, turns: 0, input: 0, output: 0, cacheRead: 0, context: 0 };
+    for (const e of this.agent.log) {
+      if (e.type === "done") n.tasks++;
+      if (e.type !== "model_response") continue;
+      const u = e.message.usage;
+      const read = u.cache_read_input_tokens ?? 0;
+      const input = u.input_tokens + read + (u.cache_creation_input_tokens ?? 0);
+      n.turns++;
+      n.input += input;
+      n.output += u.output_tokens;
+      n.cacheRead += read;
+      n.context = input + u.output_tokens;
+    }
+    return n;
   }
 
   /** Forget the model lists, so the next models() asks the providers again (after a key was added). */

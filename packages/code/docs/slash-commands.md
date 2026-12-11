@@ -9,13 +9,15 @@ Enter runs. Commands work in the TUI and in `--plain` mode. They are not availab
 | `/help` | List the commands and the key shortcuts | Yes |
 | `/model [id]` | Pick a model, or switch to `id` | Waits |
 | `/effort [level]` | Pick the effort, or set it to `level` | Waits |
-| `/thinking [full\|brief\|hide]` | How the model's thinking shows: in full, its latest lines, or hidden | Yes |
+| `/view [setting value]` | Pick how thinking, tool output and colours show, or set one | Yes |
+| `/status` | Model, usage, cache hits and context | Yes |
 | `/tools` | List the tools the agent can use | Yes |
-| `/status` | Show the session's settings, endpoint and credentials | Yes |
+| `/new` (`/clear`) | Start a new conversation; this one stays in `/resume` | Waits |
 | `/resume [n\|id]` | Pick a saved session of this directory, or continue one | Waits |
 | `/rename <name>` | Name this session in `/resume` and the start screen | Yes |
-| `/reset`, `/clear` | Clear the conversation | Waits |
-| `/exit`, `/quit` | Quit | Yes |
+| `/exit` (`/quit`) | Quit | Yes |
+
+A name in brackets is another name for the same command; it shows in the menu only when you type it.
 
 A command that waits says so ("/model waits for the task to finish"); press Esc to stop the task first.
 
@@ -58,22 +60,24 @@ it, else the lowest the model takes, and says so. The choice is written to `~/.p
 With an Anthropic-compatible endpoint in compatible mode, effort is not sent; the picker and `/status` say
 so.
 
-## /thinking
+## /view
 
-| Form | Effect in the TUI |
+`/view` opens a picker like the effort row: ↑↓ choose the setting, ←→ its value, Enter applies them all,
+Esc leaves them as they were. Changes apply at once, also while a task runs, and are saved in
+`~/.pure/config.json`.
+
+| Setting | Values |
 |---|---|
-| `/thinking` | The next view: full, brief, hide, full, ... |
-| `/thinking full` | The default. Thinking streams into the transcript line by line and stays there, above the answer |
-| `/thinking brief` | The latest lines (up to a third of the window, 8 at most) while the model thinks, then one `∴ Thought for 9s` line; Ctrl+O prints it all |
-| `/thinking hide` | Only `∴ Thinking` while the model thinks, then the one line; Ctrl+O prints it all |
+| Thinking (`thinking`) | `full` (the default): thinking streams into the transcript and stays there. `brief`: its latest lines (a third of the window, 8 at most), then one `∴ Thought for 9s` line. `hide`: only `∴ Thinking`, then the one line. Ctrl+O prints folded thinking |
+| Tool output (`toolOutput`) | `brief` (the default): a tool card shows its first lines; Ctrl+O prints the rest. `full`: all of it |
+| Theme (`theme`) | `dark` or `light`, for the terminal's background. Lines already printed keep their colours |
 
-The choice is saved as `thinking` in `~/.pure/config.json`. When a model reasons without sending its
-reasoning (OpenAI sends no summary for short reasoning), the line reads `∴ Thought for 3s · not shared by
-the model`.
+To set one directly: `/view thinking hide`, `/view tools full`, `/view theme light`.
 
-This changes only what is drawn. The model thinks the same either way. To stop pure from asking the
-provider for thinking at all, start it with `--no-thinking`. In `--plain` mode, `/thinking` only reports
-whether `--no-thinking` is set.
+When a model reasons without sending its reasoning (OpenAI sends no summary for short reasoning), the line
+reads `∴ Thought for 3s · not shared by the model`. The view changes only what is drawn. To stop pure from
+asking the provider for thinking at all, start it with `--no-thinking`. In `--plain` mode, `/view` only
+says where the settings live.
 
 ## /tools
 
@@ -83,20 +87,28 @@ description. The default tools are `read`, `write`, `edit` and `shell`; `--tools
 
 ## /status
 
+```
+model       ark/deepseek-v4-pro · high
+via         $ARK_BASE_URL · ARK_API_KEY
+session     2 tasks · 5 model turns · e931f145
+tokens      41k in · 1.2k out
+cache       71% hit · 29k of 41k input read from cache
+context     12k of 1M · 1%
+approvals   writes and commands ask first
+```
+
 | Row | Shows |
 |---|---|
-| `provider` | The provider, and why it was chosen (`--provider`, `PURE_PROVIDER`, `ARK_API_KEY`, ...) |
-| `model` | The model id |
-| `effort` | The effort level, and whether it is sent |
-| `cwd` | The working directory |
-| `tools` | The tools |
+| `model` | Provider and model, and the effort (`effort not sent` in compatible mode) |
+| `via` | Where requests go: `api.openai.com`, the Ark default URL, a variable's name (`$ARK_BASE_URL`), `providers.<name> in config.json`, or for Anthropic the base URL's scheme, host and path; then why this provider was chosen. Never a private URL |
+| `session` | Tasks and model turns in this conversation, and the saved session's id |
+| `tokens` | Input (cache reads and writes included) and output tokens, over the conversation |
+| `cache` | The share of input tokens read from the provider's prompt cache |
+| `context` | The size of the last request, against the model's context window when known |
 | `approvals` | What `--allow` or `--yes` approves without asking, or "writes and commands ask first" |
-| `endpoint` | For OpenAI and Ark: `api.openai.com`, the Ark default URL, or the variable's name (`$OPENAI_BASE_URL`, `$ARK_BASE_URL`), never its value |
-| `base URL` | For Anthropic, when `ANTHROPIC_BASE_URL` is set: scheme, host and path only |
-| `request` | For Anthropic: full, or compatible mode |
-| `credentials` | For Anthropic: `yes` or `no` |
 
-The permission mode of the TUI is on the status line, not in `/status`.
+For Anthropic, `request` shows compatible mode when it is on, and `credentials` when none were found. The
+tools are in `/tools`; the permission mode is on the status line.
 
 ## /rename
 
@@ -120,12 +132,12 @@ With an argument, a number from that list, a session id, or a unique prefix of o
 pure saves the current conversation first, then loads the other one; the TUI draws its last 10 tasks. Not
 available when the session was started with `--session <file>`. See [Sessions](sessions.md).
 
-## /reset, /clear
+## /new
 
-Clear the conversation. The next task starts a new saved session; the old one stays on disk and in
-`/resume`.
+Start a new conversation (`/clear` does the same). The next task starts a new saved session; the old one
+stays on disk and in `/resume`.
 
-## /exit, /quit
+## /exit
 
 Quit. pure prints how to continue the conversation (`resume with: pure -c`, or
 `pure --resume <id>`).
