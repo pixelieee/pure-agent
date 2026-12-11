@@ -219,7 +219,12 @@ export interface OptionRow {
   value: string;
   /** What the chosen value does, shown at the right. */
   notes?: Record<string, string>;
+  /** How a value is shown, when not by its name. */
+  labels?: Record<string, string>;
 }
+
+/** More values than this and a row shows only the chosen one, as ‹ value › n/N. */
+const INLINE_VALUES = 4;
 
 /** Settings with a few values each: ↑↓ choose the setting, ←→ its value, Enter returns them all. Like the effort row. */
 export class OptionsPicker {
@@ -229,6 +234,8 @@ export class OptionsPicker {
     private readonly look: Look,
     private readonly title: string,
     rows: OptionRow[],
+    /** Called on every change of a value, before Enter: for settings shown at once. */
+    private readonly changed?: (values: Record<string, string>) => void,
   ) {
     this.rows = rows.map((r) => ({ ...r, value: r.values.includes(r.value) ? r.value : r.values[0]! }));
   }
@@ -247,7 +254,11 @@ export class OptionsPicker {
     const dx = id === "left" || id === "ctrl+b" ? -1 : id === "right" || id === "ctrl+f" ? 1 : 0;
     if (!dx) return null;
     const r = this.rows[this.index]!;
-    r.value = r.values[Math.max(0, Math.min(r.values.length - 1, r.values.indexOf(r.value) + dx))]!;
+    const n = r.values.length;
+    const at = r.values.indexOf(r.value) + dx;
+    // A long list wraps around; a short scale stops at its ends.
+    const next = r.values[n > INLINE_VALUES ? (at + n) % n : Math.max(0, Math.min(n - 1, at))]!;
+    if (next !== r.value) (r.value = next), this.changed?.(this.values);
     return { kind: "handled" };
   }
 
@@ -258,7 +269,15 @@ export class OptionsPicker {
     this.rows.forEach((r, i) => {
       const on = i === this.index;
       const label = (on ? r.label : t.fg("muted", r.label)) + " ".repeat(pad - r.label.length);
-      const scale = r.values.map((v) => (v === r.value ? t.bold(on ? t.fg("accent", `[${v}]`) : `[${v}]`) : t.fg("muted", ` ${v} `))).join("");
+      const name = (v: string) => r.labels?.[v] ?? v;
+      const scale =
+        r.values.length > INLINE_VALUES
+          ? (on ? t.fg("accent", "‹ ") : "  ") +
+            t.bold(on ? t.fg("accent", name(r.value)) : name(r.value)) +
+            (on ? t.fg("accent", " ›") + t.fg("muted", `  ${r.values.indexOf(r.value) + 1}/${r.values.length}`) : "")
+          : r.values
+              .map((v) => (v === r.value ? t.bold(on ? t.fg("accent", `[${name(v)}]`) : `[${name(v)}]`) : t.fg("muted", ` ${name(v)} `)))
+              .join("");
       const note = on ? t.fg("muted", r.notes?.[r.value] ?? "") : "";
       lines.push(spread("  " + (on ? t.fg("accent", "❯ ") : "  ") + label + scale, note, width));
     });

@@ -158,3 +158,28 @@ describe("tui contrast", () => {
         );
   });
 });
+
+describe("colour schemes", async () => {
+  const { SCHEMES, findScheme, DEFAULT_SCHEME, createTheme, CONTRAST_RULES, TOKENS, contrast } = await import("../dist/index.js");
+  test("every scheme meets the contrast rules, on dark and on light", () => {
+    const misses = [];
+    for (const s of SCHEMES)
+      for (const r of CONTRAST_RULES) {
+        const pal = (r.theme === "dark" ? s.dark : s.light) ?? {};
+        const hex = (t) => (t.startsWith("#") ? t : t === "fg" ? (r.theme === "dark" ? "#CCCCCC" : "#383A42") : (pal[t] ?? TOKENS[t][r.theme]));
+        for (const f of r.fg) for (const b of r.on) if (contrast(hex(f), hex(b)) < r.min) misses.push(`${s.name} ${r.theme} ${f} on ${b}`);
+      }
+    assert.deepEqual(misses, []);
+  });
+  test("a scheme recolours tokens; an unknown one falls back to the default", () => {
+    assert.ok(findScheme(DEFAULT_SCHEME));
+    assert.equal(new Set(SCHEMES.map((s) => s.name)).size, SCHEMES.length, "names are unique");
+    const dracula = createTheme("dark", 3, "dracula");
+    assert.equal(dracula.hex("accent"), "#BD93F9");
+    assert.equal(dracula.fg("accent", "x"), "\x1b[38;2;189;147;249mx\x1b[39m");
+    assert.equal(createTheme("light", 3, "dracula").hex("accent"), TOKENS.accent.light, "no light palette: the classic one");
+    assert.equal(createTheme("dark", 3, "nope").scheme, "classic");
+    assert.equal(createTheme("dark", 3).scheme, "classic");
+    assert.equal(createTheme("ansi", 3, "dracula").fg("accent", "x"), "\x1b[94mx\x1b[39m", "16 colours are the terminal's own");
+  });
+});

@@ -66,3 +66,4 @@ export {
   sessionPicker,
 } from "./pickers.js";
 export type { ModelChoice, ModelPickerOptions, SessionChoice } from "./pickers.js";
+export { DEFAULT_SCHEME, findScheme, SCHEMES, type Scheme } from "./schemes.js";

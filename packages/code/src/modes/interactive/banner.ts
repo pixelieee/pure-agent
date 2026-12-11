@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { graphemes, stringWidth } from "@pure-agent/tui";
+import { createTheme, graphemes, nearest256, stringWidth } from "@pure-agent/tui";
 
 const ASSETS = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..", "assets");
 export const RAMP = " .:-=+*#%@";
@@ -43,12 +43,21 @@ export function chooseLayout(columns: number, rows: number, setting = ""): Layou
 const INK: Record<Theme, { rgb: string; c256: number }> = { dark: { rgb: "236;234;228", c256: 255 }, light: { rgb: "20;20;20", c256: 234 } };
 const GOLD: Record<Theme, { rgb: string; c256: number }> = { dark: { rgb: "201;161;74", c256: 178 }, light: { rgb: "154;116;36", c256: 136 } };
 
-/** One wordmark line, painted: ink, with the full stop in gold. */
-export function markLine(line: string, theme: Theme, mode: ColorMode): string {
+/** A colour scheme's ink and stop: its strongest text and its accent (pure and classic keep INK and GOLD). */
+function schemeMark(scheme: string, theme: Theme): [{ rgb: string; c256: number }, { rgb: string; c256: number }] {
+  if (scheme === "pure" || scheme === "classic") return [INK[theme], GOLD[theme]];
+  const t = createTheme(theme, 3, scheme);
+  const c = (hex: string) => ({ rgb: [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(";"), c256: nearest256(hex) });
+  return [c(t.hex("strong")), c(t.hex("accent"))];
+}
+
+/** One wordmark line, painted: ink, with the full stop in gold (or the scheme's ink and accent). */
+export function markLine(line: string, theme: Theme, mode: ColorMode, scheme = "pure"): string {
   if (mode === "none") return line;
+  const [ink, gold] = schemeMark(scheme, theme);
   const fg = (c: { rgb: string; c256: number }) => (mode === "256" ? `\x1b[38;5;${c.c256}m` : `\x1b[38;2;${c.rgb}m`);
   const [mark, stop] = [line.slice(0, STOP), line.slice(STOP)];
-  return fg(INK[theme]) + mark + (stop ? fg(GOLD[theme]) + stop : "") + "\x1b[39m";
+  return fg(ink) + mark + (stop ? fg(gold) + stop : "") + "\x1b[39m";
 }
 
 /** Darkness level 0..9 of an art character: its place in RAMP; the portrait's strokes count as mid. */
@@ -143,6 +152,8 @@ export interface Screen {
   theme: Theme;
   color: ColorMode;
   setting?: string;
+  /** The colour scheme, for the wordmark. */
+  scheme?: string;
 }
 
 const readLines = (name: string): string[] => {
@@ -199,7 +210,7 @@ export function cardLines(info: InfoLine[], screen: Screen, paint: Paint, extras
       const mark = WORDMARK[i] ?? "";
       const t = lines[i] ? text(lines[i], w - MARK_WIDTH - MARK_GAP) : cell("", 0);
       return cell(
-        markLine(mark, screen.theme, screen.color) + " ".repeat(MARK_WIDTH + MARK_GAP - mark.length) + t.painted,
+        markLine(mark, screen.theme, screen.color, screen.scheme) + " ".repeat(MARK_WIDTH + MARK_GAP - mark.length) + t.painted,
         MARK_WIDTH + MARK_GAP + t.shown,
       );
     });
@@ -229,7 +240,7 @@ export function cardLines(info: InfoLine[], screen: Screen, paint: Paint, extras
     // One pane.
     if (width - MARK_WIDTH - MARK_GAP >= PANE_MIN) for (const c of markAndInfo(width)) out.push(row(c.painted, c.shown));
     else {
-      for (const mark of WORDMARK) out.push(row(markLine(mark, screen.theme, screen.color), stringWidth(mark)));
+      for (const mark of WORDMARK) out.push(row(markLine(mark, screen.theme, screen.color, screen.scheme), stringWidth(mark)));
       out.push(row("", 0));
       for (const l of lines) {
         const t = text(l, width);
@@ -349,6 +360,9 @@ export async function printBanner(
   paint: Paint,
   extras: CardExtras = {},
   live = false,
+  scheme?: string,
+  /** The background setting (PURE_THEME, then config): dark or light wins over asking the terminal. */
+  background?: string,
 ): Promise<((columns: number, rows: number) => string[]) | undefined> {
   const out = process.stdout;
   const env = process.env;
@@ -361,9 +375,10 @@ export async function printBanner(
     const screen: Screen = {
       columns: out.columns || 80,
       rows: out.rows || 24,
-      theme: color === "none" ? "dark" : await detectTheme(),
+      theme: color === "none" ? "dark" : background === "dark" || background === "light" ? background : await detectTheme(),
       color,
       setting: env.PURE_NO_BANNER ? "off" : env.PURE_BANNER?.toLowerCase(),
+      scheme,
     };
     if (live && chooseLayout(screen.columns, screen.rows, screen.setting).kind === "card")
       return (columns, rows) => bannerLines(info, { ...screen, columns, rows }, paint, extras);
