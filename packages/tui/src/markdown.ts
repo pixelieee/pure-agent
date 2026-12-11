@@ -13,6 +13,8 @@ const CODE = 4;
 const LINK = 8;
 const MUTED = 16;
 const HEAD = 32;
+/** A top-level (h1, h2) heading: bold and in the accent. */
+const TOP = 64;
 
 type Cell = { g: string; w: number; f: number };
 
@@ -100,8 +102,8 @@ function paint(cells: Cell[], { theme: t }: Look): string {
     const f = cells[i].f;
     let text = "";
     while (i < cells.length && cells[i].f === f) text += cells[i++].g;
-    if (f & CODE) text = t.fg("synString", text);
-    if (f & LINK) text = t.underline(t.fg("accent", text));
+    if (f & (CODE | LINK) || (f & TOP && !(f & MUTED))) text = t.fg("accent", text);
+    if (f & LINK) text = t.underline(text);
     if (f & MUTED) text = t.fg("muted", text);
     if (f & ITALIC) text = t.italic(text);
     if (f & (BOLD | HEAD)) text = t.bold(text);
@@ -110,10 +112,13 @@ function paint(cells: Cell[], { theme: t }: Look): string {
   return out;
 }
 
-/** Inline-styled text wrapped to `width`, each row after the first indented by `hang` spaces. */
-function para(text: string, width: number, look: Look, lead = "", hang = stringWidth(lead), base = 0): string[] {
+/**
+ * Inline-styled text wrapped to `width`, after a plain `lead` (drawn through `style`) on the first
+ * row; each row after the first is indented by `hang` spaces.
+ */
+function para(text: string, width: number, look: Look, lead = "", hang = stringWidth(lead), base = 0, style = (s: string) => s): string[] {
   return wrapCells(inline(text, base), width - stringWidth(lead), hang - stringWidth(lead)).map((r, i) =>
-    i ? " ".repeat(hang) + paint(r, look) : lead + paint(r, look),
+    i ? " ".repeat(hang) + paint(r, look) : style(lead) + paint(r, look),
   );
 }
 
@@ -121,31 +126,44 @@ function para(text: string, width: number, look: Look, lead = "", hang = stringW
 const cellsOf = (row: string) => row.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
 const SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
+/** A table in a muted box, the header bold, columns narrowed (widest first) until it fits `width`. */
 function table(lines: string[], width: number, look: Look): string[] {
   if (lines.length < 2 || !SEPARATOR.test(lines[1])) return lines.flatMap((l) => para(l, width, look));
-  const t = look.theme;
+  const { theme: t, glyphs: g } = look;
   const align = cellsOf(lines[1]).map((c) => (c.endsWith(":") ? (c.startsWith(":") ? "c" : "r") : "l"));
   const rows = [lines[0], ...lines.slice(2)].map((l) => cellsOf(l).map((c) => paint(inline(c), look)));
   const n = align.length;
   const widths = Array.from({ length: n }, (_, j) => Math.max(3, ...rows.map((r) => stringWidth(r[j] ?? ""))));
-  // Narrow the widest column until the table fits, two spaces between columns.
-  while (widths.reduce((a, b) => a + b, 0) + 2 * (n - 1) > width && Math.max(...widths) > 3) widths[widths.indexOf(Math.max(...widths))]--;
+  // Each column takes its width plus `│ ` and a trailing space; the last `│` takes one more cell.
+  while (widths.reduce((a, b) => a + b, 0) + 3 * n + 1 > width && Math.max(...widths) > 3) widths[widths.indexOf(Math.max(...widths))]--;
   const cell = (s: string, j: number) => {
     const c = truncate(s, widths[j], look.glyphs.ellipsis);
     const gap = widths[j] - stringWidth(c);
     return align[j] === "r" ? " ".repeat(gap) + c : align[j] === "c" ? fit(" ".repeat(gap >> 1) + c, widths[j]) : fit(c, widths[j]);
   };
-  const line = (r: string[], head = false) => r.slice(0, n).concat(Array(Math.max(0, n - r.length)).fill("")).map((c, j) => (head ? t.bold(cell(c, j)) : cell(c, j))).join("  ").trimEnd();
-  return [line(rows[0], true), t.fg("rule", widths.map((w) => look.glyphs.horizontal.repeat(w)).join("  ")), ...rows.slice(1).map((r) => line(r))].map((r) => truncate(r, width));
+  const bar = t.fg("muted", g.vertical);
+  const line = (r: string[], head = false) =>
+    `${bar} ${r.slice(0, n).concat(Array(Math.max(0, n - r.length)).fill("")).map((c, j) => (head ? t.bold(cell(c, j)) : cell(c, j))).join(` ${bar} `)} ${bar}`;
+  const rule = (l: string, m: string, r: string) => t.fg("muted", l + widths.map((w) => g.horizontal.repeat(w + 2)).join(m) + r);
+  return [
+    rule(g.topLeft, g.teeDown, g.topRight),
+    line(rows[0], true),
+    rule(g.teeRight, g.cross, g.teeLeft),
+    ...rows.slice(1).map((r) => line(r)),
+    rule(g.bottomLeft, g.teeUp, g.bottomRight),
+  ].map((r) => truncate(r, width));
 }
 
+/** Fenced code: its language as a muted label row, then the code indented 2, highlighted. */
 function fenceRows(lang: string, lines: string[], width: number, look: Look): string[] {
   const hunks = lang === "diff" || lang === "patch" ? parseUnified(lines.join("\n")) : [];
   const body = hunks.length ? diffView(hunks.map((h) => h.rows), width - 2, look) : highlight(lines, lang, look.theme);
-  return body.flatMap((l) => wrap(l, width - 2)).map((l) => "  " + l);
+  const label = lang ? [look.theme.fg("muted", truncate(lang, width, look.glyphs.ellipsis))] : [];
+  return [...label, ...body.flatMap((l) => wrap(l, width - 2)).map((l) => "  " + l)];
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)/;
+const HEADING = /^ {0,3}#{1,6}\s/;
 
 /**
  * Feed assistant text as it streams in; `push` returns rows that are final (commit them), and
@@ -159,10 +177,16 @@ export class MarkdownStream {
   private gap = false;
   private started = false;
 
+  /** Prose wraps at `width`; code blocks and tables may use `full` (default: `width`). */
+  private readonly full: number;
+
   constructor(
     private readonly width: number,
     private readonly look: Look,
-  ) {}
+    full?: number,
+  ) {
+    this.full = Math.max(width, full ?? width);
+  }
 
   push(text: string): string[] {
     const parts = (this.partial + text).split("\n");
@@ -171,31 +195,31 @@ export class MarkdownStream {
   }
 
   pending(): string[] {
-    if (this.fence) return this.space(fenceRows(this.fence.lang, this.partial ? [...this.fence.lines, safe(this.partial)] : this.fence.lines, this.width, this.look), true);
-    const rows = this.tableLines.length ? table(this.tableLines, this.width, this.look) : [];
+    if (this.fence) return this.space(fenceRows(this.fence.lang, this.partial ? [...this.fence.lines, safe(this.partial)] : this.fence.lines, this.full, this.look), true);
+    const rows = this.tableLines.length ? table(this.tableLines, this.full, this.look) : [];
     const line = safe(this.partial);
     if (!line.trim()) return rows.length ? this.space(rows, true) : [];
-    if (this.tableLines.length && line.trimStart().startsWith("|")) return this.space(table([...this.tableLines, line], this.width, this.look), true);
-    return this.space([...rows, ...(rows.length ? [""] : []), ...this.block(line)], true);
+    if (this.tableLines.length && line.trimStart().startsWith("|")) return this.space(table([...this.tableLines, line], this.full, this.look), true);
+    return this.space([...rows, ...(rows.length ? [""] : []), ...this.block(line)], true, this.gap || (!rows.length && HEADING.test(line)));
   }
 
   end(): string[] {
     const rows = this.partial ? this.push("\n") : [];
-    if (this.fence) rows.push(...this.space(fenceRows(this.fence.lang, this.fence.lines, this.width, this.look))), (this.fence = null);
+    if (this.fence) rows.push(...this.space(fenceRows(this.fence.lang, this.fence.lines, this.full, this.look))), (this.fence = null);
     return rows.concat(this.flushTable());
   }
 
-  /** Put one blank row between blocks, none at the start. */
-  private space(rows: string[], peek = false): string[] {
+  /** Put one blank row between blocks (and above every heading), none at the start. */
+  private space(rows: string[], peek = false, gap = this.gap): string[] {
     if (!rows.length) return rows;
-    const out = this.gap && this.started ? ["", ...rows] : rows;
+    const out = gap && this.started ? ["", ...rows] : rows;
     if (!peek) (this.gap = false), (this.started = true);
     return out;
   }
 
   private flushTable(): string[] {
     if (!this.tableLines.length) return [];
-    const rows = table(this.tableLines, this.width, this.look);
+    const rows = table(this.tableLines, this.full, this.look);
     this.tableLines = [];
     return this.space(rows);
   }
@@ -204,7 +228,7 @@ export class MarkdownStream {
     if (this.fence) {
       const close = FENCE.exec(l);
       if (close && close[1][0] === this.fence.marker[0] && close[1].length >= this.fence.marker.length && !close[2]) {
-        const rows = this.space(fenceRows(this.fence.lang, this.fence.lines, this.width, this.look));
+        const rows = this.space(fenceRows(this.fence.lang, this.fence.lines, this.full, this.look));
         this.fence = null;
         return rows;
       }
@@ -216,6 +240,7 @@ export class MarkdownStream {
     if (!l.trim()) return (this.gap = true), rows;
     const open = FENCE.exec(l);
     if (open) return (this.fence = { marker: open[1], lang: open[2].toLowerCase(), lines: [] }), rows;
+    if (HEADING.test(l)) this.gap = true;
     return rows.concat(this.space(this.block(l)));
   }
 
@@ -224,10 +249,7 @@ export class MarkdownStream {
     const { width: w, look } = this;
     const t = look.theme;
     let m: RegExpExecArray | null;
-    if ((m = /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(l))) {
-      const rows = para(m[2], w, look, "", 0, HEAD);
-      return m[1].length === 1 ? rows.map((r) => t.underline(r)) : rows;
-    }
+    if ((m = /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(l))) return para(m[2], w, look, "", 0, HEAD | (m[1].length <= 2 ? TOP : 0));
     if (/^ {0,3}([-*_])(\s*\1){2,}\s*$/.test(l)) return [t.fg("rule", look.glyphs.horizontal.repeat(Math.min(w, 40)))];
     if ((m = /^ {0,3}((?:>\s?)+)(.*)$/.exec(l))) {
       const bar = t.fg("muted", look.glyphs.vertical) + " ";
@@ -236,8 +258,8 @@ export class MarkdownStream {
     if ((m = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/.exec(l))) {
       const depth = Math.min(4, Math.floor(m[1].replace(/\t/g, "    ").length / 2));
       const marker = /\d/.test(m[2]) ? m[2] : depth % 2 ? look.glyphs.subBullet : look.glyphs.bullet;
-      const lead = "  ".repeat(depth) + marker + " ";
-      return para(m[3], w, look, lead);
+      const indent = "  ".repeat(depth);
+      return para(m[3], w, look, indent + marker + " ", undefined, 0, (s) => indent + t.fg("muted", marker) + " ");
     }
     const indent = /^\s*/.exec(l)![0].length;
     return para(l.trim(), w, look, " ".repeat(Math.min(indent, 8)));
@@ -245,7 +267,7 @@ export class MarkdownStream {
 }
 
 /** Whole-message markdown, for text that is already complete. */
-export const markdown: TextRenderer = (text, width, look) => {
-  const s = new MarkdownStream(width, look);
+export const markdown: TextRenderer = (text, width, look, full) => {
+  const s = new MarkdownStream(width, look, full);
   return [...s.push(text), ...s.end()];
 };
