@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Content, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
 import {
+  ALT_SCREEN,
+  Pager,
   appendHistory,
   ApprovalPrompt,
   commandPrefix,
@@ -146,9 +148,13 @@ const VIEW_ROWS = {
   thinking: {
     label: "Thinking",
     values: [...THINKING_VIEWS],
-    notes: { full: "streams in full and stays", brief: "latest lines, then one line", hide: "hidden; ctrl+o prints it" },
+    notes: { full: "streams in full and stays", brief: "latest lines, then one line", hide: "hidden; ctrl+o shows it" },
   },
-  toolOutput: { label: "Tool output", values: ["brief", "full"], notes: { brief: "first lines; ctrl+o prints the rest", full: "all of it" } },
+  toolOutput: {
+    label: "Tool output",
+    values: ["full", "brief"],
+    notes: { full: "all of it", brief: "first lines; ctrl+o shows all, and folds back" },
+  },
 };
 /** /view arguments: a setting's name (or a short one) and a value. */
 const VIEW_NAMES: Record<string, keyof ViewSettings> = {
@@ -188,6 +194,8 @@ export class Interactive {
    * and queued ones (sent together as the next task).
    */
   private pending: { kind: "steer" | "queue"; text: string }[] = [];
+  /** Ctrl+O's full-screen view of the transcript unfolded, on the alternate screen; null when it is closed. */
+  private pager: Pager | null = null;
   /** Enter on the empty input stopped the task so the queue goes now (see keymap.ts). */
   private sendingNow = false;
   private rules: { prefix: string; exact: boolean }[] = [];
@@ -315,6 +323,7 @@ export class Interactive {
   /** Leave the session: interrupt a running task, restore the terminal. */
   exit(): void {
     if (this.ended) return;
+    if (this.pager) this.closePager();
     this.ended = true;
     this.frames.stop();
     this.frameLog?.close();
@@ -535,7 +544,7 @@ export class Interactive {
     const v = key === "thinking" ? thinkingView(value) : value;
     if (!key || !(VIEW_ROWS[key].values as readonly string[]).includes(v ?? ""))
       return this.note(
-        `/view takes colours <name>, background dark|light, thinking full|brief|hide or tools brief|full; /view alone lists them all`,
+        `/view takes colours <name>, background dark|light, thinking full|brief|hide or tools full|brief; /view alone lists them all`,
         "warning",
       );
     this.applyView({ ...now, [key]: v });
@@ -645,6 +654,10 @@ export class Interactive {
 
   private input(e: InputEvent): void {
     if (e.kind === "reply") return;
+    if (this.pager) {
+      if (e.kind === "key" && ((e.ctrl && e.name === "c") || this.pager.key(e, this.term.rows) === "close")) this.closePager();
+      return this.frames.flush();
+    }
     const prompt = this.approvals[0];
     if (this.overlay && !prompt) {
       if (e.kind === "key" && e.ctrl && e.name === "c") this.overlay = null;
@@ -664,6 +677,27 @@ export class Interactive {
     }
     this.key(e);
     this.frames.flush();
+  }
+
+  /** Ctrl+O: every tool output and thinking block unfolded, full screen. Ctrl+O or Esc folds it back. */
+  private openPager(): void {
+    if (!this.transcript.printed) return this.note("nothing to expand yet");
+    this.pager = new Pager({
+      look: this.look,
+      title: "Expanded view · every tool output and thinking in full",
+      rows: () => this.transcript.expanded(),
+      version: () => this.transcript.printed,
+    });
+    this.term.write(ALT_SCREEN.enter);
+    this.draw();
+  }
+
+  private closePager(): void {
+    this.pager = null;
+    this.term.write(ALT_SCREEN.leave);
+    // The main screen comes back as it was; the live region is drawn again, with what arrived meanwhile.
+    this.screen.redraw();
+    this.draw();
   }
 
   private ctrlC(): void {
@@ -697,7 +731,7 @@ export class Interactive {
         break;
       }
       case "expand":
-        return void this.transcript.expand();
+        return this.openPager();
       case "redraw":
         return this.screen.redraw();
       case "shortcuts":
@@ -778,6 +812,11 @@ export class Interactive {
     if (this.ended) return;
     this.written = 0;
     this.revealed = this.transcript.tick();
+    if (this.pager) {
+      const rows = this.pager.render(this.width, this.term.rows);
+      this.term.write(`\x1b[?2026h\x1b[H${rows.map((r) => `${r}\x1b[0m\x1b[K`).join("\r\n")}\x1b[J\x1b[?2026l`);
+      return;
+    }
     if (this.frameLog && !this.firstText && this.transcript.active) (this.firstText = true), this.frameLog.mark("first-visible-live");
     const w = this.width;
     const { theme: t, glyphs: g } = this.look;

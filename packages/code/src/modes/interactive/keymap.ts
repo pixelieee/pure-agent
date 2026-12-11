@@ -53,7 +53,7 @@ export const KEYMAP: readonly Binding[] = [
   { intent: "cycle-mode", key: "shift+tab", does: "cycle mode" },
   { intent: "cycle-mode", key: "alt+m", does: "cycle mode", fallback: true },
   { intent: "effort", key: "alt+e", does: "effort" },
-  { intent: "expand", key: "ctrl+o", does: "expand output" },
+  { intent: "expand", key: "ctrl+o", does: "expand · collapse output" },
   { intent: "clear", key: "ctrl+c", does: "clear · twice to exit" },
   { intent: "redraw", key: "ctrl+l", does: "redraw" },
   { intent: "exit", key: "ctrl+d", does: "exit" },

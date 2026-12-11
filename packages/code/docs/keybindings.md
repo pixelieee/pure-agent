@@ -26,7 +26,7 @@ as one new task.
 |---|---|
 | Shift+Tab, Alt+M | Cycle the permission mode: `ask` → `accept-edits` → `plan` → `auto` → `ask` |
 | Alt+E | Open the effort picker (not while a task runs) |
-| Ctrl+O | Print the last collapsed tool output or thinking in full |
+| Ctrl+O | Expand: a full-screen view of the session with every folded tool output and thinking block in full. Ctrl+O or Esc collapses it again |
 | Ctrl+L | Redraw the screen |
 | `?` | On an empty input: show or hide the shortcuts sheet |
 

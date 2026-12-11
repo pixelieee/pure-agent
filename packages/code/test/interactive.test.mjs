@@ -279,6 +279,34 @@ describe("cli interactive", () => {
     assert.doesNotMatch(await t.screen(), /sending now/);
   });
 
+  test("ctrl+o opens the expanded view on the alternate screen; ctrl+o or esc folds it back", async () => {
+    const t = setup();
+    await t.type("go\r");
+    const lines = Array.from({ length: 12 }, (_, i) => `line ${i}`).join("\n");
+    t.runs[0].push(CALL);
+    t.runs[0].push({ type: "tool_result", id: "t1", name: "shell", output: `Exit code: 0\n\nstdout:\n${lines}\n`, isError: false });
+    t.runs[0].end();
+    let s = await t.screen();
+    assert.match(s, /more lines · ctrl\+o/);
+    assert.doesNotMatch(s, /line 11/);
+    await t.type("\x0f"); // Ctrl+O
+    s = await t.screen();
+    assert.match(s, /^Expanded view · every tool output and thinking in full/);
+    assert.match(s, /line 0[\s\S]*line 11/, "all of the output");
+    assert.match(s, /ctrl\+o or esc back/);
+    await t.type("x"); // keys go to the view, not the input
+    await t.type(ESC);
+    await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
+    s = await t.screen();
+    assert.doesNotMatch(s, /Expanded view/);
+    assert.match(s, /❯ go[\s\S]*more lines · ctrl\+o/, "the screen as it was");
+    assert.doesNotMatch(s, /❯ x/);
+    await t.type("\x0f");
+    assert.match(await t.screen(), /Expanded view/);
+    await t.type("\x0f");
+    assert.doesNotMatch(await t.screen(), /Expanded view/, "ctrl+o folds it back too");
+  });
+
   test("esc then enter interrupts and sends; idle ctrl+enter just sends; alt+enter is not a key", async () => {
     const t = setup();
     await t.type("hi\x1b[13;5u");
@@ -339,7 +367,7 @@ describe("cli interactive", () => {
     s = await t.screen();
     assert.match(
       s,
-      / {2}View\n {2}❯ Colours +‹ Pure › +1\/\d+ +white and gold\n {4}Background +\[dark\] +light \n {4}Thinking +full +brief +\[hide\]\n {4}Tool output +\[brief\] +full /,
+      / {2}View\n {2}❯ Colours +‹ Pure › +1\/\d+ +white and gold\n {4}Background +\[dark\] +light \n {4}Thinking +full +brief +\[hide\]\n {4}Tool output +full +\[brief\]\n/,
     );
     assert.match(s, /↑↓ setting · ←→ change · enter apply · esc cancel/);
     // Colours: a long list, one at a time, shown at once; Esc puts it back.
@@ -350,8 +378,8 @@ describe("cli interactive", () => {
     await t.type("/view\r");
     assert.match(await t.screen(), /❯ Colours +‹ Pure ›/, "esc restored it");
     await t.type("\x1b[B\x1b[B\x1b[D\x1b[D"); // thinking: full
-    await t.type("\x1b[B\x1b[C"); // tool output: full
-    assert.match(await t.screen(), /❯ Tool output +brief +\[full\] +all of it/);
+    await t.type("\x1b[B\x1b[D"); // tool output: full
+    assert.match(await t.screen(), /❯ Tool output +\[full\] +brief +all of it/);
     await t.type("\r");
     assert.match(await t.screen(), /thinking: full · tool output: full/);
     assert.deepEqual(t.saved.at(-1), { scheme: "pure", theme: "dark", thinking: "full", toolOutput: "full" });
