@@ -23,14 +23,14 @@ npm run build
 ```sh
 export OPENAI_API_KEY="<your key>"            # or ARK_API_KEY, or ANTHROPIC_API_KEY
 cd your-project
-node /path/to/pure-agent/packages/code/dist/cli.js
+node /path/to/pure-agent/packages/code/dist/main.js
 ```
 
 Type what you want done and press Enter. pure asks before each edit and command; `?` lists the keys and
 `/` the commands. One task from the shell:
 
 ```sh
-node packages/code/dist/cli.js "explain what src/index.ts exports"
+node packages/code/dist/main.js "explain what src/index.ts exports"
 ```
 
 The [quickstart](packages/code/docs/quickstart.md) has the details, including how to call it as `pure`.

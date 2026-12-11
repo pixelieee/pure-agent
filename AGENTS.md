@@ -16,7 +16,7 @@ Node 20 or later. Run everything from the repository root.
 | One test by name | `node --test --test-name-pattern="Shift\+Enter" packages/tui/test/editor.test.mjs` |
 | Check the dependency rule | `node scripts/check-deps.mjs` |
 | Check action and image pins | `node scripts/check-pins.mjs` |
-| Run Pure Code from source | `node packages/code/dist/cli.js` |
+| Run Pure Code from source | `node packages/code/dist/main.js` |
 
 Tests run against the built `dist/` files, so build after changing `src/`. `npm test` needs no network and no
 API keys. Run it before every push.
