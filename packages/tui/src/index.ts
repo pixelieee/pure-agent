@@ -19,7 +19,7 @@ export type { DiffRow, DiffViewOptions } from "./diff.js";
 export { markdown, MarkdownStream } from "./markdown.js";
 export { assistantText, duration, editHunks, errorBlock, interruptNotice, lineDiff, plainText, PROSE_MAX, safe, thinkingBlock, toolCard, turnFooter, userBlock, wordWrap } from "./blocks.js";
 export type { Look, TextRenderer, ToolCardData, ToolCardOptions, ToolState, TurnSummary } from "./blocks.js";
-export { busyKeys, hints, modeLabel, MODES, SHORTCUTS, shortcuts, shortcutsSheet, statusLine, phaseLine, tokenCount } from "./status.js";
+export { hints, modeLabel, MODES, shortcutsSheet, statusLine, phaseLine, tokenCount } from "./status.js";
 export type { Mode, PhaseInfo, StatusInfo } from "./status.js";
 export { Editor } from "./editor.js";
 export type { EditorOptions, EditorResult, InputMode } from "./editor.js";

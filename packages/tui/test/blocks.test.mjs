@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
   editHunks,
-  assistantText, busyKeys, createTheme, duration, errorBlock, glyphs, interruptNotice, lineDiff, safe, shortcuts, shortcutsSheet, statusLine, stringWidth, stripAnsi,
+  assistantText, createTheme, duration, errorBlock, glyphs, interruptNotice, lineDiff, safe, shortcutsSheet, statusLine, stringWidth, stripAnsi,
   thinkingBlock, tokenCount, toolCard, turnFooter, userBlock, wordWrap,
 } from "../dist/index.js";
 
@@ -139,11 +139,24 @@ describe("tui blocks", () => {
   });
 });
 
+// Hints as an app passes them (Pure Code's come from its keymap).
+const BUSY = [
+  [["enter", "queue"], ["ctrl+enter", "steer"], ["alt+enter", "interrupt & send"], ["esc", "stop"]],
+  [["enter", "queue"], ["ctrl+enter", "steer"], ["alt+enter", "interrupt"], ["esc", "stop"]],
+  [["enter", "queue"], ["ctrl+enter", "steer"], ["esc", "stop"]],
+];
+const BUSY_LEGACY = [[["enter", "queue"], ["alt+enter", "interrupt & send"], ["esc", "stop"]], [["enter", "queue"], ["esc", "stop"]]];
+const SHEET = [
+  ["enter", "send · queue if busy"], ["ctrl+enter", "steer if busy"], ["alt+enter", "interrupt & send"], ["shift+enter", "newline"],
+  ["esc", "interrupt"], ["↑", "history · edit queued"], ["/", "commands"], ["shift+tab", "cycle mode"], ["alt+m", "cycle mode"],
+  ["alt+e", "effort"], ["ctrl+o", "expand output"], ["ctrl+c", "clear · twice to exit"], ["ctrl+l", "redraw"], ["ctrl+d", "exit"],
+];
+
 describe("tui status line", () => {
   const info = { mode: "ask", model: "ark/doubao-seed", effort: "high", context: 12, tokens: 14300, cost: 0.04 };
   test("idle and busy left sides", () => {
     assert.match(stripAnsi(statusLine(info, 100, plain)), /^\? for shortcuts {2,}ask · ark\/doubao-seed · high · ctx 12% · 14\.3k tok · \$0\.04$/);
-    const busy = (w, legacy) => stripAnsi(statusLine({ ...info, keys: busyKeys(legacy) }, w, plain));
+    const busy = (w, legacy) => stripAnsi(statusLine({ ...info, keys: legacy ? BUSY_LEGACY : BUSY }, w, plain));
     assert.match(busy(120), /^enter queue · ctrl\+enter steer · alt\+enter interrupt & send · esc stop {2,}ask · ark\/doubao-seed/);
     assert.match(busy(79), /^enter queue · ctrl\+enter steer · alt\+enter interrupt & send · esc stop {2,}ask$/);
     assert.match(busy(68), /^enter queue · ctrl\+enter steer · alt\+enter interrupt · esc stop {2,}ask$/);
@@ -179,16 +192,13 @@ describe("tui status line", () => {
   });
 
   test("the shortcuts sheet uses as many columns as fit", () => {
-    const wide = shortcutsSheet(119, plain);
-    const narrow = shortcutsSheet(40, plain);
+    const wide = shortcutsSheet(119, plain, SHEET);
+    const narrow = shortcutsSheet(40, plain, SHEET);
     assert.ok(wide.length < narrow.length);
     assert.ok([...wide, ...narrow].every((r) => stringWidth(r) <= 119));
     assert.match(stripAnsi(narrow[0]), /^ {2}enter +send · queue if busy$/);
-    const at80 = shortcutsSheet(79, plain).map(stripAnsi);
+    const at80 = shortcutsSheet(79, plain, SHEET).map(stripAnsi);
     assert.ok(at80.length <= 8 && at80.every((r) => stringWidth(r) <= 79), at80.join("\n"));
     assert.match(at80.join("\n"), /alt\+enter +interrupt & send/);
-    const legacy = shortcutsSheet(119, plain, shortcuts(true)).map(stripAnsi).join("\n");
-    assert.match(legacy, /alt\+enter +interrupt & send/);
-    assert.doesNotMatch(legacy, /steer|shift\+enter/);
   });
 });
