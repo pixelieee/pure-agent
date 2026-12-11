@@ -536,7 +536,8 @@ export class Interactive {
         effort: info.effort,
         context: info.contextWindow && used.context ? (100 * used.context) / info.contextWindow : undefined,
         tokens: used.total || undefined,
-        keys: this.run ? busyKeys(this.legacyKeys) : undefined,
+        // An approval prompt has its own keys; the busy ones would not apply to it.
+        keys: this.run ? (this.approvals.length ? [[]] : busyKeys(this.legacyKeys)) : undefined,
         notice: Date.now() - this.exitArmed < 2000 ? "press ctrl+c again to exit" : undefined,
       },
       w,

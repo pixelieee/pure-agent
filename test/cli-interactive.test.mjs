@@ -141,6 +141,7 @@ describe("cli interactive", () => {
     const s = await t.screen();
     assert.match(s, /Run this command\?\n {2}\$ git diff --stat\n\n❯ 1\. Yes\n {2}2\. Yes, always for 'git diff' this session\n {2}3\. No, tell pure why/);
     assert.doesNotMatch(s, /Ask anything/);
+    assert.doesNotMatch(s, /enter queue/, "the busy keys give way to the prompt's own");
     await t.type("a");
     assert.deepEqual(run.sent, [{ type: "approve", id: "t1", allow: true }]);
     assert.equal(t.ui.gate("exec", { id: "x", name: "shell", input: { command: "git diff HEAD" } }), true);
