@@ -84,14 +84,14 @@ describe("tui editor", () => {
     assert.deepEqual(marks.view(12).plain.slice(1, -1), ["❯ 一二三四", "  五，六七八", "  九。"], "kinsoku: no row starts with ， or 。");
   });
 
-  test("newline keys: Shift+Enter (win32-input-mode), Ctrl+J, backslash+Enter; Alt+Enter is not one", () => {
+  test("newline keys: Shift+Enter (win32-input-mode) and backslash+Enter; not Ctrl+J or Alt+Enter", () => {
     const { ed, feed } = editor();
     feed("a");
     feed("\x1b[13;28;13;1;16;1_", "win32"); // Shift+Enter as a win32-input-mode record
     feed("b\nc\x1b\rd\\\re");
-    assert.equal(ed.text, "a\nb\ncd\ne");
+    assert.equal(ed.text, "a\nbcd\ne");
     const r = feed("\r");
-    assert.deepEqual(r, { kind: "submit", text: "a\nb\ncd\ne", display: "a\nb\ncd\ne", mode: "prompt" });
+    assert.deepEqual(r, { kind: "submit", text: "a\nbcd\ne", display: "a\nbcd\ne", mode: "prompt" });
     assert.equal(ed.text, "");
   });
 
@@ -114,14 +114,14 @@ describe("tui editor", () => {
     assert.equal(ed.cursor, 0);
     feed("\x1b[F\x15");
     assert.equal(ed.text, "");
-    feed("one\ntwo\x01\x15");
+    feed("one\x1b[13;2utwo\x01\x15");
     assert.equal(ed.text, "onetwo", "Ctrl+U at a line start joins it with the line above");
   });
 
   test("Up/Down move between rows, then walk the history and keep the draft", () => {
     const history = new History(["first", "second"]);
     const { ed, feed } = editor({ history });
-    feed("draft\nline2");
+    feed("draft\x1b[13;2uline2");
     feed("\x1b[A");
     assert.equal(ed.cursor, 5, "up moves within the box first");
     feed("\x1b[A");
@@ -184,7 +184,7 @@ describe("tui editor", () => {
 
   test("a tall box scrolls with the cursor and says which rows it shows", () => {
     const { ed, feed, view } = editor({ maxRows: 3 });
-    feed("1\n2\n3\n4\n5");
+    feed("1\x1b[13;2u2\x1b[13;2u3\x1b[13;2u4\x1b[13;2u5");
     let v = view(30);
     assert.deepEqual(v.plain.slice(1, -1), ["  3", "  4", "  5"]);
     assert.match(v.plain.at(-1), /─ 3–5 of 5 rows ──$/);

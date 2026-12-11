@@ -122,7 +122,7 @@ export class Editor {
       case "enter":
         if (this.text[this.cursor - 1] === "\\") return this.cut(this.cursor - 1, this.cursor), this.insert("\n"), { kind: "handled" };
         return this.submit();
-      case "shift+enter": case "ctrl+j": // Ctrl+Enter and Alt+Enter are the caller's (steer, interrupt)
+      case "shift+enter": // one newline key (and \ then Enter); Ctrl+Enter and Alt+Enter are the caller's
         this.insert("\n");
         break;
       case "backspace": case "ctrl+h":
