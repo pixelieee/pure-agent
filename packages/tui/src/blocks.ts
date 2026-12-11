@@ -15,23 +15,20 @@ export interface Look {
 }
 
 /**
- * C0/C1 controls other than newline and tab, and invisible format characters that reorder or break
- * lines (bidi overrides and isolates, LRM/RLM, line and paragraph separators) or make one word look
- * like another (cu<ZWSP>rl vs curl), shown as visible escapes: `^[`, `\x9b`, `\u202e`. Text so
- * escaped can't move the cursor, retitle the window, write the clipboard (OSC 52) or hide a word.
+ * Model or tool text made safe for the terminal: C0/C1 controls and invisible format characters
+ * (bidi overrides, zero-width spaces) are shown as visible escapes, CRLF becomes LF and tabs become
+ * spaces, so no text can move the cursor, retitle the window or hide a word.
  */
-export function escapeControls(s: string): string {
-  return s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, (ch) => {
-    const code = ch.charCodeAt(0);
-    if (code < 0x20) return "^" + String.fromCharCode(code + 64);
-    if (code === 0x7f) return "^?";
-    return code <= 0x9f ? `\\x${code.toString(16)}` : `\\u${code.toString(16).padStart(4, "0")}`;
-  });
-}
-
-/** Model or tool text made safe for the TUI: CRLF becomes LF, tabs become spaces, then escapeControls. */
 export function safe(s: string): string {
-  return escapeControls(s.replace(/\r\n/g, "\n").replace(/\t/g, "    "));
+  return s
+    .replace(/\r\n/g, "\n")
+    .replace(/\t/g, "    ")
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, (ch) => {
+      const code = ch.charCodeAt(0);
+      if (code < 0x20) return "^" + String.fromCharCode(code + 64);
+      if (code === 0x7f) return "^?";
+      return code <= 0x9f ? `\\x${code.toString(16)}` : `\\u${code.toString(16).padStart(4, "0")}`;
+    });
 }
 
 /** Elapsed time: `0.4s`, `24.5s` (or `12s` without decimals), `1m 13s`, `2h 5m`. */
@@ -122,11 +119,32 @@ export function assistantText(text: string, width: number, look: Look, render: T
 }
 
 /** `∴ Thought for 6s`; expanded, the thinking text follows in muted italic. */
-export function thinkingBlock(ms: number, text: string, width: number, { theme: t, glyphs: g }: Look, expanded = false): string[] {
-  const head = t.fg("muted", t.italic(`${g.thinking} Thought for ${duration(ms, ms < 1000)}`));
-  if (!expanded || !text.trim()) return [head];
-  const body = safe(text.trim()).split("\n").flatMap((l) => wordWrap(l, Math.max(1, Math.min(width - 2, PROSE_MAX))));
-  return [head, ...body.map((r) => (r ? "  " + t.fg("muted", t.italic(r)) : ""))];
+export function thinkingBlock(ms: number, text: string, width: number, look: Look, expanded = false): string[] {
+  const { theme: t, glyphs: g } = look;
+  // Some models reason without sharing it (OpenAI sends no summary for short reasoning): say so, not just the time.
+  const hidden = text.trim() ? "" : " · not shared by the model";
+  const head = t.fg("muted", t.italic(`${g.thinking} Thought for ${duration(ms, ms < 1000)}${hidden}`));
+  if (!expanded || hidden) return [head];
+  return [head, ...thinkingRows(text.trim(), width, look)];
+}
+
+/**
+ * Lines of thinking as transcript rows: wrapped to the prose width under the gutter, muted italic. A line that is
+ * all bold (`**Checking the tests**`, how OpenAI titles each part of its summaries) is a heading: bold, not italic.
+ * Runs of blank lines become one.
+ */
+export function thinkingRows(text: string, width: number, { theme: t }: Look): string[] {
+  const w = Math.max(1, Math.min(width - GUTTER, PROSE_MAX));
+  const rows: string[] = [];
+  for (const line of safe(text).split("\n")) {
+    if (!line.trim()) {
+      if (rows.length && rows.at(-1) !== "") rows.push("");
+      continue;
+    }
+    const heading = /^\s*\*\*([^*].*?)\*\*\s*$/.exec(line)?.[1];
+    for (const r of wordWrap(heading ?? line.trimEnd(), w)) rows.push(" ".repeat(GUTTER) + t.fg("muted", heading ? t.bold(r) : t.italic(r)));
+  }
+  return rows;
 }
 
 export type ToolState = "waiting" | "running" | "ok" | "error" | "denied";

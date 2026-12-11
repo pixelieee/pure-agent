@@ -167,6 +167,9 @@ export class ResponsesProvider implements Provider {
         case "response.output_item.added":
           if (e.item?.type === "message" && d.text) d.text += "\n\n";
           if (e.item?.type === "function_call") calls.set(e.output_index ?? calls.size, { name: e.item.name ?? "", args: "" });
+          // The model started reasoning. Its summary may follow, or never come (short reasoning often has none):
+          // an empty delta tells the UI it is thinking, not still waiting.
+          if (e.item?.type === "reasoning" && req.showThinking) ctx.emit({ type: "thinking", delta: "" });
           break;
         case "response.function_call_arguments.delta":
           if (calls.has(e.output_index!)) calls.get(e.output_index!)!.args += e.delta ?? "";

@@ -1,11 +1,12 @@
-// The start screen, printed once into scrollback and never repainted: ASCII art with the session info to its
-// right. The art is printable ASCII, so it draws the same in every terminal and code page.
+// The start screen, printed once into scrollback and never repainted.
 //
-// - full: ../assets/banner.txt, the notes site's 67x45 portrait, when the window has the rows for all of it.
-// - mark: a 6-row "pure" wordmark, for windows from 24 rows and 70 columns. `pure --banner` prints the portrait.
-// - line: one header line, for smaller windows, PURE_BANNER=off and PURE_NO_BANNER.
+// - full: ../assets/banner.txt, the notes site's 67x45 ASCII portrait with the session info to its right, when
+//   the window has the rows for all of it. `pure --banner` prints the portrait alone.
+// - card: a rounded box with the "PURE" wordmark (half blocks, an accent-to-violet gradient), the session info
+//   beside it, then tips and recent sessions. The usual start screen.
+// - line: one header line, for small windows, PURE_BANNER=off and PURE_NO_BANNER.
 //
-// The art is shaded by density in three muted greys, for a dark or light background.
+// The portrait is shaded by density in three muted greys, for a dark or light background.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,26 +16,41 @@ export const RAMP = " .:-=+*#%@";
 const GAP = 3; // between the art and the info
 const FULL = { width: 67, height: 45 };
 
-/** "pure" in block letters, with a dim drop shadow. */
+/** "PURE" in half blocks: three rows that read as six, sharp in any font with box-drawing glyphs. */
 export const WORDMARK = [
-  "######  ##  ##  ######  ######",
-  "##..##. ##. ##. ##..##. ##..##.",
-  "######. ##. ##. ##.  .. ######.",
-  "##..... ##. ##. ##.     ##.....",
-  "##.     ######. ##.     ######",
-  " ..      ......  ..      ......",
+  "██▀▀▄ ██  ██ ██▀▀▄ ██▀▀▀",
+  "██▄▄▀ ██  ██ ██▄▄▀ ██▀▀",
+  "██    ▀█▄▄█▀ ██ ▀▄ ██▄▄▄",
 ];
+const MARK_WIDTH = 24;
 
-export type Layout = { kind: "full" } | { kind: "mark" } | { kind: "line" };
+export type Layout = { kind: "full" } | { kind: "card" } | { kind: "line" };
 
 /**
  * Which start screen fits: the full portrait from 52 rows and 110 columns (PURE_BANNER=full: from 110 columns,
- * scrolling if it must), the wordmark from 24 rows and 70 columns, else one line.
+ * scrolling if it must), the card from 16 rows and 60 columns, else one line.
  */
 export function chooseLayout(columns: number, rows: number, setting = ""): Layout {
   if (setting === "off" || setting === "small") return { kind: "line" };
   if (columns >= FULL.width + GAP + 40 && (rows >= 52 || setting === "full")) return { kind: "full" };
-  return rows < 24 || columns < 70 ? { kind: "line" } : { kind: "mark" };
+  return rows < 16 || columns < 60 ? { kind: "line" } : { kind: "card" };
+}
+
+/** The wordmark's gradient ends: the accent, then the plan-mode violet. */
+const GRADIENT: Record<Theme, [string, string]> = { dark: ["#7AB8FF", "#C3A6FF"], light: ["#1E6BC9", "#7A4FD6"] };
+
+/** One wordmark line in a left-to-right gradient (truecolor), the accent (256 colours), or plain. */
+export function gradient(line: string, theme: Theme, mode: ColorMode): string {
+  if (mode === "none") return line;
+  if (mode === "256") return `\x1b[38;5;${theme === "dark" ? 111 : 26}m${line}\x1b[39m`;
+  const [a, b] = GRADIENT[theme].map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
+  let out = "";
+  [...line].forEach((ch, i) => {
+    const t = Math.min(1, i / (MARK_WIDTH - 1));
+    const [r, g, bl] = a.map((v, k) => Math.round(v + (b[k] - v) * t));
+    out += ch === " " ? ch : `\x1b[38;2;${r};${g};${bl}m${ch}`;
+  });
+  return out + "\x1b[39m";
 }
 
 /** Darkness level 0..9 of an art character: its place in RAMP; the portrait's strokes count as mid. */
@@ -144,15 +160,72 @@ const readLines = (name: string): string[] => {
 /** The art for a layout, or none. */
 export function portrait(layout: Layout): string[] {
   if (layout.kind === "full") return readLines("banner.txt").map((l) => l.trimEnd());
-  return layout.kind === "mark" ? WORDMARK : [];
+  return [];
+}
+
+/** What the card shows under the session info. */
+export interface CardExtras {
+  /** One line of hints. */
+  tips?: string;
+  /** This folder's latest sessions, newest first. */
+  recent?: { title: string; when: string }[];
+}
+
+const CARD_MAX = 100;
+const MARK_GAP = 4;
+
+/** The card: a rounded box, the wordmark with the info beside it (or under it when narrow), tips, recent sessions. */
+export function cardLines(info: InfoLine[], screen: Screen, paint: Paint, extras: CardExtras = {}): string[] {
+  const outer = Math.min(screen.columns - 1, CARD_MAX);
+  const inner = outer - 2;
+  const width = inner - 4; // two columns of padding on each side
+  const plain: Paint = { bold: (x) => x, gray: (x) => x, yellow: (x) => x };
+  const row = (painted: string, shown: number) => paint.gray("│") + "  " + painted + " ".repeat(Math.max(0, width - shown)) + "  " + paint.gray("│");
+  const text = (l: InfoLine, room: number) => {
+    const line = { ...l, label: undefined };
+    return { painted: infoLine(line, room, paint), shown: widthOf(infoLine(line, room, plain)) };
+  };
+  const lines = info.filter((l) => l.text || l.note);
+  const side = width - MARK_WIDTH - MARK_GAP >= 28;
+  const out = [paint.gray("╭" + "─".repeat(inner) + "╮"), row("", 0)];
+  if (side) {
+    const room = width - MARK_WIDTH - MARK_GAP;
+    for (let i = 0; i < Math.max(WORDMARK.length, lines.length); i++) {
+      const mark = WORDMARK[i] ?? "";
+      const t = lines[i] ? text(lines[i], room) : { painted: "", shown: 0 };
+      const left = gradient(mark, screen.theme, screen.color) + " ".repeat(MARK_WIDTH + MARK_GAP - mark.length);
+      out.push(row(left + t.painted, MARK_WIDTH + MARK_GAP + t.shown));
+    }
+  } else {
+    for (const mark of WORDMARK) out.push(row(gradient(mark, screen.theme, screen.color), widthOf(mark)));
+    out.push(row("", 0));
+    for (const l of lines) {
+      const t = text(l, width);
+      out.push(row(t.painted, t.shown));
+    }
+  }
+  const label = (name: string) => name.padEnd(8);
+  if (extras.tips || extras.recent?.length) out.push(row("", 0));
+  if (extras.tips) {
+    const tips = elide(extras.tips, width - 8);
+    out.push(row(paint.gray(label("Tips")) + tips, 8 + widthOf(tips)));
+  }
+  extras.recent?.slice(0, 3).forEach((r, i) => {
+    const when = " · " + r.when;
+    const title = elide(r.title, Math.max(4, width - 8 - widthOf(when)));
+    out.push(row(paint.gray(label(i === 0 ? "Recent" : "")) + title + paint.gray(when), 8 + widthOf(title + when)));
+  });
+  out.push(row("", 0), paint.gray("╰" + "─".repeat(inner) + "╯"));
+  return out;
 }
 
 /**
  * The start screen as lines. With a portrait, the info sits to its right, vertically centred. In one line,
  * the first info line (the title), the first labelled one (the model) and the cwd, then any warnings.
  */
-export function bannerLines(info: InfoLine[], screen: Screen, paint: Paint): string[] {
+export function bannerLines(info: InfoLine[], screen: Screen, paint: Paint, extras: CardExtras = {}): string[] {
   const layout = chooseLayout(screen.columns, screen.rows, screen.setting);
+  if (layout.kind === "card") return cardLines(info, screen, paint, extras);
   const art = portrait(layout);
   if (!art.length) {
     const cwd = info.find((l) => l.label === "cwd");
@@ -230,7 +303,7 @@ function colorMode(): ColorMode {
  * Print the start screen once. With a terminal on both ends, the layout that fits; otherwise (piped input or
  * output) only the info lines. Never throws.
  */
-export async function printBanner(info: InfoLine[], paint: Paint): Promise<void> {
+export async function printBanner(info: InfoLine[], paint: Paint, extras: CardExtras = {}): Promise<void> {
   const out = process.stdout;
   const env = process.env;
   try {
@@ -246,7 +319,7 @@ export async function printBanner(info: InfoLine[], paint: Paint): Promise<void>
       color,
       setting: env.PURE_NO_BANNER ? "off" : env.PURE_BANNER?.toLowerCase(),
     };
-    out.write(bannerLines(info, screen, paint).join("\n") + "\n");
+    out.write(bannerLines(info, screen, paint, extras).join("\n") + "\n");
   } catch {
     out.write(info.map((l) => l.text).join("\n") + "\n");
   }

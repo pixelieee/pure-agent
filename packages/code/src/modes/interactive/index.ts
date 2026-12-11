@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DEFAULT_MODELS, endpointLabel, fitEffort } from "@pure-agent/ai";
+import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel, tilde } from "../../commands/shared.js";
 import { parseLine } from "../../commands/parse.js";
@@ -17,7 +18,7 @@ import { printOutput } from "../print.js";
 import { c, safe } from "../render.js";
 import { runTask } from "../task.js";
 import { Interactive } from "./app.js";
-import { printBanner } from "./banner.js";
+import { type CardExtras, printBanner } from "./banner.js";
 
 /** How to come back to this conversation, printed on exit. */
 function farewell(ctx: ModeContext) {
@@ -26,6 +27,27 @@ function farewell(ctx: ModeContext) {
   const id = ctx.session.id;
   if (!id || !saved.some((m) => m.id === id)) return;
   console.log(c.gray(`resume with: ${saved[0].id === id ? "pure -c" : `pure --resume ${id}`}`));
+}
+
+/** The package version, as `v0.1.0`; empty if package.json can't be read. */
+function version(): string {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { version?: string };
+    return pkg.version ? `v${pkg.version}` : "";
+  } catch {
+    return "";
+  }
+}
+
+/** What the start card shows under the session: a line of tips, and this folder's latest sessions. */
+function startExtras(ctx: ModeContext): CardExtras {
+  const recent = ctx.session.store
+    .list()
+    .filter((m) => m.id !== ctx.session.id && m.title.trim())
+    .slice(0, 3)
+    .map((m) => ({ title: safe(m.title), when: age(m.updated) }));
+  const tips = ["/model switch model", "shift+tab permissions", ...(recent.length ? ["/resume earlier work"] : []), "? shortcuts"].join(" · ");
+  return { tips, recent };
 }
 
 export async function runInteractive(ctx: ModeContext): Promise<never> {
@@ -37,11 +59,10 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   const anthropicCompat = session.effortOff;
   await printBanner(
     [
-      { text: "Pure Agent", note: "· the real pure agent", tone: "title" },
+      { text: "Pure Code", note: version(), tone: "title" },
       { text: "" },
       { label: "model", text: session.model, note: `· ${session.providerName} · ${anthropicCompat ? "effort not sent" : `effort ${session.effort}`}` },
       { label: "cwd", text: safe(session.agent.executor.cwd), elide: "middle" },
-      { label: "tools", text: session.agent.tools.map((t) => t.name).join(", ") || "none" },
       { text: approvals(ctx), tone: ctx.allowed.size > 1 ? "warn" : "muted" },
       ...(session.providerName !== "anthropic"
         ? [{ label: "api", text: endpointLabel(session.providerName, env)! }]
@@ -53,6 +74,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
       ...(useTui ? [] : [{ text: "" }, { text: "type / for commands · Ctrl+C interrupts", tone: "muted" as const }]),
     ],
     c,
+    useTui ? startExtras(ctx) : {},
   );
   ctx.interactive = true;
   void session.agent.provider.warm?.(); // connect while the user types: a cold TLS connection can take seconds
@@ -120,6 +142,7 @@ async function runTui(ctx: ModeContext, firstRun = false): Promise<never> {
         session.forgetModels();
         return [...out, `provider ${name} saved to ${tilde(userConfigFile(pureHome()))}; now pick the default model`];
       },
+      saveThinking: (view) => remember(quiet, { thinking: view }),
       efforts: () => (session.effortOff ? undefined : session.modelInfo()?.efforts),
       command: (name, arg, out) => runCommand(ctx, out, name, arg),
       sessions: () => ({
@@ -144,6 +167,7 @@ async function runTui(ctx: ModeContext, firstRun = false): Promise<never> {
       },
       historyFile: path.join(env.PURE_HOME || path.join(os.homedir(), ".pure"), "history.jsonl"), mode: opt.yes || (allowed.has("write") && allowed.has("exec")) ? "auto" : allowed.has("write") ? "accept-edits" : (config.mode ?? "ask"),
       theme: config.theme,
+      thinking: config.thinking,
       ...(firstRun ? { firstRun: { home: pureHome() } } : {}),
     },
   );
