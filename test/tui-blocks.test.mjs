@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
   editHunks,
-  assistantText, createTheme, duration, errorBlock, glyphs, interruptNotice, lineDiff, safe, shortcutsSheet, statusLine, stringWidth, stripAnsi,
+  assistantText, busyKeys, createTheme, duration, errorBlock, glyphs, interruptNotice, lineDiff, safe, shortcuts, shortcutsSheet, statusLine, stringWidth, stripAnsi,
   thinkingBlock, tokenCount, toolCard, turnFooter, userBlock, wordWrap,
 } from "../packages/tui/dist/index.js";
 
@@ -124,8 +124,12 @@ describe("tui status line", () => {
   const info = { mode: "ask", model: "ark/doubao-seed", effort: "high", context: 12, tokens: 14300, cost: 0.04 };
   test("idle and busy left sides", () => {
     assert.match(stripAnsi(statusLine(info, 100, plain)), /^\? for shortcuts {2,}ask · ark\/doubao-seed · high · ctx 12% · 14\.3k tok · \$0\.04$/);
-    const busy = stripAnsi(statusLine({ ...info, busy: { ms: 12_400, frame: 2 } }, 100, plain));
-    assert.match(busy, /^⠹ Working 12s · esc to interrupt {2,}ask/);
+    const busy = (w, legacy) => stripAnsi(statusLine({ ...info, keys: busyKeys(legacy) }, w, plain));
+    assert.match(busy(120), /^enter queue · ctrl\+enter steer · ctrl\+shift\+enter interrupt & send · esc stop {2,}ask · ark\/doubao-seed/);
+    assert.match(busy(79), /^enter queue · ctrl\+enter steer · ctrl\+shift\+enter interrupt · esc stop {2,}ask$/);
+    assert.match(busy(60), /^enter queue · ctrl\+enter steer · esc stop {2,}ask$/);
+    assert.match(busy(79, true), /^enter queue · tab steer · esc stop · esc enter interrupt & send {2,}ask/);
+    for (const w of [60, 79, 120]) assert.ok(stringWidth(busy(w)) <= w);
     assert.match(stripAnsi(statusLine({ ...info, notice: "press ctrl+c again to exit" }, 100, plain)), /^press ctrl\+c again to exit/);
   });
 
@@ -155,6 +159,10 @@ describe("tui status line", () => {
     const narrow = shortcutsSheet(40, plain);
     assert.ok(wide.length < narrow.length);
     assert.ok([...wide, ...narrow].every((r) => stringWidth(r) <= 119));
-    assert.match(stripAnsi(narrow[0]), /^ {2}enter +send$/);
+    assert.match(stripAnsi(narrow[0]), /^ {2}enter +send · queue if busy$/);
+    const at80 = shortcutsSheet(79, plain).map(stripAnsi);
+    assert.ok(at80.length <= 8 && at80.every((r) => stringWidth(r) <= 79), at80.join("\n"));
+    assert.match(at80.join("\n"), /ctrl\+shift\+enter +interrupt & send/);
+    assert.match(shortcutsSheet(119, plain, shortcuts(true)).map(stripAnsi).join("\n"), /tab +steer if busy[\s\S]*esc enter +interrupt & send/);
   });
 });

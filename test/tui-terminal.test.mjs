@@ -158,4 +158,38 @@ describe("tui terminal", () => {
     assert.ok(!conhost.output.written.includes("]11;?"), "no query on conhost");
     conhost.term.stop();
   });
+
+  test("the keyboard query: kitty or modifyOtherKeys replies mean enhanced, DA1 alone legacy", () => {
+    for (const [reply, want] of [["\x1b[?1u\x1b[?62;c", "enhanced"], ["\x1b[>4;2m\x1b[?62;c", "enhanced"], ["\x1b[?0u\x1b[>4;0m\x1b[?62;c", "legacy"], ["\x1b[?62;c", "legacy"], ["", "unknown"]]) {
+      const t = setup();
+      t.start();
+      t.term.queryKeyboard();
+      assert.ok(t.output.written.endsWith("\x1b[?u\x1b[?4m\x1b[c"));
+      if (reply) t.input.emit("data", reply);
+      assert.equal(t.term.keyboard, want, JSON.stringify(reply));
+      assert.deepEqual(t.events, []);
+      t.term.stop();
+    }
+    const k = setup();
+    k.start();
+    k.input.emit("data", "\x1b[13;5u");
+    assert.equal(k.term.keyboard, "enhanced", "a CSI u key is proof enough");
+    k.term.stop();
+  });
+
+  test("on Windows the input itself tells: records are enhanced, plain bytes legacy", () => {
+    const a = setup({ platform: "win32" });
+    a.start();
+    a.term.queryKeyboard();
+    assert.equal(a.output.written, modes("win32").enable, "no query on Windows");
+    assert.equal(a.term.keyboard, "unknown");
+    a.input.emit("data", "\x1b[65;30;97;1;0;1_");
+    assert.equal(a.term.keyboard, "enhanced");
+    const b = setup({ platform: "win32" });
+    b.start();
+    b.input.emit("data", "a");
+    assert.equal(b.term.keyboard, "legacy");
+    a.term.stop();
+    b.term.stop();
+  });
 });

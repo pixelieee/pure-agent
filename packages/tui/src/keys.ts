@@ -93,7 +93,7 @@ export function win32Record(vk: number, uc: number, down: number, cs: number, re
   let out = "";
   if (vk === 0 || vk === 231) out = ch; // VK_PACKET: IME output, injected text
   else if (uc >= 0x20 && uc !== 0x7f && (!alt || altGr)) out = ch;
-  else if (vk === 13) out = m === 1 ? "\r" : ctrl && m === 5 ? "\n" : alt && m === 3 ? "\x1b\r" : `\x1b[13;${m}u`;
+  else if (vk === 13) out = m === 1 ? "\r" : alt && m === 3 ? "\x1b\r" : `\x1b[13;${m}u`; // Ctrl+Enter stays itself, not Ctrl+J
   else if (vk === 9) out = m === 1 ? "\t" : m === 2 ? "\x1b[Z" : `\x1b[9;${m}u`;
   else if (vk === 27) out = m === 1 ? "\x1b[27u" : `\x1b[27;${m}u`;
   else if (vk === 8) out = m === 1 ? "\x7f" : `\x1b[127;${m}u`;
@@ -108,7 +108,16 @@ export function win32Record(vk: number, uc: number, down: number, cs: number, re
 const pasted = (text: string): InputEvent => ({ kind: "paste", text: text.replace(/\r\n?/g, "\n") });
 const WIN32 = /\x1b\[(\d+);(\d+);(\d+);([01]);(\d+);(\d+)_/g;
 
+/**
+ * How the terminal reports modified keys, as seen in the input so far: win32-input-mode records,
+ * kitty's CSI u, xterm's modifyOtherKeys, or (only knowable on Windows, where every key of an enabled
+ * win32-input-mode comes as a record) plain legacy bytes, which cannot tell Ctrl+Enter from Enter.
+ */
+export type KeyProtocol = "win32" | "kitty" | "modifyOtherKeys" | "legacy";
+
 export class KeyDecoder {
+  /** Undefined until a key says; see KeyProtocol. */
+  protocol: KeyProtocol | undefined;
   private buf = "";
   private paste: string | null = null;
   constructor(private readonly platform: string = process.platform) {}
@@ -124,7 +133,9 @@ export class KeyDecoder {
   }
 
   feed(data: string): InputEvent[] {
-    let s = (this.buf + data).replace(WIN32, (_, vk, _sc, uc, down, cs, rc) => win32Record(+vk, +uc, +down, +cs, +rc));
+    let records = false;
+    let s = (this.buf + data).replace(WIN32, (_, vk, _sc, uc, down, cs, rc) => ((records = true), win32Record(+vk, +uc, +down, +cs, +rc)));
+    if (records) this.protocol = "win32";
     this.buf = "";
     const out: InputEvent[] = [];
     let i = 0;
@@ -135,7 +146,8 @@ export class KeyDecoder {
         const cut = /\x1b(?:\[[\d;]*)?$/.exec(rest);
         if (cut) (this.buf = cut[0]), (rest = rest.slice(0, cut.index));
         const from = Math.max(0, this.paste.length - PASTE_END.length);
-        this.paste += rest;
+        // A win32 record of LF is Ctrl+Enter (the console sends both the same); inside a paste it is LF.
+        this.paste += rest.replace(/\x1b\[13;5u/g, "\n");
         const end = this.paste.indexOf(PASTE_END, from);
         if (end < 0) return out;
         out.push(pasted(this.paste.slice(0, end)));
@@ -149,6 +161,11 @@ export class KeyDecoder {
       }
       if (seq.text === PASTE_START) this.paste = "";
       else if (seq.event) out.push(seq.event);
+      if (seq.event?.kind === "key" && !this.protocol) {
+        if (/^\x1b\[[\d;:]+u$/.test(seq.text)) this.protocol = "kitty";
+        else if (/^\x1b\[27;[\d;]+~$/.test(seq.text)) this.protocol = "modifyOtherKeys";
+        else if (this.platform === "win32" && !records) this.protocol = "legacy";
+      }
       i += seq.text.length;
     }
     return out;

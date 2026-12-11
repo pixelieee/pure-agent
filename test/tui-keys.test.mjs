@@ -15,8 +15,8 @@ const decode = (chunks, platform = "linux") => {
 
 // What each recorded key should decode to. Without win32-input-mode the console drops Shift on
 // Enter, Ctrl on Backspace (Windows sends \b) and Shift on Ctrl+letters, and sends nothing for Ctrl+Space.
-const LOST = { "shift+enter": "enter", "ctrl+backspace": "backspace", "ctrl+space": "" };
-const EXPECT = { "ctrl+enter": "ctrl+j", "ctrl+shift+a": "ctrl+a", A: "shift+a", cjk: "中", emoji: "😀", "altgr+q(@)": "@", "bracketed-paste": "paste:hello\nworld" };
+const LOST = { "shift+enter": "enter", "ctrl+enter": "ctrl+j", "ctrl+backspace": "backspace", "ctrl+space": "" };
+const EXPECT = { "ctrl+shift+a": "ctrl+a", A: "shift+a", cjk: "中", emoji: "😀", "altgr+q(@)": "@", "bracketed-paste": "paste:hello\nworld" };
 
 describe("tui key decoder", () => {
   for (const mode of ["vt", "win32"])
@@ -80,6 +80,37 @@ describe("tui key decoder", () => {
       ["\x1b[I", ""], // focus in, not a key
     ])
       assert.equal(show(decode(seq)), want, JSON.stringify(seq));
+  });
+
+  test("Ctrl+Enter and Ctrl+Shift+Enter in every encoding, and which protocol the input shows", () => {
+    // win32-input-mode: Vk 13, Uc 10 with Left Ctrl (8), plus Shift (0x10); key down then up.
+    const rec = (uc, cs) => `\x1b[13;28;${uc};1;${cs};1_\x1b[13;28;${uc};0;${cs};1_`;
+    const cases = [
+      ["win32", rec(10, 8), "ctrl+enter", "win32"],
+      ["win32", rec(10, 0x18), "ctrl+shift+enter", "win32"],
+      ["win32", rec(13, 0x10), "shift+enter", "win32"],
+      ["win32", "\r", "enter", "legacy"], // the console without win32-input-mode: plain bytes
+      ["win32", "\n", "ctrl+j", "legacy"],
+      ["linux", "\x1b[13;5u", "ctrl+enter", "kitty"],
+      ["linux", "\x1b[13;6u", "ctrl+shift+enter", "kitty"],
+      ["linux", "\x1b[27;5;13~", "ctrl+enter", "modifyOtherKeys"],
+      ["linux", "\x1b[27;6;13~", "ctrl+shift+enter", "modifyOtherKeys"],
+      ["linux", "\r", "enter", undefined], // a plain Enter proves nothing outside Windows
+    ];
+    for (const [platform, seq, want, protocol] of cases) {
+      const d = new KeyDecoder(platform);
+      assert.equal(show([...d.feed(seq), ...d.flush()]), want, JSON.stringify(seq));
+      assert.equal(d.protocol, protocol, JSON.stringify(seq));
+    }
+    const d = new KeyDecoder("win32");
+    d.feed("\r");
+    d.feed(rec(10, 8));
+    assert.equal(d.protocol, "win32", "a record later upgrades the guess");
+  });
+
+  test("a win32 record of LF inside a paste is a newline, not Ctrl+Enter", () => {
+    const [, hex] = recorded.win32.find(([n]) => n === "bracketed-paste");
+    assert.equal(show(decode(bytes(hex), "win32")), "paste:hello\nworld");
   });
 
   test("Esc, Alt and sequences cut across chunks", () => {

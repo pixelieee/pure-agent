@@ -15,6 +15,7 @@ const TABLE = {
   thinking: ["∴", "~"],
   separator: ["·", "|"],
   queued: ["▸", ">"],
+  followUp: ["↳", "->"],
   bullet: ["•", "-"],
   subBullet: ["◦", "*"],
   ellipsis: ["…", "..."],
