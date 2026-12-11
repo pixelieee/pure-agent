@@ -252,6 +252,7 @@ describe("cli interactive", () => {
     const t = setup();
     await t.type("go\r");
     t.runs[0].push({ type: "thinking", delta: "weighing the options" });
+    await new Promise((r) => setTimeout(r, 320)); // revealed over ~250 ms
     assert.match(await t.screen(), /∴ Thinking\n {2}weighing the options/);
     await t.type("/thinking\r");
     let s = await t.screen();

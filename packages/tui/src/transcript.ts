@@ -81,7 +81,10 @@ export class Transcript {
   /** What the model is doing (tool cards and approvals aside), since when; and the run's output tokens. */
   private stage: { kind: "sending" | "writing"; since: number } = { kind: "sending", since: 0 };
   private out = { real: 0, estimate: 0 };
-  private thinking: { start: number; text: string } | null = null;
+  /** Thinking in progress: all of it (for the collapsed block) and the part revealed so far (for the glimpse). */
+  private thinking: { start: number; text: string; shown: string } | null = null;
+  /** Thinking arrives in bursts too (a few words every ~200 ms from some gateways): it is revealed like text. */
+  private readonly thought: Reveal | null;
   private cards: Card[] = [];
   /** The last block shown collapsed, for Ctrl+O. */
   private collapsed: (() => string[]) | null = null;
@@ -93,17 +96,19 @@ export class Transcript {
     this.root = o.root ?? "agent";
     this.now = o.now ?? Date.now;
     this.reveal = o.smooth ? new Reveal() : null;
+    this.thought = o.smooth ? new Reveal() : null;
   }
 
-  /** True while streamed text waits to be revealed: frames should keep coming. */
+  /** True while streamed text or thinking waits to be revealed: frames should keep coming. */
   get revealing(): boolean {
-    return !!this.reveal?.pending;
+    return !!(this.reveal?.pending || this.thought?.pending);
   }
 
   /** One frame: reveal the next part of the streamed text, and commit the paragraphs it finishes. Returns what it revealed. */
   tick(now = this.now()): number {
     const dt = this.ticked < 0 ? 16 : now - this.ticked;
     this.ticked = now;
+    if (this.thinking && this.thought?.pending) this.thinking.shown += this.thought.take(dt);
     if (!this.reveal?.pending) return 0;
     const more = this.reveal.take(dt);
     this.text += more;
@@ -182,8 +187,10 @@ export class Transcript {
         if (!e.steer) this.queuedNext = false;
         return;
       case "thinking":
-        this.thinking ??= { start: time, text: "" };
+        this.thinking ??= { start: time, text: "", shown: "" };
         this.thinking.text += e.delta;
+        if (this.thought) this.thought.push(e.delta);
+        else this.thinking.shown += e.delta;
         this.streamed(time, e.delta, false);
         return;
       case "text":
@@ -270,7 +277,7 @@ export class Transcript {
     const rows: string[] = [];
     if (this.thinking) {
       rows.push("", t.fg("muted", t.italic(`${g.thinking} Thinking`)));
-      if (this.showThinking) rows.push(...latest(this.thinking.text, width - GUTTER).map((r) => " ".repeat(GUTTER) + t.fg("muted", t.italic(r))));
+      if (this.showThinking) rows.push(...latest(this.thinking.shown, width - GUTTER).map((r) => " ".repeat(GUTTER) + t.fg("muted", t.italic(r))));
     }
     if (this.text.trim()) rows.push("", ...assistantText(tail(this.text.trimEnd(), height), width, this.o.look, this.o.render ?? plainText, !this.speaking));
     for (const c of this.cards) rows.push("", ...toolCard({ ...c, ms: this.now() - c.start }, width, this.o.look, { frame, shell: this.o.shell, paintVerb: this.o.paint }));
@@ -299,6 +306,7 @@ export class Transcript {
     if (!this.thinking) return;
     const { start, text } = this.thinking;
     this.thinking = null;
+    this.thought?.flush();
     this.collapsed = () => thinkingBlock(time - start, text, this.o.width(), this.o.look, true);
     this.block(thinkingBlock(time - start, text, this.o.width(), this.o.look));
   }
