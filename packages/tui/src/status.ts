@@ -4,7 +4,7 @@ import type { Look } from "./blocks.js";
 import { duration } from "./blocks.js";
 import { fit } from "./layout.js";
 import type { BgToken, Token } from "./theme.js";
-import { stringWidth } from "./width.js";
+import { stringWidth, truncate } from "./width.js";
 
 /** Permission modes, in Shift+Tab order. */
 export const MODES = ["ask", "accept-edits", "plan", "auto"] as const;
@@ -45,6 +45,8 @@ export interface StatusInfo {
   keys?: [string, string][][];
   /** Replaces the left hint (e.g. `press ctrl+c again to exit`). */
   notice?: string;
+  /** Muted text in place of `? for shortcuts` when there are no keys (e.g. what the permission mode does). */
+  hint?: string;
 }
 
 /** Hint text: each `[key, verb]` as a bold key and a muted verb, joined by ` · `. */
@@ -60,7 +62,13 @@ export function statusLine(s: StatusInfo, width: number, look: Look): string {
   const { theme: t, glyphs: g } = look;
   const variants = (s.keys ?? [[["?", "for shortcuts"]]]).map((k) => hints(k, look));
   const room = width - 2 - stringWidth(modeLabel(s.mode, look));
-  const left = s.notice ? t.fg("muted", s.notice) : (variants.find((v) => stringWidth(v) <= room) ?? variants.at(-1)!);
+  // A hint gives way first: it is cut to leave the mode and the model their room.
+  const keep = stringWidth(modeLabel(s.mode, look)) + 3 + stringWidth(s.model);
+  const left = s.notice
+    ? t.fg("muted", s.notice)
+    : s.hint && !s.keys
+      ? t.fg("muted", truncate(s.hint, Math.max(10, width - 2 - keep)))
+      : (variants.find((v) => stringWidth(v) <= room) ?? variants.at(-1)!);
   const ctx = s.context === undefined ? "" : `ctx ${s.context > 0 && s.context < 1 ? "<1" : Math.round(s.context)}%`;
   const items = [
     modeLabel(s.mode, look),

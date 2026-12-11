@@ -43,8 +43,8 @@ not flattened to 1. Commands run hidden, without a console window.
 ### Input methods (IME)
 
 Chinese, Japanese and Korean input works in the input box. Windows Terminal draws the composition at the
-cursor, so pure keeps the empty input row clear: the mode hint sits on the bottom rule and disappears once
-you type. Wide characters take two cells, and lines wrap without putting closing punctuation such as `。`
+cursor, so pure draws nothing after it: the empty input row stays clear, and hints live on the status
+line. Wide characters take two cells, and lines wrap without putting closing punctuation such as `。`
 or `）` at the start of a row.
 
 ## Colour

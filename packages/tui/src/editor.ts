@@ -6,7 +6,7 @@ import type { Glyphs } from "./glyphs.js";
 import { History } from "./history.js";
 import { keyId, type InputEvent } from "./keys.js";
 import type { Theme } from "./theme.js";
-import { ANSI, closesLine, graphemes, stringWidth, truncate } from "./width.js";
+import { ANSI, closesLine, graphemes, stringWidth } from "./width.js";
 
 export type InputMode = "prompt" | "shell";
 /** What a key did: submitted the input, was used, or was left for the caller (null). */
@@ -16,8 +16,6 @@ export interface EditorOptions {
   theme: Theme;
   glyphs: Glyphs;
   history?: History;
-  /** Muted text shown in the empty box, e.g. what the permission mode does. */
-  placeholder?: string;
   /** Rows of text before the box scrolls. */
   maxRows?: number;
   /** A paste with more lines than this, or more characters than `pasteChars`, becomes a chip. */
@@ -43,11 +41,10 @@ export class Editor {
   /** UTF-16 offset of the cursor, always on a grapheme boundary and never inside a chip. */
   cursor = 0;
   mode: InputMode = "prompt";
-  placeholder: string;
   /** A task runs: the rules dim and the prompt takes the spinner's colour (not bold), so the box steps back. */
   busy = false;
   readonly history: History;
-  private readonly opts: Required<Omit<EditorOptions, "history" | "placeholder">>;
+  private readonly opts: Required<Omit<EditorOptions, "history">>;
   private readonly pastes = new Map<string, string>();
   private killed = "";
   private goal: number | null = null;
@@ -58,7 +55,6 @@ export class Editor {
 
   constructor(opts: EditorOptions) {
     this.history = opts.history ?? new History();
-    this.placeholder = opts.placeholder ?? "";
     // Descriptors, not a spread: a `theme` getter keeps following the app's theme.
     this.opts = Object.defineProperties(
       { maxRows: 10, pasteLines: 10, pasteChars: 1000, now: Date.now },
@@ -213,14 +209,9 @@ export class Editor {
     };
     const rule = paintRule(width);
     const prompt = (dimmed ? t.fg("accent", g.prompt) : t.bold(t.fg(shell ? "warning" : "accent", shell ? g.shell : g.prompt))) + " ";
-    if (this.text === "") {
-      // The hint goes on the bottom rule, not after the cursor: an IME draws its composition at the
-      // cursor, and text to the right of it would run into what is being composed.
-      const hint = shell ? "shell command · backspace to leave shell mode" : this.placeholder;
-      const label = hint ? ` ${truncate(hint, Math.max(0, width - 6))} ` : "";
-      const bottom = label ? paintRule(2) + t.fg("muted", label) + paintRule(width - 2 - stringWidth(label)) : rule;
-      return { lines: [rule, prompt, bottom], cursor: { row: 1, col: 2 } };
-    }
+    // The empty box is two clean rules: hints go to the status row, never after the cursor (an IME
+    // draws its composition there) or across a rule.
+    if (this.text === "") return { lines: [rule, prompt, rule], cursor: { row: 1, col: 2 } };
     const rows = this.layout(width - 2);
     const at = this.rowOf(rows, this.cursor);
     const max = this.opts.maxRows;
