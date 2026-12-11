@@ -10,7 +10,7 @@ pure speaks three model APIs through four providers.
 | `openai-compatible` | Chat Completions on any compatible host (DeepSeek, Kimi, GLM, Qwen, vLLM, Ollama, ...) | `OPENAI_BASE_URL`, and usually `OPENAI_API_KEY` | none: pass `-m` |
 
 Without `ARK_BASE_URL`, Ark requests go to Volcengine's own endpoint. pure never prints the value of
-`ARK_BASE_URL` or `OPENAI_BASE_URL`: the start screen and `/status` show the variable's name.
+`ARK_BASE_URL` or `OPENAI_BASE_URL`: `/status` shows the variable's name.
 
 ## Choosing a provider
 

@@ -15,8 +15,8 @@ export const approvals = (ctx: Pick<ModeContext, "allowed">): string => {
   return auto.length ? `auto-approving ${auto.join(", ")}` : "writes and commands ask first";
 };
 
-/** A path under the home directory as `~/…`. */
-export const tilde = (p: string) => (p.startsWith(os.homedir() + path.sep) ? "~" + p.slice(os.homedir().length) : p);
+/** The home directory as `~`, a path under it as `~/…`. */
+export const tilde = (p: string) => (p === os.homedir() || p.startsWith(os.homedir() + path.sep) ? "~" + p.slice(os.homedir().length) : p);
 
 /** A model or effort chosen in the session becomes the default in the user's config file. */
 export function remember(

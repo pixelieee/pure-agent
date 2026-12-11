@@ -32,9 +32,17 @@ status line (the TUI). This page walks through it. [Key bindings](keybindings.md
 
 ## The start screen
 
-pure prints a start screen once, into scrollback, with the model, the working directory and other facts
-about the session. It adapts to the window size. [Configuration](configuration.md) lists the flags and
-variables that change it.
+pure prints a start screen once, into scrollback: a card with two panes of one width.
+
+- **Left:** the wordmark, the version, the model and its effort, and the working directory (`~` for your home
+  folder) with its git branch. A yellow line appears only when something needs attention: calls that run
+  without asking, or missing credentials.
+- **Right:** in a folder you have used fewer than five times, **Getting started** suggests how to begin;
+  after that, **Shortcuts** lists the main keys. Under them, **Recent** lists this folder's latest sessions.
+
+The endpoint and the default permissions are not on the card: `/status` shows them, and the status line
+shows the mode. In a narrow window the card becomes one pane. [Configuration](configuration.md) lists the
+flags and variables that change it.
 
 ## Writing a prompt
 
