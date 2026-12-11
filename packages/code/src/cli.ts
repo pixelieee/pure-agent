@@ -18,13 +18,12 @@ import {
   ProviderError,
   PROVIDERS,
   resolveModel,
-  splitModel,
   useEnvProxy,
   type Effort,
   type Provider,
   type ProviderName,
 } from "@pure-agent/ai";
-import { Agent, fromJSONL, LocalExecutor, toJSONL, type CanUseTool, type LogEvent, type Permission, type Run, type StopReason, type Tool } from "@pure-agent/core";
+import { fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Run, type StopReason, type Tool } from "@pure-agent/core";
 import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTools } from "./cli/args.js";
 import { printBanner, printPortrait } from "./modes/interactive/banner.js";
 import { commandHelp, complete, parseLine } from "./commands/parse.js";
@@ -33,8 +32,9 @@ import { attachMenu, type Menu } from "./modes/interactive/menu.js";
 import { modelLines, selectProvider } from "./config/providers.js";
 import { Interactive } from "./modes/interactive/app.js";
 import { pureHome } from "./config/paths.js";
-import { newId, replay, SessionStore } from "./session/store.js";
-import { age, type ModelChoice } from "@pure-agent/tui";
+import { AgentSession } from "./session/agent-session.js";
+import { SessionStore } from "./session/store.js";
+import { age } from "@pure-agent/tui";
 import { loadConfig, saveUserConfig, userConfigFile } from "./config/settings.js";
 import { KEY_VARS, loadCredentials, saveCredential } from "./config/credentials.js";
 import { c, PrettyRenderer, previewCall, safe } from "./modes/render.js";
@@ -67,7 +67,7 @@ const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "p
 // Keys saved by the first-run setup (only when the user chose to); the environment wins.
 loadCredentials(pureHome(), process.env);
 const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), (msg) => process.stderr.write(`pure: ${msg}\n`));
-let effort = (opt.effort ?? (process.env.PURE_EFFORT || config.effort) ?? "high") as Effort;
+const effort = (opt.effort ?? (process.env.PURE_EFFORT || config.effort) ?? "high") as Effort;
 if (!EFFORTS.includes(effort)) fail(`${opt.effort ? "--effort" : process.env.PURE_EFFORT ? "PURE_EFFORT" : "effort in the config file"} must be one of ${EFFORTS.join(", ")} (got "${effort}")`);
 /** The value, or exit with its error. */
 const check = <T>(f: () => T): T => {
@@ -101,19 +101,17 @@ if (opt.session && fs.existsSync(opt.session)) {
 
 // Interactive sessions are saved under ~/.pure/sessions/<project>/ unless --session names a file.
 const store = new SessionStore(pureHome(), path.resolve(opt.cwd ?? "."));
-let sessionId: string | null = null;
-let sessionCreated = Date.now();
-/** A loaded log the TUI should draw (after -c, --resume or /resume). */
-let pendingReplay: LogEvent[] | null = null;
+/** A saved session to continue (-c, --resume), drawn once by the TUI. */
+let resumed: { id: string; created: number } | undefined;
 if (!opt.session && (opt.continue || opt.resume)) {
   const meta = opt.resume ? store.find(opt.resume) : store.list()[0];
   if (!meta) fail(opt.resume ? `no saved session "${opt.resume}" for this directory (pure -c continues the latest)` : "no saved session for this directory yet");
   try {
-    log = pendingReplay = store.load(meta.id);
+    log = store.load(meta.id);
   } catch {
     fail(`session ${meta.id} cannot be read`);
   }
-  [sessionId, sessionCreated] = [meta.id, meta.created];
+  resumed = { id: meta.id, created: meta.created };
 }
 
 const env = process.env;
@@ -204,10 +202,22 @@ const canUseTool: CanUseTool = async (call, tool, signal) => {
 // Commands don't inherit variables that look like secrets (see LocalExecutor), except these.
 const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
 
-let agent: Agent;
+let session: AgentSession;
 try {
   const executor = passEnv.length ? new LocalExecutor(opt.cwd ?? process.cwd(), { passSecrets: passEnv }) : undefined;
-  agent = new Agent({ model, effort, system, tools, cwd: opt.cwd, ...(executor ? { executor } : {}), maxTurns, canUseTool, log, showThinking: !opt["no-thinking"], compat, provider });
+  session = new AgentSession({
+    agent: { system, tools, cwd: opt.cwd, ...(executor ? { executor } : {}), maxTurns, canUseTool, showThinking: !opt["no-thinking"] },
+    provider: providerName,
+    api: provider,
+    providerWhy,
+    model,
+    effort,
+    compat,
+    env,
+    store,
+    file: opt.session,
+    resume: log && { log, ...resumed, draw: !!resumed },
+  });
 } catch (err) {
   fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));
 }
@@ -224,7 +234,7 @@ const TOO_LONG = /context_length_exceeded|context (window|length)|maximum contex
 function describeError(err: unknown): string {
   const status = (err as { status?: number })?.status;
   if (status === 400 && TOO_LONG.test((err as Error).message))
-    return `the conversation no longer fits ${agent.model}'s context window${interactive ? " — /reset starts over" : ""} (${(err as Error).message})`;
+    return `the conversation no longer fits ${session.model}'s context window${interactive ? " — /reset starts over" : ""} (${(err as Error).message})`;
   if (err instanceof ProviderError) {
     const key = err.provider === "ark" ? "ARK_API_KEY" : "OPENAI_API_KEY";
     if (err.status === 401 || err.status === 403) return `${err.message} — check ${key}`;
@@ -249,28 +259,13 @@ function describeError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function save() {
-  if (opt.session) fs.writeFileSync(opt.session, toJSONL(agent.log));
-  else if (sessionId) {
-    try {
-      store.save(sessionId, agent.log, `${providerName}/${agent.model}`, sessionCreated);
-    } catch (err) {
-      process.stderr.write(`pure: cannot save the session: ${(err as Error).message}\n`);
-    }
-  }
-}
-
-/** After /reset: the next task starts a new saved session. */
-function newSession() {
-  if (!opt.session) [sessionId, sessionCreated] = [newId(), Date.now()];
-}
-
 /** How to come back to this conversation, printed on exit. */
 function farewell() {
   if (opt.session) return console.log(c.gray(`resume with: pure --session ${opt.session}`));
   const saved = store.list();
-  if (!sessionId || !saved.some((m) => m.id === sessionId)) return;
-  console.log(c.gray(`resume with: ${saved[0].id === sessionId ? "pure -c" : `pure --resume ${sessionId}`}`));
+  const id = session.id;
+  if (!id || !saved.some((m) => m.id === id)) return;
+  console.log(c.gray(`resume with: ${saved[0].id === id ? "pure -c" : `pure --resume ${id}`}`));
 }
 
 /** /resume: list this directory's sessions, or load one into the agent. */
@@ -286,19 +281,17 @@ function resume(arg: string) {
   }
   const meta = store.find(arg);
   if (!meta) return console.log(c.red(`no saved session "${safe(arg)}" (/resume lists them)`));
-  save();
   try {
-    agent = agent.fork({ log: (pendingReplay = store.load(meta.id)) });
+    session.resume(meta);
   } catch {
     return console.log(c.red(`session ${meta.id} cannot be read`));
   }
-  [sessionId, sessionCreated] = [meta.id, meta.created];
   console.log(c.gray(`resumed: ${safe(meta.title)} · ${meta.turns} task${meta.turns === 1 ? "" : "s"}`));
 }
 
 /** Run one task. Returns how it stopped, or "error". */
 async function runTask(task: string): Promise<StopReason | "error"> {
-  current = agent.stream(task);
+  current = session.stream(task);
   try {
     for await (const env of current) {
       if (mode === "pretty") renderer.render(env);
@@ -314,7 +307,7 @@ async function runTask(task: string): Promise<StopReason | "error"> {
     return "error";
   } finally {
     current = null;
-    save();
+    session.save();
   }
 }
 
@@ -333,7 +326,7 @@ async function readStdin(): Promise<string> {
  * Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, and {"type":"error","message"}.
  */
 async function rpc() {
-  emit({ type: "ready", provider: providerName, model: agent.model, cwd: agent.executor.cwd, tools: agent.tools.map((t) => t.name) });
+  emit({ type: "ready", provider: session.providerName, model: session.model, cwd: session.agent.executor.cwd, tools: session.agent.tools.map((t) => t.name) });
   const lines = readline.createInterface({ input: process.stdin, terminal: false });
   let running: Promise<unknown> | null = null;
   for await (const line of lines) {
@@ -372,8 +365,8 @@ async function rpc() {
     } else if (msg.type === "reset") {
       if (current) emit({ type: "error", message: "busy" });
       else {
-        agent.reset();
-        save();
+        session.agent.reset();
+        session.save();
       }
     } else {
       emit({ type: "error", message: `unknown type: ${String(msg.type)}` });
@@ -397,15 +390,12 @@ const approvals = () => {
 
 const COMPAT_NOTE = "compatible mode: no thinking, effort or caching";
 
-/** Replace the agent with one that has these options and the same conversation. */
-const reconfigure = (o: { model?: string; effort?: Effort; provider?: Provider }) => (agent = agent.fork({ ...o, log: agent.log }));
-
 /** /model with no id: the models the provider lists, grouped by family, with context window and efforts. */
 async function listModels(): Promise<void> {
   try {
-    const models = await agent.provider.listModels?.(AbortSignal.timeout(30_000));
-    if (!models?.length) return void console.log(c.gray(`${providerName} lists no models; /model <id> switches`));
-    for (const line of modelLines(models, agent.model)) console.log(/^[ *]/.test(line) ? line : c.bold(line));
+    const models = await session.agent.provider.listModels?.(AbortSignal.timeout(30_000));
+    if (!models?.length) return void console.log(c.gray(`${session.providerName} lists no models; /model <id> switches`));
+    for (const line of modelLines(models, session.model)) console.log(/^[ *]/.test(line) ? line : c.bold(line));
     console.log(c.gray(`/model <id> switches; /model <provider>/<id> switches provider too (${PROVIDERS.join(", ")})`));
   } catch (err) {
     console.log(c.red(`cannot list models: ${safe(describeError(err))}`));
@@ -426,15 +416,8 @@ function remember(patch: { provider?: string; model?: string; effort?: string })
 
 /** /model <id> or <provider>/<id>: the same conversation, from the next task. False when it failed. */
 function switchModel(arg: string, fresh = false): boolean {
-  const { provider: given, model: id } = splitModel(arg);
-  const name = given ?? providerName;
-  if (!id) return console.log(c.red("which model? /model <id> or <provider>/<id>")), false;
-  if (!fresh && name === providerName) return reconfigure({ model: providerName === "anthropic" ? resolveModel(id) : id }), true;
   try {
-    // createProvider gives undefined for anthropic: the Agent's own default then applies.
-    const next = createProvider(name, env);
-    agent = new Agent({ model: name === "anthropic" ? resolveModel(id) : id, effort, system, tools, executor: agent.executor, maxTurns, canUseTool, log: agent.log, showThinking: !opt["no-thinking"], compat, provider: next });
-    providerName = name;
+    session.switchModel(arg, fresh);
     return true;
   } catch (err) {
     console.log(c.red((err as Error).message));
@@ -457,47 +440,45 @@ async function command(name: string, arg: string): Promise<boolean> {
       break;
     case "reset":
     case "clear":
-      agent.reset();
-      newSession();
+      session.reset();
       console.log(c.gray("conversation cleared"));
       break;
     case "model":
       if (/\s/.test(arg)) console.log(c.red("a model id has no spaces"));
-      else if (arg) switchModel(arg) && remember({ provider: providerName, model: agent.model });
+      else if (arg) switchModel(arg) && remember({ provider: session.providerName, model: session.model });
       else await listModels();
-      row("model", `${providerName}/${agent.model}` + (arg ? c.gray(" (from the next task)") : ""));
+      row("model", session.label + (arg ? c.gray(" (from the next task)") : ""));
       break;
     case "effort":
       if (arg && !EFFORTS.includes(arg as Effort)) console.log(c.red(`effort is one of ${EFFORTS.join(", ")}`));
       else if (arg) {
         // A level the model doesn't take becomes the nearest one it does (the highest below, else the lowest).
-        const levels = modelInfo()?.efforts;
-        effort = fitEffort(arg as Effort, levels);
-        if (effort !== arg) console.log(c.gray(`${agent.model} takes ${levels!.join(", ")}: using ${effort}`));
-        reconfigure({ effort });
+        const levels = session.modelInfo()?.efforts;
+        const effort = session.setEffort(arg as Effort);
+        if (effort !== arg) console.log(c.gray(`${session.model} takes ${levels!.join(", ")}: using ${effort}`));
         remember({ effort });
       }
-      row("effort", effort + (compat && providerName === "anthropic" ? c.gray(" (not sent in compatible mode)") : ""));
+      row("effort", session.effort + (session.effortOff ? c.gray(" (not sent in compatible mode)") : ""));
       break;
     case "thinking":
       console.log(c.gray(opt["no-thinking"] ? "thinking is off (--no-thinking)" : "thinking streams here as it happens; --no-thinking turns it off"));
       break;
     case "tools":
-      if (!agent.tools.length) console.log(c.gray("no tools"));
-      for (const t of agent.tools) row(t.name, `${c.gray(t.permission.padEnd(6))} ${t.description.split("\n")[0].slice(0, 80)}`);
+      if (!session.agent.tools.length) console.log(c.gray("no tools"));
+      for (const t of session.agent.tools) row(t.name, `${c.gray(t.permission.padEnd(6))} ${t.description.split("\n")[0].slice(0, 80)}`);
       break;
     case "status":
-      row("provider", `${providerName} ${c.gray(`(${providerWhy})`)}`);
-      row("model", agent.model);
-      row("effort", effort + (compat ? c.gray(" (not sent in compatible mode)") : ""));
-      row("cwd", agent.executor.cwd);
-      row("tools", agent.tools.map((t) => t.name).join(", ") || "none");
+      row("provider", `${session.providerName} ${c.gray(`(${session.providerWhy})`)}`);
+      row("model", session.model);
+      row("effort", session.effort + (compat ? c.gray(" (not sent in compatible mode)") : ""));
+      row("cwd", session.agent.executor.cwd);
+      row("tools", session.agent.tools.map((t) => t.name).join(", ") || "none");
       row("approvals", approvals());
-      if (providerName === "anthropic") {
+      if (session.providerName === "anthropic") {
         if (baseURL()) row("base URL", safe(baseURL()!));
         row("request", compat ? COMPAT_NOTE : "full: thinking, effort and caching");
         row("credentials", credentials ? "yes" : "no");
-      } else row("endpoint", endpointLabel(providerName, env)!);
+      } else row("endpoint", endpointLabel(session.providerName, env)!);
       break;
   }
   return true;
@@ -519,17 +500,17 @@ async function main() {
   const useTui = !opt.plain && env.TERM !== "dumb";
   // No key for any provider and none asked for: the TUI starts with the setup.
   const firstRun = useTui && !credentials && !opt.provider && !opt.model && !env.ARK_API_KEY && !env.VOLCENGINE_API_KEY && !env.OPENAI_API_KEY;
-  const anthropicCompat = compat && providerName === "anthropic";
+  const anthropicCompat = session.effortOff;
   await printBanner(
     [
       { text: "Pure Agent", note: "· the real pure agent", tone: "title" },
       { text: "" },
-      { label: "model", text: agent.model, note: `· ${providerName} · ${anthropicCompat ? "effort not sent" : `effort ${effort}`}` },
-      { label: "cwd", text: safe(agent.executor.cwd), elide: "middle" },
-      { label: "tools", text: agent.tools.map((t) => t.name).join(", ") || "none" },
+      { label: "model", text: session.model, note: `· ${session.providerName} · ${anthropicCompat ? "effort not sent" : `effort ${session.effort}`}` },
+      { label: "cwd", text: safe(session.agent.executor.cwd), elide: "middle" },
+      { label: "tools", text: session.agent.tools.map((t) => t.name).join(", ") || "none" },
       { text: approvals(), tone: allowed.size > 1 ? "warn" : "muted" },
-      ...(providerName !== "anthropic"
-        ? [{ label: "api", text: endpointLabel(providerName, env)! }]
+      ...(session.providerName !== "anthropic"
+        ? [{ label: "api", text: endpointLabel(session.providerName, env)! }]
         : [
             ...(baseURL() ? [{ label: "api", text: safe(baseURL()!) }] : []),
             ...(compat ? [{ text: COMPAT_NOTE, tone: "muted" as const }] : []),
@@ -540,8 +521,8 @@ async function main() {
     c,
   );
   interactive = true;
-  void agent.provider.warm?.(); // connect while the user types: a cold TLS connection can take seconds
-  if (!opt.session && !sessionId) newSession();
+  void session.agent.provider.warm?.(); // connect while the user types: a cold TLS connection can take seconds
+  if (!session.file && !session.id) session.newSession();
   if (useTui) return runTui(firstRun);
   for (;;) {
     let line: string;
@@ -570,45 +551,23 @@ async function main() {
 
 main();
 
-/**
- * The models of the current provider and of Ark and OpenAI when their keys are set, for the model
- * picker and the status line's context share. Fetched once, in the background; a provider that
- * fails to answer is left out.
- */
-let catalog: Promise<ModelChoice[]> | null = null;
-let known: ModelChoice[] = [];
-function models(): Promise<ModelChoice[]> {
-  const names = [providerName, ...(["ark", "openai"] as const).filter((n) => n !== providerName)];
-  catalog ??= Promise.all(
-    names.map(async (name) => {
-      try {
-        const p = name === providerName ? agent.provider : createProvider(name, env);
-        return ((await p?.listModels?.(AbortSignal.timeout(15_000))) ?? []).map((m): ModelChoice => ({ ...m, provider: name }));
-      } catch {
-        return [];
-      }
-    }),
-  ).then((lists) => (known = lists.flat()));
-  return catalog;
-}
-const modelInfo = () => known.find((m) => m.provider === providerName && m.id === agent.model);
-
 /** The interactive session on the TUI (see interactive.ts). */
 async function runTui(firstRun = false): Promise<void> {
   const ui = new Interactive(
     {
       start: (content) => {
-        const run = agent.stream(content);
+        const run = session.stream(content);
         current = run;
+        const save = () => session.save();
         run.result.then(save, save).finally(() => current === run && (current = null));
         return run;
       },
       info: () => ({
-        model: `${providerName}/${agent.model}`,
-        effort: compat && providerName === "anthropic" ? undefined : fitEffort(effort, modelInfo()?.efforts),
-        contextWindow: modelInfo()?.contextWindow,
+        model: session.label,
+        effort: session.effortOff ? undefined : fitEffort(session.effort, session.modelInfo()?.efforts),
+        contextWindow: session.modelInfo()?.contextWindow,
       }),
-      models,
+      models: () => session.models(),
       setup: async ({ provider: name, key, save: keep }) => {
         const variable = KEY_VARS[name];
         env[variable] = key;
@@ -618,34 +577,27 @@ async function runTui(firstRun = false): Promise<void> {
           out.push(`saved ${variable} to ${tilde(file)}` + (process.platform === "win32" ? " (in your user profile)" : " with permissions 0600, so only you can read it"));
         } else out.push(`${variable} is set for this session only; nothing was written to disk`);
         if (!switchModel(`${name}/${DEFAULT_MODELS[name]}`, true)) throw new Error(`cannot use ${variable}`);
-        remember({ provider: name, model: agent.model });
-        catalog = null;
+        remember({ provider: name, model: session.model });
+        session.forgetModels();
         return [...out, `provider ${name} saved to ${tilde(userConfigFile(pureHome()))}; now pick the default model`];
       },
-      efforts: () => (compat && providerName === "anthropic" ? undefined : modelInfo()?.efforts),
+      efforts: () => (session.effortOff ? undefined : session.modelInfo()?.efforts),
       command,
-      reset: () => {
-        agent.reset();
-        newSession();
-      },
+      reset: () => session.reset(),
       sessions: () => ({
         list: store.list().map((m) => ({ id: m.id, updated: m.updated, firstPrompt: m.title, turns: m.turns, model: m.model })),
-        current: sessionId ?? undefined,
+        current: session.id ?? undefined,
       }),
-      replay: () => {
-        const events = pendingReplay && replay(pendingReplay);
-        pendingReplay = null;
-        return events ?? undefined;
-      },
+      replay: () => session.replay(),
       describeError,
     },
     {
-      cwd: agent.executor.cwd,
-      shell: agent.executor.shell,
+      cwd: session.agent.executor.cwd,
+      shell: session.agent.executor.shell,
       read: (file) => {
         try {
-          const p = path.resolve(agent.executor.cwd, file);
-          const rel = path.relative(agent.executor.cwd, p);
+          const p = path.resolve(session.agent.executor.cwd, file);
+          const rel = path.relative(session.agent.executor.cwd, p);
           if (rel.startsWith("..") || path.isAbsolute(rel)) return undefined;
           return fs.statSync(p).size < 2_000_000 ? fs.readFileSync(p, "utf8") : undefined;
         } catch {
@@ -658,7 +610,7 @@ async function runTui(firstRun = false): Promise<void> {
     },
   );
   tui = ui;
-  void models();
+  void session.models();
   await ui.start();
   farewell();
   process.exit(0);
