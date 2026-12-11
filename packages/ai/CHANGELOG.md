@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to `@pure-agent/ai` are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package will follow
+[Semantic Versioning](https://semver.org/) from its first release.
+
+## [Unreleased]
+
+Not yet published. The package was split out of `@pure-agent/core` (#72); the entries below include the
+history of that code while it lived in core.
+
+### Added
+
+- The package itself: the model layer, with no dependency on the agent loop (#72).
+- Its own message types (`Message`, `ContentBlock`, `ModelMessage`, ...), in the Anthropic Messages JSON
+  shape, so no vendor SDK type is part of the API (#74).
+- The `Provider` interface (`sample`, `listModels`, `warm`) and `AnthropicProvider`, with compatible mode for
+  Anthropic-compatible endpoints (#28, #22).
+- A fetch transport with retries, backoff, `retry-after`, server-sent events and proxy support (#29).
+- `ChatProvider` for OpenAI-compatible Chat Completions hosts, including Volcengine Ark (#30).
+- `ResponsesProvider` for the OpenAI Responses API, with reasoning summaries (#31).
+- The model catalog: defaults per provider, Claude aliases, OpenAI context windows (#51) and effort levels
+  by model family, with the effort fitted to what the model takes (#52).
+- The provider registry: `createProvider`, `splitModel`, `endpointLabel` (#72).
+
+### Fixed
+
+- Chat Completions tool calls are split by id, and errors inside a stream are surfaced (#35).
+- A cold connection no longer fails on a 10-second connect timeout (#43).

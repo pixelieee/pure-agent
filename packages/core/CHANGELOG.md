@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to `@pure-agent/core` are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package will follow
+[Semantic Versioning](https://semver.org/) from its first release.
+
+## [Unreleased]
+
+Not yet published.
+
+### Added
+
+- The agent loop: `Agent` with `run`, `stream`, `fork`, `asTool` and `reset`; runs as event streams that take
+  `steer`, `approve` and `interrupt` inputs; an append-only log that `fold` turns back into messages (#1).
+- Built-in tools `read`, `write`, `edit`, `shell`, `ls`, `glob`, `grep`, with JSON Schema validation of
+  their input (#1).
+- `LocalExecutor`: tools act in one directory on this machine (#1).
+- Permission gates: `canUseTool` as a function or `"ask"` (approval_request events) (#1).
+- The `provider` option: the loop talks to any `Provider` from `@pure-agent/ai` (#28, #30, #31).
+
+### Changed
+
+- Model providers, message types and the model catalog moved to `@pure-agent/ai`; core re-exports only
+  `DEFAULT_MODEL` (#72, #74).
+
+### Fixed
+
+- Files that are not UTF-8 are refused instead of being rewritten with replacement characters (#9).
+- `read` no longer reports a phantom last line; directory errors are clear; `grep` handles BOM files (#11).
+- A shell command that times out is stopped with its whole process tree (#8).
+- Sub-agent tool calls pass the calling agent's gate as well as their own (#14).
+- Symlinks and junctions can no longer lead file tools outside the working directory (#13).
+- `read`, `write` and `grep` agree on lines, BOM and end of file (#16).
+- Shell commands no longer inherit credential-like environment variables; PowerShell exit codes are kept;
+  directory links are handled (#17).
+- Reading a FIFO no longer hangs `grep` (#24).
+- A fork with its own client or compat setting builds its own provider (#33).
