@@ -44,6 +44,7 @@ function startExtras(ctx: ModeContext): CardExtras {
   const recent = ctx.session.store
     .list()
     .filter((m) => m.id !== ctx.session.id && m.title.trim())
+    .filter((m, i, all) => all.findIndex((x) => x.title.trim() === m.title.trim()) === i) // "你好" three times says nothing
     .slice(0, 3)
     .map((m) => ({ title: safe(m.title), when: age(m.updated) }));
   const tips = ["/model switch model", "shift+tab permissions", ...(recent.length ? ["/resume earlier work"] : []), "? shortcuts"].join(" · ");
