@@ -10,6 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { graphemes, stringWidth } from "@pure-agent/tui";
 
 const ASSETS = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..", "assets");
 export const RAMP = " .:-=+*#%@";
@@ -86,27 +87,25 @@ export function shade(line: string, theme: Theme, mode: ColorMode): string {
 }
 
 /** Cells a character takes: 2 for East Asian wide and fullwidth characters, else 1. */
-const cells = (ch: string) => (/[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦\u{20000}-\u{3fffd}]/u.test(ch) ? 2 : 1);
-const widthOf = (s: string) => [...s].reduce((n, ch) => n + cells(ch), 0);
 
 /** Fit `s` in `width` cells, marking a cut with "…" at the end, or in the middle (paths keep both ends). */
 export function elide(s: string, width: number, where: "end" | "middle" = "end"): string {
-  if (widthOf(s) <= width) return s;
+  if (stringWidth(s) <= width) return s;
   if (width < 1) return "";
-  const chars = [...s];
+  const chars = graphemes(s);
   const take = (from: string[], room: number) => {
     const kept: string[] = [];
     for (const ch of from) {
-      if (room < cells(ch)) break;
+      if (room < stringWidth(ch)) break;
       kept.push(ch);
-      room -= cells(ch);
+      room -= stringWidth(ch);
     }
     return kept;
   };
   if (where === "end") return take(chars, width - 1).join("") + "…";
   const tailRoom = Math.floor((width - 1) / 2);
   const tail = take([...chars].reverse(), tailRoom).reverse();
-  return take(chars, width - 1 - widthOf(tail.join(""))).join("") + "…" + tail.join("");
+  return take(chars, width - 1 - stringWidth(tail.join(""))).join("") + "…" + tail.join("");
 }
 
 export type Tone = "title" | "muted" | "warn" | "plain";
@@ -130,8 +129,8 @@ function infoLine(l: InfoLine, width: number, paint: Paint): string {
   const label = l.label === undefined ? "" : l.label.padEnd(LABEL);
   const note = l.note ? " " + l.note : "";
   const room = Math.max(1, width - label.length);
-  const text = elide(l.text, Math.max(1, room - widthOf(note)), l.elide);
-  const rest = elide(note, room - widthOf(text));
+  const text = elide(l.text, Math.max(1, room - stringWidth(note)), l.elide);
+  const rest = elide(note, room - stringWidth(text));
   const tone = l.tone ?? "plain";
   const body = tone === "title" ? paint.bold(text) : tone === "muted" ? paint.gray(text) : tone === "warn" ? paint.yellow(text) : text;
   return (label ? paint.gray(label) : "") + body + (rest ? paint.gray(rest) : "");
@@ -179,7 +178,7 @@ export function cardLines(info: InfoLine[], screen: Screen, paint: Paint, extras
   const row = (painted: string, shown: number) => paint.gray("│") + "  " + painted + " ".repeat(Math.max(0, width - shown)) + "  " + paint.gray("│");
   const text = (l: InfoLine, room: number) => {
     const line = { ...l, label: undefined };
-    return { painted: infoLine(line, room, paint), shown: widthOf(infoLine(line, room, plain)) };
+    return { painted: infoLine(line, room, paint), shown: stringWidth(infoLine(line, room, plain)) };
   };
   const lines = info.filter((l) => l.text || l.note);
   const side = width - MARK_WIDTH - MARK_GAP >= 28;
@@ -193,7 +192,7 @@ export function cardLines(info: InfoLine[], screen: Screen, paint: Paint, extras
       out.push(row(left + t.painted, MARK_WIDTH + MARK_GAP + t.shown));
     }
   } else {
-    for (const mark of WORDMARK) out.push(row(gradient(mark, screen.theme, screen.color), widthOf(mark)));
+    for (const mark of WORDMARK) out.push(row(gradient(mark, screen.theme, screen.color), stringWidth(mark)));
     out.push(row("", 0));
     for (const l of lines) {
       const t = text(l, width);
@@ -204,12 +203,12 @@ export function cardLines(info: InfoLine[], screen: Screen, paint: Paint, extras
   if (extras.tips || extras.recent?.length) out.push(row("", 0));
   if (extras.tips) {
     const tips = elide(extras.tips, width - 8);
-    out.push(row(paint.gray(label("Tips")) + tips, 8 + widthOf(tips)));
+    out.push(row(paint.gray(label("Tips")) + tips, 8 + stringWidth(tips)));
   }
   extras.recent?.slice(0, 3).forEach((r, i) => {
     const when = " · " + r.when;
-    const title = elide(r.title, Math.max(4, width - 8 - widthOf(when)));
-    out.push(row(paint.gray(label(i === 0 ? "Recent" : "")) + title + paint.gray(when), 8 + widthOf(title + when)));
+    const title = elide(r.title, Math.max(4, width - 8 - stringWidth(when)));
+    out.push(row(paint.gray(label(i === 0 ? "Recent" : "")) + title + paint.gray(when), 8 + stringWidth(title + when)));
   });
   out.push(row("", 0), paint.gray("╰" + "─".repeat(inner) + "╯"));
   return out;
@@ -229,9 +228,9 @@ export function bannerLines(info: InfoLine[], screen: Screen, paint: Paint, extr
     const width = screen.columns - 1;
     const title = elide(info[0]?.text ?? "", width);
     let rest = model ? ` · ${model.text}` : "";
-    const room = width - widthOf(title + rest) - 3;
+    const room = width - stringWidth(title + rest) - 3;
     if (cwd && room >= 12) rest += ` · ${elide(cwd.text, room, "middle")}`;
-    const header = paint.bold(title) + paint.gray(elide(rest, width - widthOf(title)));
+    const header = paint.bold(title) + paint.gray(elide(rest, width - stringWidth(title)));
     return [header, ...info.filter((l) => l.tone === "warn").map((l) => infoLine(l, screen.columns - 1, paint))];
   }
   const artWidth = Math.max(...art.map((l) => l.length));
