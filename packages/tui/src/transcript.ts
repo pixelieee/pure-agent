@@ -75,17 +75,18 @@ export class Transcript {
     return !!(this.text || this.thinking || this.cards.length);
   }
 
-  /** The thinking line sits right above what it led to, without a blank line between. */
-  private glued = false;
+  /** A reply's first block carries the `●` marker; its later paragraphs hang under it. */
+  private speaking = false;
 
+  /** Commit a block: exactly one blank row between blocks, none inside one. */
   private block(rows: string[]): void {
-    if (rows.length) this.o.commit(this.glued ? rows : ["", ...rows]);
-    this.glued = false;
+    if (rows.length) this.o.commit(["", ...rows]);
   }
 
-  /** Print the user's message (also how steered messages appear). */
-  user(text: string): void {
-    this.block(userBlock(text, this.o.width(), this.o.look));
+  /** Print the user's message (also how steered and queued messages appear, with their tag). */
+  user(text: string, tag?: "steer" | "queued"): void {
+    this.speaking = false;
+    this.block(userBlock(text, this.o.width(), this.o.look, tag));
   }
 
   /** Print rows as their own block (notes, command output). */
@@ -99,7 +100,7 @@ export class Transcript {
       case "user":
         if (!e.steer) this.turn = { start: time, files: new Set(), commands: 0 };
         this.flushText();
-        this.user(textOf(e.content));
+        this.user(textOf(e.content), e.steer ? "steer" : undefined);
         return;
       case "thinking":
         this.thinking ??= { start: time, text: "" };
@@ -113,6 +114,7 @@ export class Transcript {
       case "tool_call":
         this.endThinking(time);
         this.flushText();
+        this.speaking = false;
         this.cards.push({ id: e.id, name: e.name, input: e.input, state: "running", start: time, hunks: this.hunksOf(e.name, e.input) });
         return;
       case "approval_request":
@@ -148,7 +150,7 @@ export class Transcript {
         return;
       case "done":
         this.flush();
-        this.glued = false;
+        this.speaking = false;
         if (e.stopReason === "interrupted") this.block(interruptNotice(this.o.look));
         else if (STOPPED[e.stopReason]) this.note(`Stopped: ${STOPPED[e.stopReason]}`, "warning");
         this.block(turnFooter({ ms: this.turn.start < 0 ? 0 : time - this.turn.start, files: this.turn.files.size, commands: this.turn.commands }, this.o.look));
@@ -182,10 +184,9 @@ export class Transcript {
     const { theme: t, glyphs: g } = this.o.look;
     const rows: string[] = [];
     if (this.thinking) rows.push("", t.fg("muted", t.italic(`${g.thinking} Thinking ${duration(this.now() - this.thinking.start, false)}`)));
-    if (this.text.trim()) rows.push("", ...assistantText(this.text.trimEnd(), width, this.o.look, this.o.render ?? plainText));
+    if (this.text.trim()) rows.push("", ...assistantText(this.text.trimEnd(), width, this.o.look, this.o.render ?? plainText, !this.speaking));
     for (const c of this.cards) rows.push("", ...toolCard({ ...c, ms: this.now() - c.start }, width, this.o.look, { frame, shell: this.o.shell }));
-    // Right under a thinking line that was just committed, the first live block starts without a gap.
-    return this.glued && rows[0] === "" ? rows.slice(1) : rows;
+    return rows;
   }
 
   private card(id: string, f: (c: Card) => void): void {
@@ -212,7 +213,6 @@ export class Transcript {
     this.thinking = null;
     this.collapsed = () => thinkingBlock(time - start, text, this.o.width(), this.o.look, true);
     this.block(thinkingBlock(time - start, text, this.o.width(), this.o.look));
-    this.glued = true;
   }
 
   /** Commit finished paragraphs of streaming text, but never inside an open code fence. */
@@ -235,6 +235,7 @@ export class Transcript {
   }
 
   private commitText(text: string): void {
-    this.block(assistantText(text.replace(/^\n+|\s+$/g, ""), this.o.width(), this.o.look, this.o.render ?? plainText));
+    this.block(assistantText(text.replace(/^\n+|\s+$/g, ""), this.o.width(), this.o.look, this.o.render ?? plainText, !this.speaking));
+    this.speaking = true;
   }
 }

@@ -22,6 +22,8 @@ interface TokenSpec {
  */
 export const TOKENS = {
   accent: { dark: "#7AB8FF", light: "#1F6FD1", ansi: 94, mono: "bold" },
+  /** The user's own words on their band: a step brighter than body text (default fg in 16 colours). */
+  strong: { dark: "#F2F2F2", light: "#1F2328", ansi: null, mono: null },
   muted: { dark: "#8A8A8A", light: "#6E7781", ansi: 90, mono: "dim" },
   rule: { dark: "#3A3A3A", light: "#D0D7DE", ansi: 90, mono: "dim" },
   userBg: { dark: "#1E1E1E", light: "#EEF1F4", ansi: null, mono: null },

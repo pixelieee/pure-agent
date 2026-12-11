@@ -39,8 +39,11 @@ export function duration(ms: number, decimals = true): string {
   return m < 60 ? `${m}m ${Math.floor(s % 60)}s` : `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-/** Renders assistant markdown into rows of at most `width` cells (the markdown module plugs in here). */
-export type TextRenderer = (text: string, width: number, look: Look) => string[];
+/**
+ * Renders assistant markdown into rows of at most `width` cells (the markdown module plugs in here).
+ * Prose wraps at `width`; code blocks and tables may run to `full` cells (the whole content column).
+ */
+export type TextRenderer = (text: string, width: number, look: Look, full?: number) => string[];
 
 /**
  * Word-wrap one line of plain text (no escape sequences) to `width` cells: breaks at spaces, and
@@ -81,15 +84,38 @@ export const plainText: TextRenderer = (text, width) => safe(text).split("\n").f
 /** Prose never runs wider than this, however wide the terminal. */
 export const PROSE_MAX = 100;
 
-/** The user's message on a full-width band (no tint without colour), `❯` in the accent. */
-export function userBlock(text: string, width: number, { theme: t, glyphs: g }: Look): string[] {
-  const rows = safe(text.trim()).split("\n").flatMap((l) => wordWrap(l, Math.max(1, width - 4)));
-  return rows.map((r, i) => t.bg("userBg", fit(`${i ? "   " : ` ${t.bold(t.fg("accent", g.prompt))} `}${r}`, width)));
+/** Every block shares one grid: its marker in column 0, its content from this column on. */
+export const GUTTER = 2;
+const HANG = " ".repeat(GUTTER);
+
+/**
+ * The user's message on a full-width band with a padding row above and below (no band, and so no
+ * padding, where the theme has no tint): `❯` in the accent in column 0, the text in the strongest
+ * foreground. A steered or queued message carries a muted `steer` / `queued` tag at the right edge.
+ */
+export function userBlock(text: string, width: number, { theme: t, glyphs: g }: Look, tag?: "steer" | "queued"): string[] {
+  const margin = tag ? stringWidth(tag) + 2 : 1;
+  const rows = safe(text.trim()).split("\n").flatMap((l) => wordWrap(l, Math.max(1, width - GUTTER - margin)));
+  const band = (s: string) => t.bg("userBg", fit(s, width));
+  const body = rows.map((r, i) => {
+    const row = (i ? HANG : `${t.bold(t.fg("accent", g.prompt))} `) + t.fg("strong", r);
+    return band(i || !tag || width < margin + GUTTER + 1 ? row : fit(row, width - margin + 1) + t.fg("muted", tag));
+  });
+  return band("") === fit("", width) ? body : [band(""), ...body, band("")];
 }
 
-/** Assistant text, indented 2. */
-export function assistantText(text: string, width: number, look: Look, render: TextRenderer = plainText): string[] {
-  return render(text, Math.max(1, Math.min(width - 2, PROSE_MAX)), look).map((r) => (r ? "  " + r : ""));
+/**
+ * Assistant text in the content column, `●` (in the body colour, unlike the coloured tool bullets) on
+ * its first row when `marker` is set: the first block of a reply has it, later paragraphs hang under it.
+ */
+export function assistantText(text: string, width: number, look: Look, render: TextRenderer = plainText, marker = true): string[] {
+  let lead = marker ? look.glyphs.tool + " " : HANG;
+  return render(text, Math.max(1, Math.min(width - GUTTER, PROSE_MAX)), look, Math.max(1, width - GUTTER)).map((r) => {
+    if (!r) return "";
+    const row = lead + r;
+    lead = HANG;
+    return row;
+  });
 }
 
 /** `∴ Thought for 6s`; expanded, the thinking text follows in muted italic. */

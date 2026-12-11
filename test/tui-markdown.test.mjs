@@ -144,6 +144,6 @@ describe("tui markdown", () => {
   });
 
   test("plugs into assistantText as its renderer", () => {
-    assert.deepEqual(assistantText("**hi**\n\n- x", 80, look, markdown), ["  <b>hi</b>", "", "  • x"]);
+    assert.deepEqual(assistantText("**hi**\n\n- x", 80, look, markdown), ["● <b>hi</b>", "", "  • x"]);
   });
 });
