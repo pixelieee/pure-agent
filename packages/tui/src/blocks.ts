@@ -15,20 +15,23 @@ export interface Look {
 }
 
 /**
- * Model or tool text made safe for the terminal: C0/C1 controls and invisible format characters
- * (bidi overrides, zero-width spaces) are shown as visible escapes, CRLF becomes LF and tabs become
- * spaces, so no text can move the cursor, retitle the window or hide a word.
+ * C0/C1 controls other than newline and tab, and invisible format characters that reorder or break
+ * lines (bidi overrides and isolates, LRM/RLM, line and paragraph separators) or make one word look
+ * like another (cu<ZWSP>rl vs curl), shown as visible escapes: `^[`, `\x9b`, `\u202e`. Text so
+ * escaped can't move the cursor, retitle the window, write the clipboard (OSC 52) or hide a word.
  */
+export function escapeControls(s: string): string {
+  return s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, (ch) => {
+    const code = ch.charCodeAt(0);
+    if (code < 0x20) return "^" + String.fromCharCode(code + 64);
+    if (code === 0x7f) return "^?";
+    return code <= 0x9f ? `\\x${code.toString(16)}` : `\\u${code.toString(16).padStart(4, "0")}`;
+  });
+}
+
+/** Model or tool text made safe for the TUI: CRLF becomes LF, tabs become spaces, then escapeControls. */
 export function safe(s: string): string {
-  return s
-    .replace(/\r\n/g, "\n")
-    .replace(/\t/g, "    ")
-    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, (ch) => {
-      const code = ch.charCodeAt(0);
-      if (code < 0x20) return "^" + String.fromCharCode(code + 64);
-      if (code === 0x7f) return "^?";
-      return code <= 0x9f ? `\\x${code.toString(16)}` : `\\u${code.toString(16).padStart(4, "0")}`;
-    });
+  return escapeControls(s.replace(/\r\n/g, "\n").replace(/\t/g, "    "));
 }
 
 /** Elapsed time: `0.4s`, `24.5s` (or `12s` without decimals), `1m 13s`, `2h 5m`. */
