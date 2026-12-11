@@ -135,7 +135,7 @@ and your shell profile.
   `*_API_KEY` and `*_BASE_URL` variables, and never over ones already set. A key typed in `/provider` is
   hidden and kept out of the prompt history, the transcript and the session log.
 - The start screen and `/status` never print a key or the value of `ARK_BASE_URL` or `OPENAI_BASE_URL`;
-  they print the variable's name. `ANTHROPIC_BASE_URL` is shown without user info, query or fragment.
+  `/status` prints the variable's name. `ANTHROPIC_BASE_URL` is shown without user info, query or fragment.
 - Session logs hold the whole conversation, including file contents and command output the model saw.
   They are readable only by you, but they are plain text: treat them like the project itself.
 

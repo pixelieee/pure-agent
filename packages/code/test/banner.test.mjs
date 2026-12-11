@@ -70,9 +70,12 @@ describe("start screen", () => {
     assert.equal(full[at].indexOf("Pure Agent"), 67 + 3);
   });
 
-  test("the card: a box, the wordmark with the info beside it, tips and recent sessions", () => {
+  test("the card, too narrow for two panes: the wordmark with the info beside it, tips and recent sessions", () => {
     const extras = {
-      tips: "/model switch model · ? shortcuts",
+      tips: [
+        { key: "/model", text: "switch model" },
+        { key: "?", text: "all shortcuts" },
+      ],
       recent: [
         { title: "查一下内存", when: "2h ago" },
         { title: "fix the test", when: "1d ago" },
@@ -92,7 +95,7 @@ describe("start screen", () => {
       "labels are left out in the card",
     );
     assert.ok(card.some((l) => /C:\/Users\/someone\/.*….*\/pure-agent/.test(l)));
-    assert.ok(card.some((l) => /│ {2}Tips {4}\/model switch model · \? shortcuts +│/.test(l)));
+    assert.ok(card.some((l) => /│ {2}Tips {4}\/model switch model · \? all shortcuts +│/.test(l)));
     assert.ok(card.some((l) => /│ {2}Recent {2}查一下内存 · 2h ago +│/.test(l)));
     assert.ok(card.some((l) => /│ {10}fix the test · 1d ago +│/.test(l)));
     // Narrow: the info goes under the wordmark.
@@ -132,30 +135,93 @@ describe("start screen", () => {
     assert.ok(!b.markRows("dark", "truecolor", "dracula")[0].painted.startsWith(ink));
   });
 
-  test("the card fills the window; wide, tips and recent sessions get their own pane", () => {
+  test("wide enough: two panes of one width, sized to what they hold", () => {
     const short = [
       { text: "Pure Code", note: "v0.1.0", tone: "title" },
-      { text: "gpt-6.2-sol", note: "· openai · effort high" },
+      { text: "" },
+      { label: "model", text: "gpt-6.2-sol", note: "· effort high" },
+      { label: "cwd", text: "~/pure-agent", note: "· main", elide: "middle" },
     ];
-    const extras = { tips: "/model switch model · ? shortcuts", recent: [{ title: "fix the test", when: "1d ago" }] };
+    const extras = {
+      tipsTitle: "Shortcuts",
+      tips: [
+        { key: "/model", text: "switch model" },
+        { key: "?", text: "all shortcuts" },
+      ],
+      recent: [{ title: "fix the test", when: "1d ago" }],
+    };
     const card = b.bannerLines(short, screen(160, 40), plain, extras);
+    // Each pane: the widest of the wordmark (27 with its shadow) and the info, plus a margin of 2 a side; the card
+    // does not fill the window.
+    const pane = 31;
     assert.ok(
-      card.every((l) => [...l].length === 159),
+      card.every((l) => [...l].length === 2 * pane + 3),
       card.join("\n"),
     );
-    const left = 26 + 4 + 34; // the wordmark, the gap, the widest info line
-    assert.equal(
-      card[2],
-      "│  " + b.WORDMARK[0].padEnd(30) + "Pure Code v0.1.0".padEnd(left - 30) + "   │   " + "Tips".padEnd(153 - left - 7) + "  │",
+    assert.ok(
+      card.slice(1, -1).every((l) => l[pane + 1] === "│"),
+      "one rule between the panes",
     );
-    assert.match(card[3], / {3}│ {3}\/model switch model +│$/);
-    assert.match(card[4], / {3}│ {3}\? shortcuts +│$/);
-    assert.match(card[6], / {3}│ {3}Recent +│$/);
-    assert.match(card[7], / {3}│ {3}fix the test · 1d ago +│$/);
-    // Too narrow for the info uncut beside a pane: one pane, still the window's width.
-    const one = b.bannerLines(short, screen(90, 40), plain, extras);
-    assert.ok(one.every((l) => [...l].length === 89));
-    assert.ok(one.some((l) => /│ {2}Tips {4}\/model switch model · \? shortcuts +│/.test(l)));
+    // Left: the wordmark centred as a block, the info under it, each line centred.
+    assert.ok(card.some((l) => l.startsWith("│  " + b.WORDMARK[0])));
+    assert.ok(card.some((l) => l.startsWith("│" + " ".repeat(7) + "Pure Code v0.1.0")));
+    assert.ok(card.some((l) => l.startsWith("│" + " ".repeat(6) + "~/pure-agent · main")));
+    // Right: the heading, keys in a column, a rule, then recent sessions with the time at the right edge.
+    const right = card.map((l) => l.slice(pane + 2));
+    assert.ok(right.includes("  Shortcuts" + " ".repeat(pane - 11) + "│"));
+    assert.ok(right.includes("  /model   switch model" + " ".repeat(pane - 23) + "│"));
+    assert.ok(right.includes("  ?        all shortcuts" + " ".repeat(pane - 24) + "│"));
+    assert.ok(right.includes("  " + "─".repeat(pane - 4) + "  │"));
+    assert.ok(right.includes("  fix the test" + " ".repeat(pane - 4 - 18) + "1d ago  │"));
+    // Suggestions in words: no key column.
+    const start = b.bannerLines(short, screen(160, 40), plain, {
+      tipsTitle: "Getting started",
+      tips: [{ text: "Ask Pure Code to explain this codebase" }],
+    });
+    assert.ok(start.some((l) => l.includes("│  Getting started")));
+    assert.ok(start.some((l) => l.includes("│  Ask Pure Code to explain this codebase  │")));
+    // Headings in the scheme's accent.
+    const coloured = b.bannerLines(short, screen(160, 40, { color: "truecolor" }), plain, extras);
+    assert.ok(coloured.some((l) => l.includes("\x1b[38;2;201;161;74mShortcuts")));
+    // Too narrow for two panes: one pane, the window's width.
+    const one = b.bannerLines(short, screen(64, 40), plain, extras);
+    assert.ok(one.every((l) => [...l].length === 63));
+    assert.ok(one.some((l) => /│ {2}Tips {4}\/model switch model · \? all shortcuts +│/.test(l)));
+  });
+
+  test("the start card's tips: how to start in a new folder, shortcuts after; the git branch", async () => {
+    const os = await import("node:os");
+    const ix = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/index.js"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pure-start-"));
+    const s = (n) => Array.from({ length: n }, (_, i) => ({ id: "s" + i, title: "task " + i, updated: Date.now() - i * 60000 }));
+    let x = ix.startExtras([], dir);
+    assert.equal(x.tipsTitle, "Getting started");
+    assert.equal(x.tips[0].text, "Ask Pure Code to start a new app", "an empty folder");
+    fs.writeFileSync(path.join(dir, "main.py"), "");
+    x = ix.startExtras(s(2), dir);
+    assert.equal(x.tips[0].text, "Ask Pure Code to explain this codebase");
+    assert.ok(x.tips.some((t) => t.key === "/resume"));
+    assert.equal(x.recent.length, 2);
+    x = ix.startExtras(s(5), dir);
+    assert.equal(x.tipsTitle, "Shortcuts", "a folder used five times");
+    assert.deepEqual(
+      x.tips.map((t) => t.key),
+      ["/model", "shift+tab", "/resume", "?"],
+    );
+    assert.equal(ix.startExtras(s(5), dir, "s0").tipsTitle, "Getting started", "the current session does not count");
+    // The branch from .git/HEAD, in a subfolder too; a short commit when detached; a worktree's .git file.
+    assert.equal(ix.gitBranch(dir), "");
+    fs.mkdirSync(path.join(dir, ".git"));
+    fs.writeFileSync(path.join(dir, ".git", "HEAD"), "ref: refs/heads/feat/x\n");
+    fs.mkdirSync(path.join(dir, "src"));
+    assert.equal(ix.gitBranch(path.join(dir, "src")), "feat/x");
+    fs.writeFileSync(path.join(dir, ".git", "HEAD"), "0123456789abcdef\n");
+    assert.equal(ix.gitBranch(dir), "0123456");
+    const wt = fs.mkdtempSync(path.join(os.tmpdir(), "pure-wt-"));
+    fs.mkdirSync(path.join(dir, ".git", "worktrees", "w"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".git", "worktrees", "w", "HEAD"), "ref: refs/heads/side\n");
+    fs.writeFileSync(path.join(wt, ".git"), "gitdir: " + path.join(dir, ".git", "worktrees", "w") + "\n");
+    assert.equal(ix.gitBranch(wt), "side");
   });
 
   test("small windows get one header line, plus warnings", () => {

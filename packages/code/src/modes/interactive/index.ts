@@ -3,13 +3,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DEFAULT_MODELS, endpointLabel, fitEffort, hasKey, type CustomProvider } from "@pure-agent/ai";
+import { DEFAULT_MODELS, fitEffort, hasKey, type CustomProvider } from "@pure-agent/ai";
 import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel, tilde } from "../../commands/shared.js";
 import { parseLine } from "../../commands/parse.js";
 import { credentialsFile, KEY_VARS, saveCredential } from "../../config/credentials.js";
-import { baseURL } from "../../config/endpoint.js";
 import { pureHome } from "../../config/paths.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../../config/settings.js";
 import type { ModeContext } from "../context.js";
@@ -39,16 +38,58 @@ function version(): string {
   }
 }
 
-/** What the start card shows under the session: a line of tips, and this folder's latest sessions. */
-function startExtras(ctx: ModeContext): CardExtras {
-  const recent = ctx.session.store
-    .list()
-    .filter((m) => m.id !== ctx.session.id && m.title.trim())
+/** The git branch checked out in `dir` or a folder above it, or a short commit when detached; empty outside git. */
+export function gitBranch(dir: string): string {
+  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
+    try {
+      let git = path.join(d, ".git");
+      if (fs.statSync(git).isFile())
+        git = path.resolve(
+          d,
+          fs
+            .readFileSync(git, "utf8")
+            .replace(/^gitdir:\s*/, "")
+            .trim(),
+        ); // a worktree
+      const head = fs.readFileSync(path.join(git, "HEAD"), "utf8").trim();
+      return head.startsWith("ref: refs/heads/") ? head.slice(16) : head.slice(0, 7);
+    } catch {
+      if (path.dirname(d) === d) return "";
+    }
+  }
+}
+
+/** Until a folder has this many sessions, the card suggests how to start; after that, it lists shortcuts. */
+const STARTER_SESSIONS = 5;
+
+/**
+ * What the start card shows beside the session: this folder's latest sessions, and tips. In a folder used
+ * fewer than STARTER_SESSIONS times, how to start (an empty folder: a new app; else: this codebase); after
+ * that, the shortcuts.
+ */
+export function startExtras(sessions: { id: string; title: string; updated: number }[], cwd: string, current?: string): CardExtras {
+  const others = sessions.filter((m) => m.id !== current);
+  const recent = others
+    .filter((m) => m.title.trim())
     .filter((m, i, all) => all.findIndex((x) => x.title.trim() === m.title.trim()) === i) // "你好" three times says nothing
     .slice(0, 3)
     .map((m) => ({ title: safe(m.title), when: age(m.updated) }));
-  const tips = ["/model switch model", "shift+tab permissions", ...(recent.length ? ["/resume earlier work"] : []), "? shortcuts"].join(" · ");
-  return { tips, recent };
+  const resume = recent.length ? [{ key: "/resume", text: "pick up earlier work" }] : [];
+  if (others.length < STARTER_SESSIONS) {
+    let empty = false;
+    try {
+      empty = fs.readdirSync(cwd).every((n) => n.startsWith("."));
+    } catch {}
+    const start = empty ? "Ask Pure Code to start a new app" : "Ask Pure Code to explain this codebase";
+    return { tipsTitle: "Getting started", tips: [{ text: start }, { text: "Say which files, and what done looks like" }, ...resume], recent };
+  }
+  const tips = [
+    { key: "/model", text: "switch model" },
+    { key: "shift+tab", text: "cycle permissions" },
+    ...resume,
+    { key: "?", text: "all shortcuts" },
+  ];
+  return { tipsTitle: "Shortcuts", tips, recent };
 }
 
 export async function runInteractive(ctx: ModeContext): Promise<never> {
@@ -62,30 +103,28 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
     [
       { text: "Pure Code", note: version(), tone: "title" },
       { text: "" },
-      {
-        label: "model",
-        text: session.model,
-        note: `· ${session.providerName} · ${anthropicCompat ? "effort not sent" : `effort ${session.effort}`}`,
-      },
-      { label: "cwd", text: safe(session.agent.executor.cwd), elide: "middle" },
-      { text: approvals(ctx), tone: ctx.allowed.size > 1 ? "warn" : "muted" },
-      ...(session.providerName !== "anthropic"
-        ? [{ label: "api", text: endpointLabel(session.providerName, env, session.providers)! }]
+      // The model without its route (the status line shows the full id), how hard it thinks, and the folder.
+      { label: "model", text: session.model.split("/").pop()!, note: anthropicCompat ? "· effort not sent" : `· effort ${session.effort}` },
+      (() => {
+        const cwd = session.agent.executor.cwd;
+        const branch = gitBranch(cwd);
+        return { label: "cwd", text: safe(tilde(cwd)), note: branch ? `· ${safe(branch)}` : undefined, elide: "middle" as const };
+      })(),
+      // Only what needs attention: calls that run unasked, compatible mode, missing credentials. The endpoint
+      // and the default permissions are in /status and the status line.
+      ...(ctx.allowed.size > 1 ? [warn(approvals(ctx))] : []),
+      ...(session.providerName === "anthropic" && compat ? [{ text: COMPAT_NOTE, tone: "muted" as const }] : []),
+      ...(session.providerName !== "anthropic" || credentials || firstRun
+        ? []
         : [
-            ...(baseURL() ? [{ label: "api", text: safe(baseURL()!) }] : []),
-            ...(compat ? [{ text: COMPAT_NOTE, tone: "muted" as const }] : []),
-            ...(credentials || firstRun
-              ? []
-              : [
-                  warn("no credentials found — to fix, either:"),
-                  warn("  set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN)"),
-                  warn("  or run: ant auth login"),
-                ]),
+            warn("no credentials found — to fix, either:"),
+            warn("  set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN)"),
+            warn("  or run: ant auth login"),
           ]),
       ...(useTui ? [] : [{ text: "" }, { text: "type / for commands · Ctrl+C interrupts", tone: "muted" as const }]),
     ],
     c,
-    useTui ? startExtras(ctx) : {},
+    useTui ? startExtras(ctx.session.store.list(), session.agent.executor.cwd, session.id ?? undefined) : {},
     useTui,
     startScheme(env.PURE_SCHEME, ctx.config.scheme),
     env.PURE_THEME || ctx.config.theme,
