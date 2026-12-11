@@ -6,8 +6,8 @@ import { join } from "node:path";
 import type { Content, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
 import {
   appendHistory, ApprovalPrompt, commandPrefix, Completer, createTheme, detectColorLevel, detectGlyphs, detectSyncOutput, Editor, glyphs, History, markdown, repoFiles,
-  EffortPicker, EFFORTS, FrameLog, Frames, loadHistory, ModelPicker, MODES, pickTheme, ruleAllows, Screen, sessionPicker, phaseLine, shimmer, shortcutsSheet, statusLine, Terminal, Transcript, truncate,
-  type ApprovalAnswer, type InputEvent, type Key, type Look, type Mode, type ModelChoice, type PickerResult, type SessionChoice, type TerminalOptions,
+  EffortPicker, EFFORTS, FrameLog, Frames, loadHistory, ModelPicker, MODES, THINKING_VIEWS, pickTheme, ruleAllows, Screen, sessionPicker, phaseLine, shimmer, shortcutsSheet, statusLine, Terminal, Transcript, truncate,
+  type ApprovalAnswer, type InputEvent, type Key, type Look, type Mode, type ModelChoice, type PickerResult, type SessionChoice, type TerminalOptions, type ThinkingView,
 } from "@pure-agent/tui";
 import { COMMANDS, findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
@@ -31,6 +31,8 @@ export interface Host {
   models?(): Promise<ModelChoice[]>;
   /** Effort levels of the current model when known; undefined when effort is not sent. */
   efforts?(): string[] | undefined;
+  /** Keep the /thinking view for the next start. */
+  saveThinking?(view: ThinkingView): void;
   /** First run: use the key the user gave; returns lines saying where it went. */
   setup?(r: Extract<SetupResult, { kind: "key" }>): Promise<string[]>;
 }
@@ -55,6 +57,8 @@ export interface InteractiveOptions {
   read?: (path: string) => string | undefined;
   /** The shell commands run in ("bash", "PowerShell"), for colouring them. */
   shell?: string;
+  /** How thinking shows, from the config (PURE_THINKING wins). */
+  thinking?: ThinkingView;
   /** No key for any provider: run the first-run setup, with the pure directory it may save to. */
   firstRun?: { home: string };
 }
@@ -67,6 +71,17 @@ const PLACEHOLDER: Record<Mode, string> = {
 };
 const PLAN_NOTE = "(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)";
 const PLAN_DENIAL = "plan mode: propose the change instead";
+
+/** A /thinking argument or PURE_THINKING value; `show` is the old name for full. */
+export function thinkingView(v: string | undefined): ThinkingView | undefined {
+  const name = v?.trim().toLowerCase() === "show" ? "full" : v?.trim().toLowerCase();
+  return THINKING_VIEWS.find((x) => x === name);
+}
+const THINKING_NOTES: Record<ThinkingView, string> = {
+  full: "thinking streams into the transcript as it happens",
+  brief: "thinking shows its latest lines, then folds to one line (ctrl+o prints it)",
+  hide: "thinking is hidden while it happens (ctrl+o prints it after)",
+};
 
 export class Interactive {
   mode: Mode;
@@ -129,7 +144,7 @@ export class Interactive {
     this.transcript = new Transcript({ look: this.look, width: () => this.width, commit: (rows) => (this.screen.commit(rows, false), this.draw()), render: markdown, read: opts.read, shell: this.shell, smooth: true,
       paint: (s) => (this.shimmering ? shimmer(s, Date.now(), this.look.theme) : s),
     });
-    this.transcript.showThinking = env.PURE_THINKING !== "hide";
+    this.transcript.thinkingView = thinkingView(env.PURE_THINKING) ?? opts.thinking ?? "full";
   }
 
   private get width(): number {
@@ -268,9 +283,13 @@ export class Interactive {
     pickModel: () => void this.modelPicker(),
     pickEffort: () => this.effortPicker(),
     thinking: (arg) => {
-      const show = arg === "show" ? true : arg === "hide" ? false : !this.transcript.showThinking;
-      this.transcript.showThinking = show;
-      this.note(show ? "thinking is shown while it happens" : "thinking is hidden while it happens (ctrl+o still expands it after)");
+      const views = THINKING_VIEWS;
+      const now = this.transcript.thinkingView;
+      const view = arg ? thinkingView(arg) : views[(views.indexOf(now) + 1) % views.length];
+      if (!view) return this.note(`/thinking takes ${views.join(", ")}`);
+      this.transcript.thinkingView = view;
+      this.host.saveThinking?.(view);
+      this.note(THINKING_NOTES[view]);
     },
   };
 

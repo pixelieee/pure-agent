@@ -3,7 +3,7 @@
 // running tool cards) is drawn by `live()` on every frame. The event types mirror @pure-agent/core's
 // Envelope structurally, so this package does not depend on core.
 import {
-  assistantText, duration, editHunks, errorBlock, GUTTER, interruptNotice, plainText, safe, thinkingBlock, toolCard, turnFooter, userBlock, wordWrap,
+  assistantText, duration, editHunks, errorBlock, GUTTER, interruptNotice, plainText, safe, thinkingBlock, thinkingRows, toolCard, turnFooter, userBlock, wordWrap,
   type Look, type TextRenderer, type ToolCardData,
 } from "./blocks.js";
 import { Reveal } from "./motion.js";
@@ -60,18 +60,20 @@ function tail(text: string, height: number): string {
   return [...lines.slice(0, open + 1), ...lines.slice(-height)].join("\n");
 }
 
-/** The last `n` rows of thinking text wrapped to `width`: a live glimpse, not the whole of it. */
-function latest(text: string, width: number, n = 2): string[] {
-  const w = Math.max(1, width);
-  const lines = safe(text.slice(-w * 6)).split("\n").filter((l) => l.trim());
-  return lines.slice(-n).flatMap((l) => wordWrap(l.trim(), w)).slice(-n);
-}
+/**
+ * How thinking shows while it happens:
+ * - full: it streams into the transcript and stays there, line by line, like the answer (muted italic).
+ * - brief: the latest few lines under `∴ Thinking`, then one `∴ Thought for 9s` line; Ctrl+O prints it all.
+ * - hide: only `∴ Thinking` and the one line after; Ctrl+O prints it all.
+ */
+export type ThinkingView = "full" | "brief" | "hide";
+export const THINKING_VIEWS: readonly ThinkingView[] = ["full", "brief", "hide"];
 
 export class Transcript {
   /** Context in use after the last model turn, and tokens used in the session. */
   readonly usage = { context: 0, total: 0 };
-  /** Show the latest lines of thinking under `∴ Thinking` while it happens (`/thinking`, PURE_THINKING=hide). */
-  showThinking = true;
+  /** How thinking shows while it happens (`/thinking`, PURE_THINKING). */
+  thinkingView: ThinkingView = "full";
   /** The next task's message is queued ones sent together: it carries the `queued` tag. */
   queuedNext = false;
   /** Streamed text shown so far (uncommitted), and what is still to be revealed. */
@@ -81,8 +83,11 @@ export class Transcript {
   /** What the model is doing (tool cards and approvals aside), since when; and the run's output tokens. */
   private stage: { kind: "sending" | "writing"; since: number } = { kind: "sending", since: 0 };
   private out = { real: 0, estimate: 0 };
-  /** Thinking in progress: all of it (for the collapsed block) and the part revealed so far (for the glimpse). */
-  private thinking: { start: number; text: string; shown: string } | null = null;
+  /**
+   * Thinking in progress: all of it (for the collapsed block), the part revealed so far, how much of that is in
+   * the transcript already (full view: whole lines go there as they finish), and whether its heading is.
+   */
+  private thinking: { start: number; text: string; shown: string; done: number; headed: boolean } | null = null;
   /** Thinking arrives in bursts too (a few words every ~200 ms from some gateways): it is revealed like text. */
   private readonly thought: Reveal | null;
   private cards: Card[] = [];
@@ -108,7 +113,7 @@ export class Transcript {
   tick(now = this.now()): number {
     const dt = this.ticked < 0 ? 16 : now - this.ticked;
     this.ticked = now;
-    if (this.thinking && this.thought?.pending) this.thinking.shown += this.thought.take(dt);
+    if (this.thinking && this.thought?.pending) (this.thinking.shown += this.thought.take(dt)), this.commitThinking();
     if (!this.reveal?.pending) return 0;
     const more = this.reveal.take(dt);
     this.text += more;
@@ -187,10 +192,10 @@ export class Transcript {
         if (!e.steer) this.queuedNext = false;
         return;
       case "thinking":
-        this.thinking ??= { start: time, text: "", shown: "" };
+        this.thinking ??= { start: time, text: "", shown: "", done: 0, headed: false };
         this.thinking.text += e.delta;
         if (this.thought) this.thought.push(e.delta);
-        else this.thinking.shown += e.delta;
+        else (this.thinking.shown += e.delta), this.commitThinking();
         this.streamed(time, e.delta, false);
         return;
       case "text":
@@ -275,9 +280,15 @@ export class Transcript {
   live(width: number, frame: number, height = Infinity): string[] {
     const { theme: t, glyphs: g } = this.o.look;
     const rows: string[] = [];
-    if (this.thinking) {
-      rows.push("", t.fg("muted", t.italic(`${g.thinking} Thinking`)));
-      if (this.showThinking) rows.push(...latest(this.thinking.shown, width - GUTTER).map((r) => " ".repeat(GUTTER) + t.fg("muted", t.italic(r))));
+    const th = this.thinking;
+    if (th) {
+      const view = this.thinkingView;
+      if (!(view === "full" && th.headed)) rows.push("", t.fg("muted", t.italic(`${g.thinking} Thinking`)));
+      // full: the line being written (the finished ones are in the transcript); brief: the latest rows, a third of
+      // the window at most, so the answer and the tool cards stay in view.
+      const n = view === "full" ? (Number.isFinite(height) ? Math.max(3, height - 4) : Infinity) : Math.max(3, Math.min(8, Number.isFinite(height) ? Math.floor(height / 3) : 6));
+      const text = view === "full" ? th.shown.slice(th.done) : th.shown.slice(-width * n * 2);
+      if (view !== "hide") rows.push(...thinkingRows(text.replace(/^\n+/, ""), width, this.o.look).filter((r, i, a) => r || (i > 0 && i < a.length - 1)).slice(-n));
     }
     if (this.text.trim()) rows.push("", ...assistantText(tail(this.text.trimEnd(), height), width, this.o.look, this.o.render ?? plainText, !this.speaking));
     for (const c of this.cards) rows.push("", ...toolCard({ ...c, ms: this.now() - c.start }, width, this.o.look, { frame, shell: this.o.shell, paintVerb: this.o.paint }));
@@ -302,12 +313,33 @@ export class Transcript {
     this.o.commit([`  ${t.fg("muted", g.result)}  ${t.fg(tone, text)}`]);
   }
 
+  /** Full view: put the finished lines of thinking in the transcript, under one `∴ Thinking` heading. */
+  private commitThinking(all = false): void {
+    const th = this.thinking;
+    if (!th || this.thinkingView !== "full") return;
+    const end = all ? th.shown.length : th.shown.lastIndexOf("\n") + 1;
+    const text = th.shown.slice(th.done, end);
+    if (end <= th.done || !text.trim()) return;
+    th.done = end;
+    const { theme: t, glyphs: g } = this.o.look;
+    const rows = thinkingRows(text.replace(/^\n+/, "").replace(/\s+$/, ""), this.o.width(), this.o.look);
+    // A blank line between paragraphs: the one the model wrote, also when it falls exactly between two commits.
+    const gap = th.headed && (/^\n/.test(text) || /\n[ \t]*\n\s*$/.test(th.shown.slice(0, th.done - text.length))) ? [""] : [];
+    if (!th.headed) this.block([t.fg("muted", t.italic(`${g.thinking} Thinking`)), ...rows]);
+    else this.o.commit([...gap, ...rows]);
+    th.headed = true;
+  }
+
   private endThinking(time: number): void {
-    if (!this.thinking) return;
-    const { start, text } = this.thinking;
+    const th = this.thinking;
+    if (!th) return;
+    if (this.thought?.pending) th.shown += this.thought.flush();
+    this.commitThinking(true);
     this.thinking = null;
-    this.thought?.flush();
-    this.collapsed = () => thinkingBlock(time - start, text, this.o.width(), this.o.look, true);
+    const { start, text } = th;
+    // Full view: it is all above already; the other views fold it into one line that Ctrl+O opens.
+    if (th.headed) return;
+    this.collapsed = text.trim() ? () => thinkingBlock(time - start, text, this.o.width(), this.o.look, true) : this.collapsed;
     this.block(thinkingBlock(time - start, text, this.o.width(), this.o.look));
   }
 

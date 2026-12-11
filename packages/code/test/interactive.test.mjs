@@ -253,12 +253,16 @@ describe("cli interactive", () => {
     t.runs[0].push({ type: "thinking", delta: "weighing the options" });
     await new Promise((r) => setTimeout(r, 320)); // revealed over ~250 ms
     assert.match(await t.screen(), /∴ Thinking\n {2}weighing the options/);
-    await t.type("/thinking\r");
+    await t.type("/thinking hide\r");
     let s = await t.screen();
     assert.match(s, /thinking is hidden while it happens/);
     assert.doesNotMatch(s, / {2}weighing the options/);
-    await t.type("/thinking show\r");
+    await t.type("/thinking\r");
+    assert.match(await t.screen(), /thinking streams into the transcript/, "no argument: the next view, hide → full");
+    await t.type("/thinking brief\r");
     assert.match(await t.screen(), /∴ Thinking\n {2}weighing the options/);
+    await t.type("/thinking loud\r");
+    assert.match(await t.screen(), /\/thinking takes full, brief, hide/);
   });
 
   test("commands that change the agent wait for the task", async () => {

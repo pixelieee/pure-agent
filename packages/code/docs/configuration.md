@@ -19,6 +19,7 @@ Both are JSON objects with these optional fields:
 | `effort` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | `high` |
 | `theme` | `dark`, `light` | From `COLORFGBG`, else `dark` |
 | `mode` | `ask`, `accept-edits`, `plan`, `auto` | `ask` |
+| `thinking` | `full`, `brief`, `hide` (what `/thinking` saves) | `full` |
 
 ```json
 {
@@ -98,7 +99,7 @@ A bad flag or value stops pure with exit status 2 and a one-line message, such a
 | `PURE_PASS_ENV` | Comma-separated variable names shell commands may see, added to `--pass-env` |
 | `PURE_COMPAT` | `1` turns on Anthropic compatible mode |
 | `PURE_THEME` | `dark`, `light`, `ansi` (the terminal's 16 colours), `none` (no colour), or `auto` |
-| `PURE_THINKING` | `hide` starts the TUI with thinking hidden while it happens |
+| `PURE_THINKING` | `full`, `brief` or `hide`: how the TUI shows thinking, over the config |
 | `PURE_REDUCED_MOTION` | Any value but `0` turns off the shimmer on the status verb; the spinner stays |
 | `PURE_BANNER` | `full` shows the portrait from 110 columns at any height; `off` or `small` keeps the start screen to one line |
 | `PURE_NO_BANNER` | Any value: same as `PURE_BANNER=off` |

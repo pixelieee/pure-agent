@@ -75,7 +75,7 @@ describe("responses provider", () => {
       assert.equal(second.input[3].type, "function_call_output");
       assert.equal(second.input[3].call_id, "call_1_0");
       assert.match(second.input[3].output, /alpha/);
-      assert.equal(events.filter((e) => e.type === "thinking").map((e) => e.delta).join(""), "Need the file.");
+      assert.deepEqual(events.filter((e) => e.type === "thinking").map((e) => e.delta), ["", "Need the file."], "an empty delta first: reasoning started");
       assert.equal(events.filter((e) => e.type === "text").map((e) => e.delta).join(""), "It says alpha.");
     } finally {
       await stub.close();

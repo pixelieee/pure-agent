@@ -11,6 +11,8 @@ export interface PureConfig {
   effort?: string;
   theme?: "dark" | "light";
   mode?: "ask" | "accept-edits" | "plan" | "auto";
+  /** How thinking shows in the TUI while it happens (/thinking). */
+  thinking?: "full" | "brief" | "hide";
 }
 
 const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
@@ -19,6 +21,7 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
   effort: (v) => typeof v === "string" && /^[a-z]+$/.test(v),
   theme: (v) => v === "dark" || v === "light",
   mode: (v) => v === "ask" || v === "accept-edits" || v === "plan" || v === "auto",
+  thinking: (v) => v === "full" || v === "brief" || v === "hide",
 };
 
 export const userConfigFile = (home: string) => path.join(home, "config.json");

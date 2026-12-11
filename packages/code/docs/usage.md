@@ -80,7 +80,9 @@ Type `/` for the command menu. It narrows as you type. Tab completes, Enter runs
 Longer output is collapsed with a `… 18 more lines · ctrl+o` row. **Ctrl+O** prints the last collapsed
 tool output or thinking in full.
 
-`/thinking hide` (or `PURE_THINKING=hide`) hides thinking while it happens; Ctrl+O still shows it after.
+Thinking streams into the transcript in full by default. `/thinking brief` shows only its latest lines and
+folds it to one line after; `/thinking hide` (or `PURE_THINKING=hide`) hides it while it happens. In both,
+Ctrl+O prints it after.
 
 ## Approvals
 

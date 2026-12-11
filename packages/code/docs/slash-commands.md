@@ -9,7 +9,7 @@ Enter runs. Commands work in the TUI and in `--plain` mode. They are not availab
 | `/help` | List the commands and the key shortcuts | Yes |
 | `/model [id]` | Pick a model, or switch to `id` | Waits |
 | `/effort [level]` | Pick the effort, or set it to `level` | Waits |
-| `/thinking [show\|hide]` | Show or hide the model's thinking while it happens | Yes |
+| `/thinking [full\|brief\|hide]` | How the model's thinking shows: in full, its latest lines, or hidden | Yes |
 | `/tools` | List the tools the agent can use | Yes |
 | `/status` | Show the session's settings, endpoint and credentials | Yes |
 | `/resume [n\|id]` | Pick a saved session of this directory, or continue one | Waits |
@@ -61,9 +61,14 @@ so.
 
 | Form | Effect in the TUI |
 |---|---|
-| `/thinking` | Toggle |
-| `/thinking show` | Show the latest lines of thinking while the model thinks |
-| `/thinking hide` | Show only `∴ Thinking` while the model thinks; Ctrl+O still prints it after |
+| `/thinking` | The next view: full, brief, hide, full, ... |
+| `/thinking full` | The default. Thinking streams into the transcript line by line and stays there, above the answer |
+| `/thinking brief` | The latest lines (up to a third of the window, 8 at most) while the model thinks, then one `∴ Thought for 9s` line; Ctrl+O prints it all |
+| `/thinking hide` | Only `∴ Thinking` while the model thinks, then the one line; Ctrl+O prints it all |
+
+The choice is saved as `thinking` in `~/.pure/config.json`. When a model reasons without sending its
+reasoning (OpenAI sends no summary for short reasoning), the line reads `∴ Thought for 3s · not shared by
+the model`.
 
 This changes only what is drawn. The model thinks the same either way. To stop pure from asking the
 provider for thinking at all, start it with `--no-thinking`. In `--plain` mode, `/thinking` only reports

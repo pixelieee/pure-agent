@@ -23,15 +23,15 @@ const screen = (columns, rows, more = {}) => ({ columns, rows, theme: "dark", co
 const strip = (s) => s.replace(/\x1b\[[\d;]*m/g, "");
 
 describe("start screen", () => {
-  test("the layout follows the window: full portrait, wordmark, or one line", () => {
+  test("the layout follows the window: full portrait, card, or one line", () => {
     assert.deepEqual(b.chooseLayout(120, 52), { kind: "full" });
     assert.deepEqual(b.chooseLayout(110, 52), { kind: "full" });
-    assert.deepEqual(b.chooseLayout(109, 60), { kind: "mark" }, "too narrow for the portrait");
-    assert.deepEqual(b.chooseLayout(120, 51), { kind: "mark" });
-    assert.deepEqual(b.chooseLayout(120, 30), { kind: "mark" });
-    assert.deepEqual(b.chooseLayout(70, 24), { kind: "mark" });
-    assert.deepEqual(b.chooseLayout(120, 23), { kind: "line" });
-    assert.deepEqual(b.chooseLayout(69, 40), { kind: "line" });
+    assert.deepEqual(b.chooseLayout(109, 60), { kind: "card" }, "too narrow for the portrait");
+    assert.deepEqual(b.chooseLayout(120, 51), { kind: "card" });
+    assert.deepEqual(b.chooseLayout(80, 24), { kind: "card" });
+    assert.deepEqual(b.chooseLayout(60, 16), { kind: "card" });
+    assert.deepEqual(b.chooseLayout(120, 15), { kind: "line" });
+    assert.deepEqual(b.chooseLayout(59, 40), { kind: "line" });
     assert.deepEqual(b.chooseLayout(120, 30, "full"), { kind: "full" });
     assert.deepEqual(b.chooseLayout(200, 60, "off"), { kind: "line" });
     assert.deepEqual(b.chooseLayout(200, 60, "small"), { kind: "line" });
@@ -41,13 +41,13 @@ describe("start screen", () => {
     const full = b.portrait({ kind: "full" });
     assert.equal(full.length, 45);
     assert.ok(full.every((l) => /^[\x20-\x7e]*$/.test(l) && l.length <= 67 && !l.endsWith(" ")));
-    assert.deepEqual(b.portrait({ kind: "mark" }), b.WORDMARK);
-    assert.ok(b.WORDMARK.every((l) => /^[ .#]*$/.test(l) && !l.endsWith(" ")));
     assert.deepEqual(b.portrait({ kind: "line" }), []);
+    assert.equal(b.WORDMARK.length, 3);
+    assert.ok(b.WORDMARK.every((l) => /^[ █▀▄]*$/.test(l) && !l.endsWith(" ") && l.length <= 24));
   });
 
   test("nothing wraps; the shorter of art and info is centred against the other", () => {
-    for (const [cols, rows] of [[120, 52], [110, 52], [120, 30], [80, 24], [70, 24], [60, 20]]) {
+    for (const [cols, rows] of [[120, 52], [110, 52], [120, 30], [80, 24], [70, 24], [60, 20], [59, 20]]) {
       const lines = b.bannerLines(info, screen(cols, rows), plain);
       assert.ok(lines.every((l) => [...l].length < cols && !l.endsWith(" ")), `${cols}x${rows}`);
     }
@@ -57,16 +57,35 @@ describe("start screen", () => {
     const at = full.findIndex((l) => l.includes("Pure Agent"));
     assert.equal(at, Math.floor((45 - info.length) / 2));
     assert.equal(full[at].indexOf("Pure Agent"), 67 + 3);
-    // Wordmark: shorter than the info, so it is the one centred.
-    const mark = b.bannerLines(info, screen(80, 24), plain);
-    assert.equal(mark.length, Math.max(info.length, b.WORDMARK.length));
-    assert.ok(mark[0].startsWith(b.WORDMARK[0]) && mark[0].endsWith("Pure Agent · the real pure agent"));
-    assert.match(mark.find((l) => l.includes("cwd")), /cwd   C:\/Users\/someone\/.*….*\/pure-agent$/);
+  });
+
+  test("the card: a box, the wordmark with the info beside it, tips and recent sessions", () => {
+    const extras = { tips: "/model switch model · ? shortcuts", recent: [{ title: "查一下内存", when: "2h ago" }, { title: "fix the test", when: "1d ago" }] };
+    const card = b.bannerLines(info, screen(80, 24), plain, extras);
+    const width = (l) => [...l].reduce((n, ch) => n + (/[\u4e00-\u9fff]/.test(ch) ? 2 : 1), 0);
+    assert.ok(card.every((l) => width(l) === 79), card.join("\n"));
+    assert.match(card[0], /^╭─+╮$/);
+    assert.match(card.at(-1), /^╰─+╯$/);
+    assert.equal(card[2], "│  " + b.WORDMARK[0].padEnd(28) + "Pure Agent · the real pure agent".padEnd(73 - 28) + "  │");
+    assert.ok(card.some((l) => /│  ██▄▄▀.* claude-opus-5-5 · effort high +│/.test(l)), "labels are left out in the card");
+    assert.ok(card.some((l) => /C:\/Users\/someone\/.*….*\/pure-agent/.test(l)));
+    assert.ok(card.some((l) => /│  Tips    \/model switch model · \? shortcuts +│/.test(l)));
+    assert.ok(card.some((l) => /│  Recent  查一下内存 · 2h ago +│/.test(l)));
+    assert.ok(card.some((l) => /│          fix the test · 1d ago +│/.test(l)));
+    // Narrow: the info goes under the wordmark.
+    const narrow = b.bannerLines(info, screen(60, 20), plain);
+    assert.equal(narrow[2], "│  " + b.WORDMARK[0].padEnd(53) + "  │");
+    assert.ok(narrow.some((l) => /^│  Pure Agent · the real pure agent +│$/.test(l)));
+    // Coloured: the same text under the escapes; the wordmark runs accent to violet.
+    const coloured = b.bannerLines(info, screen(80, 24, { color: "truecolor" }), plain, extras);
+    assert.deepEqual(coloured.map(strip), card);
+    assert.match(coloured[2], /\x1b\[38;2;122;184;255m█/);
+    assert.match(coloured[2], /\x1b\[38;2;195;166;255m▀/);
   });
 
   test("small windows get one header line, plus warnings", () => {
-    const lines = b.bannerLines(info, screen(60, 20), plain);
-    assert.equal(lines[0], "Pure Agent · claude-opus-5-5 · C:/Users/someo…er/pure-agent");
+    const lines = b.bannerLines(info, screen(59, 20), plain);
+    assert.equal(lines[0], "Pure Agent · claude-opus-5-5 · C:/Users/some…er/pure-agent");
     assert.deepEqual(lines.slice(1), ["no credentials found — to fix, either:"]);
   });
 
@@ -95,7 +114,7 @@ describe("start screen", () => {
       env: { ...process.env, ANTHROPIC_API_KEY: "x", ANTHROPIC_BASE_URL: "", NO_COLOR: "1" },
       timeout: 20000,
     });
-    assert.match(r.stdout, /^Pure Agent · the real pure agent\n/);
+    assert.match(r.stdout, /^Pure Code v\d+\.\d+\.\d+\n/);
     assert.doesNotMatch(r.stdout, /@@@/);
   });
 

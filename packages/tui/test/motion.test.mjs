@@ -120,6 +120,7 @@ describe("tui motion", () => {
     let now = 0;
     const committed = [];
     const t = new Transcript({ look, width: () => 80, commit: (rows) => committed.push(...rows.map(stripAnsi)), smooth: true, now: () => now });
+    t.thinkingView = "brief";
     const glimpse = () => t.live(80, 0).map(stripAnsi).slice(2).join(" ").trim();
     t.push({ agent: "agent", time: now, event: { type: "thinking", delta: "Let ones = x. Then hundreds = x + 2, tens = 2x." } });
     assert.ok(t.revealing, "frames keep coming while thinking waits to be shown");
@@ -137,22 +138,50 @@ describe("tui motion", () => {
     assert.match(committed.join(" "), /tens = 2x\. Sum = 4x \+ 2 = 12\./, "the full thinking is kept for ctrl+o");
   });
 
-  test("thinking shows its latest two lines while it happens, then collapses", () => {
+  test("brief: the latest lines, a third of the window at most, then one line; hide: only the heading", () => {
+    let now = 0;
+    const committed = [];
+    const t = new Transcript({ look, width: () => 40, commit: (rows) => committed.push(...rows.map(stripAnsi)), now: () => now });
+    t.thinkingView = "brief";
+    const env = (event) => ({ agent: "agent", time: now, event });
+    t.push(env({ type: "thinking", delta: "First I read the file.\nThen I check the tests, which take a while to run because there are many of them.\n" }));
+    now = 4200;
+    const live = t.live(40, 0, 9).map(stripAnsi);
+    assert.equal(live[1], "∴ Thinking");
+    assert.deepEqual(live.slice(2), ["  Then I check the tests, which take a", "  while to run because there are many of", "  them."], "the newest three rows, wrapped");
+    assert.equal(t.live(40, 0, 60).length, 2 + 4, "a tall window shows more, up to 8");
+    assert.deepEqual(committed, [], "nothing in the transcript yet");
+    t.thinkingView = "hide";
+    assert.deepEqual(t.live(40, 0).map(stripAnsi), ["", "∴ Thinking"]);
+    t.push(env({ type: "text", delta: "Done." }));
+    assert.deepEqual(committed, ["", "∴ Thought for 4s"]);
+    t.expand();
+    assert.match(committed.join(" "), /First I read the file\./, "ctrl+o prints it all");
+  });
+
+  test("full: thinking goes into the transcript line by line as it is written, under one heading", () => {
     let now = 0;
     const committed = [];
     const t = new Transcript({ look, width: () => 40, commit: (rows) => committed.push(...rows.map(stripAnsi)), now: () => now });
     const env = (event) => ({ agent: "agent", time: now, event });
-    t.push(env({ type: "thinking", delta: "First I read the file.\nThen I check the tests, which take a while to run because there are many of them.\n" }));
-    now = 4200;
-    const live = t.live(40, 0).map(stripAnsi);
-    assert.equal(live[1], "∴ Thinking");
-    assert.equal(live.length, 4, "two preview rows");
-    assert.ok(live.slice(2).every((r) => r.startsWith("  ") && r.length <= 40));
-    assert.deepEqual(live.slice(2), ["  while to run because there are many of", "  them."], "the newest text, wrapped");
-    t.showThinking = false;
-    assert.deepEqual(t.live(40, 0).map(stripAnsi), ["", "∴ Thinking"]);
+    t.push(env({ type: "thinking", delta: "**Reading the file**\n\nFirst I read" }));
+    assert.deepEqual(committed, ["", "∴ Thinking", "  Reading the file"], "a finished line goes in; a bold line is a heading");
+    assert.deepEqual(t.live(40, 0).map(stripAnsi), ["  First I read"], "the line being written stays live, without a second heading");
+    t.push(env({ type: "thinking", delta: " it.\nThen the tests, which take a while to run because there are many.\n\nOk" }));
+    assert.deepEqual(committed.slice(3), ["", "  First I read it.", "  Then the tests, which take a while to", "  run because there are many."]);
+    now = 3000;
     t.push(env({ type: "text", delta: "Done." }));
-    assert.deepEqual(committed, ["", "∴ Thought for 4s"]);
+    assert.deepEqual(committed.slice(7), ["", "  Ok"], "the rest goes in when the answer starts; no folded line after");
+    assert.equal(t.expand(), false, "nothing folded for ctrl+o");
+  });
+
+  test("reasoning the model keeps to itself says so", () => {
+    const committed = [];
+    const t = new Transcript({ look, width: () => 60, commit: (rows) => committed.push(...rows.map(stripAnsi)), now: () => 0 });
+    t.push({ agent: "agent", time: 0, event: { type: "thinking", delta: "" } });
+    assert.equal(t.phase().verb, "Thinking", "the status says it is thinking, not still sending");
+    t.push({ agent: "agent", time: 3000, event: { type: "text", delta: "42" } });
+    assert.deepEqual(committed, ["", "∴ Thought for 3s · not shared by the model"]);
   });
 
   test("a running card's verb is painted (the shimmer); a finished one is not", () => {
