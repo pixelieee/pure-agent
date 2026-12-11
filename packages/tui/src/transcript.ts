@@ -153,7 +153,7 @@ export class Transcript {
         this.speaking = false;
         if (e.stopReason === "interrupted") this.block(interruptNotice(this.o.look));
         else if (STOPPED[e.stopReason]) this.note(`Stopped: ${STOPPED[e.stopReason]}`, "warning");
-        this.block(turnFooter({ ms: this.turn.start < 0 ? 0 : time - this.turn.start, files: this.turn.files.size, commands: this.turn.commands }, this.o.look));
+        this.block(turnFooter({ ms: this.turn.start < 0 ? 0 : time - this.turn.start, files: this.turn.files.size, commands: this.turn.commands }, this.o.look, this.o.width()));
         return;
     }
   }

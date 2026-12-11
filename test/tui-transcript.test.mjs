@@ -51,7 +51,7 @@ describe("tui transcript", () => {
       "  ⎿   1  1   a",
       "         2 + b",
       "",
-      "─ 24.5s · 1 file",
+      "── 24.5s · 1 file " + "─".repeat(42),
     ]);
     assert.equal(t.usage.context, 4200);
     assert.equal(t.usage.total, 8400);
@@ -87,7 +87,7 @@ describe("tui transcript", () => {
     feed({ type: "done", stopReason: "interrupted", turns: 1 }, 1000);
     const text = out.map((r) => r.trimEnd()).join("\n");
     assert.match(text, /● Run rm -rf build\n {2}⎿ {2}Denied · use npm run clean/);
-    assert.match(text, /⎿ {2}Interrupted · tell pure what to do instead\n\n─ 1\.0s$/);
+    assert.match(text, /⎿ {2}Interrupted · tell pure what to do instead\n\n── 1\.0s ─+$/);
   });
 
   test("ctrl+o prints the last collapsed output in full", () => {

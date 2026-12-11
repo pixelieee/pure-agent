@@ -99,6 +99,9 @@ describe("tui blocks", () => {
   test("tool output collapses after 3 lines, and expands", () => {
     const rows = text(toolCard(SHELL, 60, plain));
     assert.deepEqual(rows, ["● Run npm test  exit 1  3.2s", "  ⎿  line 1", "     line 2", "     line 3", "     … 18 more lines · ctrl+o"]);
+    const dim = toolCard(SHELL, 60, dark);
+    assert.match(dim[0], /\x1b\[1mRun\x1b\[22m npm test {2}\x1b\[38;2;138;138;138mexit 1 {2}3\.2s/, "verb bold, target plain, meta muted");
+    assert.match(dim[1], /⎿.*\x1b\[38;2;138;138;138mline 1/, "output muted");
     assert.equal(toolCard(SHELL, 60, plain, { expanded: true }).length, 22);
     const four = { ...SHELL, output: "Exit code: 0\n\nstdout:\na\nb\nc\nd\n" };
     assert.equal(toolCard(four, 60, plain).length, 5, "one hidden row is shown instead of a hint");
@@ -124,8 +127,11 @@ describe("tui blocks", () => {
 
   test("interrupt notice and turn footer", () => {
     assert.deepEqual(text(interruptNotice(plain)), ["  ⎿  Interrupted · tell pure what to do instead"]);
-    assert.deepEqual(text(turnFooter({ ms: 24500, files: 1, commands: 2 }, plain)), ["─ 24.5s · 1 file · 2 commands"]);
-    assert.deepEqual(text(turnFooter({ ms: 73000, files: 0, commands: 1 }, plain)), ["─ 1m 13s · 1 command"]);
+    assert.deepEqual(text(turnFooter({ ms: 24500, files: 1, commands: 2 }, plain)), ["── 24.5s · 1 file · 2 commands ──"]);
+    assert.deepEqual(text(turnFooter({ ms: 73000, files: 0, commands: 1 }, plain, 30)), ["── 1m 13s · 1 command ────────"], "a rule across the width");
+    assert.equal(stringWidth(turnFooter({ ms: 73000, files: 3, commands: 12 }, dark, 20)[0]), 20, "cut short to the width");
+    const [row] = turnFooter({ ms: 400, files: 0, commands: 0 }, dark, 20);
+    assert.match(row, /^\x1b\[38;2;58;58;58m──\x1b\[39m\x1b\[38;2;138;138;138m 0\.4s /, "the line in the rule colour, the summary muted");
   });
 
   test("line diff keeps common lines", () => {
