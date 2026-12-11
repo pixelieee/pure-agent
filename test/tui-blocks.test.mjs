@@ -16,21 +16,34 @@ const LONG = Array.from({ length: 21 }, (_, i) => `line ${i + 1}`).join("\n");
 const SHELL = { name: "shell", input: { command: "npm test" }, state: "ok", ms: 3200, output: `Exit code: 1\n\nstdout:\n${LONG}\n` };
 
 describe("tui blocks", () => {
-  test("the user band spans the width and wraps CJK text by cells", () => {
+  test("the user band spans the width, pads a row above and below, and wraps CJK text by cells", () => {
     const rows = userBlock("在 hello.txt 末尾加一行 \"pure\"，然后运行 git diff", 30, dark);
-    assert.ok(rows.length > 1);
+    assert.ok(rows.length > 3);
     for (const r of rows) {
       assert.equal(stringWidth(r), 30);
       assert.match(r, /\x1b\[48;2;30;30;30m/, "painted with the user band");
     }
-    assert.match(stripAnsi(rows[0]), /^ ❯ 在/);
-    assert.match(stripAnsi(rows[1]), /^ {3}\S/);
-    assert.deepEqual(text(userBlock("hi", 10, ascii)), [" > hi     "]);
+    assert.equal(stripAnsi(rows[0]).trim(), "", "padding row");
+    assert.equal(stripAnsi(rows.at(-1)).trim(), "", "padding row");
+    assert.match(stripAnsi(rows[1]), /^❯ 在/, "marker in column 0, text in column 2");
+    assert.match(stripAnsi(rows[2]), /^ {2}\S/, "wrapped rows hang at column 2");
+    assert.match(rows[1], /\x1b\[38;2;242;242;242m在/, "the text in the strongest foreground");
+    assert.doesNotMatch(rows[1], /\x1b\[1m在/, "not bold");
+    assert.deepEqual(text(userBlock("hi", 10, ascii)), ["> hi      "], "no band, so no padding rows");
   });
 
-  test("assistant text is indented 2, word-wrapped, and never wider than 100 cells", () => {
+  test("steered and queued messages carry a muted tag at the right edge", () => {
+    const [, row] = userBlock("go on", 30, dark, "steer");
+    assert.equal(stripAnsi(row), "❯ go on                 steer ");
+    assert.match(row, /\x1b\[38;2;138;138;138msteer/);
+    assert.equal(stripAnsi(userBlock("x ".repeat(20), 20, plain, "queued")[0]), "❯ x x x x x  queued ");
+  });
+
+  test("assistant text: the marker in column 0 of the first row, prose from column 2, at most 100 cells", () => {
     const rows = text(assistantText("The quick brown fox jumps over the lazy dog.", 20, plain));
-    assert.deepEqual(rows, ["  The quick brown", "  fox jumps over the", "  lazy dog."]);
+    assert.deepEqual(rows, ["● The quick brown", "  fox jumps over the", "  lazy dog."]);
+    assert.deepEqual(text(assistantText("Later paragraph.", 20, plain, undefined, false)), ["  Later paragraph."]);
+    assert.doesNotMatch(assistantText("hi", 20, dark)[0], /\x1b\[38/, "the marker in the body colour, not a tool colour");
     const wide = text(assistantText("word ".repeat(80), 200, plain));
     assert.ok(wide.every((r) => stringWidth(r) <= 102));
     assert.deepEqual(wordWrap("中文和English混排", 6), ["中文和", "Englis", "h混排"]);

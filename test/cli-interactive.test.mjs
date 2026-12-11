@@ -100,12 +100,12 @@ describe("cli interactive", () => {
     await t.type("hello");
     await t.type("\r");
     assert.deepEqual(t.tasks, ["hello"]);
-    assert.match(await t.screen(), / ❯ hello[\s\S]*Working \d+s\n─+\n❯ [\s\S]*\nenter queue · ctrl\+enter steer · ctrl\+shift\+enter interrupt & send · esc stop/);
+    assert.match(await t.screen(), /❯ hello[\s\S]*Working \d+s\n─+\n❯ [\s\S]*\nenter queue · ctrl\+enter steer · ctrl\+shift\+enter interrupt & send · esc stop/);
     t.runs[0].push({ type: "text", delta: "Hi there." });
     t.runs[0].push({ type: "model_response", message: { usage: { input_tokens: 9000, output_tokens: 1000 } } });
     t.runs[0].end();
     const s = await t.screen();
-    assert.match(s, / {2}Hi there\.\n\n─ \d+\.\ds/);
+    assert.match(s, /● Hi there\.\n\n─ \d+\.\ds/);
     assert.match(s, /ctx 10% · 10\.0k tok/);
   });
 
@@ -310,6 +310,6 @@ describe("cli interactive", () => {
       ],
     });
     const s = await t.screen();
-    assert.match(s, / ❯ fix the build *\n\n {2}Looking\.\n\n● Run git diff --stat[\s\S]*── resumed ─+\n[\s\S]*ctx 2%/);
+    assert.match(s, /❯ fix the build *\n *\n\n● Looking\.\n\n● Run git diff --stat[\s\S]*── resumed ─+\n[\s\S]*ctx 2%/);
   });
 });

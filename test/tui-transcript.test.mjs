@@ -27,7 +27,7 @@ describe("tui transcript", () => {
     feed({ type: "thinking", delta: "Plan: " }, 1100);
     feed({ type: "thinking", delta: "edit it." }, 1500);
     feed({ type: "text", delta: "I'll edit the file.\n\nFirst" }, 7100);
-    assert.deepEqual(t.live(60, 0).map(stripAnsi), ["", "  First"], "the unfinished paragraph stays live");
+    assert.deepEqual(t.live(60, 0).map(stripAnsi), ["", "  First"], "the unfinished paragraph stays live, under the reply's marker");
     feed({ type: "text", delta: " paragraph done." }, 7200);
     feed({ type: "model_response", message: { usage, content: [] } }, 7300);
     feed({ type: "tool_call", id: "t1", name: "edit", input: { path: "hello.txt", old_text: "a\n", new_text: "a\nb\n" } }, 7300);
@@ -39,10 +39,11 @@ describe("tui transcript", () => {
     feed({ type: "done", stopReason: "end_turn", turns: 2 }, 25500);
     assert.deepEqual(out.map((r) => r.trimEnd()), [
       "",
-      " ❯ add a line to hello.txt",
+      "❯ add a line to hello.txt",
       "",
       "∴ Thought for 6s",
-      "  I'll edit the file.",
+      "",
+      "● I'll edit the file.",
       "",
       "  First paragraph done.",
       "",
@@ -73,7 +74,7 @@ describe("tui transcript", () => {
     feed({ type: "text", delta: "```js\nconst a = 1;\n\nconst b = 2;\n" });
     assert.equal(out.length, 0);
     feed({ type: "text", delta: "```\n\nafter" });
-    assert.deepEqual(out.map((r) => r.trimEnd()), ["", "  ```js", "  const a = 1;", "", "  const b = 2;", "  ```"]);
+    assert.deepEqual(out.map((r) => r.trimEnd()), ["", "● ```js", "  const a = 1;", "", "  const b = 2;", "  ```"]);
     assert.ok(t.active);
   });
 
@@ -104,7 +105,19 @@ describe("tui transcript", () => {
     const { t, out } = setup();
     t.push({ agent: "agent/research#1", time: 0, event: { type: "text", delta: "hidden" } });
     t.push({ agent: "agent", time: 0, event: { type: "user", content: [{ type: "text", text: "also this" }], steer: true } });
-    assert.deepEqual(out.map((r) => r.trimEnd()), ["", " ❯ also this"]);
+    assert.deepEqual(out.map((r) => r.trimEnd()), ["", "❯ also this                                           steer"]);
+  });
+
+  test("each reply carries one marker; a new reply after a tool call gets its own", () => {
+    const { t, out, feed } = setup();
+    feed({ type: "text", delta: "One.\n\nTwo." });
+    assert.deepEqual(t.live(60, 0).map(stripAnsi), ["", "  Two."]);
+    feed({ type: "tool_call", id: "r", name: "read", input: { path: "a" } });
+    feed({ type: "tool_result", id: "r", name: "read", output: "1\tx", isError: false });
+    feed({ type: "text", delta: "Three." });
+    assert.deepEqual(t.live(60, 0).map(stripAnsi), ["", "● Three."]);
+    feed({ type: "done", stopReason: "end_turn", turns: 2 });
+    assert.deepEqual(out.filter((r) => /^\S/.test(r) && !r.startsWith("─")).map((r) => r.trimEnd()), ["● One.", "● Read a  1 line", "● Three."]);
   });
 
   test("an error ends running cards", () => {
