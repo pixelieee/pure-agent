@@ -1,7 +1,7 @@
 // Anthropic Messages, through the official SDK. The log format is this API's own, so nothing is converted.
 import Anthropic from "@anthropic-ai/sdk";
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
-import { fitEffort, type ContentBlockParam, type MessageParam, type ModelMessage } from "../types.js";
+import { fitEffort, type ContentBlock, type Message, type ModelMessage } from "../types.js";
 import { ANTHROPIC_EFFORTS } from "../models/anthropic.js";
 import { isForeign } from "./common.js";
 
@@ -19,13 +19,13 @@ export interface AnthropicProviderOptions {
  * The history without thinking that another provider wrote (its signature would be rejected). Returned as is
  * when there is none, so an Anthropic-only conversation is sent unchanged.
  */
-function withoutForeignThinking(messages: MessageParam[]): MessageParam[] {
-  const foreign = (m: MessageParam) => Array.isArray(m.content) && m.content.some(isForeign);
+function withoutForeignThinking(messages: Message[]): Message[] {
+  const foreign = (m: Message) => Array.isArray(m.content) && m.content.some(isForeign);
   if (!messages.some(foreign)) return messages;
   return messages.map((m) => {
     if (!foreign(m)) return m;
-    const content = (m.content as ContentBlockParam[]).filter((b) => !isForeign(b));
-    return { ...m, content: content.length ? content : [{ type: "text" as const, text: "(no output)" }] } as MessageParam;
+    const content = (m.content as ContentBlock[]).filter((b) => !isForeign(b));
+    return { ...m, content: content.length ? content : [{ type: "text" as const, text: "(no output)" }] } as Message;
   });
 }
 
@@ -49,7 +49,7 @@ export class AnthropicProvider implements Provider {
         if (ev.delta.type === "text_delta") emit({ type: "text", delta: ev.delta.text });
         else if (ev.delta.type === "thinking_delta" && ev.delta.thinking) emit({ type: "thinking", delta: ev.delta.thinking });
       }
-      return await stream.finalMessage();
+      return (await stream.finalMessage()) as unknown as ModelMessage;
     } catch (err) {
       // API errors and failures before the stream starts (credentials, config) are final.
       // A failure mid-stream is usually a streamed tool input that could not be parsed: retry the turn.
@@ -66,7 +66,8 @@ export class AnthropicProvider implements Provider {
       model: req.model,
       max_tokens: req.maxTokens,
       system: req.system,
-      messages: withoutForeignThinking(req.messages),
+      // Our message types have the Messages API's JSON shape: sent as they are.
+      messages: withoutForeignThinking(req.messages) as unknown as Anthropic.Beta.BetaMessageParam[],
       ...(req.tools.length
         ? {
             tools: req.tools.map((t) => ({
@@ -108,4 +109,18 @@ export class AnthropicProvider implements Provider {
     }
     return out;
   }
+}
+
+/** What kind of failure an error from the Anthropic SDK is, so a front end can explain it without importing the SDK. */
+export type AnthropicFailure = "authentication" | "connection" | "rate_limit" | "bad_request" | "api" | "no_credentials";
+
+/** The kind of an Anthropic SDK error; undefined for any other error. */
+export function anthropicFailure(err: unknown): AnthropicFailure | undefined {
+  if (err instanceof Anthropic.AuthenticationError) return "authentication";
+  if (err instanceof Anthropic.APIConnectionError) return "connection";
+  if (err instanceof Anthropic.RateLimitError) return "rate_limit";
+  if (err instanceof Anthropic.BadRequestError) return "bad_request";
+  if (err instanceof Anthropic.APIError) return "api";
+  if (err instanceof Anthropic.AnthropicError && /authentication/i.test(err.message)) return "no_credentials";
+  return undefined;
 }

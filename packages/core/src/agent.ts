@@ -15,7 +15,7 @@ import {
   type Executor,
   type Input,
   type LogEvent,
-  type MessageParam,
+  type Message,
   type ModelMessage,
   type Permission,
   type Run,
@@ -134,7 +134,7 @@ export class Agent {
   private readonly toolMap: Map<string, Tool>;
   private readonly system: string;
   private readonly entries: LogEvent[];
-  private readonly messages: MessageParam[];
+  private readonly messages: Message[];
   private readonly replayResponses: ModelMessage[];
   private readonly replayResults: Map<string, Extract<LogEvent, { type: "tool_result" }>>;
   /** Gates of the callers when this agent runs as a tool (set by asTool() on its fresh fork). */
@@ -166,7 +166,7 @@ export class Agent {
   }
 
   /** The conversation as the model sees it: fold(log). */
-  get history(): MessageParam[] {
+  get history(): Message[] {
     return structuredClone(this.messages);
   }
 
