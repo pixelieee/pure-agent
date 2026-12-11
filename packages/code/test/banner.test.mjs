@@ -102,7 +102,7 @@ describe("start screen", () => {
     // Coloured: the same text under the escapes; the wordmark in one ink, the full stop in gold.
     const coloured = b.bannerLines(info, screen(80, 24, { color: "truecolor" }), plain, extras);
     assert.deepEqual(coloured.map(strip), card);
-    assert.match(coloured[2], /\x1b\[38;2;236;234;228m██▀▀▄ ██  ██ ██▀▀▄ ██▀▀▀\x1b\[39m/, "one ink, no gradient");
+    assert.match(coloured[2], /\x1b\[38;2;236;234;228m██▀▀▄ ██ {2}██ ██▀▀▄ ██▀▀▀\x1b\[39m/, "one ink, no gradient");
     assert.match(coloured[4], /\x1b\[38;2;236;234;228m██ {4}▀█▄▄█▀ ██ ▀▄ ██▄▄▄ \x1b\[38;2;201;161;74m▄\x1b\[39m/, "a gold full stop");
     assert.equal(b.markLine(b.WORDMARK[0], "light", "256"), `\x1b[38;5;234m${b.WORDMARK[0]}\x1b[39m`);
     assert.match(b.markLine(b.WORDMARK[2], "light", "truecolor"), /\x1b\[38;2;154;116;36m▄\x1b\[39m$/);
