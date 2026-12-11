@@ -66,7 +66,8 @@ export function checkDeps(root) {
             problems.push(`${at}: ${pkg} may not import ${SCOPE}${target} (allowed: ${allowed[pkg].join(", ") || "nothing of ours"})`);
         } else if (spec.startsWith(".")) {
           const inside = path.relative(path.join(packagesDir, pkg), path.resolve(path.dirname(file), spec));
-          if (inside.startsWith("..") || path.isAbsolute(inside)) problems.push(`${at}: "${spec}" leaves packages/${pkg}; import the other package by name`);
+          if (inside.startsWith("..") || path.isAbsolute(inside))
+            problems.push(`${at}: "${spec}" leaves packages/${pkg}; import the other package by name`);
         }
       }
     }

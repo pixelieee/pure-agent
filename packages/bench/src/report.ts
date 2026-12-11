@@ -8,7 +8,8 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 function preview(a: Artifact, trialHref: string): string {
   const ext = a.path.split(".").pop()?.toLowerCase();
   const href = `${trialHref}/artifacts/${a.path}`;
-  if (ext === "svg" && a.content) return `<img class="art" alt="${esc(a.path)}" src="data:image/svg+xml;base64,${Buffer.from(a.content).toString("base64")}">`;
+  if (ext === "svg" && a.content)
+    return `<img class="art" alt="${esc(a.path)}" src="data:image/svg+xml;base64,${Buffer.from(a.content).toString("base64")}">`;
   if ((ext === "html" || ext === "htm") && a.content) return `<iframe class="art" sandbox="allow-scripts" srcdoc="${esc(a.content)}"></iframe>`;
   if (["png", "jpg", "jpeg", "gif", "webp"].includes(ext ?? "")) return `<img class="art" alt="${esc(a.path)}" src="${esc(href)}">`;
   return `<a href="${esc(href)}">${esc(a.path)}</a>`;
@@ -44,9 +45,16 @@ export function renderReport(results: TrialResult[], outDir?: string): string {
 
   const grid = tasks
     .map(
-      (t) => `<h2>${esc(t)}</h2><div class="row">${models
-        .map((m) => `<div class="col"><h3>${esc(m)}</h3>${results.filter((r) => r.task === t && `${r.model} · ${r.effort}` === m).map(cell).join("")}</div>`)
-        .join("")}</div>`,
+      (t) =>
+        `<h2>${esc(t)}</h2><div class="row">${models
+          .map(
+            (m) =>
+              `<div class="col"><h3>${esc(m)}</h3>${results
+                .filter((r) => r.task === t && `${r.model} · ${r.effort}` === m)
+                .map(cell)
+                .join("")}</div>`,
+          )
+          .join("")}</div>`,
     )
     .join("");
 

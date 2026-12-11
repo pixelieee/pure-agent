@@ -93,7 +93,7 @@ export function nearest256(hex: string): number {
 
 /** WCAG 2 relative luminance of a #RRGGBB colour. */
 function luminance(hex: string): number {
-  const [r, g, b] = rgb(hex).map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const [r, g, b] = rgb(hex).map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
@@ -110,7 +110,25 @@ export function contrast(a: string, b: string): number {
  * terminal's default foreground, at the Campbell / One Half Light values.
  */
 export const CONTRAST_RULES: { theme: "dark" | "light"; fg: (Token | "fg")[]; on: (BgToken | string)[]; min: number }[] = (() => {
-  const read: Token[] = ["accent", "muted", "success", "warning", "error", "diffAdd", "diffDel", "synKeyword", "synString", "synNumber", "synComment", "synFunction", "synType", "modeAsk", "modeEdits", "modePlan", "modeAuto"];
+  const read: Token[] = [
+    "accent",
+    "muted",
+    "success",
+    "warning",
+    "error",
+    "diffAdd",
+    "diffDel",
+    "synKeyword",
+    "synString",
+    "synNumber",
+    "synComment",
+    "synFunction",
+    "synType",
+    "modeAsk",
+    "modeEdits",
+    "modePlan",
+    "modeAuto",
+  ];
   return (["dark", "light"] as const).flatMap((theme) => {
     const screen = theme === "dark" ? ["#0C0C0C", "#1E1E1E"] : ["#FFFFFF", "#FAFAFA"];
     return [

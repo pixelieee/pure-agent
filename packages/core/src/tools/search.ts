@@ -16,8 +16,7 @@ function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T | undefi
 export const glob: Tool<{ pattern: string }> = {
   name: "glob",
   description:
-    "Find files by glob, e.g. 'src/**/*.ts' or '*.json' (no '/' = match file names at any depth). " +
-    "Skips .git, node_modules, dist and similar.",
+    "Find files by glob, e.g. 'src/**/*.ts' or '*.json' (no '/' = match file names at any depth). " + "Skips .git, node_modules, dist and similar.",
   permission: "read",
   inputSchema: { type: "object", properties: { pattern: { type: "string" } }, required: ["pattern"] },
   async run({ pattern }, { exec, signal }) {

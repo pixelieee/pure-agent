@@ -144,7 +144,8 @@ describe("tui key decoder", () => {
 
   test("win32 records cut inside a paste never leak into it", () => {
     const rec = (ch) => `\x1b[0;0;${ch.codePointAt(0)};1;0;1_`;
-    const start = "\x1b[200~", end = "\x1b[201~";
+    const start = "\x1b[200~",
+      end = "\x1b[201~";
     const all = start + [..."ab中"].map(rec).join("") + rec("\r") + rec("c") + end + rec("x");
     for (let cut = 1; cut < all.length; cut++) {
       const got = show(decode([all.slice(0, cut), all.slice(cut)], "win32"));

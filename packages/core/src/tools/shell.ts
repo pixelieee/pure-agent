@@ -4,8 +4,7 @@ import { truncate } from "./util.js";
 export const shell: Tool<{ command: string; timeout_seconds?: number }> = {
   name: "shell",
   description:
-    "Run a shell command in the working directory. Returns exit code, stdout and stderr. " +
-    "Commands must not wait for interactive input.",
+    "Run a shell command in the working directory. Returns exit code, stdout and stderr. " + "Commands must not wait for interactive input.",
   permission: "exec",
   inputSchema: {
     type: "object",

@@ -19,7 +19,10 @@ export const approvals = (ctx: Pick<ModeContext, "allowed">): string => {
 export const tilde = (p: string) => (p.startsWith(os.homedir() + path.sep) ? "~" + p.slice(os.homedir().length) : p);
 
 /** A model or effort chosen in the session becomes the default in the user's config file. */
-export function remember(out: CommandOutput, patch: { provider?: string; model?: string; effort?: string; thinking?: "full" | "brief" | "hide" }): void {
+export function remember(
+  out: CommandOutput,
+  patch: { provider?: string; model?: string; effort?: string; thinking?: "full" | "brief" | "hide" },
+): void {
   try {
     saveUserConfig(pureHome(), patch);
   } catch (err) {

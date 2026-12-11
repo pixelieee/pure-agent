@@ -73,7 +73,12 @@ export const write: Tool<{ path: string; content: string }> = {
     const existed = await exec.exists(file);
     // read hides a BOM, so the model can't copy it into content: keep the one the file had.
     const hadBom =
-      existed && !content.startsWith(BOM) && (await exec.readFile(file, { lossy: true }).then((t) => t.startsWith(BOM), () => false));
+      existed &&
+      !content.startsWith(BOM) &&
+      (await exec.readFile(file, { lossy: true }).then(
+        (t) => t.startsWith(BOM),
+        () => false,
+      ));
     await exec.writeFile(file, hadBom ? BOM + content : content);
     const n = splitLines(content).length;
     return `${existed ? "Overwrote" : "Created"} ${relPath(exec, file)} (${n} line${n === 1 ? "" : "s"}).`;
@@ -83,8 +88,7 @@ export const write: Tool<{ path: string; content: string }> = {
 export const edit: Tool<{ path: string; old_text: string; new_text: string; replace_all?: boolean }> = {
   name: "edit",
   description:
-    "Replace an exact snippet in a file. old_text must match exactly (including indentation) and be unique, " +
-    "unless replace_all is true.",
+    "Replace an exact snippet in a file. old_text must match exactly (including indentation) and be unique, " + "unless replace_all is true.",
   permission: "write",
   inputSchema: {
     type: "object",

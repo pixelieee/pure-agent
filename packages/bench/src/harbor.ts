@@ -81,7 +81,8 @@ export function parseReward(file: "reward.json" | "reward.txt", raw: string): nu
       if (value === undefined) throw new Error(`reward.json has ${entries.length} rewards and none named "reward"`);
     }
   }
-  if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${file}: reward ${JSON.stringify(value) ?? raw.trim().slice(0, 80)} is not a finite number`);
+  if (typeof value !== "number" || !Number.isFinite(value))
+    throw new Error(`${file}: reward ${JSON.stringify(value) ?? raw.trim().slice(0, 80)} is not a finite number`);
   if (value < 0 || value > 1) throw new Error(`${file}: reward ${value} is outside 0..1`);
   return value;
 }
@@ -90,14 +91,19 @@ export function parseReward(file: "reward.json" | "reward.txt", raw: string): nu
 function imageCache(sandbox: Sandbox) {
   const built = new Map<string, Promise<string>>();
   return (contextDir: string, tag: string) => {
-    if (!built.has(tag)) built.set(tag, sandbox.build(contextDir, tag).then(() => tag));
+    if (!built.has(tag))
+      built.set(
+        tag,
+        sandbox.build(contextDir, tag).then(() => tag),
+      );
     return built.get(tag)!;
   };
 }
 
-
 export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promise<TrialResult[]> {
-  const jobs = tasks.flatMap((task) => opts.models.flatMap((model) => Array.from({ length: opts.trials ?? 1 }, (_, i) => ({ task, model, trial: i + 1 }))));
+  const jobs = tasks.flatMap((task) =>
+    opts.models.flatMap((model) => Array.from({ length: opts.trials ?? 1 }, (_, i) => ({ task, model, trial: i + 1 }))),
+  );
   const results: TrialResult[] = [];
   const sandbox = opts.sandbox ?? dockerSandbox;
   const image = imageCache(sandbox);
@@ -106,8 +112,20 @@ export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promis
     const label = `${task.name} · ${model.model}/${model.effort} · #${trial}`;
     const dir = path.join(opts.outDir, "trials", safeName(task.name), safeName(`${model.model}-${model.effort}`), String(trial));
     const r: TrialResult = {
-      bench: "harbor", task: task.name, model: model.model, effort: model.effort, trial,
-      stopReason: "error", turns: 0, usage: zeroUsage(), durationMs: 0, score: null, passed: null, final: "", dir, artifacts: [],
+      bench: "harbor",
+      task: task.name,
+      model: model.model,
+      effort: model.effort,
+      trial,
+      stopReason: "error",
+      turns: 0,
+      usage: zeroUsage(),
+      durationMs: 0,
+      score: null,
+      passed: null,
+      final: "",
+      dir,
+      artifacts: [],
     };
     opts.log?.(`▶ ${label}`);
     let agentBox: ContainerExecutor | undefined;
@@ -116,9 +134,20 @@ export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promis
       fs.mkdirSync(dir, { recursive: true });
       const envImage = task.image ?? (await image(path.join(task.dir, "environment"), `pure-bench-env-${safeName(task.name).toLowerCase()}`));
       agentBox = await sandbox.start(envImage, { workdir: task.workdir, network: task.agentNetwork });
-      const a = await attempt({ label, dir, executor: agentBox, task: task.instruction, spec: model, maxTurns: opts.maxTurns, timeoutSec: task.agentTimeoutSec, client: opts.client, onEvent: opts.onEvent });
+      const a = await attempt({
+        label,
+        dir,
+        executor: agentBox,
+        task: task.instruction,
+        spec: model,
+        maxTurns: opts.maxTurns,
+        timeoutSec: task.agentTimeoutSec,
+        client: opts.client,
+        onEvent: opts.onEvent,
+      });
       r.durationMs = a.durationMs;
-      if (a.run) Object.assign(r, { stopReason: a.timedOut ? "interrupted" : a.run.stopReason, turns: a.run.turns, usage: a.run.usage, final: a.run.result });
+      if (a.run)
+        Object.assign(r, { stopReason: a.timedOut ? "interrupted" : a.run.stopReason, turns: a.run.turns, usage: a.run.usage, final: a.run.result });
       if (a.error) r.error = a.error;
 
       // Collect: commit whatever the agent left, then run the task's own collect commands.
@@ -160,9 +189,13 @@ export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promis
       // here on. kill -1 spares PID 1 (the container's sleep) and this shell itself.
       if (!task.verifierSeparate) await vbox.exec("kill -KILL -1 2>/dev/null; true", { timeoutMs: 30_000 });
       // A fresh /logs/verifier, so nothing the agent left there (in a shared environment) counts as a reward.
-      const v = await vbox.exec("rm -rf /logs/verifier && mkdir -p /logs/verifier && bash /tests/test.sh", { timeoutMs: task.verifierTimeoutSec * 1000 });
+      const v = await vbox.exec("rm -rf /logs/verifier && mkdir -p /logs/verifier && bash /tests/test.sh", {
+        timeoutMs: task.verifierTimeoutSec * 1000,
+      });
       fs.writeFileSync(path.join(dir, "verifier.log"), v.stdout + v.stderr);
-      const out = await vbox.exec("cd /logs/verifier && for f in reward.json reward.txt; do if [ -f \"$f\" ]; then echo \"$f\"; cat \"$f\"; exit 0; fi; done; exit 3");
+      const out = await vbox.exec(
+        'cd /logs/verifier && for f in reward.json reward.txt; do if [ -f "$f" ]; then echo "$f"; cat "$f"; exit 0; fi; done; exit 3',
+      );
       try {
         if (out.exitCode !== 0) throw new Error("no reward.json or reward.txt");
         const nl = out.stdout.indexOf("\n");
@@ -185,7 +218,10 @@ export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promis
   });
 
   results.sort((a, b) => a.task.localeCompare(b.task) || a.model.localeCompare(b.model) || a.trial - b.trial);
-  writeJson(path.join(opts.outDir, "results.json"), results.map((x) => ({ ...x, artifacts: x.artifacts.map((y) => y.path) })));
+  writeJson(
+    path.join(opts.outDir, "results.json"),
+    results.map((x) => ({ ...x, artifacts: x.artifacts.map((y) => y.path) })),
+  );
   fs.writeFileSync(path.join(opts.outDir, "report.html"), renderReport(results, path.resolve(opts.outDir)));
   return results;
 }

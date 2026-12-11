@@ -31,7 +31,16 @@ const FILES = {
   "docs/my notes.md": "",
   "README.md": "",
 };
-const EXPECTED = [".gitignore", "README.md", "docs/my notes.md", "keep.log", "src/deep/editor-help.md", "src/editor.ts", "src/screen.ts", "sub/secret.txt"];
+const EXPECTED = [
+  ".gitignore",
+  "README.md",
+  "docs/my notes.md",
+  "keep.log",
+  "src/deep/editor-help.md",
+  "src/editor.ts",
+  "src/screen.ts",
+  "sub/secret.txt",
+];
 
 let git = true;
 try {
@@ -85,11 +94,17 @@ describe("tui @ mentions", () => {
       for (const e of [...d.feed(bytes), ...d.flush()]) r = menu.handle(e);
       return r;
     };
-    return { editor, menu, feed, view: () => menu.render(70).map(stripAnsi), load: async () => {
+    return {
+      editor,
+      menu,
+      feed,
+      view: () => menu.render(70).map(stripAnsi),
+      load: async () => {
         release();
         while (!updates) await new Promise((r) => setImmediate(r));
         return updates;
-      } };
+      },
+    };
   }
 
   test("@ lists the top level once the files arrive, directories first", async () => {
@@ -98,7 +113,15 @@ describe("tui @ mentions", () => {
     assert.ok(menu.open);
     assert.deepEqual(view(), ["    listing files…", "  esc close"]);
     assert.equal(await load(), 1);
-    assert.deepEqual(view(), ["  ❯ docs/", "    src/", "    sub/", "    .gitignore", "    README.md", "    keep.log", "  ↑↓ select · tab insert · esc close"]);
+    assert.deepEqual(view(), [
+      "  ❯ docs/",
+      "    src/",
+      "    sub/",
+      "    .gitignore",
+      "    README.md",
+      "    keep.log",
+      "  ↑↓ select · tab insert · esc close",
+    ]);
   });
 
   test("fuzzy over paths, file names first; Tab and Enter insert, a directory keeps the list open", async () => {

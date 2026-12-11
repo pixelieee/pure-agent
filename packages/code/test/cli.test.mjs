@@ -28,10 +28,24 @@ const server = http.createServer((req, res) => {
       return res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: r.error } }));
     }
     const block = r.tool
-      ? { start: { type: "tool_use", id: r.tool.id, name: r.tool.name, input: {} }, delta: { type: "input_json_delta", partial_json: JSON.stringify(r.tool.input) } }
+      ? {
+          start: { type: "tool_use", id: r.tool.id, name: r.tool.name, input: {} },
+          delta: { type: "input_json_delta", partial_json: JSON.stringify(r.tool.input) },
+        }
       : { start: { type: "text", text: "" }, delta: { type: "text_delta", text: r.text } };
     const events = [
-      { type: "message_start", message: { id: "m", type: "message", role: "assistant", model: "x", content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 1 } } },
+      {
+        type: "message_start",
+        message: {
+          id: "m",
+          type: "message",
+          role: "assistant",
+          model: "x",
+          content: [],
+          stop_reason: null,
+          usage: { input_tokens: 1, output_tokens: 1 },
+        },
+      },
       { type: "content_block_start", index: 0, content_block: block.start },
       { type: "content_block_delta", index: 0, delta: block.delta },
       { type: "content_block_stop", index: 0 },
@@ -50,7 +64,16 @@ after(() => server.close());
 function start(args, extraEnv = {}) {
   // Other providers' credentials are cleared, so the run can only go to the fake API.
   const others = { ARK_API_KEY: "", ARK_BASE_URL: "", VOLCENGINE_API_KEY: "", OPENAI_API_KEY: "", OPENAI_BASE_URL: "", PURE_PROVIDER: "" };
-  const env = { ...process.env, ...others, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL, NO_COLOR: "1", PURE_MODEL: "", ANTHROPIC_MODEL: "", ...extraEnv };
+  const env = {
+    ...process.env,
+    ...others,
+    ANTHROPIC_API_KEY: "test-key",
+    ANTHROPIC_BASE_URL: baseURL,
+    NO_COLOR: "1",
+    PURE_MODEL: "",
+    ANTHROPIC_MODEL: "",
+    ...extraEnv,
+  };
   const child = spawn(process.execPath, [cli, ...args], { env, stdio: ["pipe", "pipe", "pipe"] });
   const lines = readline.createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const exited = new Promise((ok) => child.on("close", (code) => ok(code)));
@@ -74,32 +97,41 @@ describe("cli", () => {
     assert.equal(spawnSync(process.execPath, [cli, "-t", "constructor", "x"], { encoding: "utf8" }).status, 2);
   });
   test("--rpc: ready, then errors for bad input, and it keeps going", () => {
-    const input = ['{"type":"bogus"}', "not json", "null", "[1]", '{"type":"prompt"}', '{"type":"interrupt"}', '{"type":"approve","id":1}'].join("\n") + "\n";
+    const input =
+      ['{"type":"bogus"}', "not json", "null", "[1]", '{"type":"prompt"}', '{"type":"interrupt"}', '{"type":"approve","id":1}'].join("\n") + "\n";
     const r = spawnSync(process.execPath, [cli, "--rpc", "-C", tmp()], { input, encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
-    const lines = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
+    const lines = r.stdout
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
     assert.equal(lines[0].type, "ready");
-    assert.deepEqual(lines.slice(1).map((l) => l.message), [
-      "unknown type: bogus",
-      "invalid JSON",
-      "expected a JSON object",
-      "expected a JSON object",
-      'prompt needs a non-empty string "content"',
-      "nothing is running",
-      'approve needs a string "id"',
-    ]);
+    assert.deepEqual(
+      lines.slice(1).map((l) => l.message),
+      [
+        "unknown type: bogus",
+        "invalid JSON",
+        "expected a JSON object",
+        "expected a JSON object",
+        'prompt needs a non-empty string "content"',
+        "nothing is running",
+        'approve needs a string "id"',
+      ],
+    );
   });
 
-  test("--rpc: only allow:true approves; the string \"false\" denies", async () => {
+  test('--rpc: only allow:true approves; the string "false" denies', async () => {
     const cwd = tmp();
     reply = toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "pwned" } });
     const p = start(["--rpc", "-C", cwd]);
     assert.equal((await p.next()).type, "ready");
     p.child.stdin.write('{"type":"prompt","content":"go"}\n');
     let ev;
-    do ev = (await p.next()).event; while (ev?.type !== "approval_request");
+    do ev = (await p.next()).event;
+    while (ev?.type !== "approval_request");
     p.child.stdin.write(JSON.stringify({ type: "approve", id: ev.id, allow: "false" }) + "\n");
-    do ev = (await p.next()).event; while (ev?.type !== "done");
+    do ev = (await p.next()).event;
+    while (ev?.type !== "done");
     p.child.stdin.end();
     assert.equal(await p.exited, 0);
     assert.equal(fs.existsSync(path.join(cwd, "x.txt")), false);
@@ -113,9 +145,11 @@ describe("cli", () => {
     await p.next();
     p.child.stdin.write('{"type":"prompt","content":"go"}\n');
     let ev;
-    do ev = (await p.next()).event; while (ev?.type !== "approval_request");
+    do ev = (await p.next()).event;
+    while (ev?.type !== "approval_request");
     p.child.stdin.end();
-    do ev = (await p.next()).event; while (ev?.type !== "done");
+    do ev = (await p.next()).event;
+    while (ev?.type !== "done");
     assert.equal(ev.stopReason, "end_turn", "the pending call was denied and the run finished");
     assert.equal(await p.exited, 0);
     assert.match(fs.readFileSync(session, "utf8"), /closed its input/);
@@ -128,7 +162,8 @@ describe("cli", () => {
     await p.next();
     p.child.stdin.end('{"type":"prompt","content":"go"}\n');
     let ev;
-    do ev = (await p.next()).event; while (ev?.type !== "done");
+    do ev = (await p.next()).event;
+    while (ev?.type !== "done");
     assert.equal(ev.stopReason, "end_turn");
     assert.equal(await p.exited, 0);
     assert.equal(fs.readFileSync(path.join(cwd, "y.txt"), "utf8"), "ok");
@@ -214,7 +249,8 @@ describe("cli", () => {
     const errorOf = async (args, env) => {
       const p = start(["-j", "-C", tmp(), ...args, "hi"], env);
       let line;
-      do line = await p.next(); while (line.type !== "error");
+      do line = await p.next();
+      while (line.type !== "error");
       await p.exited;
       return line.message;
     };
@@ -228,21 +264,43 @@ describe("cli", () => {
   test("a connection error names the host", async () => {
     const p = start(["-j", "-C", tmp(), "hi"], { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" });
     let line;
-    do line = await p.next(); while (line.type !== "error");
+    do line = await p.next();
+    while (line.type !== "error");
     assert.match(line.message, /cannot reach 127\.0\.0\.1:9/);
     assert.equal(await p.exited, 1);
   });
 
   test("endpoint helpers", async () => {
     const { resolveModel } = await import("@pure-agent/ai");
-    const { apiHost, baseURL: shown, compatReason, credentialSource, isAnthropic } = await import("file:///" + path.join(root, "packages/code/dist/config/endpoint.js"));
+    const {
+      apiHost,
+      baseURL: shown,
+      compatReason,
+      credentialSource,
+      isAnthropic,
+    } = await import("file:///" + path.join(root, "packages/code/dist/config/endpoint.js"));
     const why = (url, flags = {}, env = {}) => compatReason(flags, { ANTHROPIC_BASE_URL: url, ...env });
     // Only known compatible hosts turn it on; case and a trailing dot don't matter; look-alikes don't count.
     assert.equal(why("https://ark.cn-beijing.volces.com/api/coding"), "ark.cn-beijing.volces.com is a known Anthropic-compatible endpoint");
     assert.match(why("https://ARK.CN-BEIJING.VOLCES.COM./api/coding"), /^ark\.cn-beijing\.volces\.com is/);
-    for (const url of ["https://api.deepseek.com/anthropic", "https://api.moonshot.cn/anthropic", "https://open.bigmodel.cn/api/anthropic", "https://api.minimaxi.com/anthropic", "https://dashscope.aliyuncs.com/apps/anthropic", "https://coding.dashscope.aliyuncs.com/apps/anthropic"])
+    for (const url of [
+      "https://api.deepseek.com/anthropic",
+      "https://api.moonshot.cn/anthropic",
+      "https://open.bigmodel.cn/api/anthropic",
+      "https://api.minimaxi.com/anthropic",
+      "https://dashscope.aliyuncs.com/apps/anthropic",
+      "https://coding.dashscope.aliyuncs.com/apps/anthropic",
+    ])
       assert.ok(why(url), url);
-    for (const url of [undefined, "https://api.anthropic.com", "https://API.Anthropic.com.", "https://litellm.corp.example/v1", "https://notvolces.com", "https://volces.com.evil.example", "not a url"])
+    for (const url of [
+      undefined,
+      "https://api.anthropic.com",
+      "https://API.Anthropic.com.",
+      "https://litellm.corp.example/v1",
+      "https://notvolces.com",
+      "https://volces.com.evil.example",
+      "not a url",
+    ])
       assert.equal(why(url), null, String(url));
     assert.equal(why("https://llm.example.com", { compat: true }), "--compat");
     assert.equal(why("https://llm.example.com", {}, { PURE_COMPAT: "1" }), "PURE_COMPAT=1");
@@ -268,11 +326,15 @@ describe("cli", () => {
       process.env.ANTHROPIC_CONFIG_DIR = tmp();
       assert.equal(await credentialSource({}), null);
       fs.mkdirSync(path.join(process.env.ANTHROPIC_CONFIG_DIR, "configs"));
-      fs.writeFileSync(path.join(process.env.ANTHROPIC_CONFIG_DIR, "configs", "default.json"), JSON.stringify({ authentication: { type: "user_oauth" } }));
+      fs.writeFileSync(
+        path.join(process.env.ANTHROPIC_CONFIG_DIR, "configs", "default.json"),
+        JSON.stringify({ authentication: { type: "user_oauth" } }),
+      );
       assert.equal(await credentialSource({}), "ant profile");
     } finally {
-      for (const n of names) if (saved[n] === undefined) delete process.env[n];
-      else process.env[n] = saved[n];
+      for (const n of names)
+        if (saved[n] === undefined) delete process.env[n];
+        else process.env[n] = saved[n];
     }
   });
 });

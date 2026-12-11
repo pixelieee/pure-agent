@@ -60,7 +60,12 @@ export function attachMenu(rl: Interface, { input, output }: MenuStreams, style:
       const left = `/${c.name}${c.args ? " " + c.args : ""}`;
       const row = ("  " + left.padEnd(width) + c.summary).slice(0, cols);
       const nameEnd = 2 + left.length;
-      return row.slice(0, 2) + style.name(row.slice(2, nameEnd)) + row.slice(nameEnd, 2 + width) + (row.length > 2 + width ? style.desc(row.slice(2 + width)) : "");
+      return (
+        row.slice(0, 2) +
+        style.name(row.slice(2, nameEnd)) +
+        row.slice(nameEnd, 2 + width) +
+        (row.length > 2 + width ? style.desc(row.slice(2 + width)) : "")
+      );
     });
     if (hits.length > MAX) lines.push(`  … ${hits.length - MAX} more`.slice(0, cols));
     draw(lines);

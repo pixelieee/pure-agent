@@ -79,7 +79,10 @@ export function wordWrap(line: string, width: number): string[] {
 }
 
 /** Plain text: made safe and word-wrapped, no markup. */
-export const plainText: TextRenderer = (text, width) => safe(text).split("\n").flatMap((l) => wordWrap(l, width));
+export const plainText: TextRenderer = (text, width) =>
+  safe(text)
+    .split("\n")
+    .flatMap((l) => wordWrap(l, width));
 
 /** Prose never runs wider than this, however wide the terminal. */
 export const PROSE_MAX = 100;
@@ -95,7 +98,9 @@ const HANG = " ".repeat(GUTTER);
  */
 export function userBlock(text: string, width: number, { theme: t, glyphs: g }: Look, tag?: "steer" | "queued"): string[] {
   const margin = tag ? stringWidth(tag) + 2 : 1;
-  const rows = safe(text.trim()).split("\n").flatMap((l) => wordWrap(l, Math.max(1, width - GUTTER - margin)));
+  const rows = safe(text.trim())
+    .split("\n")
+    .flatMap((l) => wordWrap(l, Math.max(1, width - GUTTER - margin)));
   const band = (s: string) => t.bg("userBg", fit(s, width));
   const body = rows.map((r, i) => {
     const row = (i ? HANG : `${t.bold(t.fg("accent", g.prompt))} `) + t.fg("strong", r);
@@ -203,7 +208,14 @@ export function editHunks(name: string, input: unknown, before?: string): DiffRo
   const stop = file.indexOf("\n", at + old.length);
   const end = stop < 0 ? file.length : stop;
   const head = file.slice(0, start).split("\n").slice(0, -1).slice(-3);
-  const tail = end < file.length ? file.slice(end + 1).replace(/\n$/, "").split("\n").slice(0, 3) : [];
+  const tail =
+    end < file.length
+      ? file
+          .slice(end + 1)
+          .replace(/\n$/, "")
+          .split("\n")
+          .slice(0, 3)
+      : [];
   const region = file.slice(start, end);
   const changed = file.slice(start, at) + neu + file.slice(at + old.length, end);
   const first = file.slice(0, start).split("\n").length - head.length;
@@ -220,7 +232,13 @@ function describe(card: ToolCardData): { verb: string; target: string; diff?: Di
     case "write": {
       const diff = card.hunks ?? editHunks(card.name, card.input);
       const n = (op: string) => diff.flat().filter((d) => d.op === op).length;
-      return { verb: card.name === "edit" ? "Edit" : "Write", target: str(o, "path"), diff, detail: [], note: card.name === "write" && !n("-") ? `+${n("+")}` : `+${n("+")} −${n("-")}` };
+      return {
+        verb: card.name === "edit" ? "Edit" : "Write",
+        target: str(o, "path"),
+        diff,
+        detail: [],
+        note: card.name === "write" && !n("-") ? `+${n("+")}` : `+${n("+")} −${n("-")}`,
+      };
     }
     case "shell": {
       const exit = /^Exit code: (\S+)(.*)/.exec(out);
@@ -282,7 +300,8 @@ export function toolCard(card: ToolCardData, width: number, look: Look, opts: To
   // Detail: errors and denials replace the output; diffs keep their tint.
   let detail: string[];
   if (card.state === "error") detail = lines(safe(card.output ?? "")).map((l) => t.fg("error", l));
-  else if (card.state === "denied") detail = [t.fg("warning", "Denied") + (card.output ? t.fg("muted", ` ${g.separator} ${oneLine(card.output)}`) : "")];
+  else if (card.state === "denied")
+    detail = [t.fg("warning", "Denied") + (card.output ? t.fg("muted", ` ${g.separator} ${oneLine(card.output)}`) : "")];
   else if (d.diff && card.state === "ok") {
     detail = diffView(d.diff, Math.max(1, width - 5), look, { lang: extension(d.target) });
   } else {
@@ -308,7 +327,10 @@ export function interruptNotice({ theme: t, glyphs: g }: Look): string[] {
 
 /** An error the turn ended with, in the error colour. */
 export function errorBlock(message: string, width: number, { theme: t, glyphs: g }: Look): string[] {
-  return safe(message).split("\n").flatMap((l) => wordWrap(l, Math.max(1, width - 2))).map((r, i) => (i ? "  " : `${t.fg("error", g.tool)} `) + t.fg("error", r));
+  return safe(message)
+    .split("\n")
+    .flatMap((l) => wordWrap(l, Math.max(1, width - 2)))
+    .map((r, i) => (i ? "  " : `${t.fg("error", g.tool)} `) + t.fg("error", r));
 }
 
 export interface TurnSummary {
@@ -333,4 +355,3 @@ export function turnFooter(s: TurnSummary, { theme: t, glyphs: g }: Look, width?
   const tail = width ? Math.max(0, width - 2 - stringWidth(text)) : 2;
   return [t.fg("rule", g.horizontal.repeat(2)) + t.fg("muted", text) + t.fg("rule", g.horizontal.repeat(tail))];
 }
-

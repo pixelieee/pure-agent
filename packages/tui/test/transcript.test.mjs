@@ -37,23 +37,26 @@ describe("tui transcript", () => {
     feed({ type: "tool_result", id: "t1", name: "edit", output: "Edited hello.txt", isError: false }, 9400);
     feed({ type: "model_response", message: { usage, content: [] } }, 9500);
     feed({ type: "done", stopReason: "end_turn", turns: 2 }, 25500);
-    assert.deepEqual(out.map((r) => r.trimEnd()), [
-      "",
-      "❯ add a line to hello.txt",
-      "",
-      "∴ Thinking",
-      "  Plan: edit it.",
-      "",
-      "● I'll edit the file.",
-      "",
-      "  First paragraph done.",
-      "",
-      "● Edit hello.txt  +1 −0  0.4s",
-      "  ⎿   1  1   a",
-      "         2 + b",
-      "",
-      "── 24.5s · 1 file " + "─".repeat(42),
-    ]);
+    assert.deepEqual(
+      out.map((r) => r.trimEnd()),
+      [
+        "",
+        "❯ add a line to hello.txt",
+        "",
+        "∴ Thinking",
+        "  Plan: edit it.",
+        "",
+        "● I'll edit the file.",
+        "",
+        "  First paragraph done.",
+        "",
+        "● Edit hello.txt  +1 −0  0.4s",
+        "  ⎿   1  1   a",
+        "         2 + b",
+        "",
+        "── 24.5s · 1 file " + "─".repeat(42),
+      ],
+    );
     assert.equal(t.usage.context, 4200);
     assert.equal(t.usage.total, 8400);
     assert.equal(t.active, false);
@@ -62,11 +65,29 @@ describe("tui transcript", () => {
   test("edit cards read the file first, so their diff has the real line numbers", () => {
     const out = [];
     const file = Array.from({ length: 30 }, (_, i) => `row ${i + 1}`).join("\n");
-    const t = new Transcript({ look, width: () => 60, commit: (rows) => out.push(...rows.map(stripAnsi)), read: (p) => (p === "big.txt" ? file : undefined) });
-    t.push({ agent: "agent", time: 0, event: { type: "tool_call", id: "e", name: "edit", input: { path: "big.txt", old_text: "row 20", new_text: "row twenty" } } });
-    assert.equal(t.hunks("e").flat().find((r) => r.op === "-").old, 20);
+    const t = new Transcript({
+      look,
+      width: () => 60,
+      commit: (rows) => out.push(...rows.map(stripAnsi)),
+      read: (p) => (p === "big.txt" ? file : undefined),
+    });
+    t.push({
+      agent: "agent",
+      time: 0,
+      event: { type: "tool_call", id: "e", name: "edit", input: { path: "big.txt", old_text: "row 20", new_text: "row twenty" } },
+    });
+    assert.equal(
+      t
+        .hunks("e")
+        .flat()
+        .find((r) => r.op === "-").old,
+      20,
+    );
     t.push({ agent: "agent", time: 5, event: { type: "tool_result", id: "e", name: "edit", output: "ok", isError: false } });
-    assert.deepEqual(out.slice(2, 5).map((r) => r.trimEnd()), ["  ⎿  17 17   row 17", "     18 18   row 18", "     19 19   row 19"]);
+    assert.deepEqual(
+      out.slice(2, 5).map((r) => r.trimEnd()),
+      ["  ⎿  17 17   row 17", "     18 18   row 18", "     19 19   row 19"],
+    );
     assert.match(out[5], /^ {5}20 {4}− row 20/);
   });
 
@@ -75,7 +96,10 @@ describe("tui transcript", () => {
     feed({ type: "text", delta: "```js\nconst a = 1;\n\nconst b = 2;\n" });
     assert.equal(out.length, 0);
     feed({ type: "text", delta: "```\n\nafter" });
-    assert.deepEqual(out.map((r) => r.trimEnd()), ["", "● ```js", "  const a = 1;", "", "  const b = 2;", "  ```"]);
+    assert.deepEqual(
+      out.map((r) => r.trimEnd()),
+      ["", "● ```js", "  const a = 1;", "", "  const b = 2;", "  ```"],
+    );
     assert.ok(t.active);
   });
 
@@ -106,7 +130,10 @@ describe("tui transcript", () => {
     const { t, out } = setup();
     t.push({ agent: "agent/research#1", time: 0, event: { type: "text", delta: "hidden" } });
     t.push({ agent: "agent", time: 0, event: { type: "user", content: [{ type: "text", text: "also this" }], steer: true } });
-    assert.deepEqual(out.map((r) => r.trimEnd()), ["", "❯ also this                                           steer"]);
+    assert.deepEqual(
+      out.map((r) => r.trimEnd()),
+      ["", "❯ also this                                           steer"],
+    );
   });
 
   test("each reply carries one marker; a new reply after a tool call gets its own", () => {
@@ -118,7 +145,10 @@ describe("tui transcript", () => {
     feed({ type: "text", delta: "Three." });
     assert.deepEqual(t.live(60, 0).map(stripAnsi), ["", "● Three."]);
     feed({ type: "done", stopReason: "end_turn", turns: 2 });
-    assert.deepEqual(out.filter((r) => /^\S/.test(r) && !r.startsWith("─")).map((r) => r.trimEnd()), ["● One.", "● Read a  1 line", "● Three."]);
+    assert.deepEqual(
+      out.filter((r) => /^\S/.test(r) && !r.startsWith("─")).map((r) => r.trimEnd()),
+      ["● One.", "● Read a  1 line", "● Three."],
+    );
   });
 
   test("an error ends running cards", () => {

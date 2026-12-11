@@ -14,7 +14,18 @@ export function truncate(text: string, max = 30_000): string {
 }
 
 export const IGNORED_DIRS = new Set([
-  ".git", "node_modules", "dist", "build", "out", ".next", "__pycache__", ".venv", "venv", "target", ".idea", ".vscode",
+  ".git",
+  "node_modules",
+  "dist",
+  "build",
+  "out",
+  ".next",
+  "__pycache__",
+  ".venv",
+  "venv",
+  "target",
+  ".idea",
+  ".vscode",
 ]);
 
 /** Walks stop this deep: an executor that reports a linked dir as a plain dir could loop forever. */
@@ -37,7 +48,14 @@ async function* walkFrom(exec: Executor, dir: string, signal: AbortSignal, depth
     const full = pathOf(exec).join(dir, e.name);
     // A link may lead outside the working directory: skip it unless resolve() allows it. Without
     // the symlink flag every entry is checked.
-    if (e.symlink !== false && !(await exec.resolve(full).then(() => true, () => false))) continue;
+    if (
+      e.symlink !== false &&
+      !(await exec.resolve(full).then(
+        () => true,
+        () => false,
+      ))
+    )
+      continue;
     if (e.dir) {
       // Not into a dir flagged as a link (it could loop; an inside target is walked where it is).
       // An unflagged linked dir is entered, so the depth cap ends any loop.

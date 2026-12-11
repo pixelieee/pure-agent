@@ -17,7 +17,16 @@ function fakeProvider(name = "fake") {
     requests,
     async sample(req) {
       requests.push({ ...req, messages: structuredClone(req.messages) });
-      return { id: "m", type: "message", role: "assistant", model: req.model, content: [{ type: "text", text: `ok ${req.model}` }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
+      return {
+        id: "m",
+        type: "message",
+        role: "assistant",
+        model: req.model,
+        content: [{ type: "text", text: `ok ${req.model}` }],
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
     },
   };
 }

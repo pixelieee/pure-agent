@@ -51,7 +51,13 @@ describe("tui terminal", () => {
     a.start();
     a.proc.emit("exit", 0);
     assert.ok(a.output.written.endsWith(modes("linux").disable));
-    for (const [platform, sig] of [["linux", "SIGTERM"], ["linux", "SIGINT"], ["linux", "SIGHUP"], ["win32", "SIGBREAK"], ["win32", "SIGINT"]]) {
+    for (const [platform, sig] of [
+      ["linux", "SIGTERM"],
+      ["linux", "SIGINT"],
+      ["linux", "SIGHUP"],
+      ["win32", "SIGBREAK"],
+      ["win32", "SIGINT"],
+    ]) {
       const b = setup({ platform });
       b.start();
       b.proc.emit(sig, sig);
@@ -93,11 +99,20 @@ describe("tui terminal", () => {
     t.input.emit("data", zhong.subarray(0, 1));
     t.input.emit("data", zhong.subarray(1));
     t.input.emit("data", Buffer.from("\x1b"));
-    assert.deepEqual(t.events.map((e) => e.name), ["中"]);
+    assert.deepEqual(
+      t.events.map((e) => e.name),
+      ["中"],
+    );
     ctx.mock.timers.tick(4);
-    assert.deepEqual(t.events.map((e) => e.name), ["中"]);
+    assert.deepEqual(
+      t.events.map((e) => e.name),
+      ["中"],
+    );
     ctx.mock.timers.tick(1);
-    assert.deepEqual(t.events.map((e) => e.name), ["中", "escape"]);
+    assert.deepEqual(
+      t.events.map((e) => e.name),
+      ["中", "escape"],
+    );
     t.term.stop();
   });
 
@@ -160,7 +175,13 @@ describe("tui terminal", () => {
   });
 
   test("the keyboard query: kitty or modifyOtherKeys replies mean enhanced, DA1 alone legacy", () => {
-    for (const [reply, want] of [["\x1b[?1u\x1b[?62;c", "enhanced"], ["\x1b[>4;2m\x1b[?62;c", "enhanced"], ["\x1b[?0u\x1b[>4;0m\x1b[?62;c", "legacy"], ["\x1b[?62;c", "legacy"], ["", "unknown"]]) {
+    for (const [reply, want] of [
+      ["\x1b[?1u\x1b[?62;c", "enhanced"],
+      ["\x1b[>4;2m\x1b[?62;c", "enhanced"],
+      ["\x1b[?0u\x1b[>4;0m\x1b[?62;c", "legacy"],
+      ["\x1b[?62;c", "legacy"],
+      ["", "unknown"],
+    ]) {
       const t = setup();
       t.start();
       t.term.queryKeyboard();

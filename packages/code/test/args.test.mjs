@@ -16,8 +16,14 @@ describe("cli args", () => {
   });
 
   test("tools, approvals, turns and pass-through variables", () => {
-    assert.deepEqual(parseTools(undefined).map((t) => t.name), ["read", "write", "edit", "shell"]);
-    assert.deepEqual(parseTools("read, grep").map((t) => t.name), ["read", "grep"]);
+    assert.deepEqual(
+      parseTools(undefined).map((t) => t.name),
+      ["read", "write", "edit", "shell"],
+    );
+    assert.deepEqual(
+      parseTools("read, grep").map((t) => t.name),
+      ["read", "grep"],
+    );
     assert.deepEqual(parseTools("read,none"), []);
     assert.throws(() => parseTools("read,toString"), /unknown tool "toString" \(available: /);
     assert.deepEqual([...parseAllow(false, undefined)], ["read"]);

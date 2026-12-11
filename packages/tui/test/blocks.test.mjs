@@ -2,8 +2,24 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
   editHunks,
-  assistantText, createTheme, duration, errorBlock, glyphs, interruptNotice, lineDiff, safe, shortcutsSheet, statusLine, stringWidth, stripAnsi,
-  thinkingBlock, tokenCount, toolCard, turnFooter, userBlock, wordWrap,
+  assistantText,
+  createTheme,
+  duration,
+  errorBlock,
+  glyphs,
+  interruptNotice,
+  lineDiff,
+  safe,
+  shortcutsSheet,
+  statusLine,
+  stringWidth,
+  stripAnsi,
+  thinkingBlock,
+  tokenCount,
+  toolCard,
+  turnFooter,
+  userBlock,
+  wordWrap,
 } from "../dist/index.js";
 
 const plain = { theme: createTheme("none", 0), glyphs: glyphs("unicode") };
@@ -17,7 +33,7 @@ const SHELL = { name: "shell", input: { command: "npm test" }, state: "ok", ms: 
 
 describe("tui blocks", () => {
   test("the user band spans the width, pads a row above and below, and wraps CJK text by cells", () => {
-    const rows = userBlock("在 hello.txt 末尾加一行 \"pure\"，然后运行 git diff", 30, dark);
+    const rows = userBlock('在 hello.txt 末尾加一行 "pure"，然后运行 git diff', 30, dark);
     assert.ok(rows.length > 3);
     for (const r of rows) {
       assert.equal(stringWidth(r), 30);
@@ -54,13 +70,19 @@ describe("tui blocks", () => {
     assert.deepEqual(wordWrap(s, 14), ["我们先读取文", "件，然后运行测", "试。结果（全部", "通过）」很好！", "对吗？"]);
     assert.deepEqual(wordWrap("一二三四、五六", 8), ["一二三", "四、五六"]);
     assert.deepEqual(wordWrap("中文中文!", 8), ["中文中", "文!"], "ASCII marks after CJK too");
-    for (const w of [6, 7, 8, 9, 10, 11, 12, 13]) for (const row of wordWrap(s, w).slice(1)) assert.ok(!/^[，。、）」！？]/.test(row), `${w}: ${row}`);
+    for (const w of [6, 7, 8, 9, 10, 11, 12, 13])
+      for (const row of wordWrap(s, w).slice(1)) assert.ok(!/^[，。、）」！？]/.test(row), `${w}: ${row}`);
     assert.deepEqual(wordWrap("ab 。。。", 4), ["ab", "。。", "。"], "no character to take along: the mark starts the row");
   });
 
   test("model text cannot carry escape sequences", () => {
     const evil = "ok\x1b]52;c;aGk=\x07 \x1b[2J‮\r\n\tdone";
-    for (const rows of [assistantText(evil, 60, plain), userBlock(evil, 60, plain), errorBlock(evil, 60, plain), toolCard({ ...SHELL, output: evil }, 60, plain)])
+    for (const rows of [
+      assistantText(evil, 60, plain),
+      userBlock(evil, 60, plain),
+      errorBlock(evil, 60, plain),
+      toolCard({ ...SHELL, output: evil }, 60, plain),
+    ])
       assert.doesNotMatch(rows.join(""), /\x1b(?!\[[0-9;]*m)/, "only style sequences");
     assert.equal(safe("a\tb\r\nc​"), "a    b\nc\\u200b");
   });
@@ -72,7 +94,10 @@ describe("tui blocks", () => {
 
   test("an edit card shows its diff stat, duration and tinted diff", () => {
     const rows = toolCard(EDIT, 60, dark);
-    assert.deepEqual(text(rows).map((r) => r.trimEnd()), ["● Edit hello.txt  +1 −0  0.4s", "  ⎿   1  1   hello", "         2 + pure"]);
+    assert.deepEqual(
+      text(rows).map((r) => r.trimEnd()),
+      ["● Edit hello.txt  +1 −0  0.4s", "  ⎿   1  1   hello", "         2 + pure"],
+    );
     assert.match(rows[2], /\x1b\[48;2;18;38;26m/, "added line tinted");
     assert.match(rows[0], /\x1b\[38;2;95;215;135m●/, "done bullet in the success colour");
   });
@@ -80,12 +105,29 @@ describe("tui blocks", () => {
   test("edit hunks carry the file's line numbers and 3 lines of context", () => {
     const file = Array.from({ length: 20 }, (_, i) => `l${i + 1}`).join("\r\n") + "\r\n";
     const hunks = editHunks("edit", { old_text: "l10\nl11", new_text: "ten\nl11\nl11b" }, file);
-    assert.deepEqual(hunks.flat().map((r) => `${r.old ?? ""}/${r.new ?? ""}${r.op}${r.text}`), [
-      "7/7 l7", "8/8 l8", "9/9 l9", "10/-l10", "/10+ten", "11/11 l11", "/12+l11b", "12/13 l12", "13/14 l13", "14/15 l14",
-    ]);
-    assert.deepEqual(editHunks("edit", { old_text: "l1", new_text: "one" }, "l1\nl2").flat().map((r) => r.text), ["l1", "one", "l2"]);
-    assert.deepEqual(editHunks("edit", { old_text: "zz", new_text: "y" }, file).flat().map((r) => r.old ?? r.new), [1, 1], "not found: numbered from 1");
-    assert.deepEqual(editHunks("write", { content: "a\nB\n" }, "a\nb\n").flat().map((r) => r.op), [" ", "-", "+"]);
+    assert.deepEqual(
+      hunks.flat().map((r) => `${r.old ?? ""}/${r.new ?? ""}${r.op}${r.text}`),
+      ["7/7 l7", "8/8 l8", "9/9 l9", "10/-l10", "/10+ten", "11/11 l11", "/12+l11b", "12/13 l12", "13/14 l13", "14/15 l14"],
+    );
+    assert.deepEqual(
+      editHunks("edit", { old_text: "l1", new_text: "one" }, "l1\nl2")
+        .flat()
+        .map((r) => r.text),
+      ["l1", "one", "l2"],
+    );
+    assert.deepEqual(
+      editHunks("edit", { old_text: "zz", new_text: "y" }, file)
+        .flat()
+        .map((r) => r.old ?? r.new),
+      [1, 1],
+      "not found: numbered from 1",
+    );
+    assert.deepEqual(
+      editHunks("write", { content: "a\nB\n" }, "a\nb\n")
+        .flat()
+        .map((r) => r.op),
+      [" ", "-", "+"],
+    );
     const card = toolCard({ ...EDIT, hunks: hunks }, 60, plain);
     assert.match(text(card)[1], /^ {2}⎿ {3}7 {2}7 {3}l7$/);
   });
@@ -119,37 +161,90 @@ describe("tui blocks", () => {
   });
 
   test("no row is wider than the width, at any width", () => {
-    const long = { name: "shell", input: { command: "echo " + "很长的命令 ".repeat(30) }, state: "ok", ms: 10, output: "Exit code: 0\n\nstdout:\n" + "输出 ".repeat(80) };
+    const long = {
+      name: "shell",
+      input: { command: "echo " + "很长的命令 ".repeat(30) },
+      state: "ok",
+      ms: 10,
+      output: "Exit code: 0\n\nstdout:\n" + "输出 ".repeat(80),
+    };
     for (const w of [20, 40, 79, 119])
-      for (const rows of [toolCard(long, w, dark), toolCard(EDIT, w, dark), userBlock("字".repeat(100), w, dark), assistantText("字".repeat(100), w, dark)])
+      for (const rows of [
+        toolCard(long, w, dark),
+        toolCard(EDIT, w, dark),
+        userBlock("字".repeat(100), w, dark),
+        assistantText("字".repeat(100), w, dark),
+      ])
         for (const r of rows) assert.ok(stringWidth(r) <= w, `${w}: ${stripAnsi(r)}`);
   });
 
   test("interrupt notice and turn footer", () => {
     assert.deepEqual(text(interruptNotice(plain)), ["  ⎿  Interrupted · tell pure what to do instead"]);
     assert.deepEqual(text(turnFooter({ ms: 24500, files: 1, commands: 2 }, plain)), ["── 24.5s · 1 file · 2 commands ──"]);
-    assert.deepEqual(text(turnFooter({ ms: 73000, files: 0, commands: 1 }, plain, 30)), ["── 1m 13s · 1 command ────────"], "a rule across the width");
+    assert.deepEqual(
+      text(turnFooter({ ms: 73000, files: 0, commands: 1 }, plain, 30)),
+      ["── 1m 13s · 1 command ────────"],
+      "a rule across the width",
+    );
     assert.equal(stringWidth(turnFooter({ ms: 73000, files: 3, commands: 12 }, dark, 20)[0]), 20, "cut short to the width");
     const [row] = turnFooter({ ms: 400, files: 0, commands: 0 }, dark, 20);
     assert.match(row, /^\x1b\[38;2;58;58;58m──\x1b\[39m\x1b\[38;2;138;138;138m 0\.4s /, "the line in the rule colour, the summary muted");
   });
 
   test("line diff keeps common lines", () => {
-    assert.deepEqual(lineDiff("a\nb\nc\n", "a\nB\nc\n").map((d) => d.op + d.text), [" a", "-b", "+B", " c"]);
+    assert.deepEqual(
+      lineDiff("a\nb\nc\n", "a\nB\nc\n").map((d) => d.op + d.text),
+      [" a", "-b", "+B", " c"],
+    );
   });
 });
 
 // Hints as an app passes them (Pure Code's come from its keymap).
 const BUSY = [
-  [["enter", "queue"], ["ctrl+enter", "steer"], ["alt+enter", "interrupt & send"], ["esc", "stop"]],
-  [["enter", "queue"], ["ctrl+enter", "steer"], ["alt+enter", "interrupt"], ["esc", "stop"]],
-  [["enter", "queue"], ["ctrl+enter", "steer"], ["esc", "stop"]],
+  [
+    ["enter", "queue"],
+    ["ctrl+enter", "steer"],
+    ["alt+enter", "interrupt & send"],
+    ["esc", "stop"],
+  ],
+  [
+    ["enter", "queue"],
+    ["ctrl+enter", "steer"],
+    ["alt+enter", "interrupt"],
+    ["esc", "stop"],
+  ],
+  [
+    ["enter", "queue"],
+    ["ctrl+enter", "steer"],
+    ["esc", "stop"],
+  ],
 ];
-const BUSY_LEGACY = [[["enter", "queue"], ["alt+enter", "interrupt & send"], ["esc", "stop"]], [["enter", "queue"], ["esc", "stop"]]];
+const BUSY_LEGACY = [
+  [
+    ["enter", "queue"],
+    ["alt+enter", "interrupt & send"],
+    ["esc", "stop"],
+  ],
+  [
+    ["enter", "queue"],
+    ["esc", "stop"],
+  ],
+];
 const SHEET = [
-  ["enter", "send · queue if busy"], ["ctrl+enter", "steer if busy"], ["alt+enter", "interrupt & send"], ["shift+enter", "newline"],
-  ["esc", "interrupt"], ["↑", "history · edit queued"], ["/", "commands"], ["shift+tab", "cycle mode"], ["alt+m", "cycle mode"],
-  ["alt+e", "effort"], ["ctrl+o", "expand output"], ["ctrl+c", "clear · twice to exit"], ["ctrl+l", "redraw"], ["ctrl+d", "exit"],
+  ["enter", "send · queue if busy"],
+  ["ctrl+enter", "steer if busy"],
+  ["alt+enter", "interrupt & send"],
+  ["shift+enter", "newline"],
+  ["esc", "interrupt"],
+  ["↑", "history · edit queued"],
+  ["/", "commands"],
+  ["shift+tab", "cycle mode"],
+  ["alt+m", "cycle mode"],
+  ["alt+e", "effort"],
+  ["ctrl+o", "expand output"],
+  ["ctrl+c", "clear · twice to exit"],
+  ["ctrl+l", "redraw"],
+  ["ctrl+d", "exit"],
 ];
 
 describe("tui status line", () => {
@@ -188,7 +283,10 @@ describe("tui status line", () => {
 
   test("formatting", () => {
     assert.deepEqual([999, 14_300, 143_000, 1_250_000].map(tokenCount), ["999", "14.3k", "143k", "1.3M"]);
-    assert.deepEqual([400, 24_500, 73_000, 7_500_000].map((ms) => duration(ms)), ["0.4s", "24.5s", "1m 13s", "2h 5m"]);
+    assert.deepEqual(
+      [400, 24_500, 73_000, 7_500_000].map((ms) => duration(ms)),
+      ["0.4s", "24.5s", "1m 13s", "2h 5m"],
+    );
   });
 
   test("the shortcuts sheet uses as many columns as fit", () => {

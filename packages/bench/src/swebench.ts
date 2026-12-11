@@ -81,19 +81,45 @@ export async function runSwebench(instances: SweInstance[], opts: BenchOptions &
   await pool(todo, opts.concurrency ?? 1, async (inst) => {
     const dir = path.join(opts.outDir, "trajs", safeName(inst.instance_id));
     const r: TrialResult = {
-      bench: "swebench", task: inst.instance_id, model: spec.model, effort: spec.effort, trial: 1,
-      stopReason: "error", turns: 0, usage: zeroUsage(), durationMs: 0, score: null, passed: null, final: "", dir, artifacts: [],
+      bench: "swebench",
+      task: inst.instance_id,
+      model: spec.model,
+      effort: spec.effort,
+      trial: 1,
+      stopReason: "error",
+      turns: 0,
+      usage: zeroUsage(),
+      durationMs: 0,
+      score: null,
+      passed: null,
+      final: "",
+      dir,
+      artifacts: [],
     };
     opts.log?.(`▶ ${inst.instance_id}`);
     let ex: ContainerExecutor | undefined;
     try {
       ex = await sandbox.start(checkImageRef(swebenchImage(inst)), { workdir: "/testbed" });
-      const a = await attempt({ label: inst.instance_id, dir, executor: ex, task: swebenchTask(inst), spec, maxTurns: opts.maxTurns, timeoutSec: opts.timeoutSec ?? 3600, client: opts.client, onEvent: opts.onEvent });
+      const a = await attempt({
+        label: inst.instance_id,
+        dir,
+        executor: ex,
+        task: swebenchTask(inst),
+        spec,
+        maxTurns: opts.maxTurns,
+        timeoutSec: opts.timeoutSec ?? 3600,
+        client: opts.client,
+        onEvent: opts.onEvent,
+      });
       r.durationMs = a.durationMs;
-      if (a.run) Object.assign(r, { stopReason: a.timedOut ? "interrupted" : a.run.stopReason, turns: a.run.turns, usage: a.run.usage, final: a.run.result });
+      if (a.run)
+        Object.assign(r, { stopReason: a.timedOut ? "interrupted" : a.run.stopReason, turns: a.run.turns, usage: a.run.usage, final: a.run.result });
       if (a.error) r.error = a.error;
       // Against the task's base commit, not HEAD, so work the agent committed is in the patch too.
-      const diff = await ex.exec(`git -c core.fileMode=false add -A && git -c core.fileMode=false diff --cached --no-color ${shq(inst.base_commit)}`, { timeoutMs: 120_000 });
+      const diff = await ex.exec(
+        `git -c core.fileMode=false add -A && git -c core.fileMode=false diff --cached --no-color ${shq(inst.base_commit)}`,
+        { timeoutMs: 120_000 },
+      );
       const patch = diff.exitCode === 0 ? diff.stdout : "";
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, "model.patch"), patch);
@@ -109,10 +135,15 @@ export async function runSwebench(instances: SweInstance[], opts: BenchOptions &
     }
     writeJson(path.join(dir, "result.json"), { ...r, artifacts: undefined });
     results.push(r);
-    opts.log?.(`${r.error ? "✗" : "✓"} ${inst.instance_id} · ${r.turns} turns · patch ${r.artifacts[0]?.content.length ?? 0} bytes${r.error ? ` — ${r.error}` : ""}`);
+    opts.log?.(
+      `${r.error ? "✗" : "✓"} ${inst.instance_id} · ${r.turns} turns · patch ${r.artifacts[0]?.content.length ?? 0} bytes${r.error ? ` — ${r.error}` : ""}`,
+    );
   });
 
-  writeJson(path.join(opts.outDir, "results.json"), results.map((x) => ({ ...x, artifacts: undefined })));
+  writeJson(
+    path.join(opts.outDir, "results.json"),
+    results.map((x) => ({ ...x, artifacts: undefined })),
+  );
   return results;
 }
 

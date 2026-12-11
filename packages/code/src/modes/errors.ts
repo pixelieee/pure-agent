@@ -24,7 +24,12 @@ export function describeError(ctx: Pick<ModeContext, "session" | "interactive" |
   const kind = anthropicFailure(err);
   const { message } = err as Error;
   if (kind === "authentication") {
-    const fix = credentials === "ant profile" ? "the `ant auth login` profile was rejected; run `ant auth login` again" : credentials ? `check ${credentials}` : FIX_CREDENTIALS;
+    const fix =
+      credentials === "ant profile"
+        ? "the `ant auth login` profile was rejected; run `ant auth login` again"
+        : credentials
+          ? `check ${credentials}`
+          : FIX_CREDENTIALS;
     return `authentication failed at ${host} — ${fix}`;
   }
   if (kind === "connection") return `cannot reach ${host} (${message}) — check ANTHROPIC_BASE_URL and the network`;

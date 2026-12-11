@@ -29,7 +29,14 @@ function fakeTty(cols, rows, sync = true) {
     cursor: () => ({ x: buffer().cursorX, y: buffer().cursorY }),
     /** The last column of the visible rows stays empty: writing there leaves conhost in a pending wrap. */
     lastColumnEmpty: () =>
-      Array.from({ length: term.rows }, (_, y) => buffer().getLine(buffer().baseY + y).getCell(term.cols - 1).getChars() === "").every(Boolean),
+      Array.from(
+        { length: term.rows },
+        (_, y) =>
+          buffer()
+            .getLine(buffer().baseY + y)
+            .getCell(term.cols - 1)
+            .getChars() === "",
+      ).every(Boolean),
   };
 }
 const trimEnd = (rows) => {
@@ -91,7 +98,8 @@ describe("tui screen", () => {
     t.screen.render(rows);
     await t.settle();
     const cells = (y) => t.term.buffer.active.getLine(y);
-    for (let y = 0; y < rows.length; y++) assert.equal(cells(y).getCell(29).getChars(), y === 0 ? "╮" : y === 4 ? "╯" : "│", trimEnd(t.view()).join("\n"));
+    for (let y = 0; y < rows.length; y++)
+      assert.equal(cells(y).getCell(29).getChars(), y === 0 ? "╮" : y === 4 ? "╯" : "│", trimEnd(t.view()).join("\n"));
     assert.match(t.view()[3], /│ col4    END +│/, "a tab runs to the next stop instead of vanishing");
   });
 
@@ -110,7 +118,10 @@ describe("tui screen", () => {
     t.screen.render(["top", wide, "bottom"], { row: 2, col: 3 });
     t.screen.render(["TOP", wide, "BOTTOM"], { row: 2, col: 3 });
     await t.settle();
-    assert.deepEqual(trimEnd(t.view()).map((r) => r.replace(/\u00ad/g, "")), ["TOP", "x".repeat(19), "BOTTOM"]);
+    assert.deepEqual(
+      trimEnd(t.view()).map((r) => r.replace(/\u00ad/g, "")),
+      ["TOP", "x".repeat(19), "BOTTOM"],
+    );
     assert.deepEqual(t.cursor(), { x: 3, y: 2 });
   });
 
@@ -168,13 +179,21 @@ describe("tui screen", () => {
 
   test("a live region taller than the screen shows its bottom rows", async () => {
     const t = fakeTty(30, 4);
-    t.screen.render(Array.from({ length: 10 }, (_, i) => `row ${i}`), { row: 9, col: 0 });
+    t.screen.render(
+      Array.from({ length: 10 }, (_, i) => `row ${i}`),
+      { row: 9, col: 0 },
+    );
     await t.settle();
     assert.deepEqual(t.view(), ["row 6", "row 7", "row 8", "row 9"]);
     assert.deepEqual(trimEnd(t.all()), ["row 6", "row 7", "row 8", "row 9"], "nothing pushed into scrollback");
   });
 
-  for (const [from, to] of [[80, 40], [40, 120], [120, 30], [80, 79]])
+  for (const [from, to] of [
+    [80, 40],
+    [40, 120],
+    [120, 30],
+    [80, 79],
+  ])
     test(`resize ${from} -> ${to}: no ghost rows, nothing committed twice, earlier output kept`, async (ctx) => {
       const t = fakeTty(from, 30); // tall enough that the reflowed region stays on screen
       const g = glyphs("unicode");
@@ -202,9 +221,15 @@ describe("tui screen", () => {
       assert.equal(all.filter((r) => r.includes("Box")).length, 1, all.join("\n"));
       assert.ok(all[0].startsWith("PS C:\\> pure"), "output from before the TUI started is kept");
       const view = trimEnd(t.view());
-      assert.deepEqual(view.slice(-6).map((r) => r.length > 0), [true, true, true, true, true, true]);
+      assert.deepEqual(
+        view.slice(-6).map((r) => r.length > 0),
+        [true, true, true, true, true, true],
+      );
       assert.ok(view.at(-1) === "status" && view.at(-6) === "⠋ Working", view.join("\n"));
-      assert.ok(view.slice(-5, -1).every((r) => stringWidth(r) === to - 1), "box drawn at the new width");
+      assert.ok(
+        view.slice(-5, -1).every((r) => stringWidth(r) === to - 1),
+        "box drawn at the new width",
+      );
       assert.deepEqual(t.cursor(), { x: 3, y: view.length - 1 });
     });
 

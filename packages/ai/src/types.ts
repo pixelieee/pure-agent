@@ -125,7 +125,4 @@ export interface ToolDefinition {
 }
 
 /** What a provider streams while it samples a turn. */
-export type ModelEvent =
-  | { type: "text"; delta: string }
-  | { type: "thinking"; delta: string }
-  | { type: "retry"; reason: string };
+export type ModelEvent = { type: "text"; delta: string } | { type: "thinking"; delta: string } | { type: "retry"; reason: string };

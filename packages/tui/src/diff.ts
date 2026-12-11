@@ -49,7 +49,13 @@ export function parseUnified(text: string): { file: string; rows: DiffRow[] }[] 
     else if (/^diff --git /.test(line)) file = line.replace(/^diff --git a\/.* b\//, "");
     else if (out.length && /^[ +-]/.test(line)) {
       const op = line[0] as DiffRow["op"];
-      out[out.length - 1].rows.push(op === " " ? { op, text: line.slice(1), old: o++, new: n++ } : op === "-" ? { op, text: line.slice(1), old: o++ } : { op, text: line.slice(1), new: n++ });
+      out[out.length - 1].rows.push(
+        op === " "
+          ? { op, text: line.slice(1), old: o++, new: n++ }
+          : op === "-"
+            ? { op, text: line.slice(1), old: o++ }
+            : { op, text: line.slice(1), new: n++ },
+      );
     }
   }
   return out.filter((h) => h.rows.length);
@@ -92,7 +98,9 @@ export function diffView(hunks: DiffRow[][], width: number, { theme: t, glyphs: 
       const add = r.op === "+";
       const bg: BgToken = add ? "diffAddBg" : "diffDelBg";
       // One deleted row followed by one added row (or the reverse): mark the words that changed.
-      const pair = add ? rows[i - 1]?.op === "-" && rows[i - 2]?.op !== "-" && rows[i + 1]?.op !== "+" && rows[i - 1] : rows[i + 1]?.op === "+" && rows[i - 1]?.op !== "-" && rows[i + 2]?.op !== "+" && rows[i + 1];
+      const pair = add
+        ? rows[i - 1]?.op === "-" && rows[i - 2]?.op !== "-" && rows[i + 1]?.op !== "+" && rows[i - 1]
+        : rows[i + 1]?.op === "+" && rows[i - 1]?.op !== "-" && rows[i + 2]?.op !== "+" && rows[i + 1];
       let body = paint.line(text);
       if (pair) {
         const other = truncate(safe(pair.text), room, g.ellipsis);

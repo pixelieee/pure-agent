@@ -7,5 +7,6 @@ export const thinking: SlashCommand = {
   summary: "how thinking shows: in full, its latest lines, or hidden (saved)",
   whileBusy: true,
   open: (ui, arg) => !!ui.thinking && (ui.thinking(arg), true),
-  run: ({ opt, out }) => out.print(c.gray(opt["no-thinking"] ? "thinking is off (--no-thinking)" : "thinking streams here as it happens; --no-thinking turns it off")),
+  run: ({ opt, out }) =>
+    out.print(c.gray(opt["no-thinking"] ? "thinking is off (--no-thinking)" : "thinking streams here as it happens; --no-thinking turns it off")),
 };

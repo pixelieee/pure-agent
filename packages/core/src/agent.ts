@@ -101,8 +101,7 @@ const gatesOf = new WeakMap<object, readonly Gate[]>();
  * Separately, a copied tool (`{ ...tool }`) evaluates asTool()'s `permission` getter once, so the
  * copy keeps that permission even if tools are added to the agent later.
  */
-const callerGates = (ctx: ToolContext): readonly Gate[] =>
-  (ctx as GatedContext)[GATES] ?? gatesOf.get(ctx.attach) ?? gatesOf.get(ctx.emit) ?? [];
+const callerGates = (ctx: ToolContext): readonly Gate[] => (ctx as GatedContext)[GATES] ?? gatesOf.get(ctx.attach) ?? gatesOf.get(ctx.emit) ?? [];
 
 /** The highest permission among `tools`; a missing or unknown permission counts as "exec". */
 function highest(tools: readonly Tool[]): Permission {

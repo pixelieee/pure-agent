@@ -19,12 +19,15 @@ export interface SessionMeta {
   turns: number;
 }
 
-
 /** The folder for one project: its base name plus a short hash of the full path, so it is readable and unique. */
 export function projectDir(home: string, cwd: string): string {
   const abs = path.resolve(cwd);
   const key = process.platform === "win32" ? abs.toLowerCase() : abs;
-  const name = path.basename(abs).replace(/[^\w.-]+/g, "-").slice(0, 40) || "root";
+  const name =
+    path
+      .basename(abs)
+      .replace(/[^\w.-]+/g, "-")
+      .slice(0, 40) || "root";
   return path.join(home, "sessions", `${name}-${createHash("sha256").update(key).digest("hex").slice(0, 8)}`);
 }
 
@@ -35,13 +38,16 @@ const firstPrompt = (log: readonly LogEvent[]): string => {
   const u = log.find((e) => e.type === "user");
   if (!u || u.type !== "user") return "";
   const c = u.content;
-  const text = typeof c === "string" ? c : (c.find((b) => b.type === "text") as { text?: string } | undefined)?.text ?? "";
+  const text = typeof c === "string" ? c : ((c.find((b) => b.type === "text") as { text?: string } | undefined)?.text ?? "");
   return text.replace(/\s+/g, " ").trim().slice(0, 200);
 };
 
 export class SessionStore {
   readonly dir: string;
-  constructor(readonly home: string, readonly cwd: string) {
+  constructor(
+    readonly home: string,
+    readonly cwd: string,
+  ) {
     this.dir = projectDir(home, cwd);
   }
 
@@ -55,7 +61,12 @@ export class SessionStore {
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(this.file(id), toJSONL(log), { mode: 0o600 });
     const meta: SessionMeta = {
-      id, cwd: path.resolve(this.cwd), title: firstPrompt(log), model, created, updated: Date.now(),
+      id,
+      cwd: path.resolve(this.cwd),
+      title: firstPrompt(log),
+      model,
+      created,
+      updated: Date.now(),
       turns: log.filter((e) => e.type === "done").length,
     };
     fs.writeFileSync(path.join(this.dir, `${id}.meta.json`), JSON.stringify(meta) + "\n", { mode: 0o600 });

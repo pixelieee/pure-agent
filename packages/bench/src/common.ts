@@ -1,6 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
-import { Agent, toJSONL, type AgentOptions, type Effort, type Envelope, type Executor, type StopReason, type Tool, type Usage } from "@pure-agent/core";
+import {
+  Agent,
+  toJSONL,
+  type AgentOptions,
+  type Effort,
+  type Envelope,
+  type Executor,
+  type StopReason,
+  type Tool,
+  type Usage,
+} from "@pure-agent/core";
 import type { Sandbox } from "./executors/docker.js";
 
 /** The model client the agent uses. Tests pass a scripted fake; unset, the agent makes its own. */

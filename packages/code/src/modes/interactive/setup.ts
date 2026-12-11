@@ -6,9 +6,7 @@ import { credentialsFile, KEY_VARS, type SetupProvider } from "../../config/cred
 
 const NAMES: Record<SetupProvider, string> = { ark: "Volcengine Ark", openai: "OpenAI", anthropic: "Anthropic" };
 
-export type SetupResult =
-  | { kind: "env"; provider: SetupProvider }
-  | { kind: "key"; provider: SetupProvider; key: string; save: boolean };
+export type SetupResult = { kind: "env"; provider: SetupProvider } | { kind: "key"; provider: SetupProvider; key: string; save: boolean };
 
 /** The setup, drawn and driven like the other pickers. `done` gets the answer, or null to quit. */
 export class Setup {
@@ -38,7 +36,10 @@ export class Setup {
       note: "step 1 of 2",
       filter: false,
       items: (Object.keys(KEY_VARS) as SetupProvider[]).map((p) => ({ value: p, label: NAMES[p], description: KEY_VARS[p] })),
-      keys: [["↑↓", "select"], ["enter", "choose"]],
+      keys: [
+        ["↑↓", "select"],
+        ["enter", "choose"],
+      ],
     });
   }
 
@@ -53,7 +54,10 @@ export class Setup {
         { value: "session", label: "Paste it now, for this session only", description: "nothing is written to disk" },
         { value: "save", label: "Paste it now and save it", description: `to ~/.pure, ${this.private}` },
       ],
-      keys: [["↑↓", "select"], ["enter", "choose"]],
+      keys: [
+        ["↑↓", "select"],
+        ["enter", "choose"],
+      ],
     });
   }
 
@@ -93,7 +97,19 @@ export class Setup {
     const field = `  ${t.fg("muted", "Key:")} ${dots}${this.key ? t.fg("muted", `  ${this.key.length} characters`) : t.fg("muted", "paste it here (hidden)")}`;
     const where = this.save ? `it will be saved to ${credentialsFile(this.home)}, ${this.private}` : "it is kept in memory for this session only";
     return {
-      lines: ["  " + t.bold(`Paste your ${KEY_VARS[this.provider]}`), field, "  " + t.fg("muted", where), "  " + hints([["enter", "continue"], ["esc", "back"]], this.look)],
+      lines: [
+        "  " + t.bold(`Paste your ${KEY_VARS[this.provider]}`),
+        field,
+        "  " + t.fg("muted", where),
+        "  " +
+          hints(
+            [
+              ["enter", "continue"],
+              ["esc", "back"],
+            ],
+            this.look,
+          ),
+      ],
       cursor: { row: 1, col: 7 + dots.length },
     };
   }

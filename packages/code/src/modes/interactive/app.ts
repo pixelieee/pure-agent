@@ -5,9 +5,48 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Content, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
 import {
-  appendHistory, ApprovalPrompt, commandPrefix, Completer, createTheme, detectColorLevel, detectGlyphs, detectSyncOutput, Editor, glyphs, History, markdown, repoFiles,
-  EffortPicker, EFFORTS, FrameLog, Frames, loadHistory, ModelPicker, MODES, THINKING_VIEWS, pickTheme, ruleAllows, Screen, sessionPicker, phaseLine, shimmer, shortcutsSheet, statusLine, Terminal, Transcript, truncate,
-  type ApprovalAnswer, type InputEvent, type Key, type Look, type Mode, type ModelChoice, type PickerResult, type SessionChoice, type TerminalOptions, type ThinkingView,
+  appendHistory,
+  ApprovalPrompt,
+  commandPrefix,
+  Completer,
+  createTheme,
+  detectColorLevel,
+  detectGlyphs,
+  detectSyncOutput,
+  Editor,
+  glyphs,
+  History,
+  markdown,
+  repoFiles,
+  EffortPicker,
+  EFFORTS,
+  FrameLog,
+  Frames,
+  loadHistory,
+  ModelPicker,
+  MODES,
+  THINKING_VIEWS,
+  pickTheme,
+  ruleAllows,
+  Screen,
+  sessionPicker,
+  phaseLine,
+  shimmer,
+  shortcutsSheet,
+  statusLine,
+  Terminal,
+  Transcript,
+  truncate,
+  type ApprovalAnswer,
+  type InputEvent,
+  type Key,
+  type Look,
+  type Mode,
+  type ModelChoice,
+  type PickerResult,
+  type SessionChoice,
+  type TerminalOptions,
+  type ThinkingView,
 } from "@pure-agent/tui";
 import { COMMANDS, findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
@@ -115,7 +154,10 @@ export class Interactive {
   private finish: () => void = () => {};
   private readonly historyFile?: string;
 
-  constructor(private readonly host: Host, opts: InteractiveOptions = {}) {
+  constructor(
+    private readonly host: Host,
+    opts: InteractiveOptions = {},
+  ) {
     const env = opts.env ?? process.env;
     const platform = opts.platform ?? process.platform;
     this.mode = opts.mode ?? "ask";
@@ -128,12 +170,26 @@ export class Interactive {
     this.still = !!env.PURE_REDUCED_MOTION && env.PURE_REDUCED_MOTION !== "0";
     const debug = env.PURE_DEBUG_FRAMES;
     if (debug) this.frameLog = new FrameLog(debug === "1" ? join(tmpdir(), "pure-frames.log") : debug);
-    this.frames = new Frames({ draw: () => this.paint(), next: () => this.nextFrame(), measured: (ms) => this.frameLog?.frame(ms, this.written, this.rowsDrawn, this.revealed) });
-    this.screen = new Screen({ write: (s) => ((this.written += s.length), this.term.write(s)), columns: () => this.term.columns, rows: () => this.term.rows, sync: detectSyncOutput(env, platform) });
+    this.frames = new Frames({
+      draw: () => this.paint(),
+      next: () => this.nextFrame(),
+      measured: (ms) => this.frameLog?.frame(ms, this.written, this.rowsDrawn, this.revealed),
+    });
+    this.screen = new Screen({
+      write: (s) => ((this.written += s.length), this.term.write(s)),
+      columns: () => this.term.columns,
+      rows: () => this.term.rows,
+      sync: detectSyncOutput(env, platform),
+    });
     this.historyFile = opts.historyFile;
     this.editor = new Editor({ ...this.look, history: new History(opts.historyFile ? loadHistory(opts.historyFile) : []) });
     // /quit is shown as an alias of /exit.
-    const commands = COMMANDS.filter((c) => c.name !== "quit").map((c) => ({ name: c.name, args: c.args, description: c.summary, ...(c.name === "exit" ? { aliases: ["quit"] } : {}) }));
+    const commands = COMMANDS.filter((c) => c.name !== "quit").map((c) => ({
+      name: c.name,
+      args: c.args,
+      description: c.summary,
+      ...(c.name === "exit" ? { aliases: ["quit"] } : {}),
+    }));
     this.completer = new Completer(this.editor, {
       look: this.look,
       commands: () => commands,
@@ -141,7 +197,14 @@ export class Interactive {
       onUpdate: () => this.draw(),
     });
     if (opts.firstRun) this.overlay = new Setup(this.look, opts.firstRun.home, platform, (r) => void this.setupDone(r));
-    this.transcript = new Transcript({ look: this.look, width: () => this.width, commit: (rows) => (this.screen.commit(rows, false), this.draw()), render: markdown, read: opts.read, shell: this.shell, smooth: true,
+    this.transcript = new Transcript({
+      look: this.look,
+      width: () => this.width,
+      commit: (rows) => (this.screen.commit(rows, false), this.draw()),
+      render: markdown,
+      read: opts.read,
+      shell: this.shell,
+      smooth: true,
       paint: (s) => (this.shimmering ? shimmer(s, Date.now(), this.look.theme) : s),
     });
     this.transcript.thinkingView = thinkingView(env.PURE_THINKING) ?? opts.thinking ?? "full";
@@ -169,7 +232,10 @@ export class Interactive {
   start(): Promise<void> {
     return new Promise((resolve) => {
       this.finish = resolve;
-      this.term.start((e) => this.input(e), () => this.draw());
+      this.term.start(
+        (e) => this.input(e),
+        () => this.draw(),
+      );
       this.term.queryKeyboard();
       this.replay();
       this.frames.flush();
@@ -203,7 +269,13 @@ export class Interactive {
   }
 
   private startTask(text: string): void {
-    const content: Content = this.mode === "plan" ? [{ type: "text", text }, { type: "text", text: PLAN_NOTE }] : text;
+    const content: Content =
+      this.mode === "plan"
+        ? [
+            { type: "text", text },
+            { type: "text", text: PLAN_NOTE },
+          ]
+        : text;
     let run: Run;
     try {
       run = this.host.start(content);
@@ -278,7 +350,9 @@ export class Interactive {
     pickSession: () => {
       const { list, current } = this.host.sessions!();
       if (!list.length) return this.note("no saved sessions for this directory yet");
-      this.pick(sessionPicker(this.look, list, { current, rows: Math.max(3, Math.min(10, this.term.rows - 12)) }), (id) => this.command("resume", id));
+      this.pick(sessionPicker(this.look, list, { current, rows: Math.max(3, Math.min(10, this.term.rows - 12)) }), (id) =>
+        this.command("resume", id),
+      );
     },
     pickModel: () => void this.modelPicker(),
     pickEffort: () => this.effortPicker(),
@@ -326,7 +400,10 @@ export class Interactive {
   /** /model: the model picker, once the lists are in; choosing runs /model and /effort with the choice. */
   private async modelPicker(): Promise<void> {
     const { theme: t } = this.look;
-    const loading: Overlay = { handle: (e) => void (e.kind === "key" && e.name === "escape" && (this.overlay = null)), render: () => ({ lines: ["  " + t.bold("Select model"), "  " + t.fg("muted", "loading the model lists…")] }) };
+    const loading: Overlay = {
+      handle: (e) => void (e.kind === "key" && e.name === "escape" && (this.overlay = null)),
+      render: () => ({ lines: ["  " + t.bold("Select model"), "  " + t.fg("muted", "loading the model lists…")] }),
+    };
     this.overlay = loading;
     this.draw();
     const models = await this.host.models!();
@@ -335,7 +412,14 @@ export class Interactive {
     const [provider, id] = [info.model.split("/")[0], info.model.slice(info.model.indexOf("/") + 1)];
     // The current model first, so it is selected even when another provider lists the same id.
     const list = [...models.filter((m) => m.provider === provider), ...models.filter((m) => m.provider !== provider)];
-    const picker = new ModelPicker(this.look, { models: list, current: id, effort: info.effort, rows: this.pickerRows, freeText: true, note: models.length ? `${models.length} models` : "no list from the providers: type an id" });
+    const picker = new ModelPicker(this.look, {
+      models: list,
+      current: id,
+      effort: info.effort,
+      rows: this.pickerRows,
+      freeText: true,
+      note: models.length ? `${models.length} models` : "no list from the providers: type an id",
+    });
     this.pick(picker, async ({ model, effort }) => {
       await this.command("model", `${model.provider || provider}/${model.id}`);
       if (effort && this.host.info().effort !== undefined && effort !== this.host.info().effort) await this.command("effort", effort);
@@ -468,7 +552,7 @@ export class Interactive {
     const text = r.mode === "shell" ? `Run this shell command and show me its output: ${r.text}` : r.text;
     if (!this.run || parseLine(text).kind === "command") return this.submit(text);
     if (this.historyFile) appendHistory(this.historyFile, text);
-    if (intent === "interrupt-send") return (this.next = text), this.interrupt();
+    if (intent === "interrupt-send") return ((this.next = text), this.interrupt());
     this.pending.push({ kind: intent === "steer" ? "steer" : "queue", text });
     if (intent === "steer") this.run.run.send({ type: "steer", content: text });
   }
@@ -580,4 +664,3 @@ export class Interactive {
     );
   }
 }
-

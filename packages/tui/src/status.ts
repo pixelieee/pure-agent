@@ -86,8 +86,18 @@ export function shortcutsSheet(width: number, look: Look, pairs: [string, string
     const keyW = groups.map((p) => Math.max(...p.map(([k]) => stringWidth(k))) + 2);
     const verbW = groups.map((p) => Math.max(...p.map(([, v]) => stringWidth(v))));
     if (cols > 1 && 2 + keyW.reduce((a, b) => a + b) + verbW.reduce((a, b) => a + b) + 3 * (groups.length - 1) > width) continue;
-    return Array.from({ length: per }, (_, r) =>
-      "  " + groups.map((p, c) => (p[r] ? t.bold(fit(p[r][0], keyW[c])) + (c < groups.length - 1 ? fit(t.fg("muted", p[r][1]), verbW[c] + 3) : t.fg("muted", p[r][1])) : " ".repeat(keyW[c] + verbW[c] + 3))).join("").trimEnd(),
+    return Array.from(
+      { length: per },
+      (_, r) =>
+        "  " +
+        groups
+          .map((p, c) =>
+            p[r]
+              ? t.bold(fit(p[r][0], keyW[c])) + (c < groups.length - 1 ? fit(t.fg("muted", p[r][1]), verbW[c] + 3) : t.fg("muted", p[r][1]))
+              : " ".repeat(keyW[c] + verbW[c] + 3),
+          )
+          .join("")
+          .trimEnd(),
     );
   }
 }

@@ -60,8 +60,14 @@ export class ListState {
   /** Common list keys; true when the key was one of them. */
   key(id: string): boolean {
     const moves: Record<string, () => void> = {
-      up: () => this.move(-1), "ctrl+p": () => this.move(-1), down: () => this.move(1), "ctrl+n": () => this.move(1),
-      pageup: () => this.page(-1), pagedown: () => this.page(1), home: () => this.go(0), end: () => this.go(this.count - 1),
+      up: () => this.move(-1),
+      "ctrl+p": () => this.move(-1),
+      down: () => this.move(1),
+      "ctrl+n": () => this.move(1),
+      pageup: () => this.page(-1),
+      pagedown: () => this.page(1),
+      home: () => this.go(0),
+      end: () => this.go(this.count - 1),
     };
     return moves[id] ? (moves[id](), true) : false;
   }
@@ -108,7 +114,9 @@ export function renderList(rows: ListRow[], state: ListState, width: number, { t
     const tag = tagW ? " " + t.fg("muted", r.tag!) : "";
     const used = stringWidth(cut) + tagW;
     const text = descW > 3 ? truncate(r.description ?? "", descW) : "";
-    const aside = r.aside ? (text || descW > 3 ? " ".repeat(Math.max(0, descW - stringWidth(text))) + "  " : "") + truncate(r.aside, room - col - 2) : "";
+    const aside = r.aside
+      ? (text || descW > 3 ? " ".repeat(Math.max(0, descW - stringWidth(text))) + "  " : "") + truncate(r.aside, room - col - 2)
+      : "";
     const rest = text || aside ? " ".repeat(col - used + 2) + t.fg("muted", (text + aside).trimEnd()) : "";
     out.push(pad + mark + t.fg(on ? "accent" : "muted", num(i)) + label + tag + rest);
   }

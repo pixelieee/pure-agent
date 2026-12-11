@@ -81,6 +81,7 @@ describe("tui width", () => {
     assert.equal(truncate("\x1b[31mhello world\x1b[39m", 6), "\x1b[31mhello…\x1b[39m");
     assert.equal(truncate("abcdef", 4, ""), "abcd");
     assert.equal(truncate("abcdef", 0), "");
-    for (const s of ["中文字abc", "😀😀😀", "e\u0301e\u0301e\u0301e\u0301"]) for (let w = 0; w < 8; w++) assert.ok(stringWidth(truncate(s, w)) <= w, `${s} @${w}`);
+    for (const s of ["中文字abc", "😀😀😀", "e\u0301e\u0301e\u0301e\u0301"])
+      for (let w = 0; w < 8; w++) assert.ok(stringWidth(truncate(s, w)) <= w, `${s} @${w}`);
   });
 });

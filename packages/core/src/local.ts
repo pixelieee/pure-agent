@@ -271,9 +271,18 @@ export class LocalExecutor implements Executor {
     for (let p = abs; p !== path.dirname(p); p = path.dirname(p)) {
       const st = await fsp.lstat(p).catch(() => undefined);
       if (!st) continue; // missing: look one level up
-      if (!st.isSymbolicLink() || (await fsp.stat(p).then(() => true, () => false))) return undefined;
+      if (
+        !st.isSymbolicLink() ||
+        (await fsp.stat(p).then(
+          () => true,
+          () => false,
+        ))
+      )
+        return undefined;
       const rel = (q: string) => path.relative(this.cwd, q).split(path.sep).join("/");
-      return new ToolError(`Can't write "${rel(abs)}": "${rel(p)}" is a link whose target doesn't exist. Create the target first, or remove the link.`);
+      return new ToolError(
+        `Can't write "${rel(abs)}": "${rel(p)}" is a link whose target doesn't exist. Create the target first, or remove the link.`,
+      );
     }
     return undefined;
   }
@@ -285,7 +294,10 @@ export class LocalExecutor implements Executor {
         if (!e.isSymbolicLink()) return { name: e.name, dir: e.isDirectory(), symlink: false };
         // A link (or junction) is a dir if it leads to one; a dangling link is not. Walks still don't
         // enter it: the symlink flag stops them.
-        const dir = await fsp.stat(path.join(p, e.name)).then((s) => s.isDirectory(), () => false);
+        const dir = await fsp.stat(path.join(p, e.name)).then(
+          (s) => s.isDirectory(),
+          () => false,
+        );
         return { name: e.name, dir, symlink: true };
       }),
     );
@@ -304,7 +316,12 @@ export class LocalExecutor implements Executor {
       : ["/bin/bash", ["-c", command]];
     if (opts.signal?.aborted) return Promise.resolve({ stdout: "", stderr: "", exitCode: null, killed: "interrupted" });
     return new Promise((resolve) => {
-      const child = spawn(cmd, args, { cwd: opts.cwd ?? this.cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: childEnv(this.passSecrets) });
+      const child = spawn(cmd, args, {
+        cwd: opts.cwd ?? this.cwd,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        env: childEnv(this.passSecrets),
+      });
       const pid = child.pid;
       if (pid !== undefined) track(pid);
       let stdout = "";

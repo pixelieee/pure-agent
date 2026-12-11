@@ -2,7 +2,17 @@
 // effort) and where the conversation is kept (a saved session under ~/.pure, or a --session file), so switching
 // models, resuming and saving work the same in the TUI, the plain REPL, print, JSON and RPC modes.
 import fs from "node:fs";
-import { createProvider, fitEffort, resolveModel, splitModel, type Effort, type Env, type ModelInfo, type Provider, type ProviderName } from "@pure-agent/ai";
+import {
+  createProvider,
+  fitEffort,
+  resolveModel,
+  splitModel,
+  type Effort,
+  type Env,
+  type ModelInfo,
+  type Provider,
+  type ProviderName,
+} from "@pure-agent/ai";
 import { Agent, toJSONL, type AgentOptions, type Content, type LogEvent, type Run } from "@pure-agent/core";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 
@@ -139,7 +149,15 @@ export class AgentSession {
     if (!fresh && name === this.providerName) return this.reconfigure({ model: this.providerName === "anthropic" ? resolveModel(id) : id });
     // createProvider gives undefined for anthropic: the Agent's own default then applies.
     const next = createProvider(name, this.env);
-    this.agent = new Agent({ ...this.base, executor: this.agent.executor, model: name === "anthropic" ? resolveModel(id) : id, effort: this.effort, log: this.agent.log, compat: this.compat, provider: next });
+    this.agent = new Agent({
+      ...this.base,
+      executor: this.agent.executor,
+      model: name === "anthropic" ? resolveModel(id) : id,
+      effort: this.effort,
+      log: this.agent.log,
+      compat: this.compat,
+      provider: next,
+    });
     this.providerName = name;
   }
 

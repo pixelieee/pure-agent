@@ -13,7 +13,8 @@ export function parseToml(src: string): TomlTable {
   try {
     return parse(src) as TomlTable;
   } catch (err) {
-    if (err instanceof TomlError) throw new Error(`line ${err.line}, column ${err.column}: ${err.message.split("\n")[0].replace(/^Invalid TOML document: /, "")}`);
+    if (err instanceof TomlError)
+      throw new Error(`line ${err.line}, column ${err.column}: ${err.message.split("\n")[0].replace(/^Invalid TOML document: /, "")}`);
     throw err;
   }
 }

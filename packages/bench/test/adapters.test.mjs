@@ -4,7 +4,24 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { checkImageRef, LABEL, removeRunContainers, RUN_LABEL, loadCase, loadHarborTask, parseReward, loadHarborTasks, readPredictions, runCases, runHarbor, runSwebench, scoringHint, shq, swebenchImage, swebenchTask } from "@pure-agent/bench";
+import {
+  checkImageRef,
+  LABEL,
+  removeRunContainers,
+  RUN_LABEL,
+  loadCase,
+  loadHarborTask,
+  parseReward,
+  loadHarborTasks,
+  readPredictions,
+  runCases,
+  runHarbor,
+  runSwebench,
+  scoringHint,
+  shq,
+  swebenchImage,
+  swebenchTask,
+} from "@pure-agent/bench";
 import { fakeClient, text } from "../../../test/helpers.mjs";
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
@@ -60,7 +77,9 @@ function harborTask(toml) {
 
 describe("bench adapters", () => {
   test("a Harbor task folder loads, alone or from tasks/", () => {
-    const dir = harborTask(`[agent]\nnetwork_mode = "no-network"\ntimeout_sec = 60.0\n[verifier]\nenvironment_mode = "separate"\n[environment]\ndocker_image = "img"\n`);
+    const dir = harborTask(
+      `[agent]\nnetwork_mode = "no-network"\ntimeout_sec = 60.0\n[verifier]\nenvironment_mode = "separate"\n[environment]\ndocker_image = "img"\n`,
+    );
     const t = loadHarborTask(dir);
     assert.equal(t.image, "img");
     assert.equal(t.agentNetwork, "none");
@@ -70,15 +89,24 @@ describe("bench adapters", () => {
     assert.equal(t.workdir, "/app");
     const root = tmp();
     fs.cpSync(dir, path.join(root, "tasks", "task-1"), { recursive: true });
-    assert.deepEqual(loadHarborTasks(root).map((x) => x.name), ["task-1"]);
+    assert.deepEqual(
+      loadHarborTasks(root).map((x) => x.name),
+      ["task-1"],
+    );
     assert.deepEqual(loadHarborTasks(root, /nope/), []);
   });
 
   test("swebench image naming matches the published images", () => {
     assert.equal(swebenchImage({ instance_id: "django__django-11099" }), "docker.io/swebench/sweb.eval.x86_64.django_1776_django-11099:latest");
     assert.equal(swebenchImage({ instance_id: "x__y-1", image_name: "Mine:1" }), "Mine:1");
-    assert.match(swebenchTask({ repo: "a/b", problem_statement: "  It breaks. \n" }), /<issue>\nIt breaks.\n<\/issue>[\s\S]*a\/b is checked out at \/testbed/);
-    assert.match(scoringHint("verified", "out/preds.jsonl", "r1"), /sb-cli submit swe-bench_verified test --predictions_path out\/preds.jsonl --run_id r1/);
+    assert.match(
+      swebenchTask({ repo: "a/b", problem_statement: "  It breaks. \n" }),
+      /<issue>\nIt breaks.\n<\/issue>[\s\S]*a\/b is checked out at \/testbed/,
+    );
+    assert.match(
+      scoringHint("verified", "out/preds.jsonl", "r1"),
+      /sb-cli submit swe-bench_verified test --predictions_path out\/preds.jsonl --run_id r1/,
+    );
     assert.doesNotMatch(scoringHint("me/custom", "p", "r"), /sb-cli/);
     assert.doesNotMatch(scoringHint("full", "p", "r"), /sb-cli/); // sb-cli has no Full subset
     assert.match(scoringHint("full", "p", "r"), /--dataset_name princeton-nlp\/SWE-bench /);
@@ -94,37 +122,66 @@ describe("bench adapters", () => {
       { instance_id: "a__b-2", repo: "a/b", base_commit: "c", problem_statement: "two" },
     ];
     const rs = await runSwebench(instances, { models: [model], outDir: out, client: client(), sandbox });
-    assert.deepEqual(rs.map((r) => r.error), [undefined, undefined]);
-    assert.deepEqual(log.started.map((s) => [s.image, s.workdir]), [
-      ["docker.io/swebench/sweb.eval.x86_64.a_1776_b-1:latest", "/testbed"],
-      ["docker.io/swebench/sweb.eval.x86_64.a_1776_b-2:latest", "/testbed"],
-    ]);
+    assert.deepEqual(
+      rs.map((r) => r.error),
+      [undefined, undefined],
+    );
+    assert.deepEqual(
+      log.started.map((s) => [s.image, s.workdir]),
+      [
+        ["docker.io/swebench/sweb.eval.x86_64.a_1776_b-1:latest", "/testbed"],
+        ["docker.io/swebench/sweb.eval.x86_64.a_1776_b-2:latest", "/testbed"],
+      ],
+    );
     assert.equal(log.disposed, 2);
     const preds = readPredictions(path.join(out, "preds.jsonl"));
     assert.deepEqual(preds.get("a__b-1"), { instance_id: "a__b-1", model_name_or_path: "pure-agent/claude-opus-5-5", model_patch: patch });
     assert.equal(fs.readFileSync(path.join(rs[0].dir, "model.patch"), "utf8"), patch);
     assert.ok(fs.existsSync(path.join(rs[0].dir, "log.jsonl")));
 
-    const again = await runSwebench([...instances, { ...instances[0], instance_id: "a__b-3" }], { models: [model], outDir: out, client: client(), sandbox });
-    assert.deepEqual(again.map((r) => r.task), ["a__b-3"]);
+    const again = await runSwebench([...instances, { ...instances[0], instance_id: "a__b-3" }], {
+      models: [model],
+      outDir: out,
+      client: client(),
+      sandbox,
+    });
+    assert.deepEqual(
+      again.map((r) => r.task),
+      ["a__b-3"],
+    );
     assert.equal(readPredictions(path.join(out, "preds.jsonl")).size, 3);
     await assert.rejects(runSwebench(instances, { models: [model, model], outDir: out, sandbox }), /one model at a time/);
   });
 
   test("harbor: build once, collect, verify in a separate container, read the reward", async () => {
-    const dir = harborTask(`artifacts = ["/logs/artifacts/model.patch"]\n[verifier]\nenvironment_mode = "separate"\n[[verifier.collect]]\ncommand = "collect-it"\n`);
-    const { sandbox, log } = fakeSandbox((cmd) => (cmd.startsWith("cd /logs/verifier") ? { stdout: 'reward.json\n{"reward": 1.0}\n' } : cmd.includes("test.sh") ? { stdout: "1 passed" } : {}), (p) => p === "/logs/artifacts/model.patch");
+    const dir = harborTask(
+      `artifacts = ["/logs/artifacts/model.patch"]\n[verifier]\nenvironment_mode = "separate"\n[[verifier.collect]]\ncommand = "collect-it"\n`,
+    );
+    const { sandbox, log } = fakeSandbox(
+      (cmd) =>
+        cmd.startsWith("cd /logs/verifier") ? { stdout: 'reward.json\n{"reward": 1.0}\n' } : cmd.includes("test.sh") ? { stdout: "1 passed" } : {},
+      (p) => p === "/logs/artifacts/model.patch",
+    );
     const out = tmp();
     const rs = await runHarbor([loadHarborTask(dir)], { models: [model], trials: 2, outDir: out, client: client(), sandbox });
-    assert.deepEqual(rs.map((r) => [r.error, r.score, r.passed]), [[undefined, 1, true], [undefined, 1, true]]);
+    assert.deepEqual(
+      rs.map((r) => [r.error, r.score, r.passed]),
+      [
+        [undefined, 1, true],
+        [undefined, 1, true],
+      ],
+    );
     // the environment and verifier images are each built once for both trials
     assert.deepEqual(log.built, ["pure-bench-env-task-1", "pure-bench-verifier-task-1"]);
-    assert.deepEqual(log.started.map((s) => [s.image, s.network]), [
-      ["pure-bench-env-task-1", "bridge"],
-      ["pure-bench-verifier-task-1", "bridge"],
-      ["pure-bench-env-task-1", "bridge"],
-      ["pure-bench-verifier-task-1", "bridge"],
-    ]);
+    assert.deepEqual(
+      log.started.map((s) => [s.image, s.network]),
+      [
+        ["pure-bench-env-task-1", "bridge"],
+        ["pure-bench-verifier-task-1", "bridge"],
+        ["pure-bench-env-task-1", "bridge"],
+        ["pure-bench-verifier-task-1", "bridge"],
+      ],
+    );
     assert.equal(log.disposed, 4);
     assert.ok(log.commands.includes("collect-it"));
     assert.ok(log.commands.some((c) => c.startsWith("git config --global --add safe.directory '/app';")));
@@ -148,12 +205,21 @@ describe("bench adapters", () => {
     const dir = path.join(tmp(), "boxed");
     fs.mkdirSync(path.join(dir, "workspace"), { recursive: true });
     fs.writeFileSync(path.join(dir, "instruction.md"), "Draw.");
-    fs.writeFileSync(path.join(dir, "case.toml"), `artifacts = ["out.png"]\n[environment]\nimage = "node:22"\nworkdir = "/w"\n[[grade]]\nrun = "check"\n`);
-    const { sandbox, log } = fakeSandbox((cmd) => (cmd === "check" ? { exitCode: 0 } : {}), (p) => p === "/w/out.png");
+    fs.writeFileSync(
+      path.join(dir, "case.toml"),
+      `artifacts = ["out.png"]\n[environment]\nimage = "node:22"\nworkdir = "/w"\n[[grade]]\nrun = "check"\n`,
+    );
+    const { sandbox, log } = fakeSandbox(
+      (cmd) => (cmd === "check" ? { exitCode: 0 } : {}),
+      (p) => p === "/w/out.png",
+    );
     const [r] = await runCases([loadCase(dir)], { models: [model], outDir: tmp(), client: client(), sandbox });
     assert.equal(r.error, undefined, r.error);
     assert.equal(r.score, 1);
-    assert.deepEqual(log.started.map((s) => [s.image, s.workdir]), [["node:22", "/w"]]);
+    assert.deepEqual(
+      log.started.map((s) => [s.image, s.workdir]),
+      [["node:22", "/w"]],
+    );
     assert.deepEqual(log.copiedIn, [[".", "/w"]]);
     assert.deepEqual(log.copiedOut, ["/w/out.png"]);
     assert.ok(log.commands.includes("mkdir -p '/w'") && log.commands.includes("check"));
@@ -161,7 +227,12 @@ describe("bench adapters", () => {
   });
   test("swebench: the patch is taken against base_commit, so committed work is kept", async () => {
     const { sandbox, log } = fakeSandbox();
-    await runSwebench([{ instance_id: "a__b-9", repo: "a/b", base_commit: "abc123", problem_statement: "x" }], { models: [model], outDir: tmp(), client: client(), sandbox });
+    await runSwebench([{ instance_id: "a__b-9", repo: "a/b", base_commit: "abc123", problem_statement: "x" }], {
+      models: [model],
+      outDir: tmp(),
+      client: client(),
+      sandbox,
+    });
     const diff = log.commands.find((c) => c.includes("diff --cached"));
     assert.match(diff, /diff --cached --no-color 'abc123'$/);
   });
@@ -171,7 +242,11 @@ describe("bench adapters", () => {
     fs.mkdirSync(path.join(dir, "workspace"), { recursive: true });
     fs.writeFileSync(path.join(dir, "instruction.md"), "x");
     fs.writeFileSync(path.join(dir, "case.toml"), `[environment]\nimage = "node:22"\n`);
-    const copyFails = fakeSandbox(() => ({}), () => false, { copyIn: async () => Promise.reject(new Error("docker cp failed")) });
+    const copyFails = fakeSandbox(
+      () => ({}),
+      () => false,
+      { copyIn: async () => Promise.reject(new Error("docker cp failed")) },
+    );
     const [a] = await runCases([loadCase(dir)], { models: [model], outDir: tmp(), client: client(), sandbox: copyFails.sandbox });
     assert.match(a.error, /docker cp failed/);
     assert.equal(copyFails.log.disposed, 1);
@@ -213,7 +288,11 @@ describe("bench adapters", () => {
 
   test("harbor: a bad reward is an error that keeps the agent's own error, and never a score", async () => {
     const dir = harborTask(`[environment]\ndocker_image = "img"\n`);
-    for (const [reward, why] of [["reward.txt\n2", /reward 2 is outside 0..1/], ["reward.json\nnot json", /reward.json is not JSON/], ["reward.txt\nhigh", /not a finite number/]]) {
+    for (const [reward, why] of [
+      ["reward.txt\n2", /reward 2 is outside 0..1/],
+      ["reward.json\nnot json", /reward.json is not JSON/],
+      ["reward.txt\nhigh", /not a finite number/],
+    ]) {
       const { sandbox } = fakeSandbox((cmd) => (cmd.startsWith("cd /logs/verifier") ? { stdout: reward } : {}));
       const failing = fakeClient(() => {
         throw Object.assign(new Error("overloaded"), { status: 529 });
@@ -235,7 +314,11 @@ describe("bench adapters", () => {
       if (process.platform === "win32") fs.symlinkSync(path.dirname(secret), host, "junction");
       else fs.symlinkSync(secret, host);
     };
-    const { sandbox } = fakeSandbox((cmd) => (cmd.startsWith("cd /logs/verifier") ? { stdout: "reward.txt\n1" } : {}), (p) => p === "/logs/artifacts/model.patch", { copyOut });
+    const { sandbox } = fakeSandbox(
+      (cmd) => (cmd.startsWith("cd /logs/verifier") ? { stdout: "reward.txt\n1" } : {}),
+      (p) => p === "/logs/artifacts/model.patch",
+      { copyOut },
+    );
     const [r] = await runHarbor([loadHarborTask(dir)], { models: [model], outDir: tmp(), client: client(), sandbox });
     assert.equal(r.error, undefined, r.error);
     assert.deepEqual(r.artifacts, []);
@@ -254,7 +337,12 @@ describe("bench adapters", () => {
     fs.writeFileSync(path.join(dir, "case.toml"), `[environment]\nimage = "-v"\n`);
     assert.throws(() => loadCase(dir), /case.toml: \[environment\] invalid image reference "-v"/);
     const { sandbox, log } = fakeSandbox();
-    const [r] = await runSwebench([{ instance_id: "x__y-1", repo: "x/y", base_commit: "c", problem_statement: "p", image_name: "-it" }], { models: [model], outDir: tmp(), client: client(), sandbox });
+    const [r] = await runSwebench([{ instance_id: "x__y-1", repo: "x/y", base_commit: "c", problem_statement: "p", image_name: "-it" }], {
+      models: [model],
+      outDir: tmp(),
+      client: client(),
+      sandbox,
+    });
     assert.match(r.error, /invalid image reference "-it"/);
     assert.equal(log.started.length, 0);
     assert.equal(LABEL, "pure-bench=1");

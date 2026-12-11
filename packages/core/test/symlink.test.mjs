@@ -118,7 +118,9 @@ describe("symlinks", () => {
     assert.equal(fs.existsSync(path.join(outside, "created.txt")), false);
   });
 
-  test("a path that can't be checked is refused, not treated as missing", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async (t) => {
+  test("a path that can't be checked is refused, not treated as missing", {
+    skip: process.platform === "win32" || process.getuid?.() === 0,
+  }, async (t) => {
     fs.mkdirSync(at("locked"));
     fs.chmodSync(at("locked"), 0o000);
     t.after(() => fs.chmodSync(at("locked"), 0o700));

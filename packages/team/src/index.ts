@@ -74,7 +74,11 @@ export async function pipeline(
  * Returns once the stopped runs have settled, so a tool or gate that ignores the abort signal
  * delays the return.
  */
-export async function race(agents: Agent[], task: Content, opts: { signal?: AbortSignal; onEvent?: OnEvent } = {}): Promise<{ winner: number; result: RunResult }> {
+export async function race(
+  agents: Agent[],
+  task: Content,
+  opts: { signal?: AbortSignal; onEvent?: OnEvent } = {},
+): Promise<{ winner: number; result: RunResult }> {
   const ctrl = new AbortController();
   const detach = follow(ctrl, opts.signal);
   const runs = agents.map((a, i) =>
@@ -109,12 +113,18 @@ export async function review(
   const w = worker.fork();
   let result = await w.run(task, { signal: opts.signal, onEvent: opts.onEvent, path: `${worker.name}` });
   for (let round = 1; round <= (opts.rounds ?? 3); round++) {
-    const verdict = await reviewer.fork().run(
-      `Review this work. If it fully meets the task, reply with exactly APPROVED. Otherwise give specific, actionable feedback.\n\n<task>\n${task}\n</task>\n\n<report>\n${result.result}\n</report>`,
-      { signal: opts.signal, onEvent: opts.onEvent, path: `${reviewer.name}#${round}` },
-    );
+    const verdict = await reviewer
+      .fork()
+      .run(
+        `Review this work. If it fully meets the task, reply with exactly APPROVED. Otherwise give specific, actionable feedback.\n\n<task>\n${task}\n</task>\n\n<report>\n${result.result}\n</report>`,
+        { signal: opts.signal, onEvent: opts.onEvent, path: `${reviewer.name}#${round}` },
+      );
     if (verdict.result.trim() === "APPROVED") return { approved: true, rounds: round, result };
-    result = await w.run(`A reviewer said:\n\n${verdict.result}\n\nAddress this.`, { signal: opts.signal, onEvent: opts.onEvent, path: `${worker.name}` });
+    result = await w.run(`A reviewer said:\n\n${verdict.result}\n\nAddress this.`, {
+      signal: opts.signal,
+      onEvent: opts.onEvent,
+      path: `${worker.name}`,
+    });
   }
   return { approved: false, rounds: opts.rounds ?? 3, result };
 }

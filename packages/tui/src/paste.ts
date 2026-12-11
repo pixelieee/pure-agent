@@ -18,7 +18,10 @@ const pasted = (e: InputEvent): string | undefined => {
 export class PasteBurst {
   private held: Key[] = [];
   private last = -Infinity;
-  constructor(readonly interval = 8, readonly minChars = 3) {}
+  constructor(
+    readonly interval = 8,
+    readonly minChars = 3,
+  ) {}
 
   /** True while keys are held; call `flush()` once `interval` ms pass without input. */
   get pending(): boolean {

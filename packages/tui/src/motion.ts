@@ -82,7 +82,10 @@ export class Reveal {
   private carry = 0;
   /** Ms left to show the backlog in. */
   private left = 0;
-  constructor(private readonly drain = 250, private readonly min = 2) {}
+  constructor(
+    private readonly drain = 250,
+    private readonly min = 2,
+  ) {}
 
   get pending(): boolean {
     return this.backlog !== "";
@@ -95,7 +98,7 @@ export class Reveal {
 
   /** The text to show after `dt` ms. */
   take(dt: number): string {
-    if (!this.backlog) return (this.carry = 0), "";
+    if (!this.backlog) return ((this.carry = 0), "");
     const units = graphemes(this.backlog);
     const step = Math.min(Math.max(dt, 0), 100);
     const share = step >= this.left ? units.length : (units.length * step) / this.left;

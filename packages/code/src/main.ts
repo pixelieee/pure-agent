@@ -55,7 +55,10 @@ const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "p
 loadCredentials(pureHome(), process.env);
 const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), (msg) => process.stderr.write(`pure: ${msg}\n`));
 const effort = (opt.effort ?? (process.env.PURE_EFFORT || config.effort) ?? "high") as Effort;
-if (!EFFORTS.includes(effort)) fail(`${opt.effort ? "--effort" : process.env.PURE_EFFORT ? "PURE_EFFORT" : "effort in the config file"} must be one of ${EFFORTS.join(", ")} (got "${effort}")`);
+if (!EFFORTS.includes(effort))
+  fail(
+    `${opt.effort ? "--effort" : process.env.PURE_EFFORT ? "PURE_EFFORT" : "effort in the config file"} must be one of ${EFFORTS.join(", ")} (got "${effort}")`,
+  );
 /** The value, or exit with its error. */
 const check = <T>(f: () => T): T => {
   try {
@@ -92,7 +95,10 @@ const store = new SessionStore(pureHome(), path.resolve(opt.cwd ?? "."));
 let resumed: { id: string; created: number } | undefined;
 if (!opt.session && (opt.continue || opt.resume)) {
   const meta = opt.resume ? store.find(opt.resume) : store.list()[0];
-  if (!meta) fail(opt.resume ? `no saved session "${opt.resume}" for this directory (pure -c continues the latest)` : "no saved session for this directory yet");
+  if (!meta)
+    fail(
+      opt.resume ? `no saved session "${opt.resume}" for this directory (pure -c continues the latest)` : "no saved session for this directory yet",
+    );
   try {
     log = store.load(meta.id);
   } catch {
@@ -112,10 +118,18 @@ let providerWhy: string;
 try {
   // The config's provider and model rank below PURE_PROVIDER and PURE_MODEL, and count only while the
   // provider's key is there (a key given for one session in the setup is gone next time).
-  const keyed = (p?: string) => (p === "ark" ? !!(env.ARK_API_KEY || env.VOLCENGINE_API_KEY) : p === "openai" || p === "openai-compatible" ? !!env.OPENAI_API_KEY : true);
+  const keyed = (p?: string) =>
+    p === "ark" ? !!(env.ARK_API_KEY || env.VOLCENGINE_API_KEY) : p === "openai" || p === "openai-compatible" ? !!env.OPENAI_API_KEY : true;
   if (!keyed(config.provider)) delete config.provider, delete config.model;
-  const saved = { PURE_PROVIDER: config.provider, PURE_MODEL: config.model && (config.provider ? `${config.provider}/${config.model}` : config.model) };
-  const sel = selectProvider({ provider: opt.provider, model: opt.model }, { ...env, PURE_PROVIDER: env.PURE_PROVIDER || saved.PURE_PROVIDER, PURE_MODEL: env.PURE_MODEL || saved.PURE_MODEL }, credentials !== null);
+  const saved = {
+    PURE_PROVIDER: config.provider,
+    PURE_MODEL: config.model && (config.provider ? `${config.provider}/${config.model}` : config.model),
+  };
+  const sel = selectProvider(
+    { provider: opt.provider, model: opt.model },
+    { ...env, PURE_PROVIDER: env.PURE_PROVIDER || saved.PURE_PROVIDER, PURE_MODEL: env.PURE_MODEL || saved.PURE_MODEL },
+    credentials !== null,
+  );
   if (!sel.model) fail(`the ${sel.provider} provider needs a model: -m <id>`);
   [providerName, providerWhy] = [sel.provider, sel.why];
   model = sel.provider === "anthropic" ? resolveModel(sel.model) : sel.model;
@@ -196,4 +210,3 @@ if (!task && !process.stdin.isTTY) task = await readStdin();
 if (task) await (mode === "json" ? runJson(ctx, task) : runPrint(ctx, task));
 if (mode === "json") fail("--json needs a task (as an argument or on stdin)");
 await runInteractive(ctx);
-

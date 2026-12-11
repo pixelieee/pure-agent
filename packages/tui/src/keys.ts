@@ -91,9 +91,11 @@ export function win32Record(vk: number, uc: number, down: number, cs: number, re
   const ch = uc ? String.fromCharCode(uc) : "";
   const m = 1 + shift + alt + ctrl;
   let out = "";
-  if (vk === 0 || vk === 231) out = ch; // VK_PACKET: IME output, injected text
+  if (vk === 0 || vk === 231)
+    out = ch; // VK_PACKET: IME output, injected text
   else if (uc >= 0x20 && uc !== 0x7f && (!alt || altGr)) out = ch;
-  else if (vk === 13) out = m === 1 ? "\r" : alt && m === 3 ? "\x1b\r" : `\x1b[13;${m}u`; // Ctrl+Enter stays itself, not Ctrl+J
+  else if (vk === 13)
+    out = m === 1 ? "\r" : alt && m === 3 ? "\x1b\r" : `\x1b[13;${m}u`; // Ctrl+Enter stays itself, not Ctrl+J
   else if (vk === 9) out = m === 1 ? "\t" : m === 2 ? "\x1b[Z" : `\x1b[9;${m}u`;
   else if (vk === 27) out = m === 1 ? "\x1b[27u" : `\x1b[27;${m}u`;
   else if (vk === 8) out = m === 1 ? "\x7f" : `\x1b[127;${m}u`;

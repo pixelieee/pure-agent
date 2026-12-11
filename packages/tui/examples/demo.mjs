@@ -2,7 +2,17 @@
 //   npm run build && node packages/tui/examples/demo.mjs [seconds]
 // Resize the window while it runs; q, Esc or Ctrl+C quits.
 import {
-  box, createTheme, detectColorLevel, detectGlyphs, detectSyncOutput, glyphs, pickTheme, Screen, spread, stringWidth, Terminal,
+  box,
+  createTheme,
+  detectColorLevel,
+  detectGlyphs,
+  detectSyncOutput,
+  glyphs,
+  pickTheme,
+  Screen,
+  spread,
+  stringWidth,
+  Terminal,
 } from "../dist/index.js";
 
 const term = new Terminal();

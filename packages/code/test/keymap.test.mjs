@@ -20,8 +20,15 @@ describe("keymap", () => {
       assert.equal(bindings.filter((b) => !b.fallback).length, 1, `${intent}: one main key`);
       assert.ok(bindings.filter((b) => b.fallback).length <= 1, `${intent}: at most one fallback`);
     }
-    assert.deepEqual(KEYMAP.filter((b) => b.fallback).map((b) => `${b.intent} ${b.key}`), ["newline \\ enter", "cycle-mode alt+m"]);
-    assert.equal(KEYMAP.find((b) => b.key === "ctrl+j"), undefined, "Ctrl+J is not a newline key");
+    assert.deepEqual(
+      KEYMAP.filter((b) => b.fallback).map((b) => `${b.intent} ${b.key}`),
+      ["newline \\ enter", "cycle-mode alt+m"],
+    );
+    assert.equal(
+      KEYMAP.find((b) => b.key === "ctrl+j"),
+      undefined,
+      "Ctrl+J is not a newline key",
+    );
   });
 
   test("keys map to intents", () => {
@@ -41,11 +48,32 @@ describe("keymap", () => {
   });
 
   test("the ? sheet and the busy hints follow the terminal", () => {
-    assert.deepEqual(shortcuts().map(([k]) => k), ["enter", "ctrl+enter", "alt+enter", "shift+enter", "esc", "↑", "/", "shift+tab", "alt+m", "alt+e", "ctrl+o", "ctrl+c", "ctrl+l", "ctrl+d"]);
+    assert.deepEqual(
+      shortcuts().map(([k]) => k),
+      ["enter", "ctrl+enter", "alt+enter", "shift+enter", "esc", "↑", "/", "shift+tab", "alt+m", "alt+e", "ctrl+o", "ctrl+c", "ctrl+l", "ctrl+d"],
+    );
     const legacy = shortcuts(true);
-    assert.deepEqual(legacy.find(([, v]) => v === "newline"), ["\\ enter", "newline"]);
+    assert.deepEqual(
+      legacy.find(([, v]) => v === "newline"),
+      ["\\ enter", "newline"],
+    );
     assert.ok(!legacy.some(([k]) => k === "ctrl+enter" || k === "shift+enter"));
-    assert.deepEqual(busyKeys()[0], [["enter", "queue"], ["ctrl+enter", "steer"], ["alt+enter", "interrupt & send"], ["esc", "stop"]]);
-    assert.deepEqual(busyKeys(true), [[["enter", "queue"], ["alt+enter", "interrupt & send"], ["esc", "stop"]], [["enter", "queue"], ["esc", "stop"]]]);
+    assert.deepEqual(busyKeys()[0], [
+      ["enter", "queue"],
+      ["ctrl+enter", "steer"],
+      ["alt+enter", "interrupt & send"],
+      ["esc", "stop"],
+    ]);
+    assert.deepEqual(busyKeys(true), [
+      [
+        ["enter", "queue"],
+        ["alt+enter", "interrupt & send"],
+        ["esc", "stop"],
+      ],
+      [
+        ["enter", "queue"],
+        ["esc", "stop"],
+      ],
+    ]);
   });
 });

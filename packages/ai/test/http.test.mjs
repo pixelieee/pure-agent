@@ -33,7 +33,11 @@ describe("http transport", () => {
 
   test("retries 503 and 429 with retry-after, announcing each retry", async () => {
     const stub = await stubServer((_, n) =>
-      n === 1 ? { status: 503, body: { error: { message: "busy" } } } : n === 2 ? { status: 429, body: { error: { message: "slow" } }, headers: { "retry-after": "0" } } : { body: {} },
+      n === 1
+        ? { status: 503, body: { error: { message: "busy" } } }
+        : n === 2
+          ? { status: 429, body: { error: { message: "slow" } }, headers: { "retry-after": "0" } }
+          : { body: {} },
     );
     try {
       const log = [];
@@ -92,11 +96,18 @@ describe("http transport", () => {
     const stub = await stubServer((_, n) =>
       n === 1
         ? { status: 401, body: "Consumer authentication failed.", headers: { "content-type": "text/plain" } }
-        : { status: 404, body: { error: { message: "The requested model does not exist.", type: "invalid_request_error", code: "model_not_found" } }, headers: { "content-type": "text/plain" } },
+        : {
+            status: 404,
+            body: { error: { message: "The requested model does not exist.", type: "invalid_request_error", code: "model_not_found" } },
+            headers: { "content-type": "text/plain" },
+          },
     );
     try {
       await assert.rejects(send(opts(stub.url), "/x", { body: {} }, ctx()), { message: "ark: 401 Consumer authentication failed.", status: 401 });
-      await assert.rejects(send(opts(stub.url), "/x", { body: {} }, ctx()), { message: "ark: 404 The requested model does not exist.", code: "model_not_found" });
+      await assert.rejects(send(opts(stub.url), "/x", { body: {} }, ctx()), {
+        message: "ark: 404 The requested model does not exist.",
+        code: "model_not_found",
+      });
     } finally {
       await stub.close();
     }
@@ -116,7 +127,8 @@ describe("http transport", () => {
   });
 
   test("SSE: events split mid-line, CRLF, event names, multi-line data, comments; ends at [DONE]", async () => {
-    const payload = ': keep-alive\r\nevent: response.created\r\ndata: {"a":\r\ndata: 1}\r\n\r\ndata: {"b":2}\n\ndata: [DONE]\n\ndata: {"after":1}\n\n';
+    const payload =
+      ': keep-alive\r\nevent: response.created\r\ndata: {"a":\r\ndata: 1}\r\n\r\ndata: {"b":2}\n\ndata: [DONE]\n\ndata: {"after":1}\n\n';
     const server = http.createServer((req, res) => {
       res.writeHead(200, { "content-type": "text/event-stream" });
       (async () => {
@@ -128,10 +140,7 @@ describe("http transport", () => {
     try {
       const o = opts(`http://127.0.0.1:${server.address().port}`);
       const res = await send(o, "/s", { method: "GET" }, ctx());
-      assert.deepEqual(await collect(o, res), [
-        { event: "response.created", data: '{"a":\n1}' },
-        { data: '{"b":2}' },
-      ]);
+      assert.deepEqual(await collect(o, res), [{ event: "response.created", data: '{"a":\n1}' }, { data: '{"b":2}' }]);
     } finally {
       server.close();
     }
@@ -153,7 +162,9 @@ describe("http transport", () => {
     const { execFile } = await import("node:child_process");
     const run = (use) =>
       new Promise((resolve, reject) =>
-        execFile(process.execPath, ["--input-type=module", "-e", script(use)], { env, timeout: 30000 }, (err, out) => (err ? reject(err) : resolve(JSON.parse(out)))),
+        execFile(process.execPath, ["--input-type=module", "-e", script(use)], { env, timeout: 30000 }, (err, out) =>
+          err ? reject(err) : resolve(JSON.parse(out)),
+        ),
       );
     try {
       const off = await run(false);

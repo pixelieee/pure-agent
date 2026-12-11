@@ -118,7 +118,9 @@ const options: BenchOptions = {
 function summarize(results: TrialResult[]) {
   const scored = results.filter((r) => r.score !== null);
   const mean = scored.length ? scored.reduce((s, r) => s + r.score!, 0) / scored.length : null;
-  console.log(`\n${results.length} trials · ${results.filter((r) => r.error).length} errors${mean !== null ? ` · mean score ${(mean * 100).toFixed(1)}%` : ""}`);
+  console.log(
+    `\n${results.length} trials · ${results.filter((r) => r.error).length} errors${mean !== null ? ` · mean score ${(mean * 100).toFixed(1)}%` : ""}`,
+  );
   console.log(`results: ${outDir}`);
 }
 

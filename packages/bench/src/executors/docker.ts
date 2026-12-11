@@ -8,7 +8,10 @@ import type { DirEntry, ExecResult, Executor } from "@pure-agent/core";
 import { ToolError } from "@pure-agent/core";
 
 /** Run the docker CLI. Output is decoded once at the end, so multi-byte characters split across chunks survive. */
-export function docker(args: string[], opts: { input?: string; timeoutMs?: number; signal?: AbortSignal; strictUtf8?: boolean } = {}): Promise<ExecResult> {
+export function docker(
+  args: string[],
+  opts: { input?: string; timeoutMs?: number; signal?: AbortSignal; strictUtf8?: boolean } = {},
+): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
     const child = spawn("docker", args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     const out: Buffer[] = [];
@@ -58,7 +61,9 @@ export const RUN_LABEL = `pure-bench.run=${randomUUID()}`;
  */
 export function removeRunContainers(run: typeof spawnSync = spawnSync): void {
   const ps = run("docker", ["ps", "-aq", "--filter", `label=${RUN_LABEL}`], { encoding: "utf8", windowsHide: true });
-  const ids = String(ps.stdout ?? "").split(/\s+/).filter(Boolean);
+  const ids = String(ps.stdout ?? "")
+    .split(/\s+/)
+    .filter(Boolean);
   if (ids.length) run("docker", ["rm", "-f", ...ids], { stdio: "ignore", windowsHide: true });
 }
 
@@ -74,7 +79,8 @@ function cleanUpOnInterrupt(): void {
 
 /** Image references come from task data: refuse anything docker could read as a flag or that isn't a reference. */
 export function checkImageRef(ref: string): string {
-  if (typeof ref !== "string" || ref.length > 255 || !/^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/.test(ref)) throw new Error(`invalid image reference ${JSON.stringify(ref)}`);
+  if (typeof ref !== "string" || ref.length > 255 || !/^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/.test(ref))
+    throw new Error(`invalid image reference ${JSON.stringify(ref)}`);
   return ref;
 }
 
@@ -132,7 +138,26 @@ export class DockerExecutor implements ContainerExecutor {
     const env = Object.entries(opts.env ?? {}).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
     const id = (
       await check(
-        ["run", "-d", "--rm", "--label", LABEL, "--label", RUN_LABEL, "--network", opts.network ?? "bridge", "-w", opts.workdir, ...env, "--entrypoint", "", "--", checkImageRef(image), "sleep", "86400"],
+        [
+          "run",
+          "-d",
+          "--rm",
+          "--label",
+          LABEL,
+          "--label",
+          RUN_LABEL,
+          "--network",
+          opts.network ?? "bridge",
+          "-w",
+          opts.workdir,
+          ...env,
+          "--entrypoint",
+          "",
+          "--",
+          checkImageRef(image),
+          "sleep",
+          "86400",
+        ],
         `docker run ${image}`,
         { timeoutMs: 30 * 60_000 }, // includes pulling the image
       )

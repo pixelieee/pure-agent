@@ -47,9 +47,20 @@ describe("start screen", () => {
   });
 
   test("nothing wraps; the shorter of art and info is centred against the other", () => {
-    for (const [cols, rows] of [[120, 52], [110, 52], [120, 30], [80, 24], [70, 24], [60, 20], [59, 20]]) {
+    for (const [cols, rows] of [
+      [120, 52],
+      [110, 52],
+      [120, 30],
+      [80, 24],
+      [70, 24],
+      [60, 20],
+      [59, 20],
+    ]) {
       const lines = b.bannerLines(info, screen(cols, rows), plain);
-      assert.ok(lines.every((l) => [...l].length < cols && !l.endsWith(" ")), `${cols}x${rows}`);
+      assert.ok(
+        lines.every((l) => [...l].length < cols && !l.endsWith(" ")),
+        `${cols}x${rows}`,
+      );
     }
     // Full portrait: the info is centred against its 45 rows.
     const full = b.bannerLines(info, screen(120, 52), plain);
@@ -60,14 +71,26 @@ describe("start screen", () => {
   });
 
   test("the card: a box, the wordmark with the info beside it, tips and recent sessions", () => {
-    const extras = { tips: "/model switch model · ? shortcuts", recent: [{ title: "查一下内存", when: "2h ago" }, { title: "fix the test", when: "1d ago" }] };
+    const extras = {
+      tips: "/model switch model · ? shortcuts",
+      recent: [
+        { title: "查一下内存", when: "2h ago" },
+        { title: "fix the test", when: "1d ago" },
+      ],
+    };
     const card = b.bannerLines(info, screen(80, 24), plain, extras);
     const width = (l) => [...l].reduce((n, ch) => n + (/[\u4e00-\u9fff]/.test(ch) ? 2 : 1), 0);
-    assert.ok(card.every((l) => width(l) === 79), card.join("\n"));
+    assert.ok(
+      card.every((l) => width(l) === 79),
+      card.join("\n"),
+    );
     assert.match(card[0], /^╭─+╮$/);
     assert.match(card.at(-1), /^╰─+╯$/);
     assert.equal(card[2], "│  " + b.WORDMARK[0].padEnd(28) + "Pure Agent · the real pure agent".padEnd(73 - 28) + "  │");
-    assert.ok(card.some((l) => /│  ██▄▄▀.* claude-opus-5-5 · effort high +│/.test(l)), "labels are left out in the card");
+    assert.ok(
+      card.some((l) => /│  ██▄▄▀.* claude-opus-5-5 · effort high +│/.test(l)),
+      "labels are left out in the card",
+    );
     assert.ok(card.some((l) => /C:\/Users\/someone\/.*….*\/pure-agent/.test(l)));
     assert.ok(card.some((l) => /│  Tips    \/model switch model · \? shortcuts +│/.test(l)));
     assert.ok(card.some((l) => /│  Recent  查一下内存 · 2h ago +│/.test(l)));
@@ -94,7 +117,10 @@ describe("start screen", () => {
     assert.equal(b.shade("@@ =.", "dark", "truecolor"), "\x1b[38;2;208;208;208m@@ \x1b[38;2;138;138;138m=\x1b[38;2;78;78;78m.\x1b[39m");
     assert.equal(b.shade("@", "light", "truecolor"), "\x1b[38;2;48;48;48m@\x1b[39m");
     assert.equal(b.shade("@", "dark", "256"), "\x1b[38;5;252m@\x1b[39m");
-    for (const size of [[120, 30], [120, 52]]) {
+    for (const size of [
+      [120, 30],
+      [120, 52],
+    ]) {
       const coloured = b.bannerLines(info, screen(...size, { color: "truecolor" }), plain);
       assert.deepEqual(coloured.map(strip), b.bannerLines(info, screen(...size), plain));
     }
@@ -121,6 +147,15 @@ describe("start screen", () => {
   test("pure --banner prints the full portrait and exits", () => {
     const r = spawnSync(process.execPath, [path.join(root, "packages/code/dist/main.js"), "--banner"], { encoding: "utf8", timeout: 20000 });
     assert.equal(r.status, 0);
-    assert.equal(r.stdout, fs.readFileSync(path.join(root, "packages/code/assets/banner.txt"), "utf8").replace(/\r/g, "").split("\n").map((l) => l.trimEnd()).join("\n").replace(/\n*$/, "\n"));
+    assert.equal(
+      r.stdout,
+      fs
+        .readFileSync(path.join(root, "packages/code/assets/banner.txt"), "utf8")
+        .replace(/\r/g, "")
+        .split("\n")
+        .map((l) => l.trimEnd())
+        .join("\n")
+        .replace(/\n*$/, "\n"),
+    );
   });
 });
