@@ -9,6 +9,7 @@
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
   "bin": { "pure-bench": "dist/cli.js" },
   "files": ["dist"],
+  "scripts": { "test": "node --test --test-timeout=60000 test/*.test.mjs" },
   "repository": { "type": "git", "url": "https://github.com/pixelieee/pure-agent", "directory": "packages/bench" },
   "homepage": "https://pure-agent.dev",
   "dependencies": { "@pure-agent/core": "0.1.0", "smol-toml": "^1.9.1" },

@@ -6,6 +6,7 @@
   "type": "module",
   "bin": { "pure": "dist/cli.js" },
   "files": ["dist", "assets"],
+  "scripts": { "test": "node --test --test-timeout=60000 test/*.test.mjs" },
   "repository": { "type": "git", "url": "https://github.com/pixelieee/pure-agent", "directory": "packages/cli" },
   "homepage": "https://pure-agent.dev",
   "dependencies": { "@anthropic-ai/sdk": "^1.18.0", "@pure-agent/core": "0.1.0", "@pure-agent/tui": "0.1.0" },
