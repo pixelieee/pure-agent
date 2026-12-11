@@ -13,6 +13,7 @@ Enter runs. Commands work in the TUI and in `--plain` mode. They are not availab
 | `/tools` | List the tools the agent can use | Yes |
 | `/status` | Show the session's settings, endpoint and credentials | Yes |
 | `/resume [n\|id]` | Pick a saved session of this directory, or continue one | Waits |
+| `/rename <name>` | Name this session in `/resume` and the start screen | Yes |
 | `/reset`, `/clear` | Clear the conversation | Waits |
 | `/exit`, `/quit` | Quit | Yes |
 
@@ -96,6 +97,12 @@ description. The default tools are `read`, `write`, `edit` and `shell`; `--tools
 | `credentials` | For Anthropic: `yes` or `no` |
 
 The permission mode of the TUI is on the status line, not in `/status`.
+
+## /rename
+
+`/rename <name>` shows the session under that name, instead of its first prompt, in `/resume` and in the
+start screen's recent list. Later tasks keep the name. Before the first task, the name is applied when the
+session is first saved. A `--session` file has no list entry, so it cannot be named.
 
 ## /resume
 

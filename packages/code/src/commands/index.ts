@@ -5,6 +5,7 @@ import { effort } from "./effort.js";
 import { exit, quit } from "./exit.js";
 import { help } from "./help.js";
 import { model } from "./model.js";
+import { rename } from "./rename.js";
 import { clear, reset } from "./reset.js";
 import { resume } from "./resume.js";
 import { status } from "./status.js";
@@ -14,7 +15,7 @@ import type { CommandOutput, SlashCommand } from "./types.js";
 
 export type { CommandContext, CommandOutput, CommandUI, SlashCommand } from "./types.js";
 
-export const COMMANDS: readonly SlashCommand[] = [help, model, effort, thinking, tools, status, resume, reset, clear, exit, quit];
+export const COMMANDS: readonly SlashCommand[] = [help, model, effort, thinking, tools, status, resume, rename, reset, clear, exit, quit];
 
 export const findCommand = (name: string): SlashCommand | undefined => COMMANDS.find((c) => c.name === name);
 

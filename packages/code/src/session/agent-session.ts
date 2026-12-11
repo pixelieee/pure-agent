@@ -134,12 +134,27 @@ export class AgentSession {
     return this.agent.stream(content);
   }
 
+  /** A /rename before the session's first save: applied when it is saved. */
+  private pendingName: string | null = null;
+
+  /**
+   * Name this conversation in the saved-session list (/resume, the start card) instead of its first prompt.
+   * Before the first task the name waits for the first save. False with --session (a file has no list entry).
+   */
+  rename(title: string): boolean {
+    if (this.file) return false;
+    if (this.id && this.store.rename(this.id, title)) return true;
+    this.pendingName = title;
+    return true;
+  }
+
   /** Write the conversation where it is kept. A failure to write the store is reported, not thrown. */
   save(): void {
     if (this.file) fs.writeFileSync(this.file, toJSONL(this.agent.log));
     else if (this.id) {
       try {
         this.store.save(this.id, this.agent.log, this.label, this.created);
+        if (this.pendingName && this.store.rename(this.id, this.pendingName)) this.pendingName = null;
       } catch (err) {
         process.stderr.write(`pure: cannot save the session: ${(err as Error).message}\n`);
       }
@@ -149,6 +164,7 @@ export class AgentSession {
   /** The next task starts a new saved session (after /reset, or when an interactive session begins). */
   newSession(): void {
     if (!this.file) [this.id, this.created] = [newId(), Date.now()];
+    this.pendingName = null;
   }
 
   /** Clear the conversation and start a new saved session. */

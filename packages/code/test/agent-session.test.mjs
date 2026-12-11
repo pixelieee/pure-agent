@@ -50,6 +50,33 @@ function make(extra = {}) {
 }
 
 describe("AgentSession", () => {
+  test("/rename: the name replaces the first prompt in the list and survives later saves", async () => {
+    const { session } = make();
+    session.newSession();
+    assert.equal(session.rename("内存排查"), true, "before the first save, it waits");
+    await session.agent.run("查一下这台电脑的内存情况");
+    session.save();
+    assert.equal(session.store.list()[0].title, "内存排查");
+    await session.agent.run("再看看磁盘");
+    session.save();
+    assert.equal(session.store.list()[0].title, "内存排查", "kept, not the first prompt again");
+    session.rename("内存和磁盘");
+    assert.equal(session.store.list()[0].title, "内存和磁盘", "a saved session is renamed at once");
+    session.reset();
+    await session.agent.run("你好");
+    session.save();
+    assert.deepEqual(
+      session.store
+        .list()
+        .map((m) => m.title)
+        .sort(),
+      ["你好", "内存和磁盘"],
+      "a new session has its own title",
+    );
+    const file = make({ file: path.join(tmp(), "s.jsonl") });
+    assert.equal(file.session.rename("x"), false, "--session files have no name");
+  });
+
   test("model lists come from the last run's cache at once, and are refreshed in the background", async () => {
     const file = path.join(tmp(), "models.json");
     const listing = (ids, ms = 0) => {

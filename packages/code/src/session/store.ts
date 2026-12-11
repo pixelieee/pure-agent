@@ -10,8 +10,10 @@ import { fromJSONL, toJSONL, type LogEvent } from "@pure-agent/core";
 export interface SessionMeta {
   id: string;
   cwd: string;
-  /** The first prompt, on one line. */
+  /** The first prompt, on one line; or the name /rename gave it. */
   title: string;
+  /** The title was set by /rename: saving keeps it instead of the first prompt. */
+  named?: boolean;
   model: string;
   created: number;
   updated: number;
@@ -60,16 +62,35 @@ export class SessionStore {
     if (!log.length) return;
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(this.file(id), toJSONL(log), { mode: 0o600 });
+    const prev = this.meta(id);
     const meta: SessionMeta = {
       id,
       cwd: path.resolve(this.cwd),
-      title: firstPrompt(log),
+      title: prev?.named ? prev.title : firstPrompt(log),
+      ...(prev?.named ? { named: true } : {}),
       model,
       created,
       updated: Date.now(),
       turns: log.filter((e) => e.type === "done").length,
     };
     fs.writeFileSync(path.join(this.dir, `${id}.meta.json`), JSON.stringify(meta) + "\n", { mode: 0o600 });
+  }
+
+  /** A session's sidecar, if it has been saved. */
+  meta(id: string): SessionMeta | undefined {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(this.dir, `${id}.meta.json`), "utf8")) as SessionMeta;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Give a saved session a name, shown in place of its first prompt. False when it has not been saved yet. */
+  rename(id: string, title: string): boolean {
+    const meta = this.meta(id);
+    if (!meta) return false;
+    fs.writeFileSync(path.join(this.dir, `${id}.meta.json`), JSON.stringify({ ...meta, title, named: true }) + "\n", { mode: 0o600 });
+    return true;
   }
 
   /** This project's sessions, newest first. */
