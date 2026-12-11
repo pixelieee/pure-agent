@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to `@pure-agent/tui` are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package will follow
+[Semantic Versioning](https://semver.org/) from its first release.
+
+## [Unreleased]
+
+Not yet published.
+
+### Added
+
+- The package: cell widths, colour themes by role, and Unicode or ASCII symbols detected per terminal (#25).
+- The terminal session and key decoder: raw mode, bracketed paste, kitty and `modifyOtherKeys` keyboards,
+  Windows win32-input-mode (#26).
+- The differential renderer for inline mode (#27).
+- Transcript blocks, tool cards and the status line (#34); agent events mapped to blocks, and the approval
+  prompt (#36).
+- The input box with history and paste chips (#37).
+- The slash-command menu and a shared list component (#39); `@` file mentions with a gitignore-aware file
+  list (#41).
+- Syntax highlighting and the diff renderer (#40); streamed Markdown for assistant text (#45).
+- Pickers: model (with an effort row), effort, and sessions (#44).
+- Edits shown with the file's line numbers; shell commands coloured as bash or PowerShell (#46).
+- Queue, steer and interrupt-and-send while a task runs (#55); Alt+Enter interrupts and sends, and Tab no
+  longer steers (#66).
+- Layout details: one gutter grid, a padded user band and reply marker (#56); Markdown headings, lists, code
+  labels and boxed tables (#57); muted tool output and a full-width turn footer (#58).
+- A contrast check for the palette (#60).
+- One frame scheduler and a smooth reveal of streamed text (#59).
+- A mode pill on the status line (#61); status verb phases, a live token count and a shimmer (#62).
+- Thinking shown while it happens, and a shimmer on running tools (#63).
+- The input box steps back while a task runs (#64).
+
+### Changed
+
+- Shift+Enter is the one newline key; Ctrl+J no longer inserts a newline. Terminals that cannot report
+  Shift+Enter use `\` then Enter, which the `?` sheet shows there (#73).
+
+### Fixed
+
+- Tabs are expanded, split pastes are carried over, and resizes settle in place (#38).
+- Model, context and effort stay on the status line at 80 columns; CJK line breaks follow kinsoku rules (#50).
+- One timer while thinking (#65); thinking is revealed smoothly, like text (#67).
+- The input hint sits on the bottom rule, clear of an IME's composition (#71).

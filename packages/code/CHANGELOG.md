@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to `@pure-agent/code` (the `pure` command) are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package will follow
+[Semantic Versioning](https://semver.org/) from its first release.
+
+## [Unreleased]
+
+Not yet published. The package was called `packages/cli` until #70.
+
+### Added
+
+- The `pure` command: interactive, one-task, `--json` and `--rpc` modes (#7).
+- A live slash-command menu and the session commands (#21).
+- A warning when credentials are missing; Anthropic-compatible endpoints and compatible mode (#22).
+- The ASCII portrait on the start screen (#23).
+- OpenAI and Volcengine Ark as providers, chosen with `--provider`, a prefix on `-m`, or the keys that are
+  set (#32).
+- Interactive sessions on the full-screen TUI (#42).
+- Saved sessions, continued with `-c`, `--resume` and `/resume` (#47).
+- Model and effort pickers, and the settings files `~/.pure/config.json` and `.pure/config.json` (#48).
+- A first-run setup when no key is set (#49).
+- OpenAI effort levels fitted to the model (#52).
+- `--pass-env` and `PURE_PASS_ENV` to let shell commands see chosen variables (#54).
+- Queue, steer and interrupt-and-send while a task runs (#55, #66).
+- Live thinking, status phases, token counts and a smooth reveal of streamed text (#59, #62, #63, #64).
+- User documentation in `docs/` (#76, #79, #80).
+
+### Changed
+
+- `packages/cli` renamed to `packages/code` (#70).
+- Internal reorganisation into `cli/`, `config/`, `session/`, `commands/` and `modes/`, with an
+  `AgentSession` that every mode drives; no change in behaviour (#77, #78, #82).
+
+### Fixed
+
+- A cold provider connection no longer fails on a 10-second connect timeout (#43).
+- The input hint no longer runs into an IME's composition (#71).
