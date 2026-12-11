@@ -3,6 +3,7 @@
 // and draws with relative cursor moves (CSI A/B/C, CSI J), which Windows Terminal, conhost (through
 // libuv) and POSIX terminals all support; it never moves readline's cursor or edits its line.
 import type { Interface } from "node:readline";
+import { stringWidth } from "@pure-agent/tui";
 import { matchCommands, typedName } from "../../commands/parse.js";
 
 export interface MenuStreams {
@@ -39,7 +40,7 @@ export function attachMenu(rl: Interface, { input, output }: MenuStreams, style:
     const cur = rl.getCursorPos();
     // The row the line ends on. With the cursor elsewhere, count characters: the menu only shows for
     // short ASCII lines, and a line too long for this is one readline redraws (erasing the menu) anyway.
-    const end = rl.cursor === rl.line.length ? cur.rows : Math.floor((plainWidth(rl.getPrompt()) + rl.line.length) / cols);
+    const end = rl.cursor === rl.line.length ? cur.rows : Math.floor((stringWidth(rl.getPrompt()) + rl.line.length) / cols);
     let s = end > cur.rows ? `\x1b[${end - cur.rows}B` : "";
     s += "\r\n\x1b[J" + lines.join("\r\n");
     const up = Math.max(lines.length, 1) + end - cur.rows;
@@ -92,5 +93,3 @@ export function attachMenu(rl: Interface, { input, output }: MenuStreams, style:
   return menu;
 }
 
-/** Width of a prompt: its text without ANSI codes (prompts are ASCII plus "›"). */
-const plainWidth = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "").length;
