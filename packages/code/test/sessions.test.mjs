@@ -140,7 +140,8 @@ describe("pure -c", () => {
   // Async: the fake API runs in this process, so a blocking spawn would never get its answers.
   const run = (args, home, cwd) =>
     new Promise((resolve) => {
-      const child = spawn(process.execPath, [cli, "-C", cwd, ...args], { windowsHide: true,
+      const child = spawn(process.execPath, [cli, "-C", cwd, ...args], {
+        windowsHide: true,
         env: {
           ...process.env,
           ARK_API_KEY: "",

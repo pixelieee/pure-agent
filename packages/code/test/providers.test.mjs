@@ -118,7 +118,11 @@ function run(args, env) {
     PURE_MODEL: "",
     NO_COLOR: "1",
   };
-  const child = spawn(process.execPath, [cli, ...args], { windowsHide: true, env: { ...process.env, ...clean, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [cli, ...args], {
+    windowsHide: true,
+    env: { ...process.env, ...clean, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   let out = "";
   let err = "";
   child.stdout.on("data", (d) => (out += d));
