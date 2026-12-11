@@ -94,10 +94,13 @@ describe("tools", () => {
     const command = win
       ? "$p = Start-Process ping -ArgumentList '-n','30','127.0.0.1' -PassThru -NoNewWindow; Set-Content child.pid $p.Id; $p.WaitForExit()"
       : "sleep 30 & echo $! > child.pid; wait";
+    // A cold PowerShell on a busy CI runner can take several seconds just to start the child, so the
+    // timeout there leaves room for child.pid to be written before the kill.
+    const secs = win ? 8 : 2;
     const started = Date.now();
-    const t = await shell.run({ command, timeout_seconds: 2 }, ctx);
-    assert.match(t, /timed out after 2s/);
-    assert.ok(Date.now() - started < 4500, `took ${Date.now() - started} ms`);
+    const t = await shell.run({ command, timeout_seconds: secs }, ctx);
+    assert.match(t, new RegExp(`timed out after ${secs}s`));
+    assert.ok(Date.now() - started < secs * 1000 + 2500, `took ${Date.now() - started} ms`);
     const pid = Number(fs.readFileSync(path.join(dir, "child.pid"), "utf8").trim());
     await sleep(300);
     assert.throws(() => process.kill(pid, 0), /ESRCH/, `child ${pid} is still running`);

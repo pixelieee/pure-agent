@@ -15,7 +15,14 @@ if (!base) {
 }
 
 const ignored = [/^test\//, /\.test\.[cm]?[jt]s$/, /\.md$/, /package-lock\.json$/, /^assets\//, /^docs\//, /^cases\//];
-const numstat = execFileSync("git", ["diff", "--numstat", `${base}...HEAD`], { encoding: "utf8" });
+// On a pull_request run, HEAD is GitHub's merge of the PR into the base as it is now, so its first
+// parent is the current base: diffing against it counts exactly the PR's changes. The event's base
+// sha can be older than that (it isn't refreshed when only the base branch moves), and diffing a
+// rebased branch against an old base would also count everything merged into the base since.
+const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
+const parents = git("rev-list", "--parents", "-n", "1", "HEAD").split(" ").length - 1;
+const range = parents === 2 ? ["HEAD^1", "HEAD"] : [`${base}...HEAD`];
+const numstat = execFileSync("git", ["diff", "--numstat", ...range], { encoding: "utf8" });
 
 let total = 0;
 let files = 0;
