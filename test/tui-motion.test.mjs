@@ -1,0 +1,98 @@
+// The frame scheduler and the smooth reveal of streamed text.
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { createTheme, Frames, glyphs, Reveal, stripAnsi, Transcript } from "../packages/tui/dist/index.js";
+
+const look = { theme: createTheme("none", 0), glyphs: glyphs("unicode") };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+describe("tui motion", () => {
+  test("frames: many requests become one frame; nothing ticks when nothing moves", async () => {
+    let draws = 0;
+    let moving = 0;
+    const f = new Frames({ draw: () => draws++, next: () => (moving-- > 0 ? 0 : Infinity) });
+    for (let i = 0; i < 100; i++) f.request();
+    await sleep(40);
+    assert.equal(draws, 1, "a burst of requests is one frame");
+    assert.equal(f.pending, false, "idle: no timer");
+    moving = 3;
+    f.request();
+    await sleep(300); // Windows timers tick every 15.6 ms
+    assert.equal(draws, 5, "one frame, then three more while something moves, then stop");
+    assert.equal(f.pending, false);
+    f.flush();
+    assert.equal(draws, 6, "flush draws at once");
+    f.stop();
+    f.request();
+    await sleep(30);
+    assert.equal(draws, 6);
+  });
+
+  test("frames: at most one every 16 ms", async () => {
+    const times = [];
+    const f = new Frames({ draw: () => times.push(performance.now()), next: () => 0 });
+    f.request();
+    await sleep(160);
+    f.stop();
+    const gaps = times.slice(1).map((t, i) => t - times[i]);
+    assert.ok(times.length >= 3 && times.length <= 11, `${times.length} frames`);
+    assert.ok(gaps.every((g) => g >= 14), gaps.join(" ")); // timers may fire a hair early
+  });
+
+  test("reveal: a burst drains in about 250 ms at a steady rate", () => {
+    const r = new Reveal();
+    r.push("x".repeat(200));
+    const sizes = [];
+    while (r.pending) sizes.push(r.take(16).length);
+    assert.ok(sizes.length >= 14 && sizes.length <= 22, `${sizes.length} frames`);
+    assert.ok(sizes[0] >= 12 && sizes[0] <= 14, `first frame ${sizes[0]}`);
+    // Small backlogs still move at 2 graphemes a frame.
+    r.push("abcdef");
+    assert.deepEqual([r.take(16), r.take(16), r.take(16), r.take(16)], ["ab", "cd", "ef", ""]);
+  });
+
+  test("reveal: CJK and emoji count by grapheme and are never split", () => {
+    const r = new Reveal();
+    r.push("中文👍🏽字");
+    assert.equal(r.take(16), "中文");
+    assert.equal(r.take(16), "👍🏽字");
+    r.push("abc");
+    assert.equal(r.flush(), "abc");
+    assert.equal(r.pending, false);
+  });
+
+  test("transcript: text shows as frames reveal it; a tool call flushes the rest", () => {
+    let now = 0;
+    const committed = [];
+    const t = new Transcript({ look, width: () => 60, commit: (rows) => committed.push(...rows.map(stripAnsi)), smooth: true, now: () => now });
+    const env = (event) => ({ agent: "agent", time: now, event });
+    t.push(env({ type: "text", delta: "Hello world, this is a reply." }));
+    assert.equal(t.live(60, 0).join("").trim(), "", "nothing before a frame");
+    assert.ok(t.revealing && t.active);
+    t.tick((now = 16));
+    t.tick((now = 32));
+    const shown = t.live(60, 0).map(stripAnsi).join("").trim();
+    assert.ok(shown.length > 0 && shown.length < 29, JSON.stringify(shown));
+    // A paragraph break that is not yet revealed is not committed.
+    t.push(env({ type: "text", delta: "\n\nSecond paragraph." }));
+    t.tick((now = 48));
+    assert.deepEqual(committed, []);
+    t.push(env({ type: "tool_call", id: "1", name: "read", input: { path: "a.txt" } }));
+    assert.equal(t.revealing, false);
+    assert.match(committed.join("\n"), /Hello world, this is a reply\.\n\n {2}Second paragraph\./);
+  });
+
+  test("transcript: a long open code block draws only its tail while live", () => {
+    const committed = [];
+    const t = new Transcript({ look, width: () => 80, commit: (rows) => committed.push(...rows.map(stripAnsi)) });
+    const code = Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n");
+    t.push({ agent: "agent", time: 0, event: { type: "text", delta: "```js\n" + code + "\n" } });
+    const short = t.live(80, 0, 20).map(stripAnsi);
+    assert.ok(short.length < 40, `${short.length} rows`);
+    assert.match(short.join("\n"), /line 299/);
+    assert.doesNotMatch(short.join("\n"), /line 100\b/);
+    assert.ok(t.live(80, 0).length > 300, "no height: everything");
+    t.push({ agent: "agent", time: 0, event: { type: "text", delta: "```\n\nafter\n\n" } });
+    assert.match(committed.join("\n"), /line 0\b[\s\S]*line 100\b[\s\S]*line 299/, "the committed block is whole");
+  });
+});

@@ -1,10 +1,12 @@
 // The interactive session on the TUI. Finished blocks go once into the terminal's scrollback; the live
 // region below them holds what is still moving, then the input between two rules and the status line.
 // An approval prompt takes the input's place until it is answered.
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Content, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
 import {
   appendHistory, ApprovalPrompt, commandPrefix, Completer, createTheme, detectColorLevel, detectGlyphs, detectSyncOutput, Editor, glyphs, History, markdown, repoFiles,
-  busyKeys, EffortPicker, EFFORTS, loadHistory, ModelPicker, MODES, pickTheme, ruleAllows, Screen, sessionPicker, shortcuts, shortcutsSheet, statusLine, Terminal, Transcript, truncate, workingLine,
+  busyKeys, EffortPicker, EFFORTS, FrameLog, Frames, loadHistory, ModelPicker, MODES, pickTheme, ruleAllows, Screen, sessionPicker, shortcuts, shortcutsSheet, statusLine, Terminal, Transcript, truncate, workingLine,
   type ApprovalAnswer, type InputEvent, type Key, type Look, type Mode, type ModelChoice, type PickerResult, type SessionChoice, type TerminalOptions,
 } from "@pure-agent/tui";
 import { COMMANDS, commandHelp, parseLine } from "./commands.js";
@@ -90,8 +92,10 @@ export class Interactive {
   private readonly shell?: string;
   private sheet = false;
   private exitArmed = 0;
-  private frame = 0;
-  private timer: ReturnType<typeof setInterval> | undefined;
+  /** Every redraw goes through here: coalesced into frames, and ticking only while something moves. */
+  private readonly frames: Frames;
+  private readonly frameLog?: FrameLog;
+  private written = 0;
   private finish: () => void = () => {};
   private readonly historyFile?: string;
 
@@ -105,7 +109,10 @@ export class Interactive {
       theme: createTheme(pickTheme(env.PURE_THEME as never, env, opts.theme), detectColorLevel(env, true)),
       glyphs: glyphs(detectGlyphs(env, platform)),
     };
-    this.screen = new Screen({ write: (s) => this.term.write(s), columns: () => this.term.columns, rows: () => this.term.rows, sync: detectSyncOutput(env, platform) });
+    const debug = env.PURE_DEBUG_FRAMES;
+    if (debug) this.frameLog = new FrameLog(debug === "1" ? join(tmpdir(), "pure-frames.log") : debug);
+    this.frames = new Frames({ draw: () => this.paint(), next: () => this.nextFrame(), measured: (ms) => this.frameLog?.frame(ms, this.written, this.rowsDrawn) });
+    this.screen = new Screen({ write: (s) => ((this.written += s.length), this.term.write(s)), columns: () => this.term.columns, rows: () => this.term.rows, sync: detectSyncOutput(env, platform) });
     this.historyFile = opts.historyFile;
     this.editor = new Editor({ ...this.look, history: new History(opts.historyFile ? loadHistory(opts.historyFile) : []) });
     // /quit is shown as an alias of /exit.
@@ -117,7 +124,7 @@ export class Interactive {
       onUpdate: () => this.draw(),
     });
     if (opts.firstRun) this.overlay = new Setup(this.look, opts.firstRun.home, platform, (r) => void this.setupDone(r));
-    this.transcript = new Transcript({ look: this.look, width: () => this.width, commit: (rows) => this.screen.commit(rows), render: markdown, read: opts.read, shell: this.shell });
+    this.transcript = new Transcript({ look: this.look, width: () => this.width, commit: (rows) => this.screen.commit(rows), render: markdown, read: opts.read, shell: this.shell, smooth: true });
   }
 
   private get width(): number {
@@ -145,7 +152,7 @@ export class Interactive {
       this.term.start((e) => this.input(e), () => this.draw());
       this.term.queryKeyboard();
       this.replay();
-      this.draw();
+      this.frames.flush();
     });
   }
 
@@ -153,7 +160,8 @@ export class Interactive {
   exit(): void {
     if (this.ended) return;
     this.ended = true;
-    clearInterval(this.timer);
+    this.frames.stop();
+    this.frameLog?.close();
     this.run?.run.send({ type: "interrupt" });
     this.screen.render([]);
     this.screen.stop();
@@ -183,8 +191,10 @@ export class Interactive {
       return this.transcript.error(this.host.describeError(err));
     }
     this.run = { run, start: Date.now() };
-    this.timer = setInterval(() => (this.frame++, this.draw()), this.look.glyphs.spinnerInterval);
+    this.frameLog?.mark("submit");
+    this.firstEvent = this.firstText = false;
     void this.consume(run);
+    this.draw();
   }
 
   private async consume(run: Run): Promise<void> {
@@ -194,12 +204,12 @@ export class Interactive {
     } catch (err) {
       this.transcript.error(this.host.describeError(err));
     } finally {
-      clearInterval(this.timer);
       this.run = null;
       this.approvals = [];
       // Queued messages, steers the run did not take (it was interrupted) and the message
       // Ctrl+Shift+Enter interrupted for: together, the next task.
       const rest = [...this.pending.map((p) => p.text), ...(this.next ? [this.next] : [])].join("\n\n");
+      this.transcript.queuedNext = this.pending.some((p) => p.kind === "queue");
       this.pending = [];
       this.next = null;
       if (rest) this.startTask(rest);
@@ -207,9 +217,13 @@ export class Interactive {
     }
   }
 
+  private firstEvent = false;
+  private firstText = false;
+
   private event(env: Envelope): void {
     this.transcript.push(env);
     const e = env.event;
+    if (this.frameLog && !this.firstEvent && e.type !== "user") (this.firstEvent = true), this.frameLog.mark(`first-event ${e.type}`);
     if (e.type === "user" && e.steer) {
       const i = this.pending.findIndex((p) => p.kind === "steer");
       if (i >= 0) this.pending.splice(i, 1);
@@ -356,21 +370,21 @@ export class Interactive {
     if (this.overlay && !prompt) {
       if (e.kind === "key" && e.ctrl && e.name === "c") this.overlay = null;
       else this.overlay.handle(e);
-      return this.draw();
+      return this.frames.flush();
     }
     if (e.kind === "paste") {
       if (prompt) prompt.paste(e.text);
       else this.completer.handle(e);
-      return this.draw();
+      return this.frames.flush();
     }
     if (e.ctrl && e.name === "c") return this.ctrlC();
     if (prompt) {
       const a = prompt.key(e);
       if (a) this.answer(prompt, a);
-      return this.draw();
+      return this.frames.flush();
     }
     this.key(e);
-    this.draw();
+    this.frames.flush();
   }
 
   private ctrlC(): void {
@@ -379,7 +393,6 @@ export class Interactive {
     if (Date.now() - this.exitArmed < 2000) return this.exit();
     this.exitArmed = Date.now();
     this.draw();
-    setTimeout(() => this.draw(), 2100);
   }
 
   private key(k: Key): void {
@@ -423,11 +436,37 @@ export class Interactive {
 
   // ---------- drawing ----------
 
+  /** Ask for a frame (see Frames). */
   private draw(): void {
+    if (!this.ended) this.frames.request();
+  }
+
+  /** Ms until the next frame is needed: soon while text is revealed, at the spinner's pace while busy. */
+  private nextFrame(): number {
+    if (this.ended) return Infinity;
+    if (this.transcript.revealing) return 16;
+    const now = Date.now();
+    const spin = this.look.glyphs.spinnerInterval;
+    if (this.run || this.transcript.active) return spin - (now % spin);
+    const notice = this.exitArmed + 2000 - now;
+    return notice > 0 ? notice + 1 : Infinity;
+  }
+
+  /** Spinner frame, from the clock, so a skipped frame never slows the spinner. */
+  private get frame(): number {
+    return Math.floor(Date.now() / this.look.glyphs.spinnerInterval);
+  }
+
+  private rowsDrawn = 0;
+
+  private paint(): void {
     if (this.ended) return;
+    this.written = 0;
+    this.transcript.tick();
+    if (this.frameLog && !this.firstText && this.transcript.active) (this.firstText = true), this.frameLog.mark("first-visible-live");
     const w = this.width;
     const { theme: t, glyphs: g } = this.look;
-    const rows = [...this.transcript.live(w, this.frame), ""];
+    const rows = [...this.transcript.live(w, this.frame, this.term.rows), ""];
     if (this.run) rows.push(workingLine(Date.now() - this.run.start, this.frame, this.look));
     for (const p of this.pending) {
       const label = p.kind === "steer" ? "steer · next step:" : "queued · after this task:";
@@ -454,6 +493,7 @@ export class Interactive {
       if (this.sheet) rows.push(...shortcutsSheet(w, this.look, shortcuts(this.legacyKeys)));
     }
     rows.push(this.status(w));
+    this.rowsDrawn = rows.length;
     this.screen.render(rows, cursor);
   }
 

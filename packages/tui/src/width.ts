@@ -68,8 +68,8 @@ export const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[(
 export const stripAnsi = (s: string) => s.replace(ANSI, "");
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-/** Grapheme clusters of a string that holds no escape sequences. */
-export const graphemes = (s: string): string[] => Array.from(segmenter.segment(s), (x) => x.segment);
+/** Grapheme clusters of a string that holds no escape sequences (printable ASCII skips the segmenter: it is hot). */
+export const graphemes = (s: string): string[] => (/^[\x20-\x7e]*$/.test(s) ? s.split("") : Array.from(segmenter.segment(s), (x) => x.segment));
 
 /** Tabs stop every 8 cells, counted from the start of the string (lines are drawn from column 0). */
 export const TAB = 8;
