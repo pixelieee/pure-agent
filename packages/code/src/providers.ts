@@ -1,32 +1,6 @@
-// Which model API to use, and with what model. Reads only whether variables are set, except the key and base
-// URL handed to the provider; never prints them. No other I/O, so it can be tested on its own.
-import { ChatProvider, DEFAULT_MODEL, ResponsesProvider, type ModelInfo, type Provider } from "@pure-agent/core";
-
-type Env = Record<string, string | undefined>;
-
-export const PROVIDERS = ["anthropic", "openai", "ark", "openai-compatible"] as const;
-export type ProviderName = (typeof PROVIDERS)[number];
-
-/** Defaults, from probing each API (Dec 2026): OpenAI's named flagship; on Ark, DeepSeek V4 Pro. */
-export const DEFAULT_MODELS: Record<ProviderName, string | undefined> = {
-  anthropic: DEFAULT_MODEL,
-  openai: "gpt-6.2-astra",
-  ark: "deepseek-v4-pro",
-  "openai-compatible": undefined, // depends on the host: -m is required
-};
-
-/** Volcengine Ark's own endpoint, when ARK_BASE_URL is not set. */
-export const ARK_DEFAULT_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3";
-
-const isProvider = (s: string | undefined): s is ProviderName => PROVIDERS.includes(s as ProviderName);
-
-/** "openai/gpt-6.2-sol" → ["openai", "gpt-6.2-sol"]; a prefix that isn't a provider stays part of the id. */
-export function splitModel(spec: string | undefined): { provider?: ProviderName; model?: string } {
-  if (!spec) return {};
-  const i = spec.indexOf("/");
-  const head = spec.slice(0, i);
-  return i > 0 && isProvider(head) ? { provider: head, model: spec.slice(i + 1) || undefined } : { model: spec };
-}
+// Which model API to use, and with what model, from flags and the environment; and the model list as text.
+// Reads only whether variables are set; never prints them. No other I/O, so it can be tested on its own.
+import { DEFAULT_MODELS, isProvider, PROVIDERS, splitModel, type Env, type ModelInfo, type ProviderName } from "@pure-agent/ai";
 
 export interface Selection {
   provider: ProviderName;
@@ -70,36 +44,6 @@ export function selectProvider(flags: { provider?: string; model?: string }, env
   const envModel = (fromEnv.provider ?? detected[0]) === provider ? fromEnv.model : undefined;
   const model = fromFlag.model ?? envModel ?? (provider === "anthropic" ? env.ANTHROPIC_MODEL || undefined : undefined) ?? DEFAULT_MODELS[provider];
   return { provider, model, why };
-}
-
-/**
- * The Provider for a selection; undefined for anthropic (the Agent's default, which also handles compatible
- * mode). Throws when a provider lacks what it needs.
- */
-export function createProvider(name: ProviderName, env: Env): Provider | undefined {
-  switch (name) {
-    case "anthropic":
-      return undefined;
-    case "openai":
-      if (!env.OPENAI_API_KEY) throw new Error("the openai provider needs OPENAI_API_KEY");
-      return new ResponsesProvider({ apiKey: env.OPENAI_API_KEY, ...(env.OPENAI_BASE_URL ? { baseURL: env.OPENAI_BASE_URL } : {}) });
-    case "ark": {
-      const apiKey = env.ARK_API_KEY || env.VOLCENGINE_API_KEY;
-      if (!apiKey) throw new Error("the ark provider needs ARK_API_KEY (or VOLCENGINE_API_KEY)");
-      return new ChatProvider({ name: "ark", baseURL: env.ARK_BASE_URL || ARK_DEFAULT_BASE_URL, apiKey });
-    }
-    case "openai-compatible":
-      if (!env.OPENAI_BASE_URL) throw new Error("the openai-compatible provider needs OPENAI_BASE_URL (and usually OPENAI_API_KEY)");
-      return new ChatProvider({ baseURL: env.OPENAI_BASE_URL, apiKey: env.OPENAI_API_KEY });
-  }
-}
-
-/** Where requests go, for the banner and /status: a variable's name for keyed hosts, never a private URL. */
-export function endpointLabel(name: ProviderName, env: Env): string | undefined {
-  if (name === "ark") return env.ARK_BASE_URL ? "$ARK_BASE_URL" : ARK_DEFAULT_BASE_URL;
-  if (name === "openai") return env.OPENAI_BASE_URL ? "$OPENAI_BASE_URL" : "api.openai.com";
-  if (name === "openai-compatible") return "$OPENAI_BASE_URL";
-  return undefined;
 }
 
 /** Models grouped by family (the vendor or generation), families and models in a stable order. For pickers. */

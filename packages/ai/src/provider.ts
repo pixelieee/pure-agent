@@ -1,6 +1,6 @@
 // The seam between the loop and a model API. The loop speaks one message format (Anthropic Messages, which is
 // also the log format); a provider turns that into its own protocol and its answer back into a ModelMessage.
-import type { Effort, LiveEvent, MessageParam, ModelMessage, Tool } from "./types.js";
+import type { Effort, MessageParam, ModelEvent, ModelMessage, ToolDefinition } from "./types.js";
 
 /** One model turn, as the loop asks for it. */
 export interface ModelRequest {
@@ -8,7 +8,7 @@ export interface ModelRequest {
   system: string;
   /** The conversation so far: fold(log). */
   messages: MessageParam[];
-  tools: readonly Tool[];
+  tools: readonly ToolDefinition[];
   /** Max output tokens for this turn. */
   maxTokens: number;
   effort: Effort;
@@ -21,7 +21,7 @@ export interface ModelRequest {
 export interface SampleContext {
   signal: AbortSignal;
   /** Streaming progress: `text`, `thinking`, `retry`. */
-  emit(event: LiveEvent): void;
+  emit(event: ModelEvent): void;
 }
 
 /** A model a provider offers, for pickers. Fields the API doesn't report are left out. */

@@ -11,6 +11,6 @@
   "scripts": { "test": "node --test --test-timeout=60000 test/*.test.mjs" },
   "repository": { "type": "git", "url": "https://github.com/pixelieee/pure-agent", "directory": "packages/core" },
   "homepage": "https://pure-agent.dev",
-  "dependencies": { "@anthropic-ai/sdk": "^1.18.0" },
+  "dependencies": { "@pure-agent/ai": "0.1.0" },
   "engines": { "node": ">=20" }
 }

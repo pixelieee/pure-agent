@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { Agent, fitEffort, LocalExecutor, ResponsesProvider, toResponsesInput } from "@pure-agent/core";
+import { fitEffort, ResponsesProvider, toResponsesInput } from "@pure-agent/ai";
+import { Agent, LocalExecutor } from "@pure-agent/core";
 import { stubServer } from "../../../test/helpers.mjs";
 
 const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-responses-")));

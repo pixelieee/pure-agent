@@ -58,10 +58,6 @@ export const compatNotice = (reason: string): string =>
 export const suggestCompat = (status: number | undefined, message: string, compat: boolean, env: Env = process.env): boolean =>
   status === 400 && !compat && !isAnthropic(env) && /unknown|unsupported|not supported|unrecognized|not allowed|not permitted|extra/i.test(message);
 
-const ALIASES: Record<string, string> = { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5", fable: "claude-fable-5-2" };
-/** A model id, with the aliases opus, sonnet, haiku and fable mapped to the current ids. */
-export const resolveModel = (id: string): string => ALIASES[id.trim().toLowerCase()] ?? id;
-
 /** The host requests go to, for error messages. */
 export const apiHost = (env: Env = process.env): string => parse(env.ANTHROPIC_BASE_URL)?.host ?? "api.anthropic.com";
 

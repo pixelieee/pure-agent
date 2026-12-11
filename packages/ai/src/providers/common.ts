@@ -92,5 +92,3 @@ export function toMessage(protocol: string, draft: Draft, messages: readonly Mes
   } as unknown as ModelMessage;
 }
 
-/** "deepseek" for deepseek-v4-pro and volcengine/deepseek-v4.1-flash, "gpt" for gpt-6.2-sol: for grouping. */
-export const familyOf = (id: string): string => /^[a-z]+/i.exec(id.split("/").pop() ?? id)?.[0].toLowerCase() ?? id;

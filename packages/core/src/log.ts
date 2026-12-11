@@ -1,4 +1,4 @@
-import type Anthropic from "@anthropic-ai/sdk";
+import type { ToolResultBlockParam } from "@pure-agent/ai";
 import type { LogEvent, MessageParam } from "./types.js";
 
 /** Apply one log event to the model-visible conversation (in place). */
@@ -13,7 +13,7 @@ export function apply(messages: MessageParam[], ev: LogEvent): void {
       if (ev.message.stop_reason !== "refusal") messages.push({ role: "assistant", content: ev.message.content });
       break;
     case "tool_result": {
-      const block: Anthropic.Beta.BetaToolResultBlockParam = {
+      const block: ToolResultBlockParam = {
         type: "tool_result",
         tool_use_id: ev.id,
         content: ev.output,
