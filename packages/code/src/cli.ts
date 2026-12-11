@@ -9,8 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { parseArgs } from "node:util";
-import Anthropic from "@anthropic-ai/sdk";
 import {
+  anthropicFailure,
   createProvider,
   DEFAULT_MODELS,
   EFFORT_LEVELS,
@@ -326,17 +326,19 @@ function describeError(err: unknown): string {
   }
   // Name the host, so a wrong ANTHROPIC_BASE_URL is obvious.
   const host = apiHost();
-  if (err instanceof Anthropic.AuthenticationError) {
+  const kind = anthropicFailure(err);
+  const { message } = err as Error;
+  if (kind === "authentication") {
     const fix = credentials === "ant profile" ? "the `ant auth login` profile was rejected; run `ant auth login` again" : credentials ? `check ${credentials}` : FIX_CREDENTIALS;
     return `authentication failed at ${host} — ${fix}`;
   }
-  if (err instanceof Anthropic.APIConnectionError) return `cannot reach ${host} (${err.message}) — check ANTHROPIC_BASE_URL and the network`;
-  if (err instanceof Anthropic.RateLimitError) return "rate limited — try again shortly";
+  if (kind === "connection") return `cannot reach ${host} (${message}) — check ANTHROPIC_BASE_URL and the network`;
+  if (kind === "rate_limit") return "rate limited — try again shortly";
   // Another endpoint rejecting a field it doesn't know: the full request was sent.
-  if (err instanceof Anthropic.BadRequestError && suggestCompat(err.status, err.message, compat))
-    return `API error 400 from ${host}: ${err.message} — this endpoint may not accept Anthropic-only fields; try --compat (or PURE_COMPAT=1)`;
-  if (err instanceof Anthropic.APIError) return `API error ${err.status ?? ""} from ${host}: ${err.message}`;
-  if (err instanceof Anthropic.AnthropicError && /authentication/i.test(err.message)) return `no credentials for ${host} — ${FIX_CREDENTIALS}`;
+  if (kind === "bad_request" && suggestCompat(status, message, compat))
+    return `API error 400 from ${host}: ${message} — this endpoint may not accept Anthropic-only fields; try --compat (or PURE_COMPAT=1)`;
+  if (kind === "bad_request" || kind === "api") return `API error ${status ?? ""} from ${host}: ${message}`;
+  if (kind === "no_credentials") return `no credentials for ${host} — ${FIX_CREDENTIALS}`;
   return err instanceof Error ? err.message : String(err);
 }
 

@@ -1,5 +1,5 @@
 // What the fetch-based providers share: tool-call ids, foreign thinking blocks, and building the logged message.
-import type { ContentBlockParam, MessageParam, ModelMessage } from "../types.js";
+import type { ContentBlock, Message, ModelMessage } from "../types.js";
 
 /**
  * Thinking from a non-Anthropic API is logged as a thinking block whose signature is `pure:<protocol>`, with
@@ -12,7 +12,7 @@ export const isForeign = (b: { type: string; signature?: unknown }): boolean =>
   b.type === "thinking" && typeof b.signature === "string" && b.signature.startsWith(FOREIGN);
 
 /** The opaque state of a thinking block this protocol wrote, "" if it has none, undefined if not this protocol's. */
-export function ownThinking(b: ContentBlockParam, protocol: string): string | undefined {
+export function ownThinking(b: ContentBlock, protocol: string): string | undefined {
   if (b.type !== "thinking" || !b.signature.startsWith(`${FOREIGN}${protocol}`)) return undefined;
   const rest = b.signature.slice(FOREIGN.length + protocol.length);
   return rest === "" ? "" : rest.startsWith(":") ? rest.slice(1) : undefined;
@@ -23,7 +23,7 @@ export function ownThinking(b: ContentBlockParam, protocol: string): string | un
  * messages so far), so ids are unique across the conversation even when a model reuses its own (kimi-k3 sends
  * `read_file_0` every turn). Results are matched by these ids, never by the provider's.
  */
-export const callId = (messages: readonly MessageParam[], n: number): string =>
+export const callId = (messages: readonly Message[], n: number): string =>
   `call_${messages.filter((m) => m.role === "assistant").length + 1}_${n}`;
 
 /** Text of a tool result's content (a string, or text blocks). */
@@ -34,7 +34,7 @@ export function resultText(content: unknown): string {
 }
 
 /** Index of the last user message that is not only tool results: where the current turn began. */
-export function turnStart(messages: readonly MessageParam[]): number {
+export function turnStart(messages: readonly Message[]): number {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (m.role === "user" && !(Array.isArray(m.content) && m.content.length && m.content.every((b) => b.type === "tool_result"))) return i;
@@ -68,7 +68,7 @@ export interface Draft {
 }
 
 /** The logged message (Anthropic shape) for a draft. */
-export function toMessage(protocol: string, draft: Draft, messages: readonly MessageParam[]): ModelMessage {
+export function toMessage(protocol: string, draft: Draft, messages: readonly Message[]): ModelMessage {
   const content: unknown[] = [];
   if (draft.thinking || draft.thinkingState)
     content.push({ type: "thinking", thinking: draft.thinking, signature: `${FOREIGN}${protocol}${draft.thinkingState ? ":" + draft.thinkingState : ""}` });

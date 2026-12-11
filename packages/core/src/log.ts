@@ -1,8 +1,8 @@
-import type { ToolResultBlockParam } from "@pure-agent/ai";
-import type { LogEvent, MessageParam } from "./types.js";
+import type { ToolResultBlock } from "@pure-agent/ai";
+import type { LogEvent, Message } from "./types.js";
 
 /** Apply one log event to the model-visible conversation (in place). */
-export function apply(messages: MessageParam[], ev: LogEvent): void {
+export function apply(messages: Message[], ev: LogEvent): void {
   switch (ev.type) {
     case "user":
       messages.push({ role: "user", content: ev.content });
@@ -13,7 +13,7 @@ export function apply(messages: MessageParam[], ev: LogEvent): void {
       if (ev.message.stop_reason !== "refusal") messages.push({ role: "assistant", content: ev.message.content });
       break;
     case "tool_result": {
-      const block: ToolResultBlockParam = {
+      const block: ToolResultBlock = {
         type: "tool_result",
         tool_use_id: ev.id,
         content: ev.output,
@@ -32,8 +32,8 @@ export function apply(messages: MessageParam[], ev: LogEvent): void {
 }
 
 /** The conversation the model sees, derived from the log. */
-export function fold(log: readonly LogEvent[]): MessageParam[] {
-  const messages: MessageParam[] = [];
+export function fold(log: readonly LogEvent[]): Message[] {
+  const messages: Message[] = [];
   for (const ev of log) apply(messages, structuredClone(ev));
   return messages;
 }

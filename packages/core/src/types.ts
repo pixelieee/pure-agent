@@ -2,7 +2,7 @@
 import type { Content, ModelEvent, ModelMessage, ToolDefinition, Usage } from "@pure-agent/ai";
 
 // Re-exported: they appear in this package's own signatures.
-export type { Content, ContentBlockParam, Effort, JSONSchema, MessageParam, ModelEvent, ModelMessage, Provider, ToolDefinition, Usage } from "@pure-agent/ai";
+export type { Content, ContentBlock, ContentBlockParam, Effort, JSONSchema, Message, MessageParam, ModelEvent, ModelMessage, Provider, ToolDefinition, Usage } from "@pure-agent/ai";
 
 // ---------------------------------------------------------------------------
 // Executor: where tools act. The local machine, a container, a remote sandbox.

@@ -1,6 +1,4 @@
 // The vocabulary every layer shares: messages, effort, usage, tool definitions and the events a model streams.
-import type Anthropic from "@anthropic-ai/sdk";
-
 export type Effort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 /** Effort levels, least thinking first. */
@@ -15,12 +13,90 @@ export function fitEffort(want: Effort, levels?: readonly string[]): Effort {
   if (!known.length || known.includes(want)) return want;
   return known.filter((l) => EFFORT_LEVELS.indexOf(l) <= EFFORT_LEVELS.indexOf(want)).at(-1) ?? known[0];
 }
-export type MessageParam = Anthropic.Beta.BetaMessageParam;
-export type ContentBlockParam = Anthropic.Beta.BetaContentBlockParam;
-export type ModelMessage = Anthropic.Beta.BetaMessage;
-export type ToolUseBlock = Anthropic.Beta.BetaToolUseBlock;
-export type ToolResultBlockParam = Anthropic.Beta.BetaToolResultBlockParam;
-export type Content = string | ContentBlockParam[];
+
+// ---------------------------------------------------------------------------
+// Messages. The JSON shape is the Anthropic Messages format, so session logs written by any version load
+// unchanged and the Anthropic adapter sends them as they are; the types are our own, so no vendor SDK type
+// leaks into the API. Other adapters convert to and from their protocol.
+// ---------------------------------------------------------------------------
+
+export interface TextBlock {
+  type: "text";
+  text: string;
+  citations?: unknown[] | null;
+}
+
+export interface ImageBlock {
+  type: "image";
+  source: { type: "base64"; media_type: string; data: string } | { type: "url"; url: string };
+}
+
+/**
+ * Thinking. From Anthropic, `signature` is the API's; from another API it is `pure:<protocol>`, with any opaque
+ * state after a second colon, and only that protocol sends it back.
+ */
+export interface ThinkingBlock {
+  type: "thinking";
+  thinking: string;
+  signature: string;
+}
+
+export interface RedactedThinkingBlock {
+  type: "redacted_thinking";
+  data: string;
+}
+
+export interface ToolUseBlock {
+  type: "tool_use";
+  id: string;
+  name: string;
+  input: unknown;
+}
+
+export interface ToolResultBlock {
+  type: "tool_result";
+  tool_use_id: string;
+  content?: string | (TextBlock | ImageBlock)[];
+  is_error?: boolean;
+}
+
+export type ContentBlock = TextBlock | ImageBlock | ThinkingBlock | RedactedThinkingBlock | ToolUseBlock | ToolResultBlock;
+
+/** A message the model is sent: the conversation is a list of these. */
+export interface Message {
+  role: "user" | "assistant";
+  content: string | ContentBlock[];
+}
+
+/** What a user turn may carry: text, or blocks (text, images). */
+export type Content = string | ContentBlock[];
+
+/** Why the model stopped a turn. */
+export type ModelStopReason = "end_turn" | "max_tokens" | "stop_sequence" | "tool_use" | "pause_turn" | "refusal" | "model_context_window_exceeded";
+
+/** Token counts of one model turn, as the API reports them. */
+export interface ModelUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_input_tokens?: number | null;
+  cache_creation_input_tokens?: number | null;
+}
+
+/** One model turn, as the loop logs it. An API may add fields (and block types, such as fallbacks); they are kept as they came. */
+export interface ModelMessage {
+  id: string;
+  type: "message";
+  role: "assistant";
+  model: string;
+  content: ContentBlock[];
+  stop_reason: ModelStopReason | null;
+  stop_sequence?: string | null;
+  usage: ModelUsage;
+}
+
+/** Earlier names, kept for source compatibility. */
+export type MessageParam = Message;
+export type ContentBlockParam = ContentBlock;
 
 export interface Usage {
   inputTokens: number;
