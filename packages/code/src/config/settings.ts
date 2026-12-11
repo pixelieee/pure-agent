@@ -15,6 +15,8 @@ export interface PureConfig {
   mode?: "ask" | "accept-edits" | "plan" | "auto";
   /** How thinking shows in the TUI while it happens (/view). */
   thinking?: "full" | "brief" | "hide";
+  /** The colour scheme (/view): pure, classic, one-dark, dracula, ... */
+  scheme?: string;
   /** Tool cards: their first lines (Ctrl+O prints the rest), or all of the output (/view). */
   toolOutput?: "brief" | "full";
   /** Providers the user adds: name → API, base URL, key variable, default model. User file only. */
@@ -48,6 +50,7 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
   mode: (v) => v === "ask" || v === "accept-edits" || v === "plan" || v === "auto",
   thinking: (v) => v === "full" || v === "brief" || v === "hide",
   toolOutput: (v) => v === "brief" || v === "full",
+  scheme: (v) => typeof v === "string" && /^[a-z0-9-]+$/.test(v),
   providers: validProviders,
 };
 

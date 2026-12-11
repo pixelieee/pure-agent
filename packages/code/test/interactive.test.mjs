@@ -305,21 +305,32 @@ describe("cli interactive", () => {
     assert.match(s, /thinking: hide/);
     assert.doesNotMatch(s, / {2}weighing the options/);
     await t.type("/view thinking loud\r");
-    assert.match(await t.screen(), /\/view takes thinking full\|brief\|hide/);
+    assert.match(await t.screen(), /\/view takes colours <name>, background dark\|light, thinking full\|brief\|hide/);
     // No argument: the picker, ↑↓ the setting, ←→ its value.
     await t.type("/view\r");
     s = await t.screen();
     assert.match(
       s,
-      / {2}View\n {2}❯ Thinking +full +brief +\[hide\] +hidden; ctrl\+o prints it\n {4}Tool output +\[brief\] +full \n {4}Theme +\[dark\] +light/,
+      / {2}View\n {2}❯ Colours +‹ Pure › +1\/\d+ +white and gold\n {4}Background +\[dark\] +light \n {4}Thinking +full +brief +\[hide\]\n {4}Tool output +\[brief\] +full /,
     );
     assert.match(s, /↑↓ setting · ←→ change · enter apply · esc cancel/);
-    await t.type("\x1b[D\x1b[D"); // thinking: full
+    // Colours: a long list, one at a time, shown at once; Esc puts it back.
+    await t.type("\x1b[C");
+    assert.match(await t.screen(), /❯ Colours +‹ Classic › +2\/\d+ +the palette before schemes/);
+    await t.type(ESC);
+    await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
+    await t.type("/view\r");
+    assert.match(await t.screen(), /❯ Colours +‹ Pure ›/, "esc restored it");
+    await t.type("\x1b[B\x1b[B\x1b[D\x1b[D"); // thinking: full
     await t.type("\x1b[B\x1b[C"); // tool output: full
     assert.match(await t.screen(), /❯ Tool output +brief +\[full\] +all of it/);
     await t.type("\r");
     assert.match(await t.screen(), /thinking: full · tool output: full/);
-    assert.deepEqual(t.saved.at(-1), { thinking: "full", toolOutput: "full", theme: "dark" });
+    assert.deepEqual(t.saved.at(-1), { scheme: "pure", theme: "dark", thinking: "full", toolOutput: "full" });
+    // A scheme by name.
+    await t.type("/view colours dracula\r");
+    assert.match(await t.screen(), /colours: Dracula/);
+    assert.equal(t.saved.at(-1).scheme, "dracula");
     assert.match(await t.screen(), /∴ Thinking\n {2}weighing the options/);
   });
 

@@ -17,7 +17,7 @@ import { describeError } from "../errors.js";
 import { printOutput } from "../print.js";
 import { c, safe } from "../render.js";
 import { runTask } from "../task.js";
-import { Interactive } from "./app.js";
+import { Interactive, startScheme } from "./app.js";
 import { type CardExtras, printBanner } from "./banner.js";
 
 /** How to come back to this conversation, printed on exit. */
@@ -87,6 +87,8 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
     c,
     useTui ? startExtras(ctx) : {},
     useTui,
+    startScheme(env.PURE_SCHEME, ctx.config.scheme),
+    env.PURE_THEME || ctx.config.theme,
   );
   ctx.interactive = true;
   void session.agent.provider.warm?.(); // connect while the user types: a cold TLS connection can take seconds
@@ -241,6 +243,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       theme: config.theme,
       thinking: config.thinking,
       toolOutput: config.toolOutput,
+      scheme: config.scheme,
       header,
       ...(firstRun ? { firstRun: { home: pureHome() } } : {}),
     },

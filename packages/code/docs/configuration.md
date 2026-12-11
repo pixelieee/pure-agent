@@ -20,6 +20,7 @@ Both are JSON objects with these optional fields:
 | `theme` | `dark`, `light` | From `COLORFGBG`, else `dark` |
 | `mode` | `ask`, `accept-edits`, `plan`, `auto` | `ask` |
 | `thinking` | `full`, `brief`, `hide` (what `/view` saves) | `full` |
+| `scheme` | a colour scheme: `pure`, `classic`, `one-dark`, `dracula`, `tokyo-night`, `catppuccin`, `github`, `nord`, `gruvbox`, `rose-pine`, `monokai` (what `/view` saves; `PURE_SCHEME` wins) | `pure` |
 | `toolOutput` | `brief`, `full` (what `/view` saves) | `brief` |
 | `providers` | Your own providers: name → `api`, `baseURL`, `keyEnv`, `model` ([details](providers-and-models.md#your-own-providers)). User file only | none |
 

@@ -26,6 +26,9 @@ import {
   ModelPicker,
   MODES,
   OptionsPicker,
+  SCHEMES,
+  DEFAULT_SCHEME,
+  findScheme,
   THINKING_VIEWS,
   pickTheme,
   ruleAllows,
@@ -107,6 +110,8 @@ export interface InteractiveOptions {
   thinking?: ThinkingView;
   /** Tool cards: first lines, or all of the output. */
   toolOutput?: "brief" | "full";
+  /** The colour scheme (PURE_SCHEME wins). */
+  scheme?: string;
   /** No key for any provider: run the first-run setup, with the pure directory it may save to. */
   firstRun?: { home: string };
 }
@@ -120,21 +125,31 @@ const PLACEHOLDER: Record<Mode, string> = {
 const PLAN_NOTE = "(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)";
 const PLAN_DENIAL = "plan mode: propose the change instead";
 
+/** The scheme to start with: PURE_SCHEME, then the saved one, else the default. */
+export const startScheme = (fromEnv?: string, saved?: string): string => findScheme(fromEnv)?.name ?? findScheme(saved)?.name ?? DEFAULT_SCHEME;
+
 /** What /view sets. */
 export interface ViewSettings {
+  scheme: string;
+  theme: "dark" | "light";
   thinking: ThinkingView;
   toolOutput: "brief" | "full";
-  theme: "dark" | "light";
 }
 const VIEW_ROWS = {
+  scheme: {
+    label: "Colours",
+    values: SCHEMES.map((x) => x.name),
+    labels: Object.fromEntries(SCHEMES.map((x) => [x.name, x.label])),
+    notes: { pure: "white and gold", classic: "the palette before schemes" } as Record<string, string>,
+  },
+  theme: { label: "Background", values: ["dark", "light"], notes: { dark: "a dark terminal", light: "a light terminal" } },
   thinking: {
     label: "Thinking",
     values: [...THINKING_VIEWS],
     notes: { full: "streams in full and stays", brief: "latest lines, then one line", hide: "hidden; ctrl+o prints it" },
   },
   toolOutput: { label: "Tool output", values: ["brief", "full"], notes: { brief: "first lines; ctrl+o prints the rest", full: "all of it" } },
-  theme: { label: "Theme", values: ["dark", "light"], notes: { dark: "for a dark background", light: "for a light background" } },
-} as const;
+};
 /** /view arguments: a setting's name (or a short one) and a value. */
 const VIEW_NAMES: Record<string, keyof ViewSettings> = {
   thinking: "thinking",
@@ -142,6 +157,10 @@ const VIEW_NAMES: Record<string, keyof ViewSettings> = {
   tool: "toolOutput",
   output: "toolOutput",
   theme: "theme",
+  background: "theme",
+  colours: "scheme",
+  colors: "scheme",
+  scheme: "scheme",
 };
 
 /** A /view thinking value or PURE_THINKING value; `show` is the old name for full. */
@@ -157,6 +176,9 @@ export class Interactive {
   private readonly look: Look;
   private readonly colorLevel: ReturnType<typeof detectColorLevel>;
   private themeName: ReturnType<typeof pickTheme>;
+  private schemeName: string;
+  /** The scheme last saved (or started with), to tell a preview from a change. */
+  private savedScheme = "";
   private readonly transcript: Transcript;
   private readonly editor: Editor;
   private run: { run: Run; start: number } | null = null;
@@ -195,7 +217,7 @@ export class Interactive {
     this.colorLevel = detectColorLevel(env, true);
     this.themeName = pickTheme(env.PURE_THEME as never, env, opts.theme);
     this.look = {
-      theme: createTheme(this.themeName, this.colorLevel),
+      theme: createTheme(this.themeName, this.colorLevel, (this.schemeName = this.savedScheme = startScheme(env.PURE_SCHEME, opts.scheme))),
       glyphs: glyphs(detectGlyphs(env, platform)),
     };
     this.still = !!env.PURE_REDUCED_MOTION && env.PURE_REDUCED_MOTION !== "0";
@@ -472,7 +494,12 @@ export class Interactive {
 
   /** The current /view settings. */
   private get viewSettings(): ViewSettings {
-    return { thinking: this.transcript.thinkingView, toolOutput: this.transcript.toolView, theme: this.themeName === "light" ? "light" : "dark" };
+    return {
+      scheme: this.schemeName,
+      theme: this.themeName === "light" ? "light" : "dark",
+      thinking: this.transcript.thinkingView,
+      toolOutput: this.transcript.toolView,
+    };
   }
 
   /** /view: a picker of the display settings; `/view <setting> <value>` sets one. Applied at once and saved. */
@@ -485,13 +512,29 @@ export class Interactive {
         values: [...VIEW_ROWS[key].values],
         value: now[key],
       }));
-      return this.pick(new OptionsPicker(this.look, "View", rows), (v) => this.applyView({ ...now, ...(v as Partial<ViewSettings>) }));
+      // Colours and background show at once as you move; Esc puts them back.
+      const preview = (v: Record<string, string>) => {
+        this.paintLook(v.scheme ?? now.scheme, (v.theme ?? now.theme) as ViewSettings["theme"]);
+        this.draw();
+      };
+      const picker = new OptionsPicker(this.look, "View", rows, preview);
+      return this.pick(
+        picker,
+        (v) => this.applyView({ ...now, ...(v as Partial<ViewSettings>) }),
+        () => {
+          this.paintLook(now.scheme, now.theme);
+          this.draw();
+        },
+      );
     }
     const [name = "", value = ""] = arg.trim().toLowerCase().split(/\s+/);
     const key = VIEW_NAMES[name];
     const v = key === "thinking" ? thinkingView(value) : value;
     if (!key || !(VIEW_ROWS[key].values as readonly string[]).includes(v ?? ""))
-      return this.note("/view takes thinking full|brief|hide, tools brief|full, theme dark|light — or nothing, for the picker", "warning");
+      return this.note(
+        `/view takes colours <name>, background dark|light, thinking full|brief|hide or tools brief|full; /view alone lists them all`,
+        "warning",
+      );
     this.applyView({ ...now, [key]: v });
   }
 
@@ -499,14 +542,23 @@ export class Interactive {
     const was = this.viewSettings;
     this.transcript.thinkingView = next.thinking;
     this.transcript.toolView = next.toolOutput;
-    if (next.theme !== was.theme) {
-      this.themeName = next.theme;
-      this.look.theme = createTheme(next.theme, this.colorLevel);
-    }
-    const changed = (Object.keys(next) as (keyof ViewSettings)[]).filter((k) => next[k] !== was[k]);
+    this.paintLook(next.scheme, next.theme);
+    // Compared with what was saved: a previewed scheme is already on screen, not yet saved.
+    const changed = (Object.keys(next) as (keyof ViewSettings)[]).filter(
+      (k) => next[k] !== was[k] || (k === "scheme" && next[k] !== this.savedScheme),
+    );
+    this.savedScheme = next.scheme;
     if (!changed.length) return;
     this.host.saveView?.(next);
-    this.note(changed.map((k) => `${VIEW_ROWS[k].label.toLowerCase()}: ${next[k]}`).join(" · "));
+    const shown = (k: keyof ViewSettings) => (k === "scheme" ? (findScheme(next.scheme)?.label ?? next.scheme) : next[k]);
+    this.note(changed.map((k) => `${VIEW_ROWS[k].label.toLowerCase()}: ${shown(k)}`).join(" · "));
+  }
+
+  /** Redraw with this scheme and background: the look is shared, so everything drawn from now on follows. */
+  private paintLook(scheme: string, theme: ViewSettings["theme"]): void {
+    this.schemeName = scheme;
+    this.themeName = theme;
+    this.look.theme = createTheme(theme, this.colorLevel, scheme);
   }
 
   /** /effort and Alt+E: the effort scale for the current model. */
@@ -555,12 +607,17 @@ export class Interactive {
   }
 
   /** Show a picker in the input's place; `done` gets the chosen value. Esc or Ctrl+C closes it. */
-  private pick<T>(p: { handle(e: InputEvent): PickerResult<T>; render: Overlay["render"] }, done: (value: T) => unknown): void {
+  private pick<T>(
+    p: { handle(e: InputEvent): PickerResult<T>; render: Overlay["render"] },
+    done: (value: T) => unknown,
+    cancelled?: () => void,
+  ): void {
     this.overlay = {
       render: (w) => p.render(w),
       handle: (e) => {
         const r = p.handle(e);
         if (r?.kind === "cancel" || r?.kind === "select") this.overlay = null;
+        if (r?.kind === "cancel") cancelled?.();
         if (r?.kind === "select") void done(r.value);
       },
     };

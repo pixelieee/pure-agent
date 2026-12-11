@@ -86,11 +86,15 @@ Esc leaves them as they were. Changes apply at once, also while a task runs, and
 
 | Setting | Values |
 |---|---|
+| Colours (`scheme`) | `pure` (the default): white, warm greys and champagne gold. `classic`, `one-dark`, `dracula`, `tokyo-night`, `catppuccin`, `github`, `nord`, `gruvbox`, `rose-pine`, `monokai`: after the editor themes of those names. ←→ shows each at once; Esc puts the last one back. `PURE_SCHEME` overrides it |
+| Background (`theme`) | `dark` or `light`, for the terminal's background. Lines already printed keep their colours |
 | Thinking (`thinking`) | `full` (the default): thinking streams into the transcript and stays there. `brief`: its latest lines (a third of the window, 8 at most), then one `∴ Thought for 9s` line. `hide`: only `∴ Thinking`, then the one line. Ctrl+O prints folded thinking |
 | Tool output (`toolOutput`) | `brief` (the default): a tool card shows its first lines; Ctrl+O prints the rest. `full`: all of it |
-| Theme (`theme`) | `dark` or `light`, for the terminal's background. Lines already printed keep their colours |
 
-To set one directly: `/view thinking hide`, `/view tools full`, `/view theme light`.
+To set one directly: `/view colours nord`, `/view background light`, `/view thinking hide`, `/view tools full`.
+
+A scheme colours what pure draws (accents, code, diffs, modes, the wordmark); the terminal's own text and
+background stay as they are. In 16 colours (`theme: "ansi"`) the terminal's palette is used instead.
 
 When a model reasons without sending its reasoning (OpenAI sends no summary for short reasoning), the line
 reads `∴ Thought for 3s · not shared by the model`. The view changes only what is drawn. To stop pure from

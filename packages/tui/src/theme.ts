@@ -1,6 +1,8 @@
 // Colour roles and how they are drawn at each colour depth. Body text and the screen background are
 // always the terminal's own; tokens mark roles (accent, muted, diff, syntax, mode badges), never
-// decoration. Only the user band, diff tints and mode pills paint a background.
+// decoration. Only the user band, diff tints and mode pills paint a background. A colour scheme
+// (schemes.ts) redraws the token colours; TOKENS are the classic ones.
+import { findScheme } from "./schemes.js";
 
 /** 0 no colour, 1 sixteen colours, 2 the xterm 256 palette, 3 truecolor (the FORCE_COLOR levels). */
 export type ColorLevel = 0 | 1 | 2 | 3;
@@ -160,18 +162,25 @@ const MONO = { bold: wrap("1", "22"), dim: wrap("2", "22") };
 
 export type Theme = ReturnType<typeof createTheme>;
 
-export function createTheme(name: ThemeName, level: ColorLevel) {
+/** `scheme` names a colour scheme (schemes.ts); without one, or an unknown one, the classic TOKENS. */
+export function createTheme(name: ThemeName, level: ColorLevel, scheme?: string) {
   const colour = name !== "none" && level > 0;
+  const s = findScheme(scheme) ?? findScheme("classic")!;
+  /** A token's colour in this scheme, on this background. */
+  const hexOf = (t: Token): string => (name === "light" ? (s.light?.[t] ?? TOKENS[t].light) : (s.dark[t] ?? TOKENS[t].dark));
   const code = (t: Token, layer: 0 | 10): string | null => {
     const spec: TokenSpec = TOKENS[t];
     if (name === "ansi" || level === 1) return spec.ansi === null ? null : String(spec.ansi + layer);
-    const hex = name === "light" ? spec.light : spec.dark;
+    const hex = hexOf(t);
     if (level === 2) return `${38 + layer};5;${nearest256(hex)}`;
     return `${38 + layer};2;${rgb(hex).join(";")}`;
   };
   return {
     name: (colour ? name : "none") as ThemeName,
     level: (colour ? level : 0) as ColorLevel,
+    scheme: s.name,
+    /** A token's #RRGGBB in this scheme and background (for colours drawn outside `fg`, such as the wordmark). */
+    hex: hexOf,
     /** Text in a token's colour (its `mono` attribute when colour is off). */
     fg(t: Token, s: string): string {
       const mono: TokenSpec["mono"] = TOKENS[t].mono;
