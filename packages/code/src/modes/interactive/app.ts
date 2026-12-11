@@ -6,12 +6,13 @@ import { join } from "node:path";
 import type { Content, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
 import {
   appendHistory, ApprovalPrompt, commandPrefix, Completer, createTheme, detectColorLevel, detectGlyphs, detectSyncOutput, Editor, glyphs, History, markdown, repoFiles,
-  busyKeys, EffortPicker, EFFORTS, FrameLog, Frames, loadHistory, ModelPicker, MODES, pickTheme, ruleAllows, Screen, sessionPicker, phaseLine, shimmer, shortcuts, shortcutsSheet, statusLine, Terminal, Transcript, truncate,
+  EffortPicker, EFFORTS, FrameLog, Frames, loadHistory, ModelPicker, MODES, pickTheme, ruleAllows, Screen, sessionPicker, phaseLine, shimmer, shortcutsSheet, statusLine, Terminal, Transcript, truncate,
   type ApprovalAnswer, type InputEvent, type Key, type Look, type Mode, type ModelChoice, type PickerResult, type SessionChoice, type TerminalOptions,
 } from "@pure-agent/tui";
 import { COMMANDS, findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import { envHelp } from "../../config/credentials.js";
+import { busyKeys, intentOf, shortcuts } from "./keymap.js";
 import { Setup, type SetupResult } from "./setup.js";
 
 export interface Host {
@@ -407,35 +408,48 @@ export class Interactive {
     this.draw();
   }
 
+  /** A key the input box didn't take; what it means is in keymap.ts. */
   private key(k: Key): void {
     const ed = this.editor;
     const sheet = this.sheet;
     this.sheet = false;
-    if (k.alt && k.name === "e") return this.effortPicker();
-    if ((k.name === "tab" && k.shift) || (k.alt && k.name === "m")) {
-      this.mode = MODES[(MODES.indexOf(this.mode) + 1) % MODES.length];
-      return;
-    }
     const menu = this.completer.open;
-    if (k.name === "escape" && this.run && !menu) return this.interrupt();
-    // While busy Ctrl+Enter steers and Alt+Enter interrupts and sends; when idle both just send. Both are Enter to the editor.
-    let intent: "send" | "steer" | "interrupt" = "send";
-    if (k.name === "enter" && (k.ctrl || k.alt)) (intent = k.alt ? "interrupt" : "steer"), (k = { ...k, ctrl: false, alt: false, shift: false });
-    if (k.name === "up" && !k.ctrl && !k.alt && ed.empty && !menu) {
-      // ↑ on an empty input takes the last queued message back to edit.
-      const i = this.pending.map((p) => p.kind).lastIndexOf("queue");
-      if (i >= 0) return void ed.setText(this.pending.splice(i, 1)[0].text);
+    const intent = intentOf(k);
+    switch (intent) {
+      case "effort":
+        return this.effortPicker();
+      case "cycle-mode":
+        this.mode = MODES[(MODES.indexOf(this.mode) + 1) % MODES.length];
+        return;
+      case "stop":
+        if (this.run && !menu) return this.interrupt();
+        break;
+      case "history": {
+        // ↑ on an empty input takes the last queued message back to edit.
+        const i = this.pending.map((p) => p.kind).lastIndexOf("queue");
+        if (ed.empty && !menu && i >= 0) return void ed.setText(this.pending.splice(i, 1)[0].text);
+        break;
+      }
+      case "expand":
+        return void this.transcript.expand();
+      case "redraw":
+        return this.screen.redraw();
+      case "shortcuts":
+        if (ed.empty) return void (this.sheet = !sheet);
+        break;
+      // While busy Ctrl+Enter steers and Alt+Enter interrupts and sends; when idle both just send. Both are Enter to the editor.
+      case "steer":
+      case "interrupt-send":
+        k = { ...k, ctrl: false, alt: false, shift: false };
+        break;
     }
-    if (k.ctrl && k.name === "o") return void this.transcript.expand();
-    if (k.ctrl && k.name === "l") return this.screen.redraw();
-    if (k.text === "?" && ed.empty) return void (this.sheet = !sheet);
     const r = this.completer.handle(k);
-    if (r === null && k.ctrl && k.name === "d" && ed.empty) return this.exit();
+    if (r === null && intent === "exit" && ed.empty) return this.exit();
     if (r?.kind !== "submit") return;
     const text = r.mode === "shell" ? `Run this shell command and show me its output: ${r.text}` : r.text;
     if (!this.run || parseLine(text).kind === "command") return this.submit(text);
     if (this.historyFile) appendHistory(this.historyFile, text);
-    if (intent === "interrupt") return (this.next = text), this.interrupt();
+    if (intent === "interrupt-send") return (this.next = text), this.interrupt();
     this.pending.push({ kind: intent === "steer" ? "steer" : "queue", text });
     if (intent === "steer") this.run.run.send({ type: "steer", content: text });
   }

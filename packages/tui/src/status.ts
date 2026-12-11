@@ -77,43 +77,8 @@ export function statusLine(s: StatusInfo, width: number, look: Look): string {
   return gap >= 2 ? left + " ".repeat(gap) + right : fit(left, width);
 }
 
-/**
- * Keys while a task runs, longest first. `legacy`: the terminal cannot tell Ctrl+Enter from Enter,
- * so there is no steer key (Alt+Enter still arrives, as Esc then Enter).
- */
-export function busyKeys(legacy = false): [string, string][][] {
-  const stop: [string, string] = ["esc", "stop"];
-  if (legacy) return [[["enter", "queue"], ["alt+enter", "interrupt & send"], stop], [["enter", "queue"], stop]];
-  return [
-    [["enter", "queue"], ["ctrl+enter", "steer"], ["alt+enter", "interrupt & send"], stop],
-    [["enter", "queue"], ["ctrl+enter", "steer"], ["alt+enter", "interrupt"], stop],
-    [["enter", "queue"], ["ctrl+enter", "steer"], stop],
-  ];
-}
-
-/** The `?` sheet; `legacy` as for busyKeys. */
-export function shortcuts(legacy = false): [string, string][] {
-  return [
-    ["enter", "send · queue if busy"],
-    ...(legacy ? [] : ([["ctrl+enter", "steer if busy"]] as [string, string][])),
-    ["alt+enter", "interrupt & send"],
-    legacy ? ["\\ enter", "newline"] : ["shift+enter", "newline"],
-    ["esc", "interrupt"],
-    ["↑", "history · edit queued"],
-    ["/", "commands"],
-    ["shift+tab", "cycle mode"],
-    ["alt+m", "cycle mode"],
-    ["alt+e", "effort"],
-    ["ctrl+o", "expand output"],
-    ["ctrl+c", "clear · twice to exit"],
-    ["ctrl+l", "redraw"],
-    ["ctrl+d", "exit"],
-  ];
-}
-export const SHORTCUTS = shortcuts();
-
 /** The shortcuts sheet: key and action pairs, column by column, in as many columns (up to 3) as fit. */
-export function shortcutsSheet(width: number, look: Look, pairs = SHORTCUTS): string[] {
+export function shortcutsSheet(width: number, look: Look, pairs: [string, string][]): string[] {
   const { theme: t } = look;
   for (let cols = Math.min(3, pairs.length); ; cols--) {
     const per = Math.ceil(pairs.length / cols);
