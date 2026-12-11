@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "pure-home-"));
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const b = await import("file:///" + path.join(root, "packages/code/dist/banner.js"));
+const b = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/banner.js"));
 const plain = { bold: (s) => s, gray: (s) => s, yellow: (s) => s };
 const info = [
   { text: "Pure Agent", note: "· the real pure agent", tone: "title" },

@@ -1,60 +1,14 @@
 // First run: no key for any provider. A short setup in the input's place picks the provider, then
 // either explains which environment variable to set (the default) or takes the key now, for this
 // session only or saved to a file the user explicitly chose. Keys are never stored otherwise.
-import fs from "node:fs";
-import path from "node:path";
 import { hints, keyId, Picker, type InputEvent, type Look, type PickerResult } from "@pure-agent/tui";
+import { credentialsFile, KEY_VARS, type SetupProvider } from "../../config/credentials.js";
 
-export const KEY_VARS = { ark: "ARK_API_KEY", openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY" } as const;
-export type SetupProvider = keyof typeof KEY_VARS;
 const NAMES: Record<SetupProvider, string> = { ark: "Volcengine Ark", openai: "OpenAI", anthropic: "Anthropic" };
 
 export type SetupResult =
   | { kind: "env"; provider: SetupProvider }
   | { kind: "key"; provider: SetupProvider; key: string; save: boolean };
-
-/** What to do to set the variable on this platform, as lines for the transcript. */
-export function envHelp(provider: SetupProvider, platform: string): string[] {
-  const name = KEY_VARS[provider];
-  const lines =
-    platform === "win32"
-      ? [`Set ${name} for your account, then open a new terminal:`, `  setx ${name} "<your key>"`]
-      : [`Add this to your shell profile (~/.bashrc, ~/.zshrc), then open a new terminal:`, `  export ${name}="<your key>"`];
-  if (provider === "ark") lines.push("If you use your own Ark endpoint, set ARK_BASE_URL the same way.");
-  return [...lines, "Then run pure again."];
-}
-
-/** Saved keys: ~/.pure/credentials.json, only when the user chose it in setup. */
-export const credentialsFile = (home: string) => path.join(home, "credentials.json");
-
-/** Put saved keys into `env` where it has none; the environment always wins. */
-export function loadCredentials(home: string, env: Record<string, string | undefined>): void {
-  let saved: unknown;
-  try {
-    saved = JSON.parse(fs.readFileSync(credentialsFile(home), "utf8"));
-  } catch {
-    return;
-  }
-  for (const name of Object.values(KEY_VARS)) {
-    const v = (saved as Record<string, unknown> | null)?.[name];
-    if (typeof v === "string" && v && !env[name]) env[name] = v;
-  }
-}
-
-/** Save one key, readable only by the user (0600; on Windows the file sits in the user's profile). */
-export function saveCredential(home: string, name: string, key: string): string {
-  const file = credentialsFile(home);
-  let saved: Record<string, string> = {};
-  try {
-    saved = JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {
-    // A new file.
-  }
-  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(file, JSON.stringify({ ...saved, [name]: key }, null, 2) + "\n", { mode: 0o600 });
-  fs.chmodSync(file, 0o600);
-  return file;
-}
 
 /** The setup, drawn and driven like the other pickers. `done` gets the answer, or null to quit. */
 export class Setup {

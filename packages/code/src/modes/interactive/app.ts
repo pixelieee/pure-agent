@@ -9,8 +9,9 @@ import {
   busyKeys, EffortPicker, EFFORTS, FrameLog, Frames, loadHistory, ModelPicker, MODES, pickTheme, ruleAllows, Screen, sessionPicker, phaseLine, shimmer, shortcuts, shortcutsSheet, statusLine, Terminal, Transcript, truncate,
   type ApprovalAnswer, type InputEvent, type Key, type Look, type Mode, type ModelChoice, type PickerResult, type SessionChoice, type TerminalOptions,
 } from "@pure-agent/tui";
-import { COMMANDS, commandHelp, parseLine } from "./commands.js";
-import { envHelp, Setup, type SetupResult } from "./setup.js";
+import { COMMANDS, commandHelp, parseLine } from "../../commands/parse.js";
+import { envHelp } from "../../config/credentials.js";
+import { Setup, type SetupResult } from "./setup.js";
 
 export interface Host {
   /** Start a task on the current agent. */

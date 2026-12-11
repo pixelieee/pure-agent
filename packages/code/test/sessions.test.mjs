@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
-import { newId, projectDir, replay, SessionStore } from "../dist/sessions.js";
+import { newId, projectDir, replay, SessionStore } from "../dist/session/store.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const cli = path.join(root, "packages/code/dist/cli.js");

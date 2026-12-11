@@ -6,8 +6,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, test } from "node:test";
 
 const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../dist");
-const { COMMANDS, closest, commonPrefix, complete, matchCommands, parseLine, typedName } = await import(pathToFileURL(path.join(dist, "commands.js")).href);
-const { attachMenu } = await import(pathToFileURL(path.join(dist, "menu.js")).href);
+const { COMMANDS, closest, commonPrefix, complete, matchCommands, parseLine, typedName } = await import(pathToFileURL(path.join(dist, "commands/parse.js")).href);
+const { attachMenu } = await import(pathToFileURL(path.join(dist, "modes/interactive/menu.js")).href);
 
 describe("slash commands", () => {
   test("the menu shows while a command name is typed, and only then", () => {
