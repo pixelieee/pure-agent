@@ -1,0 +1,146 @@
+# Configuration
+
+pure is configured by flags, environment variables and two settings files. Flags win over the
+environment, the environment wins over the files, and the project file wins over the user file.
+
+## Settings files
+
+| File | Scope |
+|---|---|
+| `~/.pure/config.json` | You, in every project. On Windows, `%USERPROFILE%\.pure\config.json`. `PURE_HOME` moves the whole directory |
+| `.pure/config.json` | One project: the working directory (`-C`, else the current directory) |
+
+Both are JSON objects with these optional fields:
+
+| Field | Values | Default |
+|---|---|---|
+| `provider` | `anthropic`, `openai`, `ark`, `openai-compatible` | From the credentials that are set |
+| `model` | A model id, without the provider prefix | The provider's default |
+| `effort` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | `high` |
+| `theme` | `dark`, `light` | From `COLORFGBG`, else `dark` |
+| `mode` | `ask`, `accept-edits`, `plan`, `auto` | `ask` |
+
+```json
+{
+  "provider": "openai",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "mode": "accept-edits"
+}
+```
+
+An unknown field, a bad value or a file that is not valid JSON is ignored, with a warning on stderr:
+
+```
+pure: /home/me/proj/.pure/config.json: bad value for "theme", ignored
+pure: /home/me/proj/.pure/config.json: unknown setting "foo", ignored
+```
+
+Settings files never hold keys. `/model`, `/effort` and the first-run setup write the user file (mode 0600,
+in a directory with mode 0700 on Linux and macOS); they keep the fields they do not change. pure never
+writes the project file.
+
+A saved `provider` of `ark`, `openai` or `openai-compatible` counts only while that provider's key is
+set, so a key given for one session in the setup does not leave a broken default behind.
+
+A project file comes with the repository. It can set the permission mode, including `auto`; see
+[Permissions and security](permissions-and-security.md#settings-from-a-repository).
+
+## Precedence
+
+| Setting | Order, first wins |
+|---|---|
+| Provider | `--provider`, prefix on `-m`, `PURE_PROVIDER`, settings file, prefix on `PURE_MODEL`, credentials. See [Providers and models](providers-and-models.md#choosing-a-provider) |
+| Model | `-m`, `PURE_MODEL`, settings file, `ANTHROPIC_MODEL` (anthropic only), the provider's default |
+| Effort | `-e`, `PURE_EFFORT`, settings file, `high` |
+| Theme | `PURE_THEME`, settings file, `COLORFGBG`, dark |
+| Permission mode | `--yes` or `--allow write,exec` (auto), `--allow write` (accept-edits), settings file, `ask` |
+| Compatible mode | `--no-compat`, `--compat`, `PURE_COMPAT=1`, a known compatible host |
+
+## Flags
+
+| Flag | Effect |
+|---|---|
+| `-C, --cwd <dir>` | Working directory. File tools are confined to it (default: the current directory) |
+| `-P, --provider <name>` | `anthropic`, `openai`, `ark` or `openai-compatible` |
+| `-m, --model <id>` | Model id, or `<provider>/<id>`; on anthropic also `opus`, `sonnet`, `haiku`, `fable` |
+| `-e, --effort <level>` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
+| `-t, --tools <list>` | Comma-separated tools (default `read,write,edit,shell`; also `ls`, `glob`, `grep`); `none` for no tools |
+| `-s, --system <text\|@file>` | Replace the system prompt, with the text or the contents of a file |
+| `-a, --allow <list>` | Run these without asking: `write`, `exec`, or `all` |
+| `-y, --yes` | Same as `--allow all` |
+| `--pass-env <names>` | Let shell commands see these variables; comma-separated or repeated |
+| `-j, --json` | Print events as JSON lines |
+| `--rpc` | stdio JSON-lines protocol |
+| `--session <file>` | Load the conversation from this `.jsonl` file and save it back after each task |
+| `-c, --continue` | Continue the latest saved session of this directory |
+| `--resume <id>` | Continue a saved session: id, id prefix, or number from `/resume` |
+| `--max-turns <n>` | Max model turns per task (default 100) |
+| `--no-thinking` | Do not ask the provider for thinking |
+| `--compat` / `--no-compat` | Force Anthropic compatible mode on or off |
+| `--plain` | Interactive mode as plain lines, without the TUI |
+| `--banner` | Print the start-screen portrait and exit |
+| `-h, --help` | Show the help and exit |
+
+A bad flag or value stops pure with exit status 2 and a one-line message, such as
+`pure: --effort must be one of minimal, low, medium, high, xhigh, max (got "huge")`.
+
+## Environment variables
+
+### pure
+
+| Variable | Effect |
+|---|---|
+| `PURE_PROVIDER` | Provider, as `--provider` |
+| `PURE_MODEL` | Model, as `-m`; may carry a provider prefix |
+| `PURE_EFFORT` | Effort, as `-e` |
+| `PURE_HOME` | pure's directory, instead of `~/.pure` |
+| `PURE_PASS_ENV` | Comma-separated variable names shell commands may see, added to `--pass-env` |
+| `PURE_COMPAT` | `1` turns on Anthropic compatible mode |
+| `PURE_THEME` | `dark`, `light`, `ansi` (the terminal's 16 colours), `none` (no colour), or `auto` |
+| `PURE_THINKING` | `hide` starts the TUI with thinking hidden while it happens |
+| `PURE_REDUCED_MOTION` | Any value but `0` turns off the shimmer on the status verb; the spinner stays |
+| `PURE_BANNER` | `full` shows the portrait from 110 columns at any height; `off` or `small` keeps the start screen to one line |
+| `PURE_NO_BANNER` | Any value: same as `PURE_BANNER=off` |
+| `PURE_DEBUG_FRAMES` | `1` logs TUI frame times and bytes written to `pure-frames.log` in the temp directory; a path logs there |
+
+### Providers
+
+| Variable | Used for |
+|---|---|
+| `OPENAI_API_KEY` | `openai`; also `openai-compatible` |
+| `OPENAI_BASE_URL` | Another Responses host for `openai`; the host for `openai-compatible` |
+| `ARK_API_KEY`, `VOLCENGINE_API_KEY` | `ark` |
+| `ARK_BASE_URL` | Your Ark endpoint or gateway (default: Volcengine's) |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` | `anthropic` |
+| `ANTHROPIC_BASE_URL` | An Anthropic-compatible endpoint |
+| `ANTHROPIC_MODEL` | Model for `anthropic` when `-m` and `PURE_MODEL` are unset |
+| `ANTHROPIC_PROFILE`, `ANTHROPIC_CONFIG_DIR` | Which `ant auth login` profile is used, and where it lives |
+
+### Terminal and network
+
+| Variable | Effect |
+|---|---|
+| `NO_COLOR` | No colour anywhere |
+| `FORCE_COLOR` | `0` to `3`: the TUI's colour depth (none, 16, 256, truecolor) |
+| `COLORTERM` | `truecolor` or `24bit` selects 24-bit colour |
+| `COLORFGBG` | Light or dark background, when `PURE_THEME` and the settings file do not say |
+| `TERM` | `dumb` selects plain mode; `*-256color` selects 256 colours; `linux` selects ASCII symbols |
+| `LANG`, `LC_ALL`, `LC_CTYPE` | A locale that is not UTF-8 selects ASCII symbols (Linux, macOS) |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | Proxy, on Node 24 and later |
+| `NODE_USE_ENV_PROXY` | `1` enables the proxy variables on Node 22.21 and later |
+
+See [Windows and terminals](windows-and-terminals.md) for how colour, symbols and keys are detected.
+
+## pure's directory
+
+Everything pure keeps is under `~/.pure` (or `PURE_HOME`):
+
+| Path | Contents |
+|---|---|
+| `config.json` | User settings |
+| `credentials.json` | Keys, only if you chose "Paste it now and save it" in the first-run setup |
+| `history.jsonl` | Prompt history, one JSON string per line |
+| `sessions/<project>/` | Saved conversations; see [Sessions](sessions.md) |
+
+Delete any of them to reset it.
