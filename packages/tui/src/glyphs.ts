@@ -26,6 +26,11 @@ const TABLE = {
   bottomRight: ["╯", "+"],
   horizontal: ["─", "-"],
   vertical: ["│", "|"],
+  teeDown: ["┬", "+"],
+  teeUp: ["┴", "+"],
+  teeRight: ["├", "+"],
+  teeLeft: ["┤", "+"],
+  cross: ["┼", "+"],
 } as const;
 
 export type Glyphs = { -readonly [K in keyof typeof TABLE]: string } & {
