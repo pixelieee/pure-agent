@@ -265,12 +265,9 @@ export function toolCard(card: ToolCardData, width: number, look: Look, opts: To
   } else {
     // Output that holds a unified diff (git diff) gets diff colours.
     const diff = d.detail.some((l) => l.startsWith("@@ "));
-    const tone = (l: string) => (!diff || /^(\+\+\+|---) /.test(l) ? null : l[0] === "+" ? "diffAdd" : l[0] === "-" ? "diffDel" : null);
-    detail = d.detail.map((l) => {
-      const row = truncate(safe(l), Math.max(1, width - 5), g.ellipsis);
-      const c = tone(l);
-      return c ? t.fg(c, row) : row;
-    });
+    const tone = (l: string) => (!diff || /^(\+\+\+|---) /.test(l) ? "muted" : l[0] === "+" ? "diffAdd" : l[0] === "-" ? "diffDel" : "muted");
+    // Output is muted, so the reply reads first; only diff lines keep their colours.
+    detail = d.detail.map((l) => t.fg(tone(l), truncate(safe(l), Math.max(1, width - 5), g.ellipsis)));
   }
 
   const max = opts.max ?? (d.diff ? 10 : 3);
@@ -301,9 +298,16 @@ export interface TurnSummary {
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-/** The muted footer under a finished turn: `─ 24.5s · 1 file · 2 commands`. */
-export function turnFooter(s: TurnSummary, { theme: t, glyphs: g }: Look): string[] {
+/**
+ * The rule under a finished turn, across the width: `── 24.5s · 1 file · 2 commands ─────`, the
+ * summary muted and the line in the rule colour, so turns separate at a glance. Without a width the
+ * rule ends two cells after the summary.
+ */
+export function turnFooter(s: TurnSummary, { theme: t, glyphs: g }: Look, width?: number): string[] {
   const parts = [duration(s.ms), s.files && count(s.files, "file"), s.commands && count(s.commands, "command")].filter(Boolean);
-  return [t.fg("muted", `${g.horizontal} ${parts.join(` ${g.separator} `)}`)];
+  let text = ` ${parts.join(` ${g.separator} `)} `;
+  if (width) text = truncate(text, Math.max(1, width - 4), g.ellipsis);
+  const tail = width ? Math.max(0, width - 2 - stringWidth(text)) : 2;
+  return [t.fg("rule", g.horizontal.repeat(2)) + t.fg("muted", text) + t.fg("rule", g.horizontal.repeat(tail))];
 }
 

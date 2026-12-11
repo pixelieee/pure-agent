@@ -105,7 +105,7 @@ describe("cli interactive", () => {
     t.runs[0].push({ type: "model_response", message: { usage: { input_tokens: 9000, output_tokens: 1000 } } });
     t.runs[0].end();
     const s = await t.screen();
-    assert.match(s, /● Hi there\.\n\n─ \d+\.\ds/);
+    assert.match(s, /● Hi there\.\n\n── \d+\.\ds ─+\n/);
     assert.match(s, /ctx 10% · 10\.0k tok/);
   });
 
