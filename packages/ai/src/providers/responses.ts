@@ -2,7 +2,7 @@
 // with the model's encrypted reasoning passed back so it keeps its train of thought across tool calls.
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
 import { EFFORT_LEVELS, fitEffort, type Effort, type ModelMessage } from "../types.js";
-import { contextWindowOf, effortsOf, reasoningModel } from "../models/openai.js";
+import { contextWindowOf, effortsOf, familyOf, reasoningModel } from "../models/index.js";
 import { ownThinking, resultText, toMessage, type Draft } from "./common.js";
 import { events, json, ProviderError, send, warm, type HttpOptions } from "./http.js";
 
@@ -216,25 +216,23 @@ export class ResponsesProvider implements Provider {
     return warm(this.http);
   }
 
-  /**
-   * Text models from /models, newest first. The API reports no context sizes or effort levels;
-   * both come from the family tables above.
-   */
+  /** Models from /models, newest first. Only the built-in OpenAI provider filters for text models. */
   async listModels(signal: AbortSignal = new AbortController().signal): Promise<ModelInfo[]> {
     const res = await send(this.http, "/models", { method: "GET" }, { signal, emit: () => {} });
     const body = (await res.json()) as { data?: { id: string; created?: number }[] };
     const other = /audio|realtime|transcribe|tts|image|embedding|moderation|whisper|dall-e|davinci|babbage|search|sora|healthcare|live/;
+    const openai = this.name === "openai";
     return (body.data ?? [])
-      .filter((m) => /^(gpt-|o\d|chatgpt|codex)/.test(m.id) && !other.test(m.id))
+      .filter((m) => m && typeof m.id === "string" && m.id.length > 0 && (!openai || (/^(gpt-|o\d|chatgpt|codex)/.test(m.id) && !other.test(m.id))))
       .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))
       .map((m) => {
         const contextWindow = contextWindowOf(m.id);
-        const efforts = effortsOf(m.id);
+        const efforts = this.plain.has(m.id) ? undefined : effortsOf(m.id);
         return {
           id: m.id,
           provider: this.name,
-          family: /^(gpt-\d+(\.\d+)?|o\d+|[a-z]+)/.exec(m.id)![0],
-          reasoning: reasoningModel(m.id),
+          family: /^(gpt-\d+(\.\d+)?|o\d+)/.exec(m.id)?.[0] ?? familyOf(m.id),
+          ...(openai || this.plain.has(m.id) ? { reasoning: this.reasons(m.id) } : {}),
           ...(contextWindow ? { contextWindow } : {}),
           ...(efforts?.length ? { efforts } : {}),
           ...(m.created ? { created: m.created } : {}),
