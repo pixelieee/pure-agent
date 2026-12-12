@@ -390,6 +390,38 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /∴ Thinking\n {2}weighing the options/);
   });
 
+  test("/view picker saves a background-only change on Enter", async () => {
+    const t = setup();
+    await t.type("/view\r");
+    await t.type("\x1b[B\x1b[C");
+    assert.match(await t.screen(), /❯ Background +dark +\[light\]/);
+    assert.deepEqual(t.saved, []);
+    await t.type("\r");
+    assert.deepEqual(t.saved, [{ scheme: "pure", theme: "light", thinking: "full", toolOutput: "brief" }]);
+    assert.match(await t.screen(), /background: light/);
+    await t.type("/view\r");
+    await t.type("\r");
+    assert.equal(t.saved.length, 1);
+  });
+
+  test("/view picker restores the background on Esc", async () => {
+    const t = setup();
+    await t.type("/view\r");
+    await t.type("\x1b[B\x1b[C");
+    assert.match(await t.screen(), /❯ Background +dark +\[light\]/);
+    await t.type("\x1b[27u"); // Esc in the CSI u protocol.
+    await t.type("/view\r");
+    assert.match(await t.screen(), /Background +\[dark\] +light/);
+    assert.deepEqual(t.saved, []);
+  });
+
+  test("/view picker skips saving when Enter confirms unchanged settings", async () => {
+    const t = setup();
+    await t.type("/view\r");
+    await t.type("\r");
+    assert.deepEqual(t.saved, []);
+  });
+
   test("/provider: pick a provider or add one, one field at a time; the key is hidden", async () => {
     const t = setup();
     await t.type("/provider\r");

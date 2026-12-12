@@ -183,8 +183,8 @@ export class Interactive {
   private readonly colorLevel: ReturnType<typeof detectColorLevel>;
   private themeName: ReturnType<typeof pickTheme>;
   private schemeName: string;
-  /** The scheme last saved (or started with), to tell a preview from a change. */
-  private savedScheme = "";
+  private savedScheme: string;
+  private savedTheme: ViewSettings["theme"];
   private readonly transcript: Transcript;
   private readonly editor: Editor;
   private run: { run: Run; start: number } | null = null;
@@ -226,8 +226,10 @@ export class Interactive {
     this.term = new Terminal({ env, platform, ...opts.terminal });
     this.colorLevel = detectColorLevel(env, true);
     this.themeName = pickTheme(env.PURE_THEME as never, env, opts.theme);
+    this.savedTheme = this.themeName === "light" ? "light" : "dark";
+    this.schemeName = this.savedScheme = startScheme(env.PURE_SCHEME, opts.scheme);
     this.look = {
-      theme: createTheme(this.themeName, this.colorLevel, (this.schemeName = this.savedScheme = startScheme(env.PURE_SCHEME, opts.scheme))),
+      theme: createTheme(this.themeName, this.colorLevel, this.schemeName),
       glyphs: glyphs(detectGlyphs(env, platform)),
     };
     this.still = !!env.PURE_REDUCED_MOTION && env.PURE_REDUCED_MOTION !== "0";
@@ -551,15 +553,14 @@ export class Interactive {
   }
 
   private applyView(next: ViewSettings): void {
-    const was = this.viewSettings;
+    // The picker may already be showing a preview of both colours and background.
+    const was = { ...this.viewSettings, scheme: this.savedScheme, theme: this.savedTheme };
     this.transcript.thinkingView = next.thinking;
     this.transcript.toolView = next.toolOutput;
     this.paintLook(next.scheme, next.theme);
-    // Compared with what was saved: a previewed scheme is already on screen, not yet saved.
-    const changed = (Object.keys(next) as (keyof ViewSettings)[]).filter(
-      (k) => next[k] !== was[k] || (k === "scheme" && next[k] !== this.savedScheme),
-    );
+    const changed = (Object.keys(next) as (keyof ViewSettings)[]).filter((k) => next[k] !== was[k]);
     this.savedScheme = next.scheme;
+    this.savedTheme = next.theme;
     if (!changed.length) return;
     this.host.saveView?.(next);
     const shown = (k: keyof ViewSettings) => (k === "scheme" ? (findScheme(next.scheme)?.label ?? next.scheme) : next[k]);

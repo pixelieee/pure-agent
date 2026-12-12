@@ -34,5 +34,6 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Fixed
 
+- The `/view` picker now saves the background when it is the only setting changed.
 - A cold provider connection no longer fails on a 10-second connect timeout (#43).
 - The input hint no longer runs into an IME's composition (#71).
