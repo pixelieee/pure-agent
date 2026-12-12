@@ -105,7 +105,7 @@ pure --json "summarise README.md" | jq -r 'select(.event.type == "done") | .even
 | `{"type":"prompt","content":"..."}` | Start a task. While a task runs, the same as `steer` |
 | `{"type":"steer","content":"..."}` | Add a message to the running task at its next step |
 | `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`. Optional `"reason"` is shown to the model on a denial |
-| `{"type":"interrupt"}` | Stop the running task |
+| `{"type":"interrupt"}` | Stop the running task. Queued tools are cancelled, and permission checks that finish after the interrupt do not request approval |
 | `{"type":"reset"}` | Clear the conversation (not while a task runs) |
 
 Only the literal `true` approves; any other `allow` value denies. `content` must be a non-empty string.

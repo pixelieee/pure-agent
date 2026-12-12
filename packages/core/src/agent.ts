@@ -375,21 +375,24 @@ export class Agent {
   private async authorize(call: ToolUseBlock, tool: Tool, rt: Runtime): Promise<{ allow: boolean; reason?: string } | null> {
     const gates = this.gates();
     if (!gates.length) return null;
+    const cancelled = { allow: false, reason: "Cancelled: the user interrupted." };
     let ask = false;
     for (const gate of gates) {
+      if (rt.signal.aborted) return cancelled;
       let answer: boolean | "ask";
       try {
         answer = gate === "ask" ? "ask" : await gate({ id: call.id, name: call.name, input: call.input }, tool, rt.signal);
       } catch {
-        return { allow: false, reason: rt.signal.aborted ? "Cancelled: the user interrupted." : "Approval check failed." };
+        return rt.signal.aborted ? cancelled : { allow: false, reason: "Approval check failed." };
       }
+      if (rt.signal.aborted) return cancelled;
       if (answer === "ask") ask = true;
       else if (answer !== true) return { allow: false };
     }
     if (!ask) return { allow: true };
     rt.emit({ type: "approval_request", id: call.id, name: call.name, input: call.input, permission: tool.permission });
     return new Promise((resolve) => {
-      const onAbort = () => resolve({ allow: false, reason: "Cancelled: the user interrupted." });
+      const onAbort = () => resolve(cancelled);
       rt.signal.addEventListener("abort", onAbort, { once: true });
       rt.approvals.set(call.id, (d) => {
         rt.signal.removeEventListener("abort", onAbort);
@@ -448,6 +451,7 @@ export class Agent {
     const exec = async ({ call, tool }: (typeof approved)[number]) => {
       const replayed = this.replayResults.get(call.id);
       if (replayed) return this.record(structuredClone(replayed), rt);
+      if (rt.signal.aborted) return fail(call, "Cancelled: the user interrupted.");
       let output: string;
       let isError = false;
       try {

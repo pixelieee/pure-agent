@@ -25,6 +25,7 @@ Not yet published.
 
 ### Fixed
 
+- Interrupting a run cancels queued tools and skips approval requests from gates that finish after the interrupt.
 - Files that are not UTF-8 are refused instead of being rewritten with replacement characters (#9).
 - `read` no longer reports a phantom last line; directory errors are clear; `grep` handles BOM files (#11).
 - A shell command that times out is stopped with its whole process tree (#8).

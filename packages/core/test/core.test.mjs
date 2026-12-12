@@ -253,6 +253,56 @@ describe("agent loop", () => {
     assert.equal((await new Agent({ client, executor: exec }).run("x", { signal: ac.signal })).stopReason, "interrupted");
   });
 
+  test("interrupt during a write cancels the queued write", async () => {
+    const ctrl = new AbortController();
+    const client = fakeClient(() => ({
+      stop_reason: "tool_use",
+      content: [toolUse("first", "write", { path: "first.txt", content: "a" }), toolUse("next", "write", { path: "queued.txt", content: "b" })],
+    }));
+    const agent = new Agent({
+      client,
+      executor: exec,
+      tools: [
+        {
+          ...write,
+          run: async (input, ctx) => {
+            const output = await write.run(input, ctx);
+            if (input.path === "first.txt") ctrl.abort();
+            return output;
+          },
+        },
+      ],
+    });
+    const result = await agent.run("write both", { signal: ctrl.signal });
+    assert.equal(result.stopReason, "interrupted");
+    assert.equal(fs.readFileSync(path.join(dir, "first.txt"), "utf8"), "a");
+    assert.equal(fs.existsSync(path.join(dir, "queued.txt")), false);
+    assert.deepEqual(
+      agent.log.filter((e) => e.type === "tool_result" && e.id === "next"),
+      [{ type: "tool_result", id: "next", name: "write", output: "Cancelled: the user interrupted.", isError: true }],
+    );
+  });
+
+  test("interrupt during an async gate skips the approval request", { timeout: 2000 }, async (t) => {
+    const ctrl = new AbortController();
+    const client = fakeClient(() => ({ stop_reason: "tool_use", content: [toolUse("gated", "write", { path: "gated.txt", content: "x" })] }));
+    const toolRun = t.mock.fn(write.run);
+    const agent = new Agent({
+      client,
+      executor: exec,
+      tools: [{ ...write, run: toolRun }],
+      canUseTool: async () => {
+        queueMicrotask(() => ctrl.abort());
+        await Promise.resolve();
+        return "ask";
+      },
+    });
+    const run = agent.stream("write", { signal: ctrl.signal });
+    for await (const { event } of run) assert.notEqual(event.type, "approval_request");
+    assert.equal((await run.result).stopReason, "interrupted");
+    assert.equal(toolRun.mock.callCount(), 0);
+  });
+
   test("steer adds a message at the next turn boundary", async () => {
     const client = fakeClient((n) =>
       n === 1 ? { stop_reason: "tool_use", content: [toolUse("s1", "read", { path: "src/a.ts" })], delay: 50 } : { content: [text("ok")] },
