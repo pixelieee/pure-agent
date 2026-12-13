@@ -17,7 +17,7 @@ import {
   type Provider,
   type ProviderName,
 } from "@pure-agent/ai";
-import { Agent, toJSONL, type AgentOptions, type Content, type LogEvent, type Run } from "@pure-agent/core";
+import { Agent, toJSONL, type AgentOptions, type Content, type Hook, type LogEvent, type Run } from "@pure-agent/core";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 
 /** Model lists by provider and endpoint (`cacheKey`), as the last run got them. */
@@ -103,9 +103,14 @@ export class AgentSession {
   private pendingReplay: LogEvent[] | null = null;
   private catalog: Promise<ModelEntry[]> | null = null;
   private known: ModelEntry[] = [];
+  /**
+   * The agent whose first run fired SessionStart for this conversation. Switching model or effort makes a new
+   * agent for the same conversation: its SessionStart hooks stay quiet. /new and /resume start over.
+   */
+  private startedBy: Agent | undefined;
 
   constructor(o: AgentSessionOptions) {
-    this.base = o.agent;
+    this.base = { ...o.agent, ...(o.agent.hooks ? { hooks: o.agent.hooks.map((h) => this.oncePerConversation(h)) } : {}) };
     this.env = o.env;
     this.modelCache = o.modelCache;
     this.providers = { ...o.providers };
@@ -132,6 +137,25 @@ export class AgentSession {
   /** True when the provider is Anthropic in compatible mode, where effort is not sent. */
   get effortOff(): boolean {
     return this.compat && this.providerName === "anthropic";
+  }
+
+  private oncePerConversation(hook: Hook): Hook {
+    if (hook.event !== "SessionStart") return hook;
+    return {
+      ...hook,
+      run: (input, signal) => {
+        if (this.startedBy && this.startedBy !== this.agent) return undefined;
+        this.startedBy = this.agent;
+        return hook.run(input, signal);
+      },
+    };
+  }
+
+  /** End the conversation: SessionEnd hooks run (at most 1.5 s), and what they did is saved with it. */
+  async end(reason: string): Promise<void> {
+    const before = this.agent.log.length;
+    await this.agent.end(reason);
+    if (this.agent.log.length > before) this.save();
   }
 
   private build(model: string, provider: Provider | undefined, log: LogEvent[] | undefined): Agent {
@@ -176,16 +200,21 @@ export class AgentSession {
     this.pendingName = null;
   }
 
-  /** Clear the conversation and start a new saved session. */
-  reset(): void {
+  /** End the conversation and start a new one, kept as a new saved session. */
+  async reset(): Promise<void> {
+    await this.end("clear");
     this.agent.reset();
+    this.startedBy = undefined;
     this.newSession();
   }
 
-  /** Save this conversation, then continue a saved one. Throws when its log cannot be read. */
-  resume(meta: SessionMeta): void {
+  /** End and save this conversation, then continue a saved one. Throws when its log cannot be read. */
+  async resume(meta: SessionMeta): Promise<void> {
+    const log = this.store.load(meta.id);
+    await this.end("resume");
     this.save();
-    this.agent = this.agent.fork({ log: (this.pendingReplay = this.store.load(meta.id)) });
+    this.agent = this.agent.fork({ log: (this.pendingReplay = log) });
+    this.startedBy = undefined;
     [this.id, this.created] = [meta.id, meta.created];
   }
 

@@ -166,6 +166,19 @@ export class PrettyRenderer {
         // Providers word their own retries ("retrying (2/4) after 503 busy"); the loop's need a prefix.
         this.out(`${tag}${c.yellow(`  (${/^retrying/.test(ev.reason) ? "" : "retrying turn: "}${oneLine(ev.reason)})`)}\n`);
         return;
+      case "hook": {
+        const why = ev.failed
+          ? `failed: ${ev.failed}`
+          : ev.block && ev.event === "UserPromptSubmit"
+            ? `refused the prompt: ${ev.block}`
+            : ev.block && ev.event === "Stop"
+              ? `keeps the task going: ${ev.block}`
+              : "";
+        if (!why) return;
+        this.newline();
+        this.out(`${tag}${(ev.failed || ev.event === "UserPromptSubmit" ? c.yellow : c.gray)(`  (hook ${safe(ev.name)} ${oneLine(why, 200)})`)}\n`);
+        return;
+      }
       case "fallback":
         this.newline();
         this.out(`${tag}${c.gray(`  (${safe(ev.from)} declined; continued on ${safe(ev.to)})`)}\n`);

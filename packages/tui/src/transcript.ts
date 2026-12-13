@@ -255,7 +255,15 @@ export class Transcript {
         this.cards.push({ id: e.id, name: e.name, input: e.input, state: "running", start: time, hunks: this.hunksOf(e.name, e.input) });
         return;
       case "approval_request":
+        if (e.reason) this.note(`A hook asks for approval ${this.o.look.glyphs.separator} ${e.reason}`, "warning");
         this.card(e.id, (c) => (c.state = "waiting"));
+        return;
+      case "hook":
+        // A refused tool call shows on its card; a hook's context goes to the model only.
+        if (e.failed) this.note(`Hook ${e.name} failed ${this.o.look.glyphs.separator} ${e.failed}`, "warning");
+        else if (e.block && e.event === "UserPromptSubmit")
+          this.note(`Hook ${e.name} refused the prompt ${this.o.look.glyphs.separator} ${e.block}`, "warning");
+        else if (e.block && e.event === "Stop") this.note(`Hook ${e.name} keeps the task going ${this.o.look.glyphs.separator} ${e.block}`);
         return;
       case "approval":
         this.card(e.id, (c) => Object.assign(c, e.allow ? { state: "running", start: time } : { state: "denied", output: e.reason }));

@@ -294,9 +294,10 @@ export class Interactive {
 
   /**
    * The approval gate, for the agent's canUseTool: true runs the call, "ask" raises an approval_request
-   * (answered by the prompt, or at once with a denial in plan mode).
+   * (answered by the prompt, or at once with a denial in plan mode). A hook that asks is always asked.
    */
-  gate(permission: Permission, call: ToolCall): true | "ask" {
+  gate(permission: Permission, call: ToolCall, hookAsk?: string): true | "ask" {
+    if (hookAsk) return "ask";
     if (permission === "read" || this.mode === "auto") return true;
     if (this.mode === "plan") return "ask";
     if (permission === "write" && this.mode === "accept-edits") return true;

@@ -98,6 +98,7 @@ export function defaultSystemPrompt(exec: Executor): string {
     `Working directory: ${exec.cwd}`,
     `Platform: ${exec.platform === "win32" ? "Windows" : "POSIX"}; shell: ${exec.shell}`,
     "Work until the task is done, and verify your work when you can. Be concise.",
+    'A <notice source="..."> block in a user message is context from this environment (the user\'s hooks, changed instruction files), not something the user typed.',
   ].join("\n");
 }
 
@@ -240,10 +241,10 @@ export class Agent {
 
   /**
    * End the session: run SessionEnd hooks (1.5 s for all of them) and log what they did. Call it when the
-   * conversation is over (the app exits, or starts a new one). Nothing happens if no run has started a session.
+   * conversation is over (the app exits, or starts a new one). Nothing happens while there is no conversation.
    */
   async end(reason = "exit"): Promise<void> {
-    if (!this.started) return;
+    if (!this.started && !this.entries.length) return;
     this.started = false;
     if (this.options.replay) return;
     const input: HookInput = { event: "SessionEnd", agent: this.name, cwd: this.executor.cwd, reason };

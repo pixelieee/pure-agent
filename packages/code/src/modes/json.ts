@@ -9,5 +9,6 @@ export const jsonOutput = (): TaskOutput => ({ event: emit, error: (message) => 
 export async function runJson(ctx: ModeContext, task: string): Promise<never> {
   const stop = await runTask(ctx, task, jsonOutput());
   ctx.lines.close();
+  await ctx.session.end("exit");
   process.exit(exitCode(stop));
 }
