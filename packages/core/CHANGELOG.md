@@ -10,6 +10,9 @@ Not yet published.
 
 ### Added
 
+- `timeout` (ms per run; stop reason `timeout`) and `limitNotices`: the model is told its turn and time limits at
+  the start of a run, and at the limit (the last turn, or 90% of the timeout) gets one turn with tool choice
+  `none` and the same tool list, to say what was done and what remains.
 - Every tool result fires one Post hook: a call that never ran (invalid input, unknown tool, cut-off input,
   refused by a hook, denied) fires `PostToolUseFailure` with `refused`. Tool hooks may return `stop`: the run
   ends (`blocked`) once the current calls have their results, without refusing a call. `commandHook` maps

@@ -113,6 +113,7 @@ export class ResponsesProvider implements Provider {
               parameters: { ...t.inputSchema, type: "object" },
               strict: false,
             })),
+            ...(req.toolChoice === "none" ? { tool_choice: "none" as const } : {}),
           }
         : {}),
       max_output_tokens: req.maxTokens,

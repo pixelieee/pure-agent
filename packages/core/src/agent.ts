@@ -95,6 +95,14 @@ export interface AgentOptions {
   cwd?: string;
   /** Max model turns per run. Default 100. */
   maxTurns?: number;
+  /** Wall-clock limit per run, in milliseconds: the run is stopped there (stop reason "timeout"). Default none. */
+  timeout?: number;
+  /**
+   * Tell the model its limits: at the start of a run, how many turns (and how much time) it has; and give it one
+   * last turn without tools when it reaches them, to say what was done and what remains (on the last allowed turn,
+   * or once 90% of the timeout has passed). For runs nobody watches; default false.
+   */
+  limitNotices?: boolean;
   /** Max output tokens per model turn. Default 64000. */
   maxTokens?: number;
   /** Gate for write/exec tools. A function, or "ask" (approval_request events). Default: allow all. */
@@ -291,6 +299,14 @@ interface Runtime {
   limiter: Limiter;
   /** Sub-agents this run started, for its result. */
   childRuns: NonNullable<RunResult["children"]>;
+  /** The run's timeout went off (it aborted the signal). */
+  timedOut?: boolean;
+}
+
+/** "90 seconds", "30 minutes", "2 hours". */
+function spell(ms: number): string {
+  const [n, unit] = ms % 3_600_000 === 0 ? [ms / 3_600_000, "hour"] : ms % 60_000 === 0 ? [ms / 60_000, "minute"] : [Math.round(ms / 1000), "second"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
 }
 
 /** The error that ends a run when a request still does not fit after compacting: the API's words, then why. */
@@ -690,7 +706,16 @@ export class Agent {
       else for (const child of rt.children) child(input); // approval for a nested agent
     };
 
+    const timeout = this.options.replay ? undefined : this.options.timeout;
+    const timer =
+      timeout === undefined
+        ? undefined
+        : setTimeout(() => {
+            rt.timedOut = true;
+            ctrl.abort();
+          }, timeout);
     const result = this.drive(input, rt).finally(() => {
+      clearTimeout(timer);
       opts.signal?.removeEventListener("abort", onAbort);
       this.running = false;
       out.close();
@@ -730,7 +755,8 @@ export class Agent {
     /** Automatic compaction paused for this run (refill guard). */
     const refill = { paused: false };
     this.replayCompaction(rt);
-    const finish = (stopReason: StopReason): RunResult => {
+    const finish = (stop: StopReason): RunResult => {
+      const stopReason = stop === "interrupted" && rt.timedOut ? "timeout" : stop;
       const total = { ...usage };
       for (const c of rt.childRuns) for (const k of Object.keys(total) as (keyof Usage)[]) total[k] += c.usage[k];
       const r: RunResult = { result, stopReason, turns, usage: total, ...(rt.childRuns.length ? { children: [...rt.childRuns] } : {}) };
@@ -758,6 +784,19 @@ export class Agent {
     await this.loadInstructions(rt);
     for (const r of prelude) this.record(r, rt);
     let stopBlocks = 0;
+    const maxTurns = this.options.maxTurns ?? 100;
+    const timeout = this.options.replay ? undefined : this.options.timeout;
+    const started = Date.now();
+    const limits = this.options.limitNotices === true && !rt.nested;
+    if (limits) {
+      const time = timeout === undefined ? "" : ` and ${spell(timeout)}`;
+      const content = `This task may use up to ${maxTurns} model turns${time}. At the limit you get one last turn without tools, to say what was done and what remains.`;
+      this.record({ type: "notice", content, source: "limits" }, rt);
+    }
+    /** The last turn: no tools, then the run ends for this reason. */
+    let wrapUp: "max_turns" | "timeout" | undefined;
+    /** The provider refused tool_choice "none" on the last turn: send it without. */
+    let noChoice = false;
 
     for (;;) {
       if (rt.signal.aborted) return finish("interrupted");
@@ -774,15 +813,27 @@ export class Agent {
         if (rt.signal.aborted) return finish("interrupted");
       }
       if (await this.autoCompact(rt, add, refill)) return finish("interrupted");
+      if (limits && !wrapUp && (turns + 1 >= maxTurns || (timeout !== undefined && Date.now() - started >= 0.9 * timeout))) {
+        wrapUp = turns + 1 >= maxTurns ? "max_turns" : "timeout";
+        const why = wrapUp === "max_turns" ? "the turn limit is reached" : "the time limit is near";
+        const content = `This is the last turn: ${why}, and tools are unavailable. Reply with what was done and what remains.`;
+        this.record({ type: "notice", content, source: "limits" }, rt);
+      }
       turns++;
 
       let message: ModelMessage;
       try {
-        message = await this.sample(rt);
+        message = await this.sample(rt, wrapUp && !noChoice ? "none" : undefined);
         retries = 0;
         overflowed = false;
       } catch (err) {
         if (rt.signal.aborted) return finish("interrupted");
+        // An endpoint that does not take tool_choice "none": the last turn goes without it (the notice still says so).
+        if (wrapUp && !noChoice && (err as { status?: number }).status === 400 && !isContextOverflow(err)) {
+          noChoice = true;
+          turns--;
+          continue;
+        }
         // Too large for the context window: compact once, then send the turn again.
         if (isContextOverflow(err) && this.options.compaction !== false && !this.options.replay) {
           if (overflowed) throw tooLong(err, "it still did not fit after compacting the conversation");
@@ -820,6 +871,12 @@ export class Agent {
       if (message.stop_reason === "pause_turn") continue;
 
       const calls = message.content.filter((b): b is ToolUseBlock => b.type === "tool_use");
+      if (wrapUp) {
+        // The last turn: a call made anyway is answered, never run, so the log stays whole.
+        const why = wrapUp === "max_turns" ? "the turn limit was reached" : "the time limit was reached";
+        for (const c of calls) this.record({ type: "tool_result", id: c.id, name: c.name, output: `Not run: ${why}.`, isError: true }, rt);
+        return finish(wrapUp);
+      }
       // Cut off by the output cap or by the context window: the last tool call may be cut too.
       const cutOff = message.stop_reason === "max_tokens" || message.stop_reason === "model_context_window_exceeded";
       if (message.stop_reason === "model_context_window_exceeded") compactNext = true;
@@ -846,13 +903,14 @@ export class Agent {
   }
 
   /** One model turn: from the replay log if there is one, otherwise streamed from the API. */
-  private async sample(rt: Runtime): Promise<ModelMessage> {
+  private async sample(rt: Runtime, toolChoice?: "none"): Promise<ModelMessage> {
     const replayed = this.replayResponses.shift();
     if (replayed) {
       for (const b of replayed.content) if (b.type === "text") rt.emit({ type: "text", delta: b.text });
       return replayed;
     }
-    return this.provider.sample(this.request(this.messages), { signal: rt.signal, emit: rt.emit });
+    const req = this.request(this.messages);
+    return this.provider.sample(toolChoice ? { ...req, toolChoice } : req, { signal: rt.signal, emit: rt.emit });
   }
 
   /**
