@@ -188,6 +188,8 @@ export class Interactive {
   private readonly transcript: Transcript;
   private readonly editor: Editor;
   private run: { run: Run; start: number } | null = null;
+  /** A command that changes the agent and takes a while (/compact): messages sent meanwhile wait for it. */
+  private busy: { name: string; queued: string[] } | null = null;
   private approvals: ApprovalPrompt[] = [];
   /**
    * Messages typed while a task runs: steers (already sent to the run, shown until it delivers them)
@@ -357,6 +359,10 @@ export class Interactive {
   }
 
   private startTask(text: string): void {
+    if (this.busy) {
+      this.busy.queued.push(text);
+      return this.note(`queued · it goes once /${this.busy.name} is done`);
+    }
     const content: Content =
       this.mode === "plan"
         ? [
@@ -462,7 +468,9 @@ export class Interactive {
     const command = findCommand(name);
     if (!command) return;
     if (this.run && !command.whileBusy) return this.note(`/${name} waits for the task to finish (esc interrupts it)`, "warning");
+    if (this.busy && !command.whileBusy) return this.note(`/${name} waits for /${this.busy.name} to finish`, "warning");
     if (command.open?.(this.commandUI, arg)) return this.draw();
+    const busy = command.whileBusy ? null : (this.busy = { name, queued: [] });
     // Printed lines go to the transcript indented, together once the command is done; notes go at once.
     const lines: string[] = [];
     const out: CommandOutput = { print: (...l) => void lines.push(...l.join("\n").split("\n")), note: (text, tone) => this.note(text, tone) };
@@ -471,8 +479,11 @@ export class Interactive {
       more = await this.host.command(name, arg, out);
     } catch (err) {
       lines.push(this.host.describeError(err));
+    } finally {
+      if (busy) this.busy = null;
     }
     if (lines.length) this.transcript.print(lines.map((l) => "  " + l));
+    if (busy?.queued.length) this.startTask(busy.queued.join("\n\n"));
     this.replay();
     if (!more) return this.exit();
     this.draw();

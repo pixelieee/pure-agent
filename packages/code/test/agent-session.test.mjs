@@ -50,6 +50,46 @@ function make(extra = {}) {
 }
 
 describe("AgentSession", () => {
+  test("/compact: the window comes from the model list, the summary replaces the earlier part, and it is saved", async () => {
+    const requests = [];
+    const api = {
+      name: "fake",
+      async listModels() {
+        return [{ id: "m1", contextWindow: 50_000 }];
+      },
+      async sample(req) {
+        requests.push({ maxTokens: req.maxTokens, last: JSON.stringify(req.messages.at(-1)), first: JSON.stringify(req.messages[0]) });
+        const summary = /compact the conversation so far/i.test(requests.at(-1).last);
+        return {
+          id: "m",
+          type: "message",
+          role: "assistant",
+          model: req.model,
+          content: [{ type: "text", text: summary ? "## Goal\nSUMMARY\n## Progress\n## Next Steps" : "y".repeat(4000) }],
+          stop_reason: "end_turn",
+          usage: { input_tokens: 1, output_tokens: 1 },
+        };
+      },
+    };
+    const { session } = make({ api });
+    await assert.rejects(session.compact(), /nothing to compact yet/);
+    await session.models();
+    session.newSession();
+    await session.agent.run("one");
+    await session.agent.run("two");
+    assert.ok(requests[0].maxTokens < 50_000, "the output cap fits the 50k window");
+    const rec = await session.compact("  the file names  ");
+    assert.equal(rec.ok, true);
+    assert.equal(rec.instructions, "the file names");
+    assert.ok(requests.at(-1).last.includes("<user_focus>\\nthe file names\\n</user_focus>"), "the focus, quoted");
+    assert.ok(
+      session.store.load(session.id).some((e) => e.type === "compaction" && e.ok),
+      "saved",
+    );
+    await session.agent.run("three");
+    assert.match(requests.at(-1).first, /SUMMARY/);
+  });
+
   test("/rename: the name replaces the first prompt in the list and survives later saves", async () => {
     const { session } = make();
     session.newSession();

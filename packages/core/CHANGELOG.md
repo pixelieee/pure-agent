@@ -10,6 +10,7 @@ Not yet published.
 
 ### Added
 
+- `compaction.contextWindow` may be a function, asked at each request: an app may learn the window later.
 - The agent loop: `Agent` with `run`, `stream`, `fork`, `asTool` and `reset`; runs as event streams that take
   `steer`, `approve` and `interrupt` inputs; an append-only log that `fold` turns back into messages (#1).
 - Built-in tools `read`, `write`, `edit`, `shell`, `ls`, `glob`, `grep`, with JSON Schema validation of

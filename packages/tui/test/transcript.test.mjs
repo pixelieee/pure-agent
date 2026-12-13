@@ -139,6 +139,17 @@ describe("tui transcript", () => {
     );
   });
 
+  test("a compaction: a note when it starts, the sizes when it is done, why when it failed", () => {
+    const { out, feed } = setup();
+    feed({ type: "compaction_start", trigger: "overflow", tokens: 182_400 }, 0);
+    feed({ type: "compaction", trigger: "overflow", ok: true, tokensBefore: 182_400, tokensAfter: 9_150 }, 10);
+    feed({ type: "compaction", trigger: "manual", ok: false, error: "the summary was empty", tokensBefore: 900 }, 20);
+    assert.deepEqual(
+      out.map((r) => r.trim()),
+      ["⎿  Compacting the conversation · about 182k tokens", "⎿  Compacted · 182k → 9.2k tokens", "⎿  Compaction failed · the summary was empty"],
+    );
+  });
+
   test("steered messages and nested agents", () => {
     const { t, out } = setup();
     t.push({ agent: "agent/research#1", time: 0, event: { type: "text", delta: "hidden" } });

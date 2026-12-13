@@ -10,6 +10,7 @@ Not yet published.
 
 ### Added
 
+- The transcript notes a compaction: when it starts, the token counts before and after, or why it failed.
 - The package: cell widths, colour themes by role, and Unicode or ASCII symbols detected per terminal (#25).
 - The terminal session and key decoder: raw mode, bracketed paste, kitty and `modifyOtherKeys` keyboards,
   Windows win32-input-mode (#26).

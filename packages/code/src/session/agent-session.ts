@@ -17,7 +17,18 @@ import {
   type Provider,
   type ProviderName,
 } from "@pure-agent/ai";
-import { Agent, skillText, toJSONL, type AgentOptions, type Content, type Hook, type LogEvent, type Run, type Skill } from "@pure-agent/core";
+import {
+  Agent,
+  skillText,
+  toJSONL,
+  type AgentOptions,
+  type CompactionRecord,
+  type Content,
+  type Hook,
+  type LogEvent,
+  type Run,
+  type Skill,
+} from "@pure-agent/core";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 
 /** Model lists by provider and endpoint (`cacheKey`), as the last run got them. */
@@ -115,7 +126,12 @@ export class AgentSession {
   private startedBy: Agent | undefined;
 
   constructor(o: AgentSessionOptions) {
-    this.base = { ...o.agent, ...(o.agent.hooks ? { hooks: o.agent.hooks.map((h) => this.oncePerConversation(h)) } : {}) };
+    this.base = {
+      ...o.agent,
+      // The window comes from the model lists, which may arrive after the agent is made: asked for at each request.
+      compaction: o.agent.compaction === false ? false : { ...o.agent.compaction, contextWindow: () => this.modelInfo()?.contextWindow },
+      ...(o.agent.hooks ? { hooks: o.agent.hooks.map((h) => this.oncePerConversation(h)) } : {}),
+    };
     this.env = o.env;
     this.modelCache = o.modelCache;
     this.providers = { ...o.providers };
@@ -170,6 +186,17 @@ export class AgentSession {
   /** Start a task on the current agent. */
   stream(content: Content): Run {
     return this.agent.stream(this.invokeSkill(content));
+  }
+
+  /**
+   * /compact: summarize the conversation so far and go on from the summary, the user's messages and its recent
+   * part; saved at once. `focus` says what the summary should keep. Throws with a message for the user.
+   */
+  async compact(focus?: string): Promise<CompactionRecord> {
+    if (!this.agent.log.some((e) => e.type === "model_response")) throw new Error("nothing to compact yet");
+    const rec = await this.agent.compact(focus?.trim() ? { instructions: focus.trim() } : {});
+    this.save();
+    return rec;
   }
 
   /** The skills of this session, as given to its agents. */

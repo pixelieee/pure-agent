@@ -1,18 +1,18 @@
 // Errors from a run, in words the user can act on: which variable or host to check, and what to try.
-import { anthropicFailure, ProviderError } from "@pure-agent/ai";
+import { anthropicFailure, isContextOverflow, ProviderError } from "@pure-agent/ai";
 import { apiHost, suggestCompat } from "../config/endpoint.js";
 import type { ModeContext } from "./context.js";
 
 const FIX_CREDENTIALS = "set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), or run `ant auth login`";
 
-/** A 400 that means the conversation outgrew the model, in the words of OpenAI, Ark's models and Anthropic. */
+/** A 400 that means the conversation outgrew the model, from a provider of the user's that does not type it. */
 const TOO_LONG = /context_length_exceeded|context (window|length)|maximum context|prompt is too long|input (is )?too long/i;
 
 export function describeError(ctx: Pick<ModeContext, "session" | "interactive" | "credentials" | "compat">, err: unknown): string {
   const { interactive, credentials } = ctx;
   const status = (err as { status?: number })?.status;
-  if (status === 400 && TOO_LONG.test((err as Error).message))
-    return `the conversation no longer fits ${ctx.session.model}'s context window${interactive ? " — /new starts over" : ""} (${(err as Error).message})`;
+  if (isContextOverflow(err) || (status === 400 && TOO_LONG.test((err as Error).message)))
+    return `the conversation no longer fits ${ctx.session.model}'s context window${interactive ? " — /compact with a focus, or /new to start over" : ""} (${(err as Error).message})`;
   if (err instanceof ProviderError) {
     const key = err.provider === "ark" ? "ARK_API_KEY" : "OPENAI_API_KEY";
     if (err.status === 401 || err.status === 403) return `${err.message} — check ${key}`;

@@ -179,6 +179,15 @@ export class PrettyRenderer {
         this.out(`${tag}${(ev.failed || ev.event === "UserPromptSubmit" ? c.yellow : c.gray)(`  (hook ${safe(ev.name)} ${oneLine(why, 200)})`)}\n`);
         return;
       }
+      case "compaction_start":
+        this.newline();
+        this.out(`${tag}${c.gray(`  (compacting the conversation: about ${ev.tokens} tokens)`)}\n`);
+        return;
+      case "compaction":
+        this.newline();
+        if (ev.ok) this.out(`${tag}${c.gray(`  (compacted: ${ev.tokensBefore} → ${ev.tokensAfter} tokens)`)}\n`);
+        else this.out(`${tag}${c.yellow(`  (compaction failed: ${oneLine(ev.error, 200)})`)}\n`);
+        return;
       case "fallback":
         this.newline();
         this.out(`${tag}${c.gray(`  (${safe(ev.from)} declined; continued on ${safe(ev.to)})`)}\n`);
