@@ -7,7 +7,7 @@ export const resume: SlashCommand = {
   args: "[n|id]",
   summary: "list this directory's saved sessions, or continue one",
   open: (ui, arg) => !arg && !!ui.pickSession && (ui.pickSession(), true),
-  run({ session, opt, out }, arg) {
+  async run({ session, opt, out }, arg) {
     if (opt.session) return out.print(c.gray("this session is kept in its --session file"));
     const all = session.store.list();
     if (!arg) {
@@ -24,7 +24,7 @@ export const resume: SlashCommand = {
     const meta = session.store.find(arg);
     if (!meta) return out.print(c.red(`no saved session "${safe(arg)}" (/resume lists them)`));
     try {
-      session.resume(meta);
+      await session.resume(meta);
     } catch {
       return out.print(c.red(`session ${meta.id} cannot be read`));
     }

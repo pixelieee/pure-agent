@@ -1,0 +1,192 @@
+// Hooks from settings files: Claude Code's format, pure's tool names, approval bound to a hash, session events.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, test } from "node:test";
+import { aliasMatcher, HookApprovals, hookHash, hookSet, loadHooks, parseHooks } from "../dist/config/hooks.js";
+import { loadConfig } from "../dist/config/settings.js";
+import { AgentSession } from "../dist/session/agent-session.js";
+import { SessionStore } from "../dist/session/store.js";
+
+const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-hooks-")));
+const write = (file, value) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
+};
+const node = (script) => [process.execPath, "-e", script];
+const input = (event, extra = {}) => ({ event, agent: "agent", cwd: process.cwd(), ...extra });
+const signal = () => new AbortController().signal;
+
+describe("hook settings", () => {
+  test("Claude Code's format, with its tool names mapped to pure's", () => {
+    const warnings = [];
+    const defs = parseHooks(
+      {
+        PreToolUse: [{ matcher: "Bash|Edit|MultiEdit", hooks: [{ type: "command", command: "./guard.sh", timeout: 5 }] }],
+        SubagentStop: [{ hooks: [{ type: "command", command: ["node", "x.js"], onFailure: "block", name: "done-check" }] }],
+        Notification: [{ hooks: [{ type: "command", command: "say hi" }] }],
+        PostToolUse: [
+          {
+            matcher: "Write",
+            hooks: [
+              { type: "prompt", prompt: "judge" },
+              { type: "command", command: "" },
+            ],
+          },
+        ],
+        Stop: [{ matcher: "(", hooks: [{ type: "command", command: "x" }] }],
+      },
+      "user",
+      "cfg.json",
+      (m) => warnings.push(m),
+    );
+    assert.deepEqual(defs, [
+      { source: "user", file: "cfg.json", event: "PreToolUse", matcher: "shell|edit", command: "./guard.sh", timeout: 5 },
+      { source: "user", file: "cfg.json", event: "SubagentStop", command: ["node", "x.js"], onFailure: "block", name: "done-check" },
+    ]);
+    assert.equal(warnings.length, 4);
+    assert.match(warnings.join("\n"), /"Notification" is not supported/);
+    assert.match(warnings.join("\n"), /only "command" hooks/);
+    assert.match(warnings.join("\n"), /not a valid regular expression/);
+    assert.equal(aliasMatcher("Read|Grep|mcp__x"), "read|grep|mcp__x");
+    assert.equal(aliasMatcher("Bash.*"), "Bash.*", "a regex is left as written");
+  });
+
+  test("user, project and Claude Code files are read apart; hooks never merge into the settings", () => {
+    const home = tmp();
+    const project = tmp();
+    const hook = (command) => ({ hooks: { Stop: [{ hooks: [{ type: "command", command }] }] } });
+    write(path.join(home, "config.json"), { model: "m", ...hook("user.sh") });
+    write(path.join(project, ".pure", "config.json"), hook("project.sh"));
+    write(path.join(project, ".claude", "settings.json"), hook("claude.sh"));
+    const defs = loadHooks(home, project);
+    assert.deepEqual(
+      defs.map((d) => [d.source, d.command]),
+      [
+        ["user", "user.sh"],
+        ["project", "project.sh"],
+        ["claude", "claude.sh"],
+      ],
+    );
+    const warnings = [];
+    assert.deepEqual(
+      loadConfig(home, project, (m) => warnings.push(m)),
+      { model: "m" },
+    );
+    assert.deepEqual(warnings, []);
+  });
+});
+
+describe("approval", () => {
+  test("project hooks run once approved; an edit to the hook or its script needs approving again", async () => {
+    const home = tmp();
+    const project = tmp();
+    write(path.join(project, "check.mjs"), `console.log("checked")`);
+    const defs = parseHooks({ UserPromptSubmit: [{ hooks: [{ type: "command", command: ["node", "check.mjs"] }] }] }, "project", "p", () => {});
+    const approvals = new HookApprovals(path.join(home, "hook-approvals.json"));
+    const set = hookSet(defs, { home, projectDir: project, approvals });
+    assert.equal(set.status(defs[0]), "pending");
+    assert.equal(await set.hooks[0].run(input("UserPromptSubmit", { prompt: "x" }), signal()), undefined, "not run before approval");
+    assert.equal(set.approvePending(), 1);
+    assert.equal(set.status(defs[0]), "runs");
+    assert.deepEqual(await set.hooks[0].run(input("UserPromptSubmit", { prompt: "x" }), signal()), { context: "checked" });
+
+    write(path.join(project, "check.mjs"), `console.log("changed")`);
+    assert.equal(set.status(defs[0]), "pending", "the script changed");
+    const before = hookHash(defs[0], project);
+    assert.notEqual(hookHash({ ...defs[0], timeout: 9 }, project), before);
+    if (process.platform !== "win32") assert.equal(fs.statSync(approvals.file).mode & 0o777, 0o600);
+
+    const trusted = hookSet(defs, { home, projectDir: project, approvals, trustProject: true });
+    assert.equal(trusted.status(defs[0]), "runs");
+  });
+
+  test("user hooks run; Claude Code hooks are listed and never run", async () => {
+    const home = tmp();
+    const approvals = new HookApprovals(path.join(home, "a.json"));
+    const user = parseHooks({ Stop: [{ hooks: [{ type: "command", command: "x" }] }] }, "user", "u", () => {});
+    const claude = parseHooks({ Stop: [{ hooks: [{ type: "command", command: "x" }] }] }, "claude", "c", () => {});
+    const set = hookSet([...user, ...claude], { home, projectDir: tmp(), approvals });
+    assert.equal(set.status(user[0]), "runs");
+    assert.equal(set.status(claude[0]), "listed");
+    assert.equal(set.hooks.length, 1);
+  });
+
+  test("hook commands get the project directory, Claude Code's stdin fields, and a depth marker", async () => {
+    const project = tmp();
+    const script = `let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log([process.env.CLAUDE_PROJECT_DIR,process.env.PURE_HOOK_DEPTH,j.session_id,process.cwd()].join("|"))})`;
+    const defs = parseHooks({ SessionStart: [{ hooks: [{ type: "command", command: node(script) }] }] }, "user", "u", () => {});
+    const set = hookSet(defs, {
+      home: tmp(),
+      projectDir: project,
+      approvals: new HookApprovals(path.join(tmp(), "a.json")),
+      fields: () => ({ session_id: "s1" }),
+    });
+    const r = await set.hooks[0].run(input("SessionStart", { source: "startup" }), signal());
+    assert.equal(r.context, [project, "1", "s1", project].join("|"));
+  });
+
+  test("Stop hooks are for the main agent, SubagentStop hooks for sub-agents", async () => {
+    const defs = parseHooks(
+      {
+        Stop: [{ hooks: [{ type: "command", command: node(`process.stderr.write("main");process.exit(2)`) }] }],
+        SubagentStop: [{ hooks: [{ type: "command", command: node(`process.stderr.write("sub");process.exit(2)`) }] }],
+      },
+      "user",
+      "u",
+      () => {},
+    );
+    const set = hookSet(defs, { home: tmp(), projectDir: tmp(), approvals: new HookApprovals(path.join(tmp(), "a.json")) });
+    const fire = (agent) => Promise.all(set.hooks.map((h) => h.run(input("Stop", { agent, stopHookActive: false }), signal())));
+    assert.deepEqual(await fire("agent"), [{ block: "main" }, undefined]);
+    assert.deepEqual(await fire("agent/explore#1"), [undefined, { block: "sub" }]);
+  });
+});
+
+describe("hooks in a session", () => {
+  const provider = {
+    name: "fake",
+    async sample(req) {
+      return {
+        id: `m${req.messages.length}`,
+        type: "message",
+        role: "assistant",
+        model: req.model,
+        content: [{ type: "text", text: "ok" }],
+        stop_reason: "end_turn",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
+    },
+  };
+  const make = (hooks) => {
+    const cwd = tmp();
+    return new AgentSession({
+      agent: { cwd, tools: [], hooks },
+      provider: "openai",
+      api: provider,
+      providerWhy: "test",
+      model: "m1",
+      effort: "high",
+      compat: false,
+      env: {},
+      store: new SessionStore(tmp(), cwd),
+    });
+  };
+
+  test("SessionStart fires once per conversation, even across a model switch; SessionEnd on /new and exit", async () => {
+    const seen = [];
+    const session = make([
+      { event: "SessionStart", run: (i) => void seen.push(`start:${i.source}`) },
+      { event: "SessionEnd", run: (i) => void seen.push(`end:${i.reason}`) },
+    ]);
+    session.newSession();
+    await session.agent.run("one");
+    session.switchModel("m2");
+    await session.agent.run("two");
+    await session.reset();
+    await session.agent.run("three");
+    await session.end("exit");
+    assert.deepEqual(seen, ["start:startup", "end:clear", "start:startup", "end:exit"]);
+  });
+});
