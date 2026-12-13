@@ -10,6 +10,10 @@ Not yet published.
 
 ### Added
 
+- Automatic compaction: before a request past the window less `reserveTokens`, when the window is known
+  (`compaction.auto`, default on). It fails open, must land at most 80% of the threshold, stops after three
+  failures in a row (`compaction_paused` `breaker`) or three compactions within three turns (`refill`).
+  `agent.contextUsage()`: the last response's input tokens plus an estimate of what came since.
 - `compaction.contextWindow` may be a function, asked at each request: an app may learn the window later.
 - The agent loop: `Agent` with `run`, `stream`, `fork`, `asTool` and `reset`; runs as event streams that take
   `steer`, `approve` and `interrupt` inputs; an append-only log that `fold` turns back into messages (#1).

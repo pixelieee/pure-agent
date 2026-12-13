@@ -27,8 +27,10 @@ status line (the TUI). This page walks through it. [Key bindings](keybindings.md
 - **Status line.** Left: a key hint (`? for shortcuts`, what a non-default permission mode does, or the
   busy keys while a task runs). Right: the
   permission mode, `provider/model`, the effort, the share of the context window in use, and the tokens
-  used in the session. The context share turns yellow from 60% and red from 85%. Items drop from the
-  right when the window is narrow.
+  used in the session. The context share is the size of the next request: what the last response reported
+  plus what came since, `~` while it is an estimate. It turns yellow 20,000 tokens before the point where the
+  conversation is compacted, and red past it; it drops after a compaction. Items drop from the right when the
+  window is narrow.
 
 ## The start screen
 

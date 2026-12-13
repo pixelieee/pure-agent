@@ -10,6 +10,9 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- Automatic compaction past the window less a reserve; the `compaction` setting (`auto`, `reserveTokens`). The
+  status line's context share comes from the agent (it drops after a compaction, `~` while estimated) and turns
+  yellow 20,000 tokens before the compaction point; `/status` shows where that is.
 - `/compact [focus]` summarizes the conversation to free context, and a request that no longer fits the
   model's window is compacted once and sent again. The window from the model lists clamps each request's
   output cap. `PreCompact` and `PostCompact` hooks; `SessionStart` matcher `compact`.

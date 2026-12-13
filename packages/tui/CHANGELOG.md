@@ -10,6 +10,8 @@ Not yet published.
 
 ### Added
 
+- A compaction is a labelled rule in the transcript; `compaction_paused` is a warning note. The status line
+  takes `contextTone` and `contextEstimated` from the app.
 - The transcript notes a compaction: when it starts, the token counts before and after, or why it failed.
 - The package: cell widths, colour themes by role, and Unicode or ASCII symbols detected per terminal (#25).
 - The terminal session and key decoder: raw mode, bracketed paste, kitty and `modifyOtherKeys` keyboards,

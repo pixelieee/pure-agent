@@ -176,8 +176,13 @@ It takes one model request, and prints the size before and after (`compacted · 
 you send meanwhile wait for it. The session file keeps everything; `/resume` and `pure -c` go on from the
 summary. A `PreCompact` hook can add instructions or refuse ([Hooks](hooks.md)).
 
-pure also compacts on its own when a request no longer fits the model's context window, once per request: the
-transcript shows `Compacting the conversation` and then the sizes. If the request still does not fit, the
+pure also compacts on its own, in two cases. When the model list gives the context window, it compacts before
+a request once the conversation passes the window less a reserve (16,384 tokens or 15% of the window, whichever
+is more; the `compaction` setting in [Configuration](configuration.md) changes it or turns it off). And when a
+request no longer fits, it compacts once and sends it again. The transcript shows `Compacting the conversation`
+and then a rule with the sizes before and after. An automatic compaction that fails lets the request go as it
+is; after three failures in a row, or three compactions within three model turns of each other, it stops (the
+transcript says so) until `/compact` works or the task ends. If the request still does not fit, the
 task stops with `the conversation no longer fits <model>'s context window`; `/compact` with a narrower focus,
 or `/new`, gets you going again. When the model list gives the context window, each request also asks for no
 more output than fits in it.

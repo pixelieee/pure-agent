@@ -269,6 +269,7 @@ try {
       ...(opt["no-context-files"] ? {} : { instructions: agentsMd({ home: pureHome() }) }),
       ...(skills.skills.length ? { skills: skills.skills } : {}),
       ...(mcpDefs.defs.length && opt.tools === undefined ? { deferred: hub } : {}),
+      ...(config.compaction ? { compaction: config.compaction } : {}),
     },
     provider: providerName,
     api: provider,

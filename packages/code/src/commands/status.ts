@@ -28,13 +28,16 @@ export const status: SlashCommand = {
       row(out, "tokens", `${count(u.input)} in · ${count(u.output)} out`);
       const hit = u.input ? Math.round((100 * u.cacheRead) / u.input) : 0;
       row(out, "cache", `${hit}% hit ${c.gray(`· ${count(u.cacheRead)} of ${count(u.input)} input read from cache`)}`);
-      const window = session.modelInfo()?.contextWindow;
+      // How full the next request is: the last response's size and what came since; compaction resets it.
+      const now = session.agent.contextUsage();
+      const used = `${now.estimated ? "~" : ""}${count(now.tokens)}`;
+      const share = now.window ? (now.tokens * 100 < now.window ? "<1" : Math.round((100 * now.tokens) / now.window)) : undefined;
       row(
         out,
         "context",
-        window
-          ? `${count(u.context)} of ${tokens(window)} ${c.gray(`· ${u.context * 100 < window ? "<1" : Math.round((100 * u.context) / window)}%`)}`
-          : count(u.context),
+        now.window
+          ? `${used} of ${tokens(now.window)} ${c.gray(`· ${share}%${now.threshold !== undefined ? ` · compacts past ${tokens(now.threshold)}` : ""}`)}`
+          : used,
       );
     }
     const ins = session.agent.log.filter((e) => e.type === "instructions");

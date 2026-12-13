@@ -179,6 +179,11 @@ export type LiveEvent =
   | { type: "fallback"; from: string; to: string }
   /** A compaction started; its `compaction` log event follows. `tokens`: the estimated request size. */
   | { type: "compaction_start"; trigger: CompactionTrigger; tokens: number }
+  /**
+   * Automatic compaction stopped: three failed in a row (`breaker`; until a manual or overflow one succeeds), or
+   * three in a row came within three model turns of each other (`refill`; for the rest of the run).
+   */
+  | { type: "compaction_paused"; reason: "breaker" | "refill" }
   /** A sub-agent started (asTool()); its own events follow under `path`. */
   | { type: "subagent_start"; path: string; depth: number }
   /** A sub-agent ended; its usage is also in the caller's result. */

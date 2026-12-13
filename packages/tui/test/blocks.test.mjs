@@ -399,6 +399,10 @@ describe("tui status line", () => {
     assert.match(statusLine({ ...info, context: 90 }, 100, dark), /\x1b\[38;2;255;107;107mctx 90%/);
     assert.match(statusLine({ ...info, context: 65 }, 100, dark), /\x1b\[38;2;229;192;123mctx 65%/);
     assert.match(stripAnsi(statusLine({ ...info, context: 0.3 }, 100, dark)), /ctx <1%/);
+    // The app's tone wins over the share: near the compaction point at 40%, and an estimate is marked.
+    assert.match(statusLine({ ...info, context: 40, contextTone: "warning" }, 100, dark), /\x1b\[38;2;229;192;123mctx 40%/);
+    assert.match(statusLine({ ...info, context: 70, contextTone: "muted" }, 100, dark), /\x1b\[38;2;138;138;138mctx 70%/);
+    assert.match(stripAnsi(statusLine({ ...info, context: 3, contextEstimated: true }, 100, dark)), /ctx ~3%/);
   });
 
   test("formatting", () => {
