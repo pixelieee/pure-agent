@@ -10,6 +10,9 @@ Not yet published.
 
 ### Added
 
+- `Agent.aside(content, {signal, onText})`: a side question on the conversation so far, sent exactly as the
+  next turn would be so it reads the warm cache. Nothing is logged and no tool runs; it may be asked mid-run,
+  where calls still without a result get a placeholder one.
 - `RunResult.denied`: the calls the permission check refused in the run.
 - `output: { schema, retries? }`: a `structured_output` tool; the run ends with `RunResult.structured` when the
   model calls it on its own with a valid input. Invalid input goes back as an error (2 retries by default); a

@@ -55,6 +55,7 @@ import {
   ToolError,
   type AgentEvent,
   type CanUseTool,
+  type AsideResult,
   type Content,
   type Effort,
   type Envelope,
@@ -312,6 +313,9 @@ interface Runtime {
   /** Calls the permission check denied in this run, for its result. */
   denied: { id: string; name: string }[];
 }
+
+/** The result an aside() gives a call of the main run that has none yet. */
+const ASIDE_PENDING = "No result yet: this call is still running or waiting for approval in the main conversation.";
 
 /** The tool a run with `output` ends with. */
 function structuredOutputTool(schema: JSONSchema, accept: (value: unknown) => void): Tool {
@@ -1111,6 +1115,45 @@ export class Agent {
       if (e.type === "compaction") rec = e;
     }
     return rec;
+  }
+
+  /**
+   * A side question: one request on the conversation so far plus `content` as a new user message, sent as the next
+   * turn would be (same model, system prompt, tools, effort and output cap), so it reads the warm prompt cache.
+   * Nothing is logged and no tool runs: calls in the reply are only named in `tools`. It may be asked while a run
+   * is active; calls of that run still without a result get a placeholder one.
+   */
+  async aside(content: Content, opts: { signal?: AbortSignal; onText?: (text: string) => void } = {}): Promise<AsideResult> {
+    const messages = structuredClone(this.messages);
+    let i = messages.length - 1;
+    while (i >= 0 && messages[i]!.role !== "assistant") i--;
+    const turn = messages[i];
+    if (turn && Array.isArray(turn.content)) {
+      const done = new Set(
+        messages
+          .slice(i + 1)
+          .flatMap((m) => (Array.isArray(m.content) ? m.content.flatMap((b) => (b.type === "tool_result" ? [b.tool_use_id] : [])) : [])),
+      );
+      for (const b of turn.content)
+        if (b.type === "tool_use" && !done.has(b.id))
+          apply(messages, { type: "tool_result", id: b.id, name: b.name, output: ASIDE_PENDING, isError: false });
+    }
+    messages.push({ role: "user", content });
+    const m = await this.provider.sample(this.request(messages), {
+      signal: opts.signal ?? new AbortController().signal,
+      emit: (e) => (e.type === "text" ? opts.onText?.(e.delta) : undefined),
+    });
+    return {
+      text: m.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join(""),
+      stopReason: m.stop_reason ?? "end_turn",
+      tools: m.content.flatMap((b) => (b.type === "tool_use" ? [b.name] : [])),
+      usage: {
+        inputTokens: m.usage.input_tokens,
+        outputTokens: m.usage.output_tokens,
+        cacheReadTokens: m.usage.cache_read_input_tokens ?? 0,
+        cacheWriteTokens: m.usage.cache_creation_input_tokens ?? 0,
+      },
+    };
   }
 
   /**
