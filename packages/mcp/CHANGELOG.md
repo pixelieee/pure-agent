@@ -15,4 +15,5 @@ Not yet published.
   a hash suffix; per-phase timeouts with progress reset; output cut at 20,000 characters with an optional spill;
   at most 4 images; secret-filtered environments; `list_changed` refresh; reconnect with backoff and a crash guard,
   never replaying a call; `autoApprove` for read-only tools; direct exposure.
+- `McpHub.enable(name)`: start a server declared with `enabled: false`, once approved.
 - `checkServer`, `mcpToolName`, `serverHash`, `serverEnv`, `toOutput`.

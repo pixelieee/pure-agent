@@ -139,6 +139,8 @@ export function agentTool(defs: readonly AgentDef[], parent: () => Agent, system
         canUseTool: undefined,
         hooks: undefined,
         ...(def.lean ? { instructions: undefined, skills: [] } : {}),
+        // A fixed tool list gets no MCP tools: tool_call would make a read-only agent an exec one.
+        ...(def.tools ? { deferred: undefined } : {}),
       });
       t = worker.asTool({ name: def.name, description: def.description });
       m.set(def.name, t);

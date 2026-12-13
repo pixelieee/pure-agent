@@ -56,6 +56,19 @@ export const status: SlashCommand = {
       );
       for (const p of files.keys()) out.print(`${" ".repeat(12)}${c.gray(safe(p))}`);
     }
+    if (ctx.mcp.set.defs.length) {
+      const live = ctx.mcp.hub.status();
+      const ready = live.filter((s) => s.state === "ready");
+      const down = live.filter((s) => s.state === "failed" || s.state === "disconnected").length;
+      const pending = ctx.mcp.set.defs.filter((d) => ctx.mcp.set.status(d) === "pending").length;
+      const tools = ready.reduce((n, s) => n + s.tools, 0);
+      const extra = [down ? c.yellow(`${down} unavailable`) : "", pending ? c.yellow(`${pending} not approved`) : ""].filter(Boolean);
+      row(
+        out,
+        "MCP",
+        `${plural(ready.length, "server")} ready ${c.gray(`· ${plural(tools, "tool")}`)}${extra.length ? ` ${c.gray("·")} ${extra.join(c.gray(" · "))}` : ""}`,
+      );
+    }
     row(out, "approvals", approvals(ctx));
   },
 };

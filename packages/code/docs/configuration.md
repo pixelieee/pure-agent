@@ -85,6 +85,9 @@ A project file comes with the repository. It can set the permission mode, includ
 | `--no-context-files` | Read no [instruction files](instructions.md) (`AGENTS.md`, `CLAUDE.md`) |
 | `--no-hooks` | Run no [hooks](hooks.md) |
 | `--trust-hooks` | Run this project's hooks without approval, for this run only |
+| `--mcp-config <file>` | Also start the [MCP servers](mcp.md) in this file (repeatable) |
+| `--no-mcp` | Start no MCP servers |
+| `--trust-project-mcp` | Start this project's MCP servers (`.mcp.json`) without approval, for this run only |
 | `--compat` / `--no-compat` | Force Anthropic compatible mode on or off |
 | `--plain` | Interactive mode as plain lines, without the TUI |
 | `--banner` | Print the start-screen portrait and exit |
@@ -150,6 +153,9 @@ Everything pure keeps is under `~/.pure` (or `PURE_HOME`):
 | `AGENTS.md` | Your own [instructions](instructions.md), in every project |
 | `skills/` | Your own [skills](skills.md) |
 | `hook-approvals.json` | The project [hooks](hooks.md) you approved, by project |
+| `mcp.json` | Your [MCP servers](mcp.md) |
+| `mcp-approvals.json` | The project MCP servers you approved, by repository |
+| `mcp-output/` | MCP tool outputs too long to show in full |
 | `credentials.json` | Keys (and endpoints set with `/provider`), only when you chose to save them in the first-run setup or `/provider` |
 | `history.jsonl` | Prompt history, one JSON string per line |
 | `sessions/<project>/` | Saved conversations; see [Sessions](sessions.md) |

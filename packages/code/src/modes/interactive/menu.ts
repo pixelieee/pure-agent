@@ -19,7 +19,8 @@ export interface Menu {
   hide(): void;
 }
 
-const MAX = 12;
+/** Rows of commands shown; more are counted on one extra row. Every command fits today. */
+const MAX = 16;
 
 /** Colors for a command and its description; identity functions draw it plain. */
 export interface MenuStyle {

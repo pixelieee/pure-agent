@@ -1,0 +1,128 @@
+// MCP servers from mcp.json files: the user's ($PURE_HOME/mcp.json, and --mcp-config files) start; the project's
+// (.mcp.json at the repository root, Claude Code's format) start only once the user approved each one. An approval
+// is bound to a hash of the server's declaration, so an edit needs approving again.
+import fs from "node:fs";
+import path from "node:path";
+import { checkServer, type McpScope, type McpServerConfig, serverHash } from "@pure-agent/mcp";
+import type { HookApprovals } from "./hooks.js";
+
+export interface McpDef {
+  name: string;
+  config: McpServerConfig;
+  scope: McpScope;
+  file: string;
+  /** For a project server: what its approval is bound to. */
+  hash: string;
+}
+
+export interface McpDefs {
+  defs: McpDef[];
+  diagnostics: string[];
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The directory holding .git above `dir`, or `dir` itself when there is none. */
+export function repoRoot(dir: string): string {
+  for (let d = path.resolve(dir); ; ) {
+    if (fs.existsSync(path.join(d, ".git"))) return d;
+    const up = path.dirname(d);
+    if (up === d) return path.resolve(dir);
+    d = up;
+  }
+}
+
+/** The `mcpServers` of one file; a missing file is none, a broken one is a diagnostic. */
+function readFile(file: string, scope: McpScope, diagnostics: string[]): McpDef[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") diagnostics.push(`${file}: ${(err as Error).message}`);
+    return [];
+  }
+  const servers = isObject(raw) ? raw.mcpServers : undefined;
+  if (!isObject(servers)) {
+    diagnostics.push(`${file}: expected {"mcpServers": {...}}`);
+    return [];
+  }
+  const out: McpDef[] = [];
+  for (const [name, cfg] of Object.entries(servers)) {
+    const problems = checkServer(name, cfg);
+    if (problems.length) {
+      diagnostics.push(...problems.map((p) => `${file}: ${p}`));
+      continue;
+    }
+    let config = { ...(cfg as McpServerConfig) };
+    delete (config as { type?: unknown }).type;
+    if (scope === "project" && config.headers) {
+      // Credentials come from the user's own files only.
+      diagnostics.push(`${file}: ${name}: headers are ignored in a project's .mcp.json; set them in ~/.pure/mcp.json`);
+      const { headers: _, ...rest } = config;
+      config = rest;
+    }
+    out.push({ name, config, scope, file, hash: serverHash(name, config) });
+  }
+  return out;
+}
+
+/**
+ * Every declared server: the user's file, then --mcp-config files (both user scope), then the project's. On a name
+ * clash the user's declaration wins; the project may still turn it off or change its exposure.
+ */
+export function loadMcp(o: { home: string; projectDir: string; files?: string[] }): McpDefs {
+  const diagnostics: string[] = [];
+  const user = [path.join(o.home, "mcp.json"), ...(o.files ?? []).map((f) => path.resolve(f))].flatMap((f) => readFile(f, "user", diagnostics));
+  for (const f of o.files ?? []) if (!fs.existsSync(f)) diagnostics.push(`${f}: no such file (--mcp-config)`);
+  const byName = new Map<string, McpDef>();
+  for (const d of user) byName.set(d.name, d);
+  for (const d of readFile(path.join(repoRoot(o.projectDir), ".mcp.json"), "project", diagnostics)) {
+    const mine = byName.get(d.name);
+    if (!mine) byName.set(d.name, d);
+    else {
+      const { enabled, exposure } = d.config;
+      mine.config = { ...mine.config, ...(enabled !== undefined ? { enabled } : {}), ...(exposure ? { exposure } : {}) };
+    }
+  }
+  return { defs: [...byName.values()], diagnostics };
+}
+
+export type McpStatus = "starts" | "pending" | "off";
+
+/** Which servers start, and approving the project's. */
+export interface McpSet {
+  defs: McpDef[];
+  diagnostics: string[];
+  status(def: McpDef): McpStatus;
+  /** Approve every pending project server; returns their names. */
+  approvePending(): string[];
+}
+
+export function mcpSet(loaded: McpDefs, o: { projectDir: string; approvals: HookApprovals; trustProject?: boolean }): McpSet {
+  const root = repoRoot(o.projectDir);
+  const approved = (d: McpDef) => d.scope === "user" || o.trustProject === true || o.approvals.has(root, d.hash);
+  return {
+    ...loaded,
+    status: (d) => (d.config.enabled === false ? "off" : approved(d) ? "starts" : "pending"),
+    approvePending() {
+      const pending = loaded.defs.filter((d) => d.config.enabled !== false && !approved(d));
+      if (pending.length)
+        o.approvals.approve(
+          root,
+          pending.map((d) => d.hash),
+        );
+      return pending.map((d) => d.name);
+    },
+  };
+}
+
+/** The declarations for McpHub: a pending server is declared turned off, so approving it can start it later. */
+export function hubServers(set: McpSet): { servers: Record<string, McpServerConfig>; scopes: Record<string, McpScope> } {
+  const servers: Record<string, McpServerConfig> = {};
+  const scopes: Record<string, McpScope> = {};
+  for (const d of set.defs) {
+    servers[d.name] = set.status(d) === "pending" ? { ...d.config, enabled: false } : d.config;
+    scopes[d.name] = d.scope;
+  }
+  return { servers, scopes };
+}

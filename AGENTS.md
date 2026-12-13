@@ -27,7 +27,7 @@ API keys. Run it before every push.
 ai, tui             ← nothing of ours
 core                ← ai
 team, bench, mcp    ← core, ai
-code                ← core, ai, tui
+code                ← core, ai, tui, mcp
 ```
 
 - Import another package only through its entry point: `@pure-agent/core`, never

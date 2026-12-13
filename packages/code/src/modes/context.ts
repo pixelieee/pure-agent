@@ -7,7 +7,9 @@ import type { PureConfig } from "../config/settings.js";
 import type { AgentSession } from "../session/agent-session.js";
 import type { LineInput } from "./interactive/lines.js";
 import type { PrettyRenderer } from "./render.js";
+import type { McpHub } from "@pure-agent/mcp";
 import type { HookSet } from "../config/hooks.js";
+import type { McpSet } from "../config/mcp.js";
 import type { SkillsResult } from "../config/skills.js";
 
 export type ModeName = "rpc" | "json" | "pretty";
@@ -38,6 +40,8 @@ export interface ModeContext {
   hooks: HookSet;
   /** Skills found at startup or at the last /skills reload, with their problems; reload() looks again. */
   skills: SkillsResult & { reload(): SkillsResult };
+  /** MCP servers: what is declared and approved, and the live connections. */
+  mcp: { set: McpSet; hub: McpHub };
 }
 
 /** One JSON object per line on stdout. */

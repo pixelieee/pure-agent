@@ -100,7 +100,7 @@ describe("live command menu", () => {
     // Drawn below the line, then the cursor goes back up to the end of "› /".
     assert.ok(t.screen.out.startsWith("/\r\n\x1b[J"), JSON.stringify(t.screen.out)); // readline echoes "/", then the menu
     assert.ok(t.screen.out.endsWith(`\x1b[${COMMANDS.length}A\r\x1b[3C`), JSON.stringify(t.screen.out));
-    await t.type("m");
+    await t.type("mo");
     assert.equal(t.menu.shown, 1);
     assert.match(t.screen.out, /\/model/);
     assert.doesNotMatch(t.screen.out, /\/help/);
