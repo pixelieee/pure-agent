@@ -4,6 +4,14 @@ export { Agent, defaultSystemPrompt, type AgentOptions, type StreamOptions } fro
 export { DEFAULT_MODEL } from "@pure-agent/ai";
 export { Channel } from "./channel.js";
 export { commandHook, type CommandHookSpec } from "./command-hook.js";
+export {
+  formatCatalog,
+  toolCallTool,
+  toolSearchTool,
+  type CatalogRecord,
+  type DeferredEntry,
+  type DeferredTools,
+} from "./deferred.js";
 export { HOOK_EVENTS, HOOK_LIMITS, type Hook, type HookEvent, type HookInput, type HookRecord, type HookResult } from "./hooks.js";
 export { LocalExecutor, type LocalExecutorOptions } from "./local.js";
 export {

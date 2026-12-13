@@ -116,6 +116,16 @@ directory and its first files. `modelInvocable: false` keeps one out. `setSkills
 listing stays, and the model gets a notice of what was added, changed or removed. Finding skills on disk is
 the app's job.
 
+### Deferred tools
+
+Some tools are too many to declare in every request: an MCP server can bring dozens. Pass them as
+`deferred: { list(), get(name), instructions?() }` and the agent adds two tools. `tool_search` returns the
+schemas of the tools the model names (`"select:a,b"`) or that match its keywords; `tool_call` runs one with
+`{ name, arguments }`. The names, with short descriptions, are listed at the end of the system prompt at the
+first model turn; tools added or removed later reach the model as a notice before its next turn, so the request
+prefix never changes. A `tool_call` is validated against the named tool's schema, and hooks, approval and the
+log see that tool and its arguments, as if it were declared. Connecting to servers is the app's job.
+
 ### Sub-agents
 
 `asTool()` runs a fresh fork of the agent per call, under the caller's gates and hooks. The tree has limits,
@@ -182,6 +192,7 @@ an error result; any other exception is a bug.
 | `hooks`, `stopHookCap` | None; 8 |
 | `instructions` | None. `agentsMd(opts?)` reads `AGENTS.md` files |
 | `skills`, `skillBudgetTokens` | None; 2,000 |
+| `deferred` | None. Tools reached through `tool_search` and `tool_call` |
 | `maxDepth`, `maxConcurrent`, `maxResultChars` | 1, 4, 32000: sub-agents can't start their own; 4 run at once; longer answers are cut to their end |
 | `maxTurns`, `maxTokens` | 100 model turns per run; 64000 output tokens per turn |
 | `log` | A log to resume from |

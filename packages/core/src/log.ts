@@ -1,4 +1,5 @@
 import { isNotice, noticeBlock, type TextBlock, type ToolResultBlock } from "@pure-agent/ai";
+import { catalogChange } from "./deferred.js";
 import { renderChange } from "./instructions.js";
 import type { LogEvent, Message, ToolOutput } from "./types.js";
 
@@ -37,6 +38,12 @@ export function apply(messages: Message[], ev: LogEvent): void {
       // The start snapshot lives in the system prompt (see Agent); a change is a notice.
       if (ev.reason === "change") addNotice(messages, noticeBlock(renderChange(ev), "instructions"));
       break;
+    case "catalog": {
+      // Likewise: the start catalog is in the system prompt; a change is a notice.
+      const text = ev.reason === "change" ? catalogChange(ev) : "";
+      if (text) addNotice(messages, noticeBlock(text, "tools"));
+      break;
+    }
     case "hook":
       // A hook's context, and a Stop hook's reason to keep going, reach the model as notices.
       if (ev.event === "Stop" && ev.block) addNotice(messages, noticeBlock(ev.block, "hook"));
