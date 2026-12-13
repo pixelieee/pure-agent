@@ -17,6 +17,7 @@ Enter runs. Commands work in the TUI and in `--plain` mode. They are not availab
 | `/skill:<name> [text]` | Run a skill: your text with its instructions | Waits |
 | `/mcp [approve \| reconnect <name>]` | List the MCP servers, approve this project's, or connect one again ([MCP servers](mcp.md)) | Yes |
 | `/hooks [approve]` | List the hooks, or approve this project's ([Hooks](hooks.md)) | Yes |
+| `/compact [focus]` | Summarize the conversation to free context; the text after it says what to keep | Waits |
 | `/new` (`/clear`) | Start a new conversation; this one stays in `/resume` | Waits |
 | `/resume [n\|id]` | Pick a saved session of this directory, or continue one | Waits |
 | `/rename <name>` | Name this session in `/resume` and the start screen | Yes |
@@ -158,6 +159,28 @@ With an argument, a number from that list, a session id, or a unique prefix of o
 
 pure saves the current conversation first, then loads the other one; the TUI draws its last 10 tasks. Not
 available when the session was started with `--session <file>`. See [Sessions](sessions.md).
+
+## /compact
+
+Summarize the conversation and go on from the summary. What the model sees afterwards: the summary, your
+earlier messages quoted word for word, skills it had loaded, and the most recent part of the conversation as
+it was (about 20,000 tokens, or a fifth of the context window when that is smaller). Instruction files are read
+again. Text after the command says what the summary should keep:
+
+```
+/compact
+/compact the failing test names and the fix we chose
+```
+
+It takes one model request, and prints the size before and after (`compacted · 120k → 21k tokens`). Messages
+you send meanwhile wait for it. The session file keeps everything; `/resume` and `pure -c` go on from the
+summary. A `PreCompact` hook can add instructions or refuse ([Hooks](hooks.md)).
+
+pure also compacts on its own when a request no longer fits the model's context window, once per request: the
+transcript shows `Compacting the conversation` and then the sizes. If the request still does not fit, the
+task stops with `the conversation no longer fits <model>'s context window`; `/compact` with a narrower focus,
+or `/new`, gets you going again. When the model list gives the context window, each request also asks for no
+more output than fits in it.
 
 ## /new
 

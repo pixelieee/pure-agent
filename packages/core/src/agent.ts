@@ -7,7 +7,6 @@ import {
   estimateMessages,
   estimateTokens,
   isContextOverflow,
-  noticeBlock,
   type AnthropicProviderOptions,
   type ModelRequest,
   type Provider,
@@ -865,7 +864,8 @@ export class Agent {
 
   /** The model's input window, when known. */
   private window(): number | undefined {
-    return this.compaction()?.contextWindow;
+    const w = this.compaction()?.contextWindow;
+    return typeof w === "function" ? w() : w;
   }
 
   /** Estimated tokens of a request with this system prompt and these messages, tools included. */
@@ -981,20 +981,17 @@ export class Agent {
         usage.outputTokens += m.usage.output_tokens;
         usage.cacheReadTokens += m.usage.cache_read_input_tokens ?? 0;
         usage.cacheWriteTokens += m.usage.cache_creation_input_tokens ?? 0;
-        const checked = checkSummary(m);
+        const checked = checkSummary(m, this.compaction()?.prompt === undefined);
         return checked.ok ? { text: checked.text } : { error: checked.error, retry: true };
       } catch (err) {
         return { error: err instanceof Error ? err.message : String(err), retry: isContextOverflow(err) };
       }
     };
 
-    // Level 1: the conversation before the cut, as last sent, and the instruction as a notice.
+    // Level 1: the conversation before the cut, as last sent, then the instruction as a message of its own. Not a
+    // notice in the last message: that one may hold a question the model would answer instead.
     const before = fold(log.slice(0, cut));
-    const last = before.at(-1);
-    const block = noticeBlock(instruction, "compaction");
-    if (last?.role === "user")
-      last.content = typeof last.content === "string" ? [{ type: "text", text: last.content }, block] : [...last.content, block];
-    else before.push({ role: "user", content: [block] });
+    before.push({ role: "user", content: [{ type: "text", text: instruction }] });
     let summary = await ask(this.request(before));
     let fallback = false;
     if ("error" in summary && summary.retry && !rt.signal.aborted) {

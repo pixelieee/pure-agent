@@ -10,6 +10,8 @@ import { Agent, fold, ToolError } from "@pure-agent/core";
 const usage = { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
 const reply = (content, stop_reason = "end_turn") => ({ id: "m", type: "message", role: "assistant", model: "fake", content, stop_reason, usage });
 const say = (t) => reply([{ type: "text", text: t }]);
+/** A reply in the summary's sections. */
+const summary = (t) => say(`## Goal\n${t}\n## Progress\n### Done\n- read\n## Next Steps\n- go on`);
 const call = (id, name, input = {}) => reply([{ type: "tool_use", id, name, input }], "tool_use");
 const overflow = () => new ContextOverflowError("fake", "prompt is too long: 5000 tokens > 4000 maximum", { status: 400, tokens: 5000, limit: 4000 });
 
@@ -40,7 +42,7 @@ const lastText = (m) =>
     .flat()
     .map((b) => (typeof b === "string" ? b : (b.text ?? "")))
     .join("\n");
-const isSummaryRequest = (req) => req.system.startsWith("You summarize") || lastText(req.messages.at(-1)).includes("Compact the conversation so far");
+const isSummaryRequest = (req) => req.system.startsWith("You summarize") || /compact the conversation so far/i.test(lastText(req.messages.at(-1)));
 
 /** Two tool calls and an answer for the first prompt, then whatever `then` says. */
 function scripted(then) {
@@ -56,7 +58,7 @@ describe("overflow recovery", () => {
   test("a request that does not fit is compacted once and sent again", async () => {
     const f = scripted((_req, n) => {
       if (n === 4) throw overflow();
-      if (n === 5) return say("SUMMARY: read two big files.");
+      if (n === 5) return summary("SUMMARY: read two big files.");
       return say("done 2");
     });
     const agent = new Agent({ provider: f.provider, tools: [big] });
@@ -67,14 +69,17 @@ describe("overflow recovery", () => {
     assert.equal(r.usage.inputTokens, 200, "the summary request counts; the refused one had no usage");
 
     // The summary request: the same system prompt and tools, the conversation before the cut, then the instruction.
-    const [failed, summary, retry] = f.requests.slice(3);
-    assert.equal(summary.system, failed.system);
+    const [failed, asked, retry] = f.requests.slice(3);
+    assert.equal(asked.system, failed.system);
     assert.deepEqual(
-      summary.tools.map((t) => t.name),
+      asked.tools.map((t) => t.name),
       ["big"],
     );
-    assert.deepEqual(summary.messages.slice(0, 4), failed.messages.slice(0, 4), "a prefix of the last request");
-    assert.match(lastText(summary.messages.at(-1)), /Compact the conversation so far[\s\S]*## Goal[\s\S]*Do not call tools/);
+    assert.deepEqual(asked.messages.slice(0, -1), failed.messages.slice(0, asked.messages.length - 1), "a prefix of the last request");
+    assert.match(
+      lastText(asked.messages.at(-1)),
+      /^Stop here: do not answer[\s\S]*compact the conversation so far[\s\S]*## Goal[\s\S]*Do not call tools/,
+    );
 
     const rec = agent.log.find((e) => e.type === "compaction");
     assert.equal(rec.ok, true);
@@ -97,7 +102,7 @@ describe("overflow recovery", () => {
 
   test("a second overflow, or compaction: false, fails the run", async () => {
     const twice = scripted((req) => {
-      if (isSummaryRequest(req)) return say("SUMMARY");
+      if (isSummaryRequest(req)) return summary("SUMMARY");
       throw overflow();
     });
     const a = new Agent({ provider: twice.provider, tools: [big] });
@@ -120,7 +125,7 @@ describe("overflow recovery", () => {
     const f = scripted((_req, n) => {
       if (n === 4) throw overflow();
       if (n === 5) return call("t3", "big"); // a tool call is not a summary
-      if (n === 6) return say("SUMMARY from text");
+      if (n === 6) return summary("SUMMARY from text");
       return say("done 2");
     });
     const agent = new Agent({ provider: f.provider, tools: [big] });
@@ -135,6 +140,24 @@ describe("overflow recovery", () => {
     assert.equal(agent.log.find((e) => e.type === "compaction").fallback, true);
   });
 
+  test("a reply that answers the last question instead of summarizing goes to the fallback", async () => {
+    const f = scripted((_req, n) => {
+      if (n === 4) throw overflow();
+      if (n === 5) return say("`aurora-7`"); // what a real model did with the instruction as a notice
+      if (n === 6) return summary("SUMMARY from text");
+      return say("done 2");
+    });
+    const agent = new Agent({ provider: f.provider, tools: [big] });
+    await agent.run("first task");
+    await agent.run("second task");
+    const asked = f.requests[4];
+    assert.equal(asked.messages.at(-1).role, "user");
+    assert.ok(!lastText(asked.messages.at(-1)).includes("<notice"), "the instruction is a message of its own, not a notice");
+    const rec = agent.log.find((e) => e.type === "compaction");
+    assert.equal(rec.fallback, true);
+    assert.match(lastText(agent.history[0]), /SUMMARY from text/);
+  });
+
   test("a response cut at the context window: its tool call never runs, and the next request is compacted first", async () => {
     let ran = 0;
     const counted = { ...big, run: async () => (ran++, "x".repeat(4000)) };
@@ -147,7 +170,7 @@ describe("overflow recovery", () => {
           ],
           "model_context_window_exceeded",
         );
-      if (n === 5) return say("SUMMARY");
+      if (n === 5) return summary("SUMMARY");
       return say("done 2");
     });
     const agent = new Agent({ provider: f.provider, tools: [counted], compaction: { contextWindow: 100_000 } });
@@ -163,7 +186,7 @@ describe("overflow recovery", () => {
 
 describe("compact()", () => {
   test("a manual compaction with a focus; the log resumes into the same epoch", async () => {
-    const f = scripted((req) => (isSummaryRequest(req) ? say("SUMMARY with focus") : say("after")));
+    const f = scripted((req) => (isSummaryRequest(req) ? summary("SUMMARY with focus") : say("after")));
     const skills = [{ name: "deploy", description: "Ship it.", dir: "/skills/deploy" }];
     const agent = new Agent({ provider: f.provider, tools: [big], skills });
     await agent.run("first task");
@@ -183,7 +206,7 @@ describe("compact()", () => {
   });
 
   test("nothing to summarize, or a summary that is not smaller: an error, and a failed record", async () => {
-    const f = fake(() => say("a much longer summary ".repeat(400)));
+    const f = fake(() => summary("a much longer summary ".repeat(400)));
     const agent = new Agent({ provider: f.provider, tools: [] });
     await assert.rejects(agent.compact(), /nothing earlier to summarize/);
     await agent.run("hi");
@@ -208,7 +231,7 @@ describe("compact()", () => {
       { event: "SessionStart", run: (i) => (i.source === "compact" ? { context: "Branch: main." } : undefined) },
       { event: "PostCompact", run: (i) => (seen.push(["post", i.trigger, i.summary]), { context: "ignored" }) },
     ];
-    const f = scripted((req) => (isSummaryRequest(req) ? say("SUMMARY") : say("ok")));
+    const f = scripted((req) => (isSummaryRequest(req) ? summary("SUMMARY") : say("ok")));
     const agent = new Agent({ provider: f.provider, tools: [big], hooks });
     await agent.run("first task");
     await assert.rejects(agent.compact({ instructions: "focus" }), /refused to compact: not now/);
@@ -218,7 +241,7 @@ describe("compact()", () => {
     assert.deepEqual(seen, [
       ["pre", "manual", "focus"],
       ["pre", "manual", undefined],
-      ["post", "manual", "SUMMARY"],
+      ["post", "manual", "## Goal\nSUMMARY\n## Progress\n### Done\n- read\n## Next Steps\n- go on"],
     ]);
     assert.match(lastText(f.requests.at(-1).messages.at(-1)), /PreCompact hooks:\nKeep the TODO list\./);
     await agent.run("go on");
@@ -235,7 +258,7 @@ describe("compact()", () => {
       if (n === 1) return call("s1", "skill", { name: "deploy" });
       if (n === 2) return call("t1", "big");
       if (n === 3) return say("done");
-      if (isSummaryRequest(req)) return say("SUMMARY");
+      if (isSummaryRequest(req)) return summary("SUMMARY");
       return say("ok");
     });
     const agent = new Agent({ provider: f.provider, tools: [big], skills, compaction: { keepTokens: 50 } });
@@ -251,7 +274,7 @@ describe("replay and the output clamp", () => {
   test("a replay applies recorded compactions without calling the model", async () => {
     const f = scripted((req, n) => {
       if (n === 4) throw overflow();
-      if (isSummaryRequest(req)) return say("SUMMARY");
+      if (isSummaryRequest(req)) return summary("SUMMARY");
       return say(`answer ${n}`);
     });
     const agent = new Agent({ provider: f.provider, tools: [big] });

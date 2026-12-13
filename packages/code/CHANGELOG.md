@@ -10,6 +10,9 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- `/compact [focus]` summarizes the conversation to free context, and a request that no longer fits the
+  model's window is compacted once and sent again. The window from the model lists clamps each request's
+  output cap. `PreCompact` and `PostCompact` hooks; `SessionStart` matcher `compact`.
 - The `pure` command: interactive, one-task, `--json` and `--rpc` modes (#7).
 - A live slash-command menu and the session commands (#21).
 - A warning when credentials are missing; Anthropic-compatible endpoints and compatible mode (#22).

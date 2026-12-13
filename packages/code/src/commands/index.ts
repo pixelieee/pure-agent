@@ -1,6 +1,7 @@
 // The slash command registry: one object per command, used by every mode. Adding a command is adding a file
 // and a line here. The order is the order of /help and the menu.
 import type { ModeContext } from "../modes/context.js";
+import { compact } from "./compact.js";
 import { effort } from "./effort.js";
 import { exit } from "./exit.js";
 import { help } from "./help.js";
@@ -30,6 +31,7 @@ export const COMMANDS: readonly SlashCommand[] = [
   skills,
   mcp,
   hooks,
+  compact,
   newSession,
   resume,
   rename,

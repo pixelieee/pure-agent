@@ -40,7 +40,7 @@ Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pu
 
 | Field | Meaning |
 |---|---|
-| `matcher` | Which calls: a tool name, `a\|b`, or a regular expression matched against the whole name. Claude Code's names (`Bash`, `Read`, `Edit`, `MultiEdit`, `Write`, `Glob`, `Grep`, `LS`) are read as pure's (`shell`, `read`, `edit`, `write`, `glob`, `grep`, `ls`) when the matcher is a name or a list; a regular expression is used as written. For `SessionStart` it matches `startup` or `resume`; for `SessionEnd`, the reason |
+| `matcher` | Which calls: a tool name, `a\|b`, or a regular expression matched against the whole name. Claude Code's names (`Bash`, `Read`, `Edit`, `MultiEdit`, `Write`, `Glob`, `Grep`, `LS`) are read as pure's (`shell`, `read`, `edit`, `write`, `glob`, `grep`, `ls`) when the matcher is a name or a list; a regular expression is used as written. For `SessionStart` it matches `startup`, `resume` or `compact` (after a compaction); for `PreCompact` and `PostCompact`, `manual` or `auto`; for `SessionEnd`, the reason |
 | `type` | `command`. Other types are reported and skipped |
 | `command` | A string runs in a shell (`sh`, or PowerShell on Windows); a list runs the program directly |
 | `shell` | `sh`, `bash`, `powershell` or `cmd`, for a string command |
@@ -60,6 +60,8 @@ Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJEC
 | `PostToolUse` | After a call succeeded | Add context (exit 2 sends stderr to the model) |
 | `PostToolUseFailure` | After a call failed | The same |
 | `Stop` | When the model finishes | Keep it going (exit 2, or `decision: "block"`), at most 8 times in a row |
+| `PreCompact` | Before a compaction (`/compact`, or a request that no longer fits) | Refuse it (exit 2). Print instructions for the summary (plain text or `additionalContext`, at most 10,000 characters) |
+| `PostCompact` | After a compaction | Observe only: `compact_summary` is the summary |
 | `SubagentStop` | When a sub-agent finishes | The same, for the sub-agent |
 | `SessionEnd` | On `/new`, `/resume` and when pure exits | Clean up; all of them together get 1.5 seconds |
 
@@ -67,7 +69,8 @@ Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJEC
 
 A command reads one JSON object on stdin: `hook_event_name`, `cwd`, `session_id`, `transcript_path`,
 `agent_id` (`agent`, or a sub-agent's path), and by event `prompt`, `tool_name`, `tool_input`,
-`tool_use_id`, `tool_response` or `error`, `stop_hook_active`, `last_assistant_message`, `source`, `reason`.
+`tool_use_id`, `tool_response` or `error`, `stop_hook_active`, `last_assistant_message`, `source`, `reason`,
+`trigger` and `custom_instructions` (`PreCompact`), `compact_summary` (`PostCompact`).
 Tool names and input keys are pure's: `shell` with `command`, `edit` with `path`, `old_text`, `new_text`.
 
 It answers with its exit code and output:
@@ -75,7 +78,7 @@ It answers with its exit code and output:
 | Answer | Meaning |
 |---|---|
 | Exit 0, no output | No opinion |
-| Exit 0, plain text | Context, for `UserPromptSubmit` and `SessionStart` |
+| Exit 0, plain text | Context, for `UserPromptSubmit` and `SessionStart`; instructions for the summary, for `PreCompact` |
 | Exit 2 | Refuse, with stderr as the reason |
 | Any other exit, a timeout, or output that starts with `{` but is not JSON | The hook failed: shown, then ignored unless `onFailure` is `block` |
 | Exit 0, JSON | `hookSpecificOutput.permissionDecision`: `deny` refuses, `ask` asks you, `allow` is no opinion. `permissionDecisionReason`, `updatedInput` (a new tool input, checked again), `additionalContext`, `decision: "block"` with `reason`, `continue: false` with `stopReason` |
@@ -84,7 +87,7 @@ What a hook adds for the model arrives as a `<notice source="hook">` block in th
 10,000 characters. What a hook did (refused, asked, rewrote, added context, failed) is saved in the session
 log; a failed or refusing hook is also shown in the transcript.
 
-When several hooks match, the ones that can refuse (`UserPromptSubmit`, `PreToolUse`, `Stop`) run one at a
+When several hooks match, the ones that can refuse (`UserPromptSubmit`, `PreToolUse`, `Stop`, `PreCompact`) run one at a
 time in the order of the files and the lists, each on the input as rewritten so far; the first refusal
 ends the chain. The others run at the same time.
 

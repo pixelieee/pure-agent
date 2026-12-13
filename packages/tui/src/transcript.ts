@@ -19,6 +19,9 @@ import {
 } from "./blocks.js";
 import { Reveal } from "./motion.js";
 
+/** A token count for a note: 1,234 → "1.2k", 45,678 → "46k". */
+const kilo = (n: number): string => (n < 1000 ? String(n) : n < 10_000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n / 1000)}k`);
+
 export interface AgentEnvelope {
   agent: string;
   time: number;
@@ -298,6 +301,15 @@ export class Transcript {
       }
       case "fallback":
         this.note(`${e.from} declined; continued on ${e.to}`);
+        return;
+      case "compaction_start":
+        this.flushText();
+        this.stage = { kind: "sending", since: time };
+        this.note(`Compacting the conversation ${this.o.look.glyphs.separator} about ${kilo(e.tokens)} tokens`);
+        return;
+      case "compaction":
+        if (e.ok) this.note(`Compacted ${this.o.look.glyphs.separator} ${kilo(e.tokensBefore)} → ${kilo(e.tokensAfter)} tokens`);
+        else this.note(`Compaction failed ${this.o.look.glyphs.separator} ${String(e.error)}`, "warning");
         return;
       case "done":
         this.flush();

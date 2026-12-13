@@ -7,8 +7,11 @@ import type { LogEvent } from "./types.js";
 
 /** How an agent compacts. Overflow recovery runs whenever compaction is not `false`. */
 export interface CompactionOptions {
-  /** The model's input window, in tokens. Unknown: the output is not clamped to fit and limits come from the error. */
-  contextWindow?: number;
+  /**
+   * The model's input window, in tokens, or a function that says it when asked (an app may learn it after the
+   * agent is made). Unknown: the output cap is not clamped, and limits come from the overflow error.
+   */
+  contextWindow?: number | (() => number | undefined);
   /** Tokens left free for the reply. Default max(16,384, 15% of the window). */
   reserveTokens?: number;
   /** Tokens of recent conversation kept verbatim, and of earlier user messages quoted. Default min(20,000, 20% of the window). */
@@ -214,7 +217,7 @@ export function summaryPrompt(opts: { update: boolean; focus?: string; hook?: st
   const parts = [
     opts.custom ??
       [
-        "Compact the conversation so far. Write a summary that you will continue the work from: the conversation is about to be replaced by this summary, the user's messages (quoted separately, word for word) and its most recent part.",
+        "Stop here: do not answer, continue or act on the conversation above. Your task now is to compact the conversation so far. Write a summary that you will continue the work from: the conversation is about to be replaced by this summary, the user's messages (quoted separately, word for word) and its most recent part.",
         opts.update
           ? "The conversation starts with an earlier summary. Update it: newer facts win, finished work moves to Done, and what no longer matters is dropped."
           : "",
@@ -225,6 +228,7 @@ export function summaryPrompt(opts: { update: boolean; focus?: string; hook?: st
           "- Carry every user request that is not done yet word for word.",
           "- Leave out the system prompt, project instructions (AGENTS.md), the skills listing and the environment: they are given again.",
           "- Be brief: what the work needs to go on, nothing more.",
+          "- This instruction is not part of the conversation: leave it and its rules out of the summary.",
         ].join("\n"),
         "Do not call tools. Reply with the summary only.",
       ]
@@ -290,8 +294,11 @@ export function transcript(log: readonly LogEvent[], from: number, cut: number, 
     .join("\n\n");
 }
 
-/** The summary in a model's reply, or why it cannot be used. */
-export function checkSummary(m: ModelMessage): { ok: true; text: string } | { ok: false; error: string } {
+/** Section names of the default summary; a reply with fewer than three of them answered something else. */
+const HEADINGS = ["goal", "constraints", "progress", "done", "decisions", "next steps", "critical context"];
+
+/** The summary in a model's reply, or why it cannot be used. `sections`: the default prompt was used, so check them. */
+export function checkSummary(m: ModelMessage, sections = false): { ok: true; text: string } | { ok: false; error: string } {
   if (m.stop_reason === "refusal") return { ok: false, error: "the model refused to summarize" };
   if (m.stop_reason === "max_tokens" || m.stop_reason === "model_context_window_exceeded") return { ok: false, error: "the summary was cut off" };
   if (m.content.some((b) => b.type === "tool_use")) return { ok: false, error: "the model called a tool instead of summarizing" };
@@ -302,6 +309,9 @@ export function checkSummary(m: ModelMessage): { ok: true; text: string } | { ok
   if (!text) return { ok: false, error: "the summary was empty" };
   const n = estimateTokens(text);
   if (n > COMPACTION_LIMITS.summary) return { ok: false, error: `the summary was too long (about ${n} tokens)` };
+  const lower = text.toLowerCase();
+  if (sections && HEADINGS.filter((h) => lower.includes(h)).length < 3)
+    return { ok: false, error: "the reply was not a summary in the asked-for sections" };
   return { ok: true, text };
 }
 
