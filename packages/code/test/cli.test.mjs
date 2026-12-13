@@ -195,6 +195,26 @@ describe("cli", () => {
     assert.match(fs.readFileSync(store.file(others[0].id), "utf8"), /second conversation/);
   });
 
+  test("--json: done has the saved session's id and the calls that were denied", async () => {
+    const cwd = tmp();
+    reply = (body) =>
+      body.messages.length === 1 ? { tool: { id: "w1", name: "write", input: { path: "y.txt", content: "no" } } } : { text: "could not write" };
+    const p = start(["-j", "-C", cwd, "write y.txt"]);
+    let ev;
+    do ev = (await p.next()).event;
+    while (ev?.type !== "done");
+    assert.equal(await p.exited, 0);
+    assert.deepEqual(ev.denied, [{ id: "w1", name: "write" }]);
+    const { SessionStore } = await import("../dist/session/store.js");
+    assert.equal(ev.sessionId, new SessionStore(process.env.PURE_HOME, cwd).list()[0].id);
+    reply = () => ({ text: "hello" });
+    const q = start(["-j", "--no-session", "-C", tmp(), "hi"]);
+    do ev = (await q.next()).event;
+    while (ev?.type !== "done");
+    assert.equal(ev.sessionId, undefined);
+    assert.equal(ev.denied, undefined);
+  });
+
   test("one task: exit 0 only when it finished", async () => {
     reply = () => ({ text: "ok" });
     assert.equal(await start(["-j", "-C", tmp(), "hello"]).exited, 0);

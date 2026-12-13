@@ -158,6 +158,8 @@ export interface RunResult {
   turns: number;
   /** Tokens of this run, its sub-agents' included. */
   usage: Usage;
+  /** Calls the permission check (canUseTool) denied in this run, in order. Absent when there were none. */
+  denied?: { id: string; name: string }[];
   /** With AgentOptions.output: the valid structured_output input the run ended with. */
   structured?: unknown;
   /** The sub-agents this run started (asTool()), each with its own usage. */

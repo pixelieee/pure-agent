@@ -49,7 +49,9 @@ Durable events are part of the conversation log and are saved in the session fil
 | `subagent_end` | Live | `path`, `stopReason`, `usage` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`) |
 | `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
 
-With `--json-schema`, `done` has `structured`, the JSON answer. `stopReason` is `end_turn`, `max_tokens`,
+`done` also has `sessionId`, the saved session (for `--resume`; absent with `--no-session`), and `denied`,
+the calls the permission check refused (`[{id, name}]`, absent when none). With `--json-schema`, `done` has
+`structured`, the JSON answer. `stopReason` is `end_turn`, `max_tokens`,
 `max_turns`, `timeout`, `output_invalid` (no valid answer in the `--json-schema` shape), `refusal`, `interrupted` or `blocked` (a hook refused the prompt or stopped the task). `result` is the text of
 the last answer that had text. `usage` has `inputTokens`, `outputTokens`, `cacheReadTokens` and
 `cacheWriteTokens`.

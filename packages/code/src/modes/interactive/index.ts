@@ -131,7 +131,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   );
   ctx.interactive = true;
   void session.agent.provider.warm?.(); // connect while the user types: a cold TLS connection can take seconds
-  if (!session.file && !session.id) session.newSession();
+  if (!session.file && !session.id && !ctx.opt["no-session"]) session.newSession();
   if (useTui) return runTui(ctx, firstRun, header);
   const out = printOutput(ctx);
   /** Command output on the line prompt: as printed, notes grey or yellow. */
