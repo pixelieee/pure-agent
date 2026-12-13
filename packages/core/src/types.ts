@@ -151,6 +151,14 @@ export type Input =
  */
 export type StopReason = "end_turn" | "max_tokens" | "max_turns" | "timeout" | "output_invalid" | "refusal" | "interrupted" | "blocked";
 
+/** What Agent.aside() returns: the reply's text, how it stopped, the tools it tried (never run), its tokens. */
+export interface AsideResult {
+  text: string;
+  stopReason: string;
+  tools: string[];
+  usage: Usage;
+}
+
 export interface RunResult {
   /** Text of the last assistant message that had text. */
   result: string;
