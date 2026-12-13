@@ -41,6 +41,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `hook` | Durable | `event`, `name`, `id`, `block?`, `ask?`, `input?`, `context?`, `failed?` | What a hook did: refused, asked, rewrote the input, added context, or failed |
 | `approval` | Durable | `id`, `allow`, `reason?` | The answer, from `--allow`, the mode, or the client |
 | `tool_result` | Durable | `id`, `name`, `output`, `isError` | What the tool returned to the model: a string, or text and image blocks |
+| `instructions` | Durable | `reason`, `files`, `skipped`, `removed?` | The instruction files read when the conversation started (`start`), or the ones edited since (`change`) |
 | `notice` | Durable | `content`, `source?` | Context the harness added for the model before its next turn |
 | `retry` | Live | `reason` | A request failed and is being retried |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |

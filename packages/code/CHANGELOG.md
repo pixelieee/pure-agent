@@ -29,6 +29,9 @@ Not yet published. The package was called `packages/cli` until #70.
   approved (`/hooks approve`, bound to a hash of the hook and its scripts) or with `--trust-hooks`;
   `.claude/settings.json` hooks are listed, never run. `--no-hooks`; SessionEnd on `/new`, `/resume` and
   exit; a hook's `ask` always asks.
+- Instruction files: `AGENTS.md` (or `CLAUDE.md`) from the working directory up to the repository root, and
+  `~/.pure/AGENTS.md`, in a 32 KiB budget; edits reach the model at the next task; `/status` lists them;
+  `--no-context-files`.
 
 ### Changed
 

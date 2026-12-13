@@ -18,7 +18,7 @@ import {
   type Provider,
   type ProviderName,
 } from "@pure-agent/ai";
-import { fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
+import { agentsMd, fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
 import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTools } from "./cli/args.js";
 import { loadCredentials } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
@@ -212,6 +212,7 @@ try {
       canUseTool,
       showThinking: !opt["no-thinking"],
       ...(hooks.hooks.length ? { hooks: hooks.hooks } : {}),
+      ...(opt["no-context-files"] ? {} : { instructions: agentsMd({ home: pureHome() }) }),
     },
     provider: providerName,
     api: provider,
