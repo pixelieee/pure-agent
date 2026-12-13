@@ -72,7 +72,8 @@ A project file comes with the repository. It can set the permission mode, includ
 | `-m, --model <id>` | Model id, or `<provider>/<id>`; on anthropic also `opus`, `sonnet`, `haiku`, `fable` |
 | `-e, --effort <level>` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
 | `-t, --tools <list>` | Comma-separated tools (default `read,write,edit,shell`; also `ls`, `glob`, `grep`); `none` for no tools |
-| `-s, --system <text\|@file>` | Replace the system prompt, with the text or the contents of a file |
+| `-s, --system-prompt <text\|@file>` | Replace pure's own system prompt, with the text or the contents of a file; AGENTS.md, skills and the MCP catalog still follow (`--system` is the old name) |
+| `--append-system-prompt <text\|@file>` | Add to the end of the system prompt, after everything else; repeatable; sub-agents don't get it |
 | `-a, --allow <list>` | Run these without asking: `write`, `exec`, or `all` |
 | `-y, --yes` | Same as `--allow all` |
 | `--pass-env <names>` | Let shell commands see these variables; comma-separated or repeated |

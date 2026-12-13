@@ -49,9 +49,17 @@ export interface ModeContext {
 /** One JSON object per line on stdout. */
 export const emit = (obj: object): void => void process.stdout.write(JSON.stringify(obj) + "\n");
 
-/** All of stdin, trimmed: the task when it is piped in. */
-export async function readStdin(): Promise<string> {
+/** The most pure reads from stdin: 10 MB. */
+export const STDIN_CAP = 10 * 1024 * 1024;
+
+/** All of stdin, trimmed: the task (or more input for it) when it is piped in; null past STDIN_CAP. */
+export async function readStdin(): Promise<string | null> {
   const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += (chunk as Buffer).length;
+    if (size > STDIN_CAP) return null;
+    chunks.push(chunk as Buffer);
+  }
   return Buffer.concat(chunks).toString("utf8").trim();
 }
