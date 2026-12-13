@@ -259,6 +259,9 @@ describe("responses provider", () => {
           { id: "gpt-6.2-astra", object: "model", created: 1793404800, owned_by: "system" },
           { id: "gpt-6.2-sol-healthcare", object: "model", created: 1793577600, owned_by: "system" },
           { id: "gpt-realtime-2", object: "model", created: 1790000000, owned_by: "system" },
+          { id: "gpt-audio" },
+          { id: "text-embedding-3-small" },
+          { id: "qwen3" },
           { id: "tts-1-hd-1106", object: "model", created: 1699053533, owned_by: "system" },
           { id: "o3", object: "model", created: 1744761600, owned_by: "system" },
           { id: "gpt-4.1", object: "model", created: 1744316542, owned_by: "system" },
@@ -314,4 +317,50 @@ describe("responses provider", () => {
       await stub.close();
     }
   });
+
+  test("lists a custom Responses endpoint's models by their own IDs, newest first", async (t) => {
+    const data = [
+      { id: "qwen3" },
+      { id: "Qwen/Qwen3", created: 2 },
+      { id: "2026-coder", created: 3 },
+      { id: "deepseek-search", created: 1 },
+      { id: "" },
+      null,
+      "qwen3",
+      { id: 42 },
+    ];
+    const stub = await stubServer(() => ({ body: { data } }));
+    t.after(() => stub.close());
+    const local = new ResponsesProvider({ name: "local", baseURL: stub.url });
+    assert.deepEqual(await local.listModels(), [
+      { id: "2026-coder", provider: "local", family: "2026-coder", created: 3 },
+      { id: "Qwen/Qwen3", provider: "local", family: "qwen", created: 2 },
+      { id: "deepseek-search", provider: "local", family: "deepseek", created: 1 },
+      { id: "qwen3", provider: "local", family: "qwen" },
+    ]);
+  });
+
+  for (const model of [
+    { id: "plain-local", family: "plain" },
+    { id: "gpt-5-search-api", family: "gpt-5", contextWindow: 272000 },
+  ]) {
+    test(`lists ${model.id} without effort levels after it rejects reasoning on a custom provider`, async (t) => {
+      const stub = await stubServer((q) => {
+        if (q.method === "GET") return { body: { data: [{ id: model.id }, { id: "qwen3" }] } };
+        if (q.body.reasoning) return { status: 400, body: { error: { message: "Unsupported parameter: 'reasoning.effort'" } } };
+        return { sse: textTurn("ok") };
+      });
+      t.after(() => stub.close());
+      const local = new ResponsesProvider({ name: "local", baseURL: stub.url });
+      await new Agent({ provider: local, executor: exec, tools: [], model: model.id }).run("x");
+      assert.deepEqual(
+        stub.requests.map((q) => "reasoning" in q.body),
+        [true, false],
+      );
+      assert.deepEqual(await local.listModels(), [
+        { ...model, provider: "local", reasoning: false },
+        { id: "qwen3", provider: "local", family: "qwen" },
+      ]);
+    });
+  }
 });

@@ -120,6 +120,8 @@ it waits for the current provider and then up to 3 seconds for the others; a pro
 within 15 seconds keeps its saved list, if any. pure adds what the APIs do not report, such as the context window and effort
 levels of OpenAI models; the context window feeds the `ctx` share on the status line.
 
+Custom providers with `api: "responses"` list every model ID their `/models` endpoint returns.
+
 ## Network behaviour
 
 - **Retries.** A failed connection, a 408, 409, 429 or 5xx response is retried up to three times, with
