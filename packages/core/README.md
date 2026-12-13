@@ -116,6 +116,18 @@ directory and its first files. `modelInvocable: false` keeps one out. `setSkills
 listing stays, and the model gets a notice of what was added, changed or removed. Finding skills on disk is
 the app's job.
 
+### Sub-agents
+
+`asTool()` runs a fresh fork of the agent per call, under the caller's gates and hooks. The tree has limits,
+set on the top-level agent:
+- **Depth:** `maxDepth` (default 1). An agent at the limit gets no tool marked `spawns`, and a call to one is
+  refused.
+- **Concurrency:** `maxConcurrent` (default 4) of the top level's sub-agents run at once; the rest wait.
+- **Result:** a sub-agent that stops before `end_turn` is an error result with the reason first; no text gets a
+  short summary; an answer over `maxResultChars` keeps its end.
+- **Usage:** a sub-agent's usage is added to the caller's `RunResult.usage` and listed in `children`.
+- **Events:** `subagent_start` and `subagent_end` bracket its events. `ToolContext.depth` says how deep a call is.
+
 ### A tool of your own
 
 ```ts
@@ -151,7 +163,7 @@ an error result; any other exception is a bug.
 | `run(input, { onEvent?, signal? })` | Run a task to the end; resolves with `{ result, stopReason, turns, usage }` |
 | `stream(input, { signal? })` | Start a task; returns a `Run`: an async iterable of envelopes, plus `send(input)` and `result` |
 | `fork(overrides)` | A new agent with the same options, the same executor and provider, and an empty log; pass `log` to carry a conversation over |
-| `asTool({ name, description })` | This agent as a tool another agent can call; its permission is the highest of its tools |
+| `asTool({ name, description })` | This agent as a tool another agent can call (a sub-agent); its permission is the highest of its tools |
 | `notice(text, source?)` | Add context for the model's next turn without touching what was already sent (see below) |
 | `end(reason?)` | End the session: run `SessionEnd` hooks |
 | `reset()` | Clear the conversation |
@@ -170,6 +182,7 @@ an error result; any other exception is a bug.
 | `hooks`, `stopHookCap` | None; 8 |
 | `instructions` | None. `agentsMd(opts?)` reads `AGENTS.md` files |
 | `skills`, `skillBudgetTokens` | None; 2,000 |
+| `maxDepth`, `maxConcurrent`, `maxResultChars` | 1, 4, 32000: sub-agents can't start their own; 4 run at once; longer answers are cut to their end |
 | `maxTurns`, `maxTokens` | 100 model turns per run; 64000 output tokens per turn |
 | `log` | A log to resume from |
 | `replay` | A recorded log to replay, with recorded or re-executed tool results |

@@ -35,6 +35,8 @@ Not yet published. The package was called `packages/cli` until #70.
 - Skills: `SKILL.md` directories from `.agents/skills` up to the repository root, `~/.pure/skills`,
   `~/.agents/skills` and `skills.paths`; the model loads them with the `skill` tool; `/skills`, `/skills reload`
   and `/skill:name`.
+- Sub-agents: an `agent` tool with the built-in `explore` (read-only, in parallel) and `general`, and your own
+  from `.agents/agents/*.md`; depth 1, 4 at once, under the same approvals and hooks.
 
 ### Changed
 

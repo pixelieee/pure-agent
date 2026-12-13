@@ -78,6 +78,8 @@ export type Permission = "read" | "write" | "exec";
 
 export interface ToolContext {
   exec: Executor;
+  /** How deep the calling agent is: 0 for the top-level agent, 1 for its sub-agents. */
+  depth?: number;
   signal: AbortSignal;
   /** Path of the calling agent, e.g. "agent" or "lead/research#2". */
   agent: string;
@@ -93,6 +95,8 @@ export type ToolOutput = string | (TextBlock | ImageBlock)[];
 // biome-ignore lint/suspicious/noExplicitAny: a Tool[] holds tools with different inputs; with unknown, none would fit
 export interface Tool<I = any> extends ToolDefinition {
   permission: Permission;
+  /** Starts a sub-agent (asTool()): withheld from, and refused to, agents at the depth limit. */
+  spawns?: boolean;
   /** Return the output for the model. Throw ToolError for an expected failure the model should see. */
   run(input: I, ctx: ToolContext): Promise<ToolOutput>;
 }
@@ -138,7 +142,10 @@ export interface RunResult {
   result: string;
   stopReason: StopReason;
   turns: number;
+  /** Tokens of this run, its sub-agents' included. */
   usage: Usage;
+  /** The sub-agents this run started (asTool()), each with its own usage. */
+  children?: { path: string; usage: Usage; stopReason: StopReason }[];
 }
 
 /**
@@ -163,7 +170,11 @@ export type LiveEvent =
   | ModelEvent
   | { type: "tool_call"; id: string; name: string; input: unknown }
   | { type: "approval_request"; id: string; name: string; input: unknown; permission: Permission; reason?: string }
-  | { type: "fallback"; from: string; to: string };
+  | { type: "fallback"; from: string; to: string }
+  /** A sub-agent started (asTool()); its own events follow under `path`. */
+  | { type: "subagent_start"; path: string; depth: number }
+  /** A sub-agent ended; its usage is also in the caller's result. */
+  | { type: "subagent_end"; path: string; stopReason: StopReason; usage: Usage };
 
 export type AgentEvent = LogEvent | LiveEvent;
 

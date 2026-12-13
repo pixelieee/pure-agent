@@ -107,7 +107,7 @@ says where the settings live.
 ## /tools
 
 One row per tool: its name, its permission (`read`, `write` or `exec`) and the first line of its
-description. The default tools are `read`, `write`, `edit` and `shell`; `--tools` changes the set (see
+description. The default tools are `read`, `write`, `edit`, `shell` and `agent` ([sub-agents](subagents.md)); `--tools` changes the set (see
 [Configuration](configuration.md#flags)).
 
 ## /status
