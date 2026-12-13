@@ -1,0 +1,234 @@
+name: release
+
+# Automated release pipeline for the Pure Agent monorepo.
+# Supports two entry points:
+#   1. Tag push (`vX.Y.Z` or `vX.Y.Z-next.N` / `-rc.N`): verifies and publishes that exact tag.
+#   2. Manual dispatch (`workflow_dispatch`): computes the next SemVer (or prerelease), defaults
+#      to `dry_run: true`, and when `dry_run: false` cuts the tag, creates a GitHub Release with
+#      auto-generated notes, and optionally publishes packages to npm with OIDC provenance.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: SemVer increment (`next` cuts a prerelease on the `next` channel)
+        required: true
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+          - next
+      dry_run:
+        description: Run build, checks, tests, and `npm pack --dry-run` without tagging or publishing
+        required: false
+        default: true
+        type: boolean
+      publish_npm:
+        description: Publish workspace packages to npm with OIDC provenance (requires NPM_TOKEN)
+        required: false
+        default: false
+        type: boolean
+
+# Never cancel an in-flight publish mid-flight.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
+      dist_tag: ${{ steps.resolve.outputs.dist_tag }}
+    steps:
+      - name: Guard manual real release to main
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run == false && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Real releases dispatched manually must run from main."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --ignore-scripts
+      - name: Run check (Biome, TypeScript build, dependency rules)
+        run: npm run check
+      - name: Run full test suite
+        run: npm test
+
+      - name: Resolve target version and release channel
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          KIND: ${{ inputs.kind }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const fs = require("node:fs");
+            const eventName = process.env.EVENT_NAME;
+            const refName = process.env.REF_NAME || "";
+            const kind = process.env.KIND || "patch";
+            const semverRe = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+
+            let version = "";
+            if (eventName === "push") {
+              const raw = refName.replace(/^v/, "");
+              if (!semverRe.test(raw)) {
+                console.error("Invalid release tag:", refName);
+                process.exit(1);
+              }
+              version = raw;
+            } else {
+              const allTags = execFileSync("git", ["tag", "--list", "v*"], { encoding: "utf8" })
+                .split(/\r?\n/)
+                .map((t) => t.trim())
+                .filter(Boolean);
+              const stableTags = allTags
+                .filter((t) => /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(t))
+                .map((t) => t.slice(1).split(".").map(Number))
+                .sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]));
+              const prev = stableTags.length ? stableTags[stableTags.length - 1] : [0, 1, 0];
+              if (kind === "major") {
+                version = `${prev[0] + 1}.0.0`;
+              } else if (kind === "minor") {
+                version = `${prev[0]}.${prev[1] + 1}.0`;
+              } else if (kind === "patch") {
+                version = stableTags.length ? `${prev[0]}.${prev[1]}.${prev[2] + 1}` : prev.join(".");
+              } else if (kind === "next") {
+                const nextBase = stableTags.length ? `${prev[0]}.${prev[1]}.${prev[2] + 1}` : prev.join(".");
+                const nextRe = new RegExp(`^v${nextBase.replace(/\./g, "\\.")}-next\\.(\\d+)$`);
+                let maxN = 0;
+                for (const t of allTags) {
+                  const m = nextRe.exec(t);
+                  if (m) maxN = Math.max(maxN, Number(m[1]));
+                }
+                version = `${nextBase}-next.${maxN + 1}`;
+              } else {
+                console.error("Unsupported kind:", kind);
+                process.exit(1);
+              }
+            }
+
+            const isPre = version.includes("-");
+            const distTag = isPre ? "next" : "latest";
+            const out = process.env.GITHUB_OUTPUT;
+            fs.appendFileSync(out, `version=${version}\n`);
+            fs.appendFileSync(out, `tag=v${version}\n`);
+            fs.appendFileSync(out, `is_prerelease=${isPre}\n`);
+            fs.appendFileSync(out, `dist_tag=${distTag}\n`);
+            console.log(`Resolved version=${version} tag=v${version} prerelease=${isPre} dist_tag=${distTag}`);
+          '
+
+      - name: Verify publishable tarballs in dependency order
+        run: |
+          set -euo pipefail
+          for pkg in packages/ai packages/tui packages/core packages/team packages/mcp packages/bench packages/code; do
+            npm pack --dry-run --workspace="${pkg}"
+          done
+
+  publish:
+    name: publish release
+    needs: [verify]
+    if: github.event_name == 'push' || inputs.dry_run == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: https://registry.npmjs.org
+
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+
+      - name: Tag and create GitHub Release with monotonic latest guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            git tag -a "${TAG}" HEAD -m "Release ${TAG}"
+            git push origin "refs/tags/${TAG}"
+          fi
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "GitHub Release ${TAG} already exists; skipping creation."
+            exit 0
+          fi
+
+          if [ "${IS_PRERELEASE}" = "true" ]; then
+            gh release create "${TAG}" --title "${TAG}" --generate-notes --prerelease
+          else
+            NEWEST=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+            if [ "${NEWEST}" = "${TAG}" ]; then
+              gh release create "${TAG}" --title "${TAG}" --generate-notes --latest
+            else
+              gh release create "${TAG}" --title "${TAG}" --generate-notes --latest=false
+            fi
+          fi
+
+      - name: Publish workspace packages to npm with OIDC provenance
+        if: (github.event_name == 'push' && vars.ENABLE_NPM_PUBLISH == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish_npm == true)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TARGET_VERSION: ${{ needs.verify.outputs.version }}
+          DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error::NPM_TOKEN secret is required when npm publishing is enabled."
+            exit 1
+          fi
+          # Sync workspace package versions in the ephemeral CI runner before publishing.
+          node -e '
+            const fs = require("node:fs");
+            const ver = process.env.TARGET_VERSION;
+            const pkgs = ["packages/ai", "packages/tui", "packages/core", "packages/team", "packages/mcp", "packages/bench", "packages/code"];
+            for (const dir of pkgs) {
+              const p = `${dir}/package.json`;
+              const j = JSON.parse(fs.readFileSync(p, "utf8"));
+              j.version = ver;
+              for (const field of ["dependencies", "peerDependencies", "optionalDependencies"]) {
+                if (!j[field]) continue;
+                for (const dep of Object.keys(j[field])) {
+                  if (dep.startsWith("@pure-agent/")) j[field][dep] = ver;
+                }
+              }
+              fs.writeFileSync(p, JSON.stringify(j, null, 2) + "\n");
+            }
+          '
+          for pkg in packages/ai packages/tui packages/core packages/team packages/mcp packages/bench packages/code; do
+            npm publish --workspace="${pkg}" --access public --tag "${DIST_TAG}" --provenance
+          done
