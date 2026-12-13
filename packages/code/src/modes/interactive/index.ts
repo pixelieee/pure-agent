@@ -184,6 +184,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         model: session.label,
         effort: session.effortOff ? undefined : fitEffort(session.effort, session.modelInfo()?.efforts),
         contextWindow: session.modelInfo()?.contextWindow,
+        usage: session.agent.contextUsage(),
       }),
       models: () => session.models(),
       setup: async ({ provider: name, key, save: keep }) => {

@@ -12,6 +12,7 @@ export {
   type CompactionOptions,
   type CompactionRecord,
   type CompactionTrigger,
+  type ContextUsage,
 } from "./compaction.js";
 export {
   formatCatalog,

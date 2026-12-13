@@ -12,6 +12,11 @@ export interface CompactionOptions {
    * agent is made). Unknown: the output cap is not clamped, and limits come from the overflow error.
    */
   contextWindow?: number | (() => number | undefined);
+  /**
+   * Compact before a request once the conversation passes the window less `reserveTokens`. Default true; needs
+   * a known window. A failed automatic compaction lets the request go as it is.
+   */
+  auto?: boolean;
   /** Tokens left free for the reply. Default max(16,384, 15% of the window). */
   reserveTokens?: number;
   /** Tokens of recent conversation kept verbatim, and of earlier user messages quoted. Default min(20,000, 20% of the window). */
@@ -20,7 +25,19 @@ export interface CompactionOptions {
   prompt?: string;
 }
 
-/** Why a compaction ran: asked for (`compact()`), or because a request did not fit (`overflow`). */
+/** How full the conversation is (see Agent.contextUsage()). */
+export interface ContextUsage {
+  /** Tokens the next request will have: the last response's input tokens plus an estimate of what came after. */
+  tokens: number;
+  /** True when no response of this epoch has reported its size yet, so all of it is an estimate. */
+  estimated: boolean;
+  /** The model's input window, when known. */
+  window?: number;
+  /** Where automatic compaction starts: the window less the reserve. */
+  threshold?: number;
+}
+
+/** Why a compaction ran: asked for (`compact()`), past the threshold (`auto`), or a request that did not fit (`overflow`). */
 export type CompactionTrigger = "manual" | "auto" | "overflow";
 
 /**

@@ -37,6 +37,10 @@ export interface StatusInfo {
   effort?: string;
   /** Share of the context window in use, 0–100. */
   context?: number;
+  /** How full that is: "warning" near the point where the conversation is compacted, "error" past it. Default by share. */
+  contextTone?: "muted" | "warning" | "error";
+  /** The share is an estimate (shown as "~45%"). */
+  contextEstimated?: boolean;
   /** Tokens used in the session. */
   tokens?: number;
   /** Dollars, only when a price is known. */
@@ -69,12 +73,12 @@ export function statusLine(s: StatusInfo, width: number, look: Look): string {
     : s.hint && !s.keys
       ? t.fg("muted", truncate(s.hint, Math.max(10, width - 2 - keep)))
       : (variants.find((v) => stringWidth(v) <= room) ?? variants.at(-1)!);
-  const ctx = s.context === undefined ? "" : `ctx ${s.context > 0 && s.context < 1 ? "<1" : Math.round(s.context)}%`;
+  const ctx = s.context === undefined ? "" : `ctx ${s.contextEstimated ? "~" : ""}${s.context > 0 && s.context < 1 ? "<1" : Math.round(s.context)}%`;
   const items = [
     modeLabel(s.mode, look),
     t.fg("muted", s.model),
     s.effort ? t.fg("muted", s.effort) : "",
-    ctx ? t.fg(s.context! >= 85 ? "error" : s.context! >= 60 ? "warning" : "muted", ctx) : "",
+    ctx ? t.fg(s.contextTone ?? (s.context! >= 85 ? "error" : s.context! >= 60 ? "warning" : "muted"), ctx) : "",
     s.tokens ? t.fg("muted", `${tokenCount(s.tokens)} tok`) : "",
     s.cost !== undefined ? t.fg("muted", `$${s.cost < 0.01 && s.cost > 0 ? s.cost.toFixed(3) : s.cost.toFixed(2)}`) : "",
   ].filter(Boolean);

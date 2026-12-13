@@ -18,6 +18,7 @@ import {
   type ToolCardData,
 } from "./blocks.js";
 import { Reveal } from "./motion.js";
+import { stringWidth } from "./width.js";
 
 /** A token count for a note: 1,234 → "1.2k", 45,678 → "46k". */
 const kilo = (n: number): string => (n < 1000 ? String(n) : n < 10_000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n / 1000)}k`);
@@ -308,8 +309,16 @@ export class Transcript {
         this.note(`Compacting the conversation ${this.o.look.glyphs.separator} about ${kilo(e.tokens)} tokens`);
         return;
       case "compaction":
-        if (e.ok) this.note(`Compacted ${this.o.look.glyphs.separator} ${kilo(e.tokensBefore)} → ${kilo(e.tokensAfter)} tokens`);
+        if (e.ok) this.divider(`compacted ${this.o.look.glyphs.separator} ${kilo(e.tokensBefore)} → ${kilo(e.tokensAfter)} tokens`);
         else this.note(`Compaction failed ${this.o.look.glyphs.separator} ${String(e.error)}`, "warning");
+        return;
+      case "compaction_paused":
+        this.note(
+          e.reason === "refill"
+            ? "Automatic compaction is off for this task: the conversation refilled right after each one"
+            : "Automatic compaction is off after three failures; /compact tries again",
+          "warning",
+        );
         return;
       case "done":
         this.flush();
@@ -387,6 +396,13 @@ export class Transcript {
     const full = toolCard(c, w, this.o.look, { expanded: true, shell: this.o.shell });
     const rows = this.toolView === "full" ? full : toolCard(c, w, this.o.look, { shell: this.o.shell });
     this.block(rows, full.length > rows.length ? () => toolCard(c, this.o.width(), this.o.look, { expanded: true, shell: this.o.shell }) : undefined);
+  }
+
+  /** A rule across the transcript with a label in it: where the conversation before was compacted. */
+  private divider(label: string): void {
+    const { theme: t, glyphs: g } = this.o.look;
+    const rest = Math.max(4, this.o.width() - 2 - 4 - 2 - stringWidth(label) - 1);
+    this.commit(["", `  ${t.fg("rule", g.horizontal.repeat(4))} ${t.fg("muted", label)} ${t.fg("rule", g.horizontal.repeat(rest))}`]);
   }
 
   private note(text: string, tone: "muted" | "warning" = "muted"): void {

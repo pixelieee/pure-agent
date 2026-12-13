@@ -25,6 +25,8 @@ export interface PureConfig {
   hooks?: Record<string, unknown>;
   /** Skills: more directories to look for SKILL.md in (e.g. "~/.claude/skills"). */
   skills?: { paths?: string[] };
+  /** Compaction: `auto` (default true) compacts before a request past the window less `reserveTokens`. */
+  compaction?: { auto?: boolean; reserveTokens?: number };
 }
 
 const PROVIDER_FIELDS: Record<string, (v: unknown) => boolean> = {
@@ -57,6 +59,15 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
   scheme: (v) => typeof v === "string" && /^[a-z0-9-]+$/.test(v),
   providers: validProviders,
   hooks: isObject,
+  compaction: (v) =>
+    isObject(v) &&
+    Object.entries(v).every(([k, x]) =>
+      k === "auto"
+        ? typeof x === "boolean"
+        : k === "reserveTokens"
+          ? Number.isInteger(x) && (x as number) >= 1_024 && (x as number) <= 1_000_000
+          : false,
+    ),
   skills: (v) =>
     isObject(v) && Object.entries(v).every(([k, x]) => k === "paths" && Array.isArray(x) && x.every((p) => typeof p === "string" && p.length > 0)),
 };

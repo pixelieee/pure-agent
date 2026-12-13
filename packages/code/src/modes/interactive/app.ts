@@ -3,7 +3,7 @@
 // An approval prompt takes the input's place until it is answered.
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Content, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
+import type { Content, ContextUsage, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
 import {
   ALT_SCREEN,
   Pager,
@@ -40,6 +40,7 @@ import {
   shimmer,
   shortcutsSheet,
   statusLine,
+  type StatusInfo,
   Terminal,
   Transcript,
   truncate,
@@ -65,7 +66,7 @@ export interface Host {
   /** Start a task on the current agent. */
   start(content: Content): Run;
   /** For the status line: `provider/model`, effort, and the model's context window when known. */
-  info(): { model: string; effort?: string; contextWindow?: number };
+  info(): { model: string; effort?: string; contextWindow?: number; usage?: ContextUsage };
   /** Run a slash command from the registry, printing to `out`. False quits. */
   command(name: string, arg: string, out: CommandOutput): Promise<boolean>;
   describeError(err: unknown): string;
@@ -173,6 +174,16 @@ const VIEW_NAMES: Record<string, keyof ViewSettings> = {
 export function thinkingView(v: string | undefined): ThinkingView | undefined {
   const name = v?.trim().toLowerCase() === "show" ? "full" : v?.trim().toLowerCase();
   return THINKING_VIEWS.find((x) => x === name);
+}
+
+/**
+ * The status line's context share: the part of the window in use, "~" while it is an estimate, yellow from 20,000
+ * tokens before the point where the conversation is compacted and red past it.
+ */
+function contextShare(u: ContextUsage | undefined): Pick<StatusInfo, "context" | "contextTone" | "contextEstimated"> {
+  if (!u?.window || !u.tokens) return {};
+  const tone = u.threshold === undefined ? undefined : u.tokens >= u.threshold ? "error" : u.tokens >= u.threshold - 20_000 ? "warning" : "muted";
+  return { context: (100 * u.tokens) / u.window, ...(tone ? { contextTone: tone } : {}), ...(u.estimated ? { contextEstimated: true } : {}) };
 }
 
 export class Interactive {
@@ -891,7 +902,12 @@ export class Interactive {
         mode: this.mode,
         model: info.model,
         effort: info.effort,
-        context: info.contextWindow && used.context ? (100 * used.context) / info.contextWindow : undefined,
+        // The agent's own count when the host gives it; otherwise the size of the last request.
+        ...(info.usage
+          ? used.total || !info.usage.estimated
+            ? contextShare(info.usage)
+            : {}
+          : { context: info.contextWindow && used.context ? (100 * used.context) / info.contextWindow : undefined }),
         tokens: used.total || undefined,
         // An approval prompt has its own keys; the busy ones would not apply to it.
         keys: this.run ? (this.approvals.length ? [[]] : busyKeys(this.legacyKeys)) : undefined,

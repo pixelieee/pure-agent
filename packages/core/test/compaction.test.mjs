@@ -312,3 +312,84 @@ describe("replay and the output clamp", () => {
     assert.equal(free.requests[0].maxTokens, 64_000, "unknown window: no clamp");
   });
 });
+
+describe("automatic compaction", () => {
+  /** A reply that reports `input` tokens of input, as an API would. */
+  const sized = (input, r) => ({ ...r, usage: { ...usage, input_tokens: input } });
+  const small = { ...big, name: "small", run: async () => "a short result" };
+
+  test("contextUsage(): an estimate before the first response, then the reported size plus what came after", async () => {
+    const f = fake((_req, n) => (n === 1 ? sized(3_000, call("t1", "big")) : sized(4_200, say("done"))));
+    const agent = new Agent({ provider: f.provider, tools: [big], compaction: { contextWindow: 100_000 } });
+    const before = agent.contextUsage();
+    assert.equal(before.estimated, true);
+    assert.deepEqual([before.window, before.threshold], [100_000, 100_000 - 16_384]);
+    await agent.run("go");
+    const after = agent.contextUsage();
+    assert.equal(after.estimated, false);
+    assert.ok(after.tokens >= 4_200 && after.tokens < 4_300, String(after.tokens));
+    assert.equal(new Agent({ provider: f.provider }).contextUsage().window, undefined);
+  });
+
+  test("past the threshold, the conversation is compacted before the request, and it lands below it", async () => {
+    let i = 0;
+    const f = fake((req) => {
+      if (isSummaryRequest(req)) return summary("SUMMARY");
+      i++;
+      if (i === 1) return sized(100, call("t1", "big"));
+      if (i === 2) return sized(30_000, call("t2", "small"));
+      return say("done");
+    });
+    const events = [];
+    const agent = new Agent({ provider: f.provider, tools: [big, small], compaction: { contextWindow: 40_000, keepTokens: 200 } });
+    const r = await agent.run("go", { onEvent: (e) => events.push(e.event.type) });
+    assert.equal(r.result, "done");
+    const rec = agent.log.find((e) => e.type === "compaction");
+    assert.equal(rec.trigger, "auto");
+    assert.ok(events.indexOf("compaction_start") < events.lastIndexOf("model_response"));
+    assert.ok(agent.contextUsage().tokens < agent.contextUsage().threshold);
+    const off = fake((_req, n) => (n === 1 ? sized(100, call("t1", "big")) : n === 2 ? sized(30_000, call("t2", "small")) : say("done")));
+    await new Agent({ provider: off.provider, tools: [big, small], compaction: { contextWindow: 40_000, auto: false } }).run("go");
+    assert.equal(off.requests.length, 3, "auto: false never compacts before a request");
+  });
+
+  test("three failures in a row stop it (the run goes on); a manual compaction that works starts it again", async () => {
+    let fail = true;
+    const f = fake((req, n) => {
+      if (isSummaryRequest(req)) return fail ? say("") : summary("SUMMARY");
+      return n < 12 ? sized(30_000, call(`t${n}`, "big")) : say("done");
+    });
+    const events = [];
+    const agent = new Agent({ provider: f.provider, tools: [small, big], compaction: { contextWindow: 40_000, keepTokens: 200 } });
+    const r = await agent.run("go", { onEvent: (e) => events.push(e.event) });
+    assert.equal(r.result, "done");
+    const failed = agent.log.filter((e) => e.type === "compaction" && !e.ok);
+    assert.equal(failed.length, 3);
+    assert.deepEqual(
+      events.filter((e) => e.type === "compaction_paused").map((e) => e.reason),
+      ["breaker"],
+    );
+    fail = false;
+    await agent.compact();
+    const auto = f.requests.length;
+    await agent.run("more");
+    assert.ok(f.requests.length > auto);
+  });
+
+  test("compactions that keep coming within three turns of each other stop for the rest of the run", async () => {
+    let turns = 0;
+    const f = fake((req) => {
+      if (isSummaryRequest(req)) return summary("SUMMARY");
+      turns++;
+      return turns < 12 ? sized(30_000, call(`t${turns}`, "big")) : say("done");
+    });
+    const events = [];
+    const agent = new Agent({ provider: f.provider, tools: [big], compaction: { contextWindow: 40_000, keepTokens: 200 } });
+    await agent.run("go", { onEvent: (e) => events.push(e.event) });
+    assert.equal(agent.log.filter((e) => e.type === "compaction" && e.ok).length, 4);
+    assert.deepEqual(
+      events.filter((e) => e.type === "compaction_paused").map((e) => e.reason),
+      ["refill"],
+    );
+  });
+});

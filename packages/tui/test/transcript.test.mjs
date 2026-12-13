@@ -144,10 +144,11 @@ describe("tui transcript", () => {
     feed({ type: "compaction_start", trigger: "overflow", tokens: 182_400 }, 0);
     feed({ type: "compaction", trigger: "overflow", ok: true, tokensBefore: 182_400, tokensAfter: 9_150 }, 10);
     feed({ type: "compaction", trigger: "manual", ok: false, error: "the summary was empty", tokensBefore: 900 }, 20);
-    assert.deepEqual(
-      out.map((r) => r.trim()),
-      ["⎿  Compacting the conversation · about 182k tokens", "⎿  Compacted · 182k → 9.2k tokens", "⎿  Compaction failed · the summary was empty"],
-    );
+    const rows = out.map((r) => r.trim());
+    assert.equal(rows[0], "⎿  Compacting the conversation · about 182k tokens");
+    assert.equal(rows[1], "");
+    assert.match(rows[2], /^──── compacted · 182k → 9\.2k tokens ─{4,}$/, "a divider");
+    assert.equal(rows[3], "⎿  Compaction failed · the summary was empty");
   });
 
   test("steered messages and nested agents", () => {
