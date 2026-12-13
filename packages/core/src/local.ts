@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { ToolError, type DirEntry, type ExecResult, type Executor } from "./types.js";
 
 const IS_WINDOWS = process.platform === "win32";
@@ -330,8 +331,11 @@ export class LocalExecutor implements Executor {
       let exited = false;
       let done = false;
       const timers: NodeJS.Timeout[] = [];
-      child.stdout.on("data", (d: Buffer) => (stdout += d));
-      child.stderr.on("data", (d: Buffer) => (stderr += d));
+      // Decode as a stream: a multi-byte character can be split across two chunks (#116).
+      const outText = new StringDecoder("utf8");
+      const errText = new StringDecoder("utf8");
+      child.stdout.on("data", (d: Buffer) => (stdout += outText.write(d)));
+      child.stderr.on("data", (d: Buffer) => (stderr += errText.write(d)));
       const finish = (exitCode: number | null, error?: Error) => {
         if (done) return;
         done = true;
@@ -341,6 +345,8 @@ export class LocalExecutor implements Executor {
         // Stop reading: a background process the command left behind may still hold the pipes.
         child.stdout.destroy();
         child.stderr.destroy();
+        stdout += outText.end();
+        stderr += errText.end();
         resolve({ stdout, stderr: error ? `${stderr}${error.message}` : stderr, exitCode, killed });
       };
       const kill = (why: string) => {
@@ -351,6 +357,7 @@ export class LocalExecutor implements Executor {
           // (the normal case when the timeout races the end of the command), then stop waiting.
           timers.push(
             setTimeout(() => {
+              stderr += errText.end();
               stderr += `${stderr && !stderr.endsWith("\n") ? "\n" : ""}(stopped waiting: a background process the command started is still running and holding its output open)`;
               finish(child.exitCode);
             }, 250),

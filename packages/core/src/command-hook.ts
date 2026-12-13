@@ -2,6 +2,7 @@
 // scripts written for Claude Code work here. Input is JSON on stdin; the answer is the exit code plus stdout.
 // Field names are Claude Code's; tool names and input keys are pure's (shell.command, edit.old_text).
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import type { Hook, HookInput, HookResult } from "./hooks.js";
 import { killTree, running, track } from "./local.js";
 
@@ -127,9 +128,12 @@ function runCommand(
     if (pid !== undefined) track(pid);
     let stdout = "";
     let stderr = "";
-    const keep = (prev: string, d: Buffer) => (prev.length >= CAPTURE ? prev : prev + d.toString("utf8").slice(0, CAPTURE - prev.length));
-    child.stdout.on("data", (d: Buffer) => (stdout = keep(stdout, d)));
-    child.stderr.on("data", (d: Buffer) => (stderr = keep(stderr, d)));
+    // Decode as a stream: a multi-byte character can be split across two chunks (#116).
+    const outText = new StringDecoder("utf8");
+    const errText = new StringDecoder("utf8");
+    const keep = (prev: string, s: string) => (prev.length >= CAPTURE ? prev : prev + s.slice(0, CAPTURE - prev.length));
+    child.stdout.on("data", (d: Buffer) => (stdout = keep(stdout, outText.write(d))));
+    child.stderr.on("data", (d: Buffer) => (stderr = keep(stderr, errText.write(d))));
     child.stdin.on("error", () => {}); // a hook that doesn't read its input
     child.stdin.end(stdin);
     let done = false;
@@ -140,6 +144,8 @@ function runCommand(
       if (pid !== undefined) running.delete(pid);
       child.stdout.destroy();
       child.stderr.destroy();
+      stdout = keep(stdout, outText.end());
+      stderr = keep(stderr, errText.end());
       if (err) reject(err);
       else resolve({ code, stdout, stderr });
     };
