@@ -182,6 +182,51 @@ describe("AgentSession", () => {
     assert.equal(session.replay(), undefined);
   });
 
+  test("two sessions resumed at once: the later save moves to a new session and says so once (#113)", async () => {
+    const [home, dir] = [tmp(), tmp()];
+    const { session: seed } = make({ store: new SessionStore(home, dir) });
+    seed.id = "abc12345";
+    await seed.agent.run("start");
+    seed.save();
+    // Two processes: each with its own store, both continuing abc12345.
+    const open = () => {
+      const store = new SessionStore(home, dir);
+      const { session } = make({ store, resume: { log: store.load("abc12345"), id: "abc12345", created: 1 } });
+      const notes = [];
+      session.notify = (text) => notes.push(text);
+      return { session, notes };
+    };
+    const one = open();
+    const two = open();
+    await one.session.agent.run("first window");
+    one.session.save();
+    await two.session.agent.run("second window");
+    two.session.save();
+    assert.equal(one.session.id, "abc12345");
+    assert.deepEqual(one.notes, []);
+    const fork = two.session.id;
+    assert.match(fork, /^[0-9a-f]{8}$/);
+    assert.notEqual(fork, "abc12345");
+    assert.deepEqual(two.notes, [`session abc12345 was changed by another pure; this conversation continues as session ${fork}`]);
+    // Both turns are kept, each in its own session; later saves go on quietly where each one is now.
+    await two.session.agent.run("more");
+    two.session.save();
+    await one.session.agent.run("again");
+    one.session.save();
+    assert.equal(two.session.id, fork);
+    assert.equal(two.notes.length, 1);
+    assert.deepEqual(one.notes, []);
+    const texts = (id) =>
+      new SessionStore(home, dir)
+        .load(id)
+        .filter((e) => e.type === "user")
+        .map((e) => e.content);
+    assert.deepEqual(texts("abc12345"), ["start", "first window", "again"]);
+    assert.deepEqual(texts(fork), ["start", "second window", "more"]);
+    const ids = new SessionStore(home, dir).list().map((m) => m.id);
+    assert.deepEqual(ids.sort(), ["abc12345", fork].sort());
+  });
+
   test("with --session the conversation lives in that file", async () => {
     const file = path.join(tmp(), "s.jsonl");
     const { session } = make({ file });

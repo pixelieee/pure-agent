@@ -289,8 +289,12 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
     },
   );
   ctx.approve = (call, tool, _signal, opts) => ui.gate(tool.permission, call, opts?.ask);
+  // Save notices go to the transcript while the TUI is up, and back to stderr once it is gone.
+  const toStderr = session.notify;
+  session.notify = (text) => ui.notice(text);
   void session.models();
   await ui.start();
+  session.notify = toStderr;
   await session.end("exit");
   farewell(ctx);
   process.exit(0);

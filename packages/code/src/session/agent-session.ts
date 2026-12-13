@@ -94,6 +94,11 @@ export class AgentSession {
   /** The saved session in use; null until the first task of an interactive session (or with --session). */
   id: string | null = null;
   created = Date.now();
+  /**
+   * Tells the user something about saving: a save that failed, or a conversation that moved to a new session.
+   * stderr by default; the TUI shows it as a note.
+   */
+  notify: (text: string) => void = (text) => void process.stderr.write(`pure: ${text}\n`);
   private readonly base: AgentSessionOptions["agent"];
   private readonly env: Env;
   private readonly modelCache?: string;
@@ -181,15 +186,24 @@ export class AgentSession {
     return true;
   }
 
-  /** Write the conversation where it is kept. A failure to write the store is reported, not thrown. */
+  /**
+   * Write the conversation where it is kept. A failure to write the store is reported, not thrown. When another
+   * pure saved the same session since this one loaded or saved it, this conversation becomes a new session
+   * instead of overwriting those turns, and the user is told once.
+   */
   save(): void {
     if (this.file) fs.writeFileSync(this.file, toJSONL(this.agent.log));
     else if (this.id) {
       try {
-        this.store.save(this.id, this.agent.log, this.label, this.created);
+        if (!this.store.save(this.id, this.agent.log, this.label, this.created)) {
+          const was = this.id;
+          do this.id = newId();
+          while (!this.store.save(this.id, this.agent.log, this.label, this.created));
+          this.notify(`session ${was} was changed by another pure; this conversation continues as session ${this.id}`);
+        }
         if (this.pendingName && this.store.rename(this.id, this.pendingName)) this.pendingName = null;
       } catch (err) {
-        process.stderr.write(`pure: cannot save the session: ${(err as Error).message}\n`);
+        this.notify(`cannot save the session: ${(err as Error).message}`);
       }
     }
   }

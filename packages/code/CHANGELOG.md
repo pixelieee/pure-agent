@@ -44,3 +44,5 @@ Not yet published. The package was called `packages/cli` until #70.
 - The `/view` picker now saves the background when it is the only setting changed.
 - A cold provider connection no longer fails on a 10-second connect timeout (#43).
 - The input hint no longer runs into an IME's composition (#71).
+- Two processes continuing the same saved session no longer overwrite each other's turns: a save that
+  finds the log changed on disk continues as a new session and says so (#113).

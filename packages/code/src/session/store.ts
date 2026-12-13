@@ -2,6 +2,8 @@
 // user's pure directory, one folder per project, with a small sidecar that the resume list reads:
 //   ~/.pure/sessions/<project>/<id>.jsonl        the log, rewritten after each task
 //   ~/.pure/sessions/<project>/<id>.meta.json    { id, cwd, title, model, created, updated, turns }
+// A store never overwrites a log that changed on disk since it last read or wrote it: another pure has
+// continued that conversation, and rewriting the file would drop its turns (#113).
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -44,8 +46,18 @@ const firstPrompt = (log: readonly LogEvent[]): string => {
   return text.replace(/\s+/g, " ").trim().slice(0, 200);
 };
 
+/** A log's bytes, as far as telling a change apart goes: their length and a SHA-256 of them. */
+interface Fingerprint {
+  size: number;
+  hash: string;
+}
+
+const fingerprint = (bytes: Buffer): Fingerprint => ({ size: bytes.length, hash: createHash("sha256").update(bytes).digest("hex") });
+
 export class SessionStore {
   readonly dir: string;
+  /** Each log as this store last read or wrote it. */
+  private readonly seen = new Map<string, Fingerprint>();
   constructor(
     readonly home: string,
     readonly cwd: string,
@@ -57,11 +69,17 @@ export class SessionStore {
     return path.join(this.dir, `${id}.jsonl`);
   }
 
-  /** Write the log and its sidecar. Files are private to the user (0600 on POSIX). */
-  save(id: string, log: readonly LogEvent[], model: string, created: number): void {
-    if (!log.length) return;
+  /**
+   * Write the log and its sidecar. Files are private to the user (0600 on POSIX). Returns false, and writes
+   * nothing, when the log on disk is not the one this store last read or wrote: someone else saved it since.
+   */
+  save(id: string, log: readonly LogEvent[], model: string, created: number): boolean {
+    if (!log.length) return true;
+    if (this.changed(id)) return false;
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(this.file(id), toJSONL(log), { mode: 0o600 });
+    const bytes = Buffer.from(toJSONL(log), "utf8");
+    fs.writeFileSync(this.file(id), bytes, { mode: 0o600 });
+    this.seen.set(id, fingerprint(bytes));
     const prev = this.meta(id);
     const meta: SessionMeta = {
       id,
@@ -74,6 +92,20 @@ export class SessionStore {
       turns: log.filter((e) => e.type === "done").length,
     };
     fs.writeFileSync(path.join(this.dir, `${id}.meta.json`), JSON.stringify(meta) + "\n", { mode: 0o600 });
+    return true;
+  }
+
+  /** True when the log on disk differs from what this store last read or wrote. A log not on disk has not changed. */
+  private changed(id: string): boolean {
+    let size: number;
+    try {
+      size = fs.statSync(this.file(id)).size;
+    } catch {
+      return false;
+    }
+    const seen = this.seen.get(id);
+    if (seen?.size !== size) return true;
+    return fingerprint(fs.readFileSync(this.file(id))).hash !== seen.hash;
   }
 
   /** A session's sidecar, if it has been saved. */
@@ -121,8 +153,12 @@ export class SessionStore {
     return hits.length === 1 ? hits[0] : all.find((m) => m.id === ref);
   }
 
+  /** A saved session's log; later saves of it check against what was read here. Throws when it cannot be read. */
   load(id: string): LogEvent[] {
-    return fromJSONL(fs.readFileSync(this.file(id), "utf8"));
+    const bytes = fs.readFileSync(this.file(id));
+    const log = fromJSONL(bytes.toString("utf8"));
+    this.seen.set(id, fingerprint(bytes));
+    return log;
   }
 }
 
