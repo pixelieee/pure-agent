@@ -1,5 +1,5 @@
 // Human-readable terminal rendering of an envelope stream.
-import type { Envelope, ToolCall } from "@pure-agent/core";
+import { outputText, type Envelope, type ToolCall } from "@pure-agent/core";
 
 const color = process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (code: string) => (s: string) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -153,9 +153,10 @@ export class PrettyRenderer {
         return;
       case "tool_result": {
         this.newline();
-        if (ev.isError) this.out(`${tag}${c.red(`  ✗ ${oneLine(ev.output, 200)}`)}\n`);
+        const output = outputText(ev.output);
+        if (ev.isError) this.out(`${tag}${c.red(`  ✗ ${oneLine(output, 200)}`)}\n`);
         else {
-          const lines = ev.output.split("\n");
+          const lines = output.split("\n");
           this.out(`${tag}${c.gray(`  ↳ ${oneLine(lines[0] ?? "")}${lines.length > 1 ? ` (+${lines.length - 1} lines)` : ""}`)}\n`);
         }
         return;

@@ -23,6 +23,7 @@ import {
   type StopReason,
   type Tool,
   type ToolContext,
+  type ToolOutput,
   type Usage,
 } from "./types.js";
 import { validate } from "./validate.js";
@@ -84,6 +85,24 @@ export function defaultSystemPrompt(exec: Executor): string {
 
 const emptyUsage = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
 
+type Notice = { content: string; source?: string };
+const SOURCE = /^[A-Za-z0-9][\w.-]*$/;
+
+function checkNotice(n: Notice): Notice {
+  if (typeof n.content !== "string" || !n.content.trim()) throw new TypeError("A notice needs non-empty text.");
+  if (n.source !== undefined && (typeof n.source !== "string" || !SOURCE.test(n.source)))
+    throw new TypeError(`Invalid notice source: ${JSON.stringify(n.source)} (letters, digits, "_", "-", ".").`);
+  return n.source === undefined ? { content: n.content } : { content: n.content, source: n.source };
+}
+
+/** A tool's output as logged: text, or text and image blocks. Anything else is the tool's bug. */
+function checkOutput(out: ToolOutput): ToolOutput {
+  if (typeof out === "string") return out;
+  if (!Array.isArray(out) || !out.every((b) => b?.type === "text" || b?.type === "image"))
+    throw new Error("the tool returned something other than text or text and image blocks");
+  return out.length ? out : "";
+}
+
 type Gate = CanUseTool | "ask";
 /**
  * The gates of the agents above a tool call, outermost first, so a sub-agent run by asTool()
@@ -136,6 +155,8 @@ export class Agent {
   private readonly messages: Message[];
   private readonly replayResponses: ModelMessage[];
   private readonly replayResults: Map<string, Extract<LogEvent, { type: "tool_result" }>>;
+  /** Notices waiting for the next model turn (see notice()). */
+  private readonly notices: Notice[] = [];
   /** Gates of the callers when this agent runs as a tool (set by asTool() on its fresh fork). */
   private callerGates: readonly Gate[] = [];
   private running = false;
@@ -174,6 +195,18 @@ export class Agent {
     if (this.running) throw new Error("Cannot reset a running agent.");
     this.entries.length = 0;
     this.messages.length = 0;
+    this.notices.length = 0;
+  }
+
+  /**
+   * Add context for the model before its next turn: a changed instruction file, a hook's message. It is logged
+   * as a `notice` event and reaches the model as a text block appended to the last user message, so the system
+   * prompt, the tools and every message already sent stay byte-for-byte the same and the prompt cache holds.
+   * Callable at any time: during a run it goes with the next turn, otherwise with the next run's first turn.
+   * `source` names who added it (letters, digits, "_", "-", ".").
+   */
+  notice(content: string, source?: string): void {
+    this.notices.push(checkNotice({ content, source }));
   }
 
   /** A new agent with the same configuration and an empty log. */
@@ -254,6 +287,7 @@ export class Agent {
     const send = (input: Input) => {
       if (input.type === "interrupt") ctrl.abort();
       else if (input.type === "steer") rt.steers.push(input.content);
+      else if (input.type === "notice") this.notices.push(checkNotice(input));
       // Only a literal `true` approves: inputs can come from JSON, where "false" is truthy.
       else if (rt.approvals.has(input.id))
         rt.approvals.get(input.id)!({ allow: input.allow === true, ...(typeof input.reason === "string" ? { reason: input.reason } : {}) });
@@ -295,6 +329,7 @@ export class Agent {
       if (rt.signal.aborted) return finish("interrupted");
       for (const content of rt.steers.splice(0)) this.record({ type: "user", content, steer: true }, rt);
       if (turns >= (this.options.maxTurns ?? 100)) return finish("max_turns");
+      for (const n of this.notices.splice(0)) this.record({ type: "notice", ...n }, rt);
       turns++;
 
       let message: ModelMessage;
@@ -346,6 +381,11 @@ export class Agent {
     return this.provider.sample(this.request(), { signal: rt.signal, emit: rt.emit });
   }
 
+  /**
+   * The system prompt and the tools are the same in every request of this agent; the messages only grow. So each
+   * request starts with the previous one, byte for byte, and the provider's prompt cache keeps hitting. Anything
+   * that changes mid-session reaches the model as a notice, never as an edit to what was already sent.
+   */
   private request(): ModelRequest {
     return {
       model: this.model,
@@ -448,10 +488,10 @@ export class Agent {
     const exec = async ({ call, tool }: (typeof approved)[number]) => {
       const replayed = this.replayResults.get(call.id);
       if (replayed) return this.record(structuredClone(replayed), rt);
-      let output: string;
+      let output: ToolOutput;
       let isError = false;
       try {
-        output = await tool.run(call.input, ctx);
+        output = checkOutput(await tool.run(call.input, ctx));
       } catch (err) {
         isError = true;
         const msg = err instanceof Error ? err.message : String(err);

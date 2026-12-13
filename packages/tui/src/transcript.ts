@@ -58,6 +58,10 @@ const STOPPED: Record<string, string> = { max_turns: "hit the turn limit", max_t
 const textOf = (content: unknown): string =>
   typeof content === "string" ? content : Array.isArray(content) ? (content.find((b) => b?.type === "text")?.text ?? "") : "";
 
+/** A tool's output as text: a string, or text blocks joined by newlines with an "[image]" line per image. */
+const outputOf = (output: unknown): string =>
+  typeof output === "string" ? output : Array.isArray(output) ? output.map((b) => (b?.type === "text" ? String(b.text) : "[image]")).join("\n") : "";
+
 /**
  * A long code block stays live until its fence closes, but only the bottom of the live region is on
  * screen: draw its opening line and the last `height` lines, not hundreds of rows each frame. The
@@ -253,7 +257,7 @@ export class Transcript {
         return;
       case "tool_result":
         this.card(e.id, (c) => {
-          if (c.state !== "denied") Object.assign(c, { state: e.isError ? "error" : "ok", output: e.output });
+          if (c.state !== "denied") Object.assign(c, { state: e.isError ? "error" : "ok", output: outputOf(e.output) });
           c.ms = time - c.start;
           if (c.state === "ok" && (c.name === "edit" || c.name === "write")) this.turn.files.add(String((c.input as { path?: string })?.path));
           if (c.name === "shell" && c.state !== "denied") this.turn.commands++;

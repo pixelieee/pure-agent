@@ -1,9 +1,9 @@
 // The OpenAI Responses API over fetch, stateless (store: false): every turn sends the whole conversation,
 // with the model's encrypted reasoning passed back so it keeps its train of thought across tool calls.
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
-import { EFFORT_LEVELS, fitEffort, type Effort, type ModelMessage } from "../types.js";
+import { EFFORT_LEVELS, fitEffort, type Effort, type ImageBlock, type ModelMessage } from "../types.js";
 import { contextWindowOf, effortsOf, reasoningModel } from "../models/openai.js";
-import { ownThinking, resultText, toMessage, type Draft } from "./common.js";
+import { imageLead, ownThinking, resultImages, resultTextWithImages, toMessage, type Draft } from "./common.js";
 import { events, json, ProviderError, send, warm, type HttpOptions } from "./http.js";
 
 export interface ResponsesProviderOptions extends Omit<HttpOptions, "provider" | "baseURL"> {
@@ -26,11 +26,17 @@ export function toResponsesInput(req: ModelRequest, reasoning = true): unknown[]
     if (!Array.isArray(m.content)) continue;
     if (m.role === "user") {
       const parts: unknown[] = [];
+      const image = (b: ImageBlock) =>
+        b.source.type === "base64" && parts.push({ type: "input_image", image_url: `data:${b.source.media_type};base64,${b.source.data}` });
       for (const b of m.content) {
-        if (b.type === "tool_result") out.push({ type: "function_call_output", call_id: b.tool_use_id, output: resultText(b.content) });
-        else if (b.type === "text") parts.push({ type: "input_text", text: b.text });
-        else if (b.type === "image" && b.source.type === "base64")
-          parts.push({ type: "input_image", image_url: `data:${b.source.media_type};base64,${b.source.data}` });
+        if (b.type === "tool_result") {
+          // Text output works on every Responses host; a result's images follow in the user message after it.
+          out.push({ type: "function_call_output", call_id: b.tool_use_id, output: resultTextWithImages(b.content) });
+          const images = resultImages(b.content);
+          if (images.length) parts.push({ type: "input_text", text: imageLead(b.tool_use_id) });
+          images.forEach(image);
+        } else if (b.type === "text") parts.push({ type: "input_text", text: b.text });
+        else if (b.type === "image") image(b);
       }
       if (parts.length) out.push({ role: "user", content: parts });
       continue;

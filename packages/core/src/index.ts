@@ -4,7 +4,7 @@ export { Agent, defaultSystemPrompt, type AgentOptions, type StreamOptions } fro
 export { DEFAULT_MODEL } from "@pure-agent/ai";
 export { Channel } from "./channel.js";
 export { LocalExecutor, type LocalExecutorOptions } from "./local.js";
-export { apply, fold, fromJSONL, toJSONL } from "./log.js";
+export { apply, fold, fromJSONL, outputText, toJSONL } from "./log.js";
 export * from "./tools/index.js";
 export { globToRegExp, matchesGlob, pathOf, relPath, truncate, walk } from "./tools/util.js";
 export * from "./types.js";

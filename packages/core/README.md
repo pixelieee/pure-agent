@@ -97,6 +97,7 @@ an error result; any other exception is a bug.
 | `stream(input, { signal? })` | Start a task; returns a `Run`: an async iterable of envelopes, plus `send(input)` and `result` |
 | `fork(overrides)` | A new agent with the same options, the same executor and provider, and an empty log; pass `log` to carry a conversation over |
 | `asTool({ name, description })` | This agent as a tool another agent can call; its permission is the highest of its tools |
+| `notice(text, source?)` | Add context for the model's next turn without touching what was already sent (see below) |
 | `reset()` | Clear the conversation |
 | `log`, `history` | The append-only log, and the messages the model sees (`fold(log)`) |
 | `model`, `tools`, `executor`, `provider`, `name` | What the agent was built with |
@@ -120,12 +121,20 @@ an error result; any other exception is a bug.
 | Export | What it is |
 |---|---|
 | `Run` | `AsyncIterable<Envelope>`, `send(input)`, `result` |
-| `Input` | `steer` (a message at the next step), `approve` (`id`, `allow`, `reason?`), `interrupt` |
+| `Input` | `steer` (a message at the next step), `notice` (`content`, `source?`), `approve` (`id`, `allow`, `reason?`), `interrupt` |
 | `Envelope` | `{ seq, agent, time, event }` |
-| `LogEvent` | Durable: `user`, `model_response`, `tool_result`, `approval`, `done` |
+| `LogEvent` | Durable: `user`, `model_response`, `tool_result`, `notice`, `approval`, `done` |
 | `LiveEvent` | Progress: `text`, `thinking`, `tool_call`, `approval_request`, `retry`, `fallback` |
 | `RunResult`, `StopReason` | `end_turn`, `max_tokens`, `max_turns`, `refusal`, `interrupted` |
 | `fold`, `apply`, `toJSONL`, `fromJSONL` | Rebuild messages from a log; read and write logs as JSON Lines |
+| `outputText` | A tool output as display text (`[image]` per image) |
+
+Every request of an agent has the same system prompt and tools, and its messages only grow, so each request
+starts with the previous one byte for byte and the provider's prompt cache keeps hitting. Context that changes
+mid-session (an edited instruction file, a hook's message) goes in as a notice: `agent.notice()` or a `notice`
+input. It is logged, and reaches the model before its next turn as a `<notice source="...">` text block appended
+to the last user message (the prompt, or the turn's tool results). A notice does not keep a finishing run going;
+one still pending when a run ends goes with the next run's first turn.
 
 The event format is documented for users in [JSON and RPC](../code/docs/json-and-rpc.md).
 
@@ -136,6 +145,7 @@ The event format is documented for users in [JSON and RPC](../code/docs/json-and
 | `read`, `write`, `edit`, `shell`, `ls`, `glob`, `grep` | The built-in tools |
 | `coreTools`, `allTools`, `readOnlyTools`, `toolsByName` | Sets of them |
 | `Tool`, `ToolContext`, `ToolError`, `Permission` | Writing your own: `read` tools run without approval and in parallel; `write` and `exec` pass the gates and run in order |
+| `ToolOutput` | What `run` returns: text, or text and image blocks. Anthropic gets the blocks as they are; OpenAI-style APIs get the text (an `[image]` line per image) with the images in a user message after it |
 | `validate(schema, value)` | The JSON Schema subset tool inputs are checked against |
 | `walk`, `globToRegExp`, `matchesGlob`, `pathOf`, `relPath`, `truncate` | Helpers the built-in tools use |
 

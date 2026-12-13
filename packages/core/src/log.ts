@@ -1,5 +1,5 @@
-import type { ToolResultBlock } from "@pure-agent/ai";
-import type { LogEvent, Message } from "./types.js";
+import { noticeBlock, type ToolResultBlock } from "@pure-agent/ai";
+import type { LogEvent, Message, ToolOutput } from "./types.js";
 
 /** Apply one log event to the model-visible conversation (in place). */
 export function apply(messages: Message[], ev: LogEvent): void {
@@ -28,8 +28,22 @@ export function apply(messages: Message[], ev: LogEvent): void {
       }
       break;
     }
+    case "notice": {
+      // Into the last user message when there is one (the prompt, or this turn's tool results: not yet sent), so
+      // every message already sent stays as it was; after an assistant turn, a user message of its own.
+      const block = noticeBlock(ev.content, ev.source);
+      const last = messages.at(-1);
+      if (last?.role !== "user") messages.push({ role: "user", content: [block] });
+      else if (typeof last.content === "string") last.content = [{ type: "text", text: last.content }, block];
+      else last.content.push(block);
+      break;
+    }
   }
 }
+
+/** A tool output as text, for display: text blocks joined by newlines, an "[image]" line per image. */
+export const outputText = (output: ToolOutput): string =>
+  typeof output === "string" ? output : output.map((b) => (b.type === "text" ? b.text : "[image]")).join("\n");
 
 /** The conversation the model sees, derived from the log. */
 export function fold(log: readonly LogEvent[]): Message[] {
