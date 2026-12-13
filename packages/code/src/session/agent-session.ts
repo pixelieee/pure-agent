@@ -16,12 +16,14 @@ import {
   type ModelInfo,
   type Provider,
   type ProviderName,
+  noticeBlock,
 } from "@pure-agent/ai";
 import {
   Agent,
   skillText,
   toJSONL,
   type AgentOptions,
+  type AsideResult,
   type CompactionRecord,
   type Content,
   type Hook,
@@ -30,6 +32,10 @@ import {
   type Skill,
 } from "@pure-agent/core";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
+
+/** What the model is told with a side question. */
+const BTW_PROMPT =
+  "The user asked a side question while the main task continues. Answer it in one reply, from what this conversation already shows. Tools are off here: a tool call will not run. If the answer needs a file read, a search or a command, say so and suggest asking in the main conversation. Don't continue the main task, and don't write tool calls or their output as text.";
 
 /** Model lists by provider and endpoint (`cacheKey`), as the last run got them. */
 type ModelCache = Record<string, ModelEntry[]>;
@@ -195,6 +201,26 @@ export class AgentSession {
    * /compact: summarize the conversation so far and go on from the summary, the user's messages and its recent
    * part; saved at once. `focus` says what the summary should keep. Throws with a message for the user.
    */
+  /** Side questions asked with /btw in this process: how many and their tokens. Not saved. */
+  readonly asides = { count: 0, input: 0, output: 0, cacheRead: 0 };
+  /** The last side question and its answer, for a bare /btw. */
+  lastAside?: { question: string; answer: AsideResult };
+
+  /**
+   * A side question (/btw): answered from the conversation so far on the warm cache, with no tools; never saved.
+   * May be asked while a task runs.
+   */
+  async aside(question: string, opts: { signal?: AbortSignal; onText?: (text: string) => void } = {}): Promise<AsideResult> {
+    const r = await this.agent.aside([noticeBlock(BTW_PROMPT, "btw"), { type: "text", text: question }], opts);
+    const u = r.usage;
+    this.asides.count++;
+    this.asides.input += u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens;
+    this.asides.output += u.outputTokens;
+    this.asides.cacheRead += u.cacheReadTokens;
+    this.lastAside = { question, answer: r };
+    return r;
+  }
+
   async compact(focus?: string): Promise<CompactionRecord> {
     if (!this.agent.log.some((e) => e.type === "model_response")) throw new Error("nothing to compact yet");
     const rec = await this.agent.compact(focus?.trim() ? { instructions: focus.trim() } : {});

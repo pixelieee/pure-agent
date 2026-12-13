@@ -40,6 +40,11 @@ export const status: SlashCommand = {
           : used,
       );
     }
+    const a = session.asides;
+    if (a.count) {
+      const hit = a.input ? Math.round((100 * a.cacheRead) / a.input) : 0;
+      row(out, "btw", `${plural(a.count, "question")} · ${count(a.input)} in · ${count(a.output)} out ${c.gray(`· ${hit}% from cache`)}`);
+    }
     const ins = session.agent.log.filter((e) => e.type === "instructions");
     if (ins.length) {
       const files = new Map<string, number>();

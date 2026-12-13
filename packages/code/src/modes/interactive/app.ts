@@ -58,6 +58,7 @@ import {
 import { COMMANDS, findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import { envHelp } from "../../config/credentials.js";
+import { BtwPanel, type SideAnswer } from "./btw-panel.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
 import { ProviderForm, type ProviderChoice, type ProviderSetup } from "./provider-form.js";
 import { Setup, type SetupResult } from "./setup.js";
@@ -85,11 +86,16 @@ export interface Host {
   /** /provider: the providers to list, where keys are saved, and applying what the form got (lines to print; `pick`: choose a model next). */
   providers?(): { list: ProviderChoice[]; credentialsFile: string };
   configureProvider?(r: ProviderSetup): Promise<{ lines: string[]; pick: boolean }>;
+  /** /btw: a side question on the conversation so far, never saved; and the last one asked. */
+  aside?(question: string, opts: { signal: AbortSignal; onText: (text: string) => void }): Promise<SideAnswer>;
+  lastAside?(): { question: string; answer: SideAnswer } | undefined;
 }
 
 /** A picker shown in the input's place. */
 interface Overlay {
   handle(e: InputEvent): void;
+  /** Ctrl+C closed it. */
+  cancel?(): void;
   render(width: number): { lines: string[]; cursor?: { row: number; col: number } };
 }
 
@@ -462,7 +468,29 @@ export class Interactive {
     pickEffort: () => this.effortPicker(),
     view: (arg) => this.view(arg),
     provider: () => this.providerForm(),
+    btw: (arg) => this.btw(arg),
   };
+
+  /** /btw: the answer in a panel in the input's place, not in the transcript. False: let the command print. */
+  private btw(arg: string): boolean {
+    const { aside, lastAside } = this.host;
+    if (!aside) return false;
+    const question = arg.trim();
+    const last = question ? undefined : lastAside?.();
+    if (!question && !last) return false;
+    const panel: BtwPanel = new BtwPanel(
+      this.look,
+      question || last!.question,
+      () => Math.max(4, Math.floor(this.term.rows / 2)),
+      () => this.draw(),
+      () => {
+        if (this.overlay === panel) this.overlay = null;
+        this.draw();
+      },
+    );
+    this.overlay = question ? panel.ask(aside) : panel.show(last!.answer);
+    return true;
+  }
 
   /** The pickers this host can back. */
   private get commandUI(): CommandUI {
@@ -689,8 +717,10 @@ export class Interactive {
     }
     const prompt = this.approvals[0];
     if (this.overlay && !prompt) {
-      if (e.kind === "key" && e.ctrl && e.name === "c") this.overlay = null;
-      else this.overlay.handle(e);
+      if (e.kind === "key" && e.ctrl && e.name === "c") {
+        this.overlay.cancel?.();
+        this.overlay = null;
+      } else this.overlay.handle(e);
       return this.frames.flush();
     }
     if (e.kind === "paste") {

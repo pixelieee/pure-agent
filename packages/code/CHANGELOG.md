@@ -10,6 +10,8 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- `/btw <question>`: a side question on the conversation so far, also mid-task, on the warm cache and with
+  no tools; the answer shows in a panel and is never saved. `/status` counts side questions.
 - One-shot runs are saved like interactive ones, so `pure -c` goes on after them; `--no-session` turns
   saving off in any mode. `--json`'s `done` has `sessionId` and `denied`.
 - `--json-schema <json|@file>` for one-shot runs: stdout is the JSON answer alone; `done.structured` in
