@@ -31,7 +31,7 @@ import { pureHome } from "./config/paths.js";
 import { selectProvider } from "./config/providers.js";
 import { loadConfig } from "./config/settings.js";
 import { repeatGuard } from "./session/repeat-guard.js";
-import { readStdin, type ModeContext } from "./modes/context.js";
+import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
 import { printPortrait } from "./modes/interactive/banner.js";
 import { runInteractive } from "./modes/interactive/index.js";
 import { askOnLine, LineInput } from "./modes/interactive/lines.js";
@@ -87,14 +87,18 @@ const maxTurns = check(() => parseMaxTurns(opt["max-turns"]));
 const tools: Tool[] = check(() => parseTools(opt.tools));
 const allowed = check(() => parseAllow(opt.yes, opt.allow));
 
-let system = opt.system;
-if (system?.startsWith("@")) {
+/** A flag's value, or with @, the file it names. */
+const textOrFile = (v: string): string => {
+  if (!v.startsWith("@")) return v;
   try {
-    system = fs.readFileSync(system.slice(1), "utf8");
+    return fs.readFileSync(v.slice(1), "utf8");
   } catch {
-    fail(`cannot read ${system.slice(1)}`);
+    return fail(`cannot read ${v.slice(1)}`);
   }
-}
+};
+const systemFlag = opt["system-prompt"] ?? opt.system;
+const system = systemFlag === undefined ? undefined : textOrFile(systemFlag);
+const appendSystem = (opt["append-system-prompt"] ?? []).map(textOrFile).join("\n\n").trim();
 
 let log: LogEvent[] | undefined;
 if (opt.session && fs.existsSync(opt.session)) {
@@ -161,6 +165,13 @@ const compat = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) 
 if (compatWhy) process.stderr.write(compatNotice(compatWhy) + "\n");
 
 const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && process.stdout.isTTY === true;
+
+/** Piped stdin, or exit 2 when it is over the cap. */
+async function stdinOrFail(): Promise<string | null> {
+  const text = await readStdin();
+  if (text === null) fail(`stdin is over ${STDIN_CAP / 1024 / 1024} MB`);
+  return text;
+}
 
 /** The tool result of a write/exec call nobody is there to approve. */
 const HEADLESS_DENIAL =
@@ -262,6 +273,7 @@ try {
   session = new AgentSession({
     agent: {
       system,
+      ...(appendSystem ? { appendSystem } : {}),
       tools:
         opt.tools === undefined
           ? [
@@ -327,7 +339,16 @@ if (interactiveTTY) ctx.approve = askOnLine(ctx);
 // Without a person at the prompt, the first request waits for every server to connect or fail.
 if (mode === "rpc") await mcpStarted.then(() => runRpc(ctx));
 let task = positionals.join(" ").trim();
-if (!task && !process.stdin.isTTY) task = await readStdin();
+const piped = !process.stdin.isTTY;
+if (task === "-" || (!task && piped)) task = (await stdinOrFail()) ?? "";
+else if (task && piped && mode !== "rpc") {
+  // A task and piped input: `git diff | pure "review this"`. The input follows the task in a <stdin> block.
+  // Read to the end, as codex does; a caller that leaves stdin open is told why pure waits.
+  const note = setTimeout(() => process.stderr.write("pure: reading more input from stdin (close it, or use </dev/null)…\n"), 2000);
+  const more = await stdinOrFail();
+  clearTimeout(note);
+  if (more) task += `\n\n<stdin>\n${more}\n</stdin>`;
+}
 if (task) await mcpStarted;
 if (task) await (mode === "json" ? runJson(ctx, task) : runPrint(ctx, task));
 if (mode === "json") fail("--json needs a task (as an argument or on stdin)");

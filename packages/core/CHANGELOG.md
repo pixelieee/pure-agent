@@ -14,6 +14,7 @@ Not yet published.
   refused by a hook, denied) fires `PostToolUseFailure` with `refused`. Tool hooks may return `stop`: the run
   ends (`blocked`) once the current calls have their results, without refusing a call. `commandHook` maps
   Claude Code's `continue: false` to it on tool events, as Claude Code documents.
+- `appendSystem`: text at the very end of the system prompt, after instructions, skills and the catalog.
 - A `canUseTool` gate may answer `{ deny: "reason" }`: the call is denied and the reason is its tool result.
 - Automatic compaction: before a request past the window less `reserveTokens`, when the window is known
   (`compaction.auto`, default on). It fails open, must land at most 80% of the threshold, stops after three

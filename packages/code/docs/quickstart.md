@@ -114,8 +114,14 @@ cat task.md | pure
 In a terminal, the answer streams as in a chat. When stdout is a pipe or a file, it gets only the final answer
 (`pure "summarize CHANGES.md" > summary.txt`), and the progress goes to stderr. Errors always go to stderr.
 
-With no task argument, pure reads the task from stdin when stdin is not a terminal. An argument wins:
-stdin is then not read. Without a terminal to ask in, edits and commands are denied unless you allow
+With no task argument (or with `-`), pure reads the task from stdin when stdin is not a terminal. With both,
+the piped input follows the task in a `<stdin>` block: `git diff | pure "review this"`. pure reads stdin to its
+end, so a program that starts pure and leaves stdin open should close it. Stdin over 10 MB is refused (exit 2).
+
+`--append-system-prompt "…"` (or `@file`, repeatable) adds your text to the end of the system prompt, after
+AGENTS.md and the skills; `-s/--system-prompt` replaces pure's own prompt instead.
+
+Without a terminal to ask in, edits and commands are denied unless you allow
 them; the model is told nobody could approve them, and goes on without:
 
 ```sh

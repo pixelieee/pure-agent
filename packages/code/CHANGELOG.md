@@ -15,6 +15,10 @@ Not yet published. The package was called `packages/cli` until #70.
   agent; a new prompt or a compaction starts over. The `repeatGuard` setting changes or turns it off.
 - Hooks: `PostToolUseFailure` also fires for calls that were not run (`refused`); `continue: false` on a tool
   event ends the task after the current calls instead of refusing the call.
+- `--append-system-prompt <text|@file>` (repeatable) adds to the end of the system prompt, after AGENTS.md, the
+  skills listing and the MCP catalog; sub-agents don't get it. `-s` is now `--system-prompt` (`--system` still
+  works). A task argument with piped stdin gets the input in a `<stdin>` block after it (`git diff | pure
+  "review this"`); `pure -` reads the task from stdin; stdin over 10 MB exits 2.
 - One-shot runs: exit status `3` at `--max-turns`, `75` for a failure that may go away (rate limit, overload,
   5xx, connection), `143` on SIGTERM (the task is interrupted and the session saved). When stdout is not a
   terminal it gets only the final answer and the progress goes to stderr; errors always go to stderr. The

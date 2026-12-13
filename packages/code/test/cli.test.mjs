@@ -60,8 +60,11 @@ const server = http.createServer((req, res) => {
 before(() => new Promise((ok) => server.listen(0, "127.0.0.1", () => ((baseURL = `http://127.0.0.1:${server.address().port}`), ok()))));
 after(() => server.close());
 
-/** Start the CLI against the fake API. Returns the child and an async iterator of its stdout lines. */
-function start(args, extraEnv = {}) {
+/**
+ * Start the CLI against the fake API. Returns the child and an async iterator of its stdout lines. stdin is
+ * closed at once (a one-shot run reads piped stdin to its end), except for --rpc or when `input` is false.
+ */
+function start(args, extraEnv = {}, input) {
   // Other providers' credentials are cleared, so the run can only go to the fake API.
   const others = { ARK_API_KEY: "", ARK_BASE_URL: "", VOLCENGINE_API_KEY: "", OPENAI_API_KEY: "", OPENAI_BASE_URL: "", PURE_PROVIDER: "" };
   const env = {
@@ -75,6 +78,8 @@ function start(args, extraEnv = {}) {
     ...extraEnv,
   };
   const child = spawn(process.execPath, [cli, ...args], { windowsHide: true, env, stdio: ["pipe", "pipe", "pipe"] });
+  if (typeof input === "string") child.stdin.end(input);
+  else if (input !== false && !args.includes("--rpc")) child.stdin.end();
   const lines = readline.createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const exited = new Promise((ok) => child.on("close", (code) => ok(code)));
   let stderr = "";
@@ -310,6 +315,44 @@ describe("cli", () => {
     assert.equal(await bad.exited, 1);
     assert.equal(none, "");
     assert.match(bad.stderr(), /error: .*bad field/);
+  });
+
+  test("one-shot: piped stdin follows the task in a <stdin> block; - reads the task from stdin; over 10 MB exits 2", async () => {
+    let asked;
+    reply = (body) => ((asked = body.messages[0].content), { text: "ok" });
+    const userText = () => (typeof asked === "string" ? asked : asked.map((b) => b.text ?? "").join(""));
+    assert.equal(await start(["-j", "-C", tmp(), "review this"], {}, "diff --git a/x b/x\n").exited, 0);
+    assert.equal(userText(), "review this\n\n<stdin>\ndiff --git a/x b/x\n</stdin>");
+    assert.equal(await start(["-j", "-C", tmp(), "-"], {}, "the whole task\n").exited, 0);
+    assert.equal(userText(), "the whole task");
+    assert.equal(await start(["-j", "-C", tmp(), "just this"]).exited, 0);
+    assert.equal(userText(), "just this", "empty stdin adds nothing");
+    const big = start(["-j", "-C", tmp(), "x"], {}, false);
+    big.child.stdin.on("error", () => {});
+    big.child.stdin.end(Buffer.alloc(10 * 1024 * 1024 + 1, 97));
+    assert.equal(await big.exited, 2);
+    assert.match(big.stderr(), /stdin is over 10 MB/);
+  });
+
+  test("--append-system-prompt goes at the end of the system prompt; -s replaces only pure's own part", async () => {
+    let system;
+    reply = (body) => ((system = typeof body.system === "string" ? body.system : body.system.map((b) => b.text).join("\n\n")), { text: "ok" });
+    const cwd = tmp();
+    fs.writeFileSync(path.join(cwd, "AGENTS.md"), "Use tabs.");
+    fs.writeFileSync(path.join(cwd, "extra.md"), "Answer in French.");
+    assert.equal(
+      await start(["-j", "-C", cwd, "--append-system-prompt", "Be brief.", "--append-system-prompt", `@${path.join(cwd, "extra.md")}`, "hi"]).exited,
+      0,
+    );
+    assert.ok(system.endsWith("Be brief.\n\nAnswer in French."), system.slice(-200));
+    assert.ok(system.indexOf("Use tabs.") < system.indexOf("Be brief."), "after the instruction files");
+    const withAppend = system;
+    assert.equal(await start(["-j", "-C", cwd, "hi"]).exited, 0);
+    assert.ok(withAppend.startsWith(system), "the rest of the prompt is the same bytes");
+    assert.equal(await start(["-j", "-C", cwd, "-s", "You are terse.", "hi"]).exited, 0);
+    assert.ok(system.startsWith("You are terse.") && system.includes("Use tabs."));
+    assert.equal(await start(["-j", "-C", cwd, "--system", "Old flag.", "hi"]).exited, 0);
+    assert.ok(system.startsWith("Old flag."));
   });
 
   test("one-shot: a turn limit exits 3; a call nobody can approve is denied with a reason the model can use", async () => {
