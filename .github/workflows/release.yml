@@ -82,62 +82,62 @@ jobs:
           KIND: ${{ inputs.kind }}
         run: |
           set -euo pipefail
-          node -e '
-            const { execFileSync } = require("node:child_process");
-            const fs = require("node:fs");
-            const eventName = process.env.EVENT_NAME;
-            const refName = process.env.REF_NAME || "";
-            const kind = process.env.KIND || "patch";
-            const semverRe = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+          node - <<'EOF'
+          const { execFileSync } = require("node:child_process");
+          const fs = require("node:fs");
+          const eventName = process.env.EVENT_NAME;
+          const refName = process.env.REF_NAME || "";
+          const kind = process.env.KIND || "patch";
+          const semverRe = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 
-            let version = "";
-            if (eventName === "push") {
-              const raw = refName.replace(/^v/, "");
-              if (!semverRe.test(raw)) {
-                console.error("Invalid release tag:", refName);
-                process.exit(1);
-              }
-              version = raw;
-            } else {
-              const allTags = execFileSync("git", ["tag", "--list", "v*"], { encoding: "utf8" })
-                .split(/\r?\n/)
-                .map((t) => t.trim())
-                .filter(Boolean);
-              const stableTags = allTags
-                .filter((t) => /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(t))
-                .map((t) => t.slice(1).split(".").map(Number))
-                .sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]));
-              const prev = stableTags.length ? stableTags[stableTags.length - 1] : [0, 1, 0];
-              if (kind === "major") {
-                version = `${prev[0] + 1}.0.0`;
-              } else if (kind === "minor") {
-                version = `${prev[0]}.${prev[1] + 1}.0`;
-              } else if (kind === "patch") {
-                version = stableTags.length ? `${prev[0]}.${prev[1]}.${prev[2] + 1}` : prev.join(".");
-              } else if (kind === "next") {
-                const nextBase = stableTags.length ? `${prev[0]}.${prev[1]}.${prev[2] + 1}` : prev.join(".");
-                const nextRe = new RegExp(`^v${nextBase.replace(/\./g, "\\.")}-next\\.(\\d+)$`);
-                let maxN = 0;
-                for (const t of allTags) {
-                  const m = nextRe.exec(t);
-                  if (m) maxN = Math.max(maxN, Number(m[1]));
-                }
-                version = `${nextBase}-next.${maxN + 1}`;
-              } else {
-                console.error("Unsupported kind:", kind);
-                process.exit(1);
-              }
+          let version = "";
+          if (eventName === "push") {
+            const raw = refName.replace(/^v/, "");
+            if (!semverRe.test(raw)) {
+              console.error("Invalid release tag:", refName);
+              process.exit(1);
             }
+            version = raw;
+          } else {
+            const allTags = execFileSync("git", ["tag", "--list", "v*"], { encoding: "utf8" })
+              .split(/\r?\n/)
+              .map((t) => t.trim())
+              .filter(Boolean);
+            const stableTags = allTags
+              .filter((t) => /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(t))
+              .map((t) => t.slice(1).split(".").map(Number))
+              .sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]));
+            const prev = stableTags.length ? stableTags[stableTags.length - 1] : [0, 1, 0];
+            if (kind === "major") {
+              version = `${prev[0] + 1}.0.0`;
+            } else if (kind === "minor") {
+              version = `${prev[0]}.${prev[1] + 1}.0`;
+            } else if (kind === "patch") {
+              version = stableTags.length ? `${prev[0]}.${prev[1]}.${prev[2] + 1}` : prev.join(".");
+            } else if (kind === "next") {
+              const nextBase = stableTags.length ? `${prev[0]}.${prev[1]}.${prev[2] + 1}` : prev.join(".");
+              const nextRe = new RegExp(`^v${nextBase.replace(/\./g, "\\.")}-next\\.(\\d+)$`);
+              let maxN = 0;
+              for (const t of allTags) {
+                const m = nextRe.exec(t);
+                if (m) maxN = Math.max(maxN, Number(m[1]));
+              }
+              version = `${nextBase}-next.${maxN + 1}`;
+            } else {
+              console.error("Unsupported kind:", kind);
+              process.exit(1);
+            }
+          }
 
-            const isPre = version.includes("-");
-            const distTag = isPre ? "next" : "latest";
-            const out = process.env.GITHUB_OUTPUT;
-            fs.appendFileSync(out, `version=${version}\n`);
-            fs.appendFileSync(out, `tag=v${version}\n`);
-            fs.appendFileSync(out, `is_prerelease=${isPre}\n`);
-            fs.appendFileSync(out, `dist_tag=${distTag}\n`);
-            console.log(`Resolved version=${version} tag=v${version} prerelease=${isPre} dist_tag=${distTag}`);
-          '
+          const isPre = version.includes("-");
+          const distTag = isPre ? "next" : "latest";
+          const out = process.env.GITHUB_OUTPUT;
+          fs.appendFileSync(out, `version=${version}\n`);
+          fs.appendFileSync(out, `tag=v${version}\n`);
+          fs.appendFileSync(out, `is_prerelease=${isPre}\n`);
+          fs.appendFileSync(out, `dist_tag=${distTag}\n`);
+          console.log(`Resolved version=${version} tag=v${version} prerelease=${isPre} dist_tag=${distTag}`);
+          EOF
 
       - name: Verify publishable tarballs in dependency order
         run: |
@@ -212,23 +212,23 @@ jobs:
             exit 1
           fi
           # Sync workspace package versions in the ephemeral CI runner before publishing.
-          node -e '
-            const fs = require("node:fs");
-            const ver = process.env.TARGET_VERSION;
-            const pkgs = ["packages/ai", "packages/tui", "packages/core", "packages/team", "packages/mcp", "packages/bench", "packages/code"];
-            for (const dir of pkgs) {
-              const p = `${dir}/package.json`;
-              const j = JSON.parse(fs.readFileSync(p, "utf8"));
-              j.version = ver;
-              for (const field of ["dependencies", "peerDependencies", "optionalDependencies"]) {
-                if (!j[field]) continue;
-                for (const dep of Object.keys(j[field])) {
-                  if (dep.startsWith("@pure-agent/")) j[field][dep] = ver;
-                }
+          node - <<'EOF'
+          const fs = require("node:fs");
+          const ver = process.env.TARGET_VERSION;
+          const pkgs = ["packages/ai", "packages/tui", "packages/core", "packages/team", "packages/mcp", "packages/bench", "packages/code"];
+          for (const dir of pkgs) {
+            const p = `${dir}/package.json`;
+            const j = JSON.parse(fs.readFileSync(p, "utf8"));
+            j.version = ver;
+            for (const field of ["dependencies", "peerDependencies", "optionalDependencies"]) {
+              if (!j[field]) continue;
+              for (const dep of Object.keys(j[field])) {
+                if (dep.startsWith("@pure-agent/")) j[field][dep] = ver;
               }
-              fs.writeFileSync(p, JSON.stringify(j, null, 2) + "\n");
             }
-          '
+            fs.writeFileSync(p, JSON.stringify(j, null, 2) + "\n");
+          }
+          EOF
           for pkg in packages/ai packages/tui packages/core packages/team packages/mcp packages/bench packages/code; do
             npm publish --workspace="${pkg}" --access public --tag "${DIST_TAG}" --provenance
           done
