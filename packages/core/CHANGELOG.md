@@ -48,3 +48,4 @@ Not yet published.
   directory links are handled (#17).
 - Reading a FIFO no longer hangs `grep` (#24).
 - A fork with its own client or compat setting builds its own provider (#33).
+- Shell and command-hook output keeps multi-byte UTF-8 characters that arrive split across two reads (#116).

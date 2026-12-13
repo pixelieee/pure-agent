@@ -57,6 +57,19 @@ describe("exit codes", () => {
   });
 });
 
+describe("output", () => {
+  test("a multi-byte character split across two writes is decoded whole (#116)", async () => {
+    // "€" is E2 82 AC and "中" is E4 B8 AD; each is written in two parts with a pause between them.
+    const js =
+      "process.stdout.write(Buffer.from([226]));process.stderr.write(Buffer.from([228,184]));" +
+      "setTimeout(()=>{process.stdout.write(Buffer.from([130,172]));process.stderr.write(Buffer.from([173]))},150)";
+    const r = await exec.exec(`node -e "${js}"`);
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.stdout, "€");
+    assert.equal(r.stderr, "中");
+  });
+});
+
 describe("shell environment", () => {
   const names = { PURE_TEST_API_KEY: "dummy-key", PURE_TEST_TOKEN: "dummy-token", ANTHROPIC_PURE_TEST: "dummy-anth", PURE_TEST_PLAIN: "visible" };
   // More secret-looking names (all hidden) and lookalikes that aren't secrets (all passed).

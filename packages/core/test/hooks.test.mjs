@@ -315,6 +315,12 @@ describe("commandHook", () => {
     assert.equal(await runScript(`console.log("ignored")`, "PreToolUse", { call }), undefined);
   });
 
+  test("a multi-byte character split across two writes is decoded whole (#116)", async () => {
+    // "€" is E2 82 AC: the first byte, a pause, then the rest.
+    const script = "process.stderr.write(Buffer.from([226]));setTimeout(()=>{process.stderr.write(Buffer.from([130,172]));process.exit(2)},150)";
+    assert.deepEqual(await runScript(script, "PreToolUse", { call }), { block: "€" });
+  });
+
   test("a string command runs in the shell", async () => {
     const r = await commandHook({ command: "echo hello" })(
       { event: "UserPromptSubmit", agent: "agent", cwd: process.cwd(), prompt: "x" },
