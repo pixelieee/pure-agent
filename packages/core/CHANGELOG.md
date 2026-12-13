@@ -10,6 +10,14 @@ Not yet published.
 
 ### Added
 
+- `output: { schema, retries? }`: a `structured_output` tool; the run ends with `RunResult.structured` when the
+  model calls it on its own with a valid input. Invalid input goes back as an error (2 retries by default); a
+  turn in text gets one reminder; then stop reason `output_invalid`. `checkSchema()` refuses keywords
+  `validate()` does not check; `validate()` now also checks `additionalProperties`, `anyOf`, `const`,
+  `minItems`, `maxItems` and `null`. A fork answers in text.
+- `timeout` (ms per run; stop reason `timeout`) and `limitNotices`: the model is told its turn and time limits at
+  the start of a run, and at the limit (the last turn, or 90% of the timeout) gets one turn with tool choice
+  `none` and the same tool list, to say what was done and what remains.
 - Every tool result fires one Post hook: a call that never ran (invalid input, unknown tool, cut-off input,
   refused by a hook, denied) fires `PostToolUseFailure` with `refused`. Tool hooks may return `stop`: the run
   ends (`blocked`) once the current calls have their results, without refusing a call. `commandHook` maps

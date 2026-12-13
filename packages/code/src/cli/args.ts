@@ -44,6 +44,12 @@ Options:
   -c, --continue             continue the latest saved session of this directory
       --resume <id>          continue a saved session (id, id prefix, or number from /resume)
       --max-turns <n>        max model turns per task (default: 100)
+      --json-schema <json|@file>
+                             one-shot runs: the answer is JSON in this shape (an object schema), printed
+                             alone on stdout; exit 1 if the model gives no valid one
+      --timeout <duration>   stop a task after this long: 90s, 30m, 2h
+                             (one-shot runs: the model is told both limits, and gets a last turn without
+                             tools to sum up; then exit 3)
       --no-thinking          don't stream thinking summaries
       --no-hooks             run no hooks (from ~/.pure/config.json or .pure/config.json)
       --trust-hooks          run this project's hooks without approval, for this run only
@@ -94,6 +100,8 @@ const OPTIONS = {
   continue: { type: "boolean", short: "c", default: false },
   resume: { type: "string" },
   "max-turns": { type: "string", default: "100" },
+  timeout: { type: "string" },
+  "json-schema": { type: "string" },
   "no-thinking": { type: "boolean", default: false },
   "no-hooks": { type: "boolean", default: false },
   "trust-hooks": { type: "boolean", default: false },
@@ -145,6 +153,14 @@ export function parseAllow(yes: boolean, allow: string | undefined): Set<Permiss
     else throw new Error(`--allow takes write, exec or all (got "${a}")`);
   }
   return allowed;
+}
+
+/** --timeout: "90s", "30m", "2h", or seconds; at most a day. Milliseconds. */
+export function parseTimeout(value: string): number {
+  const m = /^(\d+(?:\.\d+)?)(s|m|h)?$/.exec(value.trim());
+  const ms = m ? Number(m[1]) * { s: 1_000, m: 60_000, h: 3_600_000 }[(m[2] ?? "s") as "s" | "m" | "h"] : Number.NaN;
+  if (!(ms >= 1_000 && ms <= 86_400_000)) throw new Error("--timeout takes a duration such as 90s, 30m or 2h (1 second to 24 hours)");
+  return Math.round(ms);
 }
 
 /** --max-turns: a positive integer. */
