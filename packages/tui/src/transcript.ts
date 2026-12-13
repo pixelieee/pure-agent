@@ -52,11 +52,20 @@ interface Card extends ToolCardData {
   start: number;
 }
 
-const STOPPED: Record<string, string> = { max_turns: "hit the turn limit", max_tokens: "hit the output limit", refusal: "the model declined" };
+const STOPPED: Record<string, string> = {
+  max_turns: "hit the turn limit",
+  max_tokens: "hit the output limit",
+  refusal: "the model declined",
+  blocked: "a hook refused the prompt",
+};
 
 /** Text of a user message: a string, or the first text block of a content array (later ones are notes for the model). */
 const textOf = (content: unknown): string =>
   typeof content === "string" ? content : Array.isArray(content) ? (content.find((b) => b?.type === "text")?.text ?? "") : "";
+
+/** A tool's output as text: a string, or text blocks joined by newlines with an "[image]" line per image. */
+const outputOf = (output: unknown): string =>
+  typeof output === "string" ? output : Array.isArray(output) ? output.map((b) => (b?.type === "text" ? String(b.text) : "[image]")).join("\n") : "";
 
 /**
  * A long code block stays live until its fence closes, but only the bottom of the live region is on
@@ -246,14 +255,22 @@ export class Transcript {
         this.cards.push({ id: e.id, name: e.name, input: e.input, state: "running", start: time, hunks: this.hunksOf(e.name, e.input) });
         return;
       case "approval_request":
+        if (e.reason) this.note(`A hook asks for approval ${this.o.look.glyphs.separator} ${e.reason}`, "warning");
         this.card(e.id, (c) => (c.state = "waiting"));
+        return;
+      case "hook":
+        // A refused tool call shows on its card; a hook's context goes to the model only.
+        if (e.failed) this.note(`Hook ${e.name} failed ${this.o.look.glyphs.separator} ${e.failed}`, "warning");
+        else if (e.block && e.event === "UserPromptSubmit")
+          this.note(`Hook ${e.name} refused the prompt ${this.o.look.glyphs.separator} ${e.block}`, "warning");
+        else if (e.block && e.event === "Stop") this.note(`Hook ${e.name} keeps the task going ${this.o.look.glyphs.separator} ${e.block}`);
         return;
       case "approval":
         this.card(e.id, (c) => Object.assign(c, e.allow ? { state: "running", start: time } : { state: "denied", output: e.reason }));
         return;
       case "tool_result":
         this.card(e.id, (c) => {
-          if (c.state !== "denied") Object.assign(c, { state: e.isError ? "error" : "ok", output: e.output });
+          if (c.state !== "denied") Object.assign(c, { state: e.isError ? "error" : "ok", output: outputOf(e.output) });
           c.ms = time - c.start;
           if (c.state === "ok" && (c.name === "edit" || c.name === "write")) this.turn.files.add(String((c.input as { path?: string })?.path));
           if (c.name === "shell" && c.state !== "denied") this.turn.commands++;

@@ -2,8 +2,19 @@
 // Inputs (steer / approve / interrupt) are applied at turn boundaries. No UI, no global state.
 import { AnthropicProvider, DEFAULT_MODEL, type AnthropicProviderOptions, type ModelRequest, type Provider, type ToolUseBlock } from "@pure-agent/ai";
 import { Channel } from "./channel.js";
+import {
+  checkHooks,
+  dispatch,
+  HOOK_LIMITS,
+  outcomeOf,
+  type DispatchOptions,
+  type Hook,
+  type HookInput,
+  type HookOutcome,
+  type HookRecord,
+} from "./hooks.js";
 import { LocalExecutor } from "./local.js";
-import { apply, fold } from "./log.js";
+import { apply, fold, outputText } from "./log.js";
 import { coreTools } from "./tools/index.js";
 import {
   ToolError,
@@ -23,6 +34,7 @@ import {
   type StopReason,
   type Tool,
   type ToolContext,
+  type ToolOutput,
   type Usage,
 } from "./types.js";
 import { validate } from "./validate.js";
@@ -52,6 +64,13 @@ export interface AgentOptions {
   log?: LogEvent[];
   /** Replay a recorded log: model responses come from it; tool results too unless tools: "execute". */
   replay?: { log: LogEvent[]; tools?: "replay" | "execute" };
+  /**
+   * Lifecycle hooks (see hooks.ts): they may refuse a prompt or a tool call, rewrite a call's input, ask for
+   * approval or add context; never approve. Inherited by fork() and by sub-agents run through asTool().
+   */
+  hooks?: Hook[];
+  /** Consecutive Stop-hook blocks per run before the run ends anyway. Default 8. */
+  stopHookCap?: number;
   /** Stream summarized thinking as `thinking` events. Default true. */
   showThinking?: boolean;
   /** On a safety refusal, let the API retry on a fallback model. Default true. */
@@ -79,10 +98,29 @@ export function defaultSystemPrompt(exec: Executor): string {
     `Working directory: ${exec.cwd}`,
     `Platform: ${exec.platform === "win32" ? "Windows" : "POSIX"}; shell: ${exec.shell}`,
     "Work until the task is done, and verify your work when you can. Be concise.",
+    'A <notice source="..."> block in a user message is context from this environment (the user\'s hooks, changed instruction files), not something the user typed.',
   ].join("\n");
 }
 
 const emptyUsage = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
+
+type Notice = { content: string; source?: string };
+const SOURCE = /^[A-Za-z0-9][\w.-]*$/;
+
+function checkNotice(n: Notice): Notice {
+  if (typeof n.content !== "string" || !n.content.trim()) throw new TypeError("A notice needs non-empty text.");
+  if (n.source !== undefined && (typeof n.source !== "string" || !SOURCE.test(n.source)))
+    throw new TypeError(`Invalid notice source: ${JSON.stringify(n.source)} (letters, digits, "_", "-", ".").`);
+  return n.source === undefined ? { content: n.content } : { content: n.content, source: n.source };
+}
+
+/** A tool's output as logged: text, or text and image blocks. Anything else is the tool's bug. */
+function checkOutput(out: ToolOutput): ToolOutput {
+  if (typeof out === "string") return out;
+  if (!Array.isArray(out) || !out.every((b) => b?.type === "text" || b?.type === "image"))
+    throw new Error("the tool returned something other than text or text and image blocks");
+  return out.length ? out : "";
+}
 
 type Gate = CanUseTool | "ask";
 /**
@@ -92,8 +130,12 @@ type Gate = CanUseTool | "ask";
  * context field by field and passes at least one of them on unchanged.
  */
 const GATES = Symbol("pure-agent.gates");
-type GatedContext = ToolContext & { [GATES]?: readonly Gate[] };
+/** The hooks of the agents above a tool call, outermost first: carried like the gates. */
+const HOOKS = Symbol("pure-agent.hooks");
+type GatedContext = ToolContext & { [GATES]?: readonly Gate[]; [HOOKS]?: readonly Hook[] };
 const gatesOf = new WeakMap<object, readonly Gate[]>();
+const hooksOf = new WeakMap<object, readonly Hook[]>();
+const callerHooks = (ctx: ToolContext): readonly Hook[] => (ctx as GatedContext)[HOOKS] ?? hooksOf.get(ctx.attach) ?? hooksOf.get(ctx.emit) ?? [];
 /*
  * `?? []`: no caller gates found. That is right for a top-level call, but it is also what a wrapper
  * gets if it rebuilds the context and replaces both `attach` and `emit`: the caller's gates are then
@@ -115,6 +157,8 @@ function highest(tools: readonly Tool[]): Permission {
 
 interface Runtime {
   path: string;
+  /** Run by asTool() for a caller: no session or prompt hooks. */
+  nested: boolean;
   signal: AbortSignal;
   emit(event: AgentEvent): void;
   forward(env: Envelope): void;
@@ -136,8 +180,17 @@ export class Agent {
   private readonly messages: Message[];
   private readonly replayResponses: ModelMessage[];
   private readonly replayResults: Map<string, Extract<LogEvent, { type: "tool_result" }>>;
+  /** Notices waiting for the next model turn (see notice()). */
+  private readonly notices: Notice[] = [];
   /** Gates of the callers when this agent runs as a tool (set by asTool() on its fresh fork). */
   private callerGates: readonly Gate[] = [];
+  /** Hooks of the callers, likewise. */
+  private callerHooks: readonly Hook[] = [];
+  /** Recorded hook effects to apply instead of running hooks, by "<event>|<id>" (replay). */
+  private readonly replayHooks = new Map<string, HookRecord[]>();
+  /** Whether SessionStart has fired (and SessionEnd is due), and whether the log came from an earlier session. */
+  private started = false;
+  private resumed: boolean;
   private running = false;
 
   constructor(options: AgentOptions = {}) {
@@ -150,9 +203,16 @@ export class Agent {
     this.executor = options.executor ?? new LocalExecutor(options.cwd);
     this.provider = options.provider ?? new AnthropicProvider({ client: options.client, compat: options.compat });
     this.system = options.system ?? defaultSystemPrompt(this.executor);
+    checkHooks(options.hooks ?? []);
     this.entries = structuredClone(options.log ?? []);
+    this.resumed = this.entries.length > 0;
     this.messages = fold(this.entries);
     const replay = options.replay?.log ?? [];
+    for (const e of replay) {
+      if (e.type !== "hook") continue;
+      const key = `${e.event}|${e.id}`;
+      this.replayHooks.set(key, [...(this.replayHooks.get(key) ?? []), e]);
+    }
     this.replayResponses = replay.flatMap((e) => (e.type === "model_response" ? [e.message] : []));
     this.replayResults = new Map(
       options.replay?.tools === "execute" ? [] : replay.flatMap((e) => (e.type === "tool_result" ? [[e.id, e] as const] : [])),
@@ -174,6 +234,36 @@ export class Agent {
     if (this.running) throw new Error("Cannot reset a running agent.");
     this.entries.length = 0;
     this.messages.length = 0;
+    this.notices.length = 0;
+    this.started = false;
+    this.resumed = false;
+  }
+
+  /**
+   * End the session: run SessionEnd hooks (1.5 s for all of them) and log what they did. Call it when the
+   * conversation is over (the app exits, or starts a new one). Nothing happens while there is no conversation.
+   */
+  async end(reason = "exit"): Promise<void> {
+    if (!this.started && !this.entries.length) return;
+    this.started = false;
+    if (this.options.replay) return;
+    const input: HookInput = { event: "SessionEnd", agent: this.name, cwd: this.executor.cwd, reason };
+    const out = await dispatch(this.hooks(), input, new AbortController().signal, { id: "session", budgetMs: HOOK_LIMITS.sessionEnd });
+    for (const r of out.records) {
+      this.entries.push(r);
+      apply(this.messages, structuredClone(r));
+    }
+  }
+
+  /**
+   * Add context for the model before its next turn: a changed instruction file, a hook's message. It is logged
+   * as a `notice` event and reaches the model as a text block appended to the last user message, so the system
+   * prompt, the tools and every message already sent stay byte-for-byte the same and the prompt cache holds.
+   * Callable at any time: during a run it goes with the next turn, otherwise with the next run's first turn.
+   * `source` names who added it (letters, digits, "_", "-", ".").
+   */
+  notice(content: string, source?: string): void {
+    this.notices.push(checkNotice({ content, source }));
   }
 
   /** A new agent with the same configuration and an empty log. */
@@ -207,6 +297,7 @@ export class Agent {
       run: async ({ task }, ctx) => {
         const worker = this.fork();
         worker.callerGates = callerGates(ctx);
+        worker.callerHooks = callerHooks(ctx);
         const run = worker.stream(task, { signal: ctx.signal, path: `${ctx.agent}/${opts.name}#${++calls}` });
         const detach = ctx.attach((input) => run.send(input));
         try {
@@ -243,6 +334,7 @@ export class Agent {
 
     const rt: Runtime = {
       path,
+      nested: opts.path !== undefined,
       signal: ctrl.signal,
       emit: (event) => out.push({ seq: seq++, agent: path, time: Date.now(), event }),
       forward: (env) => out.push({ ...env, seq: seq++ }),
@@ -254,6 +346,7 @@ export class Agent {
     const send = (input: Input) => {
       if (input.type === "interrupt") ctrl.abort();
       else if (input.type === "steer") rt.steers.push(input.content);
+      else if (input.type === "notice") this.notices.push(checkNotice(input));
       // Only a literal `true` approves: inputs can come from JSON, where "false" is truthy.
       else if (rt.approvals.has(input.id))
         rt.approvals.get(input.id)!({ allow: input.allow === true, ...(typeof input.reason === "string" ? { reason: input.reason } : {}) });
@@ -289,12 +382,31 @@ export class Agent {
       return r;
     };
 
+    // Session and prompt hooks: the top-level agent only. A refused prompt never reaches the model or the log.
+    const prelude: HookRecord[] = [];
+    if (!rt.nested) {
+      if (!this.started) {
+        this.started = true;
+        const source = this.resumed ? "resume" : "startup";
+        prelude.push(...(await this.fire({ event: "SessionStart", source }, rt, { id: "session" })).records);
+      }
+      const id = `prompt:${this.entries.filter((e) => e.type === "user").length}`;
+      const submit = await this.fire({ event: "UserPromptSubmit", prompt: input }, rt, { id });
+      prelude.push(...submit.records);
+      if (submit.block || rt.signal.aborted) {
+        for (const r of prelude) this.record(r, rt);
+        return finish(rt.signal.aborted ? "interrupted" : "blocked");
+      }
+    }
     this.record({ type: "user", content: input }, rt);
+    for (const r of prelude) this.record(r, rt);
+    let stopBlocks = 0;
 
     for (;;) {
       if (rt.signal.aborted) return finish("interrupted");
       for (const content of rt.steers.splice(0)) this.record({ type: "user", content, steer: true }, rt);
       if (turns >= (this.options.maxTurns ?? 100)) return finish("max_turns");
+      for (const n of this.notices.splice(0)) this.record({ type: "notice", ...n }, rt);
       turns++;
 
       let message: ModelMessage;
@@ -330,7 +442,20 @@ export class Agent {
       const calls = message.content.filter((b): b is ToolUseBlock => b.type === "tool_use");
       if (calls.length === 0) {
         if (rt.steers.length && !rt.signal.aborted) continue; // the user added something; keep going
-        return finish(message.stop_reason === "max_tokens" ? "max_tokens" : "end_turn");
+        if (message.stop_reason === "max_tokens") return finish("max_tokens");
+        const stop = await this.fire({ event: "Stop", stopHookActive: stopBlocks > 0, lastMessage: text }, rt, { id: message.id });
+        const cap = this.options.stopHookCap ?? HOOK_LIMITS.stopBlocks;
+        if (stop.block && stopBlocks >= cap) {
+          // Kept going `cap` times in a row: end anyway, and say so in the log.
+          const why = `Stop hooks kept the run going ${cap} times in a row; it ends here.`;
+          for (const r of stop.records) this.record(r.block ? { ...r, block: undefined, failed: why } : r, rt);
+          return finish("end_turn");
+        }
+        for (const r of stop.records) this.record(r, rt);
+        if (rt.signal.aborted) return finish("interrupted");
+        if (!stop.block) return finish("end_turn");
+        stopBlocks++;
+        continue;
       }
       await this.runTools(calls, message.stop_reason === "max_tokens", rt);
     }
@@ -346,6 +471,11 @@ export class Agent {
     return this.provider.sample(this.request(), { signal: rt.signal, emit: rt.emit });
   }
 
+  /**
+   * The system prompt and the tools are the same in every request of this agent; the messages only grow. So each
+   * request starts with the previous one, byte for byte, and the provider's prompt cache keeps hitting. Anything
+   * that changes mid-session reaches the model as a notice, never as an edit to what was already sent.
+   */
   private request(): ModelRequest {
     return {
       model: this.model,
@@ -357,6 +487,20 @@ export class Agent {
       showThinking: this.options.showThinking !== false,
       fallbacks: this.options.fallbacks !== false,
     };
+  }
+
+  /** This agent's hooks: its callers' (outermost first), then its own that no caller already has. */
+  private hooks(): readonly Hook[] {
+    const own = this.options.hooks ?? [];
+    return this.callerHooks.length ? [...this.callerHooks, ...own.filter((h) => !this.callerHooks.includes(h))] : own;
+  }
+
+  /** Run the hooks for an event, or in a replay apply what they did then. The caller records the outcome. */
+  private async fire(input: Omit<HookInput, "agent" | "cwd">, rt: Runtime, opts: DispatchOptions): Promise<HookOutcome> {
+    if (this.options.replay) return outcomeOf(this.replayHooks.get(`${input.event}|${opts.id}`) ?? []);
+    const hooks = this.hooks();
+    if (!hooks.length) return { records: [] };
+    return dispatch(hooks, { ...input, agent: rt.path, cwd: this.executor.cwd }, rt.signal, opts);
   }
 
   /**
@@ -372,16 +516,17 @@ export class Agent {
    * Decide whether a write/exec call may run. null = no gate configured (allowed, not logged).
    * Every gate must allow it: one refusal refuses it, and if any gate says "ask", it is asked once.
    */
-  private async authorize(call: ToolUseBlock, tool: Tool, rt: Runtime): Promise<{ allow: boolean; reason?: string } | null> {
+  private async authorize(call: ToolUseBlock, tool: Tool, rt: Runtime, hookAsk?: string): Promise<{ allow: boolean; reason?: string } | null> {
     const gates = this.gates();
-    if (!gates.length) return null;
+    if (!gates.length) return hookAsk ? { allow: false, reason: `A hook asked for approval (${hookAsk}), and nothing here can give it.` } : null;
     const cancelled = { allow: false, reason: "Cancelled: the user interrupted." };
     let ask = false;
     for (const gate of gates) {
       if (rt.signal.aborted) return cancelled;
       let answer: boolean | "ask";
       try {
-        answer = gate === "ask" ? "ask" : await gate({ id: call.id, name: call.name, input: call.input }, tool, rt.signal);
+        const c = { id: call.id, name: call.name, input: call.input };
+        answer = gate === "ask" ? "ask" : await gate(c, tool, rt.signal, hookAsk ? { ask: hookAsk } : undefined);
       } catch {
         return rt.signal.aborted ? cancelled : { allow: false, reason: "Approval check failed." };
       }
@@ -390,7 +535,14 @@ export class Agent {
       else if (answer !== true) return { allow: false };
     }
     if (!ask) return { allow: true };
-    rt.emit({ type: "approval_request", id: call.id, name: call.name, input: call.input, permission: tool.permission });
+    rt.emit({
+      type: "approval_request",
+      id: call.id,
+      name: call.name,
+      input: call.input,
+      permission: tool.permission,
+      ...(hookAsk ? { reason: hookAsk } : {}),
+    });
     return new Promise((resolve) => {
       const onAbort = () => resolve(cancelled);
       rt.signal.addEventListener("abort", onAbort, { once: true });
@@ -408,7 +560,7 @@ export class Agent {
     const fail = (call: ToolUseBlock, output: string) =>
       this.record({ type: "tool_result", id: call.id, name: call.name, output, isError: true }, rt);
 
-    for (const [i, call] of calls.entries()) {
+    for (let [i, call] of calls.entries()) {
       rt.emit({ type: "tool_call", id: call.id, name: call.name, input: call.input });
       const tool = this.toolMap.get(call.name);
       // A response cut off at max_tokens may end in a truncated tool input: never run it.
@@ -421,8 +573,23 @@ export class Agent {
           fail(call, `Invalid input: ${invalid}`);
           continue;
         }
-        if (tool.permission !== "read" && !this.replayResults.has(call.id)) {
-          const decision = await this.authorize(call, tool, rt);
+        const pre = await this.fire(
+          { event: "PreToolUse", call: { id: call.id, name: call.name, input: call.input }, tool: { name: tool.name, permission: tool.permission } },
+          rt,
+          { id: call.id, check: (input) => validate(tool.inputSchema, input) },
+        );
+        for (const r of pre.records) this.record(r, rt);
+        if (rt.signal.aborted) {
+          fail(call, "Cancelled: the user interrupted.");
+          continue;
+        }
+        if (pre.block) {
+          fail(call, `Blocked by a hook: ${pre.block}`);
+          continue;
+        }
+        if (pre.input !== undefined) call = { ...call, input: pre.input };
+        if ((tool.permission !== "read" || pre.ask) && !this.replayResults.has(call.id)) {
+          const decision = await this.authorize(call, tool, rt, pre.ask);
           if (decision) {
             this.record({ type: "approval", id: call.id, allow: decision.allow, ...(decision.reason ? { reason: decision.reason } : {}) }, rt);
             if (!decision.allow) {
@@ -445,23 +612,38 @@ export class Agent {
         return () => rt.children.delete(send);
       },
       [GATES]: this.gates(),
+      [HOOKS]: this.hooks(),
     };
     gatesOf.set(ctx.attach, ctx[GATES]!);
     gatesOf.set(ctx.emit, ctx[GATES]!);
+    hooksOf.set(ctx.attach, ctx[HOOKS]!);
+    hooksOf.set(ctx.emit, ctx[HOOKS]!);
     const exec = async ({ call, tool }: (typeof approved)[number]) => {
       const replayed = this.replayResults.get(call.id);
-      if (replayed) return this.record(structuredClone(replayed), rt);
-      if (rt.signal.aborted) return fail(call, "Cancelled: the user interrupted.");
-      let output: string;
+      if (!replayed && rt.signal.aborted) return fail(call, "Cancelled: the user interrupted.");
+      let output: ToolOutput;
       let isError = false;
-      try {
-        output = await tool.run(call.input, ctx);
-      } catch (err) {
-        isError = true;
-        const msg = err instanceof Error ? err.message : String(err);
-        output = err instanceof ToolError ? msg : `Tool failed: ${msg}`;
-      }
+      if (replayed) ({ output, isError } = structuredClone(replayed));
+      else
+        try {
+          output = checkOutput(await tool.run(call.input, ctx));
+        } catch (err) {
+          isError = true;
+          const msg = err instanceof Error ? err.message : String(err);
+          output = err instanceof ToolError ? msg : `Tool failed: ${msg}`;
+        }
       this.record({ type: "tool_result", id: call.id, name: call.name, output, isError }, rt);
+      const post = await this.fire(
+        {
+          event: isError ? "PostToolUseFailure" : "PostToolUse",
+          call: { id: call.id, name: call.name, input: call.input },
+          tool: { name: tool.name, permission: tool.permission },
+          output: outputText(output),
+        },
+        rt,
+        { id: call.id },
+      );
+      for (const r of post.records) this.record(r, rt);
     };
 
     // Read-only tools (including read-only sub-agents) run in parallel; anything with side effects runs in order.

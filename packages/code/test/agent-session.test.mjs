@@ -62,7 +62,7 @@ describe("AgentSession", () => {
     assert.equal(session.store.list()[0].title, "内存排查", "kept, not the first prompt again");
     session.rename("内存和磁盘");
     assert.equal(session.store.list()[0].title, "内存和磁盘", "a saved session is renamed at once");
-    session.reset();
+    await session.reset();
     await session.agent.run("你好");
     session.save();
     assert.deepEqual(
@@ -172,10 +172,10 @@ describe("AgentSession", () => {
     const first = session.id;
     await session.agent.run("remember me");
     session.save();
-    session.reset();
+    await session.reset();
     assert.notEqual(session.id, first);
     assert.equal(session.agent.log.length, 0);
-    session.resume(session.store.find(first));
+    await session.resume(session.store.find(first));
     assert.equal(session.id, first);
     assert.equal(session.agent.log[0].content, "remember me");
     assert.ok(session.replay().length > 0);

@@ -132,6 +132,126 @@ describe("tui blocks", () => {
     assert.match(text(card)[1], /^ {2}⎿ {3}7 {2}7 {3}l7$/);
   });
 
+  test("replace_all shows both nearby matches in one edit hunk", () => {
+    const hunks = editHunks("edit", { path: "a", old_text: "old", new_text: "new", replace_all: true }, "old\nkeep\nold\n");
+    assert.deepEqual(hunks, [
+      [
+        { op: "-", text: "old", old: 1 },
+        { op: "+", text: "new", new: 1 },
+        { op: " ", text: "keep", old: 2, new: 2 },
+        { op: "-", text: "old", old: 3 },
+        { op: "+", text: "new", new: 3 },
+      ],
+    ]);
+  });
+
+  test("replace_all numbers distant matches in separate edit hunks", () => {
+    const before = ["old", ...Array.from({ length: 12 }, (_, i) => `keep ${i}`), "old"].join("\n");
+    const hunks = editHunks("edit", { path: "a", old_text: "old", new_text: "new\nextra", replace_all: true }, before);
+    assert.deepEqual(
+      hunks.map((hunk) => hunk.filter((row) => row.op !== " ")),
+      [
+        [
+          { op: "-", text: "old", old: 1 },
+          { op: "+", text: "new", new: 1 },
+          { op: "+", text: "extra", new: 2 },
+        ],
+        [
+          { op: "-", text: "old", old: 14 },
+          { op: "+", text: "new", new: 15 },
+          { op: "+", text: "extra", new: 16 },
+        ],
+      ],
+    );
+  });
+
+  test("replace_all shows three lines of context around a match deep in a large file", () => {
+    const file = Array.from({ length: 250 }, (_, i) => (i === 149 ? "old" : String(i + 1))).join("\n");
+    const hunks = editHunks("edit", { old_text: "old", new_text: "new", replace_all: true }, file);
+    assert.deepEqual(
+      hunks.map((hunk) => hunk.map((r) => [r.op, r.text, r.old, r.new])),
+      [
+        [
+          [" ", "147", 147, 147],
+          [" ", "148", 148, 148],
+          [" ", "149", 149, 149],
+          ["-", "old", 150, undefined],
+          ["+", "new", undefined, 150],
+          [" ", "151", 151, 151],
+          [" ", "152", 152, 152],
+          [" ", "153", 153, 153],
+        ],
+      ],
+    );
+  });
+
+  test("replace_all shifts later hunk numbers after a multiline replacement in a large file", () => {
+    const file = Array.from({ length: 250 }, (_, i) => ([9, 219].includes(i) ? "old" : String(i + 1))).join("\n");
+    const hunks = editHunks("edit", { old_text: "old", new_text: "new\nextra", replace_all: true }, file);
+    assert.deepEqual(
+      hunks.map((hunk) => hunk.length),
+      [9, 9],
+    );
+    assert.deepEqual(
+      hunks.map((hunk) => hunk.slice(3, 6).map((r) => [r.op, r.text, r.old ?? r.new])),
+      [
+        [
+          ["-", "old", 10],
+          ["+", "new", 10],
+          ["+", "extra", 11],
+        ],
+        [
+          ["-", "old", 220],
+          ["+", "new", 221],
+          ["+", "extra", 222],
+        ],
+      ],
+    );
+  });
+
+  test("replace_all shows multiple replacements on the same line once", () => {
+    assert.deepEqual(editHunks("edit", { old_text: "old", new_text: "new", replace_all: true }, "old and old\n"), [
+      [
+        { op: "-", text: "old and old", old: 1 },
+        { op: "+", text: "new and new", new: 1 },
+      ],
+    ]);
+  });
+
+  const denseFile = Array.from({ length: 250 }, (_, i) => (i % 7 === 3 ? "old" : `line ${i + 1}`));
+
+  test("replace_all joins dense matches without marking their context as changed", () => {
+    const hunks = editHunks("edit", { old_text: "old", new_text: "new", replace_all: true }, denseFile.join("\n"));
+    assert.deepEqual(hunks, [
+      denseFile.flatMap((text, i) =>
+        text === "old"
+          ? [
+              { op: "-", text, old: i + 1 },
+              { op: "+", text: "new", new: i + 1 },
+            ]
+          : [{ op: " ", text, old: i + 1, new: i + 1 }],
+      ),
+    ]);
+  });
+
+  test("replace_all returns no hunks for a no-op with dense matches", () => {
+    assert.deepEqual(editHunks("edit", { old_text: "old", new_text: "old", replace_all: true }, denseFile.join("\n")), []);
+  });
+
+  test("an edit without replace_all leaves later matches in context", () => {
+    const input = { path: "a", old_text: "old", new_text: "new" };
+    for (const edit of [input, { ...input, replace_all: false }]) {
+      assert.deepEqual(editHunks("edit", edit, "old\nkeep\nold\n"), [
+        [
+          { op: "-", text: "old", old: 1 },
+          { op: "+", text: "new", new: 1 },
+          { op: " ", text: "keep", old: 2, new: 2 },
+          { op: " ", text: "old", old: 3, new: 3 },
+        ],
+      ]);
+    }
+  });
+
   test("shell commands in cards are coloured as the shell's language", () => {
     const card = toolCard({ ...SHELL, input: { command: "git diff --stat # check" }, state: "running" }, 60, dark, { shell: "sh" });
     assert.notEqual(card[0], toolCard({ ...SHELL, input: { command: "git diff --stat # check" }, state: "running" }, 60, dark)[0]);

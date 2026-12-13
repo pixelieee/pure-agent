@@ -18,5 +18,6 @@ export const exitCode = (stop: string): number => (stop === "end_turn" ? 0 : sto
 export async function runPrint(ctx: ModeContext, task: string): Promise<never> {
   const stop = await runTask(ctx, task, printOutput(ctx));
   ctx.lines.close();
+  await ctx.session.end("exit");
   process.exit(exitCode(stop));
 }

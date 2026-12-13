@@ -17,6 +17,15 @@ Not yet published.
 - `LocalExecutor`: tools act in one directory on this machine (#1).
 - Permission gates: `canUseTool` as a function or `"ask"` (approval_request events) (#1).
 - The `provider` option: the loop talks to any `Provider` from `@pure-agent/ai` (#28, #30, #31).
+- Notices: `agent.notice()` and a `notice` input add context for the model's next turn as a logged `notice`
+  event, appended to the last user message, so the request prefix stays byte-stable; a test holds every request
+  to that.
+- Tools may return text and image blocks (`ToolOutput`); `outputText` shows one as text.
+- Hooks: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop` and
+  `SessionEnd` (`agent.end()`). They may refuse, rewrite, ask or add context, never approve; refusing hooks
+  run in order, a failure is logged and ignored unless `onFailure: "block"`, Stop keeps a run going at most 8
+  times in a row. Sub-agents inherit them; replays apply the logged effects. `commandHook()` runs Claude
+  Code-style hook commands. New: the `hook` log event, the `blocked` stop reason, `opts.ask` for gates.
 
 ### Changed
 

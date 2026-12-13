@@ -37,14 +37,16 @@ Durable events are part of the conversation log and are saved in the session fil
 | `text` | Live | `delta` | A piece of the model's answer |
 | `model_response` | Durable | `message` | The whole model turn, in the Anthropic Messages format (`content`, `stop_reason`, `usage`) |
 | `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
-| `approval_request` | Live | `id`, `name`, `input`, `permission` | The call waits for an answer (`--rpc` only) |
+| `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it |
+| `hook` | Durable | `event`, `name`, `id`, `block?`, `ask?`, `input?`, `context?`, `failed?` | What a hook did: refused, asked, rewrote the input, added context, or failed |
 | `approval` | Durable | `id`, `allow`, `reason?` | The answer, from `--allow`, the mode, or the client |
-| `tool_result` | Durable | `id`, `name`, `output`, `isError` | What the tool returned to the model |
+| `tool_result` | Durable | `id`, `name`, `output`, `isError` | What the tool returned to the model: a string, or text and image blocks |
+| `notice` | Durable | `content`, `source?` | Context the harness added for the model before its next turn |
 | `retry` | Live | `reason` | A request failed and is being retried |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
 | `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
 
-`stopReason` is `end_turn`, `max_tokens`, `max_turns`, `refusal` or `interrupted`. `result` is the text of
+`stopReason` is `end_turn`, `max_tokens`, `max_turns`, `refusal`, `interrupted` or `blocked` (a hook refused the prompt). `result` is the text of
 the last answer that had text. `usage` has `inputTokens`, `outputTokens`, `cacheReadTokens` and
 `cacheWriteTokens`.
 

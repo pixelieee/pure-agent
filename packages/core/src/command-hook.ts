@@ -1,0 +1,167 @@
+// Command hooks: a hook that runs a program on this machine and speaks Claude Code's hook protocol, so hook
+// scripts written for Claude Code work here. Input is JSON on stdin; the answer is the exit code plus stdout.
+// Field names are Claude Code's; tool names and input keys are pure's (shell.command, edit.old_text).
+import { spawn } from "node:child_process";
+import type { Hook, HookInput, HookResult } from "./hooks.js";
+import { killTree, running, track } from "./local.js";
+
+const IS_WINDOWS = process.platform === "win32";
+/** Bytes kept of stdout and of stderr each. */
+const CAPTURE = 1024 * 1024;
+
+export interface CommandHookSpec {
+  /** A string runs in `shell`; an array runs the program directly, without a shell. */
+  command: string | string[];
+  /** Default: the hook input's cwd. */
+  cwd?: string;
+  /** Added to this process's environment. */
+  env?: Record<string, string>;
+  /** For a string command. Default "sh" on POSIX, "powershell" on Windows. */
+  shell?: "sh" | "bash" | "powershell" | "cmd";
+  /** Extra stdin fields, such as Claude Code's `session_id` and `transcript_path`. */
+  fields?: Record<string, unknown>;
+}
+
+const textOf = (content: unknown): string =>
+  typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content.flatMap((b) => (b?.type === "text" ? [String(b.text)] : [])).join("\n")
+      : "";
+
+/** The JSON a command reads on stdin. */
+export function wireInput(input: HookInput, fields: Record<string, unknown> = {}): Record<string, unknown> {
+  const nested = input.agent.includes("/");
+  return {
+    ...fields,
+    hook_event_name: input.event === "Stop" && nested ? "SubagentStop" : input.event,
+    cwd: input.cwd,
+    agent_id: input.agent,
+    ...(input.source ? { source: input.source } : {}),
+    ...(input.prompt !== undefined ? { prompt: textOf(input.prompt) } : {}),
+    ...(input.call ? { tool_name: input.call.name, tool_input: input.call.input, tool_use_id: input.call.id } : {}),
+    ...(input.event === "PostToolUse" ? { tool_response: input.output ?? "" } : {}),
+    ...(input.event === "PostToolUseFailure" ? { error: input.output ?? "" } : {}),
+    ...(input.event === "Stop" ? { stop_hook_active: input.stopHookActive === true, last_assistant_message: input.lastMessage ?? "" } : {}),
+    ...(input.reason !== undefined ? { reason: input.reason } : {}),
+  };
+}
+
+const GATE = new Set(["UserPromptSubmit", "PreToolUse", "Stop"]);
+const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+
+/**
+ * A command's answer as a HookResult, by Claude Code's rules:
+ * - exit 2 refuses (stderr is the reason); after a tool runs, stderr goes to the model instead;
+ * - any other non-zero exit is a failure of the hook;
+ * - exit 0 with JSON on stdout: `decision: "block"` + `reason`, `continue: false` + `stopReason`, and
+ *   `hookSpecificOutput` with `permissionDecision` ("deny", "ask"; "allow" is no opinion: hooks never approve),
+ *   `permissionDecisionReason`, `updatedInput`, `additionalContext`;
+ * - exit 0 with plain text: context for UserPromptSubmit and SessionStart, ignored otherwise.
+ */
+export function parseAnswer(event: HookInput["event"], code: number | null, stdout: string, stderr: string): HookResult {
+  const after = event === "PostToolUse" || event === "PostToolUseFailure";
+  if (code === 2) {
+    const reason = stderr.trim() || "Blocked by a hook (exit code 2).";
+    return GATE.has(event) ? { block: reason } : after ? { context: reason } : undefined;
+  }
+  if (code !== 0) {
+    const first = stderr.trim().split("\n")[0];
+    throw new Error(`exited with code ${code ?? "(killed)"}${first ? `: ${first}` : ""}`);
+  }
+  const out = stdout.trim();
+  if (!out.startsWith("{")) return out && (event === "UserPromptSubmit" || event === "SessionStart") ? { context: out } : undefined;
+  let j: Record<string, unknown>;
+  try {
+    j = JSON.parse(out);
+  } catch {
+    throw new Error("printed output that starts with { but is not JSON");
+  }
+  const specific = (j.hookSpecificOutput && typeof j.hookSpecificOutput === "object" ? j.hookSpecificOutput : {}) as Record<string, unknown>;
+  const r: NonNullable<Exclude<HookResult, void>> = {};
+  const context = str(specific.additionalContext);
+  if (context) r.context = context;
+  if (j.decision === "block") {
+    const reason = str(j.reason) ?? "Blocked by a hook.";
+    if (GATE.has(event)) r.block = reason;
+    else if (after) r.context = [r.context, reason].filter(Boolean).join("\n");
+  }
+  if (j.continue === false && event !== "Stop" && GATE.has(event)) r.block ??= str(j.stopReason) ?? "Stopped by a hook.";
+  if (event === "PreToolUse") {
+    const why = str(specific.permissionDecisionReason) ?? str(j.reason);
+    if (specific.permissionDecision === "deny") r.block ??= why ?? "Denied by a hook.";
+    else if (specific.permissionDecision === "ask") r.ask = why ?? "A hook asked for approval.";
+    if (specific.updatedInput !== undefined) r.input = specific.updatedInput;
+  }
+  return Object.keys(r).length ? r : undefined;
+}
+
+function argv(spec: CommandHookSpec): [string, string[]] {
+  if (Array.isArray(spec.command)) {
+    if (!spec.command.length || typeof spec.command[0] !== "string") throw new TypeError("A command hook needs a program to run.");
+    return [spec.command[0], spec.command.slice(1)];
+  }
+  const shell = spec.shell ?? (IS_WINDOWS ? "powershell" : "sh");
+  if (shell === "powershell") return ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", spec.command]];
+  if (shell === "cmd") return ["cmd.exe", ["/d", "/s", "/c", spec.command]];
+  return [shell === "bash" ? "bash" : "/bin/sh", ["-c", spec.command]];
+}
+
+/** Run a command with JSON on stdin; resolves with its exit code and output, killing it (and its children) on abort. */
+function runCommand(
+  spec: CommandHookSpec,
+  cwd: string,
+  stdin: string,
+  signal: AbortSignal,
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const [cmd, args] = argv(spec);
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new Error("interrupted"));
+    const child = spawn(cmd, args, {
+      cwd,
+      env: spec.env ? { ...process.env, ...spec.env } : process.env,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    const pid = child.pid;
+    if (pid !== undefined) track(pid);
+    let stdout = "";
+    let stderr = "";
+    const keep = (prev: string, d: Buffer) => (prev.length >= CAPTURE ? prev : prev + d.toString("utf8").slice(0, CAPTURE - prev.length));
+    child.stdout.on("data", (d: Buffer) => (stdout = keep(stdout, d)));
+    child.stderr.on("data", (d: Buffer) => (stderr = keep(stderr, d)));
+    child.stdin.on("error", () => {}); // a hook that doesn't read its input
+    child.stdin.end(stdin);
+    let done = false;
+    const finish = (err: Error | null, code: number | null = null) => {
+      if (done) return;
+      done = true;
+      signal.removeEventListener("abort", onAbort);
+      if (pid !== undefined) running.delete(pid);
+      child.stdout.destroy();
+      child.stderr.destroy();
+      if (err) reject(err);
+      else resolve({ code, stdout, stderr });
+    };
+    const onAbort = () => {
+      if (pid !== undefined) killTree(pid, () => child.kill("SIGKILL"));
+      else child.kill("SIGKILL");
+      finish(new Error("stopped"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    child.on("error", (err) => finish(new Error(`could not start: ${err.message}`)));
+    child.on("close", (code) => finish(null, code));
+  });
+}
+
+/**
+ * A hook that runs a command and speaks Claude Code's hook protocol. Use it as a Hook's `run`:
+ * `{ event: "PreToolUse", matcher: "shell", run: commandHook({ command: "./check.sh" }) }`.
+ */
+export function commandHook(spec: CommandHookSpec): Hook["run"] {
+  argv(spec); // a bad spec fails when the hook is made, not when it first fires
+  return async (input, signal) => {
+    const { code, stdout, stderr } = await runCommand(spec, spec.cwd ?? input.cwd, JSON.stringify(wireInput(input, spec.fields)), signal);
+    return parseAnswer(input.event, code, stdout, stderr);
+  };
+}

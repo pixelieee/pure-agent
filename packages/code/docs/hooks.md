@@ -1,0 +1,94 @@
+# Hooks
+
+Hooks run your commands at fixed points of a session. They can refuse a prompt or a tool call, rewrite a
+call's input, ask you before a call runs, keep a task going, or give the model context. They cannot approve
+anything: a hook only ever tightens what [permissions](permissions-and-security.md) allow.
+
+The format is Claude Code's, so most hooks written for it work as they are.
+
+## Where hooks come from
+
+| File | Runs |
+|---|---|
+| `~/.pure/config.json` | Yes |
+| `.pure/config.json` in the project | Only after you approve it with `/hooks approve`, or with `--trust-hooks` for one run |
+| `.claude/settings.json` in the project | Never. `/hooks` lists them so you can copy the ones you want |
+
+An approval belongs to one hook in one project, and it is bound to a hash of the hook and of the script
+files it names inside the project. If the hook or one of those scripts changes, it waits for approval again.
+Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pure says so when it starts.
+
+`--no-hooks` runs no hooks at all. Hooks also never run inside a pure started by a hook (`PURE_HOOK_DEPTH`).
+
+## Format
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard.sh" }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "Edit|Write", "hooks": [{ "type": "command", "command": ["npx", "prettier", "--check", "."], "timeout": 30 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "npm test --silent", "onFailure": "block" }] }
+    ]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `matcher` | Which calls: a tool name, `a\|b`, or a regular expression matched against the whole name. Claude Code's names (`Bash`, `Read`, `Edit`, `MultiEdit`, `Write`, `Glob`, `Grep`, `LS`) are read as pure's (`shell`, `read`, `edit`, `write`, `glob`, `grep`, `ls`) when the matcher is a name or a list; a regular expression is used as written. For `SessionStart` it matches `startup` or `resume`; for `SessionEnd`, the reason |
+| `type` | `command`. Other types are reported and skipped |
+| `command` | A string runs in a shell (`sh`, or PowerShell on Windows); a list runs the program directly |
+| `shell` | `sh`, `bash`, `powershell` or `cmd`, for a string command |
+| `timeout` | Seconds, 1 to 600. Default 60 |
+| `onFailure` | `continue` (default) ignores a hook that fails; `block` treats a failure as a refusal |
+| `name` | Shown when the hook fails or refuses |
+
+Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` set to it.
+
+## Events
+
+| Event | When | What the command can do |
+|---|---|---|
+| `SessionStart` | Before the first task of a conversation | Print context for the model |
+| `UserPromptSubmit` | Before your prompt reaches the model | Refuse it (exit 2): the task stops and nothing is sent. Print context |
+| `PreToolUse` | Before a tool call is approved and run, for every tool, reading ones too | Refuse it, rewrite its input, ask you first, add context |
+| `PostToolUse` | After a call succeeded | Add context (exit 2 sends stderr to the model) |
+| `PostToolUseFailure` | After a call failed | The same |
+| `Stop` | When the model finishes | Keep it going (exit 2, or `decision: "block"`), at most 8 times in a row |
+| `SubagentStop` | When a sub-agent finishes | The same, for the sub-agent |
+| `SessionEnd` | On `/new`, `/resume` and when pure exits | Clean up; all of them together get 1.5 seconds |
+
+## Input and answers
+
+A command reads one JSON object on stdin: `hook_event_name`, `cwd`, `session_id`, `transcript_path`,
+`agent_id` (`agent`, or a sub-agent's path), and by event `prompt`, `tool_name`, `tool_input`,
+`tool_use_id`, `tool_response` or `error`, `stop_hook_active`, `last_assistant_message`, `source`, `reason`.
+Tool names and input keys are pure's: `shell` with `command`, `edit` with `path`, `old_text`, `new_text`.
+
+It answers with its exit code and output:
+
+| Answer | Meaning |
+|---|---|
+| Exit 0, no output | No opinion |
+| Exit 0, plain text | Context, for `UserPromptSubmit` and `SessionStart` |
+| Exit 2 | Refuse, with stderr as the reason |
+| Any other exit, a timeout, or output that starts with `{` but is not JSON | The hook failed: shown, then ignored unless `onFailure` is `block` |
+| Exit 0, JSON | `hookSpecificOutput.permissionDecision`: `deny` refuses, `ask` asks you, `allow` is no opinion. `permissionDecisionReason`, `updatedInput` (a new tool input, checked again), `additionalContext`, `decision: "block"` with `reason`, `continue: false` with `stopReason` |
+
+What a hook adds for the model arrives as a `<notice source="hook">` block in the next message, at most
+10,000 characters. What a hook did (refused, asked, rewrote, added context, failed) is saved in the session
+log; a failed or refusing hook is also shown in the transcript.
+
+When several hooks match, the ones that can refuse (`UserPromptSubmit`, `PreToolUse`, `Stop`) run one at a
+time in the order of the files and the lists, each on the input as rewritten so far; the first refusal
+ends the chain. The others run at the same time.
+
+## /hooks
+
+`/hooks` lists every hook with its file and whether it runs, waits for approval, or is only listed.
+`/hooks approve` approves the project's waiting hooks.

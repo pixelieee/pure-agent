@@ -3,8 +3,10 @@
 export { Agent, defaultSystemPrompt, type AgentOptions, type StreamOptions } from "./agent.js";
 export { DEFAULT_MODEL } from "@pure-agent/ai";
 export { Channel } from "./channel.js";
+export { commandHook, type CommandHookSpec } from "./command-hook.js";
+export { HOOK_EVENTS, HOOK_LIMITS, type Hook, type HookEvent, type HookInput, type HookRecord, type HookResult } from "./hooks.js";
 export { LocalExecutor, type LocalExecutorOptions } from "./local.js";
-export { apply, fold, fromJSONL, toJSONL } from "./log.js";
+export { apply, fold, fromJSONL, outputText, toJSONL } from "./log.js";
 export * from "./tools/index.js";
 export { globToRegExp, matchesGlob, pathOf, relPath, truncate, walk } from "./tools/util.js";
 export * from "./types.js";

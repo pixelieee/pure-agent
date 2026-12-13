@@ -99,6 +99,7 @@ tool cards show their first lines or all of the output.
 
 Before an edit, a write or a shell command, the prompt takes the input's place. A command is shown
 with syntax colours; an edit or write is shown as a diff with the file's line numbers.
+For an edit with `replace_all`, the diff includes every match in the file.
 
 ```
 Run this command?

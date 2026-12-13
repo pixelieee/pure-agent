@@ -161,6 +161,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
     } else if (!(await runCommand(ctx, lineOut, parsed.name, parsed.arg))) break;
   }
   ctx.lines.close();
+  await ctx.session.end("exit");
   farewell(ctx);
   process.exit(0);
 }
@@ -287,9 +288,10 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       ...(firstRun ? { firstRun: { home: pureHome() } } : {}),
     },
   );
-  ctx.approve = (call, tool) => ui.gate(tool.permission, call);
+  ctx.approve = (call, tool, _signal, opts) => ui.gate(tool.permission, call, opts?.ask);
   void session.models();
   await ui.start();
+  await session.end("exit");
   farewell(ctx);
   process.exit(0);
 }

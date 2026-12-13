@@ -22,6 +22,7 @@ import { fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } f
 import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTools } from "./cli/args.js";
 import { loadCredentials } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
+import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
 import { pureHome } from "./config/paths.js";
 import { selectProvider } from "./config/providers.js";
 import { loadConfig } from "./config/settings.js";
@@ -158,7 +159,9 @@ const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && proc
 
 /** What the modes share (see modes/context.ts); made once the session exists. */
 let context: ModeContext | undefined;
-const canUseTool: CanUseTool = (call, tool, signal) => (allowed.has(tool.permission) ? true : context!.approve(call, tool, signal));
+// A hook's "ask" always goes to the person (or is denied without one), whatever --allow says.
+const canUseTool: CanUseTool = (call, tool, signal, opts) =>
+  !opts?.ask && allowed.has(tool.permission) ? true : context!.approve(call, tool, signal, opts);
 
 /** Ctrl+C: interrupt the running task, or quit. */
 function onInterrupt() {
@@ -172,6 +175,27 @@ process.on("SIGINT", onInterrupt);
 
 // ---------- agent ----------
 
+// Hooks: the user's run; the project's once approved (/hooks), or with --trust-hooks for this run. None inside a
+// hook's own pure (PURE_HOOK_DEPTH), so a hook that runs pure can't loop.
+const projectDir = path.resolve(opt.cwd ?? ".");
+const warn = (msg: string) => process.stderr.write(`pure: ${msg}\n`);
+const hookDefs = opt["no-hooks"] || process.env.PURE_HOOK_DEPTH ? [] : loadHooks(pureHome(), projectDir, warn);
+const hooks = hookSet(hookDefs, {
+  home: pureHome(),
+  projectDir,
+  approvals: new HookApprovals(path.join(pureHome(), "hook-approvals.json")),
+  trustProject: opt["trust-hooks"],
+  fields: () => ({
+    session_id: session?.id ?? "",
+    transcript_path: opt.session ? path.resolve(opt.session) : session?.id ? store.file(session.id) : "",
+  }),
+});
+const pendingHooks = hookDefs.filter((d) => hooks.status(d) === "pending").length;
+if (pendingHooks)
+  warn(
+    `${pendingHooks} hook${pendingHooks === 1 ? "" : "s"} in .pure/config.json ${pendingHooks === 1 ? "is" : "are"} not approved and won't run · ${interactiveTTY ? "/hooks reviews them" : "--trust-hooks runs them for this run"}`,
+  );
+
 // Commands don't inherit variables that look like secrets (see LocalExecutor), except these.
 const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
 
@@ -179,7 +203,16 @@ let session: AgentSession;
 try {
   const executor = passEnv.length ? new LocalExecutor(opt.cwd ?? process.cwd(), { passSecrets: passEnv }) : undefined;
   session = new AgentSession({
-    agent: { system, tools, cwd: opt.cwd, ...(executor ? { executor } : {}), maxTurns, canUseTool, showThinking: !opt["no-thinking"] },
+    agent: {
+      system,
+      tools,
+      cwd: opt.cwd,
+      ...(executor ? { executor } : {}),
+      maxTurns,
+      canUseTool,
+      showThinking: !opt["no-thinking"],
+      ...(hooks.hooks.length ? { hooks: hooks.hooks } : {}),
+    },
     provider: providerName,
     api: provider,
     providerWhy,
@@ -212,6 +245,7 @@ const ctx: ModeContext = (context = {
   approve: () => false,
   renderer: new PrettyRenderer("agent"),
   lines: new LineInput(onInterrupt),
+  hooks,
 });
 if (interactiveTTY) ctx.approve = askOnLine(ctx);
 
