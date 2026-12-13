@@ -1,0 +1,203 @@
+// One MCP server: connecting (with the era fallback), its last good tool list, reconnects and calls.
+import { Client, SdkError, SdkErrorCode, StreamableHTTPClientTransport, type Tool as McpTool } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { ToolError } from "@pure-agent/core";
+import { type McpScope, type McpServerConfig, seconds } from "./config.js";
+import { serverEnv } from "./env.js";
+import type { CallResult } from "./result.js";
+
+/** Where a server is: "disconnected" keeps its last tool list, and the next call reconnects. */
+export type McpState = "connecting" | "ready" | "failed" | "disconnected" | "disabled" | "closed";
+
+type Mode = "legacy" | "auto" | { pin: string };
+
+const STDERR_TAIL = 2000;
+/** Crash guard: this many failed connects within the window refuse new attempts for the window. */
+const GUARD_FAILURES = 5;
+const GUARD_MS = 30_000;
+/** Backoff between attempts after a failure: 1 s, doubling, at most 30 s. */
+const BACKOFF_MS = [1000, 30_000] as const;
+const CALL_CAP_MS = 3_600_000;
+const CLOSE_MS = 5000;
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** Race `p` against `ms`; on timeout, `onTimeout` runs and the promise rejects. */
+function within<T>(p: Promise<T>, ms: number, what: string, onTimeout: () => void): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    p,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        onTimeout();
+        reject(new Error(`${what} timed out after ${ms / 1000} s`));
+      }, ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+export interface ConnectionOptions {
+  scope: McpScope;
+  cwd?: string;
+  client: { name: string; version: string };
+  /** Called when the state or the tool list changes. */
+  changed(): void;
+}
+
+/** One server's connection. The hub owns it; it never throws past connect() and call(). */
+export class Connection {
+  state: McpState;
+  error?: string;
+  tools: McpTool[] = [];
+  instructions?: string;
+  /** The negotiated protocol version, once connected. */
+  protocol?: string;
+  /** Environment variables the declaration set but a project server may not (see serverEnv). */
+  dropped: string[] = [];
+  private client?: Client;
+  private pending?: Promise<void>;
+  private stderr = "";
+  private failures: number[] = [];
+  private nextAttempt = 0;
+  private streak = 0;
+
+  constructor(
+    readonly name: string,
+    readonly config: McpServerConfig,
+    private readonly opts: ConnectionOptions,
+  ) {
+    this.state = config.enabled === false ? "disabled" : "connecting";
+  }
+
+  get transport(): "stdio" | "http" {
+    return this.config.url ? "http" : "stdio";
+  }
+
+  /** Connect, or join the attempt in progress. Rejects with a message fit for the model. */
+  connect(): Promise<void> {
+    if (this.state === "disabled" || this.state === "closed") return Promise.reject(new ToolError(`The MCP server ${this.name} is ${this.state}.`));
+    this.pending ??= this.open().finally(() => {
+      this.pending = undefined;
+    });
+    return this.pending;
+  }
+
+  private async open(): Promise<void> {
+    const now = Date.now();
+    this.failures = this.failures.filter((t) => now - t < GUARD_MS);
+    if (this.failures.length >= GUARD_FAILURES)
+      throw new ToolError(
+        `The MCP server ${this.name} failed ${GUARD_FAILURES} times in ${GUARD_MS / 1000} s; not retrying yet. Last error: ${this.error}`,
+      );
+    if (now < this.nextAttempt)
+      throw new ToolError(`The MCP server ${this.name} is unavailable (${this.error}); retrying in ${Math.ceil((this.nextAttempt - now) / 1000)} s.`);
+    this.set("connecting");
+    const c = this.config;
+    const first: Mode =
+      c.protocol === "legacy" ? "legacy" : c.protocol === "2026-07-28" ? { pin: "2026-07-28" } : this.transport === "stdio" ? "legacy" : "auto";
+    const second: Mode | undefined = c.protocol && c.protocol !== "auto" ? undefined : this.transport === "stdio" ? "auto" : "legacy";
+    try {
+      try {
+        await this.handshake(first);
+      } catch (err) {
+        if (!second) throw err;
+        await this.handshake(second);
+      }
+      const list = await within(this.client!.listTools(), seconds(c.timeouts?.listSec, 30), "tools/list", () => {});
+      this.tools = list.tools;
+      this.instructions = this.client!.getInstructions() || undefined;
+      this.protocol = this.client!.getNegotiatedProtocolVersion();
+      this.error = undefined;
+      this.streak = 0;
+      this.set("ready");
+    } catch (err) {
+      this.failures.push(Date.now());
+      this.nextAttempt = Date.now() + Math.min(BACKOFF_MS[1], BACKOFF_MS[0] * 2 ** this.streak++);
+      const tail = this.stderr.trim().split("\n").slice(-3).join(" | ");
+      this.error = `${message(err)}${tail ? ` (stderr: ${tail})` : ""}`;
+      await this.drop();
+      // Keep the last good tool list: the server may come back.
+      this.set(this.tools.length ? "disconnected" : "failed");
+      throw new ToolError(`The MCP server ${this.name} is unavailable: ${this.error}`);
+    }
+  }
+
+  private async handshake(mode: Mode): Promise<void> {
+    await this.drop();
+    const c = this.config;
+    const client = new Client(this.opts.client, {
+      versionNegotiation: { mode },
+      logger: {},
+      listChanged: {
+        tools: {
+          debounceMs: 300,
+          onChanged: (err, tools) => {
+            if (this.client !== client || err || !tools) return;
+            this.tools = tools;
+            this.opts.changed();
+          },
+        },
+      },
+    });
+    client.onclose = () => {
+      if (this.client !== client) return;
+      this.client = undefined;
+      if (this.state === "ready") this.set("disconnected");
+    };
+    client.onerror = () => {};
+    let transport: StdioClientTransport | StreamableHTTPClientTransport;
+    if (c.url) {
+      transport = new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: c.headers ?? {} } });
+    } else {
+      const { env, dropped } = serverEnv(c.env, this.opts.scope);
+      this.dropped = dropped;
+      const stdio = new StdioClientTransport({ command: c.command!, args: c.args ?? [], env, cwd: c.cwd ?? this.opts.cwd, stderr: "pipe" });
+      this.stderr = "";
+      stdio.stderr?.on("data", (d: Buffer) => {
+        this.stderr = (this.stderr + d.toString("utf8")).slice(-STDERR_TAIL);
+      });
+      transport = stdio;
+    }
+    this.client = client;
+    await within(client.connect(transport), seconds(c.timeouts?.connectSec, 30), "connect", () => {
+      void client.close().catch(() => {});
+    });
+  }
+
+  /** Call a tool. Never retried: a call that may have reached the server is not sent again. */
+  async call(tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<CallResult> {
+    if (this.state !== "ready" || !this.client) await this.connect();
+    const client = this.client!;
+    const callMs = seconds(this.config.timeouts?.callSec, 300);
+    try {
+      return (await client.callTool(
+        { name: tool, arguments: args },
+        { signal, timeout: callMs, resetTimeoutOnProgress: true, maxTotalTimeout: Math.max(callMs, CALL_CAP_MS), onprogress: () => {} },
+      )) as CallResult;
+    } catch (err) {
+      if (signal.aborted) throw new ToolError("Cancelled: the user interrupted.");
+      if (err instanceof SdkError && err.code === SdkErrorCode.RequestTimeout)
+        throw new ToolError(`The MCP server ${this.name} did not answer within ${callMs / 1000} s; the call was cancelled.`);
+      if (err instanceof SdkError && (err.code === SdkErrorCode.ConnectionClosed || err.code === SdkErrorCode.NotConnected))
+        throw new ToolError(`The MCP server ${this.name} disconnected during the call; it may or may not have run. Check before calling it again.`);
+      throw new ToolError(`The MCP server ${this.name} returned an error: ${message(err)}`);
+    }
+  }
+
+  /** Close for good: the process ends (stdio) or the session is closed (HTTP), within 5 s. */
+  async close(): Promise<void> {
+    await this.drop();
+    this.set("closed");
+  }
+
+  private async drop(): Promise<void> {
+    const client = this.client;
+    this.client = undefined;
+    if (client) await within(client.close(), CLOSE_MS, "close", () => {}).catch(() => {});
+  }
+
+  private set(state: McpState): void {
+    this.state = state;
+    this.opts.changed();
+  }
+}

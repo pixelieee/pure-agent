@@ -1,0 +1,208 @@
+// McpHub: every MCP server of a process, served to agents as deferred tools (and, for some, declared tools).
+import { type DeferredEntry, type DeferredTools, type Permission, type Tool, type ToolContext, ToolError } from "@pure-agent/core";
+import { checkServer, type McpScope, type McpServerConfig, mcpToolName } from "./config.js";
+import { Connection, type McpState } from "./connection.js";
+import { type Spill, toOutput } from "./result.js";
+
+/** The hints a server gives about a tool. Shown, never trusted: only `autoApprove` turns one into an approval. */
+export interface McpToolAnnotations {
+  title?: string;
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
+
+/** A server's tool as an agent tool, with where it comes from. */
+export interface McpTool extends Tool<Record<string, unknown>> {
+  server: string;
+  /** The tool's own name on its server. */
+  tool: string;
+  /** "mcp:<server>", as in the catalog. */
+  source: string;
+  annotations?: McpToolAnnotations;
+}
+
+export interface McpServerStatus {
+  name: string;
+  scope: McpScope;
+  state: McpState;
+  transport: "stdio" | "http";
+  /** Tools listed (the last good list while disconnected). */
+  tools: number;
+  error?: string;
+  protocol?: string;
+  /** Environment variables the declaration set that a project server may not. */
+  droppedEnv?: string[];
+}
+
+export interface McpHubOptions {
+  /** Each server's scope (default "user"). */
+  scopes?: Record<string, McpScope>;
+  /** Working directory for stdio servers without their own. Default: this process's. */
+  cwd?: string;
+  /** Saves an output over 20,000 characters and returns its path; without it, long output is only cut. */
+  spill?: (text: string, tool: { server: string; tool: string }) => Promise<string>;
+  /** How this client introduces itself. */
+  client?: { name: string; version: string };
+}
+
+const INSTRUCTIONS = 2000;
+
+/**
+ * The MCP servers of one process. Starts them in parallel; a server that fails never fails the others. Its
+ * `list()`/`get()` serve the tools of every server that has connected (the last good list through a disconnect)
+ * as deferred tools for `AgentOptions.deferred`. Share one hub between an agent, its forks and its sub-agents.
+ */
+export class McpHub implements DeferredTools {
+  private readonly servers = new Map<string, Connection>();
+  private readonly listeners = new Set<() => void>();
+  private readonly declared = new Set<string>();
+  private toolMap = new Map<string, McpTool>();
+  private dirty = true;
+  private started?: Promise<void>;
+
+  constructor(
+    servers: Record<string, McpServerConfig>,
+    private readonly opts: McpHubOptions = {},
+  ) {
+    for (const [name, config] of Object.entries(servers)) {
+      const scope = opts.scopes?.[name] ?? "user";
+      const conn = new Connection(name, config, {
+        scope,
+        cwd: opts.cwd,
+        client: opts.client ?? { name: "pure-agent", version: "0.1.0" },
+        changed: () => this.changed(),
+      });
+      const problems = checkServer(name, config);
+      if (problems.length) {
+        conn.state = "failed";
+        conn.error = problems.join("; ");
+      }
+      this.servers.set(name, conn);
+    }
+  }
+
+  /** Connect every enabled server, in parallel. Resolves when all have connected or failed; never rejects. */
+  start(): Promise<void> {
+    this.started ??= Promise.allSettled([...this.servers.values()].filter((s) => s.state === "connecting").map((s) => s.connect())).then(() => {});
+    return this.started;
+  }
+
+  /** Wait for start() up to `ms` (the first prompt's grace period: 2,000 ms in Pure Code). */
+  async ready(ms: number): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([this.start(), new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
+    clearTimeout(timer);
+  }
+
+  /** The deferred tools: every listed tool not declared through directTools(). */
+  list(): readonly DeferredEntry[] {
+    return [...this.tools().values()]
+      .filter((t) => !this.declared.has(t.name))
+      .map((t) => ({ name: t.name, description: t.description, source: t.source }));
+  }
+
+  get(name: string): McpTool | undefined {
+    return this.tools().get(name);
+  }
+
+  /** Guidance from connected servers that gave some, at most 2,000 characters each. */
+  instructions(): readonly { source: string; text: string }[] {
+    return [...this.servers.values()].flatMap((s) =>
+      s.instructions && (s.state === "ready" || s.state === "disconnected")
+        ? [{ source: `mcp:${s.name}`, text: s.instructions.slice(0, INSTRUCTIONS) }]
+        : [],
+    );
+  }
+
+  /**
+   * The tools of servers with `exposure: "direct"` that are listed now, to declare to the model (AgentOptions.tools).
+   * Call it once, before the first request: a direct server that connects later is served as deferred instead.
+   * A declared tool whose server drops it answers that it is unavailable.
+   */
+  directTools(): McpTool[] {
+    const out = [...this.tools().values()].filter((t) => this.servers.get(t.server)?.config.exposure === "direct");
+    for (const t of out) this.declared.add(t.name);
+    return out.map((t) => ({ ...t, run: (input, ctx) => (this.get(t.name) ?? unavailable(t)).run(input, ctx) }));
+  }
+
+  status(): McpServerStatus[] {
+    return [...this.servers.values()].map((s) => ({
+      name: s.name,
+      scope: this.opts.scopes?.[s.name] ?? "user",
+      state: s.state,
+      transport: s.transport,
+      tools: s.tools.length,
+      ...(s.error ? { error: s.error } : {}),
+      ...(s.protocol ? { protocol: s.protocol } : {}),
+      ...(s.dropped.length ? { droppedEnv: [...s.dropped] } : {}),
+    }));
+  }
+
+  /** Called on every change of a server's state or tools. Returns an unsubscribe function. */
+  onChange(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  /** Reconnect one server now (after an edit, or from /mcp). */
+  async reconnect(name: string): Promise<void> {
+    const s = this.servers.get(name);
+    if (!s) throw new Error(`No MCP server named ${name}.`);
+    await s.connect();
+  }
+
+  /** Stop every server (stdio processes end), within 5 s each. */
+  async close(): Promise<void> {
+    await Promise.allSettled([...this.servers.values()].map((s) => s.close()));
+  }
+
+  private changed(): void {
+    this.dirty = true;
+    for (const fn of this.listeners) fn();
+  }
+
+  /** Every listed tool by its model-facing name, rebuilt when a server's list or state changed. */
+  private tools(): Map<string, McpTool> {
+    if (!this.dirty) return this.toolMap;
+    const map = new Map<string, McpTool>();
+    for (const s of this.servers.values()) {
+      if (s.state !== "ready" && s.state !== "disconnected") continue;
+      for (const t of s.tools) {
+        const name = mcpToolName(s.name, t.name, new Set(map.keys()));
+        map.set(name, this.wrap(s, name, t));
+      }
+    }
+    this.toolMap = map;
+    this.dirty = false;
+    return map;
+  }
+
+  private wrap(s: Connection, name: string, t: Connection["tools"][number]): McpTool {
+    const annotations = t.annotations as McpToolAnnotations | undefined;
+    const auto = s.config.autoApprove ?? "none";
+    const permission: Permission = auto === "all" || (auto === "readOnly" && annotations?.readOnlyHint === true) ? "read" : "exec";
+    const spill: Spill | undefined = this.opts.spill && ((text) => this.opts.spill!(text, { server: s.name, tool: t.name }));
+    return {
+      name,
+      server: s.name,
+      tool: t.name,
+      source: `mcp:${s.name}`,
+      description: t.description ?? t.title ?? annotations?.title ?? "",
+      inputSchema: (t.inputSchema ?? { type: "object" }) as Tool["inputSchema"],
+      permission,
+      ...(annotations ? { annotations } : {}),
+      run: async (input: Record<string, unknown>, ctx: ToolContext) => toOutput(await s.call(t.name, input ?? {}, ctx.signal), spill),
+    };
+  }
+}
+
+function unavailable(t: McpTool): McpTool {
+  return {
+    ...t,
+    run: async () => {
+      throw new ToolError(`The MCP tool ${t.name} is no longer available from ${t.server}.`);
+    },
+  };
+}
