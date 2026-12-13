@@ -37,6 +37,25 @@ export const status: SlashCommand = {
           : count(u.context),
       );
     }
+    const ins = session.agent.log.filter((e) => e.type === "instructions");
+    if (ins.length) {
+      const files = new Map<string, number>();
+      for (const e of ins) {
+        if (e.reason === "start") files.clear();
+        for (const f of e.files) files.set(f.path, f.bytes);
+        for (const p of e.removed ?? []) files.delete(p);
+      }
+      const over = ins.at(-1)!.skipped.filter((s) => s.reason === "budget" || s.reason === "too-large").length;
+      const bytes = [...files.values()].reduce((a, b) => a + b, 0);
+      row(
+        out,
+        "AGENTS.md",
+        files.size
+          ? `${plural(files.size, "file")} ${c.gray(`· ${count(bytes)} bytes${over ? ` · ${over} over the budget, named only` : ""}`)}`
+          : c.gray("none"),
+      );
+      for (const p of files.keys()) out.print(`${" ".repeat(12)}${c.gray(safe(p))}`);
+    }
     row(out, "approvals", approvals(ctx));
   },
 };

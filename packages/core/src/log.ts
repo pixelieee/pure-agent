@@ -1,4 +1,5 @@
 import { isNotice, noticeBlock, type TextBlock, type ToolResultBlock } from "@pure-agent/ai";
+import { renderChange } from "./instructions.js";
 import type { LogEvent, Message, ToolOutput } from "./types.js";
 
 /** Apply one log event to the model-visible conversation (in place). */
@@ -31,6 +32,10 @@ export function apply(messages: Message[], ev: LogEvent): void {
     }
     case "notice":
       addNotice(messages, noticeBlock(ev.content, ev.source));
+      break;
+    case "instructions":
+      // The start snapshot lives in the system prompt (see Agent); a change is a notice.
+      if (ev.reason === "change") addNotice(messages, noticeBlock(renderChange(ev), "instructions"));
       break;
     case "hook":
       // A hook's context, and a Stop hook's reason to keep going, reach the model as notices.

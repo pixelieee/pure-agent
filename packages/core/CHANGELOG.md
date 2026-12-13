@@ -26,6 +26,9 @@ Not yet published.
   run in order, a failure is logged and ignored unless `onFailure: "block"`, Stop keeps a run going at most 8
   times in a row. Sub-agents inherit them; replays apply the logged effects. `commandHook()` runs Claude
   Code-style hook commands. New: the `hook` log event, the `blocked` stop reason, `opts.ask` for gates.
+- Instruction files: the `instructions` option and `agentsMd()`. `AGENTS.md` files are frozen into the system
+  prompt at the first run; edits arrive as notices; an `instructions` log event records each read. `end()`
+  also runs for an agent built from a log.
 
 ### Changed
 

@@ -81,6 +81,7 @@ A project file comes with the repository. It can set the permission mode, includ
 | `--resume <id>` | Continue a saved session: id, id prefix, or number from `/resume` |
 | `--max-turns <n>` | Max model turns per task (default 100) |
 | `--no-thinking` | Do not ask the provider for thinking |
+| `--no-context-files` | Read no [instruction files](instructions.md) (`AGENTS.md`, `CLAUDE.md`) |
 | `--no-hooks` | Run no [hooks](hooks.md) |
 | `--trust-hooks` | Run this project's hooks without approval, for this run only |
 | `--compat` / `--no-compat` | Force Anthropic compatible mode on or off |
@@ -145,6 +146,7 @@ Everything pure keeps is under `~/.pure` (or `PURE_HOME`):
 | Path | Contents |
 |---|---|
 | `config.json` | User settings |
+| `AGENTS.md` | Your own [instructions](instructions.md), in every project |
 | `hook-approvals.json` | The project [hooks](hooks.md) you approved, by project |
 | `credentials.json` | Keys (and endpoints set with `/provider`), only when you chose to save them in the first-run setup or `/provider` |
 | `history.jsonl` | Prompt history, one JSON string per line |

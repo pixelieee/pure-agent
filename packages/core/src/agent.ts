@@ -14,6 +14,7 @@ import {
   type HookRecord,
 } from "./hooks.js";
 import { LocalExecutor } from "./local.js";
+import { diffInstructions, renderInstructions, type InstructionFile, type InstructionLoader, type InstructionsRecord } from "./instructions.js";
 import { apply, fold, outputText } from "./log.js";
 import { coreTools } from "./tools/index.js";
 import {
@@ -69,6 +70,12 @@ export interface AgentOptions {
    * approval or add context; never approve. Inherited by fork() and by sub-agents run through asTool().
    */
   hooks?: Hook[];
+  /**
+   * Instruction files (see agentsMd()): loaded at the first run into the tail of the system prompt, where they
+   * stay for the conversation; edits found at a later run go in as notices. Inherited by fork(), which loads
+   * for its own executor. Default: none.
+   */
+  instructions?: InstructionLoader;
   /** Consecutive Stop-hook blocks per run before the run ends anyway. Default 8. */
   stopHookCap?: number;
   /** Stream summarized thinking as `thinking` events. Default true. */
@@ -175,7 +182,14 @@ export class Agent {
   private readonly options: AgentOptions;
   readonly provider: Provider;
   private readonly toolMap: Map<string, Tool>;
-  private readonly system: string;
+  private readonly baseSystem: string;
+  /** The system prompt: the base, plus the conversation's instruction snapshot once there is one. */
+  private system: string;
+  /** Instruction files in effect: the snapshot, with later changes applied. */
+  private readonly instructionFiles = new Map<string, InstructionFile>();
+  private instructionsStarted = false;
+  /** Recorded instruction events to apply instead of loading (replay), by the number of prompts before them. */
+  private readonly replayInstructions = new Map<number, InstructionsRecord>();
   private readonly entries: LogEvent[];
   private readonly messages: Message[];
   private readonly replayResponses: ModelMessage[];
@@ -202,13 +216,17 @@ export class Agent {
     if (this.toolMap.size !== this.tools.length) throw new Error("Tool names must be unique");
     this.executor = options.executor ?? new LocalExecutor(options.cwd);
     this.provider = options.provider ?? new AnthropicProvider({ client: options.client, compat: options.compat });
-    this.system = options.system ?? defaultSystemPrompt(this.executor);
+    this.baseSystem = this.system = options.system ?? defaultSystemPrompt(this.executor);
     checkHooks(options.hooks ?? []);
     this.entries = structuredClone(options.log ?? []);
     this.resumed = this.entries.length > 0;
+    for (const e of this.entries) if (e.type === "instructions") this.trackInstructions(e);
     this.messages = fold(this.entries);
     const replay = options.replay?.log ?? [];
+    let prompts = 0;
     for (const e of replay) {
+      if (e.type === "user") prompts++;
+      if (e.type === "instructions") this.replayInstructions.set(prompts, e);
       if (e.type !== "hook") continue;
       const key = `${e.event}|${e.id}`;
       this.replayHooks.set(key, [...(this.replayHooks.get(key) ?? []), e]);
@@ -237,6 +255,53 @@ export class Agent {
     this.notices.length = 0;
     this.started = false;
     this.resumed = false;
+    this.instructionFiles.clear();
+    this.instructionsStarted = false;
+    this.system = this.baseSystem;
+  }
+
+  /** Follow the instruction files in effect; the start snapshot sets the system prompt's tail. */
+  private trackInstructions(e: InstructionsRecord): void {
+    if (e.reason === "start") {
+      this.instructionFiles.clear();
+      this.instructionsStarted = true;
+      const tail = renderInstructions(e);
+      this.system = tail ? `${this.baseSystem}\n\n${tail}` : this.baseSystem;
+    }
+    for (const f of e.files) this.instructionFiles.set(f.path, f);
+    for (const p of e.removed ?? []) this.instructionFiles.delete(p);
+  }
+
+  /** At the start of a run: the snapshot on the first, a change record when files were edited since. */
+  private async loadInstructions(rt: Runtime): Promise<void> {
+    const loader = this.options.instructions;
+    if (!loader) return;
+    if (this.options.replay) {
+      const rec = this.replayInstructions.get(this.entries.filter((e) => e.type === "user").length);
+      if (rec) this.record(structuredClone(rec), rt);
+      return;
+    }
+    let now: Awaited<ReturnType<InstructionLoader>>;
+    try {
+      now = await loader(this.executor, rt.signal);
+    } catch (err) {
+      // A loader that fails never fails the run.
+      if (this.instructionsStarted) return;
+      now = { files: [], skipped: [{ path: `(loader: ${err instanceof Error ? err.message : String(err)})`, reason: "unreadable" }] };
+    }
+    if (!this.instructionsStarted) return this.record({ type: "instructions", reason: "start", files: now.files, skipped: now.skipped }, rt);
+    const diff = diffInstructions(this.instructionFiles, now);
+    if (diff.files.length || diff.removed.length)
+      this.record(
+        {
+          type: "instructions",
+          reason: "change",
+          files: diff.files,
+          skipped: now.skipped,
+          ...(diff.removed.length ? { removed: diff.removed } : {}),
+        },
+        rt,
+      );
   }
 
   /**
@@ -366,6 +431,7 @@ export class Agent {
   // -------------------------------------------------------------------------
 
   private record(ev: LogEvent, rt: Runtime): void {
+    if (ev.type === "instructions") this.trackInstructions(ev);
     this.entries.push(ev);
     apply(this.messages, structuredClone(ev));
     rt.emit(ev);
@@ -399,6 +465,7 @@ export class Agent {
       }
     }
     this.record({ type: "user", content: input }, rt);
+    await this.loadInstructions(rt);
     for (const r of prelude) this.record(r, rt);
     let stopBlocks = 0;
 

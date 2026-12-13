@@ -1,6 +1,7 @@
 // The agent's own types: executors, tools, runs and the log. Model-level types come from @pure-agent/ai.
 import type { Content, ImageBlock, ModelEvent, ModelMessage, TextBlock, ToolDefinition, Usage } from "@pure-agent/ai";
 import type { HookRecord } from "./hooks.js";
+import type { InstructionsRecord } from "./instructions.js";
 
 // Re-exported: they appear in this package's own signatures.
 export type {
@@ -153,6 +154,8 @@ export type LogEvent =
   | { type: "approval"; id: string; allow: boolean; reason?: string }
   /** What a hook did (see hooks.ts): refused, rewrote, asked, added context, or failed. */
   | HookRecord
+  /** Instruction files: the snapshot for the conversation (start), or files edited since (change). */
+  | InstructionsRecord
   | ({ type: "done" } & RunResult);
 
 /** Ephemeral events: streaming and progress, not part of the log. */

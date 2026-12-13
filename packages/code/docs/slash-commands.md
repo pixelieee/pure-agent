@@ -128,6 +128,7 @@ approvals   writes and commands ask first
 | `tokens` | Input (cache reads and writes included) and output tokens, over the conversation |
 | `cache` | The share of input tokens read from the provider's prompt cache |
 | `context` | The size of the last request, against the model's context window when known |
+| `AGENTS.md` | The [instruction files](instructions.md) in use, and how many were over the budget |
 | `approvals` | What `--allow` or `--yes` approves without asking, or "writes and commands ask first" |
 
 For Anthropic, `request` shows compatible mode when it is on, and `credentials` when none were found. The

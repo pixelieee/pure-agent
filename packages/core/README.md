@@ -99,6 +99,15 @@ const agent = new Agent({
   `additionalContext`, `decision: "block"`). `allow` is read as no opinion. A Stop in a sub-agent is sent as
   `SubagentStop`.
 
+### Instruction files
+
+`instructions: agentsMd()` gives the agent a project's `AGENTS.md` files: from the working directory up to the
+repository root (`CLAUDE.md` where a directory has no `AGENTS.md`), and the user's own file (`home`), in a
+32 KiB budget. They are read at the first run into the end of the system prompt and stay there, so the request
+prefix never changes; a file edited later is sent as an `instructions` notice at the next run, and a resumed
+log keeps its snapshot. Each read is an `instructions` log event. Any `InstructionLoader` works:
+`(executor, signal) => Promise<{ files, skipped }>`.
+
 ### A tool of your own
 
 ```ts
@@ -151,6 +160,7 @@ an error result; any other exception is a bug.
 | `executor` / `cwd` | A `LocalExecutor` at `cwd` (default `process.cwd()`) |
 | `canUseTool` | Allow every call; `"ask"` or a function to gate `write` and `exec` calls |
 | `hooks`, `stopHookCap` | None; 8 |
+| `instructions` | None. `agentsMd(opts?)` reads `AGENTS.md` files |
 | `maxTurns`, `maxTokens` | 100 model turns per run; 64000 output tokens per turn |
 | `log` | A log to resume from |
 | `replay` | A recorded log to replay, with recorded or re-executed tool results |
