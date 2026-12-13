@@ -18,12 +18,13 @@ import {
   type Provider,
   type ProviderName,
 } from "@pure-agent/ai";
-import { agentsMd, fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
+import { agentsMd, defaultSystemPrompt, fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
 import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTools } from "./cli/args.js";
 import { loadCredentials } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
 import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
 import { loadSkills } from "./config/skills.js";
+import { agentTool, BUILTIN_AGENTS, loadAgents } from "./session/agents.js";
 import { pureHome } from "./config/paths.js";
 import { selectProvider } from "./config/providers.js";
 import { loadConfig } from "./config/settings.js";
@@ -205,6 +206,10 @@ if (skills.diagnostics.length)
     `${skills.diagnostics.length} problem${skills.diagnostics.length === 1 ? "" : "s"} with skills · ${interactiveTTY ? "/skills shows them" : skills.diagnostics[0]}`,
   );
 
+// Sub-agents: the agent tool, unless --tools chose the tools. Built-ins, then .agents/agents/*.md files.
+const agentFiles = opt.tools === undefined ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
+for (const d of agentFiles.diagnostics) warn(d);
+
 // Commands don't inherit variables that look like secrets (see LocalExecutor), except these.
 const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
 
@@ -214,7 +219,17 @@ try {
   session = new AgentSession({
     agent: {
       system,
-      tools,
+      tools:
+        opt.tools === undefined
+          ? [
+              ...tools,
+              agentTool(
+                [...BUILTIN_AGENTS, ...agentFiles.agents],
+                () => session.agent,
+                () => system ?? defaultSystemPrompt(session.agent.executor),
+              ),
+            ]
+          : tools,
       cwd: opt.cwd,
       ...(executor ? { executor } : {}),
       maxTurns,

@@ -85,6 +85,15 @@ export interface AgentOptions {
   skills?: Skill[];
   /** The listing's budget, in tokens. Default 2,000 (8,000 characters); apps pass 2% of the window, 2,000 to 5,000. */
   skillBudgetTokens?: number;
+  /**
+   * How deep sub-agents may nest: an agent at this depth gets no tool that starts one (asTool() tools), and
+   * calling one is refused. Default 1: the top-level agent's sub-agents can't start their own. Set on the top level.
+   */
+  maxDepth?: number;
+  /** Sub-agents of the top-level agent running at once; more wait for a slot. Default 4. Set on the top level. */
+  maxConcurrent?: number;
+  /** A sub-agent's answer longer than this is cut to its end, with a marker. Default 32,000 characters. */
+  maxResultChars?: number;
   /** Consecutive Stop-hook blocks per run before the run ends anyway. Default 8. */
   stopHookCap?: number;
   /** Stream summarized thinking as `thinking` events. Default true. */
@@ -148,7 +157,52 @@ type Gate = CanUseTool | "ask";
 const GATES = Symbol("pure-agent.gates");
 /** The hooks of the agents above a tool call, outermost first: carried like the gates. */
 const HOOKS = Symbol("pure-agent.hooks");
-type GatedContext = ToolContext & { [GATES]?: readonly Gate[]; [HOOKS]?: readonly Hook[] };
+/** Where a tool call sits in a tree of agents: carried like the gates. */
+const SPAWN = Symbol("pure-agent.spawn");
+interface SpawnScope {
+  depth: number;
+  maxDepth: number;
+  limiter: Limiter;
+  report(child: NonNullable<RunResult["children"]>[number]): void;
+}
+type GatedContext = ToolContext & { [GATES]?: readonly Gate[]; [HOOKS]?: readonly Hook[]; [SPAWN]?: SpawnScope };
+const scopeOf = new WeakMap<object, SpawnScope>();
+
+/** At most `max` holders at once; the rest wait in order. */
+class Limiter {
+  private live = 0;
+  private readonly waiting: (() => void)[] = [];
+  constructor(private readonly max: number) {}
+  async acquire(signal: AbortSignal): Promise<() => void> {
+    if (this.live >= this.max)
+      await new Promise<void>((resolve, reject) => {
+        const go = () => {
+          signal.removeEventListener("abort", stop);
+          resolve();
+        };
+        const stop = () => {
+          this.waiting.splice(this.waiting.indexOf(go), 1);
+          reject(new ToolError("Cancelled: the user interrupted."));
+        };
+        this.waiting.push(go);
+        signal.addEventListener("abort", stop, { once: true });
+      });
+    else this.live++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.live--;
+    };
+  }
+}
+
+const limit = (v: number | undefined, fallback: number, min: number) =>
+  v !== undefined && Number.isFinite(v) && v >= min ? Math.floor(v) : fallback;
+const nestingError = (depth: number, max: number) =>
+  `Nesting limit reached (depth ${depth} of ${max}): a sub-agent can't start another. Do this task with your own tools.`;
 const gatesOf = new WeakMap<object, readonly Gate[]>();
 const hooksOf = new WeakMap<object, readonly Hook[]>();
 const callerHooks = (ctx: ToolContext): readonly Hook[] => (ctx as GatedContext)[HOOKS] ?? hooksOf.get(ctx.attach) ?? hooksOf.get(ctx.emit) ?? [];
@@ -181,6 +235,12 @@ interface Runtime {
   steers: Content[];
   approvals: Map<string, (decision: { allow: boolean; reason?: string }) => void>;
   children: Set<(input: Input) => void>;
+  /** 0 for the top level; and the tree's limits (see AgentOptions.maxDepth). */
+  depth: number;
+  maxDepth: number;
+  limiter: Limiter;
+  /** Sub-agents this run started, for its result. */
+  childRuns: NonNullable<RunResult["children"]>;
 }
 
 export class Agent {
@@ -213,6 +273,8 @@ export class Agent {
   private callerGates: readonly Gate[] = [];
   /** Hooks of the callers, likewise. */
   private callerHooks: readonly Hook[] = [];
+  /** Set by asTool() on the worker: its depth, and the limits of the tree it runs in. */
+  private parentScope?: { depth: number; maxDepth: number; limiter: Limiter };
   /** Recorded hook effects to apply instead of running hooks, by "<event>|<id>" (replay). */
   private readonly replayHooks = new Map<string, HookRecord[]>();
   /** Whether SessionStart has fired (and SessionEnd is due), and whether the log came from an earlier session. */
@@ -397,19 +459,43 @@ export class Agent {
         properties: { task: { type: "string", description: "The complete task, with all the context it needs." } },
         required: ["task"],
       },
+      spawns: true,
       run: async ({ task }, ctx) => {
-        const worker = this.fork();
-        worker.callerGates = callerGates(ctx);
-        worker.callerHooks = callerHooks(ctx);
-        const run = worker.stream(task, { signal: ctx.signal, path: `${ctx.agent}/${opts.name}#${++calls}` });
-        const detach = ctx.attach((input) => run.send(input));
+        const scope = (ctx as GatedContext)[SPAWN] ?? scopeOf.get(ctx.attach) ?? scopeOf.get(ctx.emit);
+        const depth = (scope?.depth ?? ctx.depth ?? 0) + 1;
+        const maxDepth = scope?.maxDepth ?? limit(this.options.maxDepth, 1, 0);
+        if (depth > maxDepth) throw new ToolError(nestingError(depth - 1, maxDepth));
+        const limiter = scope?.limiter ?? new Limiter(limit(this.options.maxConcurrent, 4, 1));
+        // Only the top level's sub-agents take a slot: one waiting on its own child would otherwise hold it forever.
+        const release = depth === 1 ? await limiter.acquire(ctx.signal) : () => {};
+        const path = `${ctx.agent}/${opts.name}#${++calls}`;
+        const event = (e: AgentEvent) => ctx.emit({ seq: 0, agent: path, time: Date.now(), event: e });
+        let detach = () => {};
         try {
+          const worker = this.fork(depth >= maxDepth ? { tools: this.tools.filter((t) => !t.spawns) } : {});
+          worker.callerGates = callerGates(ctx);
+          worker.callerHooks = callerHooks(ctx);
+          worker.parentScope = { depth, maxDepth, limiter };
+          const run = worker.stream(task, { signal: ctx.signal, path });
+          detach = ctx.attach((input) => run.send(input));
+          event({ type: "subagent_start", path, depth });
           for await (const env of run) ctx.emit(env);
           const r = await run.result;
-          const body = r.result || "(no text returned)";
-          return r.stopReason === "end_turn" ? body : `${body}\n\n[agent stopped: ${r.stopReason}]`;
+          scope?.report({ path, usage: r.usage, stopReason: r.stopReason });
+          event({ type: "subagent_end", path, stopReason: r.stopReason, usage: r.usage });
+          const max = limit(this.options.maxResultChars, 32_000, 100);
+          const fit = (s: string) =>
+            s.length <= max ? s : `[cut: the last ${max} of ${s.length} characters; the whole run is under ${path} in the log]\n${s.slice(-max)}`;
+          if (r.stopReason !== "end_turn")
+            throw new ToolError(
+              `The sub-agent stopped before it finished (${r.stopReason}).${r.result ? ` Its last text:\n${fit(r.result)}` : " It returned no text."}`,
+            );
+          if (r.result) return fit(r.result);
+          const calls_ = worker.log.filter((e) => e.type === "tool_result").length;
+          return `(The sub-agent returned no text: ${calls_} tool call${calls_ === 1 ? "" : "s"}, stop: end_turn.)`;
         } finally {
           detach();
+          release();
         }
       },
     };
@@ -444,6 +530,10 @@ export class Agent {
       steers: [],
       approvals: new Map(),
       children: new Set(),
+      depth: this.parentScope?.depth ?? 0,
+      maxDepth: this.parentScope?.maxDepth ?? limit(this.options.maxDepth, 1, 0),
+      limiter: this.parentScope?.limiter ?? new Limiter(limit(this.options.maxConcurrent, 4, 1)),
+      childRuns: [],
     };
 
     const send = (input: Input) => {
@@ -481,7 +571,9 @@ export class Agent {
     let turns = 0;
     let retries = 0;
     const finish = (stopReason: StopReason): RunResult => {
-      const r = { result, stopReason, turns, usage: { ...usage } };
+      const total = { ...usage };
+      for (const c of rt.childRuns) for (const k of Object.keys(total) as (keyof Usage)[]) total[k] += c.usage[k];
+      const r: RunResult = { result, stopReason, turns, usage: total, ...(rt.childRuns.length ? { children: [...rt.childRuns] } : {}) };
       this.record({ type: "done", ...r }, rt);
       return r;
     };
@@ -716,9 +808,13 @@ export class Agent {
         rt.children.add(send);
         return () => rt.children.delete(send);
       },
+      depth: rt.depth,
       [GATES]: this.gates(),
       [HOOKS]: this.hooks(),
+      [SPAWN]: { depth: rt.depth, maxDepth: rt.maxDepth, limiter: rt.limiter, report: (c) => rt.childRuns.push(c) },
     };
+    scopeOf.set(ctx.attach, ctx[SPAWN]!);
+    scopeOf.set(ctx.emit, ctx[SPAWN]!);
     gatesOf.set(ctx.attach, ctx[GATES]!);
     gatesOf.set(ctx.emit, ctx[GATES]!);
     hooksOf.set(ctx.attach, ctx[HOOKS]!);
@@ -729,7 +825,10 @@ export class Agent {
       let output: ToolOutput;
       let isError = false;
       if (replayed) ({ output, isError } = structuredClone(replayed));
-      else
+      else if (tool.spawns && rt.depth >= rt.maxDepth) {
+        isError = true;
+        output = nestingError(rt.depth, rt.maxDepth);
+      } else
         try {
           output = checkOutput(await tool.run(call.input, ctx));
         } catch (err) {

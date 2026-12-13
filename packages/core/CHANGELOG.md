@@ -31,6 +31,9 @@ Not yet published.
   also runs for an agent built from a log.
 - Skills: the `skills` option, a `skill` tool, `formatSkills()` for the system prompt's listing within a budget,
   and `setSkills()`, which announces changes as a notice.
+- Sub-agent limits: `maxDepth` (1), `maxConcurrent` (4), `maxResultChars` (32,000); `Tool.spawns`, `ToolContext.depth`;
+  usage rolled up into `RunResult.usage` and `children`; `subagent_start`/`subagent_end` events. A sub-agent that
+  stops early is now an error result.
 
 ### Changed
 

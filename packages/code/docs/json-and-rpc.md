@@ -45,6 +45,8 @@ Durable events are part of the conversation log and are saved in the session fil
 | `notice` | Durable | `content`, `source?` | Context the harness added for the model before its next turn |
 | `retry` | Live | `reason` | A request failed and is being retried |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
+| `subagent_start` | Live | `path`, `depth` | A [sub-agent](subagents.md) started; its events follow with `agent` set to `path` |
+| `subagent_end` | Live | `path`, `stopReason`, `usage` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`) |
 | `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
 
 `stopReason` is `end_turn`, `max_tokens`, `max_turns`, `refusal`, `interrupted` or `blocked` (a hook refused the prompt). `result` is the text of
