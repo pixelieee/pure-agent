@@ -41,6 +41,7 @@ Options:
   -j, --json                 print events as NDJSON
       --rpc                  stdio JSON-lines protocol
       --session <file>       load the log from this .jsonl file and save it back after each task
+      --no-session           don't save the session (every mode saves by default)
   -c, --continue             continue the latest saved session of this directory
       --resume <id>          continue a saved session (id, id prefix, or number from /resume)
       --max-turns <n>        max model turns per task (default: 100)
@@ -97,6 +98,7 @@ const OPTIONS = {
   json: { type: "boolean", short: "j", default: false },
   rpc: { type: "boolean", default: false },
   session: { type: "string" },
+  "no-session": { type: "boolean", default: false },
   continue: { type: "boolean", short: "c", default: false },
   resume: { type: "string" },
   "max-turns": { type: "string", default: "100" },

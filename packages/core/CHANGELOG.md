@@ -10,6 +10,7 @@ Not yet published.
 
 ### Added
 
+- `RunResult.denied`: the calls the permission check refused in the run.
 - `output: { schema, retries? }`: a `structured_output` tool; the run ends with `RunResult.structured` when the
   model calls it on its own with a valid input. Invalid input goes back as an error (2 retries by default); a
   turn in text gets one reminder; then stop reason `output_invalid`. `checkSchema()` refuses keywords

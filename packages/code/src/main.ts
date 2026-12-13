@@ -129,7 +129,8 @@ if (opt.session && fs.existsSync(opt.session)) {
   }
 }
 
-// Interactive sessions are saved under ~/.pure/sessions/<project>/ unless --session names a file.
+// Sessions are saved under ~/.pure/sessions/<project>/ unless --session names a file or --no-session is given.
+if (opt["no-session"] && opt.session) fail("--no-session and --session <file> don't go together");
 const store = new SessionStore(pureHome(), path.resolve(opt.cwd ?? "."));
 /** A saved session to continue (-c, --resume), drawn once by the TUI. */
 let resumed: { id: string; created: number } | undefined;
@@ -330,7 +331,8 @@ try {
     modelCache: path.join(pureHome(), "models.json"),
     providers: config.providers,
     file: opt.session,
-    resume: log && { log, ...resumed, draw: !!resumed },
+    // --no-session with -c or --resume: continue that conversation without saving over it.
+    resume: log && { log, ...(opt["no-session"] ? {} : resumed), draw: !!resumed },
   });
 } catch (err) {
   fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));
@@ -373,6 +375,8 @@ else if (task && piped && mode !== "rpc") {
   if (more) task += `\n\n<stdin>\n${more}\n</stdin>`;
 }
 if (task) await mcpStarted;
+// A one-shot run is saved like an interactive one, so `pure -c` can go on after it; --no-session opts out.
+if (task && !session.file && !session.id && !opt["no-session"]) session.newSession();
 if (task) await (mode === "json" ? runJson(ctx, task) : runPrint(ctx, task));
 if (mode === "json") fail("--json needs a task (as an argument or on stdin)");
 await runInteractive(ctx);

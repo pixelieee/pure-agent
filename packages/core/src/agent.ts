@@ -309,6 +309,8 @@ interface Runtime {
   childRuns: NonNullable<RunResult["children"]>;
   /** The run's timeout went off (it aborted the signal). */
   timedOut?: boolean;
+  /** Calls the permission check denied in this run, for its result. */
+  denied: { id: string; name: string }[];
 }
 
 /** The tool a run with `output` ends with. */
@@ -733,6 +735,7 @@ export class Agent {
       maxDepth: this.parentScope?.maxDepth ?? limit(this.options.maxDepth, 1, 0),
       limiter: this.parentScope?.limiter ?? new Limiter(limit(this.options.maxConcurrent, 4, 1)),
       childRuns: [],
+      denied: [],
     };
 
     const send = (input: Input) => {
@@ -809,6 +812,7 @@ export class Agent {
         turns,
         usage: total,
         ...(structured ? { structured: structured.value } : {}),
+        ...(rt.denied.length ? { denied: [...rt.denied] } : {}),
         ...(rt.childRuns.length ? { children: [...rt.childRuns] } : {}),
       };
       this.record({ type: "done", ...r }, rt);
@@ -1133,6 +1137,7 @@ export class Agent {
         maxDepth: this.parentScope?.maxDepth ?? limit(this.options.maxDepth, 1, 0),
         limiter: this.parentScope?.limiter ?? new Limiter(1),
         childRuns: [],
+        denied: [],
       };
       if (this.options.replay) {
         const rec = this.replayCompaction(rt);
@@ -1408,6 +1413,7 @@ export class Agent {
           if (decision) {
             this.record({ type: "approval", id: call.id, allow: decision.allow, ...(decision.reason ? { reason: decision.reason } : {}) }, rt);
             if (!decision.allow) {
+              rt.denied.push({ id: call.id, name: call.name });
               await fail(call, decision.reason ?? "Permission denied by the user. Don't retry it; ask how to proceed.", "denied", tool);
               continue;
             }

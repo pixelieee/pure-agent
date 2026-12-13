@@ -10,6 +10,8 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- One-shot runs are saved like interactive ones, so `pure -c` goes on after them; `--no-session` turns
+  saving off in any mode. `--json`'s `done` has `sessionId` and `denied`.
 - `--json-schema <json|@file>` for one-shot runs: stdout is the JSON answer alone; `done.structured` in
   `--json`; exit 1 without a valid one; a bad schema exits 2. Sub-agents answer in text.
 - `--timeout <90s|30m|2h>`. One-shot runs tell the model their limits and end with a last turn without tools

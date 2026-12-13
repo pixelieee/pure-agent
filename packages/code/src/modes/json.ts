@@ -10,11 +10,14 @@ export const jsonOutput = (code?: (transient: boolean) => number): TaskOutput =>
 });
 
 export async function runJson(ctx: ModeContext, task: string): Promise<never> {
-  const end = await runTask(
-    ctx,
-    task,
-    jsonOutput((transient) => exitCode({ stop: "error", transient })),
-  );
+  const out = jsonOutput((transient) => exitCode({ stop: "error", transient }));
+  const root = ctx.session.agent.name;
+  const end = await runTask(ctx, task, {
+    ...out,
+    // The task's own done carries the saved session's id, for --resume (absent with --no-session).
+    event: (env) =>
+      emit(env.event.type === "done" && env.agent === root && ctx.session.id ? { ...env, event: { ...env.event, sessionId: ctx.session.id } } : env),
+  });
   ctx.lines.close();
   await ctx.session.end("exit");
   process.exit(exitCode(end, ctx.terminated));

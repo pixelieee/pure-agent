@@ -209,9 +209,15 @@ describe("pure -c", () => {
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /saw 3/, "the model saw the earlier exchange");
     assert.equal(store.list()[0].turns, 2);
-    // A one-shot task without -c leaves the store alone.
+    // A one-shot task is a new saved session, and the latest for -c; --no-session leaves the store alone.
     assert.equal((await run(["fresh"], home, cwd)).status, 0);
-    assert.equal(store.list().length, 1);
+    assert.equal(store.list().length, 2);
+    assert.equal(store.list()[0].turns, 1);
+    assert.equal((await run(["--no-session", "unsaved"], home, cwd)).status, 0);
+    assert.equal((await run(["--no-session", "-c", "peek"], home, cwd)).status, 0);
+    assert.equal(store.list().length, 2);
+    assert.equal(store.list()[0].turns, 1, "-c with --no-session does not save over the session");
+    assert.match((await run(["--no-session", "--session", "x.jsonl", "hi"], home, cwd)).stderr, /don't go together/);
   });
 
   test("a session another pure saved meanwhile is kept; this run continues as a new one (#113)", async () => {

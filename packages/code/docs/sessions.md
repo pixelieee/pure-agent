@@ -7,9 +7,10 @@ pure saves every interactive conversation, so you can quit and continue later.
 | Mode | Saved |
 |---|---|
 | `pure` (TUI or `--plain`) | Yes, under `~/.pure/sessions/`, after every task |
-| `pure "task"`, `pure --json "task"` | No, unless you continue a session (`-c`, `--resume`) or name a file (`--session`) |
+| `pure "task"`, `pure --json "task"` | Yes, as a new session (or the one `-c`/`--resume` continues). `--json` gives its id as `sessionId` on `done` |
 | `pure --rpc` | Only with `--session <file>`, `-c` or `--resume` |
 | Any mode with `--session <file>` | Yes, to that file, after every task |
+| Any mode with `--no-session` | No. With `-c` or `--resume` it continues that session without saving over it |
 
 A conversation is saved after each task ends, also when it ends with an error or an interrupt. A session
 with no tasks is not written.
