@@ -50,6 +50,40 @@ function make(extra = {}) {
 }
 
 describe("AgentSession", () => {
+  test("/btw: answered on the conversation, counted for /status, never saved", async () => {
+    const { session, api } = make();
+    session.newSession();
+    await session.stream("first task").result;
+    session.save();
+    const file = session.store.file(session.id);
+    const saved = fs.readFileSync(file, "utf8");
+    const { runCommand } = await import("../dist/commands/index.js");
+    const lines = [];
+    const notes = [];
+    const out = { print: (...l) => lines.push(...l), note: (t) => notes.push(t) };
+    const ctx = { session, opt: {}, env: {}, config: {}, compat: false, credentials: true, mcp: { set: { defs: [] } }, allowed: new Set() };
+    await runCommand(ctx, out, "btw", "");
+    assert.match(notes[0], /^\/btw <question>/, "nothing asked yet: how to use it");
+    await runCommand(ctx, out, "btw", "what did I ask first?");
+    assert.deepEqual(lines, ["ok m1"]);
+    const side = api.requests.at(-1);
+    const [notice, question] = side.messages.at(-1).content;
+    assert.match(notice.text, /^<notice source="btw">\nThe user asked a side question/);
+    assert.equal(question.text, "what did I ask first?");
+    assert.equal(JSON.stringify(side.messages.slice(0, -1)), JSON.stringify(session.agent.history));
+    assert.equal(fs.readFileSync(file, "utf8"), saved, "the session file is unchanged");
+    assert.equal(session.asides.count, 1);
+    await runCommand(ctx, out, "btw", "");
+    assert.deepEqual(
+      lines.slice(1).map((l) => l.replace(/\x1b\[\d+m/g, "")),
+      ["btw · what did I ask first?", "ok m1"],
+    );
+    assert.equal(session.asides.count, 1, "a bare /btw shows the last answer without asking again");
+    const status = [];
+    await runCommand(ctx, { print: (...l) => status.push(...l), note: () => {} }, "status", "");
+    assert.match(status.join("\n").replace(/\x1b\[\d+m/g, ""), /btw\s+1 question · \d+ in · 1 out/);
+  });
+
   test("/compact: the window comes from the model list, the summary replaces the earlier part, and it is saved", async () => {
     const requests = [];
     const api = {
