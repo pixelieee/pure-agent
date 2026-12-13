@@ -189,6 +189,62 @@ describe("prompt, session and tool-result hooks", () => {
     assert.deepEqual(events, ["PostToolUseFailure:Tool failed: disk"]);
   });
 
+  test("a call that never runs fires PostToolUseFailure once, with why it was refused", async () => {
+    const seen = [];
+    const hooks = [
+      { event: "PostToolUseFailure", run: (i) => void seen.push(`${i.call.id}:${i.refused ?? "ran"}`) },
+      { event: "PostToolUse", run: (i) => void seen.push(`${i.call.id}:ok`) },
+      { event: "PreToolUse", run: (i) => (i.call.id === "t3" ? { block: "no" } : undefined) },
+    ];
+    const edit = tool("edit", "write");
+    const client = oneTurn(
+      toolUse("t1", "look", {}),
+      toolUse("t2", "nope", { path: "a" }),
+      toolUse("t3", "look", { path: "a" }),
+      toolUse("t4", "edit", { path: "a" }),
+      toolUse("t5", "look", { path: "b" }),
+    );
+    await new Agent({ client, tools: [look, edit], hooks, system: "s", canUseTool: (c) => c.id !== "t4" }).run("go");
+    assert.deepEqual(seen.sort(), ["t1:invalid", "t2:unknown", "t3:hook", "t4:denied", "t5:ok"]);
+  });
+
+  test("stop from a tool hook ends the run once every call has its result; it does not refuse a call", async () => {
+    const ran = [];
+    const work = tool("look", "read", async (i) => (ran.push(i.path), "same"));
+    const hooks = [
+      { event: "PreToolUse", run: (i) => (i.call.id === "t1" ? { stop: "pre says stop" } : undefined) },
+      { event: "PostToolUse", run: (i) => (i.call.id === "t2" ? { stop: "seen enough" } : undefined) },
+    ];
+    const client = fakeClient(() => ({
+      stop_reason: "tool_use",
+      content: [toolUse("t1", "look", { path: "a" }), toolUse("t2", "look", { path: "b" })],
+    }));
+    const agent = new Agent({ client, tools: [work], hooks: [hooks[1]], system: "s" });
+    const r = await agent.run("go");
+    assert.equal(r.stopReason, "blocked");
+    assert.equal(client.requests.length, 1, "no request after the stop");
+    assert.deepEqual(
+      results(agent).map((e) => e.id),
+      ["t1", "t2"],
+    );
+    assert.equal(hookRecords(agent).find((e) => e.stop).stop, "seen enough");
+    // From PreToolUse: the call still runs.
+    const pre = new Agent({ client: oneTurn(toolUse("t1", "look", { path: "a" })), tools: [work], hooks: [hooks[0]], system: "s" });
+    assert.equal((await pre.run("go")).stopReason, "blocked");
+    assert.equal(ran.at(-1), "a");
+    // A replay stops at the same place without running the hook.
+    let calls = 0;
+    const replay = new Agent({
+      tools: [work],
+      hooks: [{ event: "PostToolUse", run: () => (calls++, undefined) }],
+      system: "s",
+      replay: { log: agent.log },
+      client: fakeClient(() => assert.fail("no API call")),
+    });
+    assert.equal((await replay.run("go")).stopReason, "blocked");
+    assert.equal(calls, 0);
+  });
+
   test("Stop may keep the run going, up to the cap, with stopHookActive set after the first", async () => {
     const active = [];
     const hooks = [{ event: "Stop", run: (i) => (active.push(i.stopHookActive), { block: "tests still fail" }) }];
@@ -307,6 +363,8 @@ describe("commandHook", () => {
     assert.deepEqual(await pre({ hookSpecificOutput: { updatedInput: { command: "ls" } } }), { input: { command: "ls" } });
     assert.deepEqual(await runScript(out({ decision: "block", reason: "keep going" }), "Stop", { stopHookActive: false }), { block: "keep going" });
     assert.deepEqual(await runScript(out({ continue: false, stopReason: "halt" }), "UserPromptSubmit", { prompt: "x" }), { block: "halt" });
+    assert.deepEqual(await pre({ continue: false, stopReason: "halt" }), { stop: "halt" }, "Claude Code: stops the run, does not refuse the call");
+    assert.deepEqual(await runScript(out({ continue: false }), "PostToolUse", { call, output: "x" }), { stop: "Stopped by a hook." });
     await assert.rejects(runScript(`console.log("{not json")`, "PreToolUse", { call }), /not JSON/);
   });
 

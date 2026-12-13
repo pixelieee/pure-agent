@@ -58,7 +58,7 @@ Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJEC
 | `UserPromptSubmit` | Before your prompt reaches the model | Refuse it (exit 2): the task stops and nothing is sent. Print context |
 | `PreToolUse` | Before a tool call is approved and run, for every tool, reading ones too | Refuse it, rewrite its input, ask you first, add context |
 | `PostToolUse` | After a call succeeded | Add context (exit 2 sends stderr to the model) |
-| `PostToolUseFailure` | After a call failed | The same |
+| `PostToolUseFailure` | After a call failed, or was not run: `refused` says why (`invalid` input, `unknown` tool, input `cut` off, refused by a `hook`, `denied`) | The same |
 | `Stop` | When the model finishes | Keep it going (exit 2, or `decision: "block"`), at most 8 times in a row |
 | `PreCompact` | Before a compaction (`/compact`, or a request that no longer fits) | Refuse it (exit 2). Print instructions for the summary (plain text or `additionalContext`, at most 10,000 characters) |
 | `PostCompact` | After a compaction | Observe only: `compact_summary` is the summary |
@@ -69,7 +69,7 @@ Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJEC
 
 A command reads one JSON object on stdin: `hook_event_name`, `cwd`, `session_id`, `transcript_path`,
 `agent_id` (`agent`, or a sub-agent's path), and by event `prompt`, `tool_name`, `tool_input`,
-`tool_use_id`, `tool_response` or `error`, `stop_hook_active`, `last_assistant_message`, `source`, `reason`,
+`tool_use_id`, `tool_response` or `error` (and `refused`), `stop_hook_active`, `last_assistant_message`, `source`, `reason`,
 `trigger` and `custom_instructions` (`PreCompact`), `compact_summary` (`PostCompact`).
 Tool names and input keys are pure's: `shell` with `command`, `edit` with `path`, `old_text`, `new_text`.
 
@@ -81,7 +81,7 @@ It answers with its exit code and output:
 | Exit 0, plain text | Context, for `UserPromptSubmit` and `SessionStart`; instructions for the summary, for `PreCompact` |
 | Exit 2 | Refuse, with stderr as the reason |
 | Any other exit, a timeout, or output that starts with `{` but is not JSON | The hook failed: shown, then ignored unless `onFailure` is `block` |
-| Exit 0, JSON | `hookSpecificOutput.permissionDecision`: `deny` refuses, `ask` asks you, `allow` is no opinion. `permissionDecisionReason`, `updatedInput` (a new tool input, checked again), `additionalContext`, `decision: "block"` with `reason`, `continue: false` with `stopReason` |
+| Exit 0, JSON | `hookSpecificOutput.permissionDecision`: `deny` refuses, `ask` asks you, `allow` is no opinion. `permissionDecisionReason`, `updatedInput` (a new tool input, checked again), `additionalContext`, `decision: "block"` with `reason`, `continue: false` with `stopReason` (on a tool event it ends the task once the current calls have their results, without refusing a call; before the prompt it refuses it) |
 
 What a hook adds for the model arrives as a `<notice source="hook">` block in the next message, at most
 10,000 characters. What a hook did (refused, asked, rewrote, added context, failed) is saved in the session

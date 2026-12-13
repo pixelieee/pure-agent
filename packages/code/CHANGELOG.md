@@ -12,6 +12,11 @@ Not yet published. The package was called `packages/cli` until #70.
 
 - `--timeout <90s|30m|2h>`. One-shot runs tell the model their limits and end with a last turn without tools
   that sums up; exit 3 at either limit.
+- A repeat guard: when a tool returns the same result for the same input several times in a row (failed and
+  refused calls too), the model gets a notice at 3, 5, 8 and 12 repeats, and the task stops on the 13th. Per
+  agent; a new prompt or a compaction starts over. The `repeatGuard` setting changes or turns it off.
+- Hooks: `PostToolUseFailure` also fires for calls that were not run (`refused`); `continue: false` on a tool
+  event ends the task after the current calls instead of refusing the call.
 - `--append-system-prompt <text|@file>` (repeatable) adds to the end of the system prompt, after AGENTS.md, the
   skills listing and the MCP catalog; sub-agents don't get it. `-s` is now `--system-prompt` (`--system` still
   works). A task argument with piped stdin gets the input in a `<stdin>` block after it (`git diff | pure

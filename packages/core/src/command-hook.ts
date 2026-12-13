@@ -42,7 +42,7 @@ export function wireInput(input: HookInput, fields: Record<string, unknown> = {}
     ...(input.prompt !== undefined ? { prompt: textOf(input.prompt) } : {}),
     ...(input.call ? { tool_name: input.call.name, tool_input: input.call.input, tool_use_id: input.call.id } : {}),
     ...(input.event === "PostToolUse" ? { tool_response: input.output ?? "" } : {}),
-    ...(input.event === "PostToolUseFailure" ? { error: input.output ?? "" } : {}),
+    ...(input.event === "PostToolUseFailure" ? { error: input.output ?? "", ...(input.refused ? { refused: input.refused } : {}) } : {}),
     ...(input.event === "Stop" ? { stop_hook_active: input.stopHookActive === true, last_assistant_message: input.lastMessage ?? "" } : {}),
     ...(input.event === "PreCompact" ? { trigger: input.trigger, custom_instructions: input.customInstructions ?? "" } : {}),
     ...(input.event === "PostCompact" ? { trigger: input.trigger, compact_summary: input.summary ?? "" } : {}),
@@ -91,7 +91,13 @@ export function parseAnswer(event: HookInput["event"], code: number | null, stdo
     if (GATE.has(event)) r.block = reason;
     else if (after) r.context = [r.context, reason].filter(Boolean).join("\n");
   }
-  if (j.continue === false && event !== "Stop" && GATE.has(event)) r.block ??= str(j.stopReason) ?? "Stopped by a hook.";
+  // continue: false stops the run (Claude Code: "stops processing entirely"); it does not refuse a tool call by
+  // itself. Before the prompt reaches the model (UserPromptSubmit, PreCompact) the run stops by refusing it.
+  if (j.continue === false) {
+    const why = str(j.stopReason) ?? "Stopped by a hook.";
+    if (event === "PreToolUse" || event === "PostToolUse" || event === "PostToolUseFailure") r.stop = why;
+    else if (event !== "Stop" && GATE.has(event)) r.block ??= why;
+  }
   if (event === "PreToolUse") {
     const why = str(specific.permissionDecisionReason) ?? str(j.reason);
     if (specific.permissionDecision === "deny") r.block ??= why ?? "Denied by a hook.";

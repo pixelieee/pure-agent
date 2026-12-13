@@ -28,6 +28,8 @@ export const HOOK_EVENTS: readonly HookEvent[] = [
 
 /** Gates run one after another in order and may refuse; observers run together and only add context. */
 const GATES: ReadonlySet<HookEvent> = new Set(["UserPromptSubmit", "PreToolUse", "Stop", "PreCompact"]);
+/** Events whose hooks may end the run (HookResult.stop). */
+const TOOL_EVENTS: ReadonlySet<HookEvent> = new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure"]);
 
 export interface HookInput {
   event: HookEvent;
@@ -50,6 +52,11 @@ export interface HookInput {
   tool?: { name: string; permission: Permission };
   /** PostToolUse / PostToolUseFailure: the output as text. */
   output?: string;
+  /**
+   * PostToolUseFailure for a call that never ran: its input did not validate, the tool is unknown, the input was
+   * cut off at max_tokens, a PreToolUse hook refused it, or it was denied. Absent when the tool ran and failed.
+   */
+  refused?: "invalid" | "unknown" | "cut" | "hook" | "denied";
   /** Stop: whether a Stop hook already kept this run going. */
   stopHookActive?: boolean;
   /** Stop: the text of the model's last message. */
@@ -73,6 +80,12 @@ export type HookResult =
       input?: unknown;
       /** Context for the model, added before its next turn as a notice. */
       context?: string;
+      /**
+       * Tool events (PreToolUse, PostToolUse, PostToolUseFailure): end the run with this reason once the results of
+       * the current calls are in (stop reason "blocked"). It does not refuse a call by itself. Claude Code's
+       * `continue: false`.
+       */
+      stop?: string;
     };
 
 export interface Hook {
@@ -105,6 +118,8 @@ export type HookRecord = {
   ask?: string;
   input?: unknown;
   context?: string;
+  /** The run ends after the current calls, for this reason. */
+  stop?: string;
   /** Why the hook failed. With onFailure "block", `block` says so too. */
   failed?: string;
 };
@@ -190,8 +205,8 @@ async function invoke(hook: Hook, input: HookInput, signal: AbortSignal, budgetM
     const result = await Promise.race([Promise.resolve().then(() => hook.run(structuredClone(input), ctrl.signal)), stopped]);
     if (result === undefined || result === null) return undefined;
     const r = result as Record<string, unknown>;
-    const bad = typeof r !== "object" || ["block", "ask", "context"].some((k) => r[k] !== undefined && typeof r[k] !== "string");
-    if (bad) throw new Failure("returned something other than { block?, ask?, input?, context? } with string reasons");
+    const bad = typeof r !== "object" || ["block", "ask", "context", "stop"].some((k) => r[k] !== undefined && typeof r[k] !== "string");
+    if (bad) throw new Failure("returned something other than { block?, ask?, input?, context?, stop? } with string reasons");
     return result;
   } catch (err) {
     throw err instanceof Failure ? err : new Failure(err instanceof Error ? err.message : String(err));
@@ -209,6 +224,8 @@ export interface HookOutcome {
   ask?: string;
   /** PreToolUse: the input after every rewrite, when some hook rewrote it. */
   input?: unknown;
+  /** Tool events: end the run after the current calls, for this reason (the first hook's). */
+  stop?: string;
   /** One per hook that did something, in hook order. */
   records: HookRecord[];
 }
@@ -263,13 +280,22 @@ export async function dispatch(hooks: readonly Hook[], input: HookInput, signal:
     if (input.event === "PreToolUse" && result.ask !== undefined)
       record.ask = cap(result.ask || "A hook asked for approval.", HOOK_LIMITS.reason, "reason");
     if (input.event === "PreToolUse" && result.input !== undefined) record.input = structuredClone(result.input);
-    const effect = record.context !== undefined || record.block !== undefined || record.ask !== undefined || record.input !== undefined;
+    if (TOOL_EVENTS.has(input.event) && result.stop !== undefined)
+      record.stop = cap(result.stop || "A hook stopped the run.", HOOK_LIMITS.reason, "reason");
+    const effect =
+      record.context !== undefined ||
+      record.block !== undefined ||
+      record.ask !== undefined ||
+      record.input !== undefined ||
+      record.stop !== undefined;
     return effect ? record : null;
   };
 
   if (!GATES.has(input.event)) {
     const records = await Promise.all(matching.map(({ hook, name }) => settle(hook, name, input)));
     out.records = records.filter((r): r is HookRecord => r !== null);
+    out.stop = out.records.find((r) => r.stop)?.stop;
+    if (out.stop === undefined) delete out.stop;
     return out;
   }
 
@@ -285,6 +311,7 @@ export async function dispatch(hooks: readonly Hook[], input: HookInput, signal:
     }
     out.records.push(record);
     out.ask ??= record.ask;
+    out.stop ??= record.stop;
     if (record.block) {
       out.block = record.block;
       break;
@@ -301,6 +328,7 @@ export function outcomeOf(records: readonly HookRecord[]): HookOutcome {
     if (r.input !== undefined && !r.block) out.input = structuredClone(r.input);
     out.ask ??= r.ask;
     out.block ??= r.block;
+    out.stop ??= r.stop;
   }
   return out;
 }

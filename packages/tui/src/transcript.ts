@@ -61,7 +61,7 @@ const STOPPED: Record<string, string> = {
   timeout: "hit the time limit",
   max_tokens: "hit the output limit",
   refusal: "the model declined",
-  blocked: "a hook refused the prompt",
+  blocked: "a hook stopped it",
 };
 
 /** Text of a user message: a string, or the first text block of a content array (later ones are notes for the model). */
@@ -269,6 +269,8 @@ export class Transcript {
         else if (e.block && e.event === "UserPromptSubmit")
           this.note(`Hook ${e.name} refused the prompt ${this.o.look.glyphs.separator} ${e.block}`, "warning");
         else if (e.block && e.event === "Stop") this.note(`Hook ${e.name} keeps the task going ${this.o.look.glyphs.separator} ${e.block}`);
+        else if (e.name === "repeat-guard" && e.context) this.note("The same call keeps returning the same result · the model was told");
+        else if (e.stop) this.note(`Hook ${e.name} stopped the task ${this.o.look.glyphs.separator} ${e.stop}`, "warning");
         return;
       case "approval":
         this.card(e.id, (c) => Object.assign(c, e.allow ? { state: "running", start: time } : { state: "denied", output: e.reason }));
