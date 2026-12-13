@@ -89,6 +89,19 @@ The command menu (`/`) and the file list (`@`) open under the input.
 | Esc | Deny |
 | Ctrl+C | Stop the task |
 
+## Question prompt
+
+| Key | Effect |
+|---|---|
+| `1`-`4` | Pick that option (where several may be picked: tick it) |
+| Space | Tick the option under the cursor, where several may be picked |
+| Up, Down, Ctrl+P, Ctrl+N | Move between the options |
+| Left, Right, Tab, Shift+Tab | Move between the questions |
+| Other text | Type an answer of your own in the last row |
+| Enter | Answer this question and go to the next open one; after the last, send them all |
+| Esc | Dismiss all the questions |
+| Ctrl+C | Stop the task |
+
 ## Terminals that cannot tell keys apart
 
 Ctrl+Enter and Shift+Enter send the same bytes as Enter in many terminals. pure asks the terminal for a

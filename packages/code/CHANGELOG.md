@@ -10,6 +10,9 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- Questions in the TUI and in a terminal: `ask_user`'s questions take the input box's place, with digits,
+  ↑↓, ←→ between questions, boxes where several may be picked, a row for your own answer, and Esc to
+  dismiss. Plain mode and one-shot runs in a terminal ask on a line.
 - `ask_user` in `--rpc`: the model asks 1-4 questions with options; `question_request` out, `answer` in, open
   questions dismissed when stdin closes. Runs nobody watches (`--json`, one-shot without a terminal) don't get
   the tool and start with a notice to pick the reasonable option and say which.

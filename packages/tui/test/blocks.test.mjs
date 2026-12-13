@@ -32,6 +32,21 @@ const LONG = Array.from({ length: 21 }, (_, i) => `line ${i + 1}`).join("\n");
 const SHELL = { name: "shell", input: { command: "npm test" }, state: "ok", ms: 3200, output: `Exit code: 1\n\nstdout:\n${LONG}\n` };
 
 describe("tui blocks", () => {
+  test("ask_user: Ask and the first question; the answers under it, without the lead line", () => {
+    const qs = [{ question: "Which database?" }, { question: "Which extras?" }];
+    const output = 'The user answered:\n"Which database?" → SQLite\n"Which extras?" → Logs, Metrics';
+    assert.deepEqual(text(toolCard({ name: "ask_user", input: { questions: qs }, state: "ok", output }, 60, plain)), [
+      "● Ask Which database? (+1 more)",
+      '  ⎿  "Which database?" → SQLite',
+      '     "Which extras?" → Logs, Metrics',
+    ]);
+    const dismissed = "The user dismissed the questions without answering. Decide yourself, and don't ask them again.";
+    assert.match(
+      text(toolCard({ name: "ask_user", input: { questions: qs.slice(0, 1) }, state: "ok", output: dismissed }, 120, plain)).join("\n"),
+      /^● Ask Which database\?\n {2}⎿ {2}The user dismissed/,
+    );
+  });
+
   test("the user band spans the width, pads a row above and below, and wraps CJK text by cells", () => {
     const rows = userBlock('在 hello.txt 末尾加一行 "pure"，然后运行 git diff', 30, dark);
     assert.ok(rows.length > 3);

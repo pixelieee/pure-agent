@@ -45,6 +45,8 @@ export type { FramesOptions } from "./motion.js";
 export type { AgentEnvelope, ThinkingView, TranscriptOptions } from "./transcript.js";
 export { ApprovalPrompt, commandPrefix, ruleAllows } from "./approval.js";
 export type { ApprovalAnswer, ApprovalRequest } from "./approval.js";
+export { QuestionPrompt } from "./question.js";
+export type { QuestionAnswer, QuestionItem, QuestionRequest } from "./question.js";
 export { fuzzy, ListState, renderList } from "./list.js";
 export type { ListOptions, ListRow } from "./list.js";
 export { Completer } from "./complete.js";
