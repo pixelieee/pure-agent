@@ -288,7 +288,40 @@ describe("cli", () => {
     do line = await p.next();
     while (line.type !== "error");
     assert.match(line.message, /cannot reach 127\.0\.0\.1:9/);
-    assert.equal(await p.exited, 1);
+    assert.equal(line.retryable, true, "a connection that failed may work later");
+    assert.equal(line.code, 75);
+    assert.equal(await p.exited, 75);
+  });
+
+  test("one-shot: stdout holds only the answer when it is piped; progress and errors go to stderr", async () => {
+    reply = toolThenDone({ id: "t1", name: "read", input: { path: "a.txt" } });
+    const cwd = tmp();
+    fs.writeFileSync(path.join(cwd, "a.txt"), "hello");
+    const p = start(["-C", cwd, "go"]);
+    let out = "";
+    p.child.stdout.on("data", (d) => (out += d));
+    assert.equal(await p.exited, 0);
+    assert.equal(out, "done\n");
+    assert.match(p.stderr(), /read/, "the tool call is shown on stderr");
+    reply = () => ({ status: 400, error: "bad field" });
+    const bad = start(["-C", tmp(), "go"]);
+    let none = "";
+    bad.child.stdout.on("data", (d) => (none += d));
+    assert.equal(await bad.exited, 1);
+    assert.equal(none, "");
+    assert.match(bad.stderr(), /error: .*bad field/);
+  });
+
+  test("one-shot: a turn limit exits 3; a call nobody can approve is denied with a reason the model can use", async () => {
+    let denied;
+    reply = (body) => {
+      const last = body.messages.at(-1);
+      if (Array.isArray(last.content)) denied ??= last.content.find((b) => b.type === "tool_result")?.content;
+      return { tool: { id: `t${body.messages.length}`, name: "shell", input: { command: "echo hi" } } };
+    };
+    const p = start(["-C", tmp(), "--max-turns", "2", "go"]);
+    assert.equal(await p.exited, 3);
+    assert.match(JSON.stringify(denied), /Nobody can approve this in a non-interactive run/);
   });
 
   test("endpoint helpers", async () => {

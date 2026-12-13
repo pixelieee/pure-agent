@@ -161,6 +161,10 @@ if (compatWhy) process.stderr.write(compatNotice(compatWhy) + "\n");
 
 const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && process.stdout.isTTY === true;
 
+/** The tool result of a write/exec call nobody is there to approve. */
+const HEADLESS_DENIAL =
+  "Nobody can approve this in a non-interactive run, so it was denied. Don't retry it; continue without it, or say what is needed (run again with --allow).";
+
 /** What the modes share (see modes/context.ts); made once the session exists. */
 let context: ModeContext | undefined;
 // A hook's "ask" always goes to the person (or is denied without one), whatever --allow says.
@@ -176,6 +180,12 @@ function onInterrupt() {
   }
 }
 process.on("SIGINT", onInterrupt);
+/** SIGTERM: stop the task, save the session, exit 143 (the modes exit once the task has stopped). */
+process.on("SIGTERM", () => {
+  if (context) context.terminated = true;
+  if (context?.current) context.current.send({ type: "interrupt" });
+  else process.exit(143);
+});
 
 // ---------- agent ----------
 
@@ -300,7 +310,7 @@ const ctx: ModeContext = (context = {
   interactive: false,
   // Write/exec calls --allow doesn't cover: asked on the line prompt in a terminal (below), denied without one.
   // RPC and the TUI set their own.
-  approve: () => false,
+  approve: () => ({ deny: HEADLESS_DENIAL }),
   renderer: new PrettyRenderer("agent"),
   lines: new LineInput(onInterrupt),
   hooks,

@@ -53,10 +53,11 @@ Durable events are part of the conversation log and are saved in the session fil
 the last answer that had text. `usage` has `inputTokens`, `outputTokens`, `cacheReadTokens` and
 `cacheWriteTokens`.
 
-When a task fails (a network or API error), pure prints one line without an envelope instead of `done`:
+When a task fails (a network or API error), pure prints one line without an envelope instead of `done`.
+`retryable` says whether trying again later may work, and `code` is the exit status that follows:
 
 ```json
-{"type":"error","message":"openai: the stream stalled (nothing for 120 s)"}
+{"type":"error","message":"openai: the stream stalled (nothing for 120 s)","retryable":true,"code":75}
 ```
 
 New event types and fields may be added. Ignore what you do not know.
@@ -83,11 +84,14 @@ denial:
 ```json
 {"seq":7,"agent":"agent","time":1796975892048,"event":{"type":"tool_call","id":"call_1_0","name":"shell","input":{"command":"echo hi"}}}
 {"seq":8,"agent":"agent","time":1796975892048,"event":{"type":"approval","id":"call_1_0","allow":false}}
-{"seq":9,"agent":"agent","time":1796975892048,"event":{"type":"tool_result","id":"call_1_0","name":"shell","output":"Permission denied by the user. Don't retry it; ask how to proceed.","isError":true}}
+{"seq":9,"agent":"agent","time":1796975892048,"event":{"type":"tool_result","id":"call_1_0","name":"shell","output":"Nobody can approve this in a non-interactive run, so it was denied. Don't retry it; continue without it, or say what is needed (run again with --allow).","isError":true}}
 ```
 
-Exit status: `0` when the task ended with `end_turn`, `1` on an error or any other stop reason, `130` when
-interrupted (Ctrl+C or SIGINT), `2` on bad arguments, including `--json` without a task.
+Exit status (`2` includes `--json` without a task):
+`0` finished; `1` failed, or stopped by a refusal, `max_tokens` or a hook; `2` bad arguments; `3` stopped at
+`--max-turns`, with what it got done (`pure -c` goes on); `75` a failure that may go away if you try again later
+(rate limit, overload, a server error, a dropped connection), after pure's own retries; `130` interrupted
+(Ctrl+C); `143` stopped by SIGTERM (the session is saved first).
 
 Extract the answer with `jq`:
 
@@ -117,8 +121,8 @@ Only the literal `true` approves; any other `allow` value denies. `content` must
 
 ### Output
 
-Envelopes, as in `--json`, for every task; `{"type":"error","message":"..."}` for a failed task or a bad
-input line:
+Envelopes, as in `--json`, for every task; `{"type":"error","message":"...","retryable":false}` for a failed
+task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad input line:
 
 | Message | Cause |
 |---|---|

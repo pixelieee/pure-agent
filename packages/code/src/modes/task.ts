@@ -1,23 +1,29 @@
 // One task on the session's agent, its events handed to the mode's output; saved when it ends.
 import type { Envelope, StopReason } from "@pure-agent/core";
 import type { ModeContext } from "./context.js";
-import { describeError } from "./errors.js";
+import { describeError, isTransient } from "./errors.js";
 
 /** Where a mode puts a task's events and its error. */
 export interface TaskOutput {
   event(env: Envelope): void;
-  error(message: string): void;
+  /** The task failed: what to tell the user, and whether trying again later may work. */
+  error(message: string, transient: boolean): void;
 }
 
-/** Run one task. Returns how it stopped, or "error". */
-export async function runTask(ctx: ModeContext, task: string, out: TaskOutput): Promise<StopReason | "error"> {
+/** How a task ended: its stop reason and final text, or an error (transient: it may work if tried again later). */
+export type TaskEnd = { stop: StopReason; result: string } | { stop: "error"; transient: boolean };
+
+/** Run one task. */
+export async function runTask(ctx: ModeContext, task: string, out: TaskOutput): Promise<TaskEnd> {
   try {
     const run = (ctx.current = ctx.session.stream(task));
     for await (const env of run) out.event(env);
-    return (await run.result).stopReason;
+    const r = await run.result;
+    return { stop: r.stopReason, result: r.result };
   } catch (err) {
-    out.error(describeError(ctx, err));
-    return "error";
+    const transient = isTransient(err);
+    out.error(describeError(ctx, err), transient);
+    return { stop: "error", transient };
   } finally {
     ctx.current = null;
     ctx.session.save();

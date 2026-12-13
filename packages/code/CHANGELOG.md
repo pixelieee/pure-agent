@@ -10,6 +10,11 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- One-shot runs: exit status `3` at `--max-turns`, `75` for a failure that may go away (rate limit, overload,
+  5xx, connection), `143` on SIGTERM (the task is interrupted and the session saved). When stdout is not a
+  terminal it gets only the final answer and the progress goes to stderr; errors always go to stderr. The
+  `--json`/`--rpc` error line has `retryable` (and `code` in `--json`). A write/exec call nobody can approve is
+  denied with a reason that tells the model so, instead of "ask how to proceed".
 - Automatic compaction past the window less a reserve; the `compaction` setting (`auto`, `reserveTokens`). The
   status line's context share comes from the agent (it drops after a compaction, `~` while estimated) and turns
   yellow 20,000 tokens before the compaction point; `/status` shows where that is.
