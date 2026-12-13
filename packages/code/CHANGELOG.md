@@ -32,6 +32,9 @@ Not yet published. The package was called `packages/cli` until #70.
 - Instruction files: `AGENTS.md` (or `CLAUDE.md`) from the working directory up to the repository root, and
   `~/.pure/AGENTS.md`, in a 32 KiB budget; edits reach the model at the next task; `/status` lists them;
   `--no-context-files`.
+- Skills: `SKILL.md` directories from `.agents/skills` up to the repository root, `~/.pure/skills`,
+  `~/.agents/skills` and `skills.paths`; the model loads them with the `skill` tool; `/skills`, `/skills reload`
+  and `/skill:name`.
 
 ### Changed
 

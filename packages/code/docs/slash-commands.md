@@ -13,6 +13,8 @@ Enter runs. Commands work in the TUI and in `--plain` mode. They are not availab
 | `/view [setting value]` | Pick how thinking, tool output and colours show, or set one | Yes |
 | `/status` | Model, usage, cache hits and context | Yes |
 | `/tools` | List the tools the agent can use | Yes |
+| `/skills [reload]` | List the [skills](skills.md), or look for them again | Yes |
+| `/skill:<name> [text]` | Run a skill: your text with its instructions | Waits |
 | `/hooks [approve]` | List the hooks, or approve this project's ([Hooks](hooks.md)) | Yes |
 | `/new` (`/clear`) | Start a new conversation; this one stays in `/resume` | Waits |
 | `/resume [n\|id]` | Pick a saved session of this directory, or continue one | Waits |

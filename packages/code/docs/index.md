@@ -22,6 +22,7 @@ to. It is built on Pure Agent Core (`@pure-agent/core`).
 | [Sessions](sessions.md) | Where conversations are saved, `-c`, `--resume`, `--session`, the JSONL format |
 | [Permissions and security](permissions-and-security.md) | Permission modes, `--allow`, secret scrubbing, what is and is not a sandbox |
 | [Instruction files](instructions.md) | `AGENTS.md`: which files are read, the size budget, edits during a conversation |
+| [Skills](skills.md) | `SKILL.md` directories: where they are found, how the model loads them, `/skill:name` |
 | [Hooks](hooks.md) | Commands at fixed points of a session, in Claude Code's format; approving a project's |
 | [JSON and RPC](json-and-rpc.md) | `--json` and `--rpc` for scripts, editors and harnesses |
 | [Windows and terminals](windows-and-terminals.md) | Windows Terminal, conhost, IME, colours, themes, reduced motion |

@@ -8,6 +8,7 @@ import type { AgentSession } from "../session/agent-session.js";
 import type { LineInput } from "./interactive/lines.js";
 import type { PrettyRenderer } from "./render.js";
 import type { HookSet } from "../config/hooks.js";
+import type { SkillsResult } from "../config/skills.js";
 
 export type ModeName = "rpc" | "json" | "pretty";
 
@@ -35,6 +36,8 @@ export interface ModeContext {
   lines: LineInput;
   /** Configured hooks, for /hooks. */
   hooks: HookSet;
+  /** Skills found at startup or at the last /skills reload, with their problems; reload() looks again. */
+  skills: SkillsResult & { reload(): SkillsResult };
 }
 
 /** One JSON object per line on stdout. */
