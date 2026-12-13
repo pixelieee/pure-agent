@@ -34,6 +34,10 @@ Not yet published.
 - Sub-agent limits: `maxDepth` (1), `maxConcurrent` (4), `maxResultChars` (32,000); `Tool.spawns`, `ToolContext.depth`;
   usage rolled up into `RunResult.usage` and `children`; `subagent_start`/`subagent_end` events. A sub-agent that
   stops early is now an error result.
+- Deferred tools: the `deferred` option (`DeferredTools`) adds `tool_search` and `tool_call`. The tools' names
+  are listed at the end of the system prompt at the first model turn, and later changes arrive as notices
+  (a `catalog` log event records each). A `tool_call` is validated, hooked, approved and logged as a call of
+  the tool it names.
 
 ### Changed
 

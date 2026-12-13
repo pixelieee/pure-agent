@@ -13,6 +13,7 @@ import {
   type HookOutcome,
   type HookRecord,
 } from "./hooks.js";
+import { diffCatalog, formatCatalog, toolCallTool, toolSearchTool, type CatalogRecord, type DeferredEntry, type DeferredTools } from "./deferred.js";
 import { LocalExecutor } from "./local.js";
 import { diffInstructions, renderInstructions, type InstructionFile, type InstructionLoader, type InstructionsRecord } from "./instructions.js";
 import { apply, fold, outputText } from "./log.js";
@@ -85,6 +86,13 @@ export interface AgentOptions {
   skills?: Skill[];
   /** The listing's budget, in tokens. Default 2,000 (8,000 characters); apps pass 2% of the window, 2,000 to 5,000. */
   skillBudgetTokens?: number;
+  /**
+   * Tools the model can call without their schemas in each request (an MCP server's, mostly). Adds `tool_search`
+   * and `tool_call`; their names are listed at the end of the system prompt at the first run, and later changes
+   * go in as notices. A tool_call is checked, hooked, approved and logged as a call of the tool it names.
+   * Inherited by fork(). Default: none.
+   */
+  deferred?: DeferredTools;
   /**
    * How deep sub-agents may nest: an agent at this depth gets no tool that starts one (asTool() tools), and
    * calling one is refused. Default 1: the top-level agent's sub-agents can't start their own. Set on the top level.
@@ -263,6 +271,12 @@ export class Agent {
   private instructionsStarted = false;
   /** Recorded instruction events to apply instead of loading (replay), by the number of prompts before them. */
   private readonly replayInstructions = new Map<number, InstructionsRecord>();
+  /** The deferred-tools catalog in the system prompt, and the entries in effect (the catalog plus changes). */
+  private catalogTail = "";
+  private readonly catalogEntries = new Map<string, DeferredEntry>();
+  private catalogStarted = false;
+  /** Recorded catalog events to apply instead of listing (replay), by "<prompts>:<model turns>" before them. */
+  private readonly replayCatalog = new Map<string, CatalogRecord>();
   private readonly entries: LogEvent[];
   private readonly messages: Message[];
   private readonly replayResponses: ModelMessage[];
@@ -289,8 +303,13 @@ export class Agent {
     this.skillSet = [...(options.skills ?? [])];
     const listing = formatSkills(this.skillSet, options.skillBudgetTokens ? 4 * options.skillBudgetTokens : skillBudgetChars());
     this.skillListing = listing.text;
-    const tools = options.tools ?? coreTools;
-    this.tools = listing.text && !tools.some((t) => t.name === "skill") ? [...tools, skillTool(() => this.skillSet)] : tools;
+    let tools = options.tools ?? coreTools;
+    if (listing.text && !tools.some((t) => t.name === "skill")) tools = [...tools, skillTool(() => this.skillSet)];
+    if (options.deferred && !tools.some((t) => t.name === "tool_search" || t.name === "tool_call")) {
+      const deferred = () => this.options.deferred;
+      tools = [...tools, toolSearchTool(deferred), toolCallTool(deferred)];
+    }
+    this.tools = tools;
     this.toolMap = new Map(this.tools.map((t) => [t.name, t]));
     if (this.toolMap.size !== this.tools.length) throw new Error("Tool names must be unique");
     this.executor = options.executor ?? new LocalExecutor(options.cwd);
@@ -300,13 +319,19 @@ export class Agent {
     checkHooks(options.hooks ?? []);
     this.entries = structuredClone(options.log ?? []);
     this.resumed = this.entries.length > 0;
-    for (const e of this.entries) if (e.type === "instructions") this.trackInstructions(e);
+    for (const e of this.entries) {
+      if (e.type === "instructions") this.trackInstructions(e);
+      if (e.type === "catalog") this.trackCatalog(e);
+    }
     this.messages = fold(this.entries);
     const replay = options.replay?.log ?? [];
     let prompts = 0;
+    let turns = 0;
     for (const e of replay) {
       if (e.type === "user") prompts++;
+      if (e.type === "model_response") turns++;
       if (e.type === "instructions") this.replayInstructions.set(prompts, e);
+      if (e.type === "catalog") this.replayCatalog.set(`${prompts}:${turns}`, e);
       if (e.type !== "hook") continue;
       const key = `${e.event}|${e.id}`;
       this.replayHooks.set(key, [...(this.replayHooks.get(key) ?? []), e]);
@@ -338,11 +363,54 @@ export class Agent {
     this.instructionFiles.clear();
     this.instructionsStarted = false;
     this.instructionsTail = "";
+    this.catalogEntries.clear();
+    this.catalogStarted = false;
+    this.catalogTail = "";
     this.system = this.composeSystem();
   }
 
   private composeSystem(): string {
-    return [this.baseSystem, this.instructionsTail, this.skillListing].filter(Boolean).join("\n\n");
+    return [this.baseSystem, this.instructionsTail, this.skillListing, this.catalogTail].filter(Boolean).join("\n\n");
+  }
+
+  /** Follow the deferred tools in effect; the start catalog sets the end of the system prompt. */
+  private trackCatalog(e: CatalogRecord): void {
+    if (e.reason === "start") {
+      this.catalogEntries.clear();
+      this.catalogStarted = true;
+      this.catalogTail = formatCatalog(e.entries, e.instructions);
+      this.system = this.composeSystem();
+    }
+    for (const x of e.entries) this.catalogEntries.set(x.name, x);
+    for (const n of e.removed ?? []) this.catalogEntries.delete(n);
+  }
+
+  /** Before each model turn: the catalog on the first, a change record when the set changed since. */
+  private loadCatalog(rt: Runtime): void {
+    const deferred = this.options.deferred;
+    if (!deferred) return;
+    if (this.options.replay) {
+      const key = `${this.entries.filter((e) => e.type === "user").length}:${this.entries.filter((e) => e.type === "model_response").length}`;
+      const rec = this.replayCatalog.get(key);
+      this.replayCatalog.delete(key);
+      if (rec) this.record(structuredClone(rec), rt);
+      return;
+    }
+    let entries: DeferredEntry[];
+    let instructions: { source: string; text: string }[];
+    try {
+      entries = deferred.list().map((e) => ({ name: e.name, description: e.description, ...(e.source ? { source: e.source } : {}) }));
+      instructions = [...(deferred.instructions?.() ?? [])];
+    } catch {
+      // A source that fails to list never fails the run: it counts as empty until it lists again.
+      if (this.catalogStarted) return;
+      entries = [];
+      instructions = [];
+    }
+    if (!this.catalogStarted) return this.record({ type: "catalog", reason: "start", entries, ...(instructions.length ? { instructions } : {}) }, rt);
+    const diff = diffCatalog(this.catalogEntries, entries);
+    if (diff.entries.length || diff.removed.length)
+      this.record({ type: "catalog", reason: "change", entries: diff.entries, ...(diff.removed.length ? { removed: diff.removed } : {}) }, rt);
   }
 
   /** The skills the model may load now. */
@@ -560,6 +628,7 @@ export class Agent {
 
   private record(ev: LogEvent, rt: Runtime): void {
     if (ev.type === "instructions") this.trackInstructions(ev);
+    if (ev.type === "catalog") this.trackCatalog(ev);
     this.entries.push(ev);
     apply(this.messages, structuredClone(ev));
     rt.emit(ev);
@@ -603,6 +672,7 @@ export class Agent {
       if (rt.signal.aborted) return finish("interrupted");
       for (const content of rt.steers.splice(0)) this.record({ type: "user", content, steer: true }, rt);
       if (turns >= (this.options.maxTurns ?? 100)) return finish("max_turns");
+      this.loadCatalog(rt);
       for (const n of this.notices.splice(0)) this.record({ type: "notice", ...n }, rt);
       turns++;
 
@@ -758,11 +828,20 @@ export class Agent {
       this.record({ type: "tool_result", id: call.id, name: call.name, output, isError: true }, rt);
 
     for (let [i, call] of calls.entries()) {
-      rt.emit({ type: "tool_call", id: call.id, name: call.name, input: call.input });
-      const tool = this.toolMap.get(call.name);
       // A response cut off at max_tokens may end in a truncated tool input: never run it.
-      if (truncated && i === calls.length - 1) fail(call, "Tool input was cut off at max_tokens. Retry with a smaller input.");
-      else if (!tool) fail(call, `Unknown tool: ${call.name}`);
+      const cut = truncated && i === calls.length - 1;
+      let tool = this.toolMap.get(call.name);
+      let unknown = `Unknown tool: ${call.name}`;
+      // tool_call stands for the deferred tool it names: everything below sees that tool and its arguments.
+      if (!cut && tool && call.name === "tool_call" && this.options.deferred && !validate(tool.inputSchema, call.input)) {
+        const { name, arguments: args } = call.input as { name: string; arguments?: unknown };
+        tool = this.options.deferred.get(name);
+        unknown = `Unknown deferred tool: ${name}. tool_search finds the available ones.`;
+        call = { ...call, name: tool?.name ?? name, input: args ?? {} };
+      }
+      rt.emit({ type: "tool_call", id: call.id, name: call.name, input: call.input });
+      if (cut) fail(call, "Tool input was cut off at max_tokens. Retry with a smaller input.");
+      else if (!tool) fail(call, unknown);
       else if (rt.signal.aborted) fail(call, "Cancelled: the user interrupted.");
       else {
         const invalid = validate(tool.inputSchema, call.input);
