@@ -135,6 +135,8 @@ export function agentTool(defs: readonly AgentDef[], parent: () => Agent, system
         name: def.name,
         tools,
         system: def.prompt ? `${system()}\n\n${def.prompt}` : system(),
+        // --append-system-prompt is for the session's own agent.
+        appendSystem: undefined,
         // The caller's approvals and hooks apply through the call; the worker adds none of its own.
         canUseTool: undefined,
         hooks: undefined,

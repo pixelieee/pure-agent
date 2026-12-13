@@ -10,7 +10,8 @@ export const HELP = `pure — a minimal, composable coding agent
 Usage:
   pure [options]               interactive session
   pure -c                      continue the latest session of this directory
-  pure [options] "<task>"      run one task and exit (the task may also come on stdin)
+  pure [options] "<task>"      run one task and exit; piped stdin is added to it in a <stdin> block
+  pure [options] -             run one task read from stdin
   pure --rpc [options]         stdio JSON-lines protocol (see README)
 
 Options:
@@ -28,7 +29,10 @@ Options:
                              becomes the nearest one it does
   -t, --tools <list>         comma-separated (default: ${coreTools.map((t) => t.name).join(",")})
                              available: ${Object.keys(toolsByName).join(",")}; "none" for no tools
-  -s, --system <text|@file>  replace the system prompt
+  -s, --system-prompt <text|@file>
+                             replace pure's own system prompt (AGENTS.md and skills still follow)
+      --append-system-prompt <text|@file>
+                             add to the end of the system prompt (repeatable); sub-agents don't get it
   -a, --allow <list>         run these without asking: write, exec, or all
   -y, --yes                  same as --allow all
       --pass-env <names>     let commands see these environment variables, comma-separated or
@@ -77,7 +81,10 @@ const OPTIONS = {
   model: { type: "string", short: "m" },
   effort: { type: "string", short: "e" },
   tools: { type: "string", short: "t" },
-  system: { type: "string", short: "s" },
+  "system-prompt": { type: "string", short: "s" },
+  /** The old name of --system-prompt. */
+  system: { type: "string" },
+  "append-system-prompt": { type: "string", multiple: true },
   allow: { type: "string", short: "a" },
   "pass-env": { type: "string", multiple: true },
   yes: { type: "boolean", short: "y", default: false },

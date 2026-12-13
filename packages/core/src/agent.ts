@@ -82,6 +82,11 @@ export interface AgentOptions {
   effort?: Effort;
   /** System prompt. Default: defaultSystemPrompt(executor). */
   system?: string;
+  /**
+   * Text added at the very end of the system prompt, after the instruction files, the skills listing and the
+   * catalog, so two runs that differ only in it share the rest of the cached prefix. Not passed to sub-agents.
+   */
+  appendSystem?: string;
   /** Default: coreTools (read, write, edit, shell). [] for a tool-less agent. */
   tools?: Tool[];
   /** Where tools act. Default: a LocalExecutor at `cwd`. */
@@ -439,7 +444,9 @@ export class Agent {
   }
 
   private composeSystem(): string {
-    return [this.baseSystem, this.instructionsTail, this.skillListing, this.catalogTail].filter(Boolean).join("\n\n");
+    return [this.baseSystem, this.instructionsTail, this.skillListing, this.catalogTail, this.options.appendSystem?.trim()]
+      .filter(Boolean)
+      .join("\n\n");
   }
 
   /** Follow the deferred tools in effect; the start catalog sets the end of the system prompt. */
