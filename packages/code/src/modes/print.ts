@@ -34,7 +34,12 @@ export async function runPrint(ctx: ModeContext, task: string): Promise<never> {
   const split = !(process.stdout.isTTY && process.stderr.isTTY);
   if (split) ctx.renderer.to(process.stderr);
   const end = await runTask(ctx, task, printOutput(ctx));
-  if (split && end.stop !== "error" && end.result) process.stdout.write(end.result.endsWith("\n") ? end.result : `${end.result}\n`);
+  // With --json-schema the answer is the JSON, one line; otherwise the final text.
+  if (end.stop !== "error" && end.structured !== undefined) {
+    if (!split) ctx.renderer.newline();
+    process.stdout.write(`${JSON.stringify(end.structured)}\n`);
+  } else if (split && end.stop !== "error" && end.result && !ctx.opt["json-schema"])
+    process.stdout.write(end.result.endsWith("\n") ? end.result : `${end.result}\n`);
   ctx.lines.close();
   await ctx.session.end("exit");
   process.exit(exitCode(end, ctx.terminated));

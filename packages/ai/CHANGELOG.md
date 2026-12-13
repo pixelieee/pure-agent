@@ -11,6 +11,7 @@ history of that code while it lived in core.
 
 ### Added
 
+- `JSONSchema` has `null`, `additionalProperties`, `anyOf`, `const`, `minItems`, `maxItems`, `title` and `format`.
 - `ModelRequest.toolChoice: "none"` on Anthropic, Responses and Chat Completions.
 - The package itself: the model layer, with no dependency on the agent loop (#72).
 - Its own message types (`Message`, `ContentBlock`, `ModelMessage`, ...), in the Anthropic Messages JSON

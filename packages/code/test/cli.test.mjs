@@ -357,6 +357,22 @@ describe("cli", () => {
     assert.ok(system.startsWith("Old flag."));
   });
 
+  test("--json-schema: stdout is the JSON alone; a bad schema exits 2", async () => {
+    reply = (body) =>
+      body.tools.some((t) => t.name === "structured_output")
+        ? { tool: { id: "s1", name: "structured_output", input: { files: 3 } } }
+        : { text: "no tool to call" };
+    const p = start(["-C", tmp(), "--json-schema", '{"type":"object","properties":{"files":{"type":"integer"}},"required":["files"]}', "count"]);
+    let out = "";
+    p.child.stdout.on("data", (d) => (out += d));
+    assert.equal(await p.exited, 0);
+    assert.equal(out, '{"files":3}\n');
+    const bad = (schema) => spawnSync(process.execPath, [cli, "--json-schema", schema, "x"], { windowsHide: true, encoding: "utf8" });
+    assert.match(bad('{"type":"string"}').stderr, /must describe an object/);
+    assert.match(bad('{"type":"object","patternProperties":{}}').stderr, /patternProperties/);
+    assert.equal(bad("{nope").status, 2);
+  });
+
   test("one-shot: a turn limit exits 3; a call nobody can approve is denied with a reason the model can use", async () => {
     let denied;
     reply = (body) => {
