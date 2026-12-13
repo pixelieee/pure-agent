@@ -1,0 +1,77 @@
+// Provider errors: ProviderError, and the kind the agent acts on: the request did not fit the context window.
+
+/** A failed model call. `status` is the HTTP status, absent when nothing came back. */
+export class ProviderError extends Error {
+  readonly provider: string;
+  readonly status?: number;
+  readonly code?: string;
+  constructor(provider: string, message: string, info: { status?: number; code?: string } = {}) {
+    super(`${provider}: ${message}`);
+    this.name = "ProviderError";
+    this.provider = provider;
+    this.status = info.status;
+    this.code = info.code;
+  }
+}
+
+/**
+ * The request did not fit the model's context window. Thrown by every provider for its own wire format, so the
+ * agent can compact and retry instead of failing. `tokens` and `limit` are set when the API reported them.
+ */
+export class ContextOverflowError extends ProviderError {
+  readonly tokens?: number;
+  readonly limit?: number;
+  constructor(provider: string, message: string, info: { status?: number; code?: string; tokens?: number; limit?: number } = {}) {
+    super(provider, message, info);
+    this.name = "ContextOverflowError";
+    this.tokens = info.tokens;
+    this.limit = info.limit;
+  }
+}
+
+export const isContextOverflow = (err: unknown): err is ContextOverflowError => err instanceof ContextOverflowError;
+
+/** How APIs say a request is too long: Anthropic, OpenAI, and OpenAI-compatible hosts (Ark, MiniMax, Kimi, ...). */
+const PATTERNS = [
+  /prompt is too long/i,
+  /exceeds the context window/i,
+  /maximum context length/i,
+  /context[_ ]length[_ ]exceeded/i,
+  /context window exceeds limit/i,
+  /exceeded model token limit/i,
+  /input (?:length|tokens?) (?:exceeds?|is too long)/i,
+  /too many tokens/i,
+  /token limit exceeded/i,
+  /reduce the length of the (?:messages|input|prompt)/i,
+];
+const CODES = new Set(["context_length_exceeded", "request_too_large", "context_window_exceeded", "string_above_max_length"]);
+/** Limits on rate or spend share words with overflow ("too many tokens per minute"): never an overflow. */
+const NOT = /rate[ _-]?limit|per (?:minute|min|day)|\b[TR]PM\b|quota|too many requests/i;
+
+const num = (s: string) => Number(s.replace(/,/g, ""));
+
+/** The request size and the limit, when the message gives them. */
+function sizes(message: string): { tokens?: number; limit?: number } {
+  const gt = /(\d[\d,]*)\s*tokens?\s*>\s*(\d[\d,]*)/i.exec(message);
+  if (gt) return { tokens: num(gt[1]!), limit: num(gt[2]!) };
+  const openai = /maximum context length is (\d[\d,]*) tokens?[\s\S]*?(?:resulted in|requested|you requested) (\d[\d,]*) tokens?/i.exec(message);
+  if (openai) return { tokens: num(openai[2]!), limit: num(openai[1]!) };
+  return {};
+}
+
+/**
+ * The overflow error for an API error, or undefined when it is another error. `status` 413 counts only with
+ * `strict413` (Anthropic, whose 413 means the request is too large). Exported so a custom provider can use it.
+ */
+export function overflowOf(
+  provider: string,
+  status: number | undefined,
+  message: string,
+  code?: string,
+  opts: { strict413?: boolean } = {},
+): ContextOverflowError | undefined {
+  if (status === 429 || NOT.test(message)) return undefined;
+  const hit = (code !== undefined && CODES.has(code)) || PATTERNS.some((p) => p.test(message)) || (opts.strict413 === true && status === 413);
+  if (!hit) return undefined;
+  return new ContextOverflowError(provider, message, { status, code, ...sizes(message) });
+}

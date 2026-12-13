@@ -4,7 +4,8 @@ import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provid
 import { EFFORT_LEVELS, fitEffort, type Effort, type ImageBlock, type ModelMessage } from "../types.js";
 import { contextWindowOf, effortsOf, familyOf, reasoningModel } from "../models/index.js";
 import { imageLead, ownThinking, resultImages, resultTextWithImages, toMessage, type Draft } from "./common.js";
-import { events, json, ProviderError, send, warm, type HttpOptions } from "./http.js";
+import { overflowOf, ProviderError } from "./errors.js";
+import { events, json, send, warm, type HttpOptions } from "./http.js";
 
 export interface ResponsesProviderOptions extends Omit<HttpOptions, "provider" | "baseURL"> {
   /** Default "openai". */
@@ -211,7 +212,8 @@ export class ResponsesProvider implements Provider {
         case "response.failed":
         case "error": {
           const err = e.response?.error ?? e;
-          throw new ProviderError(this.name, err.message ?? "the response failed", { code: err.code });
+          const message = err.message ?? "the response failed";
+          throw overflowOf(this.name, undefined, message, err.code) ?? new ProviderError(this.name, message, { code: err.code });
         }
       }
     }

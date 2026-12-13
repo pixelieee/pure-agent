@@ -26,6 +26,11 @@ history of that code while it lived in core.
   message of tool results and notices as the start of a new turn.
 - Images in tool results reach Chat Completions and Responses hosts: the text goes in the tool output, the
   images in a user message right after it.
+- `ContextOverflowError`: every provider types a request too large for the context window (Anthropic's
+  "prompt is too long" and 413, OpenAI's `context_length_exceeded`, OpenAI-compatible hosts' wording), with the
+  reported size and limit. `overflowOf()` classifies an error for a custom provider. `ProviderError` moved to
+  `providers/errors.ts` (same export).
+- `estimateTokens()` and `estimateMessages()`: a tokenizer-free estimate that counts CJK text per character.
 
 ### Fixed
 

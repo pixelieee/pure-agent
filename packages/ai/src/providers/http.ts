@@ -6,6 +6,7 @@ import https from "node:https";
 import { Readable } from "node:stream";
 import tls from "node:tls";
 import type { SampleContext } from "../provider.js";
+import { ProviderError, overflowOf } from "./errors.js";
 
 export interface HttpOptions {
   /** Provider name, used in errors (never the URL, which may be private). */
@@ -21,20 +22,6 @@ export interface HttpOptions {
   idleTimeoutMs?: number;
   /** Give up on a connection (TCP, proxy tunnel and TLS) after this long. Default 30 s. */
   connectTimeoutMs?: number;
-}
-
-/** A failed model call. `status` is the HTTP status, absent when nothing came back. */
-export class ProviderError extends Error {
-  readonly provider: string;
-  readonly status?: number;
-  readonly code?: string;
-  constructor(provider: string, message: string, info: { status?: number; code?: string } = {}) {
-    super(`${provider}: ${message}`);
-    this.name = "ProviderError";
-    this.provider = provider;
-    this.status = info.status;
-    this.code = info.code;
-  }
 }
 
 const PROXY_VARS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
@@ -163,7 +150,10 @@ async function errorOf(opts: HttpOptions, res: Response): Promise<ProviderError>
   } catch {
     // not JSON: keep the text
   }
-  return new ProviderError(opts.provider, `${res.status} ${message}`, { status: res.status, code });
+  return (
+    overflowOf(opts.provider, res.status, `${res.status} ${message}`, code) ??
+    new ProviderError(opts.provider, `${res.status} ${message}`, { status: res.status, code })
+  );
 }
 
 function connectError(opts: HttpOptions, err: unknown): ProviderError {

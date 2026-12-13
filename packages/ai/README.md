@@ -68,6 +68,9 @@ end_turn, 11 output tokens
 | `ChatProvider` | Chat Completions. Options: `baseURL`, `apiKey`, `name`, `reasoningEffort`, plus the HTTP options |
 | `HttpOptions` | `maxRetries` (3), `retryBaseMs` (500), `idleTimeoutMs` (120 s), `connectTimeoutMs` (30 s), `headers` |
 | `ProviderError` | A failed call: `provider`, `status`, `code`. Its message never contains the base URL |
+| `ContextOverflowError` | A `ProviderError` for a request larger than the context window, from every provider; `tokens` and `limit` when the API gave them. `isContextOverflow(err)` tests for it |
+| `overflowOf(provider, status, message, code?)` | The overflow error for an API error's text and code, or `undefined`: for a provider of your own |
+| `estimateTokens(text \| blocks)`, `estimateMessages(messages)` | A token estimate with no tokenizer: one per CJK character, UTF-8 bytes / 4 for other text, 1,600 per image |
 | `useEnvProxy(env)` | Route requests through `HTTPS_PROXY` / `HTTP_PROXY` (Node 24+). Process-wide: for applications to call |
 | `toChatMessages`, `toResponsesInput`, `anthropicFailure` | The adapters' conversions, exported for tests and other front ends |
 

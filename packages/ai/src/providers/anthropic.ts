@@ -1,6 +1,7 @@
 // Anthropic Messages, through the official SDK. The log format is this API's own, so nothing is converted.
 import Anthropic from "@anthropic-ai/sdk";
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
+import { overflowOf } from "./errors.js";
 import { fitEffort, type ContentBlock, type Message, type ModelMessage } from "../types.js";
 import { ANTHROPIC_EFFORTS } from "../models/anthropic.js";
 import { isForeign } from "./common.js";
@@ -54,6 +55,12 @@ export class AnthropicProvider implements Provider {
       // API errors and failures before the stream starts (credentials, config) are final.
       // A failure mid-stream is usually a streamed tool input that could not be parsed: retry the turn.
       if (started && !(err instanceof Anthropic.APIError)) Object.assign(err as object, { retryable: true });
+      // A request too large for the window is typed, so the agent can compact and retry.
+      if (err instanceof Anthropic.APIError) {
+        const type = (err.error as { error?: { type?: unknown } } | undefined)?.error?.type;
+        const overflow = overflowOf(this.name, err.status, err.message, typeof type === "string" ? type : undefined, { strict413: true });
+        if (overflow) throw Object.assign(overflow, { cause: err });
+      }
       throw err;
     }
   }
