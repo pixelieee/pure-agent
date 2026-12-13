@@ -76,6 +76,7 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Fixed
 
+- `SessionStart` hooks now add context after compaction even when the model or effort has changed.
 - After `-c` or `--resume`, `--rpc`'s `reset` starts a new saved session; it used to overwrite the one it cleared.
 - The `/view` picker now saves the background when it is the only setting changed.
 - A cold provider connection no longer fails on a 10-second connect timeout (#43).

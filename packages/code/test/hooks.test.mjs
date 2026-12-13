@@ -148,12 +148,13 @@ describe("hooks in a session", () => {
   const provider = {
     name: "fake",
     async sample(req) {
+      const summary = /compact the conversation so far/i.test(JSON.stringify(req.messages.at(-1)));
       return {
         id: `m${req.messages.length}`,
         type: "message",
         role: "assistant",
         model: req.model,
-        content: [{ type: "text", text: "ok" }],
+        content: [{ type: "text", text: summary ? "## Goal\nSummary\n## Progress\n## Next Steps" : "x".repeat(4000) }],
         stop_reason: "end_turn",
         usage: { input_tokens: 1, output_tokens: 1 },
       };
@@ -173,6 +174,66 @@ describe("hooks in a session", () => {
       store: new SessionStore(tmp(), cwd),
     });
   };
+
+  async function compactableSession(matcher) {
+    const seen = [];
+    const session = make([
+      {
+        event: "SessionStart",
+        matcher,
+        run({ source }) {
+          seen.push(source);
+          if (source === "compact") return { context: "Keep the release notes." };
+          if (source === "resume") return { context: "Resumed from disk." };
+        },
+      },
+    ]);
+    session.newSession();
+    await session.stream("one").result;
+    await session.stream("two").result;
+    return { session, seen };
+  }
+
+  for (const change of ["model", "provider", "effort"]) {
+    function reconfigure(session, t) {
+      if (change === "provider") {
+        session.providers.local = { api: "chat", baseURL: "http://127.0.0.1:9/v1" };
+        session.switchModel("local/m2");
+        t.mock.method(session.agent.provider, "sample", provider.sample);
+      } else if (change === "model") session.switchModel("m2");
+      else session.setEffort("low");
+    }
+
+    test(`SessionStart adds context on each compact after changing the ${change}`, async (t) => {
+      const { session, seen } = await compactableSession();
+      reconfigure(session, t);
+      await session.compact();
+      assert.deepEqual(seen, ["startup", "compact"]);
+      assert.match(JSON.stringify(session.agent.history), /Keep the release notes/);
+      await session.stream("three").result;
+      await session.compact();
+      assert.deepEqual(seen, ["startup", "compact", "compact"]);
+    });
+
+    test(`a compact|resume matcher skips resume when changing the ${change} after compaction`, async (t) => {
+      const { session, seen } = await compactableSession("compact|resume");
+      await session.compact();
+      reconfigure(session, t);
+      await session.stream("three").result;
+      assert.deepEqual(seen, ["compact"]);
+      assert.doesNotMatch(JSON.stringify(session.agent.history), /Resumed from disk/);
+    });
+  }
+
+  test("compacting before the first resumed turn leaves SessionStart resume pending across a model switch", async () => {
+    const { session, seen } = await compactableSession();
+    session.save();
+    await session.resume(session.store.find(session.id));
+    await session.compact();
+    session.switchModel("m2");
+    await session.stream("three").result;
+    assert.deepEqual(seen, ["startup", "compact", "resume"]);
+  });
 
   test("SessionStart fires once per conversation, even across a model switch; SessionEnd on /new and exit", async () => {
     const seen = [];

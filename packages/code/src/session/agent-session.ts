@@ -121,7 +121,7 @@ export class AgentSession {
   private known: ModelEntry[] = [];
   /**
    * The agent whose first run fired SessionStart for this conversation. Switching model or effort makes a new
-   * agent for the same conversation: its SessionStart hooks stay quiet. /new and /resume start over.
+   * agent for the same conversation. It skips startup and resume but still fires SessionStart on compaction.
    */
   private startedBy: Agent | undefined;
 
@@ -165,6 +165,7 @@ export class AgentSession {
     return {
       ...hook,
       run: (input, signal) => {
+        if (input.source === "compact") return hook.run(input, signal);
         if (this.startedBy && this.startedBy !== this.agent) return undefined;
         this.startedBy = this.agent;
         return hook.run(input, signal);
@@ -185,7 +186,9 @@ export class AgentSession {
 
   /** Start a task on the current agent. */
   stream(content: Content): Run {
-    return this.agent.stream(this.invokeSkill(content));
+    const run = this.agent.stream(this.invokeSkill(content));
+    this.startedBy ??= this.agent; // The first turn counts even if no SessionStart hook matched.
+    return run;
   }
 
   /**
@@ -260,6 +263,7 @@ export class AgentSession {
 
   /** The next task starts a new saved session (after /new, or when an interactive session begins). */
   newSession(): void {
+    this.startedBy = undefined;
     if (!this.file) [this.id, this.created] = [newId(), Date.now()];
     this.pendingName = null;
   }
