@@ -24,6 +24,7 @@ to. It is built on Pure Agent Core (`@pure-agent/core`).
 | [Instruction files](instructions.md) | `AGENTS.md`: which files are read, the size budget, edits during a conversation |
 | [Skills](skills.md) | `SKILL.md` directories: where they are found, how the model loads them, `/skill:name` |
 | [Sub-agents](subagents.md) | The `agent` tool: `explore`, `general` and your own agents; limits |
+| [MCP servers](mcp.md) | `mcp.json` and `.mcp.json`: stdio and HTTP servers, approving a project's, `/mcp` |
 | [Hooks](hooks.md) | Commands at fixed points of a session, in Claude Code's format; approving a project's |
 | [JSON and RPC](json-and-rpc.md) | `--json` and `--rpc` for scripts, editors and harnesses |
 | [Windows and terminals](windows-and-terminals.md) | Windows Terminal, conhost, IME, colours, themes, reduced motion |

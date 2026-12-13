@@ -44,6 +44,9 @@ Options:
       --no-hooks             run no hooks (from ~/.pure/config.json or .pure/config.json)
       --trust-hooks          run this project's hooks without approval, for this run only
       --no-context-files     don't read AGENTS.md (or CLAUDE.md) instruction files
+      --mcp-config <file>    also start the MCP servers in this mcp.json (repeatable)
+      --no-mcp               start no MCP servers
+      --trust-project-mcp    start this project's MCP servers (.mcp.json) without approval, for this run only
       --compat               Anthropic-compatible endpoint: send standard Messages fields only (no
                              thinking, effort, caching, betas). Also PURE_COMPAT=1; on by itself for
                              Volcengine Ark, DeepSeek, Moonshot, Zhipu, MiniMax and DashScope hosts
@@ -88,6 +91,9 @@ const OPTIONS = {
   "no-hooks": { type: "boolean", default: false },
   "trust-hooks": { type: "boolean", default: false },
   "no-context-files": { type: "boolean", default: false },
+  "mcp-config": { type: "string", multiple: true },
+  "no-mcp": { type: "boolean", default: false },
+  "trust-project-mcp": { type: "boolean", default: false },
   compat: { type: "boolean", default: false },
   "no-compat": { type: "boolean", default: false },
   plain: { type: "boolean", default: false },

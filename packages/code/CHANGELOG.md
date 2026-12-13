@@ -37,6 +37,10 @@ Not yet published. The package was called `packages/cli` until #70.
   and `/skill:name`.
 - Sub-agents: an `agent` tool with the built-in `explore` (read-only, in parallel) and `general`, and your own
   from `.agents/agents/*.md`; depth 1, 4 at once, under the same approvals and hooks.
+- MCP servers from `~/.pure/mcp.json`, `--mcp-config` files and the repository's `.mcp.json` (started once
+  approved, bound to a hash of the declaration; `--trust-project-mcp` for one run). Their tools reach the model
+  through `tool_search` and `tool_call`. `/mcp` lists, approves and reconnects servers; `/status` counts them;
+  `--no-mcp` turns them off.
 
 ### Changed
 

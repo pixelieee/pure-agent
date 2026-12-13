@@ -51,7 +51,7 @@ await hub.close();
 
 | Export | What it is |
 |---|---|
-| `McpHub(servers, opts?)` | The servers of one process; implements core's `DeferredTools`. `start()`, `ready(ms)`, `list()`, `get(name)`, `instructions()`, `directTools()`, `status()`, `onChange(fn)`, `reconnect(name)`, `close()`. Options: `scopes`, `cwd`, `spill(text, {server, tool})`, `client`. |
+| `McpHub(servers, opts?)` | The servers of one process; implements core's `DeferredTools`. `start()`, `ready(ms)`, `list()`, `get(name)`, `instructions()`, `directTools()`, `status()`, `onChange(fn)`, `reconnect(name)`, `enable(name)`, `close()`. Options: `scopes`, `cwd`, `spill(text, {server, tool})`, `client`. |
 | `McpServerConfig` | One server's declaration (an `mcpServers` entry). |
 | `checkServer(name, cfg)` | Problems with a declaration read from a file, as messages. |
 | `mcpToolName(server, tool, taken?)` | The model-facing name. |

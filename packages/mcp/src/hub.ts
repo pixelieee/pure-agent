@@ -146,10 +146,18 @@ export class McpHub implements DeferredTools {
     return () => this.listeners.delete(fn);
   }
 
-  /** Reconnect one server now (after an edit, or from /mcp). */
+  /** Reconnect one server now (from /mcp). Rejects with the reason it is unavailable. */
   async reconnect(name: string): Promise<void> {
     const s = this.servers.get(name);
     if (!s) throw new Error(`No MCP server named ${name}.`);
+    await s.connect();
+  }
+
+  /** Start a server declared with `enabled: false` (one the user has just approved). Rejects like reconnect(). */
+  async enable(name: string): Promise<void> {
+    const s = this.servers.get(name);
+    if (!s) throw new Error(`No MCP server named ${name}.`);
+    if (s.state === "disabled") s.state = "connecting";
     await s.connect();
   }
 

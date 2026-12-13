@@ -1,0 +1,89 @@
+# MCP servers
+
+pure connects to [MCP](https://modelcontextprotocol.io) servers and gives the model their tools. The servers
+are declared in Claude Code's `mcpServers` format.
+
+## Where servers are declared
+
+| File | Starts |
+|---|---|
+| `~/.pure/mcp.json` | Always |
+| A file passed with `--mcp-config <file>` (repeatable) | Always |
+| `.mcp.json` at the repository root (the directory holding `.git`) | Only after you approve it with `/mcp approve`, or with `--trust-project-mcp` for one run |
+
+An approval is bound to a hash of the server's declaration: editing it in `.mcp.json` makes it wait for
+approval again. Approvals are kept in `~/.pure/mcp-approvals.json`, by repository. When project servers wait,
+pure says so when it starts. If a project declares a server with the same name as one of yours, yours is used;
+the project can only turn it off (`"enabled": false`) or change its `exposure`.
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "..." }
+    },
+    "docs": { "url": "https://mcp.example.com/mcp", "headers": { "Authorization": "Bearer ..." } }
+  }
+}
+```
+
+## Fields
+
+| Field | Meaning |
+|---|---|
+| `command`, `args`, `env`, `cwd` | A stdio server: the program pure starts, in the project directory unless `cwd` says otherwise |
+| `url`, `headers` | A streamable HTTP server. `headers` are read from your own files only; a project's are ignored |
+| `type` | `stdio` or `http`, optional. SSE servers are not supported |
+| `enabled` | `false` declares the server without starting it |
+| `exposure` | `deferred` (default) or `direct` (below) |
+| `autoApprove` | `none` (default), `readOnly` (tools the server marks read-only run without asking) or `all` |
+| `timeouts` | `{ "connectSec", "listSec", "callSec" }`, 1 to 3,600. Defaults 30, 30 and 300; progress from the server restarts the call's clock, up to an hour |
+| `protocol` | `auto` (default), `legacy` (the 2025 handshake) or `2026-07-28` |
+
+Server names are 1 to 32 letters, digits, `_` or `-`. A tool is named `mcp__<server>__<tool>`, cut to 64
+characters with a hash suffix when longer. That name is what approvals, hooks (`PreToolUse` matchers) and the
+log see.
+
+## How the model uses them
+
+The model is not sent every tool's schema. The end of the system prompt lists the MCP tools by name, with
+short descriptions, and two tools reach them: `tool_search` returns the schemas of the tools it asks for, and
+`tool_call` runs one. Tools that appear or disappear later (a server connects, or changes its list) are
+announced before the model's next turn, so the cached request prefix is kept.
+
+With `"exposure": "direct"`, a server's tools are declared to the model like built-in tools instead. That only
+works for servers connected before the first request; one that connects later is used as deferred.
+
+Servers connect in the background when pure starts; one that fails does not stop the others. With a task on
+the command line, `--json` or `--rpc`, pure waits for every server to connect or fail before the first request.
+
+## Approval and safety
+
+- An MCP tool counts as `exec`: it asks for approval unless `--allow exec` (or `-y`) is given, or the server's
+  `autoApprove` covers it. The server's own hints (read-only, destructive) are never trusted on their own.
+- A stdio server inherits your environment without variables that look like secrets (`*TOKEN*`, `*SECRET*`,
+  `*API_KEY*`, `*PASSWORD*`, ...). Give it a key through its `env`.
+- A project's server may not set variables that change what runs (`PATH`, `NODE_OPTIONS`, `LD_PRELOAD`, ...);
+  `/mcp` names any that were dropped.
+- Output over 20,000 characters is cut; the whole of it is saved under `~/.pure/mcp-output/`, and the model is
+  told where. At most four images are kept per result.
+- A call that may have reached a server is never sent again on its own. When a server drops, its tools stay
+  listed and the next call reconnects.
+
+Sub-agents with a fixed tool list (`explore`, and agent files with `tools:`) get no MCP tools; `general` and
+agent files without `tools:` get the same ones as the main agent.
+
+## Commands and flags
+
+| | |
+|---|---|
+| `/mcp` | The servers: state, tool count, errors, and which wait for approval |
+| `/mcp approve` | Approve this project's waiting servers and start them |
+| `/mcp reconnect <name>` | Connect a server again |
+| `--mcp-config <file>` | Also start the servers in this file |
+| `--no-mcp` | Start no servers |
+| `--trust-project-mcp` | Start this project's servers without approval, for this run only |
+
+`/status` shows how many servers are ready and how many tools they offer.

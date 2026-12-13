@@ -5,6 +5,7 @@ import { effort } from "./effort.js";
 import { exit } from "./exit.js";
 import { help } from "./help.js";
 import { hooks } from "./hooks.js";
+import { mcp } from "./mcp.js";
 import { model } from "./model.js";
 import { rename } from "./rename.js";
 import { skills } from "./skills.js";
@@ -27,6 +28,7 @@ export const COMMANDS: readonly SlashCommand[] = [
   status,
   tools,
   skills,
+  mcp,
   hooks,
   newSession,
   resume,

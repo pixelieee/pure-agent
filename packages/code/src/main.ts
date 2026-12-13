@@ -22,7 +22,9 @@ import { agentsMd, defaultSystemPrompt, fromJSONL, LocalExecutor, type CanUseToo
 import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTools } from "./cli/args.js";
 import { loadCredentials } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
+import { McpHub } from "@pure-agent/mcp";
 import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
+import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
 import { loadSkills } from "./config/skills.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents } from "./session/agents.js";
 import { pureHome } from "./config/paths.js";
@@ -210,6 +212,34 @@ if (skills.diagnostics.length)
 const agentFiles = opt.tools === undefined ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
 for (const d of agentFiles.diagnostics) warn(d);
 
+// MCP servers: ~/.pure/mcp.json and --mcp-config files start; the project's .mcp.json once approved (/mcp), or with
+// --trust-project-mcp for this run. They connect in the background; their tools reach the model as deferred tools.
+const mcpDefs = mcpSet(opt["no-mcp"] ? { defs: [], diagnostics: [] } : loadMcp({ home: pureHome(), projectDir, files: opt["mcp-config"] }), {
+  projectDir,
+  approvals: new HookApprovals(path.join(pureHome(), "mcp-approvals.json")),
+  trustProject: opt["trust-project-mcp"],
+});
+for (const d of mcpDefs.diagnostics) warn(d);
+const pendingMcp = mcpDefs.defs.filter((d) => mcpDefs.status(d) === "pending").length;
+if (pendingMcp)
+  warn(
+    `${pendingMcp} MCP server${pendingMcp === 1 ? "" : "s"} in .mcp.json ${pendingMcp === 1 ? "is" : "are"} not approved and won't start · ${interactiveTTY ? "/mcp reviews them" : "--trust-project-mcp starts them for this run"}`,
+  );
+const mcpOutput = path.join(pureHome(), "mcp-output");
+const hub = new McpHub(hubServers(mcpDefs).servers, {
+  scopes: hubServers(mcpDefs).scopes,
+  cwd: projectDir,
+  // An output over 20,000 characters is cut; all of it goes here, for the model to read.
+  spill: async (text, where) => {
+    fs.mkdirSync(mcpOutput, { recursive: true, mode: 0o700 });
+    const file = path.join(mcpOutput, `${Date.now()}-${where.server}-${where.tool.replace(/[^\w-]/g, "_")}.txt`);
+    fs.writeFileSync(file, text, { mode: 0o600 });
+    return file;
+  },
+});
+const mcpStarted = mcpDefs.defs.some((d) => mcpDefs.status(d) === "starts") ? hub.start() : Promise.resolve();
+process.on("exit", () => void hub.close());
+
 // Commands don't inherit variables that look like secrets (see LocalExecutor), except these.
 const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
 
@@ -238,6 +268,7 @@ try {
       ...(hooks.hooks.length ? { hooks: hooks.hooks } : {}),
       ...(opt["no-context-files"] ? {} : { instructions: agentsMd({ home: pureHome() }) }),
       ...(skills.skills.length ? { skills: skills.skills } : {}),
+      ...(mcpDefs.defs.length && opt.tools === undefined ? { deferred: hub } : {}),
     },
     provider: providerName,
     api: provider,
@@ -273,14 +304,17 @@ const ctx: ModeContext = (context = {
   lines: new LineInput(onInterrupt),
   hooks,
   skills: { ...skills, reload: findSkills },
+  mcp: { set: mcpDefs, hub },
 });
 if (interactiveTTY) ctx.approve = askOnLine(ctx);
 
 // ---------- run ----------
 
-if (mode === "rpc") await runRpc(ctx);
+// Without a person at the prompt, the first request waits for every server to connect or fail.
+if (mode === "rpc") await mcpStarted.then(() => runRpc(ctx));
 let task = positionals.join(" ").trim();
 if (!task && !process.stdin.isTTY) task = await readStdin();
+if (task) await mcpStarted;
 if (task) await (mode === "json" ? runJson(ctx, task) : runPrint(ctx, task));
 if (mode === "json") fail("--json needs a task (as an argument or on stdin)");
 await runInteractive(ctx);

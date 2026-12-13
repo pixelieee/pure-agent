@@ -358,4 +358,37 @@ describe("cli", () => {
         else process.env[n] = saved[n];
     }
   });
+  test("MCP: a project's .mcp.json server starts only with approval; its tools are reached through tool_call", async () => {
+    const cwd = tmp();
+    fs.mkdirSync(path.join(cwd, ".git"));
+    const fixture = path.join(root, "packages/mcp/test/fixtures/server.mjs");
+    fs.writeFileSync(path.join(cwd, ".mcp.json"), JSON.stringify({ mcpServers: { fx: { command: process.execPath, args: [fixture] } } }));
+    let system = "";
+    reply = (body) => {
+      system = typeof body.system === "string" ? body.system : body.system.map((b) => b.text).join("");
+      return body.messages.length === 1
+        ? { tool: { id: "t1", name: "tool_call", input: { name: "mcp__fx__echo", arguments: { text: "hi" } } } }
+        : { text: "done" };
+    };
+    const events = async (p) => {
+      const out = [];
+      for (let ev = (await p.next()).event; ; ev = (await p.next()).event) {
+        out.push(ev);
+        if (ev?.type === "done") return out;
+      }
+    };
+    const pending = start(["--json", "-y", "-C", cwd, "go"]);
+    const before = await events(pending);
+    assert.equal(await pending.exited, 0);
+    assert.match(pending.stderr(), /1 MCP server in \.mcp\.json is not approved and won't start · --trust-project-mcp starts them for this run/);
+    assert.equal(before.find((e) => e.type === "tool_result").isError, true, "no deferred tools without an approved server");
+
+    const trusted = start(["--json", "-y", "-C", cwd, "--trust-project-mcp", "go"]);
+    const after = await events(trusted);
+    assert.equal(await trusted.exited, 0);
+    const result = after.find((e) => e.type === "tool_result");
+    assert.deepEqual([result.name, result.output, result.isError], ["mcp__fx__echo", "echo: hi", false]);
+    assert.match(system, /<deferred_tools>\nmcp:fx:\n- mcp__fx__echo: Echo the text/);
+    assert.match(system, /Guidance from mcp:fx/);
+  });
 });

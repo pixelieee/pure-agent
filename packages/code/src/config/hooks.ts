@@ -165,7 +165,10 @@ export function hookHash(def: HookDef, projectDir: string): string {
   return h.digest("hex");
 }
 
-/** Approved project hooks, by project directory: $PURE_HOME/hook-approvals.json, private to the user. */
+/**
+ * Approvals of a project's hooks ($PURE_HOME/hook-approvals.json) or MCP servers (mcp-approvals.json): hashes by
+ * project directory, in a file private to the user.
+ */
 export class HookApprovals {
   constructor(readonly file: string) {}
 

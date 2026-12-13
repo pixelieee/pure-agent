@@ -32,7 +32,7 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 | `tui` | nothing of ours |
 | `core` | `ai` |
 | `team`, `bench`, `mcp` | `core`, `ai` |
-| `code` | `core`, `ai`, `tui` |
+| `code` | `core`, `ai`, `tui`, `mcp` |
 
 - Nothing imports upward, and nothing skips a package's public entry point (`@pure-agent/x`, never `@pure-agent/x/src/...` or a relative path into another package).
 - `ai` knows nothing about agents, tools or files.
