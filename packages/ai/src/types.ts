@@ -68,6 +68,18 @@ export interface Message {
   content: string | ContentBlock[];
 }
 
+/**
+ * A notice: context the harness adds to the conversation mid-session (an instruction file changed, a hook has
+ * something to say). It travels as a text block in a user message, so the request prefix before it stays as it
+ * was sent; it is not something the user said, so it never starts a turn. `source` names who added it.
+ */
+export function noticeBlock(text: string, source?: string): TextBlock {
+  return { type: "text", text: `<notice${source ? ` source="${source}"` : ""}>\n${text}\n</notice>` };
+}
+
+/** Whether a block is a notice (see noticeBlock). */
+export const isNotice = (b: ContentBlock): boolean => b.type === "text" && /^<notice[ >]/.test(b.text) && b.text.endsWith("\n</notice>");
+
 /** What a user turn may carry: text, or blocks (text, images). */
 export type Content = string | ContentBlock[];
 

@@ -17,6 +17,10 @@ Not yet published.
 - `LocalExecutor`: tools act in one directory on this machine (#1).
 - Permission gates: `canUseTool` as a function or `"ask"` (approval_request events) (#1).
 - The `provider` option: the loop talks to any `Provider` from `@pure-agent/ai` (#28, #30, #31).
+- Notices: `agent.notice()` and a `notice` input add context for the model's next turn as a logged `notice`
+  event, appended to the last user message, so the request prefix stays byte-stable; a test holds every request
+  to that.
+- Tools may return text and image blocks (`ToolOutput`); `outputText` shows one as text.
 
 ### Changed
 

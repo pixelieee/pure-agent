@@ -1,5 +1,5 @@
 // The agent's own types: executors, tools, runs and the log. Model-level types come from @pure-agent/ai.
-import type { Content, ModelEvent, ModelMessage, ToolDefinition, Usage } from "@pure-agent/ai";
+import type { Content, ImageBlock, ModelEvent, ModelMessage, TextBlock, ToolDefinition, Usage } from "@pure-agent/ai";
 
 // Re-exported: they appear in this package's own signatures.
 export type {
@@ -7,12 +7,14 @@ export type {
   ContentBlock,
   ContentBlockParam,
   Effort,
+  ImageBlock,
   JSONSchema,
   Message,
   MessageParam,
   ModelEvent,
   ModelMessage,
   Provider,
+  TextBlock,
   ToolDefinition,
   Usage,
 } from "@pure-agent/ai";
@@ -83,11 +85,14 @@ export interface ToolContext {
   attach(send: (input: Input) => void): () => void;
 }
 
+/** What a tool returns to the model: text, or text and image blocks (a screenshot, a rendered page). */
+export type ToolOutput = string | (TextBlock | ImageBlock)[];
+
 // biome-ignore lint/suspicious/noExplicitAny: a Tool[] holds tools with different inputs; with unknown, none would fit
 export interface Tool<I = any> extends ToolDefinition {
   permission: Permission;
-  /** Return text for the model. Throw ToolError for an expected failure the model should see. */
-  run(input: I, ctx: ToolContext): Promise<string>;
+  /** Return the output for the model. Throw ToolError for an expected failure the model should see. */
+  run(input: I, ctx: ToolContext): Promise<ToolOutput>;
 }
 
 /** An expected tool failure. Its message is returned to the model as an error result. */
@@ -112,6 +117,11 @@ export type CanUseTool = (call: ToolCall, tool: Tool, signal: AbortSignal) => bo
 export type Input =
   /** Add a user message at the next turn boundary. */
   | { type: "steer"; content: Content }
+  /**
+   * Add context for the model before its next turn, as a notice (see `Agent.notice`). Unlike a steer it does
+   * not keep a finishing run going: a notice still pending when a run ends goes with the next run's first turn.
+   */
+  | { type: "notice"; content: string; source?: string }
   /** Answer an approval_request. */
   | { type: "approve"; id: string; allow: boolean; reason?: string }
   /** Stop the run (also aborts nested agents). */
@@ -134,7 +144,9 @@ export interface RunResult {
 export type LogEvent =
   | { type: "user"; content: Content; steer?: boolean }
   | { type: "model_response"; message: ModelMessage }
-  | { type: "tool_result"; id: string; name: string; output: string; isError: boolean }
+  | { type: "tool_result"; id: string; name: string; output: ToolOutput; isError: boolean }
+  /** Context the harness added for the model; fold() appends it to the last user message as a notice block. */
+  | { type: "notice"; content: string; source?: string }
   | { type: "approval"; id: string; allow: boolean; reason?: string }
   | ({ type: "done" } & RunResult);
 

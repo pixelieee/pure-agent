@@ -39,7 +39,8 @@ Durable events are part of the conversation log and are saved in the session fil
 | `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
 | `approval_request` | Live | `id`, `name`, `input`, `permission` | The call waits for an answer (`--rpc` only) |
 | `approval` | Durable | `id`, `allow`, `reason?` | The answer, from `--allow`, the mode, or the client |
-| `tool_result` | Durable | `id`, `name`, `output`, `isError` | What the tool returned to the model |
+| `tool_result` | Durable | `id`, `name`, `output`, `isError` | What the tool returned to the model: a string, or text and image blocks |
+| `notice` | Durable | `content`, `source?` | Context the harness added for the model before its next turn |
 | `retry` | Live | `reason` | A request failed and is being retried |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
 | `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
