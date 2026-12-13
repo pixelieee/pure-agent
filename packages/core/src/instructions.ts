@@ -35,7 +35,8 @@ export type InstructionLoader = (exec: Executor, signal?: AbortSignal) => Promis
 /** The log record: `start` freezes the set for the conversation; `change` carries the files that changed. */
 export type InstructionsRecord = {
   type: "instructions";
-  reason: "start" | "change";
+  /** start: the first snapshot. change: edits since. compact: the snapshot of a new epoch (after a compaction). */
+  reason: "start" | "change" | "compact";
   /** start: every file. change: the files added or edited, in full. */
   files: InstructionFile[];
   skipped: Instructions["skipped"];

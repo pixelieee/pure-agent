@@ -1,6 +1,7 @@
 // The agent's own types: executors, tools, runs and the log. Model-level types come from @pure-agent/ai.
 import type { Content, ImageBlock, ModelEvent, ModelMessage, TextBlock, ToolDefinition, Usage } from "@pure-agent/ai";
 import type { HookRecord } from "./hooks.js";
+import type { CompactionRecord, CompactionTrigger } from "./compaction.js";
 import type { CatalogRecord } from "./deferred.js";
 import type { InstructionsRecord } from "./instructions.js";
 
@@ -166,6 +167,8 @@ export type LogEvent =
   | InstructionsRecord
   /** Deferred tools: the catalog for the conversation (start), or what was added and removed since (change). */
   | CatalogRecord
+  /** A compaction: a successful one starts an epoch (see fold()); a failed one records why. */
+  | CompactionRecord
   | ({ type: "done" } & RunResult);
 
 /** Ephemeral events: streaming and progress, not part of the log. */
@@ -174,6 +177,8 @@ export type LiveEvent =
   | { type: "tool_call"; id: string; name: string; input: unknown }
   | { type: "approval_request"; id: string; name: string; input: unknown; permission: Permission; reason?: string }
   | { type: "fallback"; from: string; to: string }
+  /** A compaction started; its `compaction` log event follows. `tokens`: the estimated request size. */
+  | { type: "compaction_start"; trigger: CompactionTrigger; tokens: number }
   /** A sub-agent started (asTool()); its own events follow under `path`. */
   | { type: "subagent_start"; path: string; depth: number }
   /** A sub-agent ended; its usage is also in the caller's result. */

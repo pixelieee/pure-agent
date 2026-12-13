@@ -5,6 +5,15 @@ export { DEFAULT_MODEL } from "@pure-agent/ai";
 export { Channel } from "./channel.js";
 export { commandHook, type CommandHookSpec } from "./command-hook.js";
 export {
+  COMPACTION_LIMITS,
+  keepFor,
+  outputCap,
+  reserveFor,
+  type CompactionOptions,
+  type CompactionRecord,
+  type CompactionTrigger,
+} from "./compaction.js";
+export {
   formatCatalog,
   toolCallTool,
   toolSearchTool,

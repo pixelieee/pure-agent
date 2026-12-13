@@ -44,11 +44,13 @@ export function wireInput(input: HookInput, fields: Record<string, unknown> = {}
     ...(input.event === "PostToolUse" ? { tool_response: input.output ?? "" } : {}),
     ...(input.event === "PostToolUseFailure" ? { error: input.output ?? "" } : {}),
     ...(input.event === "Stop" ? { stop_hook_active: input.stopHookActive === true, last_assistant_message: input.lastMessage ?? "" } : {}),
+    ...(input.event === "PreCompact" ? { trigger: input.trigger, custom_instructions: input.customInstructions ?? "" } : {}),
+    ...(input.event === "PostCompact" ? { trigger: input.trigger, compact_summary: input.summary ?? "" } : {}),
     ...(input.reason !== undefined ? { reason: input.reason } : {}),
   };
 }
 
-const GATE = new Set(["UserPromptSubmit", "PreToolUse", "Stop"]);
+const GATE = new Set(["UserPromptSubmit", "PreToolUse", "Stop", "PreCompact"]);
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
 /**
@@ -58,7 +60,8 @@ const str = (v: unknown): string | undefined => (typeof v === "string" ? v : und
  * - exit 0 with JSON on stdout: `decision: "block"` + `reason`, `continue: false` + `stopReason`, and
  *   `hookSpecificOutput` with `permissionDecision` ("deny", "ask"; "allow" is no opinion: hooks never approve),
  *   `permissionDecisionReason`, `updatedInput`, `additionalContext`;
- * - exit 0 with plain text: context for UserPromptSubmit and SessionStart, ignored otherwise.
+ * - exit 0 with plain text: context for UserPromptSubmit and SessionStart, instructions for PreCompact, ignored
+ *   otherwise.
  */
 export function parseAnswer(event: HookInput["event"], code: number | null, stdout: string, stderr: string): HookResult {
   const after = event === "PostToolUse" || event === "PostToolUseFailure";
@@ -71,7 +74,8 @@ export function parseAnswer(event: HookInput["event"], code: number | null, stdo
     throw new Error(`exited with code ${code ?? "(killed)"}${first ? `: ${first}` : ""}`);
   }
   const out = stdout.trim();
-  if (!out.startsWith("{")) return out && (event === "UserPromptSubmit" || event === "SessionStart") ? { context: out } : undefined;
+  if (!out.startsWith("{"))
+    return out && (event === "UserPromptSubmit" || event === "SessionStart" || event === "PreCompact") ? { context: out } : undefined;
   let j: Record<string, unknown>;
   try {
     j = JSON.parse(out);

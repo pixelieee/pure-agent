@@ -3,7 +3,16 @@
 // event fires and records the effects in the log, so a replay applies them without running anything.
 import type { Content, Permission, ToolCall } from "./types.js";
 
-export type HookEvent = "SessionStart" | "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "Stop" | "SessionEnd";
+export type HookEvent =
+  | "SessionStart"
+  | "UserPromptSubmit"
+  | "PreToolUse"
+  | "PostToolUse"
+  | "PostToolUseFailure"
+  | "Stop"
+  | "PreCompact"
+  | "PostCompact"
+  | "SessionEnd";
 
 export const HOOK_EVENTS: readonly HookEvent[] = [
   "SessionStart",
@@ -12,11 +21,13 @@ export const HOOK_EVENTS: readonly HookEvent[] = [
   "PostToolUse",
   "PostToolUseFailure",
   "Stop",
+  "PreCompact",
+  "PostCompact",
   "SessionEnd",
 ];
 
 /** Gates run one after another in order and may refuse; observers run together and only add context. */
-const GATES: ReadonlySet<HookEvent> = new Set(["UserPromptSubmit", "PreToolUse", "Stop"]);
+const GATES: ReadonlySet<HookEvent> = new Set(["UserPromptSubmit", "PreToolUse", "Stop", "PreCompact"]);
 
 export interface HookInput {
   event: HookEvent;
@@ -24,8 +35,14 @@ export interface HookInput {
   agent: string;
   /** The executor's working directory. */
   cwd: string;
-  /** SessionStart: a new conversation, or one resumed from a log. */
-  source?: "startup" | "resume";
+  /** SessionStart: a new conversation, one resumed from a log, or a new epoch after a compaction. */
+  source?: "startup" | "resume" | "compact";
+  /** PreCompact / PostCompact: asked for, or because the conversation did not fit ("auto"). */
+  trigger?: "manual" | "auto";
+  /** PreCompact: the user's focus for a manual compaction. */
+  customInstructions?: string;
+  /** PostCompact: the summary. */
+  summary?: string;
   /** UserPromptSubmit: the prompt. */
   prompt?: Content;
   /** Tool events: the call, with the input as rewritten by earlier hooks. */
@@ -148,6 +165,7 @@ function subject(input: HookInput): string | undefined {
   if (input.call) return input.call.name;
   if (input.event === "SessionStart") return input.source;
   if (input.event === "SessionEnd") return input.reason;
+  if (input.event === "PreCompact" || input.event === "PostCompact") return input.trigger;
   return undefined;
 }
 
@@ -237,8 +255,9 @@ export async function dispatch(hooks: readonly Hook[], input: HookInput, signal:
       return record;
     }
     if (!result) return null;
-    // Context needs a next turn: not after Stop (unless it blocks, which carries its own text) or SessionEnd.
-    const later = input.event !== "Stop" && input.event !== "SessionEnd";
+    // Context needs a next turn: not after Stop (unless it blocks, which carries its own text), PostCompact or
+    // SessionEnd. A PreCompact hook's context is instructions for the summary.
+    const later = input.event !== "Stop" && input.event !== "SessionEnd" && input.event !== "PostCompact";
     if (later && result.context?.trim()) record.context = cap(result.context, HOOK_LIMITS.context, "hook context");
     if (GATES.has(input.event) && result.block !== undefined) record.block = cap(result.block || "No reason given.", HOOK_LIMITS.reason, "reason");
     if (input.event === "PreToolUse" && result.ask !== undefined)
