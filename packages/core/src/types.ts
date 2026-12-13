@@ -89,7 +89,26 @@ export interface ToolContext {
   emit(envelope: Envelope): void;
   /** Route inputs (approvals) to a nested run. Returns an unsubscribe function. */
   attach(send: (input: Input) => void): () => void;
+  /**
+   * Ask the user and wait for the answer (AgentOptions.askUser decides who answers). Throws ToolError when nobody
+   * can answer, in a sub-agent, and on interrupt.
+   */
+  ask?(questions: Question[]): Promise<Answer>;
 }
+
+/** A question for the user (ToolContext.ask). Without options the answer is free text. */
+export interface Question {
+  question: string;
+  header?: string;
+  options?: { label: string; description?: string }[];
+  multiSelect?: boolean;
+}
+
+/** Per question, in order: the chosen labels or the typed text ([] = skipped). Or the questions were dismissed. */
+export type Answer = { answers: string[][] } | { dismissed: true; reason?: string };
+
+/** Answers questions in-process, or returns "client" to emit a question_request and wait for an `answer` input. */
+export type AskUser = (questions: Question[], signal: AbortSignal) => Answer | "client" | Promise<Answer | "client">;
 
 /** What a tool returns to the model: text, or text and image blocks (a screenshot, a rendered page). */
 export type ToolOutput = string | (TextBlock | ImageBlock)[];
@@ -142,6 +161,8 @@ export type Input =
   | { type: "notice"; content: string; source?: string }
   /** Answer an approval_request. */
   | { type: "approve"; id: string; allow: boolean; reason?: string }
+  /** Answer a question_request: per question the chosen labels or typed text. Without `answers`, a dismissal. */
+  | { type: "answer"; id: string; answers?: string[][]; reason?: string }
   /** Stop the run (also aborts nested agents). */
   | { type: "interrupt" };
 
@@ -200,6 +221,8 @@ export type LiveEvent =
   | ModelEvent
   | { type: "tool_call"; id: string; name: string; input: unknown }
   | { type: "approval_request"; id: string; name: string; input: unknown; permission: Permission; reason?: string }
+  /** A tool asks the user (ToolContext.ask): `id` is the call's id, with #2, #3 for further asks in that call. */
+  | { type: "question_request"; id: string; questions: Question[] }
   | { type: "fallback"; from: string; to: string }
   /** A compaction started; its `compaction` log event follows. `tokens`: the estimated request size. */
   | { type: "compaction_start"; trigger: CompactionTrigger; tokens: number }

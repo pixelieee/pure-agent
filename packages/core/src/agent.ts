@@ -55,6 +55,8 @@ import {
   ToolError,
   type AgentEvent,
   type CanUseTool,
+  type Answer,
+  type AskUser,
   type AsideResult,
   type Content,
   type Effort,
@@ -65,6 +67,7 @@ import {
   type Message,
   type ModelMessage,
   type Permission,
+  type Question,
   type Run,
   type RunResult,
   type StopReason,
@@ -116,6 +119,11 @@ export interface AgentOptions {
   maxTokens?: number;
   /** Gate for write/exec tools. A function, or "ask" (approval_request events). Default: allow all. */
   canUseTool?: CanUseTool | "ask";
+  /**
+   * Who answers a tool's questions (ToolContext.ask): a function that answers, or returns "client" to emit a
+   * question_request and wait for an `answer` input. Without it, asking fails: nobody can answer.
+   */
+  askUser?: AskUser;
   /** A log to resume from (agent.log of an earlier agent). */
   log?: LogEvent[];
   /** Replay a recorded log: model responses come from it; tool results too unless tools: "execute". */
@@ -301,6 +309,8 @@ interface Runtime {
   forward(env: Envelope): void;
   steers: Content[];
   approvals: Map<string, (decision: { allow: boolean; reason?: string }) => void>;
+  /** Questions waiting for an `answer` input: how many were asked, and where the answer goes. */
+  questions: Map<string, { count: number; resolve: (answer: Answer) => void }>;
   children: Set<(input: Input) => void>;
   /** 0 for the top level; and the tree's limits (see AgentOptions.maxDepth). */
   depth: number;
@@ -312,6 +322,18 @@ interface Runtime {
   timedOut?: boolean;
   /** Calls the permission check denied in this run, for its result. */
   denied: { id: string; name: string }[];
+}
+
+/**
+ * An answer as given: one list of strings per question, or else a dismissal. A malformed answer counts as a
+ * dismissal, as only a literal `true` approves.
+ */
+function checkAnswer(a: unknown, count: number): Answer {
+  const r = (a ?? {}) as { answers?: unknown; reason?: unknown };
+  const ok =
+    Array.isArray(r.answers) && r.answers.length === count && r.answers.every((x) => Array.isArray(x) && x.every((v) => typeof v === "string"));
+  if (ok) return { answers: structuredClone(r.answers as string[][]) };
+  return typeof r.reason === "string" && r.reason ? { dismissed: true, reason: r.reason } : { dismissed: true };
 }
 
 /** The result an aside() gives a call of the main run that has none yet. */
@@ -734,6 +756,7 @@ export class Agent {
       forward: (env) => out.push({ ...env, seq: seq++ }),
       steers: [],
       approvals: new Map(),
+      questions: new Map(),
       children: new Set(),
       depth: this.parentScope?.depth ?? 0,
       maxDepth: this.parentScope?.maxDepth ?? limit(this.options.maxDepth, 1, 0),
@@ -746,8 +769,12 @@ export class Agent {
       if (input.type === "interrupt") ctrl.abort();
       else if (input.type === "steer") rt.steers.push(input.content);
       else if (input.type === "notice") this.notices.push(checkNotice(input));
+      else if (input.type === "answer" && rt.questions.has(input.id)) {
+        const q = rt.questions.get(input.id)!;
+        q.resolve(checkAnswer(input, q.count));
+      }
       // Only a literal `true` approves: inputs can come from JSON, where "false" is truthy.
-      else if (rt.approvals.has(input.id))
+      else if (input.type === "approve" && rt.approvals.has(input.id))
         rt.approvals.get(input.id)!({ allow: input.allow === true, ...(typeof input.reason === "string" ? { reason: input.reason } : {}) });
       else for (const child of rt.children) child(input); // approval for a nested agent
     };
@@ -1175,6 +1202,7 @@ export class Agent {
         forward: () => {},
         steers: [],
         approvals: new Map(),
+        questions: new Map(),
         children: new Set(),
         depth: this.parentScope?.depth ?? 0,
         maxDepth: this.parentScope?.maxDepth ?? limit(this.options.maxDepth, 1, 0),
@@ -1488,6 +1516,34 @@ export class Agent {
     gatesOf.set(ctx.emit, ctx[GATES]!);
     hooksOf.set(ctx.attach, ctx[HOOKS]!);
     hooksOf.set(ctx.emit, ctx[HOOKS]!);
+    /** ToolContext.ask for one call: ids are the call's, then #2, #3. */
+    const askFor = (callId: string) => {
+      let n = 0;
+      return async (questions: Question[]): Promise<Answer> => {
+        if (rt.depth > 0) throw new ToolError("A sub-agent can't ask the user. Put the open question in your final answer instead.");
+        const answerer = this.options.askUser;
+        if (!answerer) throw new ToolError("Nobody can answer questions here. Decide yourself, and say what you assumed.");
+        const cancelled = () => new ToolError("Cancelled: the user interrupted.");
+        if (rt.signal.aborted) throw cancelled();
+        const id = n++ ? `${callId}#${n}` : callId;
+        const got = await answerer(questions, rt.signal);
+        if (rt.signal.aborted) throw cancelled();
+        if (got !== "client") return checkAnswer(got, questions.length);
+        rt.emit({ type: "question_request", id, questions });
+        return new Promise<Answer>((resolve, reject) => {
+          const onAbort = () => (rt.questions.delete(id), reject(cancelled()));
+          rt.signal.addEventListener("abort", onAbort, { once: true });
+          rt.questions.set(id, {
+            count: questions.length,
+            resolve: (a) => {
+              rt.signal.removeEventListener("abort", onAbort);
+              rt.questions.delete(id);
+              resolve(a);
+            },
+          });
+        });
+      };
+    };
     const exec = async ({ call, tool }: (typeof approved)[number]) => {
       const replayed = this.replayResults.get(call.id);
       if (!replayed && rt.signal.aborted) return void (await fail(call, "Cancelled: the user interrupted."));
@@ -1499,7 +1555,7 @@ export class Agent {
         output = nestingError(rt.depth, rt.maxDepth);
       } else
         try {
-          output = checkOutput(await tool.run(call.input, ctx));
+          output = checkOutput(await tool.run(call.input, { ...ctx, ask: askFor(call.id) }));
         } catch (err) {
           isError = true;
           const msg = err instanceof Error ? err.message : String(err);

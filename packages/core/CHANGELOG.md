@@ -10,6 +10,10 @@ Not yet published.
 
 ### Added
 
+- `ToolContext.ask(questions)` and `AgentOptions.askUser`: a tool can ask the user. The answerer replies
+  in-process or returns "client": then a `question_request` event goes out (id: the call's, `#2` for a second
+  ask) and an `answer` input replies; no `answers` is a dismissal, as is a malformed answer. Sub-agents can't
+  ask; nothing new is logged (the tool result holds the answer).
 - `Agent.aside(content, {signal, onText})`: a side question on the conversation so far, sent exactly as the
   next turn would be so it reads the warm cache. Nothing is logged and no tool runs; it may be asked mid-run,
   where calls still without a result get a placeholder one.
