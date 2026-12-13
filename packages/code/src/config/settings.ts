@@ -25,6 +25,8 @@ export interface PureConfig {
   hooks?: Record<string, unknown>;
   /** Skills: more directories to look for SKILL.md in (e.g. "~/.claude/skills"). */
   skills?: { paths?: string[] };
+  /** The repeat guard (session/repeat-guard.ts): false turns it off; the fields change its numbers. */
+  repeatGuard?: false | { notices?: number[]; stopAt?: number | false; exempt?: string[]; resetAfter?: string[] };
   /** Compaction: `auto` (default true) compacts before a request past the window less `reserveTokens`. */
   compaction?: { auto?: boolean; reserveTokens?: number };
 }
@@ -59,6 +61,16 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
   scheme: (v) => typeof v === "string" && /^[a-z0-9-]+$/.test(v),
   providers: validProviders,
   hooks: isObject,
+  repeatGuard: (v) =>
+    v === false ||
+    (isObject(v) &&
+      Object.entries(v).every(([k, x]) =>
+        k === "notices"
+          ? Array.isArray(x) && x.every(Number.isInteger)
+          : k === "stopAt"
+            ? x === false || Number.isInteger(x)
+            : (k === "exempt" || k === "resetAfter") && Array.isArray(x) && x.every((n) => typeof n === "string"),
+      )),
   compaction: (v) =>
     isObject(v) &&
     Object.entries(v).every(([k, x]) =>

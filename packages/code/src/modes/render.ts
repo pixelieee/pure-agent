@@ -180,10 +180,14 @@ export class PrettyRenderer {
             ? `refused the prompt: ${ev.block}`
             : ev.block && ev.event === "Stop"
               ? `keeps the task going: ${ev.block}`
-              : "";
+              : ev.stop
+                ? `stopped the task: ${ev.stop}`
+                : "";
         if (!why) return;
         this.newline();
-        this.out(`${tag}${(ev.failed || ev.event === "UserPromptSubmit" ? c.yellow : c.gray)(`  (hook ${safe(ev.name)} ${oneLine(why, 200)})`)}\n`);
+        this.out(
+          `${tag}${(ev.failed || ev.stop || ev.event === "UserPromptSubmit" ? c.yellow : c.gray)(`  (hook ${safe(ev.name)} ${oneLine(why, 200)})`)}\n`,
+        );
         return;
       }
       case "compaction_start":
