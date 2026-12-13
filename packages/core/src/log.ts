@@ -1,4 +1,5 @@
 import { isNotice, noticeBlock, type TextBlock, type ToolResultBlock } from "@pure-agent/ai";
+import { epochHead, lastEpoch } from "./compaction.js";
 import { catalogChange } from "./deferred.js";
 import { renderChange } from "./instructions.js";
 import type { LogEvent, Message, ToolOutput } from "./types.js";
@@ -47,7 +48,8 @@ export function apply(messages: Message[], ev: LogEvent): void {
     case "hook":
       // A hook's context, and a Stop hook's reason to keep going, reach the model as notices.
       if (ev.event === "Stop" && ev.block) addNotice(messages, noticeBlock(ev.block, "hook"));
-      if (ev.context) addNotice(messages, noticeBlock(ev.context, "hook"));
+      // A PreCompact hook's context went to the summary, not the conversation.
+      if (ev.context && ev.event !== "PreCompact") addNotice(messages, noticeBlock(ev.context, "hook"));
       break;
   }
 }
@@ -67,10 +69,24 @@ function addNotice(messages: Message[], block: TextBlock): void {
 export const outputText = (output: ToolOutput): string =>
   typeof output === "string" ? output : output.map((b) => (b.type === "text" ? b.text : "[image]")).join("\n");
 
-/** The conversation the model sees, derived from the log. */
+/**
+ * The conversation the model sees, derived from the log. After a compaction it is the last epoch: a message with
+ * the compaction's content (and the first kept prompt, when the kept part starts with one), the kept events, then
+ * everything after the compaction. Instruction changes in the kept part are left out: the epoch re-read the files.
+ */
 export function fold(log: readonly LogEvent[]): Message[] {
   const messages: Message[] = [];
-  for (const ev of log) apply(messages, structuredClone(ev));
+  const c = lastEpoch(log);
+  const rec = log[c];
+  if (rec?.type !== "compaction" || !rec.ok) {
+    for (const ev of log) apply(messages, structuredClone(ev));
+    return messages;
+  }
+  const first = log[rec.firstKept];
+  messages.push({ role: "user", content: structuredClone(epochHead(rec, first)) });
+  for (let i = rec.firstKept + (first?.type === "user" ? 1 : 0); i < c; i++)
+    if (log[i]!.type !== "instructions") apply(messages, structuredClone(log[i]!));
+  for (let i = c + 1; i < log.length; i++) apply(messages, structuredClone(log[i]!));
   return messages;
 }
 

@@ -38,6 +38,12 @@ Not yet published.
   are listed at the end of the system prompt at the first model turn, and later changes arrive as notices
   (a `catalog` log event records each). A `tool_call` is validated, hooked, approved and logged as a call of
   the tool it names.
+- Compaction: a request too large for the context window is compacted once and retried; `agent.compact()`
+  compacts on request. The summary request shares the last request's prefix, with a text-only fallback; the new
+  epoch quotes the user's messages, re-attaches loaded skills, re-reads instruction files and re-renders the
+  skills listing. A `compaction` log event starts the epoch in `fold()`, and resume and replay restore it.
+  `PreCompact` and `PostCompact` hook events; `SessionStart` source `compact`. With `compaction.contextWindow`,
+  each request's output cap is clamped to fit. A response cut at the context window never runs its last tool call.
 
 ### Changed
 

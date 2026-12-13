@@ -126,6 +126,24 @@ first model turn; tools added or removed later reach the model as a notice befor
 prefix never changes. A `tool_call` is validated against the named tool's schema, and hooks, approval and the
 log see that tool and its arguments, as if it were declared. Connecting to servers is the app's job.
 
+### Compaction
+
+When a request does not fit the model's context window, the provider throws `ContextOverflowError` and the agent
+compacts the conversation once and sends the turn again; a second overflow fails the run. `agent.compact({
+instructions })` does the same on request. A compaction summarizes everything before a cut point, with the
+request the model last saw plus one instruction, so the prompt cache holds; a text-only fallback with long
+outputs clipped runs when that fails. The new epoch opens with the summary, the user's earlier messages quoted
+word for word, and skill bodies loaded before the cut, followed by the most recent part of the conversation kept
+as it was. Instruction files are read again, the skills listing is rendered again, and `SessionStart` hooks run
+with source `compact`. `PreCompact` hooks may add instructions for the summary or refuse; `PostCompact` hooks
+see the summary. The log keeps every event: `fold()` builds the conversation from the last `compaction` event,
+and resume and replay restore the epoch without a model call.
+
+```ts
+const agent = new Agent({ compaction: { contextWindow: 200_000 } }); // also clamps each request's output cap to fit
+await agent.compact({ instructions: "keep the failing test names" });
+```
+
 ### Sub-agents
 
 `asTool()` runs a fresh fork of the agent per call, under the caller's gates and hooks. The tree has limits,
@@ -176,6 +194,7 @@ an error result; any other exception is a bug.
 | `asTool({ name, description })` | This agent as a tool another agent can call (a sub-agent); its permission is the highest of its tools |
 | `notice(text, source?)` | Add context for the model's next turn without touching what was already sent (see below) |
 | `end(reason?)` | End the session: run `SessionEnd` hooks |
+| `compact({ instructions?, signal? })` | Summarize the conversation and start a new epoch; resolves with the `compaction` record, throws when it fails |
 | `reset()` | Clear the conversation |
 | `log`, `history` | The append-only log, and the messages the model sees (`fold(log)`) |
 | `model`, `tools`, `executor`, `provider`, `name` | What the agent was built with |
@@ -193,6 +212,7 @@ an error result; any other exception is a bug.
 | `instructions` | None. `agentsMd(opts?)` reads `AGENTS.md` files |
 | `skills`, `skillBudgetTokens` | None; 2,000 |
 | `deferred` | None. Tools reached through `tool_search` and `tool_call` |
+| `compaction` | On, window unknown: `{ contextWindow?, reserveTokens?, keepTokens?, prompt? }`, or `false` |
 | `maxDepth`, `maxConcurrent`, `maxResultChars` | 1, 4, 32000: sub-agents can't start their own; 4 run at once; longer answers are cut to their end |
 | `maxTurns`, `maxTokens` | 100 model turns per run; 64000 output tokens per turn |
 | `log` | A log to resume from |
