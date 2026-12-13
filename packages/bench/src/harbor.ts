@@ -87,6 +87,35 @@ export function parseReward(file: "reward.json" | "reward.txt", raw: string): nu
   return value;
 }
 
+/** A container path segment as a file name every host accepts: no colons, no trailing dots, no device names. */
+function hostSegment(seg: string): string {
+  const s = safeName(seg).replace(/\.+$/, (dots) => "_".repeat(dots.length));
+  return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(s) ? `_${s}` : s;
+}
+
+/**
+ * Where each artifact is kept under a trial's artifacts/ folder: the container layout mirrored
+ * (/logs/artifacts/model.patch -> logs/artifacts/model.patch), so artifacts that share a file name
+ * stay apart. Container paths are resolved against the workdir first, so ".." cannot leave the
+ * folder; host paths are compared case-insensitively, as on Windows and macOS, and a clash gets a
+ * numbered file name. Maps each distinct container path to a "/"-separated relative host path.
+ */
+export function artifactHostPaths(artifacts: string[], workdir: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const p of artifacts) {
+    const container = path.posix.resolve(workdir, p);
+    if (out.has(container)) continue;
+    const dirs = container.split("/").filter(Boolean).map(hostSegment);
+    const name = dirs.pop() ?? "_";
+    let rel = [...dirs, name].join("/");
+    for (let n = 2; taken.has(rel.toLowerCase()); n++) rel = [...dirs, `${n}-${name}`].join("/");
+    taken.add(rel.toLowerCase());
+    out.set(container, rel);
+  }
+  return out;
+}
+
 /** Build an image once per run, however many trials need it. */
 function imageCache(sandbox: Sandbox) {
   const built = new Map<string, Promise<string>>();
@@ -160,13 +189,15 @@ export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promis
         if (out.exitCode !== 0) r.note = [r.note, `collect failed: ${(out.stderr || out.stdout).trim().slice(-500)}`].filter(Boolean).join("; ");
       }
       const hostArtifacts = path.join(dir, "artifacts");
-      for (const p of task.artifacts) {
+      const copied: [host: string, container: string][] = [];
+      for (const [p, rel] of artifactHostPaths(task.artifacts, task.workdir)) {
         if (!(await agentBox.exists(p))) continue;
-        const dest = path.join(hostArtifacts, path.posix.basename(p));
-        fs.mkdirSync(hostArtifacts, { recursive: true });
+        const dest = path.join(hostArtifacts, ...rel.split("/"));
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
         try {
           await copyOutFile(agentBox, p, dest);
-          r.artifacts.push({ path: path.posix.basename(p), content: fs.readFileSync(dest, "utf8") });
+          r.artifacts.push({ path: rel, content: fs.readFileSync(dest, "utf8") });
+          copied.push([dest, p]);
         } catch (err) {
           r.note = [r.note, `artifact ${(err as Error).message}`].filter(Boolean).join("; ");
         }
@@ -177,10 +208,8 @@ export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promis
       if (task.verifierSeparate) {
         const tag = await image(path.join(task.dir, "tests"), `pure-bench-verifier-${safeName(task.name).toLowerCase()}`);
         verifierBox = vbox = await sandbox.start(tag, { workdir: task.workdir, network: task.verifierNetwork });
-        for (const p of task.artifacts) {
-          const src = path.join(hostArtifacts, path.posix.basename(p));
-          if (fs.existsSync(src)) await vbox.copyIn(src, p);
-        }
+        // Each artifact from its own staged file, back at the path it came from.
+        for (const [src, p] of copied) await vbox.copyIn(src, p);
       } else {
         await vbox.exec("rm -rf /tests"); // only the task's own tests, nothing the agent put there
         await vbox.copyIn(path.join(task.dir, "tests") + path.sep + ".", "/tests");

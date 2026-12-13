@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 import {
+  artifactHostPaths,
   checkImageRef,
   LABEL,
   removeRunContainers,
@@ -151,6 +152,47 @@ describe("bench adapters", () => {
     );
     assert.equal(readPredictions(path.join(out, "preds.jsonl")).size, 3);
     await assert.rejects(runSwebench(instances, { models: [model, model], outDir: out, sandbox }), /one model at a time/);
+  });
+
+  test("swebench: a resumed run keeps the earlier results.json rows, one per instance", async () => {
+    const { sandbox, log } = fakeSandbox();
+    const out = tmp();
+    const inst = (id) => ({ instance_id: id, repo: "a/b", base_commit: "c", problem_statement: id });
+    const opts = { models: [{ model: "fixture", effort: "low" }], maxTurns: 0, client: {}, outDir: out, sandbox };
+    const resultsFile = path.join(out, "results.json");
+    const rows = () => JSON.parse(fs.readFileSync(resultsFile, "utf8"));
+
+    await runSwebench([inst("a__b-1")], opts);
+    const first = fs.readFileSync(resultsFile, "utf8");
+    assert.deepEqual(
+      rows().map((r) => r.task),
+      ["a__b-1"],
+    );
+    // A resume with nothing left to run leaves results.json exactly as it was.
+    assert.deepEqual(await runSwebench([inst("a__b-1")], opts), []);
+    assert.equal(fs.readFileSync(resultsFile, "utf8"), first);
+    // A partial resume adds the new rows after the earlier ones.
+    await runSwebench([inst("a__b-1"), inst("a__b-2")], opts);
+    assert.deepEqual(
+      rows().map((r) => r.task),
+      ["a__b-1", "a__b-2"],
+    );
+    assert.deepEqual(rows()[0], JSON.parse(first)[0]);
+    // An instance retried (its preds.jsonl line deleted) replaces its old row instead of adding a second.
+    const predsFile = path.join(out, "preds.jsonl");
+    fs.writeFileSync(predsFile, fs.readFileSync(predsFile, "utf8").split("\n").slice(1).join("\n"));
+    await runSwebench([inst("a__b-1"), inst("a__b-2")], opts);
+    assert.deepEqual(
+      rows().map((r) => r.task),
+      ["a__b-1", "a__b-2"],
+    );
+    assert.equal(readPredictions(predsFile).size, 2);
+    assert.equal(log.started.length, 3);
+    // A results.json that can't be merged into stops the run before anything runs or is overwritten.
+    fs.writeFileSync(resultsFile, "{oops");
+    await assert.rejects(runSwebench([inst("a__b-3")], opts), /results.json is not a list of results/);
+    assert.equal(fs.readFileSync(resultsFile, "utf8"), "{oops");
+    assert.equal(log.started.length, 3);
   });
 
   test("harbor: build once, collect, verify in a separate container, read the reward", async () => {
@@ -323,8 +365,56 @@ describe("bench adapters", () => {
     assert.equal(r.error, undefined, r.error);
     assert.deepEqual(r.artifacts, []);
     assert.match(r.note, /artifact \/logs\/artifacts\/model.patch is a symlink; not copied/);
-    assert.ok(!fs.existsSync(path.join(r.dir, "artifacts", "model.patch")));
+    assert.ok(!fs.existsSync(path.join(r.dir, "artifacts", "logs", "artifacts", "model.patch")));
     assert.equal(r.score, 1);
+  });
+
+  test("harbor: artifacts that share a file name each reach the separate verifier with their own contents", async () => {
+    const dir = harborTask(`artifacts = ["/left/data.txt", "/right/data.txt"]\n[verifier]\nenvironment_mode = "separate"\n`);
+    const files = { "/left/data.txt": "left side", "/right/data.txt": "right side" };
+    const copiedIn = [];
+    const { sandbox } = fakeSandbox(
+      (cmd) => (cmd.startsWith("cd /logs/verifier") ? { stdout: "reward.txt\n1" } : {}),
+      (p) => p in files,
+      {
+        copyOut: async (container, host) => fs.writeFileSync(host, files[container]),
+        copyIn: async (host, container) => copiedIn.push([container, fs.readFileSync(host, "utf8")]),
+      },
+    );
+    const [r] = await runHarbor([loadHarborTask(dir)], { models: [model], outDir: tmp(), client: client(), sandbox });
+    assert.equal(r.error, undefined, r.error);
+    assert.deepEqual(copiedIn, [
+      ["/left/data.txt", "left side"],
+      ["/right/data.txt", "right side"],
+    ]);
+    assert.deepEqual(
+      r.artifacts.map((a) => [a.path, a.content]),
+      [
+        ["left/data.txt", "left side"],
+        ["right/data.txt", "right side"],
+      ],
+    );
+    assert.equal(fs.readFileSync(path.join(r.dir, "artifacts", "left", "data.txt"), "utf8"), "left side");
+    assert.equal(fs.readFileSync(path.join(r.dir, "artifacts", "right", "data.txt"), "utf8"), "right side");
+  });
+
+  test("harbor artifact host paths stay inside artifacts/, safe on any host, and distinct", () => {
+    const paths = ["/logs/artifacts/model.patch", "out/../../../../etc/passwd", "C:/win/a.txt", "/x/a:b", "/x/a_b", "/x/A_B", "/d/CON.txt"];
+    const hostPaths = artifactHostPaths([...paths, "/d/end.", "/app/rel"], "/app");
+    assert.deepEqual(Object.fromEntries(hostPaths), {
+      "/logs/artifacts/model.patch": "logs/artifacts/model.patch",
+      "/etc/passwd": "etc/passwd",
+      "/app/C:/win/a.txt": "app/C_/win/a.txt",
+      "/x/a:b": "x/a_b",
+      "/x/a_b": "x/2-a_b",
+      "/x/A_B": "x/3-A_B",
+      "/d/CON.txt": "d/_CON.txt",
+      "/d/end.": "d/end_",
+      "/app/rel": "app/rel",
+    });
+    // The same container path, however it is written, is staged once.
+    assert.deepEqual([...artifactHostPaths(["rel", "/app/rel", "./rel"], "/app").values()], ["app/rel"]);
+    for (const rel of hostPaths.values()) assert.ok(!rel.split("/").some((s) => s === ".." || s === "." || s.includes(":")), rel);
   });
 
   test("image references from task data are checked before docker sees them", async () => {
