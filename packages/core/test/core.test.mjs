@@ -243,6 +243,36 @@ describe("agent loop", () => {
     assert.equal(r.turns, 3);
   });
 
+  test("limitNotices: the model is told its limits; the last turn has no tools, with the same tool list", async () => {
+    const client = fakeClient((n, p) =>
+      p.tool_choice
+        ? { content: [text("Read a.ts twice; the rest remains.")] }
+        : { stop_reason: "tool_use", content: [toolUse(`x${n}`, "read", { path: "src/a.ts" })] },
+    );
+    const agent = new Agent({ client, executor: exec, maxTurns: 3, limitNotices: true, timeout: 600_000 });
+    const r = await agent.run("loop");
+    assert.equal(r.stopReason, "max_turns");
+    assert.equal(r.turns, 3);
+    assert.equal(r.result, "Read a.ts twice; the rest remains.");
+    const notices = agent.log.filter((e) => e.type === "notice" && e.source === "limits").map((e) => e.content);
+    assert.match(notices[0], /^This task may use up to 3 model turns and 10 minutes./);
+    assert.match(notices[1], /^This is the last turn: the turn limit is reached, and tools are unavailable/);
+    assert.deepEqual(client.requests[2].tool_choice, { type: "none" });
+    assert.equal(client.requests[1].tool_choice, undefined);
+    assert.deepEqual(client.requests[2].tools, client.requests[0].tools, "the same tools, so the prefix holds");
+    // A model that calls a tool anyway on the last turn: answered, never run.
+    const stubborn = fakeClient((n) => ({ stop_reason: "tool_use", content: [toolUse(`y${n}`, "read", { path: "src/a.ts" })] }));
+    const a2 = new Agent({ client: stubborn, executor: exec, maxTurns: 2, limitNotices: true });
+    assert.equal((await a2.run("loop")).stopReason, "max_turns");
+    assert.match(a2.log.filter((e) => e.type === "tool_result").at(-1).output, /^Not run: the turn limit was reached/);
+  });
+
+  test("timeout stops the run with stop reason timeout", async () => {
+    const client = fakeClient(() => ({ content: [text("late")], delay: 2000 }));
+    const r = await new Agent({ client, executor: exec, timeout: 50 }).run("x");
+    assert.equal(r.stopReason, "timeout");
+  });
+
   test("interrupt via send() and via signal", async () => {
     const client = fakeClient(() => ({ content: [text("late")], delay: 300 }));
     const run = new Agent({ client, executor: exec }).stream("x");

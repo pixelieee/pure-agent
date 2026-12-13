@@ -129,8 +129,19 @@ pure --allow write "fix the typo in README.md"
 pure --yes "run the tests and fix what fails"      # writes and commands, no questions
 ```
 
+`--json-schema '<schema>'` (or `@file`) asks for the answer as JSON in that shape: stdout then holds the JSON
+alone, on one line. The schema must describe an object and use only `type`, `properties`, `required`,
+`additionalProperties`, `items`, `minItems`, `maxItems`, `enum`, `const`, `anyOf`, `minimum` and `maximum`
+(plus annotations such as `description`); pure refuses others rather than check them in part. The model
+returns it through a `structured_output` tool; an invalid answer goes back to it to fix, twice at most,
+and without a valid one pure exits 1.
+
+A one-shot task tells the model its limits: `--max-turns` (100 by default) and `--timeout 30m` if you set one.
+At the limit it gets one last turn without tools to say what it did and what remains; that is the answer, and
+pure exits 3.
+
 Exit status: `0` finished; `1` failed, or stopped by a refusal, `max_tokens` or a hook; `2` bad arguments; `3` stopped at
-`--max-turns`, with what it got done (`pure -c` goes on); `75` a failure that may go away if you try again later
+`--max-turns` or `--timeout`, with what it got done (`pure -c` goes on); `75` a failure that may go away if you try again later
 (rate limit, overload, a server error, a dropped connection), after pure's own retries; `130` interrupted
 (Ctrl+C); `143` stopped by SIGTERM (the session is saved first).
 

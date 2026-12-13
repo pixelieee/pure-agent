@@ -130,7 +130,8 @@ export function agentTool(defs: readonly AgentDef[], parent: () => Agent, system
     if (!m) made.set(p, (m = new Map()));
     let t = m.get(def.name);
     if (!t) {
-      const tools = (def.tools ? def.tools.map((n) => toolsByName[n]!) : p.tools).filter((x) => !x.spawns);
+      // A sub-agent answers in text: the session's structured_output (--json-schema) is not its to call.
+      const tools = (def.tools ? def.tools.map((n) => toolsByName[n]!) : p.tools).filter((x) => !x.spawns && x.name !== "structured_output");
       const worker = p.fork({
         name: def.name,
         tools,

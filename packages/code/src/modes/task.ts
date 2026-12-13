@@ -11,7 +11,7 @@ export interface TaskOutput {
 }
 
 /** How a task ended: its stop reason and final text, or an error (transient: it may work if tried again later). */
-export type TaskEnd = { stop: StopReason; result: string } | { stop: "error"; transient: boolean };
+export type TaskEnd = { stop: StopReason; result: string; structured?: unknown } | { stop: "error"; transient: boolean };
 
 /** Run one task. */
 export async function runTask(ctx: ModeContext, task: string, out: TaskOutput): Promise<TaskEnd> {
@@ -19,7 +19,7 @@ export async function runTask(ctx: ModeContext, task: string, out: TaskOutput): 
     const run = (ctx.current = ctx.session.stream(task));
     for await (const env of run) out.event(env);
     const r = await run.result;
-    return { stop: r.stopReason, result: r.result };
+    return { stop: r.stopReason, result: r.result, ...(r.structured !== undefined ? { structured: r.structured } : {}) };
   } catch (err) {
     const transient = isTransient(err);
     out.error(describeError(ctx, err), transient);

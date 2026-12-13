@@ -119,14 +119,23 @@ export interface Usage {
 
 /** The JSON Schema subset used for tool inputs (also validated locally). */
 export interface JSONSchema {
-  type?: "object" | "string" | "integer" | "number" | "boolean" | "array";
+  type?: "object" | "string" | "integer" | "number" | "boolean" | "array" | "null";
+  title?: string;
   description?: string;
   properties?: Record<string, JSONSchema>;
   required?: string[];
+  /** false: no other keys; a schema: what other keys hold. */
+  additionalProperties?: boolean | JSONSchema;
   items?: JSONSchema;
+  minItems?: number;
+  maxItems?: number;
   enum?: unknown[];
+  const?: unknown;
+  anyOf?: JSONSchema[];
   minimum?: number;
   maximum?: number;
+  /** An annotation only: not checked. */
+  format?: string;
 }
 
 /** A tool as a model sees it: a name, what it does, and the shape of its input. */

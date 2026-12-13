@@ -15,11 +15,12 @@ import {
   resolveModel,
   useEnvProxy,
   type Effort,
+  type JSONSchema,
   type Provider,
   type ProviderName,
 } from "@pure-agent/ai";
-import { agentsMd, defaultSystemPrompt, fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
-import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTools } from "./cli/args.js";
+import { agentsMd, checkSchema, defaultSystemPrompt, fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
+import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTimeout, parseTools } from "./cli/args.js";
 import { loadCredentials } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
 import { McpHub } from "@pure-agent/mcp";
@@ -84,6 +85,9 @@ const check = <T>(f: () => T): T => {
   }
 };
 const maxTurns = check(() => parseMaxTurns(opt["max-turns"]));
+const timeout = opt.timeout === undefined ? undefined : check(() => parseTimeout(opt.timeout!));
+// A one-shot run (a task argument, or one piped in) has nobody watching: the model is told its limits.
+const oneShot = mode !== "rpc" && (positionals.length > 0 || !process.stdin.isTTY);
 const tools: Tool[] = check(() => parseTools(opt.tools));
 const allowed = check(() => parseAllow(opt.yes, opt.allow));
 
@@ -99,6 +103,22 @@ const textOrFile = (v: string): string => {
 const systemFlag = opt["system-prompt"] ?? opt.system;
 const system = systemFlag === undefined ? undefined : textOrFile(systemFlag);
 const appendSystem = (opt["append-system-prompt"] ?? []).map(textOrFile).join("\n\n").trim();
+/** --json-schema: the shape of a one-shot run's answer. */
+const outputSchema = (() => {
+  const v = opt["json-schema"];
+  if (v === undefined) return undefined;
+  if (mode === "rpc") fail("--json-schema is for one-shot runs, not --rpc");
+  let schema: unknown;
+  try {
+    schema = JSON.parse(textOrFile(v));
+  } catch {
+    return fail("--json-schema is not valid JSON");
+  }
+  const bad = checkSchema(schema, "--json-schema");
+  if (bad) fail(bad);
+  if ((schema as JSONSchema).type !== "object") fail('--json-schema must describe an object ("type": "object")');
+  return schema as JSONSchema;
+})();
 
 let log: LogEvent[] | undefined;
 if (opt.session && fs.existsSync(opt.session)) {
@@ -288,6 +308,9 @@ try {
       cwd: opt.cwd,
       ...(executor ? { executor } : {}),
       maxTurns,
+      ...(timeout ? { timeout } : {}),
+      ...(oneShot ? { limitNotices: true } : {}),
+      ...(outputSchema ? { output: { schema: outputSchema } } : {}),
       canUseTool,
       showThinking: !opt["no-thinking"],
       ...(guard.length || hooks.hooks.length ? { hooks: [...guard, ...hooks.hooks] } : {}),
