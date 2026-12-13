@@ -4,6 +4,7 @@ import type { ModeContext } from "../modes/context.js";
 import { effort } from "./effort.js";
 import { exit } from "./exit.js";
 import { help } from "./help.js";
+import { hooks } from "./hooks.js";
 import { model } from "./model.js";
 import { rename } from "./rename.js";
 import { newSession } from "./new.js";
@@ -16,7 +17,7 @@ import { view } from "./view.js";
 
 export type { CommandContext, CommandOutput, CommandUI, SlashCommand } from "./types.js";
 
-export const COMMANDS: readonly SlashCommand[] = [help, model, effort, provider, view, status, tools, newSession, resume, rename, exit];
+export const COMMANDS: readonly SlashCommand[] = [help, model, effort, provider, view, status, tools, hooks, newSession, resume, rename, exit];
 
 /** A command by name or alias. */
 export const findCommand = (name: string): SlashCommand | undefined => COMMANDS.find((c) => c.name === name || c.aliases?.includes(name));

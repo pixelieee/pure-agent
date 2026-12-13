@@ -21,6 +21,8 @@ export interface PureConfig {
   toolOutput?: "brief" | "full";
   /** Providers the user adds: name → API, base URL, key variable, default model. User file only. */
   providers?: CustomProviders;
+  /** Hooks, in Claude Code's shape: read from each file separately by config/hooks.ts, never merged. */
+  hooks?: Record<string, unknown>;
 }
 
 const PROVIDER_FIELDS: Record<string, (v: unknown) => boolean> = {
@@ -52,6 +54,7 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
   toolOutput: (v) => v === "brief" || v === "full",
   scheme: (v) => typeof v === "string" && /^[a-z0-9-]+$/.test(v),
   providers: validProviders,
+  hooks: isObject,
 };
 
 export const userConfigFile = (home: string) => path.join(home, "config.json");
@@ -86,7 +89,9 @@ export function loadConfig(home: string, cwd: string, warn: (msg: string) => voi
     warn(`${projectConfigFile(cwd)}: "providers" is only read from ${userConfigFile(home)}, ignored`);
     delete project.providers;
   }
-  return { ...readConfig(userConfigFile(home), warn), ...project };
+  const merged: PureConfig = { ...readConfig(userConfigFile(home), warn), ...project };
+  delete merged.hooks; // see config/hooks.ts: a project's hooks never replace the user's
+  return merged;
 }
 
 /** Merge settings into the user file (other fields are kept). The file is private to the user. */

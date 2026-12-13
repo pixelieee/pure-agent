@@ -65,7 +65,7 @@ start an interpreter are only ever allowed exactly as written. See [Using the TU
 `.pure/config.json` in the working directory is read like your own settings, and it comes with the
 repository. It can set `mode`, including `auto`. Before you run pure in a repository you do not trust,
 check that file, and check the mode on the status line when the session starts. A project file cannot set
-`--allow`, `--pass-env` or keys.
+`--allow`, `--pass-env` or keys. Its hooks run only after you approve them; see [Hooks](hooks.md).
 
 ## What is confined
 

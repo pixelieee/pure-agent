@@ -41,6 +41,8 @@ Options:
       --resume <id>          continue a saved session (id, id prefix, or number from /resume)
       --max-turns <n>        max model turns per task (default: 100)
       --no-thinking          don't stream thinking summaries
+      --no-hooks             run no hooks (from ~/.pure/config.json or .pure/config.json)
+      --trust-hooks          run this project's hooks without approval, for this run only
       --compat               Anthropic-compatible endpoint: send standard Messages fields only (no
                              thinking, effort, caching, betas). Also PURE_COMPAT=1; on by itself for
                              Volcengine Ark, DeepSeek, Moonshot, Zhipu, MiniMax and DashScope hosts
@@ -82,6 +84,8 @@ const OPTIONS = {
   resume: { type: "string" },
   "max-turns": { type: "string", default: "100" },
   "no-thinking": { type: "boolean", default: false },
+  "no-hooks": { type: "boolean", default: false },
+  "trust-hooks": { type: "boolean", default: false },
   compat: { type: "boolean", default: false },
   "no-compat": { type: "boolean", default: false },
   plain: { type: "boolean", default: false },

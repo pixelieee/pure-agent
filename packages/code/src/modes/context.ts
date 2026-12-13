@@ -7,6 +7,7 @@ import type { PureConfig } from "../config/settings.js";
 import type { AgentSession } from "../session/agent-session.js";
 import type { LineInput } from "./interactive/lines.js";
 import type { PrettyRenderer } from "./render.js";
+import type { HookSet } from "../config/hooks.js";
 
 export type ModeName = "rpc" | "json" | "pretty";
 
@@ -32,6 +33,8 @@ export interface ModeContext {
   renderer: PrettyRenderer;
   /** The plain line prompt, made on first use. */
   lines: LineInput;
+  /** Configured hooks, for /hooks. */
+  hooks: HookSet;
 }
 
 /** One JSON object per line on stdout. */

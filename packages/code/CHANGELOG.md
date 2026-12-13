@@ -25,6 +25,10 @@ Not yet published. The package was called `packages/cli` until #70.
 - Queue, steer and interrupt-and-send while a task runs (#55, #66).
 - Live thinking, status phases, token counts and a smooth reveal of streamed text (#59, #62, #63, #64).
 - User documentation in `docs/` (#76, #79, #80).
+- Hooks in Claude Code's format from `~/.pure/config.json` and `.pure/config.json`: project hooks run once
+  approved (`/hooks approve`, bound to a hash of the hook and its scripts) or with `--trust-hooks`;
+  `.claude/settings.json` hooks are listed, never run. `--no-hooks`; SessionEnd on `/new`, `/resume` and
+  exit; a hook's `ask` always asks.
 
 ### Changed
 
@@ -34,5 +38,6 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Fixed
 
+- The `/view` picker now saves the background when it is the only setting changed.
 - A cold provider connection no longer fails on a 10-second connect timeout (#43).
 - The input hint no longer runs into an IME's composition (#71).

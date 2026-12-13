@@ -1,9 +1,9 @@
 // OpenAI Chat Completions over fetch: for OpenAI-compatible hosts (Volcengine Ark, DeepSeek, Kimi, GLM, Qwen,
 // vLLM, Ollama, ...). Thinking arrives as `reasoning_content` (or `reasoning`) and goes back the same way.
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
-import type { ModelMessage } from "../types.js";
+import type { ImageBlock, ModelMessage } from "../types.js";
 import { familyOf } from "../models/index.js";
-import { ownThinking, resultText, toMessage, turnStart, type Draft } from "./common.js";
+import { imageLead, ownThinking, resultImages, resultTextWithImages, toMessage, turnStart, type Draft } from "./common.js";
 import { events, json, ProviderError, send, warm, type HttpOptions } from "./http.js";
 
 /** A model as `GET /models` lists it; providers add fields beyond OpenAI's `id`. */
@@ -55,11 +55,17 @@ export function toChatMessages(req: ModelRequest): ChatMessage[] {
     if (!Array.isArray(m.content)) return;
     if (m.role === "user") {
       const parts: unknown[] = [];
+      const image = (b: ImageBlock) =>
+        b.source.type === "base64" && parts.push({ type: "image_url", image_url: { url: `data:${b.source.media_type};base64,${b.source.data}` } });
       for (const b of m.content) {
-        if (b.type === "tool_result") out.push({ role: "tool", tool_call_id: b.tool_use_id, content: resultText(b.content) });
-        else if (b.type === "text") parts.push({ type: "text", text: b.text });
-        else if (b.type === "image" && b.source.type === "base64")
-          parts.push({ type: "image_url", image_url: { url: `data:${b.source.media_type};base64,${b.source.data}` } });
+        if (b.type === "tool_result") {
+          // Tool messages carry text only: a result's images follow in the user message after the tool messages.
+          out.push({ role: "tool", tool_call_id: b.tool_use_id, content: resultTextWithImages(b.content) });
+          const images = resultImages(b.content);
+          if (images.length) parts.push({ type: "text", text: imageLead(b.tool_use_id) });
+          images.forEach(image);
+        } else if (b.type === "text") parts.push({ type: "text", text: b.text });
+        else if (b.type === "image") image(b);
       }
       if (parts.length)
         out.push({

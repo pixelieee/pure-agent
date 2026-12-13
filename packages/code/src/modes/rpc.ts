@@ -89,5 +89,6 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   for (const id of pendingApprovals) ctx.current?.send({ type: "approve", id, allow: false, reason: "The client closed its input." });
   pendingApprovals.clear();
   await running;
+  await ctx.session.end("exit");
   process.exit(0);
 }

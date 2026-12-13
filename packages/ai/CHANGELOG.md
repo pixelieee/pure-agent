@@ -22,6 +22,10 @@ history of that code while it lived in core.
 - The model catalog: defaults per provider, Claude aliases, OpenAI context windows (#51) and effort levels
   by model family, with the effort fitted to what the model takes (#52).
 - The provider registry: `createProvider`, `splitModel`, `endpointLabel` (#72).
+- `noticeBlock` and `isNotice`: harness context in a user message; Chat Completions no longer treats a
+  message of tool results and notices as the start of a new turn.
+- Images in tool results reach Chat Completions and Responses hosts: the text goes in the tool output, the
+  images in a user message right after it.
 
 ### Fixed
 

@@ -1,5 +1,5 @@
 // What the fetch-based providers share: tool-call ids, foreign thinking blocks, and building the logged message.
-import type { ContentBlock, Message, ModelMessage } from "../types.js";
+import { isNotice, type ContentBlock, type ImageBlock, type Message, type ModelMessage } from "../types.js";
 
 /**
  * Thinking from a non-Anthropic API is logged as a thinking block whose signature is `pure:<protocol>`, with
@@ -32,11 +32,27 @@ export function resultText(content: unknown): string {
   return content.flatMap((b) => (b?.type === "text" ? [b.text as string] : [])).join("\n");
 }
 
-/** Index of the last user message that is not only tool results: where the current turn began. */
+/** Base64 images in a tool result's content (APIs here take images only inline). */
+export const resultImages = (content: unknown): ImageBlock[] =>
+  Array.isArray(content) ? content.filter((b): b is ImageBlock => b?.type === "image" && b.source?.type === "base64") : [];
+
+/**
+ * A tool result for an API whose tool outputs are text only: its text, with a placeholder per image. The images
+ * themselves follow in the next user message, introduced by `imageLead`.
+ */
+export function resultTextWithImages(content: unknown): string {
+  const n = resultImages(content).length;
+  return [resultText(content), ...Array.from({ length: n }, () => "[image]")].filter(Boolean).join("\n");
+}
+
+export const imageLead = (toolUseId: string): string => `Images from tool result ${toolUseId}:`;
+
+/** Index of the last user message that is not only tool results and notices: where the current turn began. */
 export function turnStart(messages: readonly Message[]): number {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (m.role === "user" && !(Array.isArray(m.content) && m.content.length && m.content.every((b) => b.type === "tool_result"))) return i;
+    const continues = Array.isArray(m.content) && m.content.length && m.content.every((b) => b.type === "tool_result" || isNotice(b));
+    if (m.role === "user" && !continues) return i;
   }
   return 0;
 }
