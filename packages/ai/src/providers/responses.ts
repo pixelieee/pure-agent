@@ -159,7 +159,9 @@ export class ResponsesProvider implements Provider {
     const d: Draft = { model: req.model, thinking: "", text: "", calls: [], stop: "end_turn", usage: { input: 0, output: 0, cached: 0 } };
     const calls = new Map<number, Draft["calls"][number]>();
     const reasoning: string[] = [];
-    for await (const ev of events(this.http, res, ctx.signal)) {
+    // Only response.completed or response.incomplete says the response is over; [DONE] alone does not.
+    let finished = false;
+    for await (const ev of events(this.http, res, ctx.signal, () => finished)) {
       const e = json<Event>(this.http, ev.data);
       switch (e.type) {
         case "response.output_text.delta":
@@ -195,6 +197,7 @@ export class ResponsesProvider implements Provider {
           break;
         case "response.completed":
         case "response.incomplete": {
+          finished = true;
           const r = e.response ?? {};
           d.id = r.id;
           if (r.model) d.model = r.model;
