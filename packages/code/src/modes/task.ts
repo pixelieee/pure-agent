@@ -11,8 +11,8 @@ export interface TaskOutput {
 
 /** Run one task. Returns how it stopped, or "error". */
 export async function runTask(ctx: ModeContext, task: string, out: TaskOutput): Promise<StopReason | "error"> {
-  const run = (ctx.current = ctx.session.stream(task));
   try {
+    const run = (ctx.current = ctx.session.stream(task));
     for await (const env of run) out.event(env);
     return (await run.result).stopReason;
   } catch (err) {

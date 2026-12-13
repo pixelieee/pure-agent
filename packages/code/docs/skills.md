@@ -1,0 +1,53 @@
+# Skills
+
+A skill is a directory with a `SKILL.md`: instructions for one kind of task, and any scripts or references
+they use. The format is the [Agent Skills](https://agentskills.io) one, shared by most coding agents. The model
+sees each skill's name and description, and loads a skill's instructions when a task calls for it.
+
+```markdown
+---
+name: release-notes
+description: Use when asked to write release notes or a changelog entry.
+---
+Start with the version and date, then one bullet per change, user-facing changes first.
+```
+
+## Where skills come from
+
+| Directory | Whose |
+|---|---|
+| `.agents/skills` in the working directory and each directory above it, up to the repository root | The project's |
+| `~/.pure/skills`, `~/.agents/skills` | Yours, in every project |
+| The `skills.paths` setting, e.g. `{ "skills": { "paths": ["~/.claude/skills"] } }` | Directories you add |
+
+Each directory is searched for `SKILL.md` up to 6 levels deep, skipping dot-directories and `node_modules`;
+a directory holding a `SKILL.md` is one skill. When two skills share a name, the nearer one wins: the
+working directory's over the root's, the project's over yours. Skills are found when pure starts;
+`/skills reload` looks again. A skill's text is read when it is loaded, so an edit applies at once.
+
+## Frontmatter
+
+| Key | Meaning |
+|---|---|
+| `name` | Required in practice; the directory's name otherwise. At most 64 characters, no spaces |
+| `description` | Required: when to use the skill. The model decides by it. Cut to 1,024 characters in the listing |
+| `disable-model-invocation: true` | Only you can run it, with `/skill:name` |
+| `user-invocable: false` | Only the model can load it |
+| `license`, `compatibility`, `metadata` | Accepted and not used |
+| `allowed-tools` | Not honoured: a skill never changes what is approved. `/skills` says so |
+
+Any other key is reported by `/skills`. A skill without a description is skipped, with a note.
+
+## How the model uses them
+
+The names and descriptions are listed at the end of the system prompt when a conversation starts, within
+2,000 tokens (8,000 characters). When they don't all fit, every name is still listed, and descriptions are
+left out whole from the end. The model loads a skill with the `skill` tool, which returns its instructions,
+its directory and the first files in it; the model reads the rest with `read`.
+
+A skill added, changed or removed by `/skills reload` is announced to the model before its next turn. The
+listing itself stays as it was until `/new`, so the provider's prompt cache keeps working.
+
+## Running one yourself
+
+`/skill:name what for` sends your message with the skill's instructions attached. `/skills` lists them all.

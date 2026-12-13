@@ -1,0 +1,188 @@
+// Skill discovery: SKILL.md directories (the Agent Skills format) under .agents/skills from the working
+// directory up to the repository root, then the user's (~/.pure/skills, ~/.agents/skills), then the
+// `skills.paths` setting. The nearest wins a name. Nothing in a skill changes what tools may do.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { Skill } from "@pure-agent/core";
+
+export interface LoadedSkill extends Skill {
+  scope: "project" | "user" | "path";
+  /** False: disable-model-invocation... and user-invocable: false. Default true. */
+  userInvocable: boolean;
+}
+
+export interface SkillsResult {
+  skills: LoadedSkill[];
+  /** Problems worth showing: a skipped skill, a shadowed one, an unknown key. */
+  diagnostics: string[];
+}
+
+const KNOWN = new Set(["name", "description", "license", "compatibility", "metadata", "allowed-tools", "disable-model-invocation", "user-invocable"]);
+const MAX_DEPTH = 6;
+
+/** Text of a file in UTF-8 or UTF-16 (with a BOM), CRLF made LF. */
+export function decodeText(buf: Buffer): string {
+  let s: string;
+  if (buf[0] === 0xff && buf[1] === 0xfe) s = buf.subarray(2).toString("utf16le");
+  else if (buf[0] === 0xfe && buf[1] === 0xff) s = Buffer.from(buf.subarray(2)).swap16().toString("utf16le");
+  else s = buf.toString("utf8").replace(/^﻿/, "");
+  return s.replace(/\r\n?/g, "\n");
+}
+
+const unquote = (v: string) => {
+  const t = v.trim();
+  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+    return t.startsWith('"') ? t.slice(1, -1).replace(/\\"/g, '"').replace(/\\n/g, "\n") : t.slice(1, -1).replace(/''/g, "'");
+  }
+  return t;
+};
+
+/**
+ * The frontmatter of a SKILL.md: top-level `key: value` pairs, with quoted values and `>`/`|` block scalars.
+ * Nested maps (metadata) are skipped. Null when there is no frontmatter.
+ */
+export function parseFrontmatter(text: string): Record<string, string> | null {
+  const m = /^---\n([\s\S]*?)\n---[ \t]*(\n|$)/.exec(text);
+  if (!m) return null;
+  const out: Record<string, string> = {};
+  const lines = m[1]!.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const kv = /^([A-Za-z][\w-]*):(?:[ \t]+(.*))?$/.exec(lines[i]!);
+    if (!kv) continue;
+    const key = kv[1]!;
+    const value = (kv[2] ?? "").trim();
+    if (/^[>|][+-]?$/.test(value)) {
+      const block: string[] = [];
+      while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]!) || lines[i + 1] === "")) block.push(lines[++i]!.trim());
+      out[key] = value.startsWith(">") ? block.join(" ").replace(/\s+/g, " ").trim() : block.join("\n").trim();
+    } else if (value === "") {
+      while (i + 1 < lines.length && /^\s/.test(lines[i + 1]!)) i++; // a nested map or list: skipped
+      out[key] = "";
+    } else out[key] = unquote(value.replace(/\s+#.*$/, ""));
+  }
+  return out;
+}
+
+const flag = (v: string | undefined, fallback: boolean) => (v === undefined ? fallback : /^(true|yes|on)$/i.test(v.trim()));
+
+/** One SKILL.md as a skill, or why not. */
+export function readSkill(dir: string, scope: LoadedSkill["scope"]): { skill?: LoadedSkill; diagnostics: string[] } {
+  const file = path.join(dir, "SKILL.md");
+  let fm: Record<string, string> | null;
+  try {
+    fm = parseFrontmatter(decodeText(fs.readFileSync(file)));
+  } catch (err) {
+    return { diagnostics: [`${file}: cannot read it (${err instanceof Error ? err.message : String(err)})`] };
+  }
+  if (!fm) return { diagnostics: [`${file}: no frontmatter (--- name, description ---), skipped`] };
+  const diagnostics = Object.keys(fm)
+    .filter((k) => !KNOWN.has(k))
+    .map((k) => `${file}: unknown key "${k}", ignored`);
+  const name = (fm.name || path.basename(dir)).trim();
+  const description = (fm.description ?? "").trim();
+  if (!description) return { diagnostics: [...diagnostics, `${file}: no description, skipped`] };
+  if (name.length > 64 || /[\s/\\]/.test(name)) return { diagnostics: [...diagnostics, `${file}: bad name "${name}", skipped`] };
+  if (description.length > 1024) diagnostics.push(`${file}: description over 1,024 characters, cut in the listing`);
+  if (fm["allowed-tools"] !== undefined) diagnostics.push(`${file}: allowed-tools is not honoured; approvals work as usual`);
+  return {
+    skill: {
+      name,
+      description,
+      dir,
+      scope,
+      modelInvocable: !flag(fm["disable-model-invocation"], false),
+      userInvocable: flag(fm["user-invocable"], true),
+    },
+    diagnostics,
+  };
+}
+
+/** Directories holding SKILL.md under `root`: not below one, at most 6 deep, no dot-directories or node_modules. */
+function scan(root: string): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  const walk = (dir: string, depth: number) => {
+    let real: string;
+    try {
+      real = fs.realpathSync.native(dir);
+    } catch {
+      return;
+    }
+    if (seen.has(real)) return;
+    seen.add(real);
+    if (fs.existsSync(path.join(dir, "SKILL.md"))) return void found.push(dir);
+    if (depth >= MAX_DEPTH) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (e.name.startsWith(".") || e.name === "node_modules") continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory() || (e.isSymbolicLink() && fs.statSync(p, { throwIfNoEntry: false })?.isDirectory())) walk(p, depth + 1);
+    }
+  };
+  walk(root, 0);
+  return found;
+}
+
+/** `.agents/skills` from `cwd` up to the nearest `.git`; just the cwd's when there is none or it is at or above home. */
+function projectRoots(cwd: string, userHome: string): string[] {
+  let root: string | undefined;
+  for (let dir = cwd; ; ) {
+    if (fs.existsSync(path.join(dir, ".git"))) {
+      root = dir;
+      break;
+    }
+    const up = path.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  const rel = root === undefined ? "" : path.relative(root, userHome);
+  const tooHigh = root !== undefined && (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)));
+  const dirs: string[] = [];
+  if (root === undefined || tooHigh) dirs.push(cwd);
+  else
+    for (let dir = cwd; ; dir = path.dirname(dir)) {
+      dirs.push(dir);
+      if (dir === root) break;
+    }
+  return dirs.map((d) => path.join(d, ".agents", "skills"));
+}
+
+export function loadSkills(o: { cwd: string; home: string; paths?: string[]; userHome?: string }): SkillsResult {
+  const userHome = o.userHome ?? os.homedir();
+  const expand = (p: string) => path.resolve(o.cwd, p.replace(/^~(?=$|[\\/])/, userHome));
+  const roots: { dir: string; scope: LoadedSkill["scope"] }[] = [
+    ...projectRoots(path.resolve(o.cwd), userHome).map((dir) => ({ dir, scope: "project" as const })),
+    { dir: path.join(o.home, "skills"), scope: "user" },
+    { dir: path.join(userHome, ".agents", "skills"), scope: "user" },
+    ...(o.paths ?? []).map((p) => ({ dir: expand(p), scope: "path" as const })),
+  ];
+  const skills: LoadedSkill[] = [];
+  const diagnostics: string[] = [];
+  const byName = new Map<string, LoadedSkill>();
+  const realDirs = new Set<string>();
+  for (const { dir: root, scope } of roots) {
+    if (!fs.existsSync(root)) continue;
+    for (const dir of scan(root)) {
+      const real = fs.realpathSync.native(dir);
+      if (realDirs.has(real)) continue;
+      realDirs.add(real);
+      const r = readSkill(dir, scope);
+      diagnostics.push(...r.diagnostics);
+      if (!r.skill) continue;
+      const first = byName.get(r.skill.name);
+      if (first) {
+        diagnostics.push(`${path.join(dir, "SKILL.md")}: "${r.skill.name}" is also in ${first.dir}, which wins`);
+        continue;
+      }
+      byName.set(r.skill.name, r.skill);
+      skills.push(r.skill);
+    }
+  }
+  return { skills, diagnostics };
+}

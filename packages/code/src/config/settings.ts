@@ -23,6 +23,8 @@ export interface PureConfig {
   providers?: CustomProviders;
   /** Hooks, in Claude Code's shape: read from each file separately by config/hooks.ts, never merged. */
   hooks?: Record<string, unknown>;
+  /** Skills: more directories to look for SKILL.md in (e.g. "~/.claude/skills"). */
+  skills?: { paths?: string[] };
 }
 
 const PROVIDER_FIELDS: Record<string, (v: unknown) => boolean> = {
@@ -55,6 +57,8 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
   scheme: (v) => typeof v === "string" && /^[a-z0-9-]+$/.test(v),
   providers: validProviders,
   hooks: isObject,
+  skills: (v) =>
+    isObject(v) && Object.entries(v).every(([k, x]) => k === "paths" && Array.isArray(x) && x.every((p) => typeof p === "string" && p.length > 0)),
 };
 
 export const userConfigFile = (home: string) => path.join(home, "config.json");

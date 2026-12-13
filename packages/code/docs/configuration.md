@@ -22,6 +22,7 @@ Both are JSON objects with these optional fields:
 | `thinking` | `full`, `brief`, `hide` (what `/view` saves) | `full` |
 | `scheme` | a colour scheme: `pure`, `classic`, `one-dark`, `dracula`, `tokyo-night`, `catppuccin`, `github`, `nord`, `gruvbox`, `rose-pine`, `monokai` (what `/view` saves; `PURE_SCHEME` wins) | `pure` |
 | `toolOutput` | `brief`, `full` (what `/view` saves) | `brief` |
+| `skills` | `{ "paths": [...] }`: more directories to find [skills](skills.md) in | none |
 | `providers` | Your own providers: name → `api`, `baseURL`, `keyEnv`, `model` ([details](providers-and-models.md#your-own-providers)). User file only | none |
 
 ```json
@@ -147,6 +148,7 @@ Everything pure keeps is under `~/.pure` (or `PURE_HOME`):
 |---|---|
 | `config.json` | User settings |
 | `AGENTS.md` | Your own [instructions](instructions.md), in every project |
+| `skills/` | Your own [skills](skills.md) |
 | `hook-approvals.json` | The project [hooks](hooks.md) you approved, by project |
 | `credentials.json` | Keys (and endpoints set with `/provider`), only when you chose to save them in the first-run setup or `/provider` |
 | `history.jsonl` | Prompt history, one JSON string per line |

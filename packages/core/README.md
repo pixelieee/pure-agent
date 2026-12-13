@@ -108,6 +108,14 @@ prefix never changes; a file edited later is sent as an `instructions` notice at
 log keeps its snapshot. Each read is an `instructions` log event. Any `InstructionLoader` works:
 `(executor, signal) => Promise<{ files, skipped }>`.
 
+### Skills
+
+`skills: [{ name, description, dir }]` lists skills at the end of the system prompt (names always, descriptions
+whole while they fit `skillBudgetTokens`) and adds a `skill` tool that returns a skill's `SKILL.md` body, its
+directory and its first files. `modelInvocable: false` keeps one out. `setSkills()` changes the set later: the
+listing stays, and the model gets a notice of what was added, changed or removed. Finding skills on disk is
+the app's job.
+
 ### A tool of your own
 
 ```ts
@@ -161,6 +169,7 @@ an error result; any other exception is a bug.
 | `canUseTool` | Allow every call; `"ask"` or a function to gate `write` and `exec` calls |
 | `hooks`, `stopHookCap` | None; 8 |
 | `instructions` | None. `agentsMd(opts?)` reads `AGENTS.md` files |
+| `skills`, `skillBudgetTokens` | None; 2,000 |
 | `maxTurns`, `maxTokens` | 100 model turns per run; 64000 output tokens per turn |
 | `log` | A log to resume from |
 | `replay` | A recorded log to replay, with recorded or re-executed tool results |

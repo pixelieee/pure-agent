@@ -17,7 +17,7 @@ import {
   type Provider,
   type ProviderName,
 } from "@pure-agent/ai";
-import { Agent, toJSONL, type AgentOptions, type Content, type Hook, type LogEvent, type Run } from "@pure-agent/core";
+import { Agent, skillText, toJSONL, type AgentOptions, type Content, type Hook, type LogEvent, type Run, type Skill } from "@pure-agent/core";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 
 /** Model lists by provider and endpoint (`cacheKey`), as the last run got them. */
@@ -169,7 +169,30 @@ export class AgentSession {
 
   /** Start a task on the current agent. */
   stream(content: Content): Run {
-    return this.agent.stream(content);
+    return this.agent.stream(this.invokeSkill(content));
+  }
+
+  /** The skills of this session, as given to its agents. */
+  get skills(): readonly Skill[] {
+    return this.agent.skills;
+  }
+
+  /** Change the skills: later agents get them too, the model hears of the change before its next turn. */
+  setSkills(skills: Skill[]): void {
+    this.base.skills = skills;
+    this.agent.setSkills(skills);
+  }
+
+  /** "/skill:name args" as the first text: the skill's instructions go with it. Throws for an unknown skill. */
+  private invokeSkill(content: Content): Content {
+    const blocks = typeof content === "string" ? [{ type: "text" as const, text: content }] : content;
+    const first = blocks.find((b) => b.type === "text");
+    const m = first && /^\/skill:(\S+)\s*([\s\S]*)$/.exec(first.text.trim());
+    if (!m) return content;
+    const skill = this.agent.skills.find((s) => s.name === m[1]) as (Skill & { userInvocable?: boolean }) | undefined;
+    if (!skill) throw new Error(`no skill named ${m[1]} · /skills lists them`);
+    if (skill.userInvocable === false) throw new Error(`the skill ${m[1]} is for the model only`);
+    return [...blocks, { type: "text", text: skillText(skill, m[2]) }];
   }
 
   /** A /rename before the session's first save: applied when it is saved. */
@@ -217,7 +240,7 @@ export class AgentSession {
   /** End the conversation and start a new one, kept as a new saved session. */
   async reset(): Promise<void> {
     await this.end("clear");
-    this.agent.reset();
+    this.agent = this.agent.fork(); // a fresh agent: the skills listing and tool follow the current set
     this.startedBy = undefined;
     this.newSession();
   }

@@ -29,6 +29,8 @@ Not yet published.
 - Instruction files: the `instructions` option and `agentsMd()`. `AGENTS.md` files are frozen into the system
   prompt at the first run; edits arrive as notices; an `instructions` log event records each read. `end()`
   also runs for an agent built from a log.
+- Skills: the `skills` option, a `skill` tool, `formatSkills()` for the system prompt's listing within a budget,
+  and `setSkills()`, which announces changes as a notice.
 
 ### Changed
 

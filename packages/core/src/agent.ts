@@ -16,6 +16,7 @@ import {
 import { LocalExecutor } from "./local.js";
 import { diffInstructions, renderInstructions, type InstructionFile, type InstructionLoader, type InstructionsRecord } from "./instructions.js";
 import { apply, fold, outputText } from "./log.js";
+import { formatSkills, skillBudgetChars, skillsChange, skillTool, type Skill } from "./skills.js";
 import { coreTools } from "./tools/index.js";
 import {
   ToolError,
@@ -76,6 +77,14 @@ export interface AgentOptions {
    * for its own executor. Default: none.
    */
   instructions?: InstructionLoader;
+  /**
+   * Skills the model may load (see Skill). Their names and descriptions are listed once at the end of the system
+   * prompt, and a `skill` tool is added when one can be loaded by the model. setSkills() changes the set later.
+   * Inherited by fork(). Default: none.
+   */
+  skills?: Skill[];
+  /** The listing's budget, in tokens. Default 2,000 (8,000 characters); apps pass 2% of the window, 2,000 to 5,000. */
+  skillBudgetTokens?: number;
   /** Consecutive Stop-hook blocks per run before the run ends anyway. Default 8. */
   stopHookCap?: number;
   /** Stream summarized thinking as `thinking` events. Default true. */
@@ -185,6 +194,10 @@ export class Agent {
   private readonly baseSystem: string;
   /** The system prompt: the base, plus the conversation's instruction snapshot once there is one. */
   private system: string;
+  /** The tail parts of the system prompt: the instruction snapshot, then the skills listing. */
+  private instructionsTail = "";
+  private readonly skillListing: string;
+  private skillSet: Skill[];
   /** Instruction files in effect: the snapshot, with later changes applied. */
   private readonly instructionFiles = new Map<string, InstructionFile>();
   private instructionsStarted = false;
@@ -211,12 +224,17 @@ export class Agent {
     this.options = options;
     this.name = options.name ?? "agent";
     this.model = options.model ?? DEFAULT_MODEL;
-    this.tools = options.tools ?? coreTools;
+    this.skillSet = [...(options.skills ?? [])];
+    const listing = formatSkills(this.skillSet, options.skillBudgetTokens ? 4 * options.skillBudgetTokens : skillBudgetChars());
+    this.skillListing = listing.text;
+    const tools = options.tools ?? coreTools;
+    this.tools = listing.text && !tools.some((t) => t.name === "skill") ? [...tools, skillTool(() => this.skillSet)] : tools;
     this.toolMap = new Map(this.tools.map((t) => [t.name, t]));
     if (this.toolMap.size !== this.tools.length) throw new Error("Tool names must be unique");
     this.executor = options.executor ?? new LocalExecutor(options.cwd);
     this.provider = options.provider ?? new AnthropicProvider({ client: options.client, compat: options.compat });
-    this.baseSystem = this.system = options.system ?? defaultSystemPrompt(this.executor);
+    this.baseSystem = options.system ?? defaultSystemPrompt(this.executor);
+    this.system = this.composeSystem();
     checkHooks(options.hooks ?? []);
     this.entries = structuredClone(options.log ?? []);
     this.resumed = this.entries.length > 0;
@@ -257,7 +275,27 @@ export class Agent {
     this.resumed = false;
     this.instructionFiles.clear();
     this.instructionsStarted = false;
-    this.system = this.baseSystem;
+    this.instructionsTail = "";
+    this.system = this.composeSystem();
+  }
+
+  private composeSystem(): string {
+    return [this.baseSystem, this.instructionsTail, this.skillListing].filter(Boolean).join("\n\n");
+  }
+
+  /** The skills the model may load now. */
+  get skills(): readonly Skill[] {
+    return this.skillSet;
+  }
+
+  /**
+   * Change the skills. The listing in the system prompt stays as it was (the request prefix never changes); what
+   * was added, changed or removed reaches the model as a notice before its next turn.
+   */
+  setSkills(next: Skill[]): void {
+    const change = this.tools.some((t) => t.name === "skill") ? skillsChange(this.skillSet, next) : "";
+    this.skillSet = [...next];
+    if (change) this.notice(change, "skills");
   }
 
   /** Follow the instruction files in effect; the start snapshot sets the system prompt's tail. */
@@ -265,8 +303,8 @@ export class Agent {
     if (e.reason === "start") {
       this.instructionFiles.clear();
       this.instructionsStarted = true;
-      const tail = renderInstructions(e);
-      this.system = tail ? `${this.baseSystem}\n\n${tail}` : this.baseSystem;
+      this.instructionsTail = renderInstructions(e);
+      this.system = this.composeSystem();
     }
     for (const f of e.files) this.instructionFiles.set(f.path, f);
     for (const p of e.removed ?? []) this.instructionFiles.delete(p);
@@ -336,7 +374,7 @@ export class Agent {
     // A fork shares the provider unless it brings its own: a provider, a client, or compat for the Anthropic one.
     const own = overrides.client !== undefined || (overrides.compat !== undefined && this.provider instanceof AnthropicProvider);
     const provider = overrides.provider ?? (own ? undefined : this.provider);
-    return new Agent({ ...this.options, executor: this.executor, log: undefined, replay: undefined, ...overrides, provider });
+    return new Agent({ ...this.options, skills: this.skillSet, executor: this.executor, log: undefined, replay: undefined, ...overrides, provider });
   }
 
   /**

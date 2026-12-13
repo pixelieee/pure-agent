@@ -23,6 +23,7 @@ import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTools } 
 import { loadCredentials } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
 import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
+import { loadSkills } from "./config/skills.js";
 import { pureHome } from "./config/paths.js";
 import { selectProvider } from "./config/providers.js";
 import { loadConfig } from "./config/settings.js";
@@ -196,6 +197,14 @@ if (pendingHooks)
     `${pendingHooks} hook${pendingHooks === 1 ? "" : "s"} in .pure/config.json ${pendingHooks === 1 ? "is" : "are"} not approved and won't run · ${interactiveTTY ? "/hooks reviews them" : "--trust-hooks runs them for this run"}`,
   );
 
+// Skills: .agents/skills up to the repository root, ~/.pure/skills, ~/.agents/skills, and skills.paths.
+const findSkills = () => loadSkills({ cwd: projectDir, home: pureHome(), paths: config.skills?.paths });
+const skills = findSkills();
+if (skills.diagnostics.length)
+  warn(
+    `${skills.diagnostics.length} problem${skills.diagnostics.length === 1 ? "" : "s"} with skills · ${interactiveTTY ? "/skills shows them" : skills.diagnostics[0]}`,
+  );
+
 // Commands don't inherit variables that look like secrets (see LocalExecutor), except these.
 const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
 
@@ -213,6 +222,7 @@ try {
       showThinking: !opt["no-thinking"],
       ...(hooks.hooks.length ? { hooks: hooks.hooks } : {}),
       ...(opt["no-context-files"] ? {} : { instructions: agentsMd({ home: pureHome() }) }),
+      ...(skills.skills.length ? { skills: skills.skills } : {}),
     },
     provider: providerName,
     api: provider,
@@ -247,6 +257,7 @@ const ctx: ModeContext = (context = {
   renderer: new PrettyRenderer("agent"),
   lines: new LineInput(onInterrupt),
   hooks,
+  skills: { ...skills, reload: findSkills },
 });
 if (interactiveTTY) ctx.approve = askOnLine(ctx);
 
