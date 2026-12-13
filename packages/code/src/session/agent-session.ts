@@ -242,7 +242,8 @@ export class AgentSession {
     await this.end("clear");
     this.agent = this.agent.fork(); // a fresh agent: the skills listing and tool follow the current set
     this.startedBy = undefined;
-    this.newSession();
+    // A saved conversation stays as it was and the new one gets its own id; one that wasn't saved still isn't.
+    if (this.id) this.newSession();
   }
 
   /** End and save this conversation, then continue a saved one. Throws when its log cannot be read. */

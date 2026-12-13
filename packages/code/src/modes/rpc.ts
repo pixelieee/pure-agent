@@ -75,10 +75,8 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
       else emit({ type: "error", message: "nothing is running" });
     } else if (msg.type === "reset") {
       if (current) emit({ type: "error", message: "busy" });
-      else {
-        session.agent.reset();
-        session.save();
-      }
+      // A new conversation in a new saved session: SessionEnd runs, and the one before stays as it was.
+      else await session.reset();
     } else {
       emit({ type: "error", message: `unknown type: ${String(msg.type)}` });
     }

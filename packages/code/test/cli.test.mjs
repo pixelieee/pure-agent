@@ -169,6 +169,27 @@ describe("cli", () => {
     assert.equal(fs.readFileSync(path.join(cwd, "y.txt"), "utf8"), "ok");
   });
 
+  test("--rpc: after --resume, reset starts a new saved session and keeps the old one", async () => {
+    const cwd = tmp();
+    const { SessionStore } = await import("../dist/session/store.js");
+    const store = new SessionStore(process.env.PURE_HOME, cwd);
+    store.save("abc12345", [{ type: "user", content: "first conversation" }], "x", Date.now());
+    const before = fs.readFileSync(store.file("abc12345"), "utf8");
+    reply = () => ({ text: "ok" });
+    const p = start(["--rpc", "-C", cwd, "--resume", "abc12345"]);
+    await p.next();
+    p.child.stdin.write('{"type":"reset"}\n{"type":"prompt","content":"second conversation"}\n');
+    let ev;
+    do ev = (await p.next()).event;
+    while (ev?.type !== "done");
+    p.child.stdin.end();
+    assert.equal(await p.exited, 0);
+    assert.equal(fs.readFileSync(store.file("abc12345"), "utf8"), before, "the resumed conversation is kept");
+    const others = store.list().filter((m) => m.id !== "abc12345");
+    assert.equal(others.length, 1);
+    assert.match(fs.readFileSync(store.file(others[0].id), "utf8"), /second conversation/);
+  });
+
   test("one task: exit 0 only when it finished", async () => {
     reply = () => ({ text: "ok" });
     assert.equal(await start(["-j", "-C", tmp(), "hello"]).exited, 0);
