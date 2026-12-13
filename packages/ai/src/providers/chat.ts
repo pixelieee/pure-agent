@@ -137,7 +137,9 @@ export class ChatProvider implements Provider {
     // Calls by index, and by id within an index: some hosts start every call at index 0, each with its own id.
     const calls: { index: number; id?: string; call: Draft["calls"][number] }[] = [];
     const open = new Map<number, (typeof calls)[number]>();
-    for await (const ev of events(this.http, res, ctx.signal)) {
+    // Hosts end differently: some never send [DONE], some send it without a finish_reason. Either one will do.
+    let finished = false;
+    for await (const ev of events(this.http, res, ctx.signal, (done) => done || finished)) {
       const chunk = json<Chunk>(this.http, ev.data);
       if (chunk.error) {
         const e = typeof chunk.error === "string" ? { message: chunk.error } : chunk.error;
@@ -176,6 +178,7 @@ export class ChatProvider implements Provider {
         if (tc.function?.name) call.name += tc.function.name;
         if (tc.function?.arguments) call.args += tc.function.arguments;
       }
+      if (choice?.finish_reason) finished = true;
       if (choice?.finish_reason === "length") d.stop = "max_tokens";
       else if (choice?.finish_reason === "content_filter") d.stop = "refusal";
     }

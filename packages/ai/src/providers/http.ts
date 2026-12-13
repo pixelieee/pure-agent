@@ -237,10 +237,20 @@ export interface SSEEvent {
 
 /**
  * Server-sent events from a response body. Ends at the end of the body or at `data: [DONE]`. Aborts with
- * a ProviderError if nothing arrives for idleTimeoutMs.
+ * a ProviderError if nothing arrives for idleTimeoutMs. `complete`, when given, is asked at the end (with
+ * whether it came at `[DONE]`) whether the protocol said the response was over: a stream that ended without
+ * that is a ProviderError, as one that broke off is, not a shorter answer.
  */
-export async function* events(opts: HttpOptions, res: Response, signal: AbortSignal): AsyncGenerator<SSEEvent> {
-  if (!res.body) return;
+export async function* events(
+  opts: HttpOptions,
+  res: Response,
+  signal: AbortSignal,
+  complete?: (done: boolean) => boolean,
+): AsyncGenerator<SSEEvent> {
+  const end = (done: boolean) => {
+    if (complete && !complete(done)) throw new ProviderError(opts.provider, "the stream ended before the response was complete");
+  };
+  if (!res.body) return end(false);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   const idle = opts.idleTimeoutMs ?? 120_000;
@@ -275,7 +285,7 @@ export async function* events(opts: HttpOptions, res: Response, signal: AbortSig
         if (line === "") {
           if (data.length) {
             const ev = { ...(event ? { event } : {}), data: data.join("\n") };
-            if (ev.data === "[DONE]") return;
+            if (ev.data === "[DONE]") return end(true);
             yield ev;
           }
           event = undefined;
@@ -284,7 +294,7 @@ export async function* events(opts: HttpOptions, res: Response, signal: AbortSig
         else if (line.startsWith("event:")) event = line.slice(6).trim();
         // ":" comments, id: and retry: are ignored
       }
-      if (chunk.done) return;
+      if (chunk.done) return end(false);
     }
   } finally {
     signal.removeEventListener("abort", onAbort);

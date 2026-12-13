@@ -32,3 +32,6 @@ history of that code while it lived in core.
 - Custom Responses providers now list models with vendor-specific IDs.
 - Chat Completions tool calls are split by id, and errors inside a stream are surfaced (#35).
 - A cold connection no longer fails on a 10-second connect timeout (#43).
+- A Chat Completions or Responses stream that ends before the protocol says the response is over (no
+  `finish_reason` or `[DONE]`; no `response.completed` or `response.incomplete`) is a `ProviderError`, not
+  a truncated answer that stopped at `end_turn` (#112).
