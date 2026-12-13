@@ -519,15 +519,18 @@ export class Agent {
   private async authorize(call: ToolUseBlock, tool: Tool, rt: Runtime, hookAsk?: string): Promise<{ allow: boolean; reason?: string } | null> {
     const gates = this.gates();
     if (!gates.length) return hookAsk ? { allow: false, reason: `A hook asked for approval (${hookAsk}), and nothing here can give it.` } : null;
+    const cancelled = { allow: false, reason: "Cancelled: the user interrupted." };
     let ask = false;
     for (const gate of gates) {
+      if (rt.signal.aborted) return cancelled;
       let answer: boolean | "ask";
       try {
         const c = { id: call.id, name: call.name, input: call.input };
         answer = gate === "ask" ? "ask" : await gate(c, tool, rt.signal, hookAsk ? { ask: hookAsk } : undefined);
       } catch {
-        return { allow: false, reason: rt.signal.aborted ? "Cancelled: the user interrupted." : "Approval check failed." };
+        return rt.signal.aborted ? cancelled : { allow: false, reason: "Approval check failed." };
       }
+      if (rt.signal.aborted) return cancelled;
       if (answer === "ask") ask = true;
       else if (answer !== true) return { allow: false };
     }
@@ -541,7 +544,7 @@ export class Agent {
       ...(hookAsk ? { reason: hookAsk } : {}),
     });
     return new Promise((resolve) => {
-      const onAbort = () => resolve({ allow: false, reason: "Cancelled: the user interrupted." });
+      const onAbort = () => resolve(cancelled);
       rt.signal.addEventListener("abort", onAbort, { once: true });
       rt.approvals.set(call.id, (d) => {
         rt.signal.removeEventListener("abort", onAbort);
@@ -617,6 +620,7 @@ export class Agent {
     hooksOf.set(ctx.emit, ctx[HOOKS]!);
     const exec = async ({ call, tool }: (typeof approved)[number]) => {
       const replayed = this.replayResults.get(call.id);
+      if (!replayed && rt.signal.aborted) return fail(call, "Cancelled: the user interrupted.");
       let output: ToolOutput;
       let isError = false;
       if (replayed) ({ output, isError } = structuredClone(replayed));
