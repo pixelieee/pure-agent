@@ -149,7 +149,7 @@ export type Input =
  * "blocked": a UserPromptSubmit hook refused the prompt, which never reached the model; or a tool hook stopped the
  * run (HookResult.stop) once the results of the calls were in. "timeout": AgentOptions.timeout went off.
  */
-export type StopReason = "end_turn" | "max_tokens" | "max_turns" | "timeout" | "refusal" | "interrupted" | "blocked";
+export type StopReason = "end_turn" | "max_tokens" | "max_turns" | "timeout" | "output_invalid" | "refusal" | "interrupted" | "blocked";
 
 export interface RunResult {
   /** Text of the last assistant message that had text. */
@@ -158,6 +158,8 @@ export interface RunResult {
   turns: number;
   /** Tokens of this run, its sub-agents' included. */
   usage: Usage;
+  /** With AgentOptions.output: the valid structured_output input the run ended with. */
+  structured?: unknown;
   /** The sub-agents this run started (asTool()), each with its own usage. */
   children?: { path: string; usage: Usage; stopReason: StopReason }[];
 }

@@ -59,6 +59,7 @@ interface Card extends ToolCardData {
 const STOPPED: Record<string, string> = {
   max_turns: "hit the turn limit",
   timeout: "hit the time limit",
+  output_invalid: "no valid answer in the asked-for shape",
   max_tokens: "hit the output limit",
   refusal: "the model declined",
   blocked: "a hook stopped it",

@@ -15,10 +15,11 @@ import {
   resolveModel,
   useEnvProxy,
   type Effort,
+  type JSONSchema,
   type Provider,
   type ProviderName,
 } from "@pure-agent/ai";
-import { agentsMd, defaultSystemPrompt, fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
+import { agentsMd, checkSchema, defaultSystemPrompt, fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
 import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTimeout, parseTools } from "./cli/args.js";
 import { loadCredentials } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
@@ -102,6 +103,22 @@ const textOrFile = (v: string): string => {
 const systemFlag = opt["system-prompt"] ?? opt.system;
 const system = systemFlag === undefined ? undefined : textOrFile(systemFlag);
 const appendSystem = (opt["append-system-prompt"] ?? []).map(textOrFile).join("\n\n").trim();
+/** --json-schema: the shape of a one-shot run's answer. */
+const outputSchema = (() => {
+  const v = opt["json-schema"];
+  if (v === undefined) return undefined;
+  if (mode === "rpc") fail("--json-schema is for one-shot runs, not --rpc");
+  let schema: unknown;
+  try {
+    schema = JSON.parse(textOrFile(v));
+  } catch {
+    return fail("--json-schema is not valid JSON");
+  }
+  const bad = checkSchema(schema, "--json-schema");
+  if (bad) fail(bad);
+  if ((schema as JSONSchema).type !== "object") fail('--json-schema must describe an object ("type": "object")');
+  return schema as JSONSchema;
+})();
 
 let log: LogEvent[] | undefined;
 if (opt.session && fs.existsSync(opt.session)) {
@@ -293,6 +310,7 @@ try {
       maxTurns,
       ...(timeout ? { timeout } : {}),
       ...(oneShot ? { limitNotices: true } : {}),
+      ...(outputSchema ? { output: { schema: outputSchema } } : {}),
       canUseTool,
       showThinking: !opt["no-thinking"],
       ...(guard.length || hooks.hooks.length ? { hooks: [...guard, ...hooks.hooks] } : {}),

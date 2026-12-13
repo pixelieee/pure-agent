@@ -8,6 +8,7 @@ import {
   estimateTokens,
   isContextOverflow,
   type AnthropicProviderOptions,
+  type JSONSchema,
   type ModelRequest,
   type Provider,
   type ToolUseBlock,
@@ -71,7 +72,7 @@ import {
   type ToolOutput,
   type Usage,
 } from "./types.js";
-import { validate } from "./validate.js";
+import { checkSchema, validate } from "./validate.js";
 
 export interface AgentOptions {
   /** Name used as the root of event paths. Default "agent". */
@@ -95,6 +96,13 @@ export interface AgentOptions {
   cwd?: string;
   /** Max model turns per run. Default 100. */
   maxTurns?: number;
+  /**
+   * A structured result: the agent gets a `structured_output` tool whose input is this schema (an object type, and
+   * only the keywords validate() checks), and the run ends when the model calls it, on its own, with a valid input:
+   * RunResult.structured. An invalid call is an error result the model can fix; after `retries` more (default 2),
+   * or a second turn that ends without calling it, the run stops with "output_invalid".
+   */
+  output?: { schema: JSONSchema; retries?: number };
   /** Wall-clock limit per run, in milliseconds: the run is stopped there (stop reason "timeout"). Default none. */
   timeout?: number;
   /**
@@ -303,6 +311,19 @@ interface Runtime {
   timedOut?: boolean;
 }
 
+/** The tool a run with `output` ends with. */
+function structuredOutputTool(schema: JSONSchema, accept: (value: unknown) => void): Tool {
+  return {
+    name: STRUCTURED_OUTPUT,
+    description:
+      "Return the final answer of the task in the required shape. Call it once, on its own, when the work is done; the task ends when the input is valid.",
+    permission: "read",
+    inputSchema: schema,
+    run: async (input) => (accept(input), "Accepted."),
+  };
+}
+const STRUCTURED_OUTPUT = "structured_output";
+
 /** "90 seconds", "30 minutes", "2 hours". */
 function spell(ms: number): string {
   const [n, unit] = ms % 3_600_000 === 0 ? [ms / 3_600_000, "hour"] : ms % 60_000 === 0 ? [ms / 60_000, "minute"] : [Math.round(ms / 1000), "second"];
@@ -373,6 +394,8 @@ export class Agent {
   private started = false;
   private resumed: boolean;
   private running = false;
+  /** The structured_output input the tool accepted in this run. */
+  private accepted?: { value: unknown };
 
   constructor(options: AgentOptions = {}) {
     this.options = options;
@@ -387,6 +410,12 @@ export class Agent {
     if (options.deferred && !tools.some((t) => t.name === "tool_search" || t.name === "tool_call")) {
       const deferred = () => this.options.deferred;
       tools = [...tools, toolSearchTool(deferred), toolCallTool(deferred)];
+    }
+    if (options.output) {
+      const bad = checkSchema(options.output.schema, "output schema");
+      if (bad) throw new TypeError(bad);
+      if (options.output.schema.type !== "object") throw new TypeError('The output schema must be of type "object".');
+      tools = [...tools, structuredOutputTool(options.output.schema, (v) => (this.accepted = { value: v }))];
     }
     this.tools = tools;
     this.toolMap = new Map(this.tools.map((t) => [t.name, t]));
@@ -596,7 +625,17 @@ export class Agent {
     // A fork shares the provider unless it brings its own: a provider, a client, or compat for the Anthropic one.
     const own = overrides.client !== undefined || (overrides.compat !== undefined && this.provider instanceof AnthropicProvider);
     const provider = overrides.provider ?? (own ? undefined : this.provider);
-    return new Agent({ ...this.options, skills: this.skillSet, executor: this.executor, log: undefined, replay: undefined, ...overrides, provider });
+    return new Agent({
+      ...this.options,
+      skills: this.skillSet,
+      executor: this.executor,
+      log: undefined,
+      replay: undefined,
+      // A fork answers in text unless it is given its own output schema.
+      output: undefined,
+      ...overrides,
+      provider,
+    });
   }
 
   /**
@@ -747,6 +786,11 @@ export class Agent {
     };
     let result = "";
     let turns = 0;
+    /** AgentOptions.output: the accepted value, invalid answers so far, and whether a text turn was reminded. */
+    const output = this.options.output;
+    let structured: { value: unknown } | undefined;
+    let invalidOutputs = 0;
+    let nudged = false;
     let retries = 0;
     /** This model turn was already compacted for an overflow; a second one fails the run. */
     let overflowed = false;
@@ -759,7 +803,14 @@ export class Agent {
       const stopReason = stop === "interrupted" && rt.timedOut ? "timeout" : stop;
       const total = { ...usage };
       for (const c of rt.childRuns) for (const k of Object.keys(total) as (keyof Usage)[]) total[k] += c.usage[k];
-      const r: RunResult = { result, stopReason, turns, usage: total, ...(rt.childRuns.length ? { children: [...rt.childRuns] } : {}) };
+      const r: RunResult = {
+        result,
+        stopReason,
+        turns,
+        usage: total,
+        ...(structured ? { structured: structured.value } : {}),
+        ...(rt.childRuns.length ? { children: [...rt.childRuns] } : {}),
+      };
       this.record({ type: "done", ...r }, rt);
       return r;
     };
@@ -877,6 +928,21 @@ export class Agent {
         for (const c of calls) this.record({ type: "tool_result", id: c.id, name: c.name, output: `Not run: ${why}.`, isError: true }, rt);
         return finish(wrapUp);
       }
+      // With an output schema: the run ends with a valid structured_output call, made on its own.
+      const asked = output ? calls.filter((c) => c.name === STRUCTURED_OUTPUT) : [];
+      let run = calls;
+      if (asked.length && calls.length > 1) {
+        const why = "Call structured_output on its own, in a turn of its own, once the other tools are done.";
+        for (const c of asked) this.record({ type: "tool_result", id: c.id, name: c.name, output: why, isError: true }, rt);
+        run = calls.filter((c) => c.name !== STRUCTURED_OUTPUT);
+        invalidOutputs++;
+      }
+      if (output && calls.length === 0 && !rt.steers.length && message.stop_reason !== "max_tokens") {
+        if (nudged) return finish("output_invalid");
+        nudged = true;
+        this.record({ type: "notice", content: "Return your answer by calling `structured_output`.", source: "output" }, rt);
+        continue;
+      }
       // Cut off by the output cap or by the context window: the last tool call may be cut too.
       const cutOff = message.stop_reason === "max_tokens" || message.stop_reason === "model_context_window_exceeded";
       if (message.stop_reason === "model_context_window_exceeded") compactNext = true;
@@ -898,7 +964,17 @@ export class Agent {
         continue;
       }
       // Every call has its result; a hook that asked to stop ends the run here, before the next request.
-      if (await this.runTools(calls, cutOff, rt)) return finish(rt.signal.aborted ? "interrupted" : "blocked");
+      this.accepted = undefined;
+      if (await this.runTools(run, cutOff, rt)) return finish(rt.signal.aborted ? "interrupted" : "blocked");
+      if (asked.length && run === calls) {
+        const res = [...this.entries].reverse().find((e) => e.type === "tool_result" && e.id === asked[0]!.id);
+        if (res && res.type === "tool_result" && !res.isError) {
+          structured = this.accepted ?? { value: asked[0]!.input };
+          return finish("end_turn");
+        }
+        invalidOutputs++;
+      }
+      if (output && invalidOutputs > (output.retries ?? 2)) return finish("output_invalid");
     }
   }
 
