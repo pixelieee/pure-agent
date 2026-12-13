@@ -4,8 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { ContextOverflowError } from "@pure-agent/ai";
-import { Agent, fold, ToolError } from "@pure-agent/core";
+import { ContextOverflowError, estimateMessages, estimateTokens } from "@pure-agent/ai";
+import { Agent, fold, outputCap, ToolError } from "@pure-agent/core";
 
 const usage = { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
 const reply = (content, stop_reason = "end_turn") => ({ id: "m", type: "message", role: "assistant", model: "fake", content, stop_reason, usage });
@@ -133,6 +133,7 @@ describe("overflow recovery", () => {
     await agent.run("second task");
     const second = f.requests[5];
     assert.deepEqual(second.tools, []);
+    assert.equal(second.maxTokens, 1_024, "the 4,000-token limit from the overflow leaves only the output floor");
     assert.match(second.system, /^You summarize a conversation/);
     const body = lastText(second.messages[0]);
     assert.match(body, /User: first task/);
@@ -185,6 +186,22 @@ describe("overflow recovery", () => {
 });
 
 describe("compact()", () => {
+  test("the fallback summary fits the configured window after an invalid summary (#136)", async () => {
+    const window = 24_000;
+    const f = scripted((req, n) => {
+      if (n === 4) return say("invalid summary");
+      const tokens = req.maxTokens + estimateMessages(req.messages);
+      if (tokens > window) throw new ContextOverflowError("fake", `${tokens} tokens exceed ${window}`, { tokens, limit: window });
+      return summary("SUMMARY from text");
+    });
+    const agent = new Agent({ provider: f.provider, tools: [big], compaction: { contextWindow: window } });
+    await agent.run("first task");
+    const rec = await agent.compact();
+    assert.equal(rec.fallback, true);
+    const fallback = f.requests[4];
+    assert.equal(fallback.maxTokens, outputCap(32_000, window, estimateTokens(fallback.system) + estimateMessages(fallback.messages)));
+  });
+
   test("a manual compaction with a focus; the log resumes into the same epoch", async () => {
     const f = scripted((req) => (isSummaryRequest(req) ? summary("SUMMARY with focus") : say("after")));
     const skills = [{ name: "deploy", description: "Ship it.", dir: "/skills/deploy" }];
@@ -299,6 +316,18 @@ describe("replay and the output clamp", () => {
       replay.log.filter((e) => e.type === "compaction").map((e) => e.trigger),
       ["overflow", "manual"],
     );
+  });
+
+  test("the output floor never raises maxTokens (#136)", () => {
+    assert.equal(outputCap(64, 40_000, 100), 64);
+    assert.equal(outputCap(0, 40_000, 100), 0);
+    assert.equal(outputCap(64_000, 40_000, 39_000), 1_024);
+  });
+
+  test("a known window preserves a small request limit (#136)", async () => {
+    const f = fake(() => say("done"));
+    await new Agent({ provider: f.provider, tools: [], maxTokens: 64, compaction: { contextWindow: 40_000 } }).run("go");
+    assert.equal(f.requests[0].maxTokens, 64);
   });
 
   test("with a known window, the output cap leaves room for the input", async () => {
