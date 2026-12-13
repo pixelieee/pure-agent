@@ -18,6 +18,7 @@ packages/
 ├─ tui/     @pure-agent/tui    terminal UI kit: keys, width, theme, screen, editor, markdown, transcript, pickers
 ├─ code/    @pure-agent/code   Pure Code, the `pure` command: settings, sessions, slash commands, the four modes
 ├─ team/    @pure-agent/team   several agents working together, on top of core
+├─ mcp/     @pure-agent/mcp    MCP client: connects to MCP servers, serves their tools as deferred tools
 └─ bench/   @pure-agent/bench  benchmark runner (local cases, SWE-bench, Harbor), on top of core
 ```
 
@@ -30,7 +31,7 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 | `ai` | nothing of ours |
 | `tui` | nothing of ours |
 | `core` | `ai` |
-| `team`, `bench` | `core`, `ai` |
+| `team`, `bench`, `mcp` | `core`, `ai` |
 | `code` | `core`, `ai`, `tui` |
 
 - Nothing imports upward, and nothing skips a package's public entry point (`@pure-agent/x`, never `@pure-agent/x/src/...` or a relative path into another package).
@@ -93,7 +94,7 @@ packages/code/src/
 
 ## Conventions
 
-- **ESM, strict TypeScript, Node ≥ 20.** No runtime dependencies beyond `@anthropic-ai/sdk` and `smol-toml` (only in bench). The SDK is used by ai's Anthropic adapter, by code's credential lookup (`config/endpoint.ts`, which reads the SDK's credential sources) and, optionally, by bench's LLM grader.
+- **ESM, strict TypeScript, Node ≥ 20.** No runtime dependencies beyond `@anthropic-ai/sdk`, `smol-toml` (only in bench) and `@modelcontextprotocol/client` (only in mcp, the official MCP SDK). The SDK is used by ai's Anthropic adapter, by code's credential lookup (`config/endpoint.ts`, which reads the SDK's credential sources) and, optionally, by bench's LLM grader.
 - **Errors.** Expected failures are typed (`ProviderError`, `ToolError`) and carry a message fit to show the user. Anything else is a bug and surfaces with its stack.
 - **Tests.** `node:test`, hermetic: fake providers, temporary directories, `@xterm/headless` for screens. No test calls a real model.
 - **Lint and format.** Biome, pinned in the root `package.json` and configured in `biome.json`. `npm run check` runs `biome check`, the TypeScript build and `check-deps`, and CI runs it before the tests. `npm run format` formats.

@@ -51,6 +51,7 @@ The [quickstart](packages/code/docs/quickstart.md) has the details, including ho
 | [`@pure-agent/tui`](packages/tui) | A terminal UI kit with no dependencies: key decoding, text width, themes, a differential renderer, the editor, Markdown, pickers |
 | [`@pure-agent/code`](packages/code) | Pure Code, the `pure` command |
 | [`@pure-agent/team`](packages/team) | Several agents together: lead and members, parallel, pipeline, race, review loop |
+| [`@pure-agent/mcp`](packages/mcp) | MCP client: stdio and streamable HTTP servers, their tools served as deferred tools |
 | [`@pure-agent/bench`](packages/bench) | `pure-bench`: run agents on your own cases, SWE-bench and Harbor-format tasks |
 
 ## Documentation

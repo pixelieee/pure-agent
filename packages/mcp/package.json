@@ -1,0 +1,16 @@
+{
+  "name": "@pure-agent/mcp",
+  "version": "0.1.0",
+  "description": "MCP client for Pure Agent: connects to MCP servers and serves their tools as deferred tools.",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "scripts": { "test": "node --test --test-timeout=60000 test/*.test.mjs" },
+  "repository": { "type": "git", "url": "https://github.com/pixelieee/pure-agent", "directory": "packages/mcp" },
+  "homepage": "https://pure-agent.dev",
+  "dependencies": { "@modelcontextprotocol/client": "2.5.0", "@pure-agent/core": "0.1.0" },
+  "engines": { "node": ">=20" }
+}
