@@ -259,6 +259,8 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       },
       efforts: () => (session.effortOff ? undefined : session.modelInfo()?.efforts),
       command: (name, arg, out) => runCommand(ctx, out, name, arg),
+      aside: (question, opts) => session.aside(question, opts),
+      lastAside: () => session.lastAside,
       sessions: () => ({
         list: session.store.list().map((m) => ({ id: m.id, updated: m.updated, firstPrompt: m.title, turns: m.turns, model: m.model })),
         current: session.id ?? undefined,

@@ -40,7 +40,7 @@ function fakeRun() {
 const open = [];
 afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
 
-function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header } = {}) {
+function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, aside } = {}) {
   const setups = [];
   const saved = [];
   const configured = [];
@@ -77,6 +77,7 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header } = {
     }),
     configureProvider: async (r) => (configured.push(r), { lines: [`${r.name} set up`], pick: false }),
     efforts: () => ["low", "high", "max"],
+    ...(aside ? { aside: aside.ask, lastAside: () => aside.last } : {}),
   };
   const ui = new Interactive(host, {
     env: { TERM: "xterm-256color", COLORTERM: "truecolor" },
@@ -509,6 +510,47 @@ describe("cli interactive", () => {
     await t.type(ESC);
     await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
     assert.match(await t.screen(), /❯ *\n─+\n\? for shortcuts/);
+  });
+
+  test("/btw: the answer streams into a panel, mid-task, never into the transcript; esc cancels it", async () => {
+    const asked = [];
+    const aside = {
+      last: undefined,
+      ask: (question, { signal, onText }) =>
+        new Promise((resolve, reject) => {
+          asked.push({ question, signal, onText, resolve: (r) => ((aside.last = { question, answer: r }), resolve(r)) });
+          signal.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+    };
+    const t = setup({ aside });
+    await t.type("main task\r");
+    await t.type("/btw which file was it?\r");
+    let s = await t.screen();
+    assert.match(s, /btw · which file was it\?/);
+    assert.match(s, /answering…/);
+    asked[0].onText("It was `config/endpoint.ts`.");
+    await t.type("");
+    assert.match(await t.screen(), /It was config\/endpoint\.ts\./);
+    asked[0].resolve({ text: "It was `config/endpoint.ts`.", tools: ["read"] });
+    await t.type("");
+    s = await t.screen();
+    assert.match(s, /tried to run read · side questions can't run tools/);
+    assert.match(s, /esc close/);
+    await t.type("\r");
+    s = await t.screen();
+    assert.doesNotMatch(s, /config\/endpoint/, "closed, and nothing in the transcript");
+    assert.deepEqual(t.runs[0].sent, [], "the main task was not interrupted");
+    // A bare /btw shows the last answer again; a new one can be cancelled with esc.
+    await t.type("/btw\r");
+    assert.match(await t.screen(), /btw · which file was it\?[\s\S]*config\/endpoint/);
+    await t.type(ESC);
+    await new Promise((r) => setTimeout(r, 80)); // a lone esc is told from an escape sequence by a pause
+    await t.type("/btw and why?\r");
+    await t.type(ESC);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(asked[1].signal.aborted, true);
+    assert.doesNotMatch(await t.screen(), /btw · and why/);
+    assert.deepEqual(t.runs[0].sent, []);
   });
 
   test("/model opens the model picker; the choice runs /model and /effort", async () => {

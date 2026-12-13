@@ -18,6 +18,7 @@ Enter runs. Commands work in the TUI and in `--plain` mode. They are not availab
 | `/mcp [approve \| reconnect <name>]` | List the MCP servers, approve this project's, or connect one again ([MCP servers](mcp.md)) | Yes |
 | `/hooks [approve]` | List the hooks, or approve this project's ([Hooks](hooks.md)) | Yes |
 | `/compact [focus]` | Summarize the conversation to free context; the text after it says what to keep | Waits |
+| `/btw [question]` | Ask a side question about the conversation without adding it; bare, show the last answer | Yes |
 | `/new` (`/clear`) | Start a new conversation; this one stays in `/resume` | Waits |
 | `/resume [n\|id]` | Pick a saved session of this directory, or continue one | Waits |
 | `/rename <name>` | Name this session in `/resume` and the start screen | Yes |
@@ -186,6 +187,26 @@ transcript says so) until `/compact` works or the task ends. If the request stil
 task stops with `the conversation no longer fits <model>'s context window`; `/compact` with a narrower focus,
 or `/new`, gets you going again. When the model list gives the context window, each request also asks for no
 more output than fits in it.
+
+## /btw
+
+`/btw <question>` asks about the conversation so far without adding to it, also while a task runs:
+
+```
+/btw which file had the retry setting?
+```
+
+- **The request.** It is sent as the next turn would be (same model, system prompt and tools), so it reads
+  the prompt cache and costs little.
+- **No tools run.** If the answer needs a file read or a command, the model says so; ask in the main
+  conversation then.
+- **During a task.** Calls of the current turn that have not finished show to it as still running.
+- **The panel.** The answer shows in a panel in place of the input:
+  - Esc closes it, and cancels the request if the answer is still coming.
+  - ↑↓ scroll a long answer.
+  - An approval from the task shows over it.
+- **Nothing is kept.** Nothing goes into the transcript or the saved session. `/btw` alone shows the last
+  answer again, and `/status` counts the side questions and their tokens.
 
 ## /new
 

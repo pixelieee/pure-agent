@@ -18,6 +18,8 @@ export interface CommandUI {
   pickEffort?(): void;
   view?(arg: string): void;
   provider?(): void;
+  /** Show a side question's answer in a panel (/btw). */
+  btw?(arg: string): boolean;
 }
 
 export interface CommandContext extends ModeContext {
