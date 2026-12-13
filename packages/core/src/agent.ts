@@ -833,7 +833,8 @@ export class Agent {
         stopBlocks++;
         continue;
       }
-      await this.runTools(calls, cutOff, rt);
+      // Every call has its result; a hook that asked to stop ends the run here, before the next request.
+      if (await this.runTools(calls, cutOff, rt)) return finish(rt.signal.aborted ? "interrupted" : "blocked");
     }
   }
 
@@ -1198,10 +1199,30 @@ export class Agent {
   }
 
   /** Check, approve and run one turn's tool calls. Every call gets exactly one result. */
-  private async runTools(calls: ToolUseBlock[], truncated: boolean, rt: Runtime): Promise<void> {
+  /** Run a response's tool calls. Returns why a hook stopped the run, if one did. */
+  private async runTools(calls: ToolUseBlock[], truncated: boolean, rt: Runtime): Promise<string | undefined> {
     const approved: { call: ToolUseBlock; tool: Tool }[] = [];
-    const fail = (call: ToolUseBlock, output: string) =>
+    let stop: string | undefined;
+    const post = async (call: ToolUseBlock, tool: Tool | undefined, output: string, isError: boolean, refused?: HookInput["refused"]) => {
+      const out = await this.fire(
+        {
+          event: isError ? "PostToolUseFailure" : "PostToolUse",
+          call: { id: call.id, name: call.name, input: call.input },
+          ...(tool ? { tool: { name: tool.name, permission: tool.permission } } : {}),
+          output,
+          ...(refused ? { refused } : {}),
+        },
+        rt,
+        { id: call.id },
+      );
+      for (const r of out.records) this.record(r, rt);
+      stop ??= out.stop;
+    };
+    /** A call that does not run: its error result, then (unless the run was interrupted) PostToolUseFailure. */
+    const fail = async (call: ToolUseBlock, output: string, refused?: HookInput["refused"], tool?: Tool) => {
       this.record({ type: "tool_result", id: call.id, name: call.name, output, isError: true }, rt);
+      if (refused && !rt.signal.aborted) await post(call, tool, output, true, refused);
+    };
 
     for (let [i, call] of calls.entries()) {
       // A response cut off at max_tokens may end in a truncated tool input: never run it.
@@ -1216,13 +1237,13 @@ export class Agent {
         call = { ...call, name: tool?.name ?? name, input: args ?? {} };
       }
       rt.emit({ type: "tool_call", id: call.id, name: call.name, input: call.input });
-      if (cut) fail(call, "Tool input was cut off at max_tokens. Retry with a smaller input.");
-      else if (!tool) fail(call, unknown);
-      else if (rt.signal.aborted) fail(call, "Cancelled: the user interrupted.");
+      if (cut) await fail(call, "Tool input was cut off at max_tokens. Retry with a smaller input.", "cut", tool);
+      else if (!tool) await fail(call, unknown, "unknown");
+      else if (rt.signal.aborted) await fail(call, "Cancelled: the user interrupted.");
       else {
         const invalid = validate(tool.inputSchema, call.input);
         if (invalid) {
-          fail(call, `Invalid input: ${invalid}`);
+          await fail(call, `Invalid input: ${invalid}`, "invalid", tool);
           continue;
         }
         const pre = await this.fire(
@@ -1231,12 +1252,13 @@ export class Agent {
           { id: call.id, check: (input) => validate(tool.inputSchema, input) },
         );
         for (const r of pre.records) this.record(r, rt);
+        stop ??= pre.stop;
         if (rt.signal.aborted) {
-          fail(call, "Cancelled: the user interrupted.");
+          await fail(call, "Cancelled: the user interrupted.");
           continue;
         }
         if (pre.block) {
-          fail(call, `Blocked by a hook: ${pre.block}`);
+          await fail(call, `Blocked by a hook: ${pre.block}`, "hook", tool);
           continue;
         }
         if (pre.input !== undefined) call = { ...call, input: pre.input };
@@ -1245,7 +1267,7 @@ export class Agent {
           if (decision) {
             this.record({ type: "approval", id: call.id, allow: decision.allow, ...(decision.reason ? { reason: decision.reason } : {}) }, rt);
             if (!decision.allow) {
-              fail(call, decision.reason ?? "Permission denied by the user. Don't retry it; ask how to proceed.");
+              await fail(call, decision.reason ?? "Permission denied by the user. Don't retry it; ask how to proceed.", "denied", tool);
               continue;
             }
           }
@@ -1276,7 +1298,7 @@ export class Agent {
     hooksOf.set(ctx.emit, ctx[HOOKS]!);
     const exec = async ({ call, tool }: (typeof approved)[number]) => {
       const replayed = this.replayResults.get(call.id);
-      if (!replayed && rt.signal.aborted) return fail(call, "Cancelled: the user interrupted.");
+      if (!replayed && rt.signal.aborted) return void (await fail(call, "Cancelled: the user interrupted."));
       let output: ToolOutput;
       let isError = false;
       if (replayed) ({ output, isError } = structuredClone(replayed));
@@ -1292,21 +1314,12 @@ export class Agent {
           output = err instanceof ToolError ? msg : `Tool failed: ${msg}`;
         }
       this.record({ type: "tool_result", id: call.id, name: call.name, output, isError }, rt);
-      const post = await this.fire(
-        {
-          event: isError ? "PostToolUseFailure" : "PostToolUse",
-          call: { id: call.id, name: call.name, input: call.input },
-          tool: { name: tool.name, permission: tool.permission },
-          output: outputText(output),
-        },
-        rt,
-        { id: call.id },
-      );
-      for (const r of post.records) this.record(r, rt);
+      await post(call, tool, outputText(output), isError);
     };
 
     // Read-only tools (including read-only sub-agents) run in parallel; anything with side effects runs in order.
     if (approved.every((a) => a.tool.permission === "read")) await Promise.all(approved.map(exec));
     else for (const a of approved) await exec(a);
+    return stop;
   }
 }

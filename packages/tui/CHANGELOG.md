@@ -10,6 +10,7 @@ Not yet published.
 
 ### Added
 
+- A hook that stops the task is a warning note.
 - A compaction is a labelled rule in the transcript; `compaction_paused` is a warning note. The status line
   takes `contextTone` and `contextEstimated` from the app.
 - The transcript notes a compaction: when it starts, the token counts before and after, or why it failed.

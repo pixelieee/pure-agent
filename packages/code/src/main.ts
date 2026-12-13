@@ -30,6 +30,7 @@ import { agentTool, BUILTIN_AGENTS, loadAgents } from "./session/agents.js";
 import { pureHome } from "./config/paths.js";
 import { selectProvider } from "./config/providers.js";
 import { loadConfig } from "./config/settings.js";
+import { repeatGuard } from "./session/repeat-guard.js";
 import { readStdin, type ModeContext } from "./modes/context.js";
 import { printPortrait } from "./modes/interactive/banner.js";
 import { runInteractive } from "./modes/interactive/index.js";
@@ -254,6 +255,8 @@ process.on("exit", () => void hub.close());
 const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
 
 let session: AgentSession;
+// The repeat guard: built in (not a configured hook, so --no-hooks keeps it); `repeatGuard: false` turns it off.
+const guard = config.repeatGuard === false ? [] : check(() => repeatGuard(config.repeatGuard || undefined));
 try {
   const executor = passEnv.length ? new LocalExecutor(opt.cwd ?? process.cwd(), { passSecrets: passEnv }) : undefined;
   session = new AgentSession({
@@ -275,7 +278,7 @@ try {
       maxTurns,
       canUseTool,
       showThinking: !opt["no-thinking"],
-      ...(hooks.hooks.length ? { hooks: hooks.hooks } : {}),
+      ...(guard.length || hooks.hooks.length ? { hooks: [...guard, ...hooks.hooks] } : {}),
       ...(opt["no-context-files"] ? {} : { instructions: agentsMd({ home: pureHome() }) }),
       ...(skills.skills.length ? { skills: skills.skills } : {}),
       ...(mcpDefs.defs.length && opt.tools === undefined ? { deferred: hub } : {}),
