@@ -59,7 +59,45 @@ for await (const { event } of run) {
 console.log((await run.result).stopReason);
 ```
 
-`canUseTool` may also be a function `(call, tool, signal) => boolean | "ask"` (or a promise of one).
+`canUseTool` may also be a function `(call, tool, signal, opts) => boolean | "ask"` (or a promise of one).
+
+### Hooks
+
+Hooks run at fixed points of a session and may refuse, rewrite, ask or add context. They never approve:
+policy that must hold belongs in `canUseTool`, which denies when it throws.
+
+```ts
+const agent = new Agent({
+  hooks: [
+    { event: "PreToolUse", matcher: "read|grep", run: ({ call }) => (/\.env/.test(JSON.stringify(call?.input)) ? { block: "secrets stay out" } : undefined) },
+    { event: "PostToolUse", matcher: "edit|write", run: commandHook({ command: "npm run lint --silent" }) },
+    { event: "Stop", run: commandHook({ command: ["node", "scripts/tests-pass.mjs"] }), onFailure: "block" },
+  ],
+});
+```
+
+| Event | When | A hook may |
+|---|---|---|
+| `SessionStart` | Before the first prompt of a session (`source`: `startup` or `resume`) | add context |
+| `UserPromptSubmit` | Before a prompt reaches the model | refuse it (the run ends `blocked`, nothing logged but the hook), add context |
+| `PreToolUse` | After the input is validated, before approval; for every tool, `read` ones too | refuse, rewrite the input (validated again), `ask`, add context |
+| `PostToolUse`, `PostToolUseFailure` | After a call ran, by whether it failed | add context |
+| `Stop` | When the model ends its turn | `block`: keep going, with the reason as the next input; 8 times in a row at most (`stopHookCap`) |
+| `SessionEnd` | On `agent.end(reason)` | observe; 1.5 s for all of them |
+
+- Hooks for one event that may refuse (prompt, tool, stop) run in order, each on the input as rewritten so far, and
+  the first refusal ends the chain. The others run together.
+- `ask` sends the call through `canUseTool` with `opts.ask` set, read calls too; with no gate it is refused.
+- Context reaches the model as a `<notice source="hook">` block before its next turn, cut at 10,000 characters.
+- A hook that throws, times out (`timeout`, seconds, default 60, at most 600) or returns something else is
+  logged and ignored; with `onFailure: "block"` it refuses instead.
+- What a hook did is logged as a `hook` event. A replay applies those and runs no hook.
+- Sub-agents run through `asTool()` run their callers' hooks too; `agent` in the input is their path. Session
+  and prompt hooks fire for the top-level agent only.
+- `commandHook({ command })` runs a program that speaks Claude Code's hook protocol: JSON on stdin with pure's
+  tool names, exit code 2 to refuse, or JSON on stdout (`permissionDecision` `deny`/`ask`, `updatedInput`,
+  `additionalContext`, `decision: "block"`). `allow` is read as no opinion. A Stop in a sub-agent is sent as
+  `SubagentStop`.
 
 ### A tool of your own
 
@@ -98,6 +136,7 @@ an error result; any other exception is a bug.
 | `fork(overrides)` | A new agent with the same options, the same executor and provider, and an empty log; pass `log` to carry a conversation over |
 | `asTool({ name, description })` | This agent as a tool another agent can call; its permission is the highest of its tools |
 | `notice(text, source?)` | Add context for the model's next turn without touching what was already sent (see below) |
+| `end(reason?)` | End the session: run `SessionEnd` hooks |
 | `reset()` | Clear the conversation |
 | `log`, `history` | The append-only log, and the messages the model sees (`fold(log)`) |
 | `model`, `tools`, `executor`, `provider`, `name` | What the agent was built with |
@@ -111,6 +150,7 @@ an error result; any other exception is a bug.
 | `tools` | `coreTools`: `read`, `write`, `edit`, `shell` |
 | `executor` / `cwd` | A `LocalExecutor` at `cwd` (default `process.cwd()`) |
 | `canUseTool` | Allow every call; `"ask"` or a function to gate `write` and `exec` calls |
+| `hooks`, `stopHookCap` | None; 8 |
 | `maxTurns`, `maxTokens` | 100 model turns per run; 64000 output tokens per turn |
 | `log` | A log to resume from |
 | `replay` | A recorded log to replay, with recorded or re-executed tool results |
@@ -123,9 +163,9 @@ an error result; any other exception is a bug.
 | `Run` | `AsyncIterable<Envelope>`, `send(input)`, `result` |
 | `Input` | `steer` (a message at the next step), `notice` (`content`, `source?`), `approve` (`id`, `allow`, `reason?`), `interrupt` |
 | `Envelope` | `{ seq, agent, time, event }` |
-| `LogEvent` | Durable: `user`, `model_response`, `tool_result`, `notice`, `approval`, `done` |
+| `LogEvent` | Durable: `user`, `model_response`, `tool_result`, `notice`, `hook`, `approval`, `done` |
 | `LiveEvent` | Progress: `text`, `thinking`, `tool_call`, `approval_request`, `retry`, `fallback` |
-| `RunResult`, `StopReason` | `end_turn`, `max_tokens`, `max_turns`, `refusal`, `interrupted` |
+| `RunResult`, `StopReason` | `end_turn`, `max_tokens`, `max_turns`, `refusal`, `interrupted`, `blocked` |
 | `fold`, `apply`, `toJSONL`, `fromJSONL` | Rebuild messages from a log; read and write logs as JSON Lines |
 | `outputText` | A tool output as display text (`[image]` per image) |
 

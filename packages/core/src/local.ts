@@ -51,7 +51,7 @@ function parentPairs(): [number, number][] {
 }
 
 /** Kill a live process and everything it started: taskkill /T on Windows, the ps tree elsewhere. */
-function killTree(pid: number, fallback: () => void, sync = false): void {
+export function killTree(pid: number, fallback: () => void, sync = false): void {
   if (IS_WINDOWS) {
     const args = ["/pid", String(pid), "/T", "/F"];
     if (sync) {
@@ -85,10 +85,10 @@ function killTree(pid: number, fallback: () => void, sync = false): void {
   }
 }
 
-/** Shells still running. If the agent's process exits, they are killed with it. */
-const running = new Set<number>();
+/** Shells (and hook commands) still running. If the agent's process exits, they are killed with it. */
+export const running = new Set<number>();
 let cleanupInstalled = false;
-function track(pid: number): void {
+export function track(pid: number): void {
   running.add(pid);
   if (cleanupInstalled) return;
   cleanupInstalled = true;

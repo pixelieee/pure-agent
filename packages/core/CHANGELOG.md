@@ -21,6 +21,11 @@ Not yet published.
   event, appended to the last user message, so the request prefix stays byte-stable; a test holds every request
   to that.
 - Tools may return text and image blocks (`ToolOutput`); `outputText` shows one as text.
+- Hooks: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop` and
+  `SessionEnd` (`agent.end()`). They may refuse, rewrite, ask or add context, never approve; refusing hooks
+  run in order, a failure is logged and ignored unless `onFailure: "block"`, Stop keeps a run going at most 8
+  times in a row. Sub-agents inherit them; replays apply the logged effects. `commandHook()` runs Claude
+  Code-style hook commands. New: the `hook` log event, the `blocked` stop reason, `opts.ask` for gates.
 
 ### Changed
 

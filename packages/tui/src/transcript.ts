@@ -52,7 +52,12 @@ interface Card extends ToolCardData {
   start: number;
 }
 
-const STOPPED: Record<string, string> = { max_turns: "hit the turn limit", max_tokens: "hit the output limit", refusal: "the model declined" };
+const STOPPED: Record<string, string> = {
+  max_turns: "hit the turn limit",
+  max_tokens: "hit the output limit",
+  refusal: "the model declined",
+  blocked: "a hook refused the prompt",
+};
 
 /** Text of a user message: a string, or the first text block of a content array (later ones are notes for the model). */
 const textOf = (content: unknown): string =>
