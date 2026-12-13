@@ -309,6 +309,11 @@ export class Interactive {
     return "ask";
   }
 
+  /** Something the user should know that no command printed (a save that went elsewhere): a warning note. */
+  notice(text: string): void {
+    this.note(text, "warning");
+  }
+
   /** Run until the user exits. */
   start(): Promise<void> {
     return new Promise((resolve) => {

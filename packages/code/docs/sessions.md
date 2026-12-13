@@ -38,6 +38,22 @@ resume with: pure --resume 3fa91c07
 
 `/new` (or `/clear`) starts a new session. The old one stays on disk.
 
+## The same session in two windows
+
+Two pure processes can continue the same session, for example `pure --resume 3fa91c07` in two terminals.
+pure never overwrites turns another process saved. Before each save it checks that the log on disk is
+still the one it loaded or last wrote. If another process saved the session in the meantime, pure leaves
+that log alone and saves this conversation as a new session with a new id. It says so once, as a note in
+the TUI and on stderr in the other modes:
+
+```
+pure: session 3fa91c07 was changed by another pure; this conversation continues as session 9b2c4e11
+```
+
+From then on this process saves to the new session, and an interactive session's `resume with:` line on
+exit names it. Each window keeps
+its own turns, one session each; pure does not merge them.
+
 ## Where sessions live
 
 ```
@@ -50,7 +66,8 @@ resume with: pure --resume 3fa91c07
   path, for example `my-app-1a2b3c4d`. On Windows the path is lower-cased first.
 - `<id>` is 8 random hex digits, for example `3fa91c07`.
 - The files are readable only by you (mode 0600, in directories with mode 0700, on Linux and macOS).
-- The log is rewritten whole after each task.
+- The log is rewritten whole after each task, unless another process changed it since (see
+  [The same session in two windows](#the-same-session-in-two-windows)).
 
 The summary file holds:
 

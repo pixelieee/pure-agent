@@ -65,6 +65,32 @@ describe("session store", () => {
     assert.deepEqual(new SessionStore(home, path.join(home, "other")).list(), []);
   });
 
+  test("a save never overwrites a log changed on disk since this store read or wrote it (#113)", () => {
+    const home = tmp();
+    const start = [user("start"), answer("ok"), done];
+    new SessionStore(home, home).save("abc12345", start, "ark/m", 1);
+    // Two processes continue the same session.
+    const a = new SessionStore(home, home);
+    const b = new SessionStore(home, home);
+    a.load("abc12345");
+    b.load("abc12345");
+    assert.equal(a.save("abc12345", [...start, user("first window"), answer("ok"), done], "ark/m", 1), true);
+    assert.equal(b.save("abc12345", [...start, user("second window"), answer("ok"), done], "ark/m", 1), false);
+    const texts = (log) => log.filter((e) => e.type === "user").map((e) => e.content);
+    assert.deepEqual(texts(new SessionStore(home, home).load("abc12345")), ["start", "first window"]);
+    assert.equal(new SessionStore(home, home).list()[0].turns, 2, "the sidecar is left alone too");
+    // The store's own last write is not a change.
+    assert.equal(a.save("abc12345", [...start, user("first window"), answer("ok"), done, user("more"), done], "ark/m", 1), true);
+    // A change of the same length is still a change.
+    const file = a.file("abc12345");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('"more"', '"more"'.toUpperCase()));
+    assert.equal(a.save("abc12345", start, "ark/m", 1), false);
+    // A log this store never read is not overwritten; one that is gone can be written again.
+    assert.equal(new SessionStore(home, home).save("abc12345", start, "ark/m", 1), false);
+    fs.rmSync(file);
+    assert.equal(b.save("abc12345", start, "ark/m", 1), true);
+  });
+
   test("project folders and ids", () => {
     assert.notEqual(projectDir("/h", "/a/app"), projectDir("/h", "/b/app"));
     assert.match(path.basename(projectDir("/h", "/a/my app")), /^my-app-[0-9a-f]{8}$/);
@@ -102,12 +128,15 @@ describe("session store", () => {
   });
 });
 
-// A fake Messages API that answers with the number of messages it was sent.
+// A fake Messages API that answers with the number of messages it was sent. `whileAnswering` runs before
+// each answer, while the pure under test is mid-task.
 let baseURL;
+let whileAnswering = () => {};
 const server = http.createServer((req, res) => {
   let body = "";
   req.on("data", (d) => (body += d));
   req.on("end", () => {
+    whileAnswering();
     const n = JSON.parse(body).messages.length;
     const events = [
       {
@@ -183,5 +212,32 @@ describe("pure -c", () => {
     // A one-shot task without -c leaves the store alone.
     assert.equal((await run(["fresh"], home, cwd)).status, 0);
     assert.equal(store.list().length, 1);
+  });
+
+  test("a session another pure saved meanwhile is kept; this run continues as a new one (#113)", async () => {
+    const home = tmp();
+    const cwd = tmp();
+    const start = [user("start"), answer("ok"), done];
+    new SessionStore(home, cwd).save("abc12345", start, "anthropic/x", 1);
+    // The other window loaded the session too, and saves its turn while this run waits for the model.
+    const other = new SessionStore(home, cwd);
+    other.load("abc12345");
+    whileAnswering = () => other.save("abc12345", [...start, user("first window"), answer("ok"), done], "anthropic/x", 1);
+    let r;
+    try {
+      r = await run(["--resume", "abc12345", "second window"], home, cwd);
+    } finally {
+      whileAnswering = () => {};
+    }
+    assert.equal(r.status, 0, r.stderr);
+    const fork = r.stderr.match(/^pure: session abc12345 was changed by another pure; this conversation continues as session ([0-9a-f]{8})$/m)?.[1];
+    assert.ok(fork, r.stderr);
+    const texts = (id) =>
+      new SessionStore(home, cwd)
+        .load(id)
+        .filter((e) => e.type === "user")
+        .map((e) => e.content);
+    assert.deepEqual(texts("abc12345"), ["start", "first window"]);
+    assert.deepEqual(texts(fork), ["start", "second window"]);
   });
 });
