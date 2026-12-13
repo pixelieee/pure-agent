@@ -16,3 +16,10 @@ Not yet published.
   `--pass-secret` (#19).
 - `pure-bench swebench` and `pure-bench harbor`, on a Docker executor that runs every tool inside a
   container (#20).
+
+### Fixed
+
+- A resumed `pure-bench swebench` run keeps the earlier rows of `results.json`, one per instance, instead
+  of overwriting it with only the newly run instances (#114).
+- `pure-bench harbor` keeps artifacts that share a file name apart: each is staged under `artifacts/` at
+  its container path, and a separate verifier gets each one back with its own contents (#115).

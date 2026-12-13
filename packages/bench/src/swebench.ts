@@ -73,6 +73,9 @@ export async function runSwebench(instances: SweInstance[], opts: BenchOptions &
   const spec = opts.models[0];
   const sandbox = opts.sandbox ?? dockerSandbox;
   const predsFile = path.join(opts.outDir, "preds.jsonl");
+  const resultsFile = path.join(opts.outDir, "results.json");
+  // Read before running anything, so a results.json this can't merge into stops the run instead of being lost.
+  const earlier = readResultRows(resultsFile);
   const done = readPredictions(predsFile);
   const todo = instances.filter((i) => !done.has(i.instance_id));
   if (todo.length < instances.length) opts.log?.(`skipping ${instances.length - todo.length} instances already in preds.jsonl`);
@@ -140,11 +143,25 @@ export async function runSwebench(instances: SweInstance[], opts: BenchOptions &
     );
   });
 
-  writeJson(
-    path.join(opts.outDir, "results.json"),
-    results.map((x) => ({ ...x, artifacts: undefined })),
-  );
+  // The earlier rows plus this run's, one per instance: a rerun instance replaces its old row in place.
+  const rows = new Map<string, unknown>();
+  for (const row of [...earlier, ...results.map((x) => ({ ...x, artifacts: undefined }))]) rows.set(row.task, row);
+  writeJson(resultsFile, [...rows.values()]);
   return results;
+}
+
+/** The rows of an earlier run's results.json, which a resumed run keeps. */
+function readResultRows(file: string): { task: string }[] {
+  if (!fs.existsSync(file)) return [];
+  let rows: unknown;
+  try {
+    rows = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    rows = undefined;
+  }
+  if (!Array.isArray(rows) || !rows.every((r) => typeof r?.task === "string"))
+    throw new Error(`${file} is not a list of results; move it aside to start a fresh one`);
+  return rows;
 }
 
 export function scoringHint(dataset: string, predsFile: string, runId: string): string {
