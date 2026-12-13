@@ -14,14 +14,14 @@ export const printOutput = (ctx: ModeContext): TaskOutput => ({
 
 /**
  * Exit status of a one-shot task:
- * 0 finished; 1 failed; 3 stopped at a limit (--max-turns), with what it got done (`pure -c` goes on);
+ * 0 finished; 1 failed; 3 stopped at a limit (--max-turns, --timeout), with what it got done (`pure -c` goes on);
  * 75 a failure that may go away (rate limit, overload, 5xx, connection) after the agent's own retries;
  * 130 interrupted (Ctrl+C); 143 stopped by SIGTERM.
  */
 export function exitCode(end: TaskEnd, terminated = false): number {
   if (end.stop === "end_turn") return 0;
   if (end.stop === "interrupted") return terminated ? 143 : 130;
-  if (end.stop === "max_turns") return 3;
+  if (end.stop === "max_turns" || end.stop === "timeout") return 3;
   if (end.stop === "error") return end.transient ? 75 : 1;
   return 1;
 }
@@ -34,7 +34,12 @@ export async function runPrint(ctx: ModeContext, task: string): Promise<never> {
   const split = !(process.stdout.isTTY && process.stderr.isTTY);
   if (split) ctx.renderer.to(process.stderr);
   const end = await runTask(ctx, task, printOutput(ctx));
-  if (split && end.stop !== "error" && end.result) process.stdout.write(end.result.endsWith("\n") ? end.result : `${end.result}\n`);
+  // With --json-schema the answer is the JSON, one line; otherwise the final text.
+  if (end.stop !== "error" && end.structured !== undefined) {
+    if (!split) ctx.renderer.newline();
+    process.stdout.write(`${JSON.stringify(end.structured)}\n`);
+  } else if (split && end.stop !== "error" && end.result && !ctx.opt["json-schema"])
+    process.stdout.write(end.result.endsWith("\n") ? end.result : `${end.result}\n`);
   ctx.lines.close();
   await ctx.session.end("exit");
   process.exit(exitCode(end, ctx.terminated));

@@ -83,6 +83,7 @@ export class AnthropicProvider implements Provider {
               input_schema: { ...t.inputSchema, type: "object" as const },
               ...(compat ? {} : { eager_input_streaming: true }), // large inputs (file contents) stream as they are generated
             })),
+            ...(req.toolChoice === "none" ? { tool_choice: { type: "none" as const } } : {}),
           }
         : {}),
       ...(compat

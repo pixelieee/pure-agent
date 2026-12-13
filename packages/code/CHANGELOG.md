@@ -10,6 +10,10 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- `--json-schema <json|@file>` for one-shot runs: stdout is the JSON answer alone; `done.structured` in
+  `--json`; exit 1 without a valid one; a bad schema exits 2. Sub-agents answer in text.
+- `--timeout <90s|30m|2h>`. One-shot runs tell the model their limits and end with a last turn without tools
+  that sums up; exit 3 at either limit.
 - A repeat guard: when a tool returns the same result for the same input several times in a row (failed and
   refused calls too), the model gets a notice at 3, 5, 8 and 12 repeats, and the task stops on the 13th. Per
   agent; a new prompt or a compaction starts over. The `repeatGuard` setting changes or turns it off.

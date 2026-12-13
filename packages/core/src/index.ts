@@ -38,4 +38,4 @@ export { formatSkills, skillBody, skillBudgetChars, skillText, skillTool, type S
 export * from "./tools/index.js";
 export { globToRegExp, matchesGlob, pathOf, relPath, truncate, walk } from "./tools/util.js";
 export * from "./types.js";
-export { validate } from "./validate.js";
+export { checkSchema, validate } from "./validate.js";

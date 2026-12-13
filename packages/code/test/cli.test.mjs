@@ -320,13 +320,15 @@ describe("cli", () => {
   test("one-shot: piped stdin follows the task in a <stdin> block; - reads the task from stdin; over 10 MB exits 2", async () => {
     let asked;
     reply = (body) => ((asked = body.messages[0].content), { text: "ok" });
-    const userText = () => (typeof asked === "string" ? asked : asked.map((b) => b.text ?? "").join(""));
+    // The prompt is the first block; a one-shot run's limits follow it as a notice.
+    const userText = () => (typeof asked === "string" ? asked : asked[0].text);
     assert.equal(await start(["-j", "-C", tmp(), "review this"], {}, "diff --git a/x b/x\n").exited, 0);
     assert.equal(userText(), "review this\n\n<stdin>\ndiff --git a/x b/x\n</stdin>");
     assert.equal(await start(["-j", "-C", tmp(), "-"], {}, "the whole task\n").exited, 0);
     assert.equal(userText(), "the whole task");
     assert.equal(await start(["-j", "-C", tmp(), "just this"]).exited, 0);
     assert.equal(userText(), "just this", "empty stdin adds nothing");
+    assert.match(asked.at(-1).text, /^<notice source="limits">\nThis task may use up to 100 model turns\./);
     const big = start(["-j", "-C", tmp(), "x"], {}, false);
     big.child.stdin.on("error", () => {});
     big.child.stdin.end(Buffer.alloc(10 * 1024 * 1024 + 1, 97));
@@ -355,6 +357,22 @@ describe("cli", () => {
     assert.ok(system.startsWith("Old flag."));
   });
 
+  test("--json-schema: stdout is the JSON alone; a bad schema exits 2", async () => {
+    reply = (body) =>
+      body.tools.some((t) => t.name === "structured_output")
+        ? { tool: { id: "s1", name: "structured_output", input: { files: 3 } } }
+        : { text: "no tool to call" };
+    const p = start(["-C", tmp(), "--json-schema", '{"type":"object","properties":{"files":{"type":"integer"}},"required":["files"]}', "count"]);
+    let out = "";
+    p.child.stdout.on("data", (d) => (out += d));
+    assert.equal(await p.exited, 0);
+    assert.equal(out, '{"files":3}\n');
+    const bad = (schema) => spawnSync(process.execPath, [cli, "--json-schema", schema, "x"], { windowsHide: true, encoding: "utf8" });
+    assert.match(bad('{"type":"string"}').stderr, /must describe an object/);
+    assert.match(bad('{"type":"object","patternProperties":{}}').stderr, /patternProperties/);
+    assert.equal(bad("{nope").status, 2);
+  });
+
   test("one-shot: a turn limit exits 3; a call nobody can approve is denied with a reason the model can use", async () => {
     let denied;
     reply = (body) => {
@@ -362,8 +380,13 @@ describe("cli", () => {
       if (Array.isArray(last.content)) denied ??= last.content.find((b) => b.type === "tool_result")?.content;
       return { tool: { id: `t${body.messages.length}`, name: "shell", input: { command: "echo hi" } } };
     };
+    let last;
+    const seen = reply;
+    reply = (body) => ((last = body), seen(body));
     const p = start(["-C", tmp(), "--max-turns", "2", "go"]);
     assert.equal(await p.exited, 3);
+    assert.deepEqual(last.tool_choice, { type: "none" }, "the last turn of a one-shot run has no tools");
+    assert.equal(spawnSync(process.execPath, [cli, "--timeout", "soon", "x"], { windowsHide: true, encoding: "utf8" }).status, 2);
     assert.match(JSON.stringify(denied), /Nobody can approve this in a non-interactive run/);
   });
 
