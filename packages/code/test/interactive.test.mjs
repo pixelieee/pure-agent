@@ -184,6 +184,30 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /enter queue for after/, "the box is back, busy");
   });
 
+  test("ask_user: the questions replace the input, in plan mode too; a digit answers, esc dismisses", async () => {
+    const t = setup();
+    await t.type(`${ESC}m`);
+    await t.type(`${ESC}m`);
+    assert.equal(t.ui.mode, "plan");
+    await t.type("set it up\r");
+    const run = t.runs[0];
+    const questions = [{ question: "Which database?", header: "Database", options: [{ label: "Postgres" }, { label: "SQLite" }] }];
+    run.push({ type: "tool_call", id: "q1", name: "ask_user", input: { questions } });
+    run.push({ type: "question_request", id: "q1", questions });
+    const s = await t.screen();
+    assert.match(s, / Database\nWhich database\?\n❯ 1\. Postgres\n {2}2\. SQLite\n {2}3\. Type your own answer/);
+    assert.doesNotMatch(s, /❯ *\n─+\n/, "no input box");
+    assert.match(s, /Waiting for your answer/);
+    await t.type("2");
+    assert.deepEqual(run.sent, [{ type: "answer", id: "q1", answers: [["SQLite"]] }]);
+    run.push({ type: "question_request", id: "q2", questions });
+    await t.screen();
+    await t.type(ESC);
+    await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
+    assert.deepEqual(run.sent.at(-1), { type: "answer", id: "q2" }, "dismissed, not interrupted");
+    assert.match(await t.screen(), /❯ *\n─+\nenter queue/, "the box is back, busy");
+  });
+
   test("no with a reason, and esc interrupts", async () => {
     const t = setup();
     await t.type("go\r");

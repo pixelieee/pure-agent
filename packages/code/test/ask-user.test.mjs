@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { validate } from "@pure-agent/core";
+import { parseLineAnswer } from "../dist/modes/interactive/lines.js";
 import { askUserTool, formatAnswer } from "../dist/session/ask-user.js";
 
 const q = (n = 2, extra = {}) => ({
@@ -38,5 +39,16 @@ describe("ask_user", () => {
       formatAnswer(qs, { dismissed: true, reason: "The client closed its input." }),
       "The questions were dismissed: The client closed its input. Decide yourself, and don't ask them again.",
     );
+  });
+
+  test("the line prompt: a number picks, 1,3 picks several where allowed, other text is typed, empty skips", () => {
+    const opts = [{ label: "Logs" }, { label: "Metrics" }, { label: "Traces" }];
+    assert.deepEqual(parseLineAnswer("2", opts, false), ["Metrics"]);
+    assert.deepEqual(parseLineAnswer(" 1, 3 ", opts, true), ["Logs", "Traces"]);
+    assert.deepEqual(parseLineAnswer("3,3", opts, true), ["Traces"]);
+    assert.deepEqual(parseLineAnswer("1,3", opts, false), ["1,3"], "several numbers on a single choice are text");
+    assert.deepEqual(parseLineAnswer("7", opts, false), ["7"], "out of range is text");
+    assert.deepEqual(parseLineAnswer("Prometheus", opts, false), ["Prometheus"]);
+    assert.deepEqual(parseLineAnswer("   ", opts, false), []);
   });
 });

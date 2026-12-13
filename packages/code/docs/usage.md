@@ -22,7 +22,7 @@ status line (the TUI). This page walks through it. [Key bindings](keybindings.md
   redrawn. Scroll and select text with your terminal as usual.
 - **Live region.** Text still streaming, thinking, and tool calls that have not finished.
 - **Phase row.** While a task runs: a spinner, what pure is doing (`Sending`, `Thinking`, `Writing`,
-  `Running <tool>`, `Waiting for approval`), the time since the task started, and output tokens so far.
+  `Running <tool>`, `Waiting for approval`, `Waiting for your answer`), the time since the task started, and output tokens so far.
 - **Input box.** Between two plain rules. It grows to 10 rows, then scrolls.
 - **Status line.** Left: a key hint (`? for shortcuts`, what a non-default permission mode does, or the
   busy keys while a task runs). Right: the
@@ -132,6 +132,28 @@ What "always" covers:
 
 These rules last until you quit. They are not saved.
 
+## Questions
+
+When a choice is yours to make (an approach, a preference, a requirement the task leaves open), the model
+can ask with its `ask_user` tool: up to four questions, each with two to four options. They take the input
+box's place like an approval, also in plan mode:
+
+```
+ Database  ·  Extras
+Which database?
+❯ 1. Postgres (Recommended)
+     Scales later.
+  2. SQLite
+  3. Type your own answer
+
+  1-2 pick · ↑↓ move · ←→ question · esc dismiss
+```
+
+A digit or Enter answers and moves to the next question; the last answer sends them all. Typing goes to
+the last row, an answer of your own. Where several options may be picked, they have boxes: digits and
+Space tick them, Enter is done. ← and → go between questions, and a ✓ marks the answered ones. Esc
+dismisses all the questions: the model is told to decide itself and not to ask again.
+
 ## Permission modes
 
 The mode decides which calls ask first. Shift+Tab (or Alt+M) cycles through them. The status line shows
@@ -198,10 +220,14 @@ Approvals are a line:
 ```
 
 `a` allows every call of that permission (all writes, or all commands) for the rest of the session.
+Questions are asked one at a time: a number picks an option, `1,3` picks several where that is allowed, any
+other text is your own answer, an empty line skips the question, and Ctrl+D dismisses them all.
 Ctrl+C interrupts a task, and at the prompt quits.
 
 ## One task
 
-`pure "task"` prints the same events as plain text and exits. See
+`pure "task"` prints the same events as plain text and exits. In a terminal, approvals and questions are
+asked on a line as in plain mode. Without one, nobody can answer: the model doesn't get `ask_user`, and the
+task starts with a notice to pick the reasonable option and say which. See
 [Quickstart](quickstart.md#one-task-from-the-shell) for exit codes and `--allow`, and
 [JSON and RPC](json-and-rpc.md) for machine-readable output.

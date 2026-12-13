@@ -178,9 +178,9 @@ when several may be picked. The task waits for the answer:
 - **Dismissing.** Leave out `answers` (with an optional `reason`) to dismiss the questions; a malformed
   `answers` counts as a dismissal too. The model is then told to decide itself.
 - **Input closed.** Questions still open when stdin closes are dismissed with "The client closed its input."
-- **Where the tool exists.** Sub-agents never get it. One-shot runs without a terminal and `--json` don't get
-  it either: their task starts with a notice that nobody is watching, so the model picks the reasonable
-  option and says which.
+- **Where the tool exists.** The TUI and runs in a terminal have it too (see [Using the TUI](usage.md#questions)).
+  Sub-agents never get it. One-shot runs without a terminal and `--json` don't get it either: their task
+  starts with a notice that nobody is watching, so the model picks the reasonable option and says which.
 
 ### Ending
 

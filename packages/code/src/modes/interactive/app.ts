@@ -9,6 +9,8 @@ import {
   Pager,
   appendHistory,
   ApprovalPrompt,
+  QuestionPrompt,
+  type QuestionAnswer,
   commandPrefix,
   Completer,
   createTheme,
@@ -207,7 +209,8 @@ export class Interactive {
   private run: { run: Run; start: number } | null = null;
   /** A command that changes the agent and takes a while (/compact): messages sent meanwhile wait for it. */
   private busy: { name: string; queued: string[] } | null = null;
-  private approvals: ApprovalPrompt[] = [];
+  /** Approvals and questions waiting for the user, first come first asked. */
+  private prompts: (ApprovalPrompt | QuestionPrompt)[] = [];
   /**
    * Messages typed while a task runs: steers (already sent to the run, shown until it delivers them)
    * and queued ones (sent together as the next task).
@@ -408,7 +411,7 @@ export class Interactive {
       this.transcript.error(this.host.describeError(err));
     } finally {
       this.run = null;
-      this.approvals = [];
+      this.prompts = [];
       // Queued messages and steers the run did not take (it was interrupted): together, the next task.
       const rest = this.pending.map((p) => p.text).join("\n\n");
       this.transcript.queuedNext = !this.sendingNow && this.pending.some((p) => p.kind === "queue");
@@ -432,13 +435,20 @@ export class Interactive {
     }
     if (e.type === "approval_request") {
       if (this.mode === "plan") this.run?.run.send({ type: "approve", id: e.id, allow: false, reason: PLAN_DENIAL });
-      else this.approvals.push(new ApprovalPrompt(e, this.look, { hunks: this.transcript.hunks(e.id), shell: this.shell }));
+      else this.prompts.push(new ApprovalPrompt(e, this.look, { hunks: this.transcript.hunks(e.id), shell: this.shell }));
     }
+    // Questions are asked in plan mode too: answering one changes nothing on disk.
+    if (e.type === "question_request") this.prompts.push(new QuestionPrompt(e, this.look));
     this.draw();
   }
 
+  private reply(p: QuestionPrompt, a: QuestionAnswer): void {
+    this.prompts.shift();
+    this.run?.run.send({ type: "answer", id: p.request.id, ...("answers" in a ? { answers: a.answers } : {}) });
+  }
+
   private answer(p: ApprovalPrompt, a: ApprovalAnswer): void {
-    this.approvals.shift();
+    this.prompts.shift();
     const { name, input, permission } = p.request;
     if (a.always) {
       if (name === "shell") this.rules.push(commandPrefix(String((input as { command?: unknown })?.command ?? "")));
@@ -715,7 +725,7 @@ export class Interactive {
       if (e.kind === "key" && ((e.ctrl && e.name === "c") || this.pager.key(e, this.term.rows) === "close")) this.closePager();
       return this.frames.flush();
     }
-    const prompt = this.approvals[0];
+    const prompt = this.prompts[0];
     if (this.overlay && !prompt) {
       if (e.kind === "key" && e.ctrl && e.name === "c") {
         this.overlay.cancel?.();
@@ -729,6 +739,11 @@ export class Interactive {
       return this.frames.flush();
     }
     if (e.ctrl && e.name === "c") return this.ctrlC();
+    if (prompt instanceof QuestionPrompt) {
+      const a = prompt.key(e);
+      if (a) this.reply(prompt, a);
+      return this.frames.flush();
+    }
     if (prompt) {
       const a = prompt.key(e);
       if (a) this.answer(prompt, a);
@@ -760,7 +775,7 @@ export class Interactive {
   }
 
   private ctrlC(): void {
-    if (this.approvals.length || this.run) return this.interrupt();
+    if (this.prompts.length || this.run) return this.interrupt();
     if (!this.editor.empty) return void (this.editor.clear(), this.draw());
     if (Date.now() - this.exitArmed < 2000) return this.exit();
     this.exitArmed = Date.now();
@@ -852,15 +867,22 @@ export class Interactive {
 
   /** True while the status verb shimmers: a task runs, nothing waits for the user, motion is on, the colours allow it. */
   private get shimmering(): boolean {
-    return !this.still && this.look.theme.level >= 2 && !this.approvals.length;
+    return !this.still && this.look.theme.level >= 2 && !this.prompts.length;
   }
 
   /** The row above the input while a task runs. `Sending` shows only after 300 ms: before that, the spinner alone. */
   private phase(start: number): string {
     const now = Date.now();
     const p = this.transcript.phase();
-    const waiting = p.waiting || this.approvals.length > 0;
-    const verb = waiting ? "Waiting for approval" : p.verb === "Sending" && now - Math.max(p.since, start) < 300 ? "" : p.verb;
+    const waiting = p.waiting || this.prompts.length > 0;
+    const asking = this.prompts[0] instanceof QuestionPrompt;
+    const verb = waiting
+      ? asking
+        ? "Waiting for your answer"
+        : "Waiting for approval"
+      : p.verb === "Sending" && now - Math.max(p.since, start) < 300
+        ? ""
+        : p.verb;
     const tokens = this.transcript.outputTokens;
     if (!verb) return phaseLine({ verb: "", ms: now - start, frame: this.frame }, this.look).replace(/ \S*$/, "");
     const paint = this.shimmering ? (v: string) => shimmer(v, now, this.look.theme) : undefined;
@@ -901,7 +923,7 @@ export class Interactive {
       rows.push(p.kind === "steer" ? t.fg("accent", row) : t.fg("muted", row));
     }
     let cursor: { row: number; col: number } | undefined;
-    const prompt = this.approvals[0];
+    const prompt = this.prompts[0];
     if (prompt) {
       const p = prompt.rows(w, Math.max(8, this.term.rows - 2));
       if (p.cursor) cursor = { row: rows.length + p.cursor.row, col: p.cursor.col };
@@ -940,7 +962,7 @@ export class Interactive {
           : { context: info.contextWindow && used.context ? (100 * used.context) / info.contextWindow : undefined }),
         tokens: used.total || undefined,
         // An approval prompt has its own keys; the busy ones would not apply to it.
-        keys: this.run ? (this.approvals.length ? [[]] : busyKeys(this.legacyKeys)) : undefined,
+        keys: this.run ? (this.prompts.length ? [[]] : busyKeys(this.legacyKeys)) : undefined,
         notice: Date.now() - this.exitArmed < 2000 ? "press ctrl+c again to exit" : undefined,
         hint: this.editor.mode === "shell" ? "shell command · backspace leaves shell mode" : MODE_HINT[this.mode],
       },

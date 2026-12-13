@@ -36,7 +36,7 @@ import { repeatGuard } from "./session/repeat-guard.js";
 import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
 import { printPortrait } from "./modes/interactive/banner.js";
 import { runInteractive } from "./modes/interactive/index.js";
-import { askOnLine, LineInput } from "./modes/interactive/lines.js";
+import { askOnLine, askQuestionsOnLine, LineInput } from "./modes/interactive/lines.js";
 import { runJson } from "./modes/json.js";
 import { runPrint } from "./modes/print.js";
 import { PrettyRenderer } from "./modes/render.js";
@@ -189,8 +189,8 @@ if (compatWhy) process.stderr.write(compatNotice(compatWhy) + "\n");
 const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && process.stdout.isTTY === true;
 /** Nobody can answer or approve: a one-shot run without a terminal on both ends, or --json. */
 const headless = oneShot && !interactiveTTY;
-/** ask_user is listed where someone can answer it: an --rpc client. Only with the default tool set. */
-const canAsk = mode === "rpc" && opt.tools === undefined;
+/** ask_user is listed where someone can answer it (an --rpc client, a person at the terminal), with the default tools. */
+const canAsk = (mode === "rpc" || interactiveTTY) && opt.tools === undefined;
 
 /** Piped stdin, or exit 2 when it is over the cap. */
 async function stdinOrFail(): Promise<string | null> {
@@ -365,7 +365,10 @@ const ctx: ModeContext = (context = {
   skills: { ...skills, reload: findSkills },
   mcp: { set: mcpDefs, hub },
 });
-if (interactiveTTY) ctx.approve = askOnLine(ctx);
+if (interactiveTTY) {
+  ctx.approve = askOnLine(ctx);
+  ctx.askUser = askQuestionsOnLine(ctx);
+}
 
 // ---------- run ----------
 

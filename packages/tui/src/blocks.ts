@@ -291,6 +291,18 @@ function describe(card: ToolCardData): { verb: string; target: string; diff?: Di
       const n = lines(out).length;
       return { verb: "Search", target: str(o, "pattern"), detail: done ? lines(out) : [], note: done ? `${n} result${n === 1 ? "" : "s"}` : "" };
     }
+    case "ask_user": {
+      // `Ask Which database?`, then the answers without the "The user answered:" line.
+      const qs = Array.isArray(o.questions) ? (o.questions as { question?: unknown }[]) : [];
+      const first = typeof qs[0]?.question === "string" ? qs[0].question : "";
+      const answered = /^The user answered:\n/.test(out);
+      return {
+        verb: "Ask",
+        target: qs.length > 1 ? `${first} (+${qs.length - 1} more)` : first,
+        detail: done ? (answered ? lines(out).slice(1) : lines(out)) : [],
+        note: "",
+      };
+    }
     default: {
       const key = ["command", "path", "pattern", "task", "query"].find((k) => str(o, k));
       return { verb: card.name, target: key ? str(o, key) : JSON.stringify(card.input ?? {}), detail: done ? lines(out) : [], note: "" };
