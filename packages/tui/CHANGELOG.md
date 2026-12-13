@@ -39,6 +39,7 @@ Not yet published.
 
 ### Fixed
 
+- Edit previews include every replacement when `replace_all` is enabled.
 - Tabs are expanded, split pastes are carried over, and resizes settle in place (#38).
 - Model, context and effort stay on the status line at 80 columns; CJK line breaks follow kinsoku rules (#50).
 - One timer while thinking (#65); thinking is revealed smoothly, like text (#67).

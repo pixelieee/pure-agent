@@ -17,9 +17,14 @@ export interface DiffRow {
 
 /** Hunks of the change from `before` to `after`, numbered from `oldStart` and `newStart`. */
 export function diffHunks(before: string, after: string, context = 3, oldStart = 1, newStart = 1): DiffRow[][] {
+  return hunksFromLines(lineDiff(before, after), context, oldStart, newStart);
+}
+
+/** Number an ordered line diff and join changes whose context touches. */
+export function hunksFromLines(diff: Iterable<Pick<DiffRow, "op" | "text">>, context = 3, oldStart = 1, newStart = 1): DiffRow[][] {
   let o = oldStart;
   let n = newStart;
-  const rows: DiffRow[] = lineDiff(before, after).map(({ op, text }) =>
+  const rows: DiffRow[] = Array.from(diff, ({ op, text }) =>
     op === " " ? { op, text, old: o++, new: n++ } : op === "-" ? { op, text, old: o++ } : { op, text, new: n++ },
   );
   // Keep each context row within `context` rows of a change.

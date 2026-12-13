@@ -1,7 +1,7 @@
 // Transcript blocks: the user band, assistant prose, the thinking line, tool cards, the interrupt
 // notice and the turn footer. Each takes the drawable width (terminal columns − 1, since the last
 // column is never written) and returns finished rows; nothing here writes to the terminal.
-import { diffHunks, diffView, type DiffRow } from "./diff.js";
+import { diffHunks, diffView, hunksFromLines, type DiffRow } from "./diff.js";
 import type { Glyphs } from "./glyphs.js";
 import { highlight } from "./highlight.js";
 import { fit, wrap } from "./layout.js";
@@ -192,6 +192,38 @@ export function lineDiff(before: string, after: string): DiffLine[] {
   return out;
 }
 
+/** Diff touched lines locally, carrying partial lines across replacements that share a line. */
+function* replaceAllLines(file: string, old: string, neu: string): Generator<DiffLine> {
+  const gaps = file.split(old);
+  let before = "";
+  let after = "";
+  for (const [i, gap] of gaps.entries()) {
+    const first = gap.indexOf("\n") + 1;
+    if (first) {
+      const head = gap.slice(0, first);
+      yield* lineDiff(before + head, after + head);
+      const end = gap.lastIndexOf("\n") + 1;
+      for (const text of lines(gap.slice(first, end))) yield { op: " ", text };
+      before = after = gap.slice(end);
+    } else {
+      before += gap;
+      after += gap;
+    }
+    if (i === gaps.length - 1) break;
+    before += old;
+    after += neu;
+    // Chained multiline matches can share an unfinished line. Flush their complete lines.
+    if (i + 2 < gaps.length && !gaps[i + 1].includes("\n") && old.includes("\n") && neu.includes("\n")) {
+      const o = before.lastIndexOf("\n") + 1;
+      const n = after.lastIndexOf("\n") + 1;
+      yield* lineDiff(before.slice(0, o), after.slice(0, n));
+      before = before.slice(o);
+      after = after.slice(n);
+    }
+  }
+  yield* lineDiff(before, after);
+}
+
 /**
  * The change an edit or write call makes, as hunks numbered by the file's lines. `before` is the
  * file before the call; an edit's `old_text` is found in it and shown with 3 lines of context around.
@@ -202,8 +234,10 @@ export function editHunks(name: string, input: unknown, before?: string): DiffRo
   const nl = (s: string) => s.replace(/\r\n/g, "\n");
   if (name === "write") return diffHunks(nl(before ?? ""), nl(str(o, "content")));
   const [old, neu, file] = [nl(str(o, "old_text")), nl(str(o, "new_text")), nl(before ?? "")];
+  if (o.replace_all === true && old === neu) return [];
   const at = old ? file.indexOf(old) : -1;
   if (at < 0) return diffHunks(old, neu);
+  if (o.replace_all === true) return hunksFromLines(replaceAllLines(file, old, neu));
   const start = file.lastIndexOf("\n", at - 1) + 1;
   const stop = file.indexOf("\n", at + old.length);
   const end = stop < 0 ? file.length : stop;
