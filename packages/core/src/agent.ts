@@ -1223,11 +1223,13 @@ export class Agent {
       fallback = true;
       const budget = window ? window - reserveFor(window) : Number.POSITIVE_INFINITY;
       const text = transcript(log, earlier?.firstKept ?? 0, cut, earlier?.content ?? [], budget - estimateTokens(instruction) - 1_000);
+      const fallbackMessages: Message[] = [{ role: "user", content: `${text}\n\n${instruction}` }];
+      const cap = Math.min(this.options.maxTokens ?? 64000, 32_000);
       summary = await ask({
-        ...this.request([{ role: "user", content: `${text}\n\n${instruction}` }]),
+        ...this.request(fallbackMessages),
         system: FALLBACK_SYSTEM,
         tools: [],
-        maxTokens: Math.min(this.options.maxTokens ?? 64000, 32_000),
+        maxTokens: window ? outputCap(cap, window, estimateTokens(FALLBACK_SYSTEM) + estimateMessages(fallbackMessages)) : cap,
       });
     }
     if (rt.signal.aborted) return fail("interrupted");

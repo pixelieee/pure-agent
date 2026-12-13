@@ -83,9 +83,9 @@ export const COMPACTION_LIMITS = {
 export const reserveFor = (window: number): number => Math.max(16_384, Math.floor(0.15 * window));
 /** Tokens of recent conversation kept: min(20,000, 20% of the window); 20,000 when it is unknown. */
 export const keepFor = (window: number | undefined): number => (window ? Math.min(20_000, Math.floor(0.2 * window)) : 20_000);
-/** The output cap that fits: min(maxTokens, window − estimate − max(4,096, 15% of the estimate)), at least 1,024. */
+/** The output cap that fits: min(maxTokens, window − estimate − max(4,096, 15% of the estimate)), at least min(1,024, maxTokens). */
 export const outputCap = (maxTokens: number, window: number, estimate: number): number =>
-  Math.max(1_024, Math.min(maxTokens, window - estimate - Math.max(4_096, Math.floor(0.15 * estimate))));
+  Math.min(maxTokens, Math.max(1_024, window - estimate - Math.max(4_096, Math.floor(0.15 * estimate))));
 
 const blocksOf = (c: Content): ContentBlock[] => (typeof c === "string" ? [{ type: "text", text: c }] : (c as ContentBlock[]));
 
