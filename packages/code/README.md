@@ -38,7 +38,7 @@ pure -c                                      # continue the last session of this
 |---|---|
 | `pure` | Full-screen input, status line, approvals, pickers; queue, steer or interrupt a running task |
 | `pure --plain` | The interactive session as plain lines |
-| `pure "task"` | One task, human-readable output; exit status 0, 1, 130 or 2 |
+| `pure "task"` | One task; the answer on stdout (progress on stderr when piped); exit status 0, 1, 2, 3, 75, 130 or 143 |
 | `pure --json "task"` | One task, one JSON event per line |
 | `pure --rpc` | A long-lived JSON-lines protocol on stdin and stdout, for editors and harnesses |
 

@@ -28,6 +28,8 @@ export interface ModeContext {
   credentials: string | null;
   /** The task that is running, for Ctrl+C and the RPC protocol. */
   current: Run | null;
+  /** SIGTERM arrived: the task was interrupted to exit (with 143). */
+  terminated?: boolean;
   /** True once the interactive prompt is up: hints may then name slash commands. */
   interactive: boolean;
   /** Decides the write/exec calls --allow doesn't cover. Each mode sets its own. */

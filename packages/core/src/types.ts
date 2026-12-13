@@ -117,7 +117,16 @@ export interface ToolCall {
  * `approval_request` event and wait for an `approve` input on the run. `opts.ask` is set when a PreToolUse hook
  * asked for approval (then any call, read ones too, comes here): a gate that can ask a person should return "ask".
  */
-export type CanUseTool = (call: ToolCall, tool: Tool, signal: AbortSignal, opts?: { ask?: string }) => boolean | "ask" | Promise<boolean | "ask">;
+/**
+ * Decides a write/exec call: true runs it, false denies it, "ask" asks the client (an approval_request), and
+ * `{ deny }` denies it with that text as the tool result, telling the model why.
+ */
+export type CanUseTool = (
+  call: ToolCall,
+  tool: Tool,
+  signal: AbortSignal,
+  opts?: { ask?: string },
+) => boolean | "ask" | { deny: string } | Promise<boolean | "ask" | { deny: string }>;
 
 // ---------------------------------------------------------------------------
 // Runs: inputs in, events out

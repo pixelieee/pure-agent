@@ -10,6 +10,7 @@ Not yet published.
 
 ### Added
 
+- A `canUseTool` gate may answer `{ deny: "reason" }`: the call is denied and the reason is its tool result.
 - Automatic compaction: before a request past the window less `reserveTokens`, when the window is known
   (`compaction.auto`, default on). It fails open, must land at most 80% of the threshold, stops after three
   failures in a row (`compaction_paused` `breaker`) or three compactions within three turns (`refill`).

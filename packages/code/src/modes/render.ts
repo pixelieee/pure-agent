@@ -110,11 +110,18 @@ export class PrettyRenderer {
   private stream: "text" | "thinking" | null = null;
   private atLineStart = true;
 
+  private sink: NodeJS.WriteStream = process.stdout;
+
   constructor(private readonly root: string) {}
+
+  /** Write to this stream from now on (stderr, when stdout carries only the answer). */
+  to(stream: NodeJS.WriteStream): void {
+    this.sink = stream;
+  }
 
   private out(s: string) {
     if (!s) return;
-    process.stdout.write(s);
+    this.sink.write(s);
     this.atLineStart = s.endsWith("\n");
   }
 

@@ -8,6 +8,28 @@ const FIX_CREDENTIALS = "set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), or run
 /** A 400 that means the conversation outgrew the model, from a provider of the user's that does not type it. */
 const TOO_LONG = /context_length_exceeded|context (window|length)|maximum context|prompt is too long|input (is )?too long/i;
 
+/**
+ * A failure that may go away on its own: rate limits, overload, server errors, a dropped connection, a stream that
+ * broke off. `pure` exits 75 for these, so a script can retry later. Bad keys, bad requests, quota and a
+ * conversation that no longer fits are not.
+ */
+export function isTransient(err: unknown): boolean {
+  if (isContextOverflow(err)) return false;
+  const e = err as { retryable?: boolean; status?: unknown; code?: unknown; cause?: { code?: unknown }; message?: string };
+  if (e?.code === "insufficient_quota") return false;
+  const kind = anthropicFailure(err);
+  if (kind === "connection" || kind === "rate_limit") return true;
+  if (kind === "authentication" || kind === "bad_request" || kind === "no_credentials") return false;
+  if (typeof e?.status === "number") return e.status === 408 || e.status === 409 || e.status === 425 || e.status === 429 || e.status >= 500;
+  if (err instanceof ProviderError) return true; // nothing came back: the connection failed
+  if (e?.retryable) return true;
+  const code = String(e?.code ?? e?.cause?.code ?? "");
+  return (
+    /^(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENOTFOUND|UND_ERR_\w+)$/.test(code) ||
+    /fetch failed|socket hang up|network/i.test(e?.message ?? "")
+  );
+}
+
 export function describeError(ctx: Pick<ModeContext, "session" | "interactive" | "credentials" | "compat">, err: unknown): string {
   const { interactive, credentials } = ctx;
   const status = (err as { status?: number })?.status;

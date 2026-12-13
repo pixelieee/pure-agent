@@ -1165,7 +1165,7 @@ export class Agent {
     let ask = false;
     for (const gate of gates) {
       if (rt.signal.aborted) return cancelled;
-      let answer: boolean | "ask";
+      let answer: boolean | "ask" | { deny: string };
       try {
         const c = { id: call.id, name: call.name, input: call.input };
         answer = gate === "ask" ? "ask" : await gate(c, tool, rt.signal, hookAsk ? { ask: hookAsk } : undefined);
@@ -1174,6 +1174,7 @@ export class Agent {
       }
       if (rt.signal.aborted) return cancelled;
       if (answer === "ask") ask = true;
+      else if (typeof answer === "object") return { allow: false, reason: answer.deny };
       else if (answer !== true) return { allow: false };
     }
     if (!ask) return { allow: true };

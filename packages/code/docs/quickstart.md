@@ -111,17 +111,22 @@ pure "explain what src/index.ts exports"
 cat task.md | pure
 ```
 
+In a terminal, the answer streams as in a chat. When stdout is a pipe or a file, it gets only the final answer
+(`pure "summarize CHANGES.md" > summary.txt`), and the progress goes to stderr. Errors always go to stderr.
+
 With no task argument, pure reads the task from stdin when stdin is not a terminal. An argument wins:
 stdin is then not read. Without a terminal to ask in, edits and commands are denied unless you allow
-them:
+them; the model is told nobody could approve them, and goes on without:
 
 ```sh
 pure --allow write "fix the typo in README.md"
 pure --yes "run the tests and fix what fails"      # writes and commands, no questions
 ```
 
-Exit status: `0` finished, `1` error or stopped early (max turns, refusal, max tokens), `130`
-interrupted, `2` bad arguments.
+Exit status: `0` finished; `1` failed, or stopped by a refusal, `max_tokens` or a hook; `2` bad arguments; `3` stopped at
+`--max-turns`, with what it got done (`pure -c` goes on); `75` a failure that may go away if you try again later
+(rate limit, overload, a server error, a dropped connection), after pure's own retries; `130` interrupted
+(Ctrl+C); `143` stopped by SIGTERM (the session is saved first).
 
 ## Next
 
