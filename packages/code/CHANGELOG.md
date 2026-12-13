@@ -10,6 +10,9 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- `ask_user` in `--rpc`: the model asks 1-4 questions with options; `question_request` out, `answer` in, open
+  questions dismissed when stdin closes. Runs nobody watches (`--json`, one-shot without a terminal) don't get
+  the tool and start with a notice to pick the reasonable option and say which.
 - `/btw <question>`: a side question on the conversation so far, also mid-task, on the warm cache and with
   no tools; the answer shows in a panel and is never saved. `/status` counts side questions.
 - One-shot runs are saved like interactive ones, so `pure -c` goes on after them; `--no-session` turns

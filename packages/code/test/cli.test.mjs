@@ -160,6 +160,62 @@ describe("cli", () => {
     assert.match(fs.readFileSync(session, "utf8"), /closed its input/);
   });
 
+  test("--rpc: ask_user sends a question_request; an answer comes back as the tool result", async () => {
+    const cwd = tmp();
+    const session = path.join(cwd, "s.jsonl");
+    const questions = [{ question: "Which database?", header: "Database", options: [{ label: "Postgres" }, { label: "SQLite" }] }];
+    const bodies = [];
+    reply = (body) => (
+      bodies.push(body), body.messages.length === 1 ? { tool: { id: "q1", name: "ask_user", input: { questions } } } : { text: "done" }
+    );
+    const p = start(["--rpc", "-C", cwd, "--session", session]);
+    const ready = await p.next();
+    assert.ok(ready.tools.includes("ask_user"));
+    p.child.stdin.write('{"type":"prompt","content":"go"}\n');
+    let ev;
+    do ev = (await p.next()).event;
+    while (ev?.type !== "question_request");
+    assert.equal(ev.id, "q1");
+    assert.deepEqual(ev.questions, questions);
+    p.child.stdin.write('{"type":"answer","id":"q1","answers":[["SQLite"]]}\n');
+    do ev = (await p.next()).event;
+    while (ev?.type !== "done");
+    // A second task: the question is left pending and stdin closes.
+    p.child.stdin.write('{"type":"prompt","content":"again"}\n');
+    reply = (body) => (
+      bodies.push(body),
+      body.messages.at(-1).role === "user" && JSON.stringify(body.messages.at(-1)).includes("again")
+        ? { tool: { id: "q2", name: "ask_user", input: { questions } } }
+        : { text: "done" }
+    );
+    do ev = (await p.next()).event;
+    while (ev?.type !== "question_request");
+    p.child.stdin.end();
+    do ev = (await p.next()).event;
+    while (ev?.type !== "done");
+    assert.equal(await p.exited, 0);
+    const log = fs.readFileSync(session, "utf8");
+    assert.match(log, /The user answered:\\n\\"Which database\?\\" → SQLite/);
+    assert.match(log, /The questions were dismissed: The client closed its input\. Decide yourself/);
+    // The tool list is the same bytes in every request of the session; no headless notice in --rpc.
+    const tools = new Set(bodies.map((b) => JSON.stringify(b.tools)));
+    assert.equal(tools.size, 1);
+    assert.doesNotMatch(JSON.stringify(bodies), /source=\\"headless\\"/);
+  });
+
+  test("--json: no ask_user, and one notice that nobody is watching", async () => {
+    let body;
+    reply = (b) => ((body = b), { text: "ok" });
+    assert.equal(await start(["-j", "-C", tmp(), "hi"]).exited, 0);
+    assert.ok(!body.tools.some((t) => t.name === "ask_user"));
+    assert.equal(JSON.stringify(body.messages).match(/source=\\"headless\\"/g)?.length, 1);
+    assert.match(JSON.stringify(body.messages), /Nobody is watching this run/);
+    const p = start(["--rpc", "--tools", "read", "-C", tmp()]);
+    assert.ok(!(await p.next()).tools.includes("ask_user"), "only with the default tool set");
+    p.child.stdin.end();
+    await p.exited;
+  });
+
   test("--rpc: closing input doesn't stop a run that needs no approval", async () => {
     const cwd = tmp();
     reply = toolThenDone({ id: "t1", name: "write", input: { path: "y.txt", content: "ok" } });
@@ -348,7 +404,7 @@ describe("cli", () => {
     assert.equal(userText(), "the whole task");
     assert.equal(await start(["-j", "-C", tmp(), "just this"]).exited, 0);
     assert.equal(userText(), "just this", "empty stdin adds nothing");
-    assert.match(asked.at(-1).text, /^<notice source="limits">\nThis task may use up to 100 model turns\./);
+    assert.ok(asked.some((b) => /^<notice source="limits">\nThis task may use up to 100 model turns\./.test(b.text)));
     const big = start(["-j", "-C", tmp(), "x"], {}, false);
     big.child.stdin.on("error", () => {});
     big.child.stdin.end(Buffer.alloc(10 * 1024 * 1024 + 1, 97));

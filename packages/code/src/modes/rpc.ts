@@ -3,6 +3,7 @@
 //     {"type":"prompt","content":"..."}   start a task (while busy: same as steer)
 //     {"type":"steer","content":"..."}    add a message at the next turn boundary
 //     {"type":"approve","id":"toolu_…","allow":true}
+//     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}  {"type":"reset"}
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, and {"type":"error","message"}.
 import readline from "node:readline/promises";
@@ -10,11 +11,16 @@ import { emit, type ModeContext } from "./context.js";
 import { jsonOutput } from "./json.js";
 import { runTask } from "./task.js";
 
+const CLOSED = "The client closed its input.";
+
 export async function runRpc(ctx: ModeContext): Promise<never> {
   const { session } = ctx;
   /** Approval requests still waiting for an answer, and whether the client closed its input. */
   const pendingApprovals = new Set<string>();
+  /** Questions (ask_user) still waiting for an answer. */
+  const pendingQuestions = new Set<string>();
   let inputClosed = false;
+  ctx.askUser = () => (inputClosed ? { dismissed: true, reason: CLOSED } : "client");
   ctx.approve = () => {
     if (!inputClosed) return "ask";
     // Nobody can approve any more: deny, and end the run instead of letting the model retry.
@@ -27,6 +33,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     event: (env: Parameters<typeof json.event>[0]) => {
       json.event(env);
       if (env.event.type === "approval_request") pendingApprovals.add(env.event.id);
+      if (env.event.type === "question_request") pendingQuestions.add(env.event.id);
     },
   };
 
@@ -41,7 +48,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   let running: Promise<unknown> | null = null;
   for await (const line of lines) {
     if (!line.trim()) continue;
-    let msg: { type?: unknown; content?: unknown; id?: unknown; allow?: unknown; reason?: unknown };
+    let msg: { type?: unknown; content?: unknown; id?: unknown; allow?: unknown; reason?: unknown; answers?: unknown };
     try {
       msg = JSON.parse(line);
     } catch {
@@ -70,6 +77,19 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
         pendingApprovals.delete(msg.id);
         current.send({ type: "approve", id: msg.id, allow: msg.allow === true, ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}) });
       }
+    } else if (msg.type === "answer") {
+      if (typeof msg.id !== "string") emit({ type: "error", message: 'answer needs a string "id"' });
+      else if (!current) emit({ type: "error", message: "nothing is running" });
+      // The core checks the answers' shape: anything but one list of strings per question is a dismissal.
+      else {
+        pendingQuestions.delete(msg.id);
+        current.send({
+          type: "answer",
+          id: msg.id,
+          ...(msg.answers !== undefined ? { answers: msg.answers as string[][] } : {}),
+          ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}),
+        });
+      }
     } else if (msg.type === "interrupt") {
       if (current) current.send({ type: "interrupt" });
       else emit({ type: "error", message: "nothing is running" });
@@ -84,8 +104,10 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   // Input closed. Approvals can no longer come: deny the pending ones and any later ones, so the
   // run finishes on its own (work that needs no approval still completes) and the session is saved.
   inputClosed = true;
-  for (const id of pendingApprovals) ctx.current?.send({ type: "approve", id, allow: false, reason: "The client closed its input." });
+  for (const id of pendingApprovals) ctx.current?.send({ type: "approve", id, allow: false, reason: CLOSED });
+  for (const id of pendingQuestions) ctx.current?.send({ type: "answer", id, reason: CLOSED });
   pendingApprovals.clear();
+  pendingQuestions.clear();
   await running;
   await ctx.session.end("exit");
   process.exit(0);

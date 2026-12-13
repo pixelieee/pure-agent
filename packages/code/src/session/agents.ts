@@ -1,6 +1,7 @@
 // Sub-agents: one `agent` tool the model calls with {agent, task}. Each call runs a fresh agent (an empty
 // context) with the agent's tools, under the same approvals and hooks, and returns its final answer. Built in:
 // `explore` (read and search only) and `general` (the caller's tools). Your own come from .agents/agents/*.md.
+import { ASK_USER } from "./ask-user.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -131,7 +132,9 @@ export function agentTool(defs: readonly AgentDef[], parent: () => Agent, system
     let t = m.get(def.name);
     if (!t) {
       // A sub-agent answers in text: the session's structured_output (--json-schema) is not its to call.
-      const tools = (def.tools ? def.tools.map((n) => toolsByName[n]!) : p.tools).filter((x) => !x.spawns && x.name !== "structured_output");
+      const tools = (def.tools ? def.tools.map((n) => toolsByName[n]!) : p.tools).filter(
+        (x) => !x.spawns && x.name !== "structured_output" && x.name !== ASK_USER,
+      );
       const worker = p.fork({
         name: def.name,
         tools,

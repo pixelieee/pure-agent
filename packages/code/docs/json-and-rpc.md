@@ -38,6 +38,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `model_response` | Durable | `message` | The whole model turn, in the Anthropic Messages format (`content`, `stop_reason`, `usage`) |
 | `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
 | `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it |
+| `question_request` | Live | `id`, `questions` | `ask_user` waits for an `answer` (`--rpc` only); `id` is the call's |
 | `hook` | Durable | `event`, `name`, `id`, `block?`, `ask?`, `input?`, `context?`, `failed?` | What a hook did: refused, asked, rewrote the input, added context, or failed |
 | `approval` | Durable | `id`, `allow`, `reason?` | The answer, from `--allow`, the mode, or the client |
 | `tool_result` | Durable | `id`, `name`, `output`, `isError` | What the tool returned to the model: a string, or text and image blocks |
@@ -117,6 +118,7 @@ pure --json "summarise README.md" | jq -r 'select(.event.type == "done") | .even
 | `{"type":"prompt","content":"..."}` | Start a task. While a task runs, the same as `steer` |
 | `{"type":"steer","content":"..."}` | Add a message to the running task at its next step |
 | `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`. Optional `"reason"` is shown to the model on a denial |
+| `{"type":"answer","id":"<id>","answers":[["<label>"]]}` | Answer a `question_request`: per question, the chosen labels or typed text (`[]` skips it). Without `answers` the questions are dismissed; optional `"reason"` tells the model why |
 | `{"type":"interrupt"}` | Stop the running task. Queued tools are cancelled, and permission checks that finish after the interrupt do not request approval |
 | `{"type":"reset"}` | Clear the conversation (not while a task runs) |
 
@@ -133,6 +135,7 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `expected a JSON object` | The line is JSON but not an object |
 | `prompt needs a non-empty string "content"` | Missing or empty `content` (also for `steer`) |
 | `approve needs a string "id"` | Missing `id` |
+| `answer needs a string "id"` | Missing `id` |
 | `nothing is running` | `steer`, `approve` or `interrupt` with no task running |
 | `busy` | `reset` while a task runs |
 | `unknown type: <type>` | Anything else |
@@ -155,6 +158,29 @@ same `id`. A typical sequence:
 {"seq":4,"agent":"agent","time":1796974550864,"event":{"type":"approval","id":"call_1_0","allow":true}}
 {"seq":5,"agent":"agent","time":1796974551265,"event":{"type":"tool_result","id":"call_1_0","name":"shell","output":"Exit code: 0\n\nstdout:\nhi\r\n","isError":false}}
 ```
+
+### Questions
+
+With the default tool set, `--rpc` gives the model an `ask_user` tool (it is in `ready.tools`). The model uses
+it for a choice it can't make alone. Its call becomes a `question_request` with 1-4 questions. Each has a
+`question`, a `header` of up to 12 characters, 2-4 `options` of `{label, description?}`, and `multiSelect`
+when several may be picked. The task waits for the answer:
+
+```json
+{"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"question_request","id":"call_1_0","questions":[{"question":"Which format?","header":"Format","options":[{"label":"JSON (Recommended)"},{"label":"YAML"},{"label":"TOML"}]}]}}
+```
+
+```json
+{"type":"answer","id":"call_1_0","answers":[["TOML"]]}
+```
+
+- **Answers.** Give one list per question, in order. A typed answer goes in as its text.
+- **Dismissing.** Leave out `answers` (with an optional `reason`) to dismiss the questions; a malformed
+  `answers` counts as a dismissal too. The model is then told to decide itself.
+- **Input closed.** Questions still open when stdin closes are dismissed with "The client closed its input."
+- **Where the tool exists.** Sub-agents never get it. One-shot runs without a terminal and `--json` don't get
+  it either: their task starts with a notice that nobody is watching, so the model picks the reasonable
+  option and says which.
 
 ### Ending
 
