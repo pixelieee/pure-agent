@@ -1,4 +1,4 @@
-import { noticeBlock, type ToolResultBlock } from "@pure-agent/ai";
+import { isNotice, noticeBlock, type TextBlock, type ToolResultBlock } from "@pure-agent/ai";
 import type { LogEvent, Message, ToolOutput } from "./types.js";
 
 /** Apply one log event to the model-visible conversation (in place). */
@@ -20,25 +20,35 @@ export function apply(messages: Message[], ev: LogEvent): void {
         ...(ev.isError ? { is_error: true } : {}),
       };
       const last = messages.at(-1);
-      // All results of one turn go into a single user message.
-      if (last?.role === "user" && Array.isArray(last.content) && last.content.every((b) => b.type === "tool_result")) {
-        last.content.push(block);
+      // All results of one turn go into a single user message, ahead of any notices (a hook's context) in it.
+      if (last?.role === "user" && Array.isArray(last.content) && last.content.every((b) => b.type === "tool_result" || isNotice(b))) {
+        const firstNotice = last.content.findIndex((b) => b.type !== "tool_result");
+        last.content.splice(firstNotice < 0 ? last.content.length : firstNotice, 0, block);
       } else {
         messages.push({ role: "user", content: [block] });
       }
       break;
     }
-    case "notice": {
-      // Into the last user message when there is one (the prompt, or this turn's tool results: not yet sent), so
-      // every message already sent stays as it was; after an assistant turn, a user message of its own.
-      const block = noticeBlock(ev.content, ev.source);
-      const last = messages.at(-1);
-      if (last?.role !== "user") messages.push({ role: "user", content: [block] });
-      else if (typeof last.content === "string") last.content = [{ type: "text", text: last.content }, block];
-      else last.content.push(block);
+    case "notice":
+      addNotice(messages, noticeBlock(ev.content, ev.source));
       break;
-    }
+    case "hook":
+      // A hook's context, and a Stop hook's reason to keep going, reach the model as notices.
+      if (ev.event === "Stop" && ev.block) addNotice(messages, noticeBlock(ev.block, "hook"));
+      if (ev.context) addNotice(messages, noticeBlock(ev.context, "hook"));
+      break;
   }
+}
+
+/**
+ * Into the last user message when there is one (the prompt, or this turn's tool results: not yet sent), so every
+ * message already sent stays as it was; after an assistant turn, a user message of its own.
+ */
+function addNotice(messages: Message[], block: TextBlock): void {
+  const last = messages.at(-1);
+  if (last?.role !== "user") messages.push({ role: "user", content: [block] });
+  else if (typeof last.content === "string") last.content = [{ type: "text", text: last.content }, block];
+  else last.content.push(block);
 }
 
 /** A tool output as text, for display: text blocks joined by newlines, an "[image]" line per image. */
