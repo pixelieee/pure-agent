@@ -10,6 +10,8 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- `--timeout <90s|30m|2h>`. One-shot runs tell the model their limits and end with a last turn without tools
+  that sums up; exit 3 at either limit.
 - `--append-system-prompt <text|@file>` (repeatable) adds to the end of the system prompt, after AGENTS.md, the
   skills listing and the MCP catalog; sub-agents don't get it. `-s` is now `--system-prompt` (`--system` still
   works). A task argument with piped stdin gets the input in a `<stdin>` block after it (`git diff | pure

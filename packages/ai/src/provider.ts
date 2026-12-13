@@ -16,6 +16,11 @@ export interface ModelRequest {
   showThinking: boolean;
   /** Let the API retry a refusal on a fallback model (where the API has that). */
   fallbacks: boolean;
+  /**
+   * "none": the model may not call tools this turn. The tool definitions are sent unchanged, so the cached prefix
+   * holds (Anthropic re-reads the messages once, as a tool_choice change invalidates their cache).
+   */
+  toolChoice?: "none";
 }
 
 export interface SampleContext {

@@ -10,6 +10,9 @@ Not yet published.
 
 ### Added
 
+- `timeout` (ms per run; stop reason `timeout`) and `limitNotices`: the model is told its turn and time limits at
+  the start of a run, and at the limit (the last turn, or 90% of the timeout) gets one turn with tool choice
+  `none` and the same tool list, to say what was done and what remains.
 - `appendSystem`: text at the very end of the system prompt, after instructions, skills and the catalog.
 - A `canUseTool` gate may answer `{ deny: "reason" }`: the call is denied and the reason is its tool result.
 - Automatic compaction: before a request past the window less `reserveTokens`, when the window is known

@@ -49,7 +49,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `subagent_end` | Live | `path`, `stopReason`, `usage` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`) |
 | `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
 
-`stopReason` is `end_turn`, `max_tokens`, `max_turns`, `refusal`, `interrupted` or `blocked` (a hook refused the prompt). `result` is the text of
+`stopReason` is `end_turn`, `max_tokens`, `max_turns`, `timeout`, `refusal`, `interrupted` or `blocked` (a hook refused the prompt or stopped the task). `result` is the text of
 the last answer that had text. `usage` has `inputTokens`, `outputTokens`, `cacheReadTokens` and
 `cacheWriteTokens`.
 
@@ -89,7 +89,7 @@ denial:
 
 Exit status (`2` includes `--json` without a task):
 `0` finished; `1` failed, or stopped by a refusal, `max_tokens` or a hook; `2` bad arguments; `3` stopped at
-`--max-turns`, with what it got done (`pure -c` goes on); `75` a failure that may go away if you try again later
+`--max-turns` or `--timeout`, with what it got done (`pure -c` goes on); `75` a failure that may go away if you try again later
 (rate limit, overload, a server error, a dropped connection), after pure's own retries; `130` interrupted
 (Ctrl+C); `143` stopped by SIGTERM (the session is saved first).
 

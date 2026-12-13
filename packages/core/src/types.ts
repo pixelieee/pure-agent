@@ -146,7 +146,7 @@ export type Input =
   | { type: "interrupt" };
 
 /** "blocked": a UserPromptSubmit hook refused the prompt, which never reached the model. */
-export type StopReason = "end_turn" | "max_tokens" | "max_turns" | "refusal" | "interrupted" | "blocked";
+export type StopReason = "end_turn" | "max_tokens" | "max_turns" | "timeout" | "refusal" | "interrupted" | "blocked";
 
 export interface RunResult {
   /** Text of the last assistant message that had text. */

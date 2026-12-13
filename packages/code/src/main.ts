@@ -19,7 +19,7 @@ import {
   type ProviderName,
 } from "@pure-agent/ai";
 import { agentsMd, defaultSystemPrompt, fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
-import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTools } from "./cli/args.js";
+import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTimeout, parseTools } from "./cli/args.js";
 import { loadCredentials } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
 import { McpHub } from "@pure-agent/mcp";
@@ -83,6 +83,9 @@ const check = <T>(f: () => T): T => {
   }
 };
 const maxTurns = check(() => parseMaxTurns(opt["max-turns"]));
+const timeout = opt.timeout === undefined ? undefined : check(() => parseTimeout(opt.timeout!));
+// A one-shot run (a task argument, or one piped in) has nobody watching: the model is told its limits.
+const oneShot = mode !== "rpc" && (positionals.length > 0 || !process.stdin.isTTY);
 const tools: Tool[] = check(() => parseTools(opt.tools));
 const allowed = check(() => parseAllow(opt.yes, opt.allow));
 
@@ -285,6 +288,8 @@ try {
       cwd: opt.cwd,
       ...(executor ? { executor } : {}),
       maxTurns,
+      ...(timeout ? { timeout } : {}),
+      ...(oneShot ? { limitNotices: true } : {}),
       canUseTool,
       showThinking: !opt["no-thinking"],
       ...(hooks.hooks.length ? { hooks: hooks.hooks } : {}),

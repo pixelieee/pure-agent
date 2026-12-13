@@ -14,14 +14,14 @@ export const printOutput = (ctx: ModeContext): TaskOutput => ({
 
 /**
  * Exit status of a one-shot task:
- * 0 finished; 1 failed; 3 stopped at a limit (--max-turns), with what it got done (`pure -c` goes on);
+ * 0 finished; 1 failed; 3 stopped at a limit (--max-turns, --timeout), with what it got done (`pure -c` goes on);
  * 75 a failure that may go away (rate limit, overload, 5xx, connection) after the agent's own retries;
  * 130 interrupted (Ctrl+C); 143 stopped by SIGTERM.
  */
 export function exitCode(end: TaskEnd, terminated = false): number {
   if (end.stop === "end_turn") return 0;
   if (end.stop === "interrupted") return terminated ? 143 : 130;
-  if (end.stop === "max_turns") return 3;
+  if (end.stop === "max_turns" || end.stop === "timeout") return 3;
   if (end.stop === "error") return end.transient ? 75 : 1;
   return 1;
 }

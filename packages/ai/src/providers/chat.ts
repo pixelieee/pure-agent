@@ -116,6 +116,7 @@ export class ChatProvider implements Provider {
               type: "function",
               function: { name: t.name, description: t.description, parameters: { ...t.inputSchema, type: "object" } },
             })),
+            ...(req.toolChoice === "none" ? { tool_choice: "none" } : {}),
           }
         : {}),
       max_tokens: req.maxTokens,
