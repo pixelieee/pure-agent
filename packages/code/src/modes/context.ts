@@ -1,7 +1,7 @@
 // What every mode works with: the session, the settings it was started with, the running task, and how a
 // write/exec call that --allow doesn't cover is decided. main.ts builds one; the modes read and update it.
 import type { Env } from "@pure-agent/ai";
-import type { CanUseTool, Permission, Run } from "@pure-agent/core";
+import type { AskUser, CanUseTool, Permission, Run } from "@pure-agent/core";
 import type { CliOptions } from "../cli/args.js";
 import type { PureConfig } from "../config/settings.js";
 import type { AgentSession } from "../session/agent-session.js";
@@ -34,6 +34,8 @@ export interface ModeContext {
   interactive: boolean;
   /** Decides the write/exec calls --allow doesn't cover. Each mode sets its own. */
   approve: CanUseTool;
+  /** Who answers ask_user's questions in this mode (the tool is listed only where someone can). */
+  askUser: AskUser;
   /** Human-readable output for the plain modes. */
   renderer: PrettyRenderer;
   /** The plain line prompt, made on first use. */

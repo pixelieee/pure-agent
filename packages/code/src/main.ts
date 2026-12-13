@@ -28,6 +28,7 @@ import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
 import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
 import { loadSkills } from "./config/skills.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents } from "./session/agents.js";
+import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { pureHome } from "./config/paths.js";
 import { selectProvider } from "./config/providers.js";
 import { loadConfig } from "./config/settings.js";
@@ -186,6 +187,10 @@ const compat = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) 
 if (compatWhy) process.stderr.write(compatNotice(compatWhy) + "\n");
 
 const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && process.stdout.isTTY === true;
+/** Nobody can answer or approve: a one-shot run without a terminal on both ends, or --json. */
+const headless = oneShot && !interactiveTTY;
+/** ask_user is listed where someone can answer it: an --rpc client. Only with the default tool set. */
+const canAsk = mode === "rpc" && opt.tools === undefined;
 
 /** Piped stdin, or exit 2 when it is over the cap. */
 async function stdinOrFail(): Promise<string | null> {
@@ -304,6 +309,7 @@ try {
                 () => session.agent,
                 () => system ?? defaultSystemPrompt(session.agent.executor),
               ),
+              ...(canAsk ? [askUserTool] : []),
             ]
           : tools,
       cwd: opt.cwd,
@@ -313,6 +319,7 @@ try {
       ...(oneShot ? { limitNotices: true } : {}),
       ...(outputSchema ? { output: { schema: outputSchema } } : {}),
       canUseTool,
+      askUser: (questions, signal) => context!.askUser(questions, signal),
       showThinking: !opt["no-thinking"],
       ...(guard.length || hooks.hooks.length ? { hooks: [...guard, ...hooks.hooks] } : {}),
       ...(opt["no-context-files"] ? {} : { instructions: agentsMd({ home: pureHome() }) }),
@@ -351,6 +358,7 @@ const ctx: ModeContext = (context = {
   // Write/exec calls --allow doesn't cover: asked on the line prompt in a terminal (below), denied without one.
   // RPC and the TUI set their own.
   approve: () => ({ deny: HEADLESS_DENIAL }),
+  askUser: () => ({ dismissed: true, reason: "Nobody can answer questions in this run." }),
   renderer: new PrettyRenderer("agent"),
   lines: new LineInput(onInterrupt),
   hooks,
@@ -375,6 +383,7 @@ else if (task && piped && mode !== "rpc") {
   if (more) task += `\n\n<stdin>\n${more}\n</stdin>`;
 }
 if (task) await mcpStarted;
+if (task && headless) session.agent.notice(HEADLESS_NOTICE, "headless");
 // A one-shot run is saved like an interactive one, so `pure -c` can go on after it; --no-session opts out.
 if (task && !session.file && !session.id && !opt["no-session"]) session.newSession();
 if (task) await (mode === "json" ? runJson(ctx, task) : runPrint(ctx, task));
