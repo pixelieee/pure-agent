@@ -54,8 +54,9 @@ export class Connection {
   protocol?: string;
   /** Environment variables the declaration set but a project server may not (see serverEnv). */
   dropped: string[] = [];
-  private client?: Client;
+  private session?: { client: Client; transport: StdioClientTransport | StreamableHTTPClientTransport };
   private pending?: Promise<void>;
+  private closing?: Promise<void>;
   private stderr = "";
   private failures: number[] = [];
   private nextAttempt = 0;
@@ -73,6 +74,10 @@ export class Connection {
     return this.config.url ? "http" : "stdio";
   }
 
+  private get client(): Client | undefined {
+    return this.session?.client;
+  }
+
   /** Connect, or join the attempt in progress. Rejects with a message fit for the model. */
   connect(): Promise<void> {
     if (this.state === "disabled" || this.state === "closed") return Promise.reject(new ToolError(`The MCP server ${this.name} is ${this.state}.`));
@@ -80,6 +85,10 @@ export class Connection {
       this.pending = undefined;
     });
     return this.pending;
+  }
+
+  private ensureOpen(): void {
+    if (this.state === "closed") throw new ToolError(`The MCP server ${this.name} is closed.`);
   }
 
   private async open(): Promise<void> {
@@ -100,10 +109,13 @@ export class Connection {
       try {
         await this.handshake(first);
       } catch (err) {
+        this.ensureOpen();
         if (!second) throw err;
         await this.handshake(second);
       }
+      this.ensureOpen();
       const list = await within(this.client!.listTools(), seconds(c.timeouts?.listSec, 30), "tools/list", () => {});
+      this.ensureOpen();
       this.tools = list.tools;
       this.instructions = this.client!.getInstructions() || undefined;
       this.protocol = this.client!.getNegotiatedProtocolVersion();
@@ -111,11 +123,12 @@ export class Connection {
       this.streak = 0;
       this.set("ready");
     } catch (err) {
+      await this.drop();
+      this.ensureOpen();
       this.failures.push(Date.now());
       this.nextAttempt = Date.now() + Math.min(BACKOFF_MS[1], BACKOFF_MS[0] * 2 ** this.streak++);
       const tail = this.stderr.trim().split("\n").slice(-3).join(" | ");
       this.error = `${message(err)}${tail ? ` (stderr: ${tail})` : ""}`;
-      await this.drop();
       // Keep the last good tool list: the server may come back.
       this.set(this.tools.length ? "disconnected" : "failed");
       throw new ToolError(`The MCP server ${this.name} is unavailable: ${this.error}`);
@@ -124,6 +137,7 @@ export class Connection {
 
   private async handshake(mode: Mode): Promise<void> {
     await this.drop();
+    this.ensureOpen();
     const c = this.config;
     const client = new Client(this.opts.client, {
       versionNegotiation: { mode },
@@ -141,7 +155,7 @@ export class Connection {
     });
     client.onclose = () => {
       if (this.client !== client) return;
-      this.client = undefined;
+      this.session = undefined;
       if (this.state === "ready") this.set("disconnected");
     };
     client.onerror = () => {};
@@ -158,15 +172,15 @@ export class Connection {
       });
       transport = stdio;
     }
-    this.client = client;
-    await within(client.connect(transport), seconds(c.timeouts?.connectSec, 30), "connect", () => {
-      void client.close().catch(() => {});
-    });
+    this.session = { client, transport };
+    await within(client.connect(transport), seconds(c.timeouts?.connectSec, 30), "connect", () => {});
+    if (this.state === "closed") await within(client.close(), CLOSE_MS, "close", () => {}).catch(() => {});
   }
 
   /** Call a tool. Never retried: a call that may have reached the server is not sent again. */
   async call(tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<CallResult> {
     if (this.state !== "ready" || !this.client) await this.connect();
+    this.ensureOpen();
     const client = this.client!;
     const callMs = seconds(this.config.timeouts?.callSec, 300);
     try {
@@ -186,14 +200,25 @@ export class Connection {
 
   /** Close for good: the process ends (stdio) or the session is closed (HTTP), within 5 s. */
   async close(): Promise<void> {
-    await this.drop();
-    this.set("closed");
+    if (this.closing) return this.closing;
+    this.state = "closed";
+    this.tools = [];
+    const teardown = Promise.allSettled([this.drop(), this.pending]).then(() => {});
+    this.closing = within(teardown, CLOSE_MS, "close", () => {}).catch(() => {});
+    try {
+      this.opts.changed();
+    } finally {
+      await this.closing;
+    }
   }
 
   private async drop(): Promise<void> {
-    const client = this.client;
-    this.client = undefined;
-    if (client) await within(client.close(), CLOSE_MS, "close", () => {}).catch(() => {});
+    if (!this.session) return;
+    const { client, transport } = this.session;
+    this.session = undefined;
+    // During version negotiation the SDK probes the server before attaching the transport to the client.
+    const target = client.transport ? client : transport;
+    await within(target.close(), CLOSE_MS, "close", () => {}).catch(() => {});
   }
 
   private set(state: McpState): void {

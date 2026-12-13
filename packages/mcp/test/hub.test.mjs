@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Agent } from "@pure-agent/core";
 import { McpHub } from "@pure-agent/mcp";
 import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
@@ -18,6 +20,87 @@ const hubOf = (...args) => {
 after(() => Promise.all(hubs.map((h) => h.close())));
 
 describe("McpHub over stdio", () => {
+  test("close stops every server even when a change listener throws", async () => {
+    const hub = hubOf({ first: server(), second: server() });
+    await hub.start();
+    const echo = hub.get("mcp__second__echo");
+    assert.ok(hub.get("mcp__first__echo") && echo);
+    const off = hub.onChange(() => {
+      off();
+      throw new Error("Listener failed");
+    });
+    await hub.close();
+    const states = hub.status().map((s) => s.state);
+    assert.deepEqual(states, ["closed", "closed"]);
+    assert.deepEqual(hub.list(), []);
+    await assert.rejects(echo.run({}, ctx()), /is closed/);
+  });
+
+  test("close finishes within five seconds even if tool discovery stalls", async (t) => {
+    const hub = hubOf({ fx: server({ timeouts: { listSec: 30 } }) });
+    const listing = new Promise((resolve) => {
+      t.mock.method(Client.prototype, "listTools", () => new Promise((release) => resolve(release)));
+    });
+    const started = hub.start();
+    const release = await listing;
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const closing = hub.close();
+    t.mock.timers.tick(5000);
+    const closed = await Promise.race([closing.then(() => true), new Promise((resolve) => setImmediate(resolve, false))]);
+    t.mock.timers.reset();
+    release({ tools: [{ name: "echo" }] });
+    await started;
+    await closing;
+    assert.equal(closed, true);
+    assert.equal(hub.status()[0].state, "closed");
+    assert.equal(hub.status()[0].tools, 0);
+    assert.deepEqual(hub.list(), []);
+  });
+
+  test("close during start leaves the server closed and its tools unavailable", async () => {
+    const hub = hubOf({ fx: server() });
+    const started = hub.start();
+    await hub.close();
+    await started;
+    assert.equal(hub.status()[0].state, "closed");
+    assert.deepEqual(hub.list(), []);
+    assert.equal(hub.get("mcp__fx__echo"), undefined);
+    const conn = hub.servers.get("fx");
+    await assert.rejects(conn.connect(), /The MCP server fx is closed\./);
+    await assert.rejects(conn.call("echo", {}, ctx().signal), /The MCP server fx is closed\./);
+  });
+
+  test("close during the first handshake prevents protocol fallback", async (t) => {
+    const hub = hubOf({ fx: server({ protocol: "auto" }) });
+    let closing;
+    const { start } = StdioClientTransport.prototype;
+    const starts = t.mock.method(StdioClientTransport.prototype, "start", async function () {
+      await start.call(this);
+      closing ??= hub.close();
+    });
+    await hub.start();
+    await closing;
+    assert.equal(starts.mock.callCount(), 1);
+    assert.equal(hub.status()[0].state, "closed");
+    assert.equal(hub.status()[0].error, undefined);
+  });
+
+  test("close during tool discovery discards the returned list", async (t) => {
+    const hub = hubOf({ fx: server() });
+    let closing;
+    const { listTools } = Client.prototype;
+    t.mock.method(Client.prototype, "listTools", async function () {
+      const list = await listTools.call(this);
+      closing = hub.close();
+      return list;
+    });
+    await hub.start();
+    await closing;
+    assert.equal(hub.status()[0].state, "closed");
+    assert.equal(hub.status()[0].tools, 0);
+    assert.equal(hub.status()[0].error, undefined);
+  });
+
   test("lists tools as deferred entries; one failing server never fails the others", async () => {
     const hub = hubOf({ fx: server(), broken: { command: path.join(fixture, "no-such-program") }, off: server({ enabled: false }) });
     await hub.start();

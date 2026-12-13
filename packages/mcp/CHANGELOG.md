@@ -17,3 +17,7 @@ Not yet published.
   never replaying a call; `autoApprove` for read-only tools; direct exposure.
 - `McpHub.enable(name)`: start a server declared with `enabled: false`, once approved.
 - `checkServer`, `mcpToolName`, `serverHash`, `serverEnv`, `toOutput`.
+
+### Fixed
+
+- Closing an MCP server during startup now stops protocol fallback and prevents late tool discovery from reopening it.
