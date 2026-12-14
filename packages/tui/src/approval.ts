@@ -1,6 +1,7 @@
 // The approval prompt. It takes the place of the input area while a write or a command waits: a bold
 // question, the command or the diff, then `❯ 1. Yes` / `2. Yes, always …` / `3. No, tell pure why`,
-// answered with y, a, n, the digits, or ↑↓ and Enter. "No" opens a one-line field for the reason.
+// answered with y, a, n, the digits, or ↑↓ and Enter. "No" opens a one-line field for the reason. A call a hook
+// sends through approval (a protected path, say) is asked every time: it shows the reason and has no "always".
 import { editHunks, safe, type Look } from "./blocks.js";
 import { diffView, type DiffRow } from "./diff.js";
 import { highlight } from "./highlight.js";
@@ -13,7 +14,11 @@ export interface ApprovalRequest {
   name: string;
   input: unknown;
   permission: string;
+  /** Why a hook asks; such a call is asked every time, so there is no "always". */
+  reason?: string;
 }
+
+type Choice = "yes" | "always" | "no";
 
 export interface ApprovalAnswer {
   allow: boolean;
@@ -74,6 +79,11 @@ export class ApprovalPrompt {
     return `Yes, always for ${safe(name)} this session`;
   }
 
+  /** The options, in order: no "always" when a hook asks. */
+  private get choices(): Choice[] {
+    return this.request.reason ? ["yes", "no"] : ["yes", "always", "no"];
+  }
+
   /** Handle a key; returns the answer once the user has decided. */
   key(k: Key): ApprovalAnswer | undefined {
     if (this.reason !== null) {
@@ -84,18 +94,27 @@ export class ApprovalPrompt {
       else if (k.text) this.reason += k.text;
       return undefined;
     }
-    const pick = (i: number): ApprovalAnswer | undefined => {
-      if (i === 0) return { allow: true };
-      if (i === 1) return { allow: true, always: true };
-      this.selected = 2;
-      this.reason = "";
+    const choices = this.choices;
+    const n = choices.length;
+    const pick = (c: Choice | undefined): ApprovalAnswer | undefined => {
+      if (c === "yes") return { allow: true };
+      if (c === "always") return { allow: true, always: true };
+      if (c === "no") {
+        this.selected = n - 1;
+        this.reason = "";
+      }
       return undefined;
     };
     if (k.name === "escape") return { allow: false };
-    if (k.name === "up" || (k.ctrl && k.name === "p")) this.selected = (this.selected + 2) % 3;
-    else if (k.name === "down" || (k.ctrl && k.name === "n") || (k.name === "tab" && !k.shift)) this.selected = (this.selected + 1) % 3;
-    else if (k.name === "enter") return pick(this.selected);
-    else if (k.text && /^[1-3yan]$/i.test(k.text)) return pick({ "1": 0, y: 0, "2": 1, a: 1, "3": 2, n: 2 }[k.text.toLowerCase()]!);
+    if (k.name === "up" || (k.ctrl && k.name === "p")) this.selected = (this.selected + n - 1) % n;
+    else if (k.name === "down" || (k.ctrl && k.name === "n") || (k.name === "tab" && !k.shift)) this.selected = (this.selected + 1) % n;
+    else if (k.name === "enter") return pick(choices[this.selected]);
+    else if (k.text) {
+      const t = k.text.toLowerCase();
+      if (/^[1-9]$/.test(t)) return pick(choices[Number(t) - 1]);
+      const named = ({ y: "yes", a: "always", n: "no" } as Record<string, Choice | undefined>)[t];
+      if (named && choices.includes(named)) return pick(named);
+    }
     return undefined;
   }
 
@@ -120,9 +139,11 @@ export class ApprovalPrompt {
       preview = diffView(hunks, Math.max(1, width - 2), this.look, { lang: /\.(\w+)$/.exec(path)?.[1] }).map((r) => "  " + r);
     } else preview = [t.fg("muted", "  " + safe(JSON.stringify(input)))];
 
-    const options = ["Yes", this.alwaysLabel, "No, tell pure why"].map((label, i) => {
+    const labels: Record<Choice, string> = { yes: "Yes", always: this.alwaysLabel, no: "No, tell pure why" };
+    const options = this.choices.map((c, i) => {
+      const label = labels[c];
       const on = i === this.selected;
-      const text = i === 2 && this.reason !== null ? `${label}: ${this.reason}` : label;
+      const text = c === "no" && this.reason !== null ? `${label}: ${this.reason}` : label;
       return on ? `${t.bold(t.fg("accent", g.prompt))} ${t.fg("accent", `${i + 1}. ${text}`)}` : `  ${i + 1}. ${text}`;
     });
     const hint =
@@ -135,19 +156,14 @@ export class ApprovalPrompt {
             this.look,
           )
         : hints(
-            [
-              ["y", "yes"],
-              ["a", "always"],
-              ["n", "no"],
-              ["↑↓", "move"],
-              ["esc", "deny"],
-            ],
+            [["y", "yes"], ...(this.request.reason ? [] : [["a", "always"] as [string, string]]), ["n", "no"], ["↑↓", "move"], ["esc", "deny"]],
             this.look,
           );
 
-    const room = Math.max(1, maxRows - options.length - 5);
+    const why = this.request.reason ? [t.fg("warning", safe(this.request.reason))] : [];
+    const room = Math.max(1, maxRows - options.length - 5 - why.length);
     if (preview.length > room) preview = [...preview.slice(0, room - 1), t.fg("muted", `  ${g.ellipsis} ${preview.length - room + 1} more lines`)];
-    const rows = [t.fg("rule", g.horizontal.repeat(width)), t.bold(question), ...preview, "", ...options, "", "  " + hint].map((r) =>
+    const rows = [t.fg("rule", g.horizontal.repeat(width)), t.bold(question), ...why, ...preview, "", ...options, "", "  " + hint].map((r) =>
       truncate(r, width, g.ellipsis),
     );
     if (this.reason === null) return { rows };

@@ -33,7 +33,9 @@ Options:
                              replace pure's own system prompt (AGENTS.md and skills still follow)
       --append-system-prompt <text|@file>
                              add to the end of the system prompt (repeatable); sub-agents don't get it
-  -a, --allow <list>         run these without asking: write, exec, or all
+  -a, --allow <list>         run these without asking: write, exec, or all; and protected, which
+                             only names turn on: writes to .git, .pure, .claude, .vscode and the
+                             like always ask otherwise
   -y, --yes                  same as --allow all
       --pass-env <names>     let commands see these environment variables, comma-separated or
                              repeated (default: $PURE_PASS_ENV); keys, tokens and passwords are
@@ -152,7 +154,7 @@ export function parseAllow(yes: boolean, allow: string | undefined): Set<Permiss
         .filter(Boolean)) {
     if (a === "all") ["write", "exec"].forEach((p) => allowed.add(p as Permission));
     else if (a === "write" || a === "exec") allowed.add(a);
-    else throw new Error(`--allow takes write, exec or all (got "${a}")`);
+    else if (a !== "protected") throw new Error(`--allow takes write, exec, protected or all (got "${a}")`);
   }
   return allowed;
 }
@@ -184,3 +186,10 @@ export function parsePassEnv(flags: readonly string[] | undefined, env: Record<s
   for (const name of names) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`--pass-env takes variable names (got "${name}")`);
   return names;
 }
+
+/** Whether --allow names "protected" (writes to protected paths run like other writes; "all" and -y don't include it). */
+export const allowsProtected = (allow: string | undefined): boolean =>
+  (allow ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .includes("protected");

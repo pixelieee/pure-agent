@@ -10,6 +10,7 @@ Not yet published.
 
 ### Added
 
+- The approval prompt shows a hook's reason and, since such a call is asked every time, offers only Yes and No.
 - `QuestionPrompt`: up to four questions with options, a typed answer, and multi-select boxes. Tool
   cards show `ask_user` as `Ask <question>` with the answers under it.
 - A hook that stops the task is a warning note.

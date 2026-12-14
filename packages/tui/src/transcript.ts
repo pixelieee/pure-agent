@@ -261,7 +261,7 @@ export class Transcript {
         this.cards.push({ id: e.id, name: e.name, input: e.input, state: "running", start: time, hunks: this.hunksOf(e.name, e.input) });
         return;
       case "approval_request":
-        if (e.reason) this.note(`A hook asks for approval ${this.o.look.glyphs.separator} ${e.reason}`, "warning");
+        // A hook's reason shows in the approval prompt.
         this.card(e.id, (c) => (c.state = "waiting"));
         return;
       case "hook":

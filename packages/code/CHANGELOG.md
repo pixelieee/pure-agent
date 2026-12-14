@@ -10,6 +10,9 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- Protected paths: writes to `.git`, `.pure`, `.agents`, `.mcp.json`, other agents' and editors' config, git
+  hook managers and `.envrc` always ask, even in `accept-edits`, `auto`, `--allow write` and `--yes`; headless
+  runs deny them. `--allow protected` lifts it for a run; `protectedPaths` in the user's settings adds names.
 - Questions in the TUI and in a terminal: `ask_user`'s questions take the input box's place, with digits,
   ↑↓, ←→ between questions, boxes where several may be picked, a row for your own answer, and Esc to
   dismiss. Plain mode and one-shot runs in a terminal ask on a line.
