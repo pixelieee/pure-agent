@@ -300,6 +300,9 @@ function highest(tools: readonly Tool[]): Permission {
   return max;
 }
 
+type ReplayAnchor = { type: "user" | "model_response"; ordinal: number };
+type ReplayGroup = { event: LogEvent; anchor: ReplayAnchor | undefined }[];
+
 interface Runtime {
   path: string;
   /** Run by asTool() for a caller: no session or prompt hooks. */
@@ -408,7 +411,7 @@ export class Agent {
   /** Recorded hook effects to apply instead of running hooks, by "<event>|<id>" (replay). */
   private readonly replayHooks = new Map<string, HookRecord[]>();
   /** Recorded compactions, with the hook and instruction events around them, by "<prompts>:<model turns>" (replay). */
-  private readonly replayCompactions = new Map<string, LogEvent[]>();
+  private readonly replayCompactions = new Map<string, ReplayGroup>();
   /** Estimated tokens of the tool definitions (they never change). */
   private toolTokens?: number;
   /** contextUsage() for a log length (it is asked for at every frame of a TUI). */
@@ -465,17 +468,19 @@ export class Agent {
     const replay = options.replay?.log ?? [];
     let prompts = 0;
     let turns = 0;
-    let group: LogEvent[] | undefined;
-    for (const e of replay) {
+    const anchors = new Map<number, ReplayAnchor>();
+    let group: ReplayGroup | undefined;
+    for (const [index, e] of replay.entries()) {
       // A compaction is replayed as a whole: its hooks, the record, the epoch's instructions and SessionStart.
       if (e.type === "compaction" || (e.type === "hook" && e.id.startsWith("compact:")) || (e.type === "instructions" && e.reason === "compact")) {
         if (!group) this.replayCompactions.set(`${prompts}:${turns}`, (group = []));
-        group.push(e);
+        const anchor = e.type === "compaction" && e.ok ? anchors.get(e.firstKept) : undefined;
+        group.push({ event: structuredClone(e), anchor });
         continue;
       }
       group = undefined;
-      if (e.type === "user") prompts++;
-      if (e.type === "model_response") turns++;
+      if (e.type === "user") anchors.set(index, { type: e.type, ordinal: prompts++ });
+      if (e.type === "model_response") anchors.set(index, { type: e.type, ordinal: turns++ });
       if (e.type === "instructions") this.replayInstructions.set(prompts, e);
       if (e.type === "catalog") this.replayCatalog.set(`${prompts}:${turns}`, e);
       if (e.type !== "hook") continue;
@@ -1130,18 +1135,32 @@ export class Agent {
     return false;
   }
 
+  /** Approvals and notices can differ on replay. Locate the same prompt or model turn by its ordinal. */
+  private replayCut(anchor: ReplayAnchor | undefined, firstKept: number): number {
+    if (!anchor) throw new Error(`The replayed compaction has an invalid firstKept index: ${firstKept}.`);
+    const { type, ordinal } = anchor;
+    let seen = 0;
+    const cut = this.entries.findIndex((entry) => entry.type === type && seen++ === ordinal);
+    if (cut < 0) throw new Error(`Replay is missing ${type} #${ordinal + 1} for compaction firstKept ${firstKept}.`);
+    return cut;
+  }
+
   /** In a replay, apply a compaction recorded at this point, with the events around it. */
   private replayCompaction(rt: Runtime): CompactionRecord | undefined {
     if (!this.options.replay) return undefined;
     const key = `${this.entries.filter((e) => e.type === "user").length}:${this.entries.filter((e) => e.type === "model_response").length}`;
     const group = this.replayCompactions.get(key);
-    this.replayCompactions.delete(key);
+    if (!group) return undefined;
+    const prepared = structuredClone(group);
     let rec: CompactionRecord | undefined;
-    for (const e of group ?? []) {
-      this.record(structuredClone(e), rt);
-      if (e.type === "compaction") rec = e;
+    for (const { event, anchor } of prepared) {
+      if (event.type !== "compaction") continue;
+      if (event.ok) event.firstKept = this.replayCut(anchor, event.firstKept);
+      rec = event;
     }
-    return rec;
+    this.replayCompactions.delete(key);
+    for (const { event } of prepared) this.record(event, rt);
+    return rec ? structuredClone(rec) : undefined;
   }
 
   /**

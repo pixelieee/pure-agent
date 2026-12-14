@@ -79,6 +79,7 @@ Not yet published.
 
 ### Fixed
 
+- Replaying a compacted log keeps the right prompt or model turn even when approvals or notices are omitted (#151).
 - Output caps respect `maxTokens` below 1,024, and fallback summaries account for the prompt size and context window.
 - Interrupting a run cancels queued tools and skips approval requests from gates that finish after the interrupt.
 - Files that are not UTF-8 are refused instead of being rewritten with replacement characters (#9).
