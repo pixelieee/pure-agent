@@ -34,6 +34,30 @@ For each `write` or `exec` call, in this order:
 A denial goes back to the model as the tool's result, with your reason if you gave one, so the model can
 change course.
 
+### Protected paths
+
+A write or edit to one of these always asks, even in `accept-edits` and `auto` mode and with `--allow write`
+or `--yes`: files there can run code, or configure git, pure or another tool, the next time it starts.
+
+- `.git` (the directory, or the file a worktree has)
+- pure's own: `.pure`, `.agents`, `.mcp.json`, and `PURE_HOME` when it is inside the working directory
+- other agents': `.claude`, `.codex`, `.gemini`
+- editors': `.vscode`, `.idea`
+- git hook managers: `.husky`, `.pre-commit-config.yaml`, `lefthook.yml` (and `.yaml`, and with a leading dot)
+- `.envrc`
+
+A name counts at any depth (`sub/.git/config` too), in any letter case, and through a symlink. The prompt
+shows why it asks and has only Yes and No: there is no "always" for these. In plan mode the write is denied as
+usual. Without a terminal or with `--json`, it is denied, and the model is told not to try another way.
+`--rpc` sends an `approval_request` with the reason.
+
+`--allow protected` writes them like other files for one run; `--allow all` and `--yes` don't include it. In
+`~/.pure/config.json`, `"protectedPaths": ["Makefile"]` adds names. A project's `.pure/config.json` can't
+change the list.
+
+Shell commands are not checked: a command allowed to run can write anywhere in the working directory. Keep
+`--allow exec`, `--yes` and `auto` mode for work you trust.
+
 ## Permission modes
 
 The TUI has four modes. Shift+Tab or Alt+M cycles them during a session.

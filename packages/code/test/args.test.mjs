@@ -29,7 +29,7 @@ describe("cli args", () => {
     assert.deepEqual([...parseAllow(false, undefined)], ["read"]);
     assert.deepEqual([...parseAllow(false, "write")], ["read", "write"]);
     assert.deepEqual([...parseAllow(true, "bogus")], ["read", "write", "exec"]);
-    assert.throws(() => parseAllow(false, "write,root"), /--allow takes write, exec or all \(got "root"\)/);
+    assert.throws(() => parseAllow(false, "write,root"), /--allow takes write, exec, protected or all \(got "root"\)/);
     assert.equal(parseMaxTurns("7"), 7);
     for (const bad of ["0", "1.5", "x"]) assert.throws(() => parseMaxTurns(bad), /--max-turns must be a positive integer/);
     assert.deepEqual(parsePassEnv(["A,B", " C "], { PURE_PASS_ENV: "D" }), ["A", "B", "C", "D"]);

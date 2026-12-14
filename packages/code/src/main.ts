@@ -20,7 +20,7 @@ import {
   type ProviderName,
 } from "@pure-agent/ai";
 import { agentsMd, checkSchema, defaultSystemPrompt, fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
-import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTimeout, parseTools } from "./cli/args.js";
+import { allowsProtected, HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTimeout, parseTools } from "./cli/args.js";
 import { loadCredentials } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
 import { McpHub } from "@pure-agent/mcp";
@@ -32,6 +32,7 @@ import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { pureHome } from "./config/paths.js";
 import { selectProvider } from "./config/providers.js";
 import { loadConfig } from "./config/settings.js";
+import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
 import { repeatGuard } from "./session/repeat-guard.js";
 import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
 import { printPortrait } from "./modes/interactive/banner.js";
@@ -294,6 +295,8 @@ const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
 let session: AgentSession;
 // The repeat guard: built in (not a configured hook, so --no-hooks keeps it); `repeatGuard: false` turns it off.
 const guard = config.repeatGuard === false ? [] : check(() => repeatGuard(config.repeatGuard || undefined));
+// Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
+const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome() })];
 try {
   const executor = passEnv.length ? new LocalExecutor(opt.cwd ?? process.cwd(), { passSecrets: passEnv }) : undefined;
   session = new AgentSession({
@@ -321,7 +324,7 @@ try {
       canUseTool,
       askUser: (questions, signal) => context!.askUser(questions, signal),
       showThinking: !opt["no-thinking"],
-      ...(guard.length || hooks.hooks.length ? { hooks: [...guard, ...hooks.hooks] } : {}),
+      ...(guard.length || hooks.hooks.length || protect.length ? { hooks: [...guard, ...hooks.hooks, ...protect] } : {}),
       ...(opt["no-context-files"] ? {} : { instructions: agentsMd({ home: pureHome() }) }),
       ...(skills.skills.length ? { skills: skills.skills } : {}),
       ...(mcpDefs.defs.length && opt.tools === undefined ? { deferred: hub } : {}),
@@ -357,7 +360,7 @@ const ctx: ModeContext = (context = {
   interactive: false,
   // Write/exec calls --allow doesn't cover: asked on the line prompt in a terminal (below), denied without one.
   // RPC and the TUI set their own.
-  approve: () => ({ deny: HEADLESS_DENIAL }),
+  approve: (_call, _tool, _signal, opts) => ({ deny: (opts?.ask && protectedDenial(opts.ask)) || HEADLESS_DENIAL }),
   askUser: () => ({ dismissed: true, reason: "Nobody can answer questions in this run." }),
   renderer: new PrettyRenderer("agent"),
   lines: new LineInput(onInterrupt),

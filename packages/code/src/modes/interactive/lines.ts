@@ -35,14 +35,20 @@ export class LineInput {
   }
 }
 
-/** Ask on the line prompt: y, n, or a (always: that permission runs without asking from then on). */
+/**
+ * Ask on the line prompt: y, n, or a (always: that permission runs without asking from then on). A hook's ask
+ * (a protected path, say) is asked every time, so it has no "always" and shows its reason.
+ */
 export const askOnLine =
   (ctx: ModeContext): CanUseTool =>
-  async (call, tool, signal) => {
+  async (call, tool, signal, opts) => {
     ctx.renderer.newline();
     console.log(previewCall(call));
-    const answer = (await ctx.lines.get().question(c.yellow("  Allow? [y/N/a=always] "), { signal })).trim().toLowerCase();
-    if (answer === "a" || answer === "always") {
+    if (opts?.ask) console.log(c.yellow(`  ${opts.ask}`));
+    const answer = (await ctx.lines.get().question(c.yellow(opts?.ask ? "  Allow? [y/N] " : "  Allow? [y/N/a=always] "), { signal }))
+      .trim()
+      .toLowerCase();
+    if (!opts?.ask && (answer === "a" || answer === "always")) {
       ctx.allowed.add(tool.permission);
       return true;
     }

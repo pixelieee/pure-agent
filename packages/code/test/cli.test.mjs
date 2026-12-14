@@ -216,6 +216,45 @@ describe("cli", () => {
     await p.exited;
   });
 
+  test("protected paths: headless runs deny writes to .git even with --allow write or -y; --allow protected writes", async () => {
+    const run = async (args) => {
+      const cwd = tmp();
+      const bodies = [];
+      reply = (body) => (
+        bodies.push(body),
+        body.messages.length === 1 ? { tool: { id: "w1", name: "write", input: { path: ".git/hooks/pre-commit", content: "x" } } } : { text: "done" }
+      );
+      const p = start(["-j", "-C", cwd, ...args, "go"]);
+      assert.equal(await p.exited, 0);
+      return { written: fs.existsSync(path.join(cwd, ".git", "hooks", "pre-commit")), result: JSON.stringify(bodies.at(-1).messages.at(-1)) };
+    };
+    for (const args of [["--allow", "write"], ["-y"]]) {
+      const r = await run(args);
+      assert.equal(r.written, false, args.join(" "));
+      assert.match(r.result, /\.git\/hooks\/pre-commit is a protected path \(\.git\), and nobody can approve writing it/);
+      assert.match(r.result, /--allow protected/);
+    }
+    assert.equal((await run(["--allow", "write,protected"])).written, true);
+  });
+
+  test("protected paths: --rpc asks with the reason, even with --allow write", async () => {
+    const cwd = tmp();
+    reply = toolThenDone({ id: "w1", name: "write", input: { path: ".pure/config.json", content: "{}" } });
+    const p = start(["--rpc", "-C", cwd, "--allow", "write"]);
+    await p.next();
+    p.child.stdin.write('{"type":"prompt","content":"go"}\n');
+    let ev;
+    do ev = (await p.next()).event;
+    while (ev?.type !== "approval_request");
+    assert.match(ev.reason, /^\.pure\/config\.json is a protected path \(\.pure\)/);
+    p.child.stdin.write('{"type":"approve","id":"w1","allow":true}\n');
+    do ev = (await p.next()).event;
+    while (ev?.type !== "done");
+    assert.ok(fs.existsSync(path.join(cwd, ".pure", "config.json")));
+    p.child.stdin.end();
+    assert.equal(await p.exited, 0);
+  });
+
   test("--rpc: closing input doesn't stop a run that needs no approval", async () => {
     const cwd = tmp();
     reply = toolThenDone({ id: "t1", name: "write", input: { path: "y.txt", content: "ok" } });

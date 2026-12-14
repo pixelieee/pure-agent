@@ -25,6 +25,7 @@ Both are JSON objects with these optional fields:
 | `skills` | `{ "paths": [...] }`: more directories to find [skills](skills.md) in | none |
 | `repeatGuard` | `false` turns off the guard against a tool that keeps returning the same result for the same input; `{ "notices": [3, 5, 8, 12], "stopAt": 13, "exempt": [], "resetAfter": [] }` changes it (`stopAt: false` never stops) | on, with those numbers |
 | `compaction` | `{ "auto": false }` turns automatic compaction off; `{ "reserveTokens": n }` (1,024 to 1,000,000) is how much of the window to keep free: compaction starts past the window less this ([/compact](slash-commands.md#compact)) | on; max(16,384, 15% of the window) |
+| `protectedPaths` | More names whose writes always ask ([protected paths](permissions-and-security.md#protected-paths)), at any depth. They add to the built-in list. User file only | none |
 | `providers` | Your own providers: name → `api`, `baseURL`, `keyEnv`, `model` ([details](providers-and-models.md#your-own-providers)). User file only | none |
 
 ```json
@@ -75,7 +76,7 @@ A project file comes with the repository. It can set the permission mode, includ
 | `-t, --tools <list>` | Comma-separated tools (default `read,write,edit,shell`; also `ls`, `glob`, `grep`); `none` for no tools |
 | `-s, --system-prompt <text\|@file>` | Replace pure's own system prompt, with the text or the contents of a file; AGENTS.md, skills and the MCP catalog still follow (`--system` is the old name) |
 | `--append-system-prompt <text\|@file>` | Add to the end of the system prompt, after everything else; repeatable; sub-agents don't get it |
-| `-a, --allow <list>` | Run these without asking: `write`, `exec`, or `all` |
+| `-a, --allow <list>` | Run these without asking: `write`, `exec`, or `all`; `protected` (named on its own) also runs writes to [protected paths](permissions-and-security.md#protected-paths) |
 | `-y, --yes` | Same as `--allow all` |
 | `--pass-env <names>` | Let shell commands see these variables; comma-separated or repeated |
 | `-j, --json` | Print events as JSON lines |

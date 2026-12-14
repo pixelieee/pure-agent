@@ -208,6 +208,28 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /❯ *\n─+\nenter queue/, "the box is back, busy");
   });
 
+  test("a hook's ask (a protected path): the reason shows, only yes and no, and a doesn't allow always", async () => {
+    const t = setup();
+    await t.type(`${ESC}m`);
+    assert.equal(t.ui.mode, "accept-edits");
+    await t.type("go\r");
+    const run = t.runs[0];
+    const input = { path: ".git/hooks/pre-commit", content: "x" };
+    const reason =
+      ".git/hooks/pre-commit is a protected path (.git): files here can run code or change how pure or other tools behave, so writing them always asks.";
+    run.push({ type: "tool_call", id: "w1", name: "write", input });
+    run.push({ type: "approval_request", id: "w1", name: "write", input, permission: "write", reason });
+    const s = await t.screen();
+    assert.match(s, /Write \.git\/hooks\/pre-commit\?\n\.git\/hooks\/pre-commit is a protected path/);
+    assert.match(s, /❯ 1\. Yes\n {2}2\. No, tell pure why/);
+    assert.doesNotMatch(s, /Yes, always|A hook asks/, "no always row; the reason shows once");
+    await t.type("a");
+    assert.deepEqual(run.sent, [], "no always here");
+    await t.type("1");
+    assert.deepEqual(run.sent, [{ type: "approve", id: "w1", allow: true }]);
+    assert.equal(t.ui.mode, "accept-edits", "the mode stays");
+  });
+
   test("no with a reason, and esc interrupts", async () => {
     const t = setup();
     await t.type("go\r");

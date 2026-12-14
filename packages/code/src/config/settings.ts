@@ -27,6 +27,8 @@ export interface PureConfig {
   skills?: { paths?: string[] };
   /** The repeat guard (session/repeat-guard.ts): false turns it off; the fields change its numbers. */
   repeatGuard?: false | { notices?: number[]; stopAt?: number | false; exempt?: string[]; resetAfter?: string[] };
+  /** More names protected at any depth (session/protected-paths.ts); they add to the built-in list. User file only. */
+  protectedPaths?: string[];
   /** Compaction: `auto` (default true) compacts before a request past the window less `reserveTokens`. */
   compaction?: { auto?: boolean; reserveTokens?: number };
 }
@@ -61,6 +63,7 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
   scheme: (v) => typeof v === "string" && /^[a-z0-9-]+$/.test(v),
   providers: validProviders,
   hooks: isObject,
+  protectedPaths: (v) => Array.isArray(v) && v.every((n) => typeof n === "string" && /^[^/\\\s][^/\\]*$/.test(n)),
   repeatGuard: (v) =>
     v === false ||
     (isObject(v) &&
@@ -112,10 +115,12 @@ export function readConfig(file: string, warn: (msg: string) => void = () => {})
  */
 export function loadConfig(home: string, cwd: string, warn: (msg: string) => void = () => {}): PureConfig {
   const project = readConfig(projectConfigFile(cwd), warn);
-  if (project.providers) {
-    warn(`${projectConfigFile(cwd)}: "providers" is only read from ${userConfigFile(home)}, ignored`);
-    delete project.providers;
-  }
+  // A project's file can't point the user's keys elsewhere, or lift the protection of its own config.
+  for (const key of ["providers", "protectedPaths"] as const)
+    if (project[key]) {
+      warn(`${projectConfigFile(cwd)}: "${key}" is only read from ${userConfigFile(home)}, ignored`);
+      delete project[key];
+    }
   const merged: PureConfig = { ...readConfig(userConfigFile(home), warn), ...project };
   delete merged.hooks; // see config/hooks.ts: a project's hooks never replace the user's
   return merged;
