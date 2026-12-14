@@ -56,6 +56,7 @@ import {
   type SessionChoice,
   type TerminalOptions,
   type ThinkingView,
+  wordWrap,
 } from "@pure-agent/tui";
 import { COMMANDS, findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
@@ -531,11 +532,18 @@ export class Interactive {
     } finally {
       if (busy) this.busy = null;
     }
-    if (lines.length) this.transcript.print(lines.map((l) => "  " + l));
+    if (lines.length) this.transcript.print(lines.flatMap((l) => this.commandRows(l)));
     if (busy?.queued.length) this.startTask(busy.queued.join("\n\n"));
     this.replay();
     if (!more) return this.exit();
     this.draw();
+  }
+
+  /** A printed line of a command, indented and word-wrapped with its own indent kept on every row. */
+  private commandRows(line: string): string[] {
+    if (line.includes("\x1b")) return [`  ${line}`];
+    const indent = " ".repeat(2 + (line.length - line.trimStart().length));
+    return wordWrap(line.trimStart(), Math.max(20, this.width - indent.length)).map((r) => indent + r);
   }
 
   private get pickerRows(): number {

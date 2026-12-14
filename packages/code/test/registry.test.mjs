@@ -40,6 +40,7 @@ describe("command registry", () => {
         "skills",
         "mcp",
         "hooks",
+        "review",
         "compact",
         "btw",
         "new",

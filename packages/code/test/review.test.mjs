@@ -1,0 +1,186 @@
+// /review: target parsing, diff collection from real git repos, the reviewer's request, rendering and the notice.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, test } from "node:test";
+import { runCommand } from "../dist/commands/index.js";
+import { AgentSession } from "../dist/session/agent-session.js";
+import { INLINE_LIMIT, collectDiff, parseReviewArgs, renderReview, reviewTask } from "../dist/session/review.js";
+import { SessionStore } from "../dist/session/store.js";
+
+const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-review-")));
+const git = (cwd, ...args) =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
+function repo() {
+  const cwd = tmp();
+  git(cwd, "init", "-q", "-b", "main");
+  fs.writeFileSync(path.join(cwd, "a.txt"), "one\ntwo\n");
+  git(cwd, "add", ".");
+  git(cwd, "commit", "-q", "-m", "first");
+  return cwd;
+}
+
+describe("/review", () => {
+  test("targets and focus", () => {
+    assert.deepEqual(parseReviewArgs(""), { target: { kind: "uncommitted" }, focus: "" });
+    assert.deepEqual(parseReviewArgs("--base main look at errors"), { target: { kind: "base", branch: "main" }, focus: "look at errors" });
+    assert.deepEqual(parseReviewArgs("--commit HEAD~1"), { target: { kind: "commit", rev: "HEAD~1" }, focus: "" });
+    assert.deepEqual(parseReviewArgs("security --uncommitted"), { target: { kind: "uncommitted" }, focus: "security" });
+    assert.throws(() => parseReviewArgs("--base main --commit x"), /pick one of/);
+    assert.throws(() => parseReviewArgs("--base"), /--base needs a branch/);
+    assert.throws(() => parseReviewArgs("--bsae main"), /unknown option --bsae/);
+  });
+
+  test("uncommitted: staged, unstaged and untracked; a clean tree has nothing to review", async () => {
+    const cwd = repo();
+    await assert.rejects(collectDiff(cwd, { kind: "uncommitted" }), /Nothing to review: no uncommitted changes/);
+    fs.writeFileSync(path.join(cwd, "a.txt"), "one\nTWO\n");
+    fs.writeFileSync(path.join(cwd, "b.txt"), "staged\n");
+    git(cwd, "add", "b.txt");
+    fs.writeFileSync(path.join(cwd, "新.txt"), "untracked\n");
+    git(cwd, "config", "diff.external", "false");
+    const d = await collectDiff(cwd, { kind: "uncommitted" });
+    assert.equal(d.label, "uncommitted changes");
+    assert.match(d.diff, /^-two\n\+TWO$/m);
+    assert.match(d.diff, /^\+staged$/m);
+    assert.deepEqual(d.untracked, ["新.txt"], "untracked listed, path not quoted");
+    const task = await reviewTask(cwd, d, "check naming");
+    assert.match(task, /^Review the uncommitted changes\.\n\nAlso: check naming\n\nNew files not yet in git .*\n- 新\.txt\n\n<diff>\ndiff --git/s);
+  });
+
+  test("a repository with no commits; outside git", async () => {
+    const cwd = tmp();
+    await assert.rejects(collectDiff(cwd, { kind: "uncommitted" }), /needs a git repository/);
+    git(cwd, "init", "-q");
+    fs.writeFileSync(path.join(cwd, "x.txt"), "x\n");
+    git(cwd, "add", ".");
+    assert.match((await collectDiff(cwd, { kind: "uncommitted" })).diff, /^\+x$/m);
+  });
+
+  test("--base includes the branch's commits and the working tree; --commit shows one commit", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "-b", "feature");
+    fs.writeFileSync(path.join(cwd, "c.txt"), "committed\n");
+    git(cwd, "add", ".");
+    git(cwd, "commit", "-q", "-m", "add c");
+    fs.writeFileSync(path.join(cwd, "a.txt"), "one\nchanged\n");
+    const d = await collectDiff(cwd, { kind: "base", branch: "main" });
+    assert.equal(d.label, "changes against main");
+    assert.match(d.diff, /\+committed/);
+    assert.match(d.diff, /\+changed/);
+    await assert.rejects(collectDiff(cwd, { kind: "base", branch: "nope" }), /no branch or commit named "nope"/);
+    const c = await collectDiff(cwd, { kind: "commit", rev: "HEAD" });
+    assert.equal(c.subject, "add c");
+    assert.match(c.label, /^commit [0-9a-f]{7}$/);
+    assert.match(c.diff, /\+committed/);
+    assert.doesNotMatch(c.diff, /changed/, "the working tree is not part of a commit");
+    assert.match((await collectDiff(cwd, { kind: "commit", rev: "main" })).diff, /\+one/, "the root commit");
+    await assert.rejects(collectDiff(cwd, { kind: "commit", rev: "zzz" }), /no branch or commit named "zzz"/);
+  });
+
+  test("a large diff goes to a file in the git directory; the task has the summary", async () => {
+    const cwd = repo();
+    fs.writeFileSync(path.join(cwd, "big.txt"), "x".repeat(80) + "\n".repeat(1) + `${"line\n".repeat(INLINE_LIMIT / 4)}`);
+    git(cwd, "add", ".");
+    const d = await collectDiff(cwd, { kind: "uncommitted" });
+    const task = await reviewTask(cwd, d, "");
+    assert.match(task, /so it is in \.git\/pure-review\.diff; read it in parts/);
+    assert.match(task, /big\.txt \| \d+/);
+    assert.doesNotMatch(task, /<diff>/);
+    assert.equal(fs.readFileSync(path.join(cwd, ".git", "pure-review.diff"), "utf8"), d.diff);
+  });
+
+  test("rendering: sorted by priority, then file and line; no findings", () => {
+    const text = renderReview("uncommitted changes", {
+      verdict: "incorrect",
+      explanation: "The loop never ends.",
+      findings: [
+        { priority: 3, title: "Close the handle", body: "Leaks.", file: "b.ts", line: 4 },
+        { priority: 1, title: "Stop the retry loop", body: "It resets.\nEvery time.", file: "a.ts", line: 88, end_line: 91 },
+      ],
+    });
+    assert.equal(
+      text,
+      "Review of uncommitted changes · incorrect · 2 findings\nThe loop never ends.\n\n[P1] Stop the retry loop — a.ts:88-91\n  It resets.\n  Every time.\n\n[P3] Close the handle — b.ts:4\n  Leaks.",
+    );
+    assert.equal(
+      renderReview("commit abc1234", { verdict: "correct", explanation: "Fine.", findings: [] }),
+      "Review of commit abc1234 · correct · no findings\nFine.",
+    );
+  });
+
+  test("the command: a fresh read-only reviewer, the diff in the task, the findings shown and added as a notice", async () => {
+    const cwd = repo();
+    fs.writeFileSync(path.join(cwd, "a.txt"), "one\nTWO\n");
+    const requests = [];
+    const review = {
+      findings: [{ priority: 2, title: "Keep lowercase", body: "Callers compare.", file: "a.txt", line: 2 }],
+      verdict: "correct",
+      explanation: "Small.",
+    };
+    const api = {
+      name: "fake",
+      async sample(req) {
+        requests.push(JSON.parse(JSON.stringify(req)));
+        const reviewing = req.tools?.some((t) => t.name === "structured_output");
+        const content = reviewing
+          ? [{ type: "tool_use", id: `s${requests.length}`, name: "structured_output", input: review }]
+          : [{ type: "text", text: "ok" }];
+        return {
+          id: "m",
+          type: "message",
+          role: "assistant",
+          model: req.model,
+          content,
+          stop_reason: reviewing ? "tool_use" : "end_turn",
+          stop_sequence: null,
+          usage: { input_tokens: 1, output_tokens: 1 },
+        };
+      },
+    };
+    const { coreTools } = await import("@pure-agent/core");
+    const session = new AgentSession({
+      agent: { cwd, tools: coreTools, system: "SYSTEM" },
+      provider: "openai",
+      api,
+      providerWhy: "test",
+      model: "m1",
+      effort: "high",
+      compat: false,
+      env: {},
+      store: new SessionStore(tmp(), cwd),
+    });
+    session.newSession();
+    const lines = [];
+    const notes = [];
+    const out = { print: (...l) => lines.push(...l), note: (t) => notes.push(t) };
+    const ctx = { session, opt: {}, env: {}, config: {}, compat: false, credentials: true, allowed: new Set() };
+    await runCommand(ctx, out, "review", "");
+    await runCommand(ctx, out, "review", "--commit HEAD");
+    assert.equal(requests.length, 2);
+    const [first, second] = requests;
+    assert.deepEqual(first.tools.map((t) => t.name).sort(), ["glob", "grep", "ls", "read", "structured_output"]);
+    assert.match(JSON.stringify(first.system), /^.*SYSTEM.*You are reviewing a code change/s);
+    assert.doesNotMatch(JSON.stringify(first.system), /diff --git/, "the diff is in the task, not the system prompt");
+    assert.match(JSON.stringify(first.messages), /Review the uncommitted changes.*<diff>/s);
+    assert.equal(JSON.stringify(second.system), JSON.stringify(first.system), "every review shares one prefix");
+    assert.equal(JSON.stringify(second.tools), JSON.stringify(first.tools));
+    assert.deepEqual(notes, ["reviewing uncommitted changes…", notes[1]]);
+    assert.match(lines.join("\n"), /^Review of uncommitted changes · correct · 1 finding\nSmall\.\n\n\[P2\] Keep lowercase — a\.txt:2/);
+    // The next task carries the findings as a notice; the main conversation was not part of the review.
+    await session.stream("fix the P2").result;
+    const main = requests.at(-1);
+    assert.match(JSON.stringify(main.messages), /<notice source=\\"review\\">\\nReview of uncommitted changes/);
+    assert.ok(!main.tools.some((t) => t.name === "structured_output"));
+  });
+
+  test("outside git, the command says so and starts no reviewer", async () => {
+    const cwd = tmp();
+    const notes = [];
+    const session = { agent: { executor: { cwd }, fork: () => assert.fail("no reviewer") } };
+    await runCommand({ session }, { print: () => {}, note: (t) => notes.push(t) }, "review", "");
+    assert.deepEqual(notes, ["/review needs a git repository"]);
+  });
+});

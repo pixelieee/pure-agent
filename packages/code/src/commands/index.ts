@@ -14,6 +14,7 @@ import { skills } from "./skills.js";
 import { newSession } from "./new.js";
 import { provider } from "./provider.js";
 import { resume } from "./resume.js";
+import { review } from "./review.js";
 import { status } from "./status.js";
 import { tools } from "./tools.js";
 import type { CommandOutput, SlashCommand } from "./types.js";
@@ -32,6 +33,7 @@ export const COMMANDS: readonly SlashCommand[] = [
   skills,
   mcp,
   hooks,
+  review,
   compact,
   btw,
   newSession,

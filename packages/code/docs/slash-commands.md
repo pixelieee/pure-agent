@@ -17,6 +17,7 @@ Enter runs. Commands work in the TUI and in `--plain` mode. They are not availab
 | `/skill:<name> [text]` | Run a skill: your text with its instructions | Waits |
 | `/mcp [approve \| reconnect <name>]` | List the MCP servers, approve this project's, or connect one again ([MCP servers](mcp.md)) | Yes |
 | `/hooks [approve]` | List the hooks, or approve this project's ([Hooks](hooks.md)) | Yes |
+| `/review [--base <branch> \| --commit <rev>] [focus]` | Review uncommitted changes, a branch or a commit with a fresh read-only agent; the findings join the conversation | Waits |
 | `/compact [focus]` | Summarize the conversation to free context; the text after it says what to keep | Waits |
 | `/btw [question]` | Ask a side question about the conversation without adding it; bare, show the last answer | Yes |
 | `/new` (`/clear`) | Start a new conversation; this one stays in `/resume` | Waits |
@@ -160,6 +161,36 @@ With an argument, a number from that list, a session id, or a unique prefix of o
 
 pure saves the current conversation first, then loads the other one; the TUI draws its last 10 tasks. Not
 available when the session was started with `--session <file>`. See [Sessions](sessions.md).
+
+## /review
+
+Have a second agent review a change. It starts with an empty context, so it doesn't review its own reasoning,
+and it can read and search files but not edit them or run anything, so it asks for no approvals.
+
+```
+/review                                   uncommitted changes: staged, unstaged and new files
+/review --base main                       everything since this branch left main, the working tree included
+/review --commit HEAD~1                   one commit
+/review --base main error handling only   text after the target is what to look at
+```
+
+pure collects the diff with git (your diff driver, colours and pager settings don't apply) and gives it to the
+reviewer with the project's instruction files. A diff over 100 KB is saved to `.git/pure-review.diff` and the
+reviewer reads it in parts.
+
+The answer lists findings by priority, from P0 (blocks a release) to P3 (minor), each with the file and lines,
+and a verdict:
+
+```
+Review of uncommitted changes · incorrect · 2 findings
+The new retry loop never ends when the server keeps returning 503.
+
+[P1] Stop the retry loop after maxRetries — src/net/client.ts:88-91
+  The loop resets `attempt` on every 503, so …
+```
+
+The review is added to the conversation as a notice, so the next message can say "fix the P1". It runs on the
+session's model and waits for a running task, like `/compact`.
 
 ## /compact
 
