@@ -18,6 +18,7 @@ import { c, safe } from "../render.js";
 import { runTask } from "../task.js";
 import { Interactive, startScheme } from "./app.js";
 import { type CardExtras, printBanner } from "./banner.js";
+import { packageVersion } from "../../version.js";
 
 /** How to come back to this conversation, printed on exit. */
 function farewell(ctx: ModeContext) {
@@ -26,16 +27,6 @@ function farewell(ctx: ModeContext) {
   const id = ctx.session.id;
   if (!id || !saved.some((m) => m.id === id)) return;
   console.log(c.gray(`resume with: ${saved[0].id === id ? "pure -c" : `pure --resume ${id}`}`));
-}
-
-/** The package version, as `v0.1.0`; empty if package.json can't be read. */
-function version(): string {
-  try {
-    const pkg = JSON.parse(fs.readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { version?: string };
-    return pkg.version ? `v${pkg.version}` : "";
-  } catch {
-    return "";
-  }
 }
 
 /** The git branch checked out in `dir` or a folder above it, or a short commit when detached; empty outside git. */
@@ -101,7 +92,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   const anthropicCompat = session.effortOff;
   const header = await printBanner(
     [
-      { text: "Pure Code", note: version(), tone: "title" },
+      { text: "Pure Code", note: packageVersion() && `v${packageVersion()}`, tone: "title" },
       { text: "" },
       // The model without its route (the status line shows the full id), how hard it thinks, and the folder.
       { label: "model", text: session.model.split("/").pop()!, note: anthropicCompat ? "· effort not sent" : `· effort ${session.effort}` },

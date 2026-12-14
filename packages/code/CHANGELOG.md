@@ -10,6 +10,7 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- `pure --version` (`-v`) prints the version.
 - Protected paths: writes to `.git`, `.pure`, `.agents`, `.mcp.json`, other agents' and editors' config, git
   hook managers and `.envrc` always ask, even in `accept-edits`, `auto`, `--allow write` and `--yes`; headless
   runs deny them. `--allow protected` lifts it for a run; `protectedPaths` in the user's settings adds names.

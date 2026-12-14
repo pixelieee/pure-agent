@@ -66,6 +66,7 @@ Options:
       --no-compat            always send the full request
       --plain                interactive mode as plain lines, without the full-screen input and status line
       --banner               print the start-screen portrait and exit
+  -v, --version              print the version and exit
   -h, --help                 show this help
 
 Interactive commands (type / to list them as you type; Tab completes):
@@ -117,6 +118,7 @@ const OPTIONS = {
   "no-compat": { type: "boolean", default: false },
   plain: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
+  version: { type: "boolean", short: "v", default: false },
   banner: { type: "boolean", default: false },
 } as const;
 

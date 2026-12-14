@@ -94,6 +94,14 @@ describe("cli", () => {
     assert.equal(r.status, 0);
     assert.match(r.stdout, /--rpc/);
   });
+  test("--version and -v print the package's version", () => {
+    const want = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+    for (const flag of ["--version", "-v"]) {
+      const r = spawnSync(process.execPath, [cli, flag], { windowsHide: true, encoding: "utf8" });
+      assert.equal(r.status, 0);
+      assert.equal(r.stdout, `pure ${want}\n`);
+    }
+  });
   test("bad arguments exit 2", () => {
     const r = spawnSync(process.execPath, [cli, "--effort", "huge", "x"], { windowsHide: true, encoding: "utf8" });
     assert.equal(r.status, 2);
