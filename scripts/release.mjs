@@ -14,7 +14,10 @@ import { fileURLToPath } from "node:url";
 
 const self = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(self), "..");
-const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
+const IDENTIFIER = /(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)/.source;
+const SEMVER = new RegExp(String.raw`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-${IDENTIFIER}(?:\.${IDENTIFIER})*)?$`);
+const dependencyFields = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
+const lockFile = path.join(root, "package-lock.json");
 /** Release notes list the packages in this order: the product first, then the SDK, then the rest. */
 const NOTES_ORDER = ["code", "core", "ai", "tui", "mcp", "team", "bench"];
 
@@ -55,7 +58,8 @@ function publishOrder() {
 function section(text, heading) {
   const start = text.indexOf(`\n## [${heading}]`);
   if (start < 0) return undefined;
-  const bodyStart = text.indexOf("\n", start + 1) + 1;
+  const newline = text.indexOf("\n", start + 1);
+  const bodyStart = newline < 0 ? text.length : newline + 1;
   const next = text.indexOf("\n## ", bodyStart - 1);
   return { start: start + 1, bodyStart, end: next < 0 ? text.length : next + 1, body: text.slice(bodyStart, next < 0 ? text.length : next + 1) };
 }
@@ -76,29 +80,42 @@ export function closeChangelog(text, version, date) {
   return `${head}## [Unreleased]\n\n## [${version}] - ${date}\n\n${body}\n${s.end < text.length ? "\n" : ""}${text.slice(s.end)}`;
 }
 
+function versionProblems(pkg, label, version) {
+  const problems = [];
+  if (pkg.version !== version) problems.push(`${label} is ${pkg.version}, not ${version}`);
+  for (const field of dependencyFields) {
+    for (const [dep, want] of Object.entries(pkg[field] ?? {}))
+      if (names.has(dep) && want !== version) problems.push(`${label} ${field} pins ${dep}@${want}, not ${version}`);
+  }
+  return problems;
+}
+
 function setVersion(version) {
   if (!SEMVER.test(version)) die(`not a version: ${version}`);
   const date = new Date().toISOString().slice(0, 10);
-  for (const p of packages) {
+  const lock = readJson(lockFile);
+  const updates = packages.map((p) => {
     // Edit the text, not the parsed object, so the file keeps its formatting.
     let json = fs.readFileSync(p.file, "utf8").replace(/^( {2}"version": )"[^"]*"/m, `$1"${version}"`);
     for (const dep of names) json = json.replaceAll(new RegExp(`("${dep.replace("/", "\\/")}": )"[^"]*"`, "g"), `$1"${version}"`);
-    fs.writeFileSync(p.file, json);
-    p.pkg = JSON.parse(json);
+    const pkg = JSON.parse(json);
+    const problems = versionProblems(pkg, p.pkg.name, version);
+    if (problems.length) die(problems.join("\n"));
     const log = changelog(p);
     const text = fs.readFileSync(log, "utf8");
     if (section(text, version)) die(`${path.relative(root, log)} already has a ${version} section`);
-    fs.writeFileSync(log, closeChangelog(text, version, date));
-  }
-  // The lockfile records each workspace's version and pins; keep it in step without touching the network.
-  const lockFile = path.join(root, "package-lock.json");
-  const lock = readJson(lockFile);
-  for (const p of packages) {
-    const entry = lock.packages[p.dir];
+    const entry = lock.packages?.[p.dir];
     if (!entry) die(`package-lock.json has no entry for ${p.dir}`);
     entry.version = version;
-    for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"])
+    for (const field of dependencyFields) {
       for (const dep of Object.keys(entry[field] ?? {})) if (names.has(dep)) entry[field][dep] = version;
+    }
+    return { p, pkg, json, log, text: closeChangelog(text, version, date) };
+  });
+  for (const { p, pkg, json, log, text } of updates) {
+    fs.writeFileSync(p.file, json);
+    fs.writeFileSync(log, text);
+    p.pkg = pkg;
   }
   writeJson(lockFile, lock);
   console.log(`set ${packages.length} packages to ${version}; changelogs closed as ${version} - ${date}`);
@@ -110,10 +127,12 @@ export function checkTag(tag) {
   const problems = [];
   const version = tag.replace(/^v/, "");
   if (!tag.startsWith("v") || !SEMVER.test(version)) return [`not a release tag: ${tag}`];
+  const lock = readJson(lockFile);
   for (const p of packages) {
-    if (p.pkg.version !== version) problems.push(`${p.pkg.name} is ${p.pkg.version}, not ${version}`);
-    for (const [dep, want] of Object.entries(p.pkg.dependencies ?? {}))
-      if (names.has(dep) && want !== version) problems.push(`${p.pkg.name} pins ${dep}@${want}, not ${version}`);
+    problems.push(...versionProblems(p.pkg, p.pkg.name, version));
+    const entry = lock.packages?.[p.dir];
+    if (entry) problems.push(...versionProblems(entry, `package-lock.json ${p.dir}`, version));
+    else problems.push(`package-lock.json has no entry for ${p.dir}`);
     if (p.pkg.private) problems.push(`${p.pkg.name} is private`);
     if (!section(fs.readFileSync(changelog(p), "utf8"), version)) problems.push(`${p.dir}/CHANGELOG.md has no ## [${version}] section`);
   }
@@ -138,13 +157,17 @@ export function notes(version) {
 
 /** Whether `name@version` is already on the registry. */
 function published(name, version) {
+  const spec = `${name}@${version}`;
+  let result;
   try {
-    return (
-      execFileSync("npm", ["view", `${name}@${version}`, "version"], { encoding: "utf8", shell: process.platform === "win32" }).trim() === version
-    );
-  } catch {
-    return false;
+    result = execFileSync("npm", ["view", spec, "version"], { encoding: "utf8", stdio: "pipe", shell: process.platform === "win32" }).trim();
+  } catch (err) {
+    const code = /^npm (?:ERR!|error) code (\S+)\r?$/m.exec(err.stderr ?? "")?.[1];
+    if (code === "E404") return false;
+    throw err;
   }
+  if (result !== version) throw new Error(`npm view ${spec} returned unexpected output: ${JSON.stringify(result)}`);
+  return true;
 }
 
 function publish(dryRun) {
