@@ -1,0 +1,35 @@
+# Pure Agent
+
+> A coding agent for the terminal (`pure`, from `@pure-agent/code`), and the TypeScript packages it is built on (`@pure-agent/core`, `@pure-agent/ai`). MIT licensed. Node.js 20 or later.
+
+Install with `npm install -g @pure-agent/code`, then run `pure` in a project.
+
+## Docs
+
+- [Overview](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/index.md)
+- [Quickstart](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/quickstart.md)
+- [Using the TUI](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/usage.md)
+- [Key bindings](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/keybindings.md)
+- [Slash commands](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/slash-commands.md)
+- [Providers and models](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/providers-and-models.md)
+- [Configuration](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/configuration.md)
+- [Sessions](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/sessions.md)
+- [Permissions and security](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/permissions-and-security.md)
+- [Instruction files](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/instructions.md)
+- [Skills](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/skills.md)
+- [Sub-agents](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/subagents.md)
+- [MCP servers](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/mcp.md)
+- [Hooks](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/hooks.md)
+- [JSON and RPC](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/json-and-rpc.md)
+- [Windows and terminals](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/windows-and-terminals.md)
+
+## Packages
+
+- [README](https://raw.githubusercontent.com/pixelieee/pure-agent/main/README.md): every package and how they fit
+- [@pure-agent/core](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/core/README.md): the agent loop, tools, permissions, hooks
+- [@pure-agent/ai](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/ai/README.md): the provider layer
+- [ARCHITECTURE.md](https://raw.githubusercontent.com/pixelieee/pure-agent/main/ARCHITECTURE.md): how the code is organised
+
+## Optional
+
+- [Releases](https://github.com/pixelieee/pure-agent/releases): changes per version
