@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { ContextOverflowError, estimateMessages, estimateTokens } from "@pure-agent/ai";
-import { Agent, fold, outputCap, ToolError } from "@pure-agent/core";
+import { Agent, fold, fromJSONL, outputCap, ToolError, toJSONL } from "@pure-agent/core";
 
 const usage = { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
 const reply = (content, stop_reason = "end_turn") => ({ id: "m", type: "message", role: "assistant", model: "fake", content, stop_reason, usage });
@@ -288,6 +288,126 @@ describe("compact()", () => {
 });
 
 describe("replay and the output clamp", () => {
+  test("replay keeps each tool call with its result across compactions without approvals (#151)", async () => {
+    const { provider } = fake((req, turn) => (isSummaryRequest(req) ? summary("SUMMARY") : call(`t${turn}`, "write")));
+    const tools = [{ ...big, name: "write", permission: "write" }];
+    const options = { provider, tools, canUseTool: () => true, maxTurns: 2, compaction: { keepTokens: 50 } };
+    const live = new Agent(options);
+    await live.run("first");
+    assert.equal((await live.compact()).firstKept, 4);
+    const firstLog = fromJSONL(toJSONL(live.log));
+    const resumed = new Agent({ ...options, log: firstLog });
+    assert.deepEqual(resumed.history, live.history);
+    await live.run("second");
+    const second = await live.compact();
+
+    const log = fromJSONL(toJSONL(live.log));
+    const replay = new Agent({ ...options, replay: { log } });
+    await replay.run("first");
+    const first = await replay.compact();
+    assert.deepEqual(first, replay.log.at(-1));
+    assert.equal(first.firstKept, 3);
+    assert.equal(replay.log[first.firstKept].type, "model_response");
+    assert.equal(replay.log[4].type, "tool_result");
+    assert.equal(replay.history[1].role, "assistant");
+    assert.deepEqual(replay.history, resumed.history);
+    await replay.run("second");
+    const next = await replay.compact();
+    assert.deepEqual(replay.log[next.firstKept], log[second.firstKept]);
+    assert.deepEqual(replay.history, live.history);
+    assert.deepEqual(replay.history, new Agent({ ...options, log }).history);
+  });
+
+  test("replay keeps the user prompt after an omitted notice (#151)", async () => {
+    const { provider } = fake((req, turn) => (isSummaryRequest(req) ? summary("SUMMARY") : say(turn === 1 ? "x".repeat(4000) : "ok")));
+    const options = { provider, tools: [], compaction: { keepTokens: 50 } };
+    const live = new Agent(options);
+    live.notice("extra context", "headless");
+    await live.run("first");
+    await live.run("keep this");
+    const original = await live.compact();
+    const replay = new Agent({ ...options, replay: { log: live.log } });
+    await replay.run("first");
+    await replay.run("keep this");
+    const cut = await replay.compact();
+    assert.equal(cut.firstKept, original.firstKept - 1);
+    assert.equal(replay.log[cut.firstKept].type, "user");
+    assert.deepEqual(replay.history, live.history);
+  });
+
+  test("replay rebases a user cut at index zero past an existing notice (#151)", async () => {
+    const { provider } = fake(() => say("ok"));
+    const prompt = { type: "user", content: "keep" };
+    const log = [prompt, { type: "compaction", ok: true, firstKept: 0, content: [], skills: "" }];
+    const replay = new Agent({ provider, tools: [], log: [{ type: "notice", content: "prefix" }, prompt], replay: { log } });
+    assert.equal((await replay.compact()).firstKept, 1);
+    assert.equal(log[1].firstKept, 0);
+  });
+
+  test("replay fixes the cut and summary at construction even if the caller edits the log (#151)", async () => {
+    const { provider } = fake(() => say("ok"));
+    const prompt = { type: "user", content: "keep" };
+    const record = { type: "compaction", ok: true, firstKept: 1, content: [{ type: "text", text: "summary" }], skills: "" };
+    const log = [{ type: "notice", content: "omitted" }, prompt, record];
+    const replay = new Agent({ provider, tools: [], log: [prompt], replay: { log } });
+    log.shift();
+    record.content[0].text = "edited";
+    const cut = await replay.compact();
+    assert.equal(cut.firstKept, 0);
+    assert.equal(cut.content[0].text, "summary");
+  });
+
+  test("editing the returned replay compaction does not change the log or history (#151)", async () => {
+    const { provider } = fake(() => say("ok"));
+    const prompt = { type: "user", content: "keep" };
+    const log = [prompt, { type: "compaction", ok: true, firstKept: 0, content: [], skills: "" }];
+    const replay = new Agent({ provider, tools: [], log: [prompt], replay: { log } });
+    const cut = await replay.compact();
+    cut.firstKept = 1;
+    cut.content.push({ type: "text", text: "edited" });
+    assert.deepEqual(replay.log, log);
+    assert.deepEqual(fold(replay.log), replay.history);
+  });
+
+  test("an invalid replay cut neither emits nor consumes its compaction group (#151)", async () => {
+    const { provider } = fake(() => say("ok"));
+    const log = [
+      { type: "hook", event: "PreCompact", id: "compact:0", context: "focus" },
+      { type: "compaction", ok: true, firstKept: 999, content: [], skills: "" },
+      { type: "instructions", reason: "compact", files: [], skipped: [] },
+      { type: "hook", event: "SessionStart", id: "compact:0", context: "start" },
+    ];
+    const replay = new Agent({ provider, tools: [], replay: { log } });
+    const events = [];
+    await assert.rejects(replay.run("go", { onEvent: (env) => events.push(env.event) }), /firstKept.*999/);
+    assert.deepEqual(events, []);
+    assert.deepEqual(replay.log, []);
+    await assert.rejects(replay.compact(), /firstKept.*999/);
+  });
+
+  test("replay preserves a failed compaction without a cut (#151)", async () => {
+    const { provider } = fake(() => say("ok"));
+    const live = new Agent({ provider, tools: [] });
+    await assert.rejects(live.compact(), /nothing earlier to summarize/);
+    const replay = new Agent({ provider, tools: [], replay: { log: live.log } });
+    await assert.rejects(replay.compact(), /nothing earlier to summarize/);
+    assert.deepEqual(replay.log, live.log);
+  });
+
+  test("replay rejects a missing, invalid or not yet replayed cut instead of logging it (#151)", async () => {
+    const { provider } = fake(() => say("ok"));
+    for (const firstKept of [3, 1, 2]) {
+      const log = [
+        { type: "compaction", ok: true, firstKept, content: [], skills: "" },
+        { type: "notice", content: "not a cut" },
+        { type: "user", content: "later" },
+      ];
+      const replay = new Agent({ provider, tools: [], replay: { log } });
+      await assert.rejects(replay.compact(), /replay.*compaction.*firstKept/i);
+      assert.deepEqual(replay.log, []);
+    }
+  });
+
   test("a replay applies recorded compactions without calling the model", async () => {
     const f = scripted((req, n) => {
       if (n === 4) throw overflow();
