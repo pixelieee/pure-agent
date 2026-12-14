@@ -10,6 +10,9 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- `/review [--base <branch> | --commit <rev>] [focus]`: a fresh read-only agent reviews uncommitted changes, a
+  branch or a commit, collected with git, and answers with P0-P3 findings and a verdict; they are shown and
+  added to the conversation as a notice.
 - `pure --version` (`-v`) prints the version.
 - Protected paths: writes to `.git`, `.pure`, `.agents`, `.mcp.json`, other agents' and editors' config, git
   hook managers and `.envrc` always ask, even in `accept-edits`, `auto`, `--allow write` and `--yes`; headless
