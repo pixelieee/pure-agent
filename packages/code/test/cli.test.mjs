@@ -7,6 +7,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
+import { SessionStore } from "../dist/session/store.js";
 
 // Children read settings from PURE_HOME: an empty one keeps the user's own config out of the tests.
 process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "pure-home-"));
@@ -84,7 +85,13 @@ function start(args, extraEnv = {}, input) {
   const exited = new Promise((ok) => child.on("close", (code) => ok(code)));
   let stderr = "";
   child.stderr.on("data", (d) => (stderr += d));
-  return { child, exited, stderr: () => stderr, next: async () => JSON.parse((await lines.next()).value) };
+  return { child, exited, lines, stderr: () => stderr, next: async () => JSON.parse((await lines.next()).value) };
+}
+async function jsonRun(args, env) {
+  const run = start(["--json", ...args], env);
+  const output = [];
+  for await (const line of run.lines) output.push(JSON.parse(line));
+  return { output, code: await run.exited, stderr: run.stderr() };
 }
 const toolThenDone = (tool) => (body) => (body.messages.length === 1 ? { tool } : { text: "done" });
 
@@ -232,7 +239,6 @@ describe("cli", () => {
 
   test("--rpc: after --resume, reset starts a new saved session and keeps the old one", async () => {
     const cwd = tmp();
-    const { SessionStore } = await import("../dist/session/store.js");
     const store = new SessionStore(process.env.PURE_HOME, cwd);
     store.save("abc12345", [{ type: "user", content: "first conversation" }], "x", Date.now());
     const before = fs.readFileSync(store.file("abc12345"), "utf8");
@@ -255,20 +261,100 @@ describe("cli", () => {
     const cwd = tmp();
     reply = (body) =>
       body.messages.length === 1 ? { tool: { id: "w1", name: "write", input: { path: "y.txt", content: "no" } } } : { text: "could not write" };
-    const p = start(["-j", "-C", cwd, "write y.txt"]);
-    let ev;
-    do ev = (await p.next()).event;
-    while (ev?.type !== "done");
-    assert.equal(await p.exited, 0);
-    assert.deepEqual(ev.denied, [{ id: "w1", name: "write" }]);
-    const { SessionStore } = await import("../dist/session/store.js");
-    assert.equal(ev.sessionId, new SessionStore(process.env.PURE_HOME, cwd).list()[0].id);
+    const run = await jsonRun(["-C", cwd, "write y.txt"]);
+    assert.equal(run.code, 0);
+    const { event } = run.output.at(-1);
+    assert.equal(event.type, "done");
+    assert.deepEqual(event.denied, [{ id: "w1", name: "write" }]);
+    assert.equal(event.sessionId, new SessionStore(process.env.PURE_HOME, cwd).list()[0].id);
     reply = () => ({ text: "hello" });
-    const q = start(["-j", "--no-session", "-C", tmp(), "hi"]);
-    do ev = (await q.next()).event;
-    while (ev?.type !== "done");
-    assert.equal(ev.sessionId, undefined);
-    assert.equal(ev.denied, undefined);
+    for (const args of [["--no-session"], ["--session", path.join(cwd, "log.jsonl")]]) {
+      const withoutId = await jsonRun(["-C", cwd, ...args, "hi"]);
+      assert.equal(withoutId.code, 0);
+      const done = withoutId.output.at(-1).event;
+      assert.equal(done.type, "done");
+      assert.equal(done.sessionId, undefined);
+      assert.equal(done.denied, undefined);
+    }
+  });
+
+  test("--json: done precedes a --session file write error", async () => {
+    const cwd = tmp();
+    reply = () => ({ text: "ok" });
+    const run = await jsonRun(["-C", cwd, "--session", path.join(cwd, "missing", "turn.jsonl"), "hi"]);
+    assert.equal(run.code, 1);
+    assert.match(run.stderr, /ENOENT/);
+    assert.equal(run.output.at(-1).event.type, "done");
+    assert.equal(run.output.at(-1).event.sessionId, undefined);
+  });
+
+  test("--json: done names the fork saved after a SessionEnd hook", async () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const store = new SessionStore(home, cwd);
+    store.save("abc12345", [{ type: "user", content: "start" }], "x", 1);
+    const script = 'import fs from "node:fs"; fs.appendFileSync(process.argv[1], "\\n"); process.exitCode = 1;';
+    const command = [process.execPath, "--input-type=module", "-e", script, store.file("abc12345")];
+    const hooks = { SessionEnd: [{ hooks: [{ type: "command", command }] }] };
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ hooks }));
+    reply = () => ({ text: "ok" });
+    const run = await jsonRun(["-C", cwd, "--resume", "abc12345", "hi"], { PURE_HOME: home, PURE_HOOK_DEPTH: "" });
+    assert.equal(run.code, 0);
+    assert.match(run.stderr, /was changed by another pure/);
+    const { sessionId } = run.output.at(-1).event;
+    assert.notEqual(sessionId, "abc12345");
+    assert.equal(store.load(sessionId).at(-1).event, "SessionEnd");
+  });
+
+  test("--json: done names the resumable fork when another process saved during the task", async () => {
+    const cwd = tmp();
+    const store = new SessionStore(process.env.PURE_HOME, cwd);
+    const original = "abc12345";
+    const seed = [{ type: "user", content: "first turn" }];
+    store.save(original, seed, "x", 1);
+    reply = () => {
+      store.save(original, [...seed, { type: "user", content: "other window" }], "x", 1);
+      return { text: "forked answer" };
+    };
+    const run = await jsonRun(["-C", cwd, "--resume", original, "new turn"]);
+    assert.equal(run.code, 0);
+    assert.match(run.stderr, /was changed by another pure/);
+    const fork = store.list().find((entry) => entry.id !== original).id;
+    assert.equal(run.output.at(-1).event.sessionId, fork);
+    assert.match(fs.readFileSync(store.file(fork), "utf8"), /new turn/);
+    let messages;
+    reply = (body) => ((messages = body.messages), { text: "ok" });
+    const resumed = await jsonRun(["-C", cwd, "--resume", fork, "continue"]);
+    assert.equal(resumed.code, 0);
+    assert.match(JSON.stringify(messages), /forked answer/);
+  });
+
+  test("--json: a failed save warns on stderr and done omits sessionId", async () => {
+    const home = tmp();
+    fs.writeFileSync(path.join(home, "sessions"), "not a directory");
+    reply = () => ({ text: "ok" });
+    const run = await jsonRun(["-C", tmp(), "hi"], { PURE_HOME: home });
+    assert.equal(run.code, 0);
+    assert.match(run.stderr, /cannot save the session/);
+    const { event } = run.output.at(-1);
+    assert.equal(event.type, "done");
+    assert.equal(event.sessionId, undefined);
+  });
+
+  test("--json: child done streams before subagent_end without an id; a parent error has no done", async () => {
+    const replies = [
+      { tool: { id: "a1", name: "agent", input: { agent: "explore", task: "look" } } },
+      { text: "found" },
+      { status: 400, error: "bad request" },
+    ];
+    reply = () => replies.shift();
+    const { code, output } = await jsonRun(["-C", tmp(), "delegate"]);
+    assert.equal(code, 1);
+    assert.equal(output.at(-1).type, "error");
+    const done = output.filter((line) => line.event?.type === "done");
+    assert.equal(done.length, 1);
+    assert.match(done[0].agent, /\/explore#1$/);
+    assert.equal(done[0].event.sessionId, undefined);
+    assert.equal(output[output.indexOf(done[0]) + 1].event.type, "subagent_end");
   });
 
   test("one task: exit 0 only when it finished", async () => {

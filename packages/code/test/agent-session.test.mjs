@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { runJson } from "../dist/modes/json.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { SessionStore } from "../dist/session/store.js";
 
@@ -213,11 +214,13 @@ describe("AgentSession", () => {
     const { session, api } = make();
     assert.equal(session.label, "openai/m1");
     assert.equal(session.id, null);
+    assert.equal(session.save(), false);
     session.newSession();
+    assert.equal(session.save(), false, "an empty log is not written");
     const id = session.id;
     const r = await session.agent.run("hi");
     assert.equal(r.result, "ok m1");
-    session.save();
+    assert.equal(session.save(), true);
     const [meta] = session.store.list();
     assert.equal(meta.id, id);
     assert.equal(meta.model, "openai/m1");
@@ -301,13 +304,47 @@ describe("AgentSession", () => {
     assert.deepEqual(ids.sort(), ["abc12345", fork].sort());
   });
 
+  test("a failed SessionEnd fork keeps the saved id on the session and on done", async (t) => {
+    const hook = () => {
+      fs.appendFileSync(file, "\n");
+      t.mock.method(session.store, "file", (id) => (id === original ? file : path.join(file, id)));
+      throw new Error("hook failed");
+    };
+    const { session } = make({ agent: { cwd: tmp(), tools: [], hooks: [{ event: "SessionEnd", run: hook }] } });
+    session.newSession();
+    const original = session.id;
+    const file = session.store.file(original);
+    const notify = t.mock.method(session, "notify", () => {});
+    const write = t.mock.method(process.stdout, "write", () => true);
+    t.mock.method(process, "exit", () => {});
+    await runJson({ session, lines: { close() {} } }, "hi");
+    assert.match(notify.mock.calls[0].arguments[0], /cannot save the session/);
+    assert.equal(session.id, original);
+    assert.equal(JSON.parse(write.mock.calls.at(-1).arguments[0]).event.sessionId, original);
+  });
+
+  test("a failed rename does not undo a successful save", async () => {
+    const { session } = make();
+    session.newSession();
+    session.rename("named before saving");
+    await session.agent.run("hi");
+    const notes = [];
+    session.notify = (text) => notes.push(text);
+    session.store.rename = () => {
+      throw new Error("rename failed");
+    };
+    assert.equal(session.save(), true);
+    assert.equal(session.store.load(session.id).at(-1).type, "done");
+    assert.match(notes[0], /rename failed/);
+  });
+
   test("with --session the conversation lives in that file", async () => {
     const file = path.join(tmp(), "s.jsonl");
     const { session } = make({ file });
     session.newSession();
     assert.equal(session.id, null);
     await session.agent.run("in a file");
-    session.save();
+    assert.equal(session.save(), true);
     assert.match(fs.readFileSync(file, "utf8"), /in a file/);
     assert.deepEqual(session.store.list(), []);
   });
