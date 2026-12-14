@@ -63,6 +63,7 @@ The [quickstart](packages/code/docs/quickstart.md) has the details, including ho
 - [AGENTS.md](AGENTS.md): development rules, for people and coding agents.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how changes are proposed, reviewed and merged.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability.
+- [RELEASING.md](RELEASING.md): how a release is cut and published.
 
 ## Development
 

@@ -1,0 +1,45 @@
+# Releasing
+
+Every package carries the same version, and all of them are released together. A release is a commit that
+sets the version, plus a tag `vX.Y.Z` on that commit. Versions follow [SemVer](https://semver.org/); before
+1.0, a minor version may break the API.
+
+## Cut a release
+
+1. On a branch from `main`, set the version:
+
+   ```sh
+   node scripts/release.mjs version 0.2.0
+   ```
+
+   This sets `version` in every `package.json`, the pins between the packages and `package-lock.json`, and
+   turns each changelog's `## [Unreleased]` section into `## [0.2.0] - <today>`, leaving an empty
+   `## [Unreleased]` above it.
+2. Read the notes the release will have: `node scripts/release.mjs notes 0.2.0`. Fix the changelogs if
+   something is missing or unclear.
+3. Commit as `chore(release): v0.2.0`, open a pull request, and merge it when CI is green.
+4. Tag the merge commit on `main` and push the tag:
+
+   ```sh
+   git tag v0.2.0 <commit> && git push origin v0.2.0
+   ```
+
+The [release workflow](.github/workflows/release.yml) then:
+
+- checks that the tag matches every package, pin and changelog, and that the commit is on `main`;
+- runs `npm run check` and `npm test`;
+- publishes the packages to npm in dependency order, with provenance, skipping any already published (so a
+  failed run can be re-run);
+- creates the GitHub Release, with notes taken from the changelogs.
+
+A version with a pre-release part, such as `0.2.0-next.1`, goes to npm's `next` tag and is marked as a
+pre-release on GitHub.
+
+## One-time setup
+
+- An npm organization `pure-agent`, which owns the `@pure-agent` scope.
+- A GitHub environment `release` with a secret `NPM_TOKEN`: a granular npm token that can publish to
+  `@pure-agent`, with a short expiry. Limit the environment to tags `v*`.
+- After the first release, set up [trusted publishing](https://docs.npmjs.com/trusted-publishers) for each
+  package (repository `pixelieee/pure-agent`, workflow `release.yml`, environment `release`), then delete the
+  token.

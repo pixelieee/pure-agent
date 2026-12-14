@@ -1,0 +1,183 @@
+#!/usr/bin/env node
+// Releases: every package carries the same version (lockstep), and a release is a commit that sets it.
+//
+//   node scripts/release.mjs version 0.2.0   set the version everywhere and close the changelogs' Unreleased sections
+//   node scripts/release.mjs check v0.2.0    a tag matches the packages, their pins and their changelogs (CI)
+//   node scripts/release.mjs notes 0.2.0     the GitHub Release notes, from the changelogs
+//   node scripts/release.mjs publish         npm publish in dependency order, skipping versions already there (CI)
+//
+// See RELEASING.md for the whole procedure.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const self = fileURLToPath(import.meta.url);
+const root = path.resolve(path.dirname(self), "..");
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
+/** Release notes list the packages in this order: the product first, then the SDK, then the rest. */
+const NOTES_ORDER = ["code", "core", "ai", "tui", "mcp", "team", "bench"];
+
+const readJson = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
+const writeJson = (f, v) => fs.writeFileSync(f, `${JSON.stringify(v, null, 2)}\n`);
+const rootPkg = readJson(path.join(root, "package.json"));
+/** The workspace packages: dir, file, manifest. */
+const packages = rootPkg.workspaces.map((dir) => {
+  const file = path.join(root, dir, "package.json");
+  return { dir, file, pkg: readJson(file) };
+});
+const names = new Set(packages.map((p) => p.pkg.name));
+const changelog = (p) => path.join(root, p.dir, "CHANGELOG.md");
+
+function die(msg) {
+  console.error(`release: ${msg}`);
+  process.exit(1);
+}
+
+/** Packages ordered so each comes after the workspace packages it depends on. */
+function publishOrder() {
+  const out = [];
+  const seen = new Set();
+  const visit = (p) => {
+    if (seen.has(p.pkg.name)) return;
+    seen.add(p.pkg.name);
+    for (const dep of Object.keys(p.pkg.dependencies ?? {})) {
+      const d = packages.find((q) => q.pkg.name === dep);
+      if (d) visit(d);
+    }
+    out.push(p);
+  };
+  for (const p of packages) visit(p);
+  return out;
+}
+
+/** The body of `## [heading]` in a changelog, up to the next `## ` heading; undefined if absent. */
+function section(text, heading) {
+  const start = text.indexOf(`\n## [${heading}]`);
+  if (start < 0) return undefined;
+  const bodyStart = text.indexOf("\n", start + 1) + 1;
+  const next = text.indexOf("\n## ", bodyStart - 1);
+  return { start: start + 1, bodyStart, end: next < 0 ? text.length : next + 1, body: text.slice(bodyStart, next < 0 ? text.length : next + 1) };
+}
+
+/** Close a changelog's Unreleased section as `version`, leaving an empty Unreleased above it. */
+export function closeChangelog(text, version, date) {
+  const s = section(text, "Unreleased");
+  if (!s) throw new Error("no ## [Unreleased] section");
+  // Before the first release each changelog said "Not yet published." and that SemVer would come later.
+  let body = s.body.replace(/^\s*Not yet published\.\s*/, "\n").trim();
+  if (!body) body = "No changes in this package.";
+  const head = text
+    .slice(0, s.start)
+    .replace(
+      /and the package will follow\s+\[Semantic Versioning\]\(https:\/\/semver\.org\/\) from its first release\./,
+      "and the package follows\n[Semantic Versioning](https://semver.org/).",
+    );
+  return `${head}## [Unreleased]\n\n## [${version}] - ${date}\n\n${body}\n${s.end < text.length ? "\n" : ""}${text.slice(s.end)}`;
+}
+
+function setVersion(version) {
+  if (!SEMVER.test(version)) die(`not a version: ${version}`);
+  const date = new Date().toISOString().slice(0, 10);
+  for (const p of packages) {
+    // Edit the text, not the parsed object, so the file keeps its formatting.
+    let json = fs.readFileSync(p.file, "utf8").replace(/^( {2}"version": )"[^"]*"/m, `$1"${version}"`);
+    for (const dep of names) json = json.replaceAll(new RegExp(`("${dep.replace("/", "\\/")}": )"[^"]*"`, "g"), `$1"${version}"`);
+    fs.writeFileSync(p.file, json);
+    p.pkg = JSON.parse(json);
+    const log = changelog(p);
+    const text = fs.readFileSync(log, "utf8");
+    if (section(text, version)) die(`${path.relative(root, log)} already has a ${version} section`);
+    fs.writeFileSync(log, closeChangelog(text, version, date));
+  }
+  // The lockfile records each workspace's version and pins; keep it in step without touching the network.
+  const lockFile = path.join(root, "package-lock.json");
+  const lock = readJson(lockFile);
+  for (const p of packages) {
+    const entry = lock.packages[p.dir];
+    if (!entry) die(`package-lock.json has no entry for ${p.dir}`);
+    entry.version = version;
+    for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"])
+      for (const dep of Object.keys(entry[field] ?? {})) if (names.has(dep)) entry[field][dep] = version;
+  }
+  writeJson(lockFile, lock);
+  console.log(`set ${packages.length} packages to ${version}; changelogs closed as ${version} - ${date}`);
+  console.log(`next: commit "chore(release): v${version}", open a pull request, merge it, then tag that commit v${version} and push the tag`);
+}
+
+/** Problems that keep `tag` from being released from this tree; empty when it can be. */
+export function checkTag(tag) {
+  const problems = [];
+  const version = tag.replace(/^v/, "");
+  if (!tag.startsWith("v") || !SEMVER.test(version)) return [`not a release tag: ${tag}`];
+  for (const p of packages) {
+    if (p.pkg.version !== version) problems.push(`${p.pkg.name} is ${p.pkg.version}, not ${version}`);
+    for (const [dep, want] of Object.entries(p.pkg.dependencies ?? {}))
+      if (names.has(dep) && want !== version) problems.push(`${p.pkg.name} pins ${dep}@${want}, not ${version}`);
+    if (p.pkg.private) problems.push(`${p.pkg.name} is private`);
+    if (!section(fs.readFileSync(changelog(p), "utf8"), version)) problems.push(`${p.dir}/CHANGELOG.md has no ## [${version}] section`);
+  }
+  return problems;
+}
+
+/** Markdown release notes for `version`, from each package's changelog section. */
+export function notes(version) {
+  const parts = [
+    `Every package is at ${version}. Install the \`pure\` command with \`npm install -g @pure-agent/code\`, or build agents with \`@pure-agent/core\`.`,
+  ];
+  for (const short of NOTES_ORDER) {
+    const p = packages.find((q) => q.dir === `packages/${short}`);
+    if (!p) continue;
+    const s = section(fs.readFileSync(changelog(p), "utf8"), version);
+    if (!s) die(`${p.dir}/CHANGELOG.md has no ## [${version}] section`);
+    const body = s.body.trim().replace(/^### /gm, "#### ");
+    parts.push(`### ${p.pkg.name}\n\n${body}`);
+  }
+  return `${parts.join("\n\n")}\n`;
+}
+
+/** Whether `name@version` is already on the registry. */
+function published(name, version) {
+  try {
+    return (
+      execFileSync("npm", ["view", `${name}@${version}`, "version"], { encoding: "utf8", shell: process.platform === "win32" }).trim() === version
+    );
+  } catch {
+    return false;
+  }
+}
+
+function publish(dryRun) {
+  const version = packages[0].pkg.version;
+  const problems = checkTag(`v${version}`);
+  if (problems.length) die(problems.join("\n"));
+  const tag = version.includes("-") ? "next" : "latest";
+  for (const p of publishOrder()) {
+    if (!dryRun && published(p.pkg.name, version)) {
+      console.log(`${p.pkg.name}@${version} is already published`);
+      continue;
+    }
+    const args = ["publish", `--workspace=${p.dir}`, "--access", "public", "--tag", tag, ...(dryRun ? ["--dry-run"] : ["--provenance"])];
+    console.log(`npm ${args.join(" ")}`);
+    execFileSync("npm", args, { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
+  }
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === self;
+if (isMain) {
+  const [cmd, arg] = process.argv.slice(2);
+  if (cmd === "version") setVersion(arg ?? die("usage: release.mjs version <x.y.z>"));
+  else if (cmd === "check") {
+    const problems = checkTag(arg ?? die("usage: release.mjs check <vX.Y.Z>"));
+    if (problems.length) die(problems.join("\n"));
+    console.log(`${arg}: every package matches`);
+  } else if (cmd === "notes") process.stdout.write(notes(arg ?? die("usage: release.mjs notes <x.y.z>")));
+  else if (cmd === "order")
+    console.log(
+      publishOrder()
+        .map((p) => p.pkg.name)
+        .join("\n"),
+    );
+  else if (cmd === "publish") publish(process.argv.includes("--dry-run"));
+  else die("usage: release.mjs version <x.y.z> | check <vX.Y.Z> | notes <x.y.z> | order | publish [--dry-run]");
+}

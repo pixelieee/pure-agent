@@ -95,6 +95,7 @@ A project file comes with the repository. It can set the permission mode, includ
 | `--compat` / `--no-compat` | Force Anthropic compatible mode on or off |
 | `--plain` | Interactive mode as plain lines, without the TUI |
 | `--banner` | Print the start-screen portrait and exit |
+| `-v, --version` | Print the version and exit |
 | `-h, --help` | Show the help and exit |
 
 A bad flag or value stops pure with exit status 2 and a one-line message, such as

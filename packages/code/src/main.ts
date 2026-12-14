@@ -44,6 +44,7 @@ import { PrettyRenderer } from "./modes/render.js";
 import { runRpc } from "./modes/rpc.js";
 import { AgentSession } from "./session/agent-session.js";
 import { SessionStore } from "./session/store.js";
+import { packageVersion } from "./version.js";
 
 const EFFORTS = EFFORT_LEVELS;
 
@@ -62,6 +63,10 @@ const { opt, positionals } = (() => {
 
 if (opt.help) {
   console.log(HELP);
+  process.exit(0);
+}
+if (opt.version) {
+  console.log(`pure ${packageVersion()}`);
   process.exit(0);
 }
 if (opt.banner) await printPortrait().then(() => process.exit(0));
