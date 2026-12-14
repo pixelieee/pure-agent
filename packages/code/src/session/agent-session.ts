@@ -179,11 +179,11 @@ export class AgentSession {
     };
   }
 
-  /** End the conversation: SessionEnd hooks run (at most 1.5 s), and what they did is saved with it. */
-  async end(reason: string): Promise<void> {
+  /** Run SessionEnd hooks (at most 1.5 s). Return the save result, or undefined if they added nothing. */
+  async end(reason: string): Promise<boolean | undefined> {
     const before = this.agent.log.length;
     await this.agent.end(reason);
-    if (this.agent.log.length > before) this.save();
+    return this.agent.log.length > before ? this.save() : undefined;
   }
 
   private build(model: string, provider: Provider | undefined, log: LogEvent[] | undefined): Agent {
@@ -266,25 +266,34 @@ export class AgentSession {
   }
 
   /**
-   * Write the conversation where it is kept. A failure to write the store is reported, not thrown. When another
+   * Return whether the conversation was written. A failure to write the store is reported, not thrown. When another
    * pure saved the same session since this one loaded or saved it, this conversation becomes a new session
    * instead of overwriting those turns, and the user is told once.
    */
-  save(): void {
-    if (this.file) fs.writeFileSync(this.file, toJSONL(this.agent.log));
-    else if (this.id) {
+  save(): boolean {
+    if (this.file) {
+      fs.writeFileSync(this.file, toJSONL(this.agent.log));
+      return true;
+    }
+    let saved = false;
+    if (this.id) {
       try {
-        if (!this.store.save(this.id, this.agent.log, this.label, this.created)) {
+        const log = this.agent.log;
+        if (!log.length) return false;
+        if (!this.store.save(this.id, log, this.label, this.created)) {
+          let nextId = newId();
+          while (!this.store.save(nextId, log, this.label, this.created)) nextId = newId();
           const was = this.id;
-          do this.id = newId();
-          while (!this.store.save(this.id, this.agent.log, this.label, this.created));
+          this.id = nextId;
           this.notify(`session ${was} was changed by another pure; this conversation continues as session ${this.id}`);
         }
+        saved = true;
         if (this.pendingName && this.store.rename(this.id, this.pendingName)) this.pendingName = null;
       } catch (err) {
         this.notify(`cannot save the session: ${(err as Error).message}`);
       }
     }
+    return saved;
   }
 
   /** The next task starts a new saved session (after /new, or when an interactive session begins). */
