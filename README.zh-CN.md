@@ -26,10 +26,10 @@ pure 可能发给模型的其他每一行，都逐字列在 [what pure sends](pa
 Node.js 20 或更高版本：
 
 ```sh
-npm install -g @pure-agent/code
+npm install -g https://github.com/pixelieee/pure-agent/releases/latest/download/pure.tgz
 ```
 
-装好后就有 `pure` 命令。想从源码构建，见[快速开始](packages/code/docs/quickstart.md#build-from-source)（英文）。
+从最新的 [Release](https://github.com/pixelieee/pure-agent/releases) 安装 `pure` 命令：一个文件，依赖都在里面。想从源码构建，见[快速开始](packages/code/docs/quickstart.md#build-from-source)（英文）。
 
 ## 30 秒上手
 

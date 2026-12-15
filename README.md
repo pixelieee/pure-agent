@@ -29,10 +29,11 @@ There is no telemetry.
 Node.js 20 or later:
 
 ```sh
-npm install -g @pure-agent/code
+npm install -g https://github.com/pixelieee/pure-agent/releases/latest/download/pure.tgz
 ```
 
-This installs the `pure` command. To build from source instead, see the [quickstart](packages/code/docs/quickstart.md#build-from-source).
+This installs the `pure` command from the latest [release](https://github.com/pixelieee/pure-agent/releases):
+one file with everything it needs. To build from source instead, see the [quickstart](packages/code/docs/quickstart.md#build-from-source).
 
 ## Use it in 30 seconds
 

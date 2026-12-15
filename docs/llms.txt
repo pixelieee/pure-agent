@@ -2,7 +2,7 @@
 
 > The model, unfiltered: a coding agent powered purely by the model. The terminal agent is `pure` (from `@pure-agent/code`); it is built on the TypeScript packages `@pure-agent/core` and `@pure-agent/ai`. MIT licensed. Node.js 20 or later.
 
-Install with `npm install -g @pure-agent/code`, then run `pure` in a project.
+Install with `npm install -g https://github.com/pixelieee/pure-agent/releases/latest/download/pure.tgz`, then run `pure` in a project.
 
 ## Docs
 

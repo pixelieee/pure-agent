@@ -11,9 +11,12 @@
 ## Install
 
 ```sh
-npm install -g @pure-agent/code
+npm install -g https://github.com/pixelieee/pure-agent/releases/latest/download/pure.tgz
 pure --help
 ```
+
+This is the latest [release](https://github.com/pixelieee/pure-agent/releases), one file with everything it
+needs. For a given version, replace `latest/download` with `download/v0.1.0` (the tag).
 
 ## Build from source
 
