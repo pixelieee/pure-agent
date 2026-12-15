@@ -230,6 +230,20 @@ describe("responses provider", () => {
     }
   });
 
+  test("does not retry if the socket breaks after response.completed", async () => {
+    const stub = await stubServer(() => ({ sse: textTurn("done"), cut: true }));
+    try {
+      const events = [];
+      const r = await new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("x", { onEvent: (e) => events.push(e.event) });
+      assert.equal(r.stopReason, "end_turn");
+      assert.equal(r.result, "done");
+      assert.equal(stub.requests.length, 1);
+      assert.equal(events.filter((e) => e.type === "retry").length, 0);
+    } finally {
+      await stub.close();
+    }
+  });
+
   test("an incomplete response stops at max_tokens; a failed one is an error", async () => {
     const incomplete = ev("response.incomplete", {
       response: { id: "resp_2", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [], usage },
