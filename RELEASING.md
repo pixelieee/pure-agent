@@ -42,8 +42,8 @@ pre-release on GitHub.
 `node scripts/standalone.mjs [out-dir]`, after `npm run build`, writes `pure-X.Y.Z.tgz` (default
 `dist-standalone/`): `@pure-agent/code` with the workspace packages it uses and every third-party dependency,
 at the versions `package-lock.json` pins, bundled inside. It installs offline and needs nothing from npm, so a
-release does not wait for the npm organization. CI builds it and installs it into an empty prefix on Linux,
-macOS and Windows on every pull request.
+release does not wait for the npm organization. CI builds it and installs it into an empty prefix on Linux
+and Windows on every pull request.
 
 ## One-time setup
 
