@@ -21,11 +21,19 @@ describe("config files", () => {
     const home = tmp();
     const cwd = tmp();
     const warnings = [];
-    write(userConfigFile(home), { provider: "ark", model: "deepseek-v4-pro", effort: "low", theme: "light", colour: "red", mode: "yolo" });
+    write(userConfigFile(home), {
+      provider: "ark",
+      model: "deepseek-v4-pro",
+      effort: "low",
+      preset: "core",
+      theme: "light",
+      colour: "red",
+      mode: "yolo",
+    });
     write(path.join(cwd, ".pure", "config.json"), { model: "glm-5.4", mode: "plan" });
     assert.deepEqual(
       loadConfig(home, cwd, (w) => warnings.push(w)),
-      { provider: "ark", model: "glm-5.4", effort: "low", theme: "light", mode: "plan" },
+      { provider: "ark", model: "glm-5.4", effort: "low", preset: "core", theme: "light", mode: "plan" },
     );
     assert.equal(warnings.length, 2);
     assert.match(warnings.join("\n"), /unknown setting "colour"[\s\S]*bad value for "mode"/);
@@ -73,14 +81,18 @@ describe("config files", () => {
   });
 });
 
-// A fake Messages API that records the model of each request.
+// A fake Messages API that records the model and the tool names of each request.
 const seen = [];
+const seenTools = [];
 let baseURL;
 const server = http.createServer((req, res) => {
   let body = "";
   req.on("data", (d) => (body += d));
   req.on("end", () => {
-    seen.push(JSON.parse(body).model);
+    const request = JSON.parse(body);
+    seen.push(request.model);
+    // "skill" comes and goes with the machine's ~/.agents/skills, which these runs don't isolate.
+    seenTools.push((request.tools ?? []).map((t) => t.name).filter((n) => n !== "skill"));
     const events = [
       {
         type: "message_start",
@@ -133,7 +145,7 @@ const run = (args, home, cwd, extra = {}) =>
     });
     let stderr = "";
     child.stderr.on("data", (d) => (stderr += d));
-    child.on("close", (status) => resolve({ status, stderr, model: seen.at(-1) }));
+    child.on("close", (status) => resolve({ status, stderr, model: seen.at(-1), tools: seenTools.at(-1) }));
   });
 
 describe("precedence: flags > environment > project > user", () => {
@@ -163,6 +175,24 @@ describe("precedence: flags > environment > project > user", () => {
     const r = await run([], home, tmp());
     assert.equal(r.status, 2);
     assert.match(r.stderr, /effort in the config file must be one of/);
+  });
+});
+
+describe("presets", () => {
+  test("core sends only core's tools; code, the default, adds pure's; the flag beats the config file", async () => {
+    const home = tmp();
+    const cwd = tmp();
+    const code = await run([], home, cwd);
+    assert.equal(code.status, 0, code.stderr);
+    assert.deepEqual(code.tools, ["read", "write", "edit", "shell", "agent"]);
+    write(userConfigFile(home), { preset: "core" });
+    const core = await run([], home, cwd);
+    assert.equal(core.status, 0, core.stderr);
+    assert.deepEqual(core.tools, ["read", "write", "edit", "shell"]);
+    assert.deepEqual((await run(["--preset", "code"], home, cwd)).tools, code.tools);
+    const bad = await run(["--preset", "team"], home, cwd);
+    assert.equal(bad.status, 2);
+    assert.match(bad.stderr, /--preset takes core or code \(got "team"\)/);
   });
 });
 

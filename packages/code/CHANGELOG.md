@@ -10,6 +10,9 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- Presets: `--preset core` (or `"preset": "core"` in a settings file) runs pure as `@pure-agent/core` alone, with
+  `read`, `write`, `edit` and `shell`, no sub-agents, no `ask_user` and no MCP servers; `code`, the default, is
+  all of pure. AGENTS.md, skills and hooks apply in both. See `docs/configuration.md#presets`.
 - `docs/what-pure-sends.md`: every text pure adds to the model's context (system prompt, notices, tool
   results it writes, compaction, sub-agents, `/review`, `/btw`), where requests go, and how to see the exact
   request. A test checks its quotes of the prompts in `@pure-agent/code` against the code.

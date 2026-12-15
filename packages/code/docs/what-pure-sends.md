@@ -103,15 +103,15 @@ the server's words. See [MCP servers](mcp.md).
 ## Tool definitions
 
 Each request declares the tools the model may call: name, description and input schema. With no `--tools`
-flag they are:
+flag they are (the [preset](configuration.md#presets) is `code` unless set):
 
 | Tool | Present when | Defined in |
 |---|---|---|
 | `read`, `write`, `edit`, `shell` | Always (`--tools` chooses others) | `packages/core/src/tools/` |
-| `agent` | `--tools` is not given | `packages/code/src/session/agents.ts` |
-| `ask_user` | `--tools` is not given and someone can answer: a terminal on both ends (the TUI, `--plain`, a one-shot run in a terminal) or `--rpc` | `packages/code/src/session/ask-user.ts` |
+| `agent` | The `code` preset, and `--tools` is not given | `packages/code/src/session/agents.ts` |
+| `ask_user` | The `code` preset, `--tools` is not given, and someone can answer: a terminal on both ends (the TUI, `--plain`, a one-shot run in a terminal) or `--rpc` | `packages/code/src/session/ask-user.ts` |
 | `skill` | A skill the model may load exists | `packages/core/src/skills.ts` |
-| `tool_search`, `tool_call` | An MCP server is configured | `packages/core/src/deferred.ts` |
+| `tool_search`, `tool_call` | The `code` preset, `--tools` is not given, and an MCP server is configured | `packages/core/src/deferred.ts` |
 | `structured_output` | `--json-schema` was given | `packages/core/src/agent.ts` |
 
 `/tools` lists the declared tools with their permission and the first line of each description.
