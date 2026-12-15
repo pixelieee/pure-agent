@@ -74,6 +74,8 @@ Not yet published.
 
 ### Changed
 
+- The default system prompt drops "Work until the task is done, and verify your work when you can." and keeps
+  "Be concise.": it was coaching, not a fact the model needs.
 - Model providers, message types and the model catalog moved to `@pure-agent/ai`; core re-exports only
   `DEFAULT_MODEL` (#72, #74).
 

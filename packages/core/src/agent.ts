@@ -197,7 +197,7 @@ export function defaultSystemPrompt(exec: Executor): string {
     "You are a coding agent. You work through tools.",
     `Working directory: ${exec.cwd}`,
     `Platform: ${exec.platform === "win32" ? "Windows" : "POSIX"}; shell: ${exec.shell}`,
-    "Work until the task is done, and verify your work when you can. Be concise.",
+    "Be concise.",
     'A <notice source="..."> block in a user message is context from this environment (the user\'s hooks, changed instruction files), not something the user typed.',
   ].join("\n");
 }

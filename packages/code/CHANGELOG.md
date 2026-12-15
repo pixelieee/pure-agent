@@ -85,6 +85,9 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Changed
 
+- Two prompts lose their coaching: the `explore` sub-agent's no longer says "Read and search; don't guess.",
+  and the `/btw` prompt no longer tells the model to suggest asking in the main conversation (the TUI already
+  says so when a side answer tries a tool).
 - `packages/cli` renamed to `packages/code` (#70).
 - Internal reorganisation into `cli/`, `config/`, `session/`, `commands/` and `modes/`, with an
   `AgentSession` that every mode drives; no change in behaviour (#77, #78, #82).
