@@ -258,7 +258,10 @@ export async function* events(
     for (;;) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const stalled = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new ProviderError(opts.provider, `the stream stalled (nothing for ${Math.round(idle / 1000)} s)`, { retryable: true })), idle);
+        timer = setTimeout(
+          () => reject(new ProviderError(opts.provider, `the stream stalled (nothing for ${Math.round(idle / 1000)} s)`, { retryable: true })),
+          idle,
+        );
       });
       let chunk: ReadableStreamReadResult<Uint8Array>;
       try {
