@@ -8,7 +8,7 @@ import { ResponsesProvider } from "./providers/responses.js";
 
 export type Env = Record<string, string | undefined>;
 
-export const PROVIDERS = ["anthropic", "openai", "ark", "openai-compatible"] as const;
+export const PROVIDERS = ["anthropic", "openai", "openai-compatible"] as const;
 /** A built-in provider. */
 export type BuiltinProvider = (typeof PROVIDERS)[number];
 /** A built-in provider, or one the user added (`CustomProviders`). */
@@ -29,9 +29,6 @@ export type CustomProviders = Record<string, CustomProvider>;
 
 const custom = (name: string, providers?: CustomProviders): CustomProvider | undefined =>
   providers && !isBuiltin(name) && Object.hasOwn(providers, name) ? providers[name] : undefined;
-
-/** Volcengine Ark's own endpoint, when ARK_BASE_URL is not set. */
-export const ARK_DEFAULT_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3";
 
 export const isBuiltin = (s: string | undefined): s is BuiltinProvider => PROVIDERS.includes(s as BuiltinProvider);
 /** A built-in provider's name, or a custom one's. */
@@ -69,11 +66,6 @@ export function createProvider(name: ProviderName, env: Env, providers?: CustomP
     case "openai":
       if (!env.OPENAI_API_KEY) throw new Error("the openai provider needs OPENAI_API_KEY");
       return new ResponsesProvider({ apiKey: env.OPENAI_API_KEY, ...(env.OPENAI_BASE_URL ? { baseURL: env.OPENAI_BASE_URL } : {}) });
-    case "ark": {
-      const apiKey = env.ARK_API_KEY || env.VOLCENGINE_API_KEY;
-      if (!apiKey) throw new Error("the ark provider needs ARK_API_KEY (or VOLCENGINE_API_KEY)");
-      return new ChatProvider({ name: "ark", baseURL: env.ARK_BASE_URL || ARK_DEFAULT_BASE_URL, apiKey });
-    }
     case "openai-compatible":
       if (!env.OPENAI_BASE_URL) throw new Error("the openai-compatible provider needs OPENAI_BASE_URL (and usually OPENAI_API_KEY)");
       return new ChatProvider({ baseURL: env.OPENAI_BASE_URL, apiKey: env.OPENAI_API_KEY });
@@ -85,7 +77,6 @@ export function createProvider(name: ProviderName, env: Env, providers?: CustomP
 export function hasKey(name: ProviderName, env: Env, providers?: CustomProviders): boolean {
   const spec = custom(name, providers);
   if (spec) return !spec.keyEnv || !!env[spec.keyEnv];
-  if (name === "ark") return !!(env.ARK_API_KEY || env.VOLCENGINE_API_KEY);
   if (name === "openai" || name === "openai-compatible") return !!env.OPENAI_API_KEY;
   return true;
 }
@@ -93,7 +84,6 @@ export function hasKey(name: ProviderName, env: Env, providers?: CustomProviders
 /** Where requests go, for display: a variable's name for keyed hosts, never a private URL. */
 export function endpointLabel(name: ProviderName, env: Env, providers?: CustomProviders): string | undefined {
   if (custom(name, providers)) return `providers.${name} in config.json`;
-  if (name === "ark") return env.ARK_BASE_URL ? "$ARK_BASE_URL" : ARK_DEFAULT_BASE_URL;
   if (name === "openai") return env.OPENAI_BASE_URL ? "$OPENAI_BASE_URL" : "api.openai.com";
   if (name === "openai-compatible") return "$OPENAI_BASE_URL";
   return undefined;

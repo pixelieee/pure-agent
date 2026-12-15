@@ -63,7 +63,7 @@ The package was called `packages/cli` until #70.
 - A live slash-command menu and the session commands (#21).
 - A warning when credentials are missing; Anthropic-compatible endpoints and compatible mode (#22).
 - The ASCII portrait on the start screen (#23).
-- OpenAI and Volcengine Ark as providers, chosen with `--provider`, a prefix on `-m`, or the keys that are
+- OpenAI and OpenAI-compatible hosts as providers, chosen with `--provider`, a prefix on `-m`, or the keys that are
   set (#32).
 - Interactive sessions on the full-screen TUI (#42).
 - Saved sessions, continued with `-c`, `--resume` and `/resume` (#47).

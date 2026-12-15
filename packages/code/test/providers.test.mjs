@@ -1,4 +1,4 @@
-// Choosing a provider and model in the CLI, and runs through Ark-style and OpenAI-style stubs. No network.
+// Choosing a provider and model in the CLI, and runs through Chat Completions and Responses stubs. No network.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -18,60 +18,60 @@ const { groupModels, modelLines, selectProvider, tokens } = await import("file:/
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
 
 describe("provider selection", () => {
-  const ark = { ARK_API_KEY: "k", ARK_BASE_URL: "https://gw.example/v1" };
+  // A host's own key variable: pure reads OPENAI_* and the custom providers' keyEnv, nothing vendor-specific.
+  const vendor = { DEEPSEEK_API_KEY: "k", DEEPSEEK_BASE_URL: "https://gw.example/v1" };
   const pick = (flags, env, anthropic = false) => {
     const s = selectProvider(flags, env, anthropic);
     return `${s.provider} ${s.model} (${s.why})`;
   };
 
-  test("with no choice, credentials decide: Anthropic, then Ark, then OpenAI", () => {
-    assert.equal(pick({}, { ...ark, OPENAI_API_KEY: "o" }, true), "anthropic claude-opus-5-5 (Anthropic credentials)");
-    assert.equal(pick({}, { ...ark, OPENAI_API_KEY: "o" }), "ark deepseek-v4-pro (ARK_API_KEY)");
-    // ARK_BASE_URL is optional: Volcengine's own endpoint is the default.
-    assert.equal(pick({}, { ARK_API_KEY: "k", OPENAI_API_KEY: "o" }), "ark deepseek-v4-pro (ARK_API_KEY)");
-    assert.equal(endpointLabel("ark", {}), "https://ark.cn-beijing.volces.com/api/v3");
+  test("with no choice, credentials decide: Anthropic, then OpenAI, then the default", () => {
+    assert.equal(pick({}, { ...vendor, OPENAI_API_KEY: "o" }, true), "anthropic claude-opus-5-5 (Anthropic credentials)");
+    assert.equal(pick({}, { ...vendor, OPENAI_API_KEY: "o" }), "openai gpt-6.3-astra (OPENAI_API_KEY)");
+    // A vendor's own key alone selects nothing special: it falls through to the default.
+    assert.equal(pick({}, vendor), "anthropic claude-opus-5-5 (default)");
     assert.equal(pick({}, { OPENAI_API_KEY: "o" }), "openai gpt-6.3-astra (OPENAI_API_KEY)");
     assert.equal(pick({}, {}), "anthropic claude-opus-5-5 (default)");
   });
 
   test("flags beat the environment, and -m can carry the provider", () => {
-    const env = { ...ark, OPENAI_API_KEY: "o", PURE_PROVIDER: "ark", PURE_MODEL: "kimi-k3" };
-    // An unprefixed PURE_MODEL is for the provider the environment picks (ark here), not for --provider openai.
+    const env = { OPENAI_API_KEY: "o", OPENAI_BASE_URL: "https://gw.example/v1", PURE_PROVIDER: "openai-compatible", PURE_MODEL: "kimi-k3" };
+    // An unprefixed PURE_MODEL is for the provider the environment picks (openai-compatible here), not for --provider openai.
     assert.equal(pick({ provider: "openai" }, env, true), "openai gpt-6.3-astra (--provider)");
-    assert.equal(pick({ provider: "ark" }, env, true), "ark kimi-k3 (--provider)");
+    assert.equal(pick({ provider: "openai-compatible" }, env, true), "openai-compatible kimi-k3 (--provider)");
     assert.equal(pick({ provider: "openai" }, { OPENAI_API_KEY: "o", PURE_MODEL: "gpt-4.1" }), "openai gpt-4.1 (--provider)");
     assert.equal(pick({ model: "openai/gpt-6.2-sol" }, env, true), "openai gpt-6.2-sol (-m openai/…)");
-    assert.equal(pick({}, env, true), "ark kimi-k3 (PURE_PROVIDER)");
-    assert.equal(pick({}, { PURE_MODEL: "ark/glm-5.4" }, true), "ark glm-5.4 (PURE_MODEL ark/…)");
+    assert.equal(pick({}, env, true), "openai-compatible kimi-k3 (PURE_PROVIDER)");
+    assert.equal(pick({}, { PURE_MODEL: "openai-compatible/glm-5.4" }, true), "openai-compatible glm-5.4 (PURE_MODEL openai-compatible/…)");
     // A PURE_MODEL for another provider doesn't leak into this one.
-    assert.equal(pick({ provider: "openai" }, { PURE_MODEL: "ark/glm-5.4" }), "openai gpt-6.3-astra (--provider)");
+    assert.equal(pick({ provider: "openai" }, { PURE_MODEL: "openai-compatible/glm-5.4" }), "openai gpt-6.3-astra (--provider)");
     // Only a known provider name is a prefix: gateway ids keep their slashes.
-    assert.equal(pick({ model: "ark/volcengine/glm-5.4" }, {}), "ark volcengine/glm-5.4 (-m ark/…)");
-    assert.deepEqual(splitModel("volcengine/glm-5.4"), { model: "volcengine/glm-5.4" });
+    assert.equal(pick({ model: "openai-compatible/openrouter/glm-5.4" }, {}), "openai-compatible openrouter/glm-5.4 (-m openai-compatible/…)");
+    assert.deepEqual(splitModel("openrouter/glm-5.4"), { model: "openrouter/glm-5.4" });
     assert.equal(pick({ model: "opus" }, {}, true), "anthropic opus (Anthropic credentials)");
   });
 
   test("unknown or conflicting providers, and missing settings, are errors", () => {
-    assert.throws(() => selectProvider({ provider: "gemini" }, {}, false), /--provider must be one of anthropic, openai, ark, openai-compatible/);
+    assert.throws(() => selectProvider({ provider: "gemini" }, {}, false), /--provider must be one of anthropic, openai, openai-compatible \(/);
     assert.throws(() => selectProvider({}, { PURE_PROVIDER: "x" }, false), /PURE_PROVIDER must be one of/);
-    assert.throws(() => selectProvider({ provider: "ark", model: "openai/x" }, {}, false), /name different providers/);
-    assert.throws(() => createProvider("ark", {}), /needs ARK_API_KEY/);
+    assert.throws(() => selectProvider({ provider: "openai-compatible", model: "openai/x" }, {}, false), /name different providers/);
     assert.throws(() => createProvider("openai", {}), /needs OPENAI_API_KEY/);
     assert.throws(() => createProvider("openai-compatible", {}), /needs OPENAI_BASE_URL/);
     assert.equal(selectProvider({ provider: "openai-compatible" }, {}, false).model, undefined);
   });
 
   test("the endpoint is shown by variable name, never as the private URL", () => {
-    assert.equal(endpointLabel("ark", { ARK_BASE_URL: "https://secret.example/v1" }), "$ARK_BASE_URL");
+    assert.equal(endpointLabel("openai", { OPENAI_BASE_URL: "https://secret.example/v1" }), "$OPENAI_BASE_URL");
+    assert.equal(endpointLabel("openai-compatible", { OPENAI_BASE_URL: "https://secret.example/v1" }), "$OPENAI_BASE_URL");
     assert.equal(endpointLabel("openai", {}), "api.openai.com");
   });
 
   test("model lists group by family with context window and efforts", () => {
     const models = [
-      { id: "kimi-k3", provider: "ark", family: "kimi", contextWindow: 1048576, efforts: ["low", "high", "max"] },
-      { id: "deepseek-v4-pro", provider: "ark", family: "deepseek", contextWindow: 1048576, efforts: ["low", "high", "max"] },
-      { id: "volcengine/deepseek-v4.1-flash", provider: "ark", family: "deepseek", contextWindow: 262144 },
-      { id: "MiniMax-M3", provider: "ark", family: "minimax", contextWindow: 1000000 },
+      { id: "kimi-k3", provider: "openai-compatible", family: "kimi", contextWindow: 1048576, efforts: ["low", "high", "max"] },
+      { id: "deepseek-v4-pro", provider: "openai-compatible", family: "deepseek", contextWindow: 1048576, efforts: ["low", "high", "max"] },
+      { id: "openrouter/deepseek-v4.1-flash", provider: "openai-compatible", family: "deepseek", contextWindow: 262144 },
+      { id: "MiniMax-M3", provider: "openai-compatible", family: "minimax", contextWindow: 1000000 },
     ];
     assert.deepEqual(
       groupModels(models).map((g) => [g.family, g.models.length]),
@@ -84,7 +84,7 @@ describe("provider selection", () => {
     assert.deepEqual(modelLines(models, "deepseek-v4-pro"), [
       "deepseek",
       "* deepseek-v4-pro                 1M context · effort low/high/max",
-      "  volcengine/deepseek-v4.1-flash  256k context",
+      "  openrouter/deepseek-v4.1-flash  256k context",
       "kimi",
       "  kimi-k3                         1M context · effort low/high/max",
       "minimax",
@@ -109,9 +109,6 @@ function run(args, env) {
     ANTHROPIC_BASE_URL: "",
     ANTHROPIC_CONFIG_DIR: tmp(),
     ANTHROPIC_PROFILE: "",
-    ARK_API_KEY: "",
-    ARK_BASE_URL: "",
-    VOLCENGINE_API_KEY: "",
     OPENAI_API_KEY: "",
     OPENAI_BASE_URL: "",
     PURE_PROVIDER: "",
@@ -151,7 +148,7 @@ describe("custom providers", () => {
   };
 
   test("are chosen by name, with their own default model", () => {
-    assert.deepEqual(providerNames(providers), ["anthropic", "openai", "ark", "openai-compatible", "local", "corp", "relay"]);
+    assert.deepEqual(providerNames(providers), ["anthropic", "openai", "openai-compatible", "local", "corp", "relay"]);
     assert.deepEqual(selectProvider({ provider: "local" }, {}, false, providers), { provider: "local", model: "qwen3", why: "--provider" });
     assert.deepEqual(selectProvider({ model: "corp/gpt-z" }, {}, false, providers), { provider: "corp", model: "gpt-z", why: "-m corp/…" });
     assert.deepEqual(selectProvider({}, { PURE_PROVIDER: "relay" }, false, providers).model, "claude-x");
@@ -198,7 +195,7 @@ describe("custom providers", () => {
 });
 
 describe("cli with other providers", () => {
-  test("Ark is chosen from ARK_API_KEY and ARK_BASE_URL and gets a Chat Completions request", async () => {
+  test("-m openai-compatible/<id> sends a Chat Completions request to OPENAI_BASE_URL with OPENAI_API_KEY", async () => {
     const chunk = (d, extra = {}) => ({
       id: "c",
       object: "chat.completion.chunk",
@@ -206,16 +203,17 @@ describe("cli with other providers", () => {
       choices: [{ index: 0, delta: d, ...extra }],
     });
     const stub = await stubServer(() => ({
-      sse: [chunk({ reasoning_content: "ok" }), chunk({ content: "hello from ark" }), chunk({}, { finish_reason: "stop" }), "[DONE]"],
+      sse: [chunk({ reasoning_content: "ok" }), chunk({ content: "hello from the host" }), chunk({}, { finish_reason: "stop" }), "[DONE]"],
     }));
     try {
-      const r = await run(["-j", "-C", tmp(), "hi"], { ARK_API_KEY: "ark-test", ARK_BASE_URL: stub.url, OPENAI_API_KEY: "openai-test" });
+      const env = { OPENAI_API_KEY: "compat-test", OPENAI_BASE_URL: stub.url };
+      const r = await run(["-j", "-C", tmp(), "-m", "openai-compatible/deepseek-v4-pro", "hi"], env);
       assert.equal(r.code, 0, r.err);
       const [req] = stub.requests;
       assert.equal(req.url, "/v1/chat/completions");
-      assert.equal(req.headers.authorization, "Bearer ark-test");
+      assert.equal(req.headers.authorization, "Bearer compat-test");
       assert.equal(req.body.model, "deepseek-v4-pro");
-      assert.equal(r.events.find((e) => e.event?.type === "done").event.result, "hello from ark");
+      assert.equal(r.events.find((e) => e.event?.type === "done").event.result, "hello from the host");
     } finally {
       await stub.close();
     }
@@ -228,7 +226,8 @@ describe("cli with other providers", () => {
     };
     const stub = await stubServer(() => ({ sse: [{ type: "response.output_text.delta", output_index: 0, delta: "hello from openai" }, done] }));
     try {
-      const env = { ARK_API_KEY: "ark-test", ARK_BASE_URL: "http://127.0.0.1:9/v1", OPENAI_API_KEY: "openai-test", OPENAI_BASE_URL: stub.url };
+      // Anthropic credentials would pick Anthropic; the prefix on -m wins.
+      const env = { ANTHROPIC_API_KEY: "a", ANTHROPIC_BASE_URL: "http://127.0.0.1:9", OPENAI_API_KEY: "openai-test", OPENAI_BASE_URL: stub.url };
       const r = await run(["-j", "-C", tmp(), "-m", "openai/gpt-x", "hi"], env);
       assert.equal(r.code, 0, r.err);
       assert.equal(stub.requests[0].url, "/v1/responses");
@@ -289,11 +288,24 @@ describe("cli with other providers", () => {
 
   test("an API error names the provider and the variable to check, not the URL", async () => {
     const stub = await stubServer(() => ({ status: 401, body: "Consumer authentication failed.", headers: { "content-type": "text/plain" } }));
+    const home = tmp();
+    fs.writeFileSync(
+      path.join(home, "config.json"),
+      JSON.stringify({ providers: { compat: { api: "chat", baseURL: stub.url, keyEnv: "COMPAT_KEY", model: "m" } } }),
+    );
     try {
-      const r = await run(["-j", "-C", tmp(), "--provider", "ark", "hi"], { ARK_API_KEY: "bad", ARK_BASE_URL: stub.url });
+      // A custom provider names its own key variable.
+      let r = await run(["-j", "-C", tmp(), "--provider", "compat", "hi"], { PURE_HOME: home, COMPAT_KEY: "bad" });
       assert.equal(r.code, 1);
-      const error = r.events.find((e) => e.type === "error");
-      assert.equal(error.message, "ark: 401 Consumer authentication failed. — check ARK_API_KEY");
+      assert.equal(r.events.find((e) => e.type === "error").message, "compat: 401 Consumer authentication failed. — check COMPAT_KEY");
+      // The generic host names OPENAI_API_KEY.
+      r = await run(["-j", "-C", tmp(), "-m", "openai-compatible/m", "hi"], { OPENAI_API_KEY: "bad", OPENAI_BASE_URL: stub.url });
+      assert.equal(r.code, 1);
+      assert.equal(r.events.find((e) => e.type === "error").message, "openai-compatible: 401 Consumer authentication failed. — check OPENAI_API_KEY");
+      assert.ok(
+        r.events.every((e) => !JSON.stringify(e).includes(stub.url)),
+        "no URL",
+      );
     } finally {
       await stub.close();
     }

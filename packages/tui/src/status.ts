@@ -60,7 +60,7 @@ export function hints(pairs: [string, string][], { theme: t, glyphs: g }: Look):
 
 /**
  * One row: `? for shortcuts` or `⠹ Working 12s · esc to interrupt` on the left; on the right
- * `ask · ark/model · high · ctx 12% · 14.3k tok · $0.04`, items dropping from the right as the width shrinks.
+ * `ask · openai/model · high · ctx 12% · 14.3k tok · $0.04`, items dropping from the right as the width shrinks.
  */
 export function statusLine(s: StatusInfo, width: number, look: Look): string {
   const { theme: t, glyphs: g } = look;

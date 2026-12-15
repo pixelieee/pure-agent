@@ -36,7 +36,7 @@ export class ContextOverflowError extends ProviderError {
 
 export const isContextOverflow = (err: unknown): err is ContextOverflowError => err instanceof ContextOverflowError;
 
-/** How APIs say a request is too long: Anthropic, OpenAI, and OpenAI-compatible hosts (Ark, MiniMax, Kimi, ...). */
+/** How APIs say a request is too long: Anthropic, OpenAI, and OpenAI-compatible hosts (MiniMax, Kimi, ...). */
 const PATTERNS = [
   /prompt is too long/i,
   /exceeds the context window/i,

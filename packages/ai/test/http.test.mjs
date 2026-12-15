@@ -7,7 +7,7 @@ import { ProviderError } from "@pure-agent/ai";
 import { events, send, warm } from "../dist/providers/http.js";
 import { stubServer } from "../../../test/helpers.mjs";
 
-const opts = (baseURL, o = {}) => ({ provider: "ark", baseURL, apiKey: "test-key", retryBaseMs: 1, ...o });
+const opts = (baseURL, o = {}) => ({ provider: "compat", baseURL, apiKey: "test-key", retryBaseMs: 1, ...o });
 const ctx = (log = []) => ({ signal: new AbortController().signal, emit: (e) => log.push(e) });
 const collect = async (o, res) => {
   const out = [];
@@ -72,7 +72,7 @@ describe("http transport", () => {
     const stub = await stubServer(() => ({ status: 502, body: "Bad Gateway", headers: { "content-type": "text/plain" } }));
     try {
       const log = [];
-      await assert.rejects(send(opts(stub.url, { maxRetries: 2 }), "/x", { body: {} }, ctx(log)), { message: "ark: 502 Bad Gateway" });
+      await assert.rejects(send(opts(stub.url, { maxRetries: 2 }), "/x", { body: {} }, ctx(log)), { message: "compat: 502 Bad Gateway" });
       assert.equal(stub.requests.length, 3);
       assert.equal(log.length, 2);
     } finally {
@@ -85,7 +85,7 @@ describe("http transport", () => {
     await stub.close(); // nothing listens there now
     const log = [];
     await assert.rejects(send(opts(stub.url, { maxRetries: 1 }), "/x", { body: {} }, ctx(log)), (e) => {
-      assert.match(e.message, /^ark: cannot connect \(ECONNREFUSED\)/);
+      assert.match(e.message, /^compat: cannot connect \(ECONNREFUSED\)/);
       assert.ok(!e.message.includes("127.0.0.1"));
       assert.equal(e.retryable, undefined); // a refused port won't clear: the turn is not sent again
       return true;
@@ -99,7 +99,7 @@ describe("http transport", () => {
     try {
       const url = `http://127.0.0.1:${server.address().port}/v1`;
       await assert.rejects(send(opts(url, { maxRetries: 1 }), "/x", { body: {} }, ctx()), (e) => {
-        assert.match(e.message, /^ark: cannot connect \((ECONNRESET|UND_ERR_SOCKET)\)/);
+        assert.match(e.message, /^compat: cannot connect \((ECONNRESET|UND_ERR_SOCKET)\)/);
         assert.equal(e.retryable, true);
         return true;
       });
@@ -119,9 +119,9 @@ describe("http transport", () => {
           },
     );
     try {
-      await assert.rejects(send(opts(stub.url), "/x", { body: {} }, ctx()), { message: "ark: 401 Consumer authentication failed.", status: 401 });
+      await assert.rejects(send(opts(stub.url), "/x", { body: {} }, ctx()), { message: "compat: 401 Consumer authentication failed.", status: 401 });
       await assert.rejects(send(opts(stub.url), "/x", { body: {} }, ctx()), {
-        message: "ark: 404 The requested model does not exist.",
+        message: "compat: 404 The requested model does not exist.",
         code: "model_not_found",
       });
     } finally {
@@ -171,7 +171,7 @@ describe("http transport", () => {
     const script = (use) => `
       import { useEnvProxy, send } from ${JSON.stringify(mod)};
       const on = ${use} ? useEnvProxy() : false;
-      const o = { provider: "ark", baseURL: "http://pure-test.invalid/v1", maxRetries: 0 };
+      const o = { provider: "compat", baseURL: "http://pure-test.invalid/v1", maxRetries: 0 };
       try { const res = await send(o, "/models", { method: "GET" }, { signal: new AbortController().signal, emit() {} }); console.log(JSON.stringify({ on, body: await res.json() })); }
       catch (e) { console.log(JSON.stringify({ on, error: e.message })); }`;
     const env = { ...process.env, HTTP_PROXY: proxyURL, HTTPS_PROXY: proxyURL, NO_PROXY: "", NODE_USE_ENV_PROXY: "" };
@@ -184,7 +184,7 @@ describe("http transport", () => {
       );
     try {
       const off = await run(false);
-      assert.match(off.error, /^ark: cannot connect .*NODE_USE_ENV_PROXY=1/);
+      assert.match(off.error, /^compat: cannot connect .*NODE_USE_ENV_PROXY=1/);
       const on = await run(true);
       if (!on.on) return; // this Node has no http.setGlobalProxyFromEnv (before 24)
       assert.deepEqual(on.body, { via: "proxy" }, on.error);
@@ -227,7 +227,7 @@ describe("http transport", () => {
     const start = Date.now();
     try {
       const tlsOpts = opts(`https://127.0.0.1:${silent.address().port}`, { connectTimeoutMs: 150, maxRetries: 1 });
-      await assert.rejects(send(tlsOpts, "/x", { body: {} }, ctx(log)), /^ProviderError: ark: cannot connect \(CONNECT_TIMEOUT\)/);
+      await assert.rejects(send(tlsOpts, "/x", { body: {} }, ctx(log)), /^ProviderError: compat: cannot connect \(CONNECT_TIMEOUT\)/);
       assert.equal(log.length, 1);
       assert.ok(Date.now() - start < 5000);
       await warm(tlsOpts); // never throws
@@ -240,7 +240,7 @@ describe("http transport", () => {
     const hang = await stubServer(() => ({ hang: true }));
     try {
       const o = opts(hang.url, { idleTimeoutMs: 100 });
-      await assert.rejects(collect(o, await send(o, "/x", { body: {} }, ctx())), /ark: the stream stalled/);
+      await assert.rejects(collect(o, await send(o, "/x", { body: {} }, ctx())), /compat: the stream stalled/);
     } finally {
       await hang.close();
     }
@@ -252,7 +252,7 @@ describe("http transport", () => {
         (async () => {
           for await (const ev of events(o, await send(o, "/x", { body: {} }, ctx()), new AbortController().signal)) seen.push(ev);
         })(),
-        /ark: the stream broke off/,
+        /compat: the stream broke off/,
       );
       assert.deepEqual(seen, [{ data: '{"x":1}' }]);
     } finally {

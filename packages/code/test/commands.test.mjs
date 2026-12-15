@@ -45,7 +45,7 @@ describe("slash commands", () => {
   });
 
   test("parsing a submitted line", () => {
-    assert.deepEqual(parseLine("  /model  ark-code-latest "), { kind: "command", name: "model", arg: "ark-code-latest" });
+    assert.deepEqual(parseLine("  /model  deepseek-v4-pro "), { kind: "command", name: "model", arg: "deepseek-v4-pro" });
     assert.deepEqual(parseLine("/HELP"), { kind: "command", name: "help", arg: "" });
     assert.deepEqual(parseLine("/quit"), { kind: "command", name: "exit", arg: "" }, "an alias runs its command");
     assert.deepEqual(parseLine("/clear"), { kind: "command", name: "new", arg: "" });

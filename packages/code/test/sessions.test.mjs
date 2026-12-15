@@ -24,7 +24,7 @@ describe("session store", () => {
   test("save, list newest first, find by number or prefix, load", async () => {
     const home = tmp();
     const store = new SessionStore(home, home);
-    store.save("20261201-0900-aaaa", [user("first   task\nwith lines"), answer("ok"), done], "ark/m", 1);
+    store.save("20261201-0900-aaaa", [user("first   task\nwith lines"), answer("ok"), done], "openai/m", 1);
     await new Promise((r) => setTimeout(r, 5));
     store.save(
       "20261202-0900-bbbb",
@@ -41,13 +41,13 @@ describe("session store", () => {
       "openai/x",
       2,
     );
-    store.save("20261203-0900-cccc", [], "ark/m", 3); // an empty conversation is not saved
+    store.save("20261203-0900-cccc", [], "openai/m", 3); // an empty conversation is not saved
     const list = store.list();
     assert.deepEqual(
       list.map((m) => [m.id, m.title, m.turns, m.model]),
       [
         ["20261202-0900-bbbb", "second", 2, "openai/x"],
-        ["20261201-0900-aaaa", "first task with lines", 1, "ark/m"],
+        ["20261201-0900-aaaa", "first task with lines", 1, "openai/m"],
       ],
     );
     assert.equal(store.find("2")?.id, "20261201-0900-aaaa");
@@ -68,27 +68,27 @@ describe("session store", () => {
   test("a save never overwrites a log changed on disk since this store read or wrote it (#113)", () => {
     const home = tmp();
     const start = [user("start"), answer("ok"), done];
-    new SessionStore(home, home).save("abc12345", start, "ark/m", 1);
+    new SessionStore(home, home).save("abc12345", start, "openai/m", 1);
     // Two processes continue the same session.
     const a = new SessionStore(home, home);
     const b = new SessionStore(home, home);
     a.load("abc12345");
     b.load("abc12345");
-    assert.equal(a.save("abc12345", [...start, user("first window"), answer("ok"), done], "ark/m", 1), true);
-    assert.equal(b.save("abc12345", [...start, user("second window"), answer("ok"), done], "ark/m", 1), false);
+    assert.equal(a.save("abc12345", [...start, user("first window"), answer("ok"), done], "openai/m", 1), true);
+    assert.equal(b.save("abc12345", [...start, user("second window"), answer("ok"), done], "openai/m", 1), false);
     const texts = (log) => log.filter((e) => e.type === "user").map((e) => e.content);
     assert.deepEqual(texts(new SessionStore(home, home).load("abc12345")), ["start", "first window"]);
     assert.equal(new SessionStore(home, home).list()[0].turns, 2, "the sidecar is left alone too");
     // The store's own last write is not a change.
-    assert.equal(a.save("abc12345", [...start, user("first window"), answer("ok"), done, user("more"), done], "ark/m", 1), true);
+    assert.equal(a.save("abc12345", [...start, user("first window"), answer("ok"), done, user("more"), done], "openai/m", 1), true);
     // A change of the same length is still a change.
     const file = a.file("abc12345");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('"more"', '"more"'.toUpperCase()));
-    assert.equal(a.save("abc12345", start, "ark/m", 1), false);
+    assert.equal(a.save("abc12345", start, "openai/m", 1), false);
     // A log this store never read is not overwritten; one that is gone can be written again.
-    assert.equal(new SessionStore(home, home).save("abc12345", start, "ark/m", 1), false);
+    assert.equal(new SessionStore(home, home).save("abc12345", start, "openai/m", 1), false);
     fs.rmSync(file);
-    assert.equal(b.save("abc12345", start, "ark/m", 1), true);
+    assert.equal(b.save("abc12345", start, "openai/m", 1), true);
   });
 
   test("project folders and ids", () => {
@@ -173,9 +173,6 @@ describe("pure -c", () => {
         windowsHide: true,
         env: {
           ...process.env,
-          ARK_API_KEY: "",
-          ARK_BASE_URL: "",
-          VOLCENGINE_API_KEY: "",
           OPENAI_API_KEY: "",
           OPENAI_BASE_URL: "",
           PURE_PROVIDER: "",

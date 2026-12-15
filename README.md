@@ -37,7 +37,7 @@ This installs the `pure` command. To build from source instead, see the [quickst
 ## Use it in 30 seconds
 
 ```sh
-export OPENAI_API_KEY="<your key>"            # or ARK_API_KEY, or ANTHROPIC_API_KEY
+export OPENAI_API_KEY="<your key>"            # or ANTHROPIC_API_KEY
 cd your-project
 pure
 ```

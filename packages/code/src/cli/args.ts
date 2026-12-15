@@ -19,7 +19,7 @@ Options:
   -C, --cwd <dir>            working directory; file access is confined to it (default: current)
   -P, --provider <name>      ${PROVIDERS.join(" | ")} (default: $PURE_PROVIDER, else
                              from the credentials that are set; see below)
-  -m, --model <id>           model id, or <provider>/<id> (openai/gpt-6.2-sol, ark/kimi-k3); for
+  -m, --model <id>           model id, or <provider>/<id> (openai/gpt-6.2-sol, anthropic/opus); for
                              anthropic also opus | sonnet | haiku | fable (default: $PURE_MODEL,
                              $ANTHROPIC_MODEL, or ${Object.entries(DEFAULT_MODELS)
                                .filter(([, m]) => m)
@@ -66,7 +66,7 @@ Options:
       --trust-project-mcp    start this project's MCP servers (.mcp.json) without approval, for this run only
       --compat               Anthropic-compatible endpoint: send standard Messages fields only (no
                              thinking, effort, caching, betas). Also PURE_COMPAT=1; on by itself for
-                             Volcengine Ark, DeepSeek, Moonshot, Zhipu, MiniMax and DashScope hosts
+                             DeepSeek, Moonshot, Zhipu, MiniMax and DashScope hosts
       --no-compat            always send the full request
       --plain                interactive mode as plain lines, without the full-screen input and status line
       --banner               print the start-screen portrait and exit
@@ -84,9 +84,10 @@ With --rpc they are sent as approval_request events.
 Providers and credentials (without --provider, the first one whose credentials are set is used):
   anthropic          ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or a profile from \`ant auth login\`;
                      Anthropic-compatible endpoints: ANTHROPIC_BASE_URL plus ANTHROPIC_AUTH_TOKEN
-  ark                ARK_API_KEY (or VOLCENGINE_API_KEY); ARK_BASE_URL for a gateway (Chat Completions)
   openai             OPENAI_API_KEY, optional OPENAI_BASE_URL (Responses API)
   openai-compatible  OPENAI_BASE_URL and OPENAI_API_KEY (Chat Completions), with -m
+  your own           any other Chat Completions, Responses or Messages host: /provider, or "providers" in
+                     ~/.pure/config.json; chosen by name (-P name, -m name/model)
 HTTPS_PROXY / HTTP_PROXY / NO_PROXY are honoured on Node 24 and later.`;
 
 const OPTIONS = {

@@ -4,7 +4,7 @@
 
 - Node.js 20 or later. Proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`) work out of the box on
   Node 24 and later; see [Providers and models](providers-and-models.md#proxies).
-- An API key for one provider: OpenAI, Volcengine Ark, Anthropic, or any host that speaks the OpenAI Chat
+- An API key for one provider: OpenAI, Anthropic, or any host that speaks the OpenAI Chat
   Completions API.
 - `git`, optional: the `@` file list uses `git ls-files` when the directory is a git work tree.
 
@@ -47,7 +47,6 @@ Set the variable for the provider you use. pure reads it from the environment.
 | Provider | Variable |
 |---|---|
 | OpenAI | `OPENAI_API_KEY` |
-| Volcengine Ark | `ARK_API_KEY` (and `ARK_BASE_URL` if you use your own Ark endpoint or gateway) |
 | Anthropic | `ANTHROPIC_API_KEY`, or a profile from `ant auth login` |
 
 ```sh
@@ -58,14 +57,14 @@ export OPENAI_API_KEY="<your key>"          # bash, zsh: put it in ~/.bashrc or 
 setx OPENAI_API_KEY "<your key>"            # Windows: for your account; open a new terminal after
 ```
 
-With several keys set and no provider chosen, pure picks Anthropic first, then Ark, then OpenAI. Pick one with
+With several keys set and no provider chosen, pure picks Anthropic first, then OpenAI. Pick one with
 `--provider` or `PURE_PROVIDER`; see [Providers and models](providers-and-models.md).
 
 ### No key yet
 
 Start `pure` with no key set and it opens a short setup instead of the prompt:
 
-1. Choose Volcengine Ark, OpenAI or Anthropic.
+1. Choose OpenAI or Anthropic.
 2. Choose how pure gets the key:
    - **I'll set it myself** (recommended): pure prints the command for your platform and quits.
    - **Paste it now, for this session only**: kept in memory, nothing written to disk.

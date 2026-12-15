@@ -383,11 +383,11 @@ const SHEET = [
 ];
 
 describe("tui status line", () => {
-  const info = { mode: "ask", model: "ark/doubao-seed", effort: "high", context: 12, tokens: 14300, cost: 0.04 };
+  const info = { mode: "ask", model: "dev/doubao-seed", effort: "high", context: 12, tokens: 14300, cost: 0.04 };
   test("idle and busy left sides", () => {
-    assert.match(stripAnsi(statusLine(info, 100, plain)), /^\? for shortcuts {2,}ask · ark\/doubao-seed · high · ctx 12% · 14\.3k tok · \$0\.04$/);
+    assert.match(stripAnsi(statusLine(info, 100, plain)), /^\? for shortcuts {2,}ask · dev\/doubao-seed · high · ctx 12% · 14\.3k tok · \$0\.04$/);
     const busy = (w, legacy) => stripAnsi(statusLine({ ...info, keys: legacy ? BUSY_LEGACY : BUSY }, w, plain));
-    assert.match(busy(120), /^enter queue · ctrl\+enter steer · alt\+enter interrupt & send · esc stop {2,}ask · ark\/doubao-seed/);
+    assert.match(busy(120), /^enter queue · ctrl\+enter steer · alt\+enter interrupt & send · esc stop {2,}ask · dev\/doubao-seed/);
     assert.match(busy(79), /^enter queue · ctrl\+enter steer · alt\+enter interrupt & send · esc stop {2,}ask$/);
     assert.match(busy(68), /^enter queue · ctrl\+enter steer · alt\+enter interrupt · esc stop {2,}ask$/);
     assert.match(busy(60), /^enter queue · ctrl\+enter steer · esc stop {2,}ask$/);
@@ -398,9 +398,9 @@ describe("tui status line", () => {
 
   test("items drop from the right as the width shrinks", () => {
     const right = (w) => stripAnsi(statusLine(info, w, plain)).replace(/^\? for shortcuts\s+/, "");
-    assert.equal(right(90), "ask · ark/doubao-seed · high · ctx 12% · 14.3k tok · $0.04");
-    assert.equal(right(70), "ask · ark/doubao-seed · high · ctx 12% · 14.3k tok");
-    assert.equal(right(50), "ask · ark/doubao-seed · high");
+    assert.equal(right(90), "ask · dev/doubao-seed · high · ctx 12% · 14.3k tok · $0.04");
+    assert.equal(right(70), "ask · dev/doubao-seed · high · ctx 12% · 14.3k tok");
+    assert.equal(right(50), "ask · dev/doubao-seed · high");
     assert.equal(right(30), "ask");
     for (const w of [20, 30, 50, 70, 90]) assert.ok(stringWidth(statusLine(info, w, plain)) <= w);
   });
@@ -408,8 +408,8 @@ describe("tui status line", () => {
   test("the mode word and a filling context are coloured", () => {
     assert.match(statusLine({ ...info, mode: "plan" }, 100, dark), /\x1b\[48;2;42;35;66m\x1b\[38;2;195;166;255m plan \x1b\[39m\x1b\[49m/, "a pill");
     assert.match(statusLine(info, 100, dark), /\x1b\[38;2;138;138;138mask\x1b\[39m/, "the default mode is a muted word");
-    assert.match(stripAnsi(statusLine({ ...info, mode: "auto" }, 100, dark)), / {2} auto {2}· ark/);
-    assert.match(stripAnsi(statusLine({ ...info, mode: "auto" }, 100, plain)), /\s{2}auto · ark/, "no tint, no padding");
+    assert.match(stripAnsi(statusLine({ ...info, mode: "auto" }, 100, dark)), / {2} auto {2}· dev/);
+    assert.match(stripAnsi(statusLine({ ...info, mode: "auto" }, 100, plain)), /\s{2}auto · dev/, "no tint, no padding");
     for (const w of [20, 40, 70]) assert.ok(stringWidth(statusLine({ ...info, mode: "accept-edits" }, w, dark)) <= w, String(w));
     assert.match(statusLine({ ...info, context: 90 }, 100, dark), /\x1b\[38;2;255;107;107mctx 90%/);
     assert.match(statusLine({ ...info, context: 65 }, 100, dark), /\x1b\[38;2;229;192;123mctx 65%/);

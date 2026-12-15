@@ -14,7 +14,7 @@ Both are JSON objects with these optional fields:
 
 | Field | Values | Default |
 |---|---|---|
-| `provider` | `anthropic`, `openai`, `ark`, `openai-compatible` | From the credentials that are set |
+| `provider` | `anthropic`, `openai`, `openai-compatible`, or one of your `providers` | From the credentials that are set |
 | `model` | A model id, without the provider prefix | The provider's default |
 | `effort` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | `high` |
 | `preset` | `core`, `code` ([presets](#presets)) | `code` |
@@ -49,7 +49,7 @@ Settings files never hold keys. `/model`, `/effort` and the first-run setup writ
 in a directory with mode 0700 on Linux and macOS); they keep the fields they do not change. pure never
 writes the project file.
 
-A saved `provider` of `ark`, `openai` or `openai-compatible` counts only while that provider's key is
+A saved `provider` of `openai` or `openai-compatible` counts only while that provider's key is
 set, so a key given for one session in the setup does not leave a broken default behind.
 
 A project file comes with the repository. It can set the permission mode, including `auto`; see
@@ -86,7 +86,7 @@ Choose one with `--preset core`, or `"preset": "core"` in a settings file.
 | Flag | Effect |
 |---|---|
 | `-C, --cwd <dir>` | Working directory. File tools are confined to it (default: the current directory) |
-| `-P, --provider <name>` | `anthropic`, `openai`, `ark` or `openai-compatible` |
+| `-P, --provider <name>` | `anthropic`, `openai`, `openai-compatible`, or one of your `providers` |
 | `-m, --model <id>` | Model id, or `<provider>/<id>`; on anthropic also `opus`, `sonnet`, `haiku`, `fable` |
 | `-e, --effort <level>` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
 | `--preset <name>` | `code` (default) or `core`: see [Presets](#presets) |
@@ -143,8 +143,6 @@ A bad flag or value stops pure with exit status 2 and a one-line message, such a
 |---|---|
 | `OPENAI_API_KEY` | `openai`; also `openai-compatible` |
 | `OPENAI_BASE_URL` | Another Responses host for `openai`; the host for `openai-compatible` |
-| `ARK_API_KEY`, `VOLCENGINE_API_KEY` | `ark` |
-| `ARK_BASE_URL` | Your Ark endpoint or gateway (default: Volcengine's) |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` | `anthropic` |
 | `ANTHROPIC_BASE_URL` | An Anthropic-compatible endpoint |
 | `ANTHROPIC_MODEL` | Model for `anthropic` when `-m` and `PURE_MODEL` are unset |

@@ -386,7 +386,7 @@ At the last count:
 ## Provider formats
 
 Messages are kept in the Anthropic Messages format and translated for other APIs. For the OpenAI-style APIs
-(OpenAI, Volcengine Ark, OpenAI-compatible hosts), a tool result's images are moved into the next user message
+(OpenAI, OpenAI-compatible hosts), a tool result's images are moved into the next user message
 after the line `Images from tool result <id>:`, and the tool message shows `[image]` in their place. No other
 text is added in translation.
 
@@ -402,7 +402,7 @@ network connections is:
 
 | What | Where it connects | When |
 |---|---|---|
-| The model provider (`packages/ai`) | The provider's API: `api.anthropic.com` or `ANTHROPIC_BASE_URL`, `api.openai.com` or `OPENAI_BASE_URL`, `ARK_BASE_URL`, or a custom provider's `baseURL` | Every model turn, compaction and `/btw`. The model lists (`GET /models`): when the TUI starts, from each provider that has a key, and on `/model` |
+| The model provider (`packages/ai`) | The provider's API: `api.anthropic.com` or `ANTHROPIC_BASE_URL`, `api.openai.com` or `OPENAI_BASE_URL`, or a custom provider's `baseURL` | Every model turn, compaction and `/btw`. The model lists (`GET /models`): when the TUI starts, from each provider that has a key, and on `/model` |
 | MCP servers (`packages/mcp`) | The servers in your `mcp.json` files: started as local processes, or reached at the URL you gave | When they start, and on each MCP tool call |
 
 Requests to Anthropic go through Anthropic's SDK, which adds a `User-Agent` and `X-Stainless-*` headers
@@ -467,7 +467,7 @@ ANTHROPIC_BASE_URL=http://127.0.0.1:8899 ANTHROPIC_API_KEY=any pure --provider a
 ```
 
 The logged body has `system`, `messages` and `tools` exactly as sent. For the OpenAI-style providers, set
-`OPENAI_BASE_URL` (with `--provider openai`) or `ARK_BASE_URL` instead. To forward requests to the real API
+`OPENAI_BASE_URL` (with `--provider openai`) or a custom provider's `baseURL` instead. To forward requests to the real API
 while recording them, use a recording reverse proxy in the same place.
 
 ### From code

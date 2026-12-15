@@ -21,7 +21,7 @@ history of that code while it lived in core.
 - The `Provider` interface (`sample`, `listModels`, `warm`) and `AnthropicProvider`, with compatible mode for
   Anthropic-compatible endpoints (#28, #22).
 - A fetch transport with retries, backoff, `retry-after`, server-sent events and proxy support (#29).
-- `ChatProvider` for OpenAI-compatible Chat Completions hosts, including Volcengine Ark (#30).
+- `ChatProvider` for OpenAI-compatible Chat Completions hosts (#30).
 - `ResponsesProvider` for the OpenAI Responses API, with reasoning summaries (#31).
 - The model catalog: defaults per provider, Claude aliases, OpenAI context windows (#51) and effort levels
   by model family, with the effort fitted to what the model takes (#52).

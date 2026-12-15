@@ -42,7 +42,6 @@ function effortSpan(levels: string[] = []): string {
 const PROVIDER_LABELS: Record<string, string> = {
   anthropic: "Anthropic",
   openai: "OpenAI",
-  ark: "Ark · Volcengine",
   "openai-compatible": "OpenAI-compatible",
 };
 export const providerLabel = (name: string): string => PROVIDER_LABELS[name] ?? name;

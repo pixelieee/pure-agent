@@ -42,10 +42,17 @@ const MODELS = [
   },
   { id: "gpt-6.1", provider: "openai", name: "GPT-6.1", family: "gpt", contextWindow: 400000, efforts: ["low", "medium", "high", "xhigh"] },
   { id: "gpt-6.1-mini", provider: "openai", name: "GPT-6.1 mini", family: "gpt", contextWindow: 400000, efforts: ["low", "medium", "high"] },
-  { id: "deepseek-v4.1", provider: "ark", name: "DeepSeek V4.1", family: "deepseek", contextWindow: 128000 },
-  { id: "deepseek-v4.1-flash", provider: "ark", name: "DeepSeek V4.1 Flash", family: "deepseek", contextWindow: 128000 },
-  { id: "glm-5", provider: "ark", name: "GLM-5", family: "glm", contextWindow: 200000 },
-  { id: "doubao-seed-2.0", provider: "ark", name: "豆包 Seed 2.0", family: "doubao", contextWindow: 256000, efforts: ["low", "medium", "high"] },
+  { id: "deepseek-v4.1", provider: "openai-compatible", name: "DeepSeek V4.1", family: "deepseek", contextWindow: 128000 },
+  { id: "deepseek-v4.1-flash", provider: "openai-compatible", name: "DeepSeek V4.1 Flash", family: "deepseek", contextWindow: 128000 },
+  { id: "glm-5", provider: "openai-compatible", name: "GLM-5", family: "glm", contextWindow: 200000 },
+  {
+    id: "doubao-seed-2.0",
+    provider: "openai-compatible",
+    name: "豆包 Seed 2.0",
+    family: "doubao",
+    contextWindow: 256000,
+    efforts: ["low", "medium", "high"],
+  },
 ];
 const HOUR = 3600e3;
 const now = Date.now();
