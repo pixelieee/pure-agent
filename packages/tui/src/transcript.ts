@@ -298,6 +298,12 @@ export class Transcript {
         return;
       }
       case "retry": {
+        this.thought?.flush();
+        this.thinking = null;
+        this.reveal?.flush();
+        this.text = "";
+        this.speaking = false;
+        this.out.estimate = 0;
         this.stage = { kind: "sending", since: time };
         // Providers word their own ("retrying (2/4) after 503 busy"): capitalised, not prefixed a second time.
         const reason = String(e.reason).split("\n")[0];

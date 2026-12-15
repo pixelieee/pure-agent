@@ -1,5 +1,6 @@
 // A stream that ends before the protocol says the response is over is an error, not a shorter answer. No network.
 import assert from "node:assert/strict";
+import http from "node:http";
 import { describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
 import { AnthropicProvider, ChatProvider, ProviderError, ResponsesProvider } from "@pure-agent/ai";
@@ -63,6 +64,56 @@ describe("stream end", () => {
     const incomplete = { ...response, incomplete_details: { reason: "max_output_tokens" } };
     const cut = await sample(responses, [delta, { type: "response.incomplete", response: incomplete }]);
     assert.equal(cut.stop_reason, "max_tokens");
+  });
+
+  test("chat and responses: EOF mid-JSON event is incomplete and retryable, while complete EOF events and delimited bad JSON keep their semantics", async () => {
+    const raw = async (make, payload) => {
+      const server = http.createServer((_req, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(payload);
+      });
+      await new Promise((r) => server.listen(0, "127.0.0.1", r));
+      try {
+        return await make(`http://127.0.0.1:${server.address().port}/v1`).sample(req, ctx());
+      } finally {
+        server.closeAllConnections();
+        server.close();
+      }
+    };
+    await assert.rejects(raw(chat, 'data: {"choices":[{"delta":{"content":"par'), truncated("compat"));
+    await assert.rejects(
+      raw(responses, 'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"par'),
+      truncated("openai"),
+    );
+    await assert.rejects(
+      raw(chat, "data: not-json\n\n"),
+      (err) => err instanceof ProviderError && /unexpected stream data/.test(err.message) && err.retryable === undefined,
+    );
+    const chatDone = await raw(
+      chat,
+      `data: ${JSON.stringify(part({ content: "ok" }, { finish_reason: "stop" }))}\n\ndata: ${JSON.stringify({ choices: [], usage })}`,
+    );
+    assert.equal(textOf(chatDone), "ok");
+    assert.equal(chatDone.usage.input_tokens, 5);
+    const respDone = await raw(
+      responses,
+      `event: response.output_text.delta\ndata: ${JSON.stringify(delta)}\n\nevent: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response })}`,
+    );
+    assert.equal(textOf(respDone), "half");
+    await assert.rejects(
+      raw(
+        responses,
+        `event: response.failed\ndata: ${JSON.stringify({ type: "response.failed", response: { error: { code: "server_error", message: "boom" } } })}`,
+      ),
+      (err) => err instanceof ProviderError && err.message === "openai: boom" && err.code === "server_error" && err.retryable === undefined,
+    );
+    await assert.rejects(
+      raw(
+        chat,
+        `data: ${JSON.stringify(part({ tool_calls: [{ index: 0, id: "c1", function: { name: "read", arguments: "{}" } }] }, { finish_reason: "tool_calls" }))}\n\ndata: ${JSON.stringify({ error: { message: "mid-stream fail", code: "err" } })}`,
+      ),
+      (err) => err instanceof ProviderError && err.message === "compat: mid-stream fail" && err.retryable === undefined,
+    );
   });
 
   test("anthropic: a stream without message_stop is an error the loop retries", async () => {

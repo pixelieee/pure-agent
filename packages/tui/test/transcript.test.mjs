@@ -6,10 +6,10 @@ const look = { theme: createTheme("none", 0), glyphs: glyphs("unicode") };
 const key = (name, text) => ({ kind: "key", name, text, ctrl: false, alt: false, shift: false });
 const ch = (c) => key(c, c);
 
-function setup(width = 60) {
+function setup(width = 60, opts = {}) {
   const out = [];
   let now = 0;
-  const t = new Transcript({ look, width: () => width, commit: (rows) => out.push(...rows.map(stripAnsi)), now: () => now });
+  const t = new Transcript({ look, width: () => width, commit: (rows) => out.push(...rows.map(stripAnsi)), now: () => now, ...opts });
   let time = 0;
   const feed = (event, at = time) => {
     time = now = at;
@@ -137,6 +137,35 @@ describe("tui transcript", () => {
       out.map((r) => r.trim()),
       ["⎿  Retrying (2/4) after cannot connect (ECONNRESET)", "⎿  Retrying · overloaded"],
     );
+  });
+
+  test("a retry clears uncommitted partial text and thinking from the failed attempt", () => {
+    for (const smooth of [false, true]) {
+      const textCase = setup(60, { smooth });
+      textCase.feed({ type: "text", delta: "Do not " }, 10);
+      if (smooth) textCase.t.tick(50);
+      textCase.feed({ type: "retry", reason: "compat: the stream ended before the response was complete" }, 60);
+      assert.doesNotMatch(textCase.t.live(60, 60).map(stripAnsi).join("\n"), /Do not/, `live text smooth=${smooth}`);
+      textCase.feed({ type: "text", delta: "Proceed." }, 70);
+      if (smooth) textCase.t.tick(400);
+      textCase.feed({ type: "model_response", message: { usage: { input_tokens: 1, output_tokens: 1 } } }, 80);
+      const renderedText = textCase.out.join("\n");
+      assert.doesNotMatch(renderedText, /Do not/, `smooth=${smooth}`);
+      assert.match(renderedText, /Retrying · compat: the stream ended before the response was complete/, `smooth=${smooth}`);
+      assert.match(renderedText, /● Proceed\./, `smooth=${smooth}`);
+
+      const thinkCase = setup(60, { smooth });
+      thinkCase.feed({ type: "thinking", delta: "stale thought" }, 0);
+      if (smooth) thinkCase.t.tick(50);
+      thinkCase.feed({ type: "retry", reason: "compat: the stream broke off (aborted)" }, 60);
+      assert.doesNotMatch(thinkCase.t.live(60, 60).map(stripAnsi).join("\n"), /stale thought/, `live thinking smooth=${smooth}`);
+      thinkCase.feed({ type: "text", delta: "Fresh." }, 70);
+      if (smooth) thinkCase.t.tick(400);
+      thinkCase.feed({ type: "model_response", message: { usage: { input_tokens: 1, output_tokens: 1 } } }, 80);
+      const renderedThink = thinkCase.out.join("\n");
+      assert.doesNotMatch(renderedThink, /stale thought/, `thinking smooth=${smooth}`);
+      assert.match(renderedThink, /● Fresh\./, `thinking smooth=${smooth}`);
+    }
   });
 
   test("a compaction: a note when it starts, the sizes when it is done, why when it failed", () => {
