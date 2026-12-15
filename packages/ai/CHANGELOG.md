@@ -34,6 +34,11 @@ history of that code while it lived in core.
   `providers/errors.ts` (same export).
 - `estimateTokens()` and `estimateMessages()`: a tokenizer-free estimate that counts CJK text per character.
 
+### Changed
+
+- The default OpenAI model is `gpt-6.3-astra` (was `gpt-6.2-astra`). Its input limit is the same 922,000 tokens:
+  the API refused a 930,000-token request (December 2026).
+
 ### Fixed
 
 - Chat Completions and Responses keep tool call IDs unique after compaction (#145).

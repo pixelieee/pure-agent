@@ -15,7 +15,7 @@ status line (the TUI). This page walks through it. [Key bindings](keybindings.md
 ────────────────────────────────────────
 ❯ type here                                <- input box
 ────────────────────────────────────────
-? for shortcuts       ask · openai/gpt-6.2-astra · high · ctx 12% · 14.3k tok
+? for shortcuts       ask · openai/gpt-6.3-astra · high · ctx 12% · 14.3k tok
 ```
 
 - **Scrollback.** A block goes into the terminal's own scrollback once it is finished and is never

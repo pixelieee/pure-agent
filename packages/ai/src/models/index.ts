@@ -9,7 +9,7 @@ export { contextWindowOf, effortsOf, reasoningModel } from "./openai.js";
 /** Defaults, from probing each API (Dec 2026): OpenAI's named flagship; on Ark, DeepSeek V4 Pro. */
 export const DEFAULT_MODELS: Record<BuiltinProvider, string | undefined> = {
   anthropic: DEFAULT_MODEL,
-  openai: "gpt-6.2-astra",
+  openai: "gpt-6.3-astra",
   ark: "deepseek-v4-pro",
   "openai-compatible": undefined, // depends on the host: -m is required
 };

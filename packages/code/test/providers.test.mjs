@@ -30,21 +30,21 @@ describe("provider selection", () => {
     // ARK_BASE_URL is optional: Volcengine's own endpoint is the default.
     assert.equal(pick({}, { ARK_API_KEY: "k", OPENAI_API_KEY: "o" }), "ark deepseek-v4-pro (ARK_API_KEY)");
     assert.equal(endpointLabel("ark", {}), "https://ark.cn-beijing.volces.com/api/v3");
-    assert.equal(pick({}, { OPENAI_API_KEY: "o" }), "openai gpt-6.2-astra (OPENAI_API_KEY)");
+    assert.equal(pick({}, { OPENAI_API_KEY: "o" }), "openai gpt-6.3-astra (OPENAI_API_KEY)");
     assert.equal(pick({}, {}), "anthropic claude-opus-5-5 (default)");
   });
 
   test("flags beat the environment, and -m can carry the provider", () => {
     const env = { ...ark, OPENAI_API_KEY: "o", PURE_PROVIDER: "ark", PURE_MODEL: "kimi-k3" };
     // An unprefixed PURE_MODEL is for the provider the environment picks (ark here), not for --provider openai.
-    assert.equal(pick({ provider: "openai" }, env, true), "openai gpt-6.2-astra (--provider)");
+    assert.equal(pick({ provider: "openai" }, env, true), "openai gpt-6.3-astra (--provider)");
     assert.equal(pick({ provider: "ark" }, env, true), "ark kimi-k3 (--provider)");
     assert.equal(pick({ provider: "openai" }, { OPENAI_API_KEY: "o", PURE_MODEL: "gpt-4.1" }), "openai gpt-4.1 (--provider)");
     assert.equal(pick({ model: "openai/gpt-6.2-sol" }, env, true), "openai gpt-6.2-sol (-m openai/…)");
     assert.equal(pick({}, env, true), "ark kimi-k3 (PURE_PROVIDER)");
     assert.equal(pick({}, { PURE_MODEL: "ark/glm-5.4" }, true), "ark glm-5.4 (PURE_MODEL ark/…)");
     // A PURE_MODEL for another provider doesn't leak into this one.
-    assert.equal(pick({ provider: "openai" }, { PURE_MODEL: "ark/glm-5.4" }), "openai gpt-6.2-astra (--provider)");
+    assert.equal(pick({ provider: "openai" }, { PURE_MODEL: "ark/glm-5.4" }), "openai gpt-6.3-astra (--provider)");
     // Only a known provider name is a prefix: gateway ids keep their slashes.
     assert.equal(pick({ model: "ark/volcengine/glm-5.4" }, {}), "ark volcengine/glm-5.4 (-m ark/…)");
     assert.deepEqual(splitModel("volcengine/glm-5.4"), { model: "volcengine/glm-5.4" });
@@ -280,7 +280,7 @@ describe("cli with other providers", () => {
       // No slash-command hint outside the interactive prompt.
       assert.match(
         r.events.find((e) => e.type === "error").message,
-        /^the conversation no longer fits gpt-6\.2-astra's context window \(openai: 400 Your input exceeds/,
+        /^the conversation no longer fits gpt-6\.3-astra's context window \(openai: 400 Your input exceeds/,
       );
     } finally {
       await stub.close();

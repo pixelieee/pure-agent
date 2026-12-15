@@ -5,7 +5,7 @@ pure speaks three model APIs through four providers.
 | Provider | API | Credentials | Default model |
 |---|---|---|---|
 | `anthropic` | Anthropic Messages | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or a profile from `ant auth login` | `claude-opus-5-5` |
-| `openai` | OpenAI Responses | `OPENAI_API_KEY`; optional `OPENAI_BASE_URL` | `gpt-6.2-astra` |
+| `openai` | OpenAI Responses | `OPENAI_API_KEY`; optional `OPENAI_BASE_URL` | `gpt-6.3-astra` |
 | `ark` | Chat Completions, on Volcengine Ark or a gateway in front of it | `ARK_API_KEY` (or `VOLCENGINE_API_KEY`); optional `ARK_BASE_URL` | `deepseek-v4-pro` |
 | `openai-compatible` | Chat Completions on any compatible host (DeepSeek, Kimi, GLM, Qwen, vLLM, Ollama, ...) | `OPENAI_BASE_URL`, and usually `OPENAI_API_KEY` | none: pass `-m` |
 
