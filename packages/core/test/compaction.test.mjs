@@ -532,33 +532,83 @@ describe("automatic compaction", () => {
     assert.equal(new Agent({ provider: f.provider }).contextUsage().window, undefined);
   });
 
-  test("past the threshold, the conversation is compacted before the request, and it lands below it", async () => {
+  test("past the threshold at a turn boundary, the conversation is compacted before the request, and it lands below it", async () => {
     let i = 0;
     const f = fake((req) => {
       if (isSummaryRequest(req)) return summary("SUMMARY");
       i++;
       if (i === 1) return sized(100, call("t1", "big"));
-      if (i === 2) return sized(30_000, call("t2", "small"));
-      return say("done");
+      if (i === 2) return sized(28_000, say("done"));
+      return say("done 2");
     });
     const events = [];
     const agent = new Agent({ provider: f.provider, tools: [big, small], compaction: { contextWindow: 40_000, keepTokens: 200 } });
-    const r = await agent.run("go", { onEvent: (e) => events.push(e.event.type) });
-    assert.equal(r.result, "done");
+    await agent.run("go");
+    assert.equal(agent.log.filter((e) => e.type === "compaction").length, 0);
+    const r = await agent.run("more", { onEvent: (e) => events.push(e.event.type) });
+    assert.equal(r.result, "done 2");
     const rec = agent.log.find((e) => e.type === "compaction");
     assert.equal(rec.trigger, "auto");
     assert.ok(events.indexOf("compaction_start") < events.lastIndexOf("model_response"));
     assert.ok(agent.contextUsage().tokens < agent.contextUsage().threshold);
-    const off = fake((_req, n) => (n === 1 ? sized(100, call("t1", "big")) : n === 2 ? sized(30_000, call("t2", "small")) : say("done")));
-    await new Agent({ provider: off.provider, tools: [big, small], compaction: { contextWindow: 40_000, auto: false } }).run("go");
+    const off = fake((_req, n) => (n === 1 ? sized(100, call("t1", "big")) : n === 2 ? sized(28_000, say("done")) : say("done 2")));
+    const offAgent = new Agent({ provider: off.provider, tools: [big, small], compaction: { contextWindow: 40_000, auto: false } });
+    await offAgent.run("go");
+    await offAgent.run("more");
     assert.equal(off.requests.length, 3, "auto: false never compacts before a request");
+  });
+
+  test("between a tool result and the model's reply it waits while the request fits, then compacts at the boundary", async () => {
+    const think = { type: "thinking", thinking: "why t2", signature: "sig" };
+    let i = 0;
+    const f = fake((req) => {
+      if (isSummaryRequest(req)) return summary("SUMMARY");
+      i++;
+      if (i === 1) return sized(100, call("t1", "big"));
+      // Past the threshold (23,616 of a 40,000 window), with room left for the reply.
+      if (i === 2) return sized(30_000, reply([think, { type: "tool_use", id: "t2", name: "small", input: {} }], "tool_use"));
+      if (i === 3) return sized(30_100, say("done"));
+      return say("done 2");
+    });
+    const agent = new Agent({ provider: f.provider, tools: [big, small], compaction: { contextWindow: 40_000, keepTokens: 200 } });
+    const r = await agent.run("go");
+    assert.equal(r.result, "done");
+    assert.equal(agent.log.filter((e) => e.type === "compaction").length, 0, "no compaction inside the tool round");
+    assert.equal(f.requests.length, 3);
+    // The model's reaction to t2's result was asked with the round whole, its thinking included.
+    const round = f.requests[2].messages;
+    assert.deepEqual(round.at(-2).content[0], think);
+    assert.equal(round.at(-1).content[0].tool_use_id, "t2");
+
+    await agent.run("more");
+    assert.ok(isSummaryRequest(f.requests[3]), "the next prompt, at a turn boundary, compacts first");
+    assert.equal(agent.log.find((e) => e.type === "compaction").trigger, "auto");
+  });
+
+  test("between a tool result and the model's reply it still compacts when the request would not fit", async () => {
+    let i = 0;
+    const f = fake((req) => {
+      if (isSummaryRequest(req)) return summary("SUMMARY");
+      i++;
+      if (i === 1) return sized(100, call("t1", "big"));
+      // 36,000 of a 40,000 window: less than outputCap's margin and its 1,024-token floor are left.
+      if (i === 2) return sized(36_000, call("t2", "small"));
+      return say("done");
+    });
+    const agent = new Agent({ provider: f.provider, tools: [big, small], compaction: { contextWindow: 40_000, keepTokens: 200 } });
+    const r = await agent.run("go");
+    assert.equal(r.result, "done");
+    assert.ok(isSummaryRequest(f.requests[2]), "compacted before the reply to t2");
+    const rec = agent.log.find((e) => e.type === "compaction");
+    assert.equal(rec.trigger, "auto");
+    assert.ok(agent.contextUsage().tokens < agent.contextUsage().threshold);
   });
 
   test("three failures in a row stop it (the run goes on); a manual compaction that works starts it again", async () => {
     let fail = true;
     const f = fake((req, n) => {
       if (isSummaryRequest(req)) return fail ? say("") : summary("SUMMARY");
-      return n < 12 ? sized(30_000, call(`t${n}`, "big")) : say("done");
+      return n < 12 ? sized(36_000, call(`t${n}`, "big")) : say("done");
     });
     const events = [];
     const agent = new Agent({ provider: f.provider, tools: [small, big], compaction: { contextWindow: 40_000, keepTokens: 200 } });
@@ -582,7 +632,7 @@ describe("automatic compaction", () => {
     const f = fake((req) => {
       if (isSummaryRequest(req)) return summary("SUMMARY");
       turns++;
-      return turns < 12 ? sized(30_000, call(`t${turns}`, "big")) : say("done");
+      return turns < 12 ? sized(36_000, call(`t${turns}`, "big")) : say("done");
     });
     const events = [];
     const agent = new Agent({ provider: f.provider, tools: [big], compaction: { contextWindow: 40_000, keepTokens: 200 } });

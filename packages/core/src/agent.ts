@@ -21,7 +21,9 @@ import {
   FALLBACK_SYSTEM,
   keepFor,
   lastEpoch,
+  midRound,
   outputCap,
+  outputRoom,
   quotePrompts,
   reserveFor,
   skillBodies,
@@ -1103,9 +1105,12 @@ export class Agent {
   }
 
   /**
-   * Before a request: compact when the conversation is past the threshold. Fails open (the request goes as it
-   * is); three failures in a row stop it until a manual or overflow compaction succeeds, and three compactions
-   * within three model turns of each other stop it for the run. True when the run was interrupted meanwhile.
+   * Before a request: compact when the conversation is past the threshold. In the middle of a tool round it waits
+   * for the end of the model's turn while the request still fits the window as request() sizes it (room for at least the
+   * smallest output cap); past that it compacts there too, as the request could not go otherwise. Fails open
+   * (the request goes as it is); three failures in a row stop it until a manual or overflow compaction succeeds,
+   * and three compactions within three model turns of each other stop it for the run. True when the run was
+   * interrupted meanwhile.
    */
   private async autoCompact(rt: Runtime, add: (u: Usage) => void, refill: { paused: boolean }): Promise<boolean> {
     const c = this.compaction();
@@ -1116,6 +1121,8 @@ export class Agent {
     if (epoch >= 0 && !log.slice(epoch + 1).some((e) => e.type === "model_response")) return false;
     const usage = this.contextUsage();
     if (usage.threshold === undefined || usage.tokens <= usage.threshold) return false;
+    // Mid-round, the reply comes first while the request still fits: the round and its thinking stay whole.
+    if (midRound(log) && outputRoom(usage.window!, usage.tokens) >= Math.min(1_024, this.options.maxTokens ?? 64000)) return false;
     const out = await this.compactNow("auto", rt, { landing: Math.floor(0.8 * usage.threshold) });
     if (typeof out !== "string" && out.usage) add(out.usage);
     if (rt.signal.aborted) return true;

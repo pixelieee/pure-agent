@@ -86,6 +86,10 @@ Not yet published.
 
 ### Fixed
 
+- Automatic compaction no longer cuts a tool round: after a turn with tool calls it waits for a turn without
+  them (or a new prompt), while the request still fits the window (the 1,024-token output floor left after
+  `outputCap`'s margin). Only past that does it compact mid-round. Compacting there dropped the thinking behind
+  the calls the model was about to react to. Manual and overflow compaction are unchanged.
 - After a compaction, the kept turns go back without their thinking: it was written under the history the summary
   replaced, and models with preserved thinking (Claude Opus 5.5) can refuse the request for it. A turn that was only
   thinking becomes "(no output)"; the log keeps everything.

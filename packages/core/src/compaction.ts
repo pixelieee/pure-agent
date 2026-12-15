@@ -14,7 +14,9 @@ export interface CompactionOptions {
   contextWindow?: number | (() => number | undefined);
   /**
    * Compact before a request once the conversation passes the window less `reserveTokens`. Default true; needs
-   * a known window. A failed automatic compaction lets the request go as it is.
+   * a known window. In the middle of a tool round (see midRound()) it waits for the end of the model's turn
+   * while the request still fits the window (outputRoom() at least the smallest output cap), and compacts there
+   * only when it would not. A failed automatic compaction lets the request go as it is.
    */
   auto?: boolean;
   /** Tokens left free for the reply. Default max(16,384, 15% of the window). */
@@ -83,9 +85,11 @@ export const COMPACTION_LIMITS = {
 export const reserveFor = (window: number): number => Math.max(16_384, Math.floor(0.15 * window));
 /** Tokens of recent conversation kept: min(20,000, 20% of the window); 20,000 when it is unknown. */
 export const keepFor = (window: number | undefined): number => (window ? Math.min(20_000, Math.floor(0.2 * window)) : 20_000);
-/** The output cap that fits: min(maxTokens, window − estimate − max(4,096, 15% of the estimate)), at least min(1,024, maxTokens). */
+/** Output tokens a request of `estimate` tokens leaves in the window: window − estimate − max(4,096, 15% of the estimate). */
+export const outputRoom = (window: number, estimate: number): number => window - estimate - Math.max(4_096, Math.floor(0.15 * estimate));
+/** The output cap that fits: min(maxTokens, outputRoom()), at least min(1,024, maxTokens). */
 export const outputCap = (maxTokens: number, window: number, estimate: number): number =>
-  Math.min(maxTokens, Math.max(1_024, window - estimate - Math.max(4_096, Math.floor(0.15 * estimate))));
+  Math.min(maxTokens, Math.max(1_024, outputRoom(window, estimate)));
 
 const blocksOf = (c: Content): ContentBlock[] => (typeof c === "string" ? [{ type: "text", text: c }] : (c as ContentBlock[]));
 
@@ -117,6 +121,21 @@ export function lastEpoch(log: readonly LogEvent[]): number {
     if (e.type === "compaction" && e.ok) return i;
   }
   return -1;
+}
+
+/**
+ * True when the model has not yet replied to its last tool round: its last turn called tools (or paused, to be
+ * continued) and no prompt came since (a steer does not end the round). Compacting here would cut the history
+ * between the calls and the model's reaction to their results, and drop the thinking that led to them.
+ */
+export function midRound(log: readonly LogEvent[]): boolean {
+  for (let i = log.length - 1; i >= 0; i--) {
+    const e = log[i]!;
+    if (e.type === "user" && !e.steer) return false;
+    if (e.type === "model_response")
+      return e.message.stop_reason === "pause_turn" || (e.message.content as ContentBlock[]).some((b) => b.type === "tool_use");
+  }
+  return false;
 }
 
 /**
