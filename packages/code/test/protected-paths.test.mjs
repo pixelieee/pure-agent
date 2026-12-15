@@ -95,7 +95,14 @@ describe("protected paths", () => {
     assert.equal(protectedDenial("some hook wants a look"), undefined);
     let off = true;
     const yolo = protectedPathsHook({ off: () => off });
-    const write = (h) => h.run({ event: "PreToolUse", agent: "agent", cwd, call: { id: "1", name: "write", input: { path: ".git/hooks/pre-commit" } }, tool: { name: "write", permission: "write" } });
+    const write = (h) =>
+      h.run({
+        event: "PreToolUse",
+        agent: "agent",
+        cwd,
+        call: { id: "1", name: "write", input: { path: ".git/hooks/pre-commit" } },
+        tool: { name: "write", permission: "write" },
+      });
     assert.equal(await write(yolo), undefined, "off (--yolo): nothing is protected");
     off = false;
     assert.match((await write(yolo))?.ask ?? "", /is a protected path/, "on again when the mode leaves yolo");
