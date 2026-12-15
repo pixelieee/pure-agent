@@ -6,14 +6,14 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f1012" media="(prefers-color-scheme: dark)">
-  <title>Pure Agent</title>
-  <meta name="description" content="一个终端里的编程智能体，以及构建它的 TypeScript 包。">
+  <title>Pure Agent — 模型，不打折扣。</title>
+  <meta name="description" content="模型，不打折扣。一个在你和模型之间什么都不加的编程智能体。">
   <link rel="canonical" href="https://pure-agent.dev/zh/">
   <link rel="alternate" hreflang="en" href="https://pure-agent.dev/">
   <link rel="alternate" hreflang="zh-CN" href="https://pure-agent.dev/zh/">
   <link rel="alternate" hreflang="x-default" href="https://pure-agent.dev/">
-  <meta property="og:title" content="Pure Agent">
-  <meta property="og:description" content="一个终端里的编程智能体，以及构建它的 TypeScript 包。">
+  <meta property="og:title" content="Pure Agent — 模型，不打折扣。">
+  <meta property="og:description" content="模型，不打折扣。一个在你和模型之间什么都不加的编程智能体。">
   <meta property="og:url" content="https://pure-agent.dev/zh/">
   <meta property="og:image" content="https://pure-agent.dev/assets/pixel-portrait-mature-384.png">
   <link rel="icon" href="../favicon.ico" sizes="16x16 24x24 32x32 48x48 64x64 128x128 256x256">
@@ -31,11 +31,21 @@
       </nav>
     </header>
     <main>
-      <h1>Pure Agent</h1>
-      <p class="lead">一个终端里的编程智能体，以及构建它的 TypeScript 包。</p>
+      <h1>模型，不打折扣。</h1>
+      <p class="lead">一个在你和模型之间什么都不加的编程智能体。</p>
       <div class="cmd"><code><span class="d" aria-hidden="true">$ </span>npm install -g @pure-agent/code</code><button type="button" data-copy="npm install -g @pure-agent/code" hidden>复制</button></div>
       <p class="facts">v0.1.0 · MIT · Node.js 20+</p>
       <p class="then">然后在项目目录里运行 <code>pure</code>。API key 的设置见<a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/quickstart.md">快速开始（英文）</a>。</p>
+
+      <section>
+        <h2>完整的系统提示词</h2>
+        <p>pure 不教模型做事。在你的第一条消息之前，它只说下面这几行，然后是你自己的指令文件和技能。它可能发给模型的其他每一行，都列在<a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/what-pure-sends.md">这份文档（英文）</a>里。</p>
+        <pre class="code prompt"><code>You are a coding agent. You work through tools.
+Working directory: /home/you/project
+Platform: POSIX; shell: bash
+Be concise.
+A &lt;notice source="..."&gt; block in a user message is context from this environment (the user's hooks, changed instruction files), not something the user typed.</code></pre>
+      </section>
 
       <figure>
         <pre class="demo" tabindex="0"><span class="p">❯ /review</span>

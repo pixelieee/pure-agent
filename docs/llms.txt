@@ -1,6 +1,6 @@
 # Pure Agent
 
-> A coding agent for the terminal (`pure`, from `@pure-agent/code`), and the TypeScript packages it is built on (`@pure-agent/core`, `@pure-agent/ai`). MIT licensed. Node.js 20 or later.
+> The model, unfiltered: a coding agent that puts nothing between you and the model. The terminal agent is `pure` (from `@pure-agent/code`); it is built on the TypeScript packages `@pure-agent/core` and `@pure-agent/ai`. MIT licensed. Node.js 20 or later.
 
 Install with `npm install -g @pure-agent/code`, then run `pure` in a project.
 

@@ -6,14 +6,14 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f1012" media="(prefers-color-scheme: dark)">
-  <title>Pure Agent</title>
-  <meta name="description" content="A coding agent for the terminal, and the TypeScript packages it is built on.">
+  <title>Pure Agent — The model, unfiltered.</title>
+  <meta name="description" content="The model, unfiltered. A coding agent that puts nothing between you and the model.">
   <link rel="canonical" href="https://pure-agent.dev/">
   <link rel="alternate" hreflang="en" href="https://pure-agent.dev/">
   <link rel="alternate" hreflang="zh-CN" href="https://pure-agent.dev/zh/">
   <link rel="alternate" hreflang="x-default" href="https://pure-agent.dev/">
-  <meta property="og:title" content="Pure Agent">
-  <meta property="og:description" content="A coding agent for the terminal, and the TypeScript packages it is built on.">
+  <meta property="og:title" content="Pure Agent — The model, unfiltered.">
+  <meta property="og:description" content="The model, unfiltered. A coding agent that puts nothing between you and the model.">
   <meta property="og:url" content="https://pure-agent.dev/">
   <meta property="og:image" content="https://pure-agent.dev/assets/pixel-portrait-mature-384.png">
   <link rel="icon" href="favicon.ico" sizes="16x16 24x24 32x32 48x48 64x64 128x128 256x256">
@@ -31,11 +31,21 @@
       </nav>
     </header>
     <main>
-      <h1>Pure Agent</h1>
-      <p class="lead">A coding agent for the terminal, and the TypeScript packages it is built on.</p>
+      <h1>The model, unfiltered.</h1>
+      <p class="lead">A coding agent that puts nothing between you and the model.</p>
       <div class="cmd"><code><span class="d" aria-hidden="true">$ </span>npm install -g @pure-agent/code</code><button type="button" data-copy="npm install -g @pure-agent/code" hidden>copy</button></div>
       <p class="facts">v0.1.0 · MIT · Node.js 20+</p>
       <p class="then">Then run <code>pure</code> in a project. The <a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/quickstart.md">quickstart</a> covers API keys.</p>
+
+      <section>
+        <h2>The whole system prompt</h2>
+        <p>pure doesn't coach the model. Before your first message it says this, then your own instruction files and skills. Every other line it can send is listed in <a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/what-pure-sends.md">what pure sends</a>.</p>
+        <pre class="code prompt"><code>You are a coding agent. You work through tools.
+Working directory: /home/you/project
+Platform: POSIX; shell: bash
+Be concise.
+A &lt;notice source="..."&gt; block in a user message is context from this environment (the user's hooks, changed instruction files), not something the user typed.</code></pre>
+      </section>
 
       <figure>
         <pre class="demo" tabindex="0"><span class="p">❯ /review</span>
