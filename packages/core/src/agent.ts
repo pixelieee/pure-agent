@@ -301,6 +301,16 @@ function highest(tools: readonly Tool[]): Permission {
 
 type ReplayAnchor = { type: "user" | "model_response"; ordinal: number };
 type ReplayGroup = { event: LogEvent; anchor: ReplayAnchor | undefined }[];
+type ToolResult = Extract<LogEvent, { type: "tool_result" }>;
+type ReplayTurn = {
+  message: ModelMessage;
+  results: Map<string, ToolResult[]>;
+  hooks: Map<string, HookRecord[]>;
+};
+
+function isToolHook(event: HookRecord["event"]): boolean {
+  return event === "PreToolUse" || event === "PostToolUse" || event === "PostToolUseFailure";
+}
 
 interface Runtime {
   path: string;
@@ -397,8 +407,9 @@ export class Agent {
   private readonly replayCatalog = new Map<string, CatalogRecord>();
   private readonly entries: LogEvent[];
   private readonly messages: Message[];
-  private readonly replayResponses: ModelMessage[];
-  private readonly replayResults: Map<string, Extract<LogEvent, { type: "tool_result" }>>;
+  private turnOffset = 0;
+  private readonly replayTurns: ReplayTurn[] = [];
+  private replayTurn?: ReplayTurn;
   /** Notices waiting for the next model turn (see notice()). */
   private readonly notices: Notice[] = [];
   /** Gates of the callers when this agent runs as a tool (set by asTool() on its fresh fork). */
@@ -469,27 +480,40 @@ export class Agent {
     let turns = 0;
     const anchors = new Map<number, ReplayAnchor>();
     let group: ReplayGroup | undefined;
+    let currentTurn: ReplayTurn | undefined;
     for (const [index, e] of replay.entries()) {
       // A compaction is replayed as a whole: its hooks, the record, the epoch's instructions and SessionStart.
-      if (e.type === "compaction" || (e.type === "hook" && e.id.startsWith("compact:")) || (e.type === "instructions" && e.reason === "compact")) {
+      if (
+        e.type === "compaction" ||
+        (e.type === "hook" && !isToolHook(e.event) && e.id.startsWith("compact:")) ||
+        (e.type === "instructions" && e.reason === "compact")
+      ) {
         if (!group) this.replayCompactions.set(`${prompts}:${turns}`, (group = []));
         const anchor = e.type === "compaction" && e.ok ? anchors.get(e.firstKept) : undefined;
         group.push({ event: structuredClone(e), anchor });
         continue;
       }
       group = undefined;
-      if (e.type === "user") anchors.set(index, { type: e.type, ordinal: prompts++ });
-      if (e.type === "model_response") anchors.set(index, { type: e.type, ordinal: turns++ });
+      if (e.type === "user") {
+        anchors.set(index, { type: e.type, ordinal: prompts++ });
+        currentTurn = undefined;
+      }
+      if (e.type === "model_response") {
+        anchors.set(index, { type: e.type, ordinal: turns++ });
+        currentTurn = { message: structuredClone(e.message), results: new Map(), hooks: new Map() };
+        this.replayTurns.push(currentTurn);
+      }
+      if (e.type === "tool_result" && currentTurn && options.replay?.tools !== "execute") {
+        const results = currentTurn.results;
+        results.set(e.id, [...(results.get(e.id) ?? []), structuredClone(e)]);
+      }
       if (e.type === "instructions") this.replayInstructions.set(prompts, e);
       if (e.type === "catalog") this.replayCatalog.set(`${prompts}:${turns}`, e);
       if (e.type !== "hook") continue;
       const key = `${e.event}|${e.id}`;
-      this.replayHooks.set(key, [...(this.replayHooks.get(key) ?? []), e]);
+      const hooks = currentTurn && isToolHook(e.event) ? currentTurn.hooks : this.replayHooks;
+      hooks.set(key, [...(hooks.get(key) ?? []), structuredClone(e)]);
     }
-    this.replayResponses = replay.flatMap((e) => (e.type === "model_response" ? [e.message] : []));
-    this.replayResults = new Map(
-      options.replay?.tools === "execute" ? [] : replay.flatMap((e) => (e.type === "tool_result" ? [[e.id, e] as const] : [])),
-    );
   }
 
   /** The append-only log of everything that happened (JSON-serializable). */
@@ -506,6 +530,8 @@ export class Agent {
   reset(): void {
     if (this.running) throw new Error("Cannot reset a running agent.");
     this.entries.length = 0;
+    this.turnOffset = 0;
+    this.replayTurn = undefined;
     this.messages.length = 0;
     this.notices.length = 0;
     this.started = false;
@@ -652,12 +678,12 @@ export class Agent {
     this.notices.push(checkNotice({ content, source }));
   }
 
-  /** A new agent with the same configuration and an empty log. */
+  /** A new agent with the same configuration. An empty fork continues the parent's turn numbering. */
   fork(overrides: AgentOptions = {}): Agent {
     // A fork shares the provider unless it brings its own: a provider, a client, or compat for the Anthropic one.
     const own = overrides.client !== undefined || (overrides.compat !== undefined && this.provider instanceof AnthropicProvider);
     const provider = overrides.provider ?? (own ? undefined : this.provider);
-    return new Agent({
+    const fork = new Agent({
       ...this.options,
       skills: this.skillSet,
       executor: this.executor,
@@ -668,6 +694,8 @@ export class Agent {
       ...overrides,
       provider,
     });
+    if (!overrides.log) fork.turnOffset = this.nextTurn() - 1;
+    return fork;
   }
 
   /**
@@ -972,7 +1000,10 @@ export class Agent {
       let run = calls;
       if (asked.length && calls.length > 1) {
         const why = "Call structured_output on its own, in a turn of its own, once the other tools are done.";
-        for (const c of asked) this.record({ type: "tool_result", id: c.id, name: c.name, output: why, isError: true }, rt);
+        for (const c of asked) {
+          this.record({ type: "tool_result", id: c.id, name: c.name, output: why, isError: true }, rt);
+          this.consumeReplayResult(c.id, c.name, why);
+        }
         run = calls.filter((c) => c.name !== STRUCTURED_OUTPUT);
         invalidOutputs++;
       }
@@ -1019,13 +1050,33 @@ export class Agent {
 
   /** One model turn: from the replay log if there is one, otherwise streamed from the API. */
   private async sample(rt: Runtime, toolChoice?: "none"): Promise<ModelMessage> {
-    const replayed = this.replayResponses.shift();
-    if (replayed) {
-      for (const b of replayed.content) if (b.type === "text") rt.emit({ type: "text", delta: b.text });
-      return replayed;
+    this.replayTurn = this.replayTurns.shift();
+    if (this.replayTurn) {
+      for (const b of this.replayTurn.message.content) if (b.type === "text") rt.emit({ type: "text", delta: b.text });
+      return structuredClone(this.replayTurn.message);
     }
     const req = this.request(this.messages);
     return this.provider.sample(toolChoice ? { ...req, toolChoice } : req, { signal: rt.signal, emit: rt.emit });
+  }
+
+  private nextTurn(): number {
+    let turns = BigInt(this.turnOffset);
+    let maxCallTurn = 0n;
+    const track = (id: string) => {
+      const match = /^call_(\d+)_\d+$/.exec(id);
+      if (!match) return;
+      const turn = BigInt(match[1]);
+      if (turn > maxCallTurn) maxCallTurn = turn;
+    };
+    for (const e of this.entries) {
+      if (e.type === "model_response") {
+        turns++;
+        for (const b of e.message.content) if (b.type === "tool_use") track(b.id);
+      } else if (e.type === "tool_result") track(e.id);
+    }
+    const next = (turns > maxCallTurn ? turns : maxCallTurn) + 1n;
+    if (next > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError("Tool call turn counter exceeded MAX_SAFE_INTEGER");
+    return Number(next);
   }
 
   /**
@@ -1040,6 +1091,7 @@ export class Agent {
       model: this.model,
       system: this.system,
       messages,
+      turn: this.nextTurn(),
       tools: this.tools,
       // With a known window, the output cap leaves room for the input, so a long conversation is not refused for it.
       maxTokens: window ? outputCap(maxTokens, window, this.estimate(this.system, messages)) : maxTokens,
@@ -1374,7 +1426,10 @@ export class Agent {
 
   /** Run the hooks for an event, or in a replay apply what they did then. The caller records the outcome. */
   private async fire(input: Omit<HookInput, "agent" | "cwd">, rt: Runtime, opts: DispatchOptions): Promise<HookOutcome> {
-    if (this.options.replay) return outcomeOf(this.replayHooks.get(`${input.event}|${opts.id}`) ?? []);
+    if (this.options.replay) {
+      const hooks = isToolHook(input.event) ? this.replayTurn?.hooks : this.replayHooks;
+      return outcomeOf(hooks?.get(`${input.event}|${opts.id}`) ?? []);
+    }
     const hooks = this.hooks();
     if (!hooks.length) return { records: [] };
     return dispatch(hooks, { ...input, agent: rt.path, cwd: this.executor.cwd }, rt.signal, opts);
@@ -1432,10 +1487,19 @@ export class Agent {
     });
   }
 
-  /** Check, approve and run one turn's tool calls. Every call gets exactly one result. */
+  /** Rejections are logged before approved calls run, even when they share an ID and appear later in the response. */
+  private consumeReplayResult(id: string, name: string, output: string): void {
+    const results = this.replayTurn?.results.get(id);
+    if (!results?.length) return;
+    const matches = (e: ToolResult) => e.isError === true && e.name === name;
+    let index = results.findIndex((e) => matches(e) && e.output === output);
+    if (index < 0) index = results.findIndex(matches);
+    if (index >= 0) results.splice(index, 1);
+  }
+
   /** Run a response's tool calls. Returns why a hook stopped the run, if one did. */
   private async runTools(calls: ToolUseBlock[], truncated: boolean, rt: Runtime): Promise<string | undefined> {
-    const approved: { call: ToolUseBlock; tool: Tool }[] = [];
+    const approved: { call: ToolUseBlock; tool: Tool; check?: () => Promise<boolean> }[] = [];
     let stop: string | undefined;
     const post = async (call: ToolUseBlock, tool: Tool | undefined, output: string, isError: boolean, refused?: HookInput["refused"]) => {
       const out = await this.fire(
@@ -1455,7 +1519,17 @@ export class Agent {
     /** A call that does not run: its error result, then (unless the run was interrupted) PostToolUseFailure. */
     const fail = async (call: ToolUseBlock, output: string, refused?: HookInput["refused"], tool?: Tool) => {
       this.record({ type: "tool_result", id: call.id, name: call.name, output, isError: true }, rt);
+      if (refused !== "denied") this.consumeReplayResult(call.id, call.name, output);
       if (refused && !rt.signal.aborted) await post(call, tool, output, true, refused);
+    };
+    const approve = async (call: ToolUseBlock, tool: Tool, ask?: string) => {
+      const decision = await this.authorize(call, tool, rt, ask);
+      if (!decision) return true;
+      this.record({ type: "approval", id: call.id, allow: decision.allow, ...(decision.reason ? { reason: decision.reason } : {}) }, rt);
+      if (decision.allow) return true;
+      rt.denied.push({ id: call.id, name: call.name });
+      await fail(call, decision.reason ?? "Permission denied by the user. Don't retry it; ask how to proceed.", "denied", tool);
+      return false;
     };
 
     for (let [i, call] of calls.entries()) {
@@ -1496,21 +1570,18 @@ export class Agent {
           continue;
         }
         if (pre.input !== undefined) call = { ...call, input: pre.input };
-        if ((tool.permission !== "read" || pre.ask) && !this.replayResults.has(call.id)) {
-          const decision = await this.authorize(call, tool, rt, pre.ask);
-          if (decision) {
-            this.record({ type: "approval", id: call.id, allow: decision.allow, ...(decision.reason ? { reason: decision.reason } : {}) }, rt);
-            if (!decision.allow) {
-              rt.denied.push({ id: call.id, name: call.name });
-              await fail(call, decision.reason ?? "Permission denied by the user. Don't retry it; ask how to proceed.", "denied", tool);
-              continue;
-            }
-          }
-        }
-        approved.push({ call, tool });
+        const hasReplayed = (this.replayTurn?.results.get(call.id)?.length ?? 0) > 0;
+        const check = tool.permission !== "read" || pre.ask ? () => approve(call, tool, pre.ask) : undefined;
+        if (check && !hasReplayed && !(await check())) continue;
+        approved.push({ call, tool, check: hasReplayed ? check : undefined });
       }
     }
 
+    const batch = approved.map((a) => {
+      const results = this.replayTurn?.results.get(a.call.id);
+      const index = results?.findIndex((e) => e.name === a.call.name) ?? -1;
+      return { ...a, replayed: results?.splice(Math.max(index, 0), 1)[0] };
+    });
     const ctx: GatedContext = {
       exec: this.executor,
       signal: rt.signal,
@@ -1559,12 +1630,16 @@ export class Agent {
         });
       };
     };
-    const exec = async ({ call, tool }: (typeof approved)[number]) => {
-      const replayed = this.replayResults.get(call.id);
-      if (!replayed && rt.signal.aborted) return void (await fail(call, "Cancelled: the user interrupted."));
+    const exec = async ({ call, tool, replayed, check }: (typeof batch)[number]) => {
+      if (!replayed && rt.signal.aborted) {
+        this.record({ type: "tool_result", id: call.id, name: call.name, output: "Cancelled: the user interrupted.", isError: true }, rt);
+        return;
+      }
+      // A partial log can have fewer results than calls sharing an ID. Only a bound result bypasses approval.
+      if (!replayed && check && !(await check())) return;
       let output: ToolOutput;
       let isError = false;
-      if (replayed) ({ output, isError } = structuredClone(replayed));
+      if (replayed) ({ output, isError } = replayed);
       else if (tool.spawns && rt.depth >= rt.maxDepth) {
         isError = true;
         output = nestingError(rt.depth, rt.maxDepth);
@@ -1581,8 +1656,8 @@ export class Agent {
     };
 
     // Read-only tools (including read-only sub-agents) run in parallel; anything with side effects runs in order.
-    if (approved.every((a) => a.tool.permission === "read")) await Promise.all(approved.map(exec));
-    else for (const a of approved) await exec(a);
+    if (batch.every((a) => a.tool.permission === "read")) await Promise.all(batch.map(exec));
+    else for (const a of batch) await exec(a);
     return stop;
   }
 }

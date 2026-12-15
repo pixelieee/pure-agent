@@ -86,6 +86,7 @@ Not yet published.
 
 ### Fixed
 
+- Tool call IDs advance across compactions, and replay matches results and hooks to the original model turn (#145).
 - After a compaction, the kept turns go back without their thinking: it was written under the history the summary
   replaced, and models with preserved thinking (Claude Opus 5.5) can refuse the request for it. A turn that was only
   thinking becomes "(no output)"; the log keeps everything.
