@@ -18,12 +18,29 @@ export function ownThinking(b: ContentBlock, protocol: string): string | undefin
   return rest === "" ? "" : rest.startsWith(":") ? rest.slice(1) : undefined;
 }
 
-/**
- * The id pure gives the n-th tool call (from 0) of a model turn. Turn numbers come from the history (assistant
- * messages so far), so ids are unique across the conversation even when a model reuses its own (kimi-k3 sends
- * `read_file_0` every turn). Results are matched by these ids, never by the provider's.
- */
-export const callId = (messages: readonly Message[], n: number): string => `call_${messages.filter((m) => m.role === "assistant").length + 1}_${n}`;
+function maxCallTurn(messages: readonly Message[]): bigint {
+  let max = 0n;
+  for (const m of messages) {
+    if (!Array.isArray(m.content)) continue;
+    for (const b of m.content) {
+      if (b.type !== "tool_use" && b.type !== "tool_result") continue;
+      const match = /^call_(\d+)_\d+$/.exec(b.type === "tool_use" ? b.id : b.tool_use_id);
+      if (!match) continue;
+      const turn = BigInt(match[1]);
+      if (turn > max) max = turn;
+    }
+  }
+  return max;
+}
+
+/** ID of the zero-based call n. A compacted history may retain calls from turns beyond its assistant count. */
+export function callId(messages: readonly Message[], n: number, turn?: number): string {
+  const assistants = BigInt(messages.filter((m) => m.role === "assistant").length);
+  const floor = typeof turn === "number" && Number.isSafeInteger(turn) && turn > 0 ? BigInt(turn) : 0n;
+  const last = maxCallTurn(messages);
+  const next = (last > assistants ? last : assistants) + 1n;
+  return `call_${next < floor ? floor : next}_${n}`;
+}
 
 /** Text of a tool result's content (a string, or text blocks). */
 export function resultText(content: unknown): string {
@@ -83,7 +100,7 @@ export interface Draft {
 }
 
 /** The logged message (Anthropic shape) for a draft. */
-export function toMessage(protocol: string, draft: Draft, messages: readonly Message[]): ModelMessage {
+export function toMessage(protocol: string, draft: Draft, messages: readonly Message[], turn?: number): ModelMessage {
   const content: unknown[] = [];
   if (draft.thinking || draft.thinkingState)
     content.push({
@@ -92,7 +109,7 @@ export function toMessage(protocol: string, draft: Draft, messages: readonly Mes
       signature: `${FOREIGN}${protocol}${draft.thinkingState ? ":" + draft.thinkingState : ""}`,
     });
   if (draft.text) content.push({ type: "text", text: draft.text, citations: null });
-  draft.calls.forEach((c, n) => content.push({ type: "tool_use", id: callId(messages, n), name: c.name, input: parseArgs(c.args) }));
+  draft.calls.forEach((c, n) => content.push({ type: "tool_use", id: callId(messages, n, turn), name: c.name, input: parseArgs(c.args) }));
   return {
     id: draft.id ?? `msg_${Date.now().toString(36)}`,
     type: "message",

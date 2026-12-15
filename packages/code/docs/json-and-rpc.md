@@ -78,7 +78,7 @@ Output from a real run (message id shortened):
 {"seq":0,"agent":"agent","time":1796974527195,"event":{"type":"user","content":"Reply with exactly: hello there"}}
 {"seq":1,"agent":"agent","time":1796974536425,"event":{"type":"text","delta":"hello"}}
 {"seq":2,"agent":"agent","time":1796974536425,"event":{"type":"text","delta":" there"}}
-{"seq":3,"agent":"agent","time":1796974536493,"event":{"type":"model_response","message":{"id":"resp_031a…","type":"message","role":"assistant","model":"gpt-6.2-astra","content":[{"type":"text","text":"hello there","citations":null}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":79,"output_tokens":6,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}
+{"seq":3,"agent":"agent","time":1796974536493,"event":{"type":"model_response","message":{"id":"resp_031a…","type":"message","role":"assistant","model":"gpt-6.3-astra","content":[{"type":"text","text":"hello there","citations":null}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":79,"output_tokens":6,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}
 {"seq":4,"agent":"agent","time":1796974536494,"event":{"type":"done","result":"hello there","stopReason":"end_turn","turns":1,"usage":{"inputTokens":79,"outputTokens":6,"cacheReadTokens":0,"cacheWriteTokens":0}}}
 ```
 
@@ -108,7 +108,7 @@ pure --json "summarise README.md" | jq -r 'select(.event.type == "done") | .even
 `pure --rpc` starts, prints a `ready` line, and waits for commands, one JSON object per line.
 
 ```json
-{"type":"ready","provider":"openai","model":"gpt-6.2-astra","cwd":"/home/me/project","tools":["read","write","edit","shell"]}
+{"type":"ready","provider":"openai","model":"gpt-6.3-astra","cwd":"/home/me/project","tools":["read","write","edit","shell"]}
 ```
 
 ### Input

@@ -87,9 +87,25 @@ describe("http transport", () => {
     await assert.rejects(send(opts(stub.url, { maxRetries: 1 }), "/x", { body: {} }, ctx(log)), (e) => {
       assert.match(e.message, /^ark: cannot connect \(ECONNREFUSED\)/);
       assert.ok(!e.message.includes("127.0.0.1"));
+      assert.equal(e.retryable, undefined); // a refused port won't clear: the turn is not sent again
       return true;
     });
     assert.equal(log.length, 1);
+  });
+
+  test("a connection reset outlasting the budget is retryable, so the agent sends the turn again", async () => {
+    const server = net.createServer((socket) => socket.on("data", () => socket.resetAndDestroy()));
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${server.address().port}/v1`;
+      await assert.rejects(send(opts(url, { maxRetries: 1 }), "/x", { body: {} }, ctx()), (e) => {
+        assert.match(e.message, /^ark: cannot connect \((ECONNRESET|UND_ERR_SOCKET)\)/);
+        assert.equal(e.retryable, true);
+        return true;
+      });
+    } finally {
+      server.close();
+    }
   });
 
   test("error bodies: JSON with a code, or plain text", async () => {

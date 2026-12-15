@@ -91,6 +91,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   request, so near the compaction threshold the margin took most of the reserve: on a 200,000 window, the reply
   had about 4,500 tokens at 170,000 and now has about 25,900. `outputCap()` takes the estimated part as a fourth
   argument.
+- Tool call IDs advance across compactions, and replay matches results and hooks to the original model turn (#145).
 - After a compaction, the kept turns go back without their thinking: it was written under the history the summary
   replaced, and models with preserved thinking (Claude Opus 5.5) can refuse the request for it. A turn that was only
   thinking becomes "(no output)"; the log keeps everything.

@@ -8,6 +8,8 @@ export interface ModelRequest {
   system: string;
   /** The conversation so far: fold(log). */
   messages: Message[];
+  /** One-based model turn across compactions, when tracked by the caller. Used locally for tool call IDs. */
+  turn?: number;
   tools: readonly ToolDefinition[];
   /** Max output tokens for this turn. */
   maxTokens: number;

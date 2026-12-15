@@ -102,6 +102,7 @@ The package was called `packages/cli` until #70.
 
 ### Fixed
 
+- Plain mode queues questions and approvals in order and dismisses pending prompts on EOF (#162).
 - The tools now say what they skipped or cut, and their descriptions state their limits; the limits are
   listed in docs/permissions-and-security.md, and /compact's quoting and skill limits in docs/slash-commands.md.
 - `--json` now reports the forked `sessionId` on `done` after a save conflict and omits it when saving fails.

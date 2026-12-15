@@ -189,7 +189,7 @@ export class ChatProvider implements Provider {
       else if (choice?.finish_reason === "content_filter") d.stop = "refusal";
     }
     d.calls = calls.sort((a, b) => a.index - b.index).map((e) => e.call); // stable: same index keeps arrival order
-    return toMessage(PROTOCOL, d, req.messages);
+    return toMessage(PROTOCOL, d, req.messages, req.turn);
   }
 
   warm(): Promise<void> {

@@ -1,16 +1,21 @@
 // Provider errors: ProviderError, and the kind the agent acts on: the request did not fit the context window.
 
-/** A failed model call. `status` is the HTTP status, absent when nothing came back. */
+/**
+ * A failed model call. `status` is the HTTP status, absent when nothing came back. `retryable`: the failure is
+ * transient, and the agent loop may send the turn again.
+ */
 export class ProviderError extends Error {
   readonly provider: string;
   readonly status?: number;
   readonly code?: string;
-  constructor(provider: string, message: string, info: { status?: number; code?: string } = {}) {
+  readonly retryable?: boolean;
+  constructor(provider: string, message: string, info: { status?: number; code?: string; retryable?: boolean } = {}) {
     super(`${provider}: ${message}`);
     this.name = "ProviderError";
     this.provider = provider;
     this.status = info.status;
     this.code = info.code;
+    if (info.retryable) this.retryable = true;
   }
 }
 

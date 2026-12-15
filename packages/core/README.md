@@ -23,7 +23,7 @@ import { Agent, readOnlyTools } from "@pure-agent/core";
 
 const agent = new Agent({
   provider: createProvider("openai", process.env), // needs OPENAI_API_KEY
-  model: "gpt-6.2-astra",
+  model: "gpt-6.3-astra",
   effort: "low",
   cwd: process.cwd(),
   tools: readOnlyTools, // read, ls, glob, grep
@@ -49,7 +49,7 @@ By default every tool call runs. With `canUseTool: "ask"`, each `write` or `exec
 `approval_request` event, and the run waits for an answer:
 
 ```ts
-const agent = new Agent({ provider: createProvider("openai", process.env), model: "gpt-6.2-astra", canUseTool: "ask" });
+const agent = new Agent({ provider: createProvider("openai", process.env), model: "gpt-6.3-astra", canUseTool: "ask" });
 
 const run = agent.stream("Create hello.txt containing the word hi, then say done.");
 for await (const { event } of run) {

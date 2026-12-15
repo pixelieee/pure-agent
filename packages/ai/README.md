@@ -24,7 +24,7 @@ import { ResponsesProvider } from "@pure-agent/ai";
 const provider = new ResponsesProvider({ apiKey: process.env.OPENAI_API_KEY });
 const message = await provider.sample(
   {
-    model: "gpt-6.2-astra",
+    model: "gpt-6.3-astra",
     system: "Answer in one line.",
     messages: [{ role: "user", content: "Name three prime numbers." }],
     tools: [],
