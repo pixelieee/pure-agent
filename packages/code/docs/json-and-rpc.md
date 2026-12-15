@@ -47,7 +47,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `retry` | Live | `reason` | A request failed and is being retried |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
 | `subagent_start` | Live | `path`, `depth` | A [sub-agent](subagents.md) started; its events follow with `agent` set to `path` |
-| `subagent_end` | Live | `path`, `stopReason`, `usage` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`) |
+| `subagent_end` | Live | `path`, `stopReason`, `usage`, `error` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`). `stopReason` `"error"`: its run failed (`error` says why), and `usage` is what it spent before |
 | `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
 
 `done` also has `sessionId`, the saved session (for `--resume`; absent with `--no-session`), and `denied`,

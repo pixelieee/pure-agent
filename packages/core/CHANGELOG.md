@@ -86,6 +86,9 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Fixed
 
+- A sub-agent whose run fails (a provider error) still ends with `subagent_end`, now with `stopReason: "error"`
+  and `error`; it is listed in the caller's `children`, and the tokens it spent before failing are in the
+  caller's `usage` (#147). `ChildStop` is `StopReason | "error"`.
 - The output cap counts the request as `contextUsage()` does: the size the provider last reported plus an
   estimate of what came after, with the 15% error margin on the estimated part only. It used to estimate the whole
   request, so near the compaction threshold the margin took most of the reserve: on a 200,000 window, the reply

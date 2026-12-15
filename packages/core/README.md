@@ -154,7 +154,7 @@ set on the top-level agent:
 - **Result:** a sub-agent that stops before `end_turn` is an error result with the reason first; no text gets a
   short summary; an answer over `maxResultChars` keeps its end.
 - **Usage:** a sub-agent's usage is added to the caller's `RunResult.usage` and listed in `children`.
-- **Events:** `subagent_start` and `subagent_end` bracket its events. `ToolContext.depth` says how deep a call is.
+- **Events:** `subagent_start` and `subagent_end` bracket its events, also when the sub-agent's run fails (`stopReason: "error"`, with `error` and the usage it had). `ToolContext.depth` says how deep a call is.
 
 ### A tool of your own
 

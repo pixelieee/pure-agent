@@ -173,6 +173,9 @@ export type Input =
  */
 export type StopReason = "end_turn" | "max_tokens" | "max_turns" | "timeout" | "output_invalid" | "refusal" | "interrupted" | "blocked";
 
+/** How a sub-agent ended: its run's stop reason, or "error" when the run failed instead of returning. */
+export type ChildStop = StopReason | "error";
+
 /** What Agent.aside() returns: the reply's text, how it stopped, the tools it tried (never run), its tokens. */
 export interface AsideResult {
   text: string;
@@ -193,7 +196,7 @@ export interface RunResult {
   /** With AgentOptions.output: the valid structured_output input the run ended with. */
   structured?: unknown;
   /** The sub-agents this run started (asTool()), each with its own usage. */
-  children?: { path: string; usage: Usage; stopReason: StopReason }[];
+  children?: { path: string; usage: Usage; stopReason: ChildStop; error?: string }[];
 }
 
 /**
@@ -234,8 +237,11 @@ export type LiveEvent =
   | { type: "compaction_paused"; reason: "breaker" | "refill" }
   /** A sub-agent started (asTool()); its own events follow under `path`. */
   | { type: "subagent_start"; path: string; depth: number }
-  /** A sub-agent ended; its usage is also in the caller's result. */
-  | { type: "subagent_end"; path: string; stopReason: StopReason; usage: Usage };
+  /**
+   * A sub-agent ended; its usage is also in the caller's result. "error": its run failed (a provider error), with
+   * the message in `error` and the usage of what it did before.
+   */
+  | { type: "subagent_end"; path: string; stopReason: ChildStop; usage: Usage; error?: string };
 
 export type AgentEvent = LogEvent | LiveEvent;
 
