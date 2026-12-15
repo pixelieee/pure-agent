@@ -25,7 +25,8 @@ export const read: Tool<{ path: string; offset?: number; limit?: number }> = {
   name: "read",
   description:
     "Read a text file. Lines are prefixed with their 1-based number and a tab. " +
-    "Use offset/limit to page through large files (default: first 2000 lines).",
+    "Use offset/limit to page through large files (default: first 2000 lines). " +
+    "A result over 30,000 characters keeps its start and end, with the number of characters left out.",
   permission: "read",
   inputSchema: {
     type: "object",
@@ -120,7 +121,9 @@ export const edit: Tool<{ path: string; old_text: string; new_text: string; repl
 
 export const ls: Tool<{ path?: string }> = {
   name: "ls",
-  description: "List a directory (non-recursive). Directories end with '/'.",
+  description:
+    "List a directory (non-recursive). Directories end with '/'. " +
+    "A listing over 30,000 characters keeps its start and end, with the number of characters left out.",
   permission: "read",
   inputSchema: {
     type: "object",

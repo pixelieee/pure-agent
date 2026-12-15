@@ -30,7 +30,7 @@ working directory's over the root's, the project's over yours. Skills are found 
 | Key | Meaning |
 |---|---|
 | `name` | Required in practice; the directory's name otherwise. At most 64 characters, no spaces |
-| `description` | Required: when to use the skill. The model decides by it. Cut to 1,024 characters in the listing |
+| `description` | Required: when to use the skill. The model decides by it. Cut to 1,024 characters in the listing, ending in `…` |
 | `disable-model-invocation: true` | Only you can run it, with `/skill:name` |
 | `user-invocable: false` | Only the model can load it |
 | `license`, `compatibility`, `metadata` | Accepted and not used |

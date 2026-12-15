@@ -15,7 +15,6 @@ import {
 } from "@pure-agent/ai";
 import {
   checkSummary,
-  COMPACTION_LIMITS,
   cutPoint,
   epochContent,
   eventTokens,
@@ -1283,8 +1282,7 @@ export class Agent {
     if (rt.signal.aborted) return fail("interrupted");
     const hook = pre.records
       .flatMap((r) => (r.context ? [r.context] : []))
-      .join("\n\n")
-      .slice(0, COMPACTION_LIMITS.hookInstructions);
+      .join("\n\n");
     const instruction = summaryPrompt({ update: earlier !== undefined, focus: opts.focus, hook, custom: this.compaction()?.prompt });
 
     // A summary that fails its checks, or a request that does not fit, may work as the fallback; other API errors won't.

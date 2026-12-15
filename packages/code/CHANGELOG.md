@@ -91,6 +91,8 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Fixed
 
+- The tools now say what they skipped or cut, and their descriptions state their limits; the limits are
+  listed in docs/permissions-and-security.md, and /compact's quoting and skill limits in docs/slash-commands.md.
 - `--json` now reports the forked `sessionId` on `done` after a save conflict and omits it when saving fails.
 - `SessionStart` hooks now add context after compaction even when the model or effort has changed.
 - After `-c` or `--resume`, `--rpc`'s `reset` starts a new saved session; it used to overwrite the one it cleared.

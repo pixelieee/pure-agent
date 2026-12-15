@@ -76,12 +76,22 @@ Not yet published.
 
 - Model providers, message types and the model catalog moved to `@pure-agent/ai`; core re-exports only
   `DEFAULT_MODEL` (#72, #74).
+- Tool descriptions state their limits: `shell` its timeout, empty stdin and output caps; `read` and `ls` the
+  30,000-character cap; `grep` and `glob` their match caps and the directories they do not enter.
+- `grep` accepts a file as `path`, and a path that does not exist is an error instead of "No matches.".
+- `walk()` takes an optional `WalkSkips` that counts the directories it could not list, links it did not follow
+  because they lead outside, and directories past the depth limit.
 
 ### Fixed
 
 - After a compaction, the kept turns go back without their thinking: it was written under the history the summary
   replaced, and models with preserved thinking (Claude Opus 5.5) can refuse the request for it. A turn that was only
   thinking becomes "(no output)"; the log keeps everything.
+- Nothing is cut or skipped without a word: `grep` ends with a line counting the binary, oversized and
+  unreadable files and the directories it skipped, the lines it cut at 300 characters, and whether it stopped at
+  200 matches; `glob` says when it stopped at 500 paths; both say when an interrupt left them partial. After a
+  compaction, user messages past the quote budget are counted, and PreCompact hook instructions past 10,000
+  characters are cut with a marker instead of silently. A skill description cut in the listing ends in "…".
 - Replaying a compacted log keeps the right prompt or model turn even when approvals or notices are omitted (#151).
 - Output caps respect `maxTokens` below 1,024, and fallback summaries account for the prompt size and context window.
 - Interrupting a run cancels queued tools and skips approval requests from gates that finish after the interrupt.

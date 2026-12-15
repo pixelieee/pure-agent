@@ -119,6 +119,21 @@ benchmark runner uses one that runs every tool inside Docker.
   instead of waiting.
 - A task stops after 100 model turns (`--max-turns`).
 
+Tool results have size limits. Each tool's description states them, and a result that hits one says so, so
+the model is never handed a cut or partial result as if it were whole:
+
+| Tool | Limit | What the model sees |
+|---|---|---|
+| `shell` | stdout 20,000 and stderr 10,000 characters | The start and end, and `... [N characters omitted] ...` between them |
+| `read`, `ls` | 30,000 characters (`read` also 2,000 lines unless the model asks for more) | The same marker; for lines, how many more there are |
+| `grep` | 200 matches; lines cut at 300 characters (ending in `…`) | A last line such as `[skipped 2 binary files; 1 line cut at 300 characters; stopped at 200 matches]` |
+| `glob` | 500 paths | A last line such as `[stopped at 500 files]` |
+
+`grep` skips binary files and files over 1,000,000 characters. `glob` and `grep` do not enter `.git`,
+`node_modules`, `dist`, `build`, `out`, `.next`, `__pycache__`, `.venv`, `venv`, `target`, `.idea` or
+`.vscode` (their descriptions say so). Their last line also counts directories they could not list and
+links they did not follow because they lead outside the working directory.
+
 ## Secrets in the environment
 
 Shell commands inherit your environment minus variables that look like credentials, so a command that

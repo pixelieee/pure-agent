@@ -8,7 +8,7 @@ import { ToolError, type Tool } from "./types.js";
 export interface Skill {
   /** At most 64 characters. */
   name: string;
-  /** When to use it: what the model reads in the listing. Cut to 1,024 characters there. */
+  /** When to use it: what the model reads in the listing. Cut to 1,024 characters there, ending in "…". */
   description: string;
   /** Absolute directory holding SKILL.md. */
   dir: string;
@@ -27,7 +27,10 @@ export function skillBudgetChars(contextWindow?: number): number {
 }
 
 const invocable = (skills: readonly Skill[]) => skills.filter((s) => s.modelInvocable !== false);
-const describe = (s: Skill) => s.description.replace(/\s+/g, " ").trim().slice(0, MAX_DESCRIPTION);
+const describe = (s: Skill) => {
+  const d = s.description.replace(/\s+/g, " ").trim();
+  return d.length <= MAX_DESCRIPTION ? d : `${d.slice(0, MAX_DESCRIPTION - 1)}…`;
+};
 
 /**
  * The listing for the system prompt. Every name is listed; descriptions are added whole, in order, while they

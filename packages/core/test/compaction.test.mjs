@@ -285,6 +285,58 @@ describe("compact()", () => {
     assert.match(lastText(agent.history[0]), /The skill deploy, as loaded earlier:\n\n[\s\S]*DEPLOY-STEPS/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  test("a skill body cut to fit says so, and skills past the budget are named", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "pure-compact-skills-"));
+    // Six skills of about 7,500 tokens each: five fill the 25,000-token budget at 5,000 each, the oldest is left out.
+    const skills = [1, 2, 3, 4, 5, 6].map((i) => {
+      const dir = path.join(root, `s${i}`);
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: s${i}\ndescription: Skill ${i}.\n---\n${"step ".repeat(6000)}\n`);
+      return { name: `s${i}`, description: `Skill ${i}.`, dir };
+    });
+    const f = fake((req, n) => {
+      if (n <= 6) return call(`k${n}`, "skill", { name: `s${n}` });
+      if (n === 7) return say("done");
+      if (isSummaryRequest(req)) return summary("SUMMARY");
+      return say("ok");
+    });
+    const agent = new Agent({ provider: f.provider, tools: [big], skills, compaction: { keepTokens: 50 } });
+    await agent.run("load them all");
+    await agent.run("and again");
+    await agent.compact();
+    const head = agent.history[0].content.map((b) => b.text);
+    for (const i of [6, 5, 4, 3, 2])
+      assert.ok(
+        head.some((t) => t.includes(`The skill s${i}, as loaded earlier (its start; load it again for the rest):`)),
+        `s${i} is cut and says so`,
+      );
+    assert.ok(head.some((t) => t.includes("Skills loaded earlier and not repeated here: s1.")));
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  test("user messages past the quote budget are counted, not dropped without a word", async () => {
+    const f = fake((req) => (isSummaryRequest(req) ? summary("SUMMARY") : say("ok")));
+    const agent = new Agent({ provider: f.provider, tools: [], compaction: { keepTokens: 50 } });
+    for (const n of ["one", "two", "three", "four"]) await agent.run(`task ${n}: ${"detail ".repeat(60)}`);
+    await agent.compact();
+    const quoted = agent.history[0].content.map((b) => b.text).find((t) => t.includes("The user's messages"));
+    assert.match(quoted, /<user_message>\ntask four: [\s\S]*\n\[cut\]\n<\/user_message>/);
+    assert.match(quoted, /<\/user_message>\n\n\[3 older messages not quoted: past the 50-token limit for quotes\]\n<\/notice>$/);
+  });
+
+  test("PreCompact hook instructions over 10,000 characters are cut with a marker", async () => {
+    const hooks = [
+      { event: "PreCompact", run: () => ({ context: `A${"a".repeat(6000)}` }) },
+      { event: "PreCompact", run: () => ({ context: `B${"b".repeat(6000)}` }) },
+    ];
+    const f = scripted((req) => (isSummaryRequest(req) ? summary("SUMMARY") : say("ok")));
+    const agent = new Agent({ provider: f.provider, tools: [big], hooks });
+    await agent.run("first task");
+    await agent.compact();
+    const asked = lastText(f.requests.findLast(isSummaryRequest).messages.at(-1));
+    assert.match(asked, /PreCompact hooks:\nAa+\n\nBb+\n\[hook instructions cut at 10,000 characters\]/);
+  });
 });
 
 describe("replay and the output clamp", () => {
