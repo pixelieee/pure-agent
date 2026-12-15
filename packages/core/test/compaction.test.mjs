@@ -765,6 +765,13 @@ describe("replay and the output clamp", () => {
     assert.equal(outputCap(64_000, 40_000, 39_000), 1_024);
   });
 
+  test("the error margin is taken on the estimated part only", () => {
+    // 170,000 of a 200,000 window: estimated whole, the margin leaves 4,500; reported but for 1,000, the reserve less 4,096.
+    assert.equal(outputCap(64_000, 200_000, 170_000), 4_500);
+    assert.equal(outputCap(64_000, 200_000, 170_000, 1_000), 25_904);
+    assert.equal(outputCap(64_000, 200_000, 170_000, 100_000), 15_000);
+  });
+
   test("a known window preserves a small request limit (#136)", async () => {
     const f = fake(() => say("done"));
     await new Agent({ provider: f.provider, tools: [], maxTokens: 64, compaction: { contextWindow: 40_000 } }).run("go");
@@ -799,6 +806,23 @@ describe("automatic compaction", () => {
     assert.equal(after.estimated, false);
     assert.ok(after.tokens >= 4_200 && after.tokens < 4_300, String(after.tokens));
     assert.equal(new Agent({ provider: f.provider }).contextUsage().window, undefined);
+  });
+
+  test("the output cap counts the reported size, as contextUsage() does", async () => {
+    // An estimate of these few messages would leave the full 64,000; the reported 150,000 leaves about 45,900.
+    let room = 0;
+    const f = fake((_req, n) => {
+      if (n === 2) room = 200_000 - agent.contextUsage().tokens - 4_096;
+      return n === 1 ? sized(150_000, call("t1", "small")) : sized(160_000, say("done"));
+    });
+    const agent = new Agent({ provider: f.provider, tools: [small], compaction: { contextWindow: 200_000 } });
+    await agent.run("go");
+    assert.equal(f.requests[1].maxTokens, room);
+    assert.ok(room > 45_000 && room < 46_000, String(room));
+    // A side question is sent as the next turn would be: the reported 160,000 plus the question.
+    await agent.aside("a side question");
+    const next = 200_000 - agent.contextUsage().tokens - 4_096;
+    assert.ok(f.requests[2].maxTokens < next && f.requests[2].maxTokens > next - 50, `${f.requests[2].maxTokens} vs ${next}`);
   });
 
   test("past the threshold, the conversation is compacted before the request, and it lands below it", async () => {
