@@ -97,7 +97,7 @@ describe("sub-agents", () => {
     assert.ok(events.indexOf("subagent_start") < events.indexOf("subagent_end"));
   });
 
-  test("a sub-agent that fails still ends: subagent_end with \"error\", listed, and what it spent counted (#147)", async () => {
+  test('a sub-agent that fails still ends: subagent_end with "error", listed, and what it spent counted (#147)', async () => {
     const noop = { name: "noop", description: "d", permission: "read", inputSchema: { type: "object", properties: {} }, run: async () => "ok" };
     const child = new Agent({
       client: fakeClient((_, params) => {
