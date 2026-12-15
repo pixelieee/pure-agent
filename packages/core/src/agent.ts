@@ -242,6 +242,22 @@ interface SpawnScope {
 type GatedContext = ToolContext & { [GATES]?: readonly Gate[]; [HOOKS]?: readonly Hook[]; [SPAWN]?: SpawnScope };
 const scopeOf = new WeakMap<object, SpawnScope>();
 
+/** Add the tokens an event records (a model response, a compaction) to `into`. */
+function spentBy(e: AgentEvent, into: Usage): void {
+  const u =
+    e.type === "model_response"
+      ? {
+          inputTokens: e.message.usage.input_tokens,
+          outputTokens: e.message.usage.output_tokens,
+          cacheReadTokens: e.message.usage.cache_read_input_tokens ?? 0,
+          cacheWriteTokens: e.message.usage.cache_creation_input_tokens ?? 0,
+        }
+      : e.type === "compaction"
+        ? e.usage
+        : undefined;
+  if (u) for (const k of Object.keys(into) as (keyof Usage)[]) into[k] += u[k];
+}
+
 /** At most `max` holders at once; the rest wait in order. */
 class Limiter {
   private live = 0;
@@ -741,8 +757,21 @@ export class Agent {
           const run = worker.stream(task, { signal: ctx.signal, path });
           detach = ctx.attach((input) => run.send(input));
           event({ type: "subagent_start", path, depth });
-          for await (const env of run) ctx.emit(env);
-          const r = await run.result;
+          // What the run has used so far, its own sub-agents' included: what a failed run still cost.
+          const spent = emptyUsage();
+          let r: RunResult;
+          try {
+            for await (const env of run) {
+              spentBy(env.event, spent);
+              ctx.emit(env);
+            }
+            r = await run.result;
+          } catch (err) {
+            const error = err instanceof Error ? err.message : String(err);
+            scope?.report({ path, usage: spent, stopReason: "error", error });
+            event({ type: "subagent_end", path, stopReason: "error", usage: spent, error });
+            throw err;
+          }
           scope?.report({ path, usage: r.usage, stopReason: r.stopReason });
           event({ type: "subagent_end", path, stopReason: r.stopReason, usage: r.usage });
           const max = limit(this.options.maxResultChars, 32_000, 100);

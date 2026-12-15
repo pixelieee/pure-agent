@@ -96,4 +96,41 @@ describe("sub-agents", () => {
     );
     assert.ok(events.indexOf("subagent_start") < events.indexOf("subagent_end"));
   });
+
+  test("a sub-agent that fails still ends: subagent_end with \"error\", listed, and what it spent counted (#147)", async () => {
+    const noop = { name: "noop", description: "d", permission: "read", inputSchema: { type: "object", properties: {} }, run: async () => "ok" };
+    const child = new Agent({
+      client: fakeClient((_, params) => {
+        const task = JSON.stringify(params.messages[0].content);
+        const afterTool = params.messages.length > 1;
+        if (task.includes("fail") && afterTool) throw new Error("provider down");
+        if (task.includes("fail")) return { stop_reason: "tool_use", content: [toolUse("n1", "noop", {})] };
+        return { content: [text("ok")] };
+      }),
+      tools: [noop],
+    }).asTool({ name: "child", description: "d" });
+    const parent = new Agent({ client: parentClient("child", ["fail", "ok"]), tools: [child], maxConcurrent: 1 });
+    const events = [];
+    const r = await parent.run("go", {
+      onEvent: (e) => e.event.type.startsWith("subagent_") && events.push([e.event.path, e.event.type, e.event.stopReason]),
+    });
+    assert.deepEqual(events, [
+      ["agent/child#1", "subagent_start", undefined],
+      ["agent/child#1", "subagent_end", "error"],
+      ["agent/child#2", "subagent_start", undefined],
+      ["agent/child#2", "subagent_end", "end_turn"],
+    ]);
+    assert.deepEqual(
+      r.children.map((c) => [c.path, c.stopReason, c.usage.inputTokens, c.error]),
+      [
+        ["agent/child#1", "error", 100, "provider down"],
+        ["agent/child#2", "end_turn", 100, undefined],
+      ],
+    );
+    // Two parent turns, the failed child's one finished turn and the other child's turn, at 100 input tokens each.
+    assert.equal(r.usage.inputTokens, 400);
+    const failed = parent.log.find((e) => e.type === "tool_result" && e.id === "c0");
+    assert.equal(failed.isError, true);
+    assert.match(failed.output, /provider down/);
+  });
 });
