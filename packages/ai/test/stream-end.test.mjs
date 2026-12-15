@@ -9,7 +9,7 @@ const req = { model: "m", system: "s", messages: [{ role: "user", content: "hi" 
 const ctx = () => ({ signal: new AbortController().signal, emit() {} });
 const textOf = (m) => m.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
 const truncated = (provider) => (err) =>
-  err instanceof ProviderError && err.message === `${provider}: the stream ended before the response was complete` && err.status === undefined;
+  err instanceof ProviderError && err.message === `${provider}: the stream ended before the response was complete` && err.status === undefined && err.retryable === true;
 
 /** Sample once from a stub that replays `sse`, then close it. */
 async function sample(make, sse) {

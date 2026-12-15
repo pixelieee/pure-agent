@@ -203,7 +203,25 @@ describe("chat provider", () => {
     }
   });
 
-  test("nothing is retried once output has streamed", async () => {
+  test("a stream that breaks off or stalls sends the turn again, and says so (#181)", async () => {
+    const run = async (first, o = {}) => {
+      const stub = await stubServer((_, n) => (n === 1 ? first : { sse: answer("ok") }));
+      try {
+        const events = [];
+        const r = await new Agent({ provider: provider(stub.url, o), executor: exec, tools: [] }).run("x", { onEvent: (e) => events.push(e.event) });
+        assert.equal(r.result, "ok");
+        assert.equal(stub.requests.length, 2);
+        return events.filter((e) => e.type === "retry").map((e) => e.reason);
+      } finally {
+        await stub.close();
+      }
+    };
+    assert.match((await run({ sse: [delta({ content: "partial" })], cut: true })).join("\n"), /^ark: the stream broke off \([a-z]+\)$/);
+    assert.deepEqual(await run({ hang: true }, { idleTimeoutMs: 100 }), ["ark: the stream stalled (nothing for 0 s)"]);
+    assert.deepEqual(await run({ sse: [delta({ content: "partial" })] }), ["ark: the stream ended before the response was complete"]);
+  });
+
+  test("a stream that keeps breaking off is sent twice more, then the run fails", async () => {
     const stub = await stubServer(() => ({ sse: [delta({ content: "partial" })], cut: true }));
     try {
       const events = [];
@@ -211,8 +229,8 @@ describe("chat provider", () => {
         new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("x", { onEvent: (e) => events.push(e.event) }),
         /ark: the stream broke off/,
       );
-      assert.equal(stub.requests.length, 1);
-      assert.equal(events.filter((e) => e.type === "retry").length, 0);
+      assert.equal(stub.requests.length, 3);
+      assert.equal(events.filter((e) => e.type === "retry").length, 2);
     } finally {
       await stub.close();
     }

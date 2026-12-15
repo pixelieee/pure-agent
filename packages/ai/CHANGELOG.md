@@ -36,6 +36,10 @@ history of that code while it lived in core.
 
 ### Fixed
 
+- On the Chat and Responses paths, a stream that stalls, breaks off or ends before the response is complete is
+  `retryable`, so the agent sends the turn again (twice at most), as it does on the Anthropic path. A connection
+  reset or timeout that outlasts the transport's retries is `retryable` too; a refused port or an unknown host is
+  not. `ProviderError` has a `retryable` field (#181).
 - Chat Completions and Responses keep tool call IDs unique after compaction (#145).
 - Custom Responses providers now list models with vendor-specific IDs.
 - Chat Completions tool calls are split by id, and errors inside a stream are surfaced (#35).
