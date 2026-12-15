@@ -21,6 +21,7 @@ to. It is built on Pure Agent Core (`@pure-agent/core`).
 | [Configuration](configuration.md) | Settings files, precedence, every `PURE_*` variable, every flag |
 | [Sessions](sessions.md) | Where conversations are saved, `-c`, `--resume`, `--session`, the JSONL format |
 | [Permissions and security](permissions-and-security.md) | Permission modes, `--allow`, secret scrubbing, what is and is not a sandbox |
+| [What pure sends](what-pure-sends.md) | Every text pure adds to the model's context, where requests go, how to see the exact request |
 | [Instruction files](instructions.md) | `AGENTS.md`: which files are read, the size budget, edits during a conversation |
 | [Skills](skills.md) | `SKILL.md` directories: where they are found, how the model loads them, `/skill:name` |
 | [Sub-agents](subagents.md) | The `agent` tool: `explore`, `general` and your own agents; limits |

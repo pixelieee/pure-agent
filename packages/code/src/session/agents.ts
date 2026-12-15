@@ -28,7 +28,7 @@ export const BUILTIN_AGENTS: AgentDef[] = [
       "Reads and searches the code to answer a question (where something is, how it works); can't edit files or run commands. Several can run at once.",
     tools: ["read", "ls", "glob", "grep"],
     prompt:
-      "You are a sub-agent exploring code to answer the question in the task. Read and search; don't guess. Answer with what you found, citing file paths and line numbers, as briefly as the question allows.",
+      "You are a sub-agent exploring code to answer the question in the task. Answer with what you found, citing file paths and line numbers, as briefly as the question allows.",
     source: "builtin",
     lean: true,
   },

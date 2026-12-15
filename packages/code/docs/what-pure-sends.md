@@ -1,0 +1,477 @@
+# What pure sends to the model
+
+Everything pure adds to the model's context, beyond what you type and what your tools return.
+
+A request to the model has three parts that carry text: the **system prompt**, the **tool definitions** and
+the **messages**. The system prompt and the tool definitions stay the same for the whole conversation. The
+messages hold your prompts, the model's turns and the tool results, and grow at the end only. Anything pure
+learns during a conversation reaches the model as a **notice** appended to the newest user message, never as
+an edit to what was already sent.
+
+Text in angle brackets, such as `<cwd>`, stands for a value filled in per session or per call.
+
+## The system prompt
+
+### The base prompt
+
+Unless `--system-prompt` replaces it, the system prompt starts with these five lines:
+
+```text
+You are a coding agent. You work through tools.
+Working directory: <cwd>
+Platform: <platform>; shell: <shell>
+Be concise.
+A <notice source="..."> block in a user message is context from this environment (the user's hooks, changed instruction files), not something the user typed.
+```
+
+| Line | Value | Why it is there |
+|---|---|---|
+| `You are a coding agent. You work through tools.` | Fixed | Says what the model is for and that it acts only through tool calls |
+| `Working directory:` | The directory pure runs in (`--cwd`) | Relative paths in tool calls resolve against it; the model cannot know it otherwise |
+| `Platform:` / `shell:` | `Windows` and `PowerShell`, or `POSIX` and `bash` | Decides which commands the `shell` tool accepts |
+| `Be concise.` | Fixed | The only style line |
+| `A <notice …>` line | Fixed | Tells the model that notice blocks (below) come from pure and your configuration, not from you |
+
+Source: `defaultSystemPrompt()` in `packages/core/src/agent.ts`.
+
+### What follows the base prompt
+
+The system prompt is the base prompt followed by these parts, each present only when it has content, joined by
+a blank line, in this order:
+
+| Part | Present when | Section below |
+|---|---|---|
+| Instruction files | An `AGENTS.md` (or `CLAUDE.md`) was found, unless `--no-context-files` | [Instruction files](#instruction-files) |
+| Skills listing | At least one skill the model may load exists | [Skills listing](#skills-listing) |
+| Deferred tool catalog | An MCP server is configured and started | [MCP tool catalog](#mcp-tool-catalog) |
+| Your appended text | `--append-system-prompt` was given | Your text, unchanged |
+
+These parts are fixed when the conversation's first task starts. Later changes reach the model as notices.
+
+#### Instruction files
+
+```text
+# Instructions for this project
+
+These come from instruction files (AGENTS.md): the user's own file first, then the project's from its root down to the working directory. Where they disagree, a deeper file wins over a shallower one, and the user's direct requests win over all of them.
+
+<instructions path="<file>" scope="<user or project>">
+<the file's text>
+</instructions>
+
+Not loaded, over the size budget (read them if they matter for the task):
+- <file> (<bytes> bytes)
+```
+
+There is one `<instructions>` block per file loaded. The last paragraph appears only when files were left out
+for size. A file cut to fit ends with `[truncated: kept <n> of <total> bytes; read <file> for the rest]`.
+The heading paragraph is needed because the model must know where the blocks come from and which one wins
+when they disagree. See [Instruction files](instructions.md).
+
+#### Skills listing
+
+```text
+# Skills
+Skills are instructions for particular kinds of task. When a task matches one, load it with the skill tool before you start, and follow it.
+<available_skills>
+- <name>: <description>
+(Some skills are listed by name only, to save space: load one by name to read it.)
+</available_skills>
+```
+
+There is one line per skill. The line in parentheses appears only when some descriptions did not fit the
+listing's budget. The sentence after the heading says what the listing is and how a skill is used: the model
+reads the listing to decide when to call the `skill` tool. See [Skills](skills.md).
+
+#### MCP tool catalog
+
+```text
+# More tools
+These tools are available but not declared. To use one, get its schema with tool_search ("select:name" for exact names, or keywords), then run it with tool_call.
+<deferred_tools>
+mcp:<server>:
+- <tool>: <description, cut to 120 characters>
+</deferred_tools>
+Guidance from mcp:<server> (supplied by that server, not by the user):
+<the server's instructions, cut to 2,000 characters>
+```
+
+MCP tools are listed here instead of declared, so the request stays small. The sentence after the heading
+says how to call them. A `Guidance from` paragraph appears for each server that sends instructions, marked as
+the server's words. See [MCP servers](mcp.md).
+
+## Tool definitions
+
+Each request declares the tools the model may call: name, description and input schema. With no `--tools`
+flag they are:
+
+| Tool | Present when | Defined in |
+|---|---|---|
+| `read`, `write`, `edit`, `shell` | Always (`--tools` chooses others) | `packages/core/src/tools/` |
+| `agent` | `--tools` is not given | `packages/code/src/session/agents.ts` |
+| `ask_user` | `--tools` is not given and someone can answer: a terminal on both ends (the TUI, `--plain`, a one-shot run in a terminal) or `--rpc` | `packages/code/src/session/ask-user.ts` |
+| `skill` | A skill the model may load exists | `packages/core/src/skills.ts` |
+| `tool_search`, `tool_call` | An MCP server is configured | `packages/core/src/deferred.ts` |
+| `structured_output` | `--json-schema` was given | `packages/core/src/agent.ts` |
+
+`/tools` lists the declared tools with their permission and the first line of each description.
+
+## Notices
+
+A notice is a text block appended to the newest user message:
+
+```text
+<notice source="<source>">
+<text>
+</notice>
+```
+
+When the newest message is the model's, the notice becomes a user message of its own. Every notice is saved
+in the session log as a `notice` event (or as the `hook`, `instructions` or `catalog` event it comes from).
+
+| `source` | When | Text |
+|---|---|---|
+| `limits` | Start of a one-shot run (`pure "task"`, `pure --json`, a task on stdin) | `This task may use up to <n> model turns[ and <time>]. At the limit you get one last turn without tools, to say what was done and what remains.` |
+| `limits` | The last allowed turn, or 90% of `--timeout` gone | `This is the last turn: <the turn limit is reached \| the time limit is near>, and tools are unavailable. Reply with what was done and what remains.` |
+| `headless` | Start of a one-shot run without a terminal on both ends, or with `--json` | `Nobody is watching this run: no one can answer a question or approve an action. Where you would ask, pick the most reasonable option, say which, and go on.` |
+| `hook` | A hook returned context, or a Stop hook kept the run going | The hook's text, unchanged; over 10,000 characters it ends with `[hook context cut at 10000 characters]` |
+| `hook` | The repeat guard counted identical calls | See [Repeat guard](#repeat-guard) |
+| `instructions` | An instruction file changed, appeared or disappeared since the last task | See below |
+| `skills` | `/skills reload` changed the skills the model may load | See below |
+| `tools` | The set of MCP tools changed | See below |
+| `review` | `/review` finished | The review as shown to you; see [/review](#review) |
+| `compaction` | The conversation was compacted | See [Compaction](#compaction) |
+| `output` | With `--json-schema`, the model answered in text instead of calling `structured_output` | ``Return your answer by calling `structured_output`.`` |
+| `btw` | `/btw` (this request only, never saved) | See [/btw](#btw) |
+
+The limit notices exist because the model cannot see the turn or time limit. The headless notice exists
+because a one-shot run has no one to answer a question or an approval.
+
+Changed instruction files:
+
+```text
+Instruction files changed. These replace what the system prompt says for them:
+
+<instructions path="<file>" scope="<user or project>">
+<the file's new text>
+</instructions>
+
+No longer apply (deleted or replaced): <files>
+```
+
+Changed skills:
+
+```text
+The available skills changed:
+- added <name>: <description>
+- changed <name>: <description>
+- removed <name>: it can no longer be loaded
+```
+
+Changed MCP tools:
+
+```text
+The deferred tools changed (use tool_search for schemas):
+- added <tool>: <description>
+- removed <tool>: no longer available
+```
+
+## Text added to your own message
+
+| When | What is added |
+|---|---|
+| `pure "task"` with input piped in | `\n\n<stdin>\n<the input>\n</stdin>` after the task |
+| A line starting with `!` in the TUI | The line is sent as `Run this shell command and show me its output: <command>` |
+| A task in plan mode | A second text block: `(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)` |
+| `/skill:<name> [args]` | A second text block with the skill, as below |
+
+A skill, whether you invoke it or the model loads it with the `skill` tool:
+
+```text
+<skill name="<name>">
+<SKILL.md without its frontmatter>
+</skill>
+
+Base directory: <directory> (paths in the skill are relative to it)
+Files: <up to 10 files of the skill>[, and <n> more]
+
+Arguments: <args>
+```
+
+The `Files:` line appears when the skill has other files; the `Arguments:` line when arguments were given.
+A body over 100,000 characters ends with `[truncated: 100000 of <n> characters; read <file> for the rest]`.
+
+## Tool results written by pure
+
+A tool's result is what the tool returned. pure writes the result itself when a call does not run or fails:
+
+| Case | Result text |
+|---|---|
+| The tool does not exist | `Unknown tool: <name>` |
+| An MCP tool that does not exist | `Unknown deferred tool: <name>. tool_search finds the available ones.` |
+| The input does not match the schema | `Invalid input: <what is wrong>` |
+| The response was cut off inside this call | `Tool input was cut off at max_tokens. Retry with a smaller input.` |
+| A hook refused the call | `Blocked by a hook: <the hook's reason>` |
+| You denied it without typing a reason | `Permission denied by the user. Don't retry it; ask how to proceed.` |
+| You denied it and typed a reason | Your reason, unchanged |
+| Plan mode denied it | `plan mode: propose the change instead` |
+| Nobody can approve (a one-shot run) | `Nobody can approve this in a non-interactive run, so it was denied. Don't retry it; continue without it, or say what is needed (run again with --allow).` |
+| Nobody can approve a protected path | `<path> is a protected path (<name>), and nobody can approve writing it in a non-interactive run, so it was denied. Don't try it another way, such as with the shell; say what change is needed instead (or run again with --allow protected).` |
+| An `--rpc` client closed its input | `The client closed its input.` |
+| A hook asked for approval and nothing can give it | `A hook asked for approval (<reason>), and nothing here can give it.` |
+| The approval check threw | `Approval check failed.` |
+| You interrupted | `Cancelled: the user interrupted.` |
+| The tool threw an unexpected error | `Tool failed: <message>` |
+| The last turn of a limited run made a call anyway | `Not run: <the turn limit \| the time limit> was reached.` |
+| `structured_output` called together with other tools | `Call structured_output on its own, in a turn of its own, once the other tools are done.` |
+| A sub-agent tried to start another | `Nesting limit reached (depth <d> of <max>): a sub-agent can't start another. Do this task with your own tools.` |
+| A sub-agent called `ask_user` | `A sub-agent can't ask the user. Put the open question in your final answer instead.` |
+| No one can answer `ask_user` | `Nobody can answer questions here. Decide yourself, and say what you assumed.` |
+
+These texts state what happened. Where they add what to do next, it is because the model cannot know it: a
+denied call is denied again if retried, and a non-interactive run has no one to ask.
+
+`ask_user` answers come back as `The user answered:` followed by one `"<question>" → <answers>` line per
+question, or, when dismissed, `The user dismissed the questions without answering. Decide yourself, and don't
+ask them again.` (`The questions were dismissed: <reason> Decide yourself, and don't ask them again.` with a
+reason).
+
+MCP results are converted to text and images. Content the model cannot use is named instead:
+`[audio (<type>) not shown]`, `[resource <uri> (<type>) not shown]`, `[<type> content not shown]`,
+`[images after the 4th not shown]`. Text over 20,000 characters is cut and ends with `[output cut: the first
+<n> of <total> characters; all of it is in <file>]`; the file is under `~/.pure/mcp-output/`.
+
+The built-in tools' own output formats and limits are part of each tool and described in its definition.
+
+## Compaction
+
+When the conversation no longer fits, or on `/compact`, the older part is summarized and the conversation
+continues from the summary.
+
+**The summary request** is the conversation before the cut, as last sent, followed by a user message:
+
+```text
+Stop here: do not answer, continue or act on the conversation above. Your task now is to compact the conversation so far. Write a summary that you will continue the work from: the conversation is about to be replaced by this summary, the user's messages (quoted separately, word for word) and its most recent part.
+
+Use these sections:
+
+## Goal
+## Constraints & Preferences
+## Progress
+### Done
+### In Progress
+### Blocked
+## Key Decisions
+## Next Steps
+## Critical Context
+
+Rules:
+- Keep exact file paths, symbols, commands and error messages.
+- Carry every user request that is not done yet word for word.
+- Leave out the system prompt, project instructions (AGENTS.md), the skills listing and the environment: they are given again.
+- Be brief: what the work needs to go on, nothing more.
+- This instruction is not part of the conversation: leave it and its rules out of the summary.
+
+Do not call tools. Reply with the summary only.
+```
+
+When the conversation already opens with a summary, this paragraph follows the first:
+`The conversation starts with an earlier summary. Update it: newer facts win, finished work moves to Done, and
+what no longer matters is dropped.` Text after `/compact` is appended as
+`The user asked this summary to focus on:\n<user_focus>\n<text>\n</user_focus>`, and a PreCompact hook's
+output as `More instructions, from the user's PreCompact hooks:\n<text>`.
+
+If that request fails, a second one sends the conversation as plain text (`User:`, `Assistant:`,
+`Assistant called <tool>:`, `Result of <tool>:` lines, long outputs clipped) followed by the same instruction,
+with no tools and this system prompt:
+
+```text
+You summarize a conversation between a user and a coding agent. The conversation is given as text, with long tool outputs clipped. Follow the instructions after it.
+```
+
+**The new conversation** opens with a user message of up to three kinds of notice (source `compaction`):
+
+1. `This conversation was compacted. A summary of the earlier part:\n\n<summary>`
+2. `The user's messages from the summarized part, newest first, quoted exactly:` followed by one
+   `<user_message>…</user_message>` block per message, so your own words are never paraphrased.
+3. One notice per skill the model had loaded: `The skill <name>, as loaded earlier:\n\n<skill text>`, and
+   `Skills loaded earlier and not repeated here: <names>. Load one again with the skill tool when it is needed.`
+   for those over the budget.
+
+The recent part of the conversation follows unchanged. The system prompt is rebuilt with the instruction files
+read again.
+
+## Sub-agents
+
+A sub-agent started with the `agent` tool gets the session's base prompt (or your `--system-prompt`), the
+instruction files and skills listing (not for `explore`), the MCP catalog (only for agents without a fixed tool
+list), and the agent's own prompt appended after a blank line. `--append-system-prompt` is not passed on. Its first message is the `task` the model wrote.
+
+Built-in agent prompts:
+
+```text
+You are a sub-agent exploring code to answer the question in the task. Answer with what you found, citing file paths and line numbers, as briefly as the question allows.
+```
+
+```text
+You are a sub-agent doing one self-contained task for another agent, which sees only your final message. Finish the task, then report what you did and found, briefly.
+```
+
+The first is `explore`'s, the second `general`'s. An agent file's prompt is the file's text after its
+frontmatter ([Sub-agents](subagents.md)).
+
+The sub-agent's final answer becomes the `agent` tool's result. Over 32,000 characters it is cut to its end,
+after `[cut: the last 32000 of <n> characters; the whole run is under <path> in the log]`. A sub-agent that
+stops early gives `The sub-agent stopped before it finished (<reason>). Its last text:\n<text>` (or `It
+returned no text.`); one that ends without text gives `(The sub-agent returned no text: <n> tool calls, stop:
+end_turn.)`.
+
+## /review
+
+`/review` starts a fresh agent with the session's system prompt (no MCP catalog), the read-only tools `read`,
+`ls`, `glob` and `grep`, `skill` when skills exist, and `structured_output`. Its system prompt ends with this text in place of `--append-system-prompt`:
+
+```text
+You are reviewing a code change that another engineer made. The task gives you the change as a diff. Read the changed files in full where the diff alone doesn't show enough; you can read and search but not edit or run anything.
+
+Report a finding only if all of these hold: the change introduced it (not code that was already there); it affects correctness, security, performance or maintainability; it is a single, concrete problem the author would fix if they knew; and you can point to the code it breaks rather than guess. Skip style unless it hides meaning or breaks a rule in the project's instruction files. Report every finding that qualifies, and none if nothing does.
+
+For each finding give a priority: 0 blocks release and doesn't depend on unusual inputs, 1 should be fixed next, 2 should be fixed eventually, 3 is minor. Write a title in the imperative of at most 80 characters. Write one plain paragraph saying why it is a problem and the conditions under which it happens, with no praise and no code longer than three lines. Give the file and the shortest line range (in the new version) that shows it; it must overlap the diff. If a project instruction file supports the finding, cite it as path:line.
+
+Finish with a verdict: "correct" if existing code and tests won't break and there is no blocking bug, otherwise "incorrect", and one to three sentences why. Answer by calling structured_output.
+```
+
+Its task is `Review the <target>[ ("<commit subject>")].`, then `Also: <focus>` when you gave one, a list of
+new untracked files, and the diff in a `<diff>` block. A diff over 100,000 bytes is written to
+`<git dir>/pure-review.diff` and the task names that file and gives `git diff --stat` instead.
+
+The findings are shown to you and added to the main conversation as a `review` notice, in the same text.
+
+## /btw
+
+A side question is one request on the conversation so far. It is never saved. The question is sent after a
+`btw` notice:
+
+```text
+The user asked a side question while the main task continues. Answer it in one reply, from what this conversation already shows. Tools are off here: a tool call will not run. Don't continue the main task, and don't write tool calls or their output as text.
+```
+
+A tool call of the main task that has no result yet gets the placeholder result `No result yet: this call is
+still running or waiting for approval in the main conversation.`
+
+## Repeat guard
+
+When a tool returns the same result for the same input several times in a row (3, 5, 8 and 12 times by
+default), the model gets a `hook` notice after the result. The 13th repeat stops the task. `"repeatGuard":
+false` in the settings turns it off ([Configuration](configuration.md)).
+
+At the first count:
+
+```text
+The last <n> `<tool>` calls had the same input and returned the same result, so another identical call will return it again. Use the result you have, change the input, or take a different step. If you are deliberately waiting for something to change, say what it is.
+```
+
+At the middle counts:
+
+```text
+`<tool>` has returned the same result for the same input <n> times in a row (input: `<input, up to 200 characters>`). Repeating it will not change the result. Act on what you have, try a different approach, or tell the user what is blocking you and what you need.
+```
+
+At the last count:
+
+```text
+`<tool>` has returned the same result for the same input <n> times in a row. If the next call is the same again, the run stops. Answer now instead: what you found, what is blocking you, and what you need from the user.
+```
+
+## Provider formats
+
+Messages are kept in the Anthropic Messages format and translated for other APIs. For the OpenAI-style APIs
+(OpenAI, Volcengine Ark, OpenAI-compatible hosts), a tool result's images are moved into the next user message
+after the line `Images from tool result <id>:`, and the tool message shows `[image]` in their place. No other
+text is added in translation.
+
+Besides the text above, an Anthropic request carries `thinking` (adaptive, summarized unless
+`--no-thinking`), `output_config.effort`, `cache_control` and `fallbacks` (with its beta flag), which lets the API retry a
+refused turn on a fallback model. Compatible
+mode (`--compat`) leaves these out ([Providers and models](providers-and-models.md)).
+
+## Where requests go
+
+pure has no telemetry: no analytics, usage statistics, crash reports or update checks. The code that opens
+network connections is:
+
+| What | Where it connects | When |
+|---|---|---|
+| The model provider (`packages/ai`) | The provider's API: `api.anthropic.com` or `ANTHROPIC_BASE_URL`, `api.openai.com` or `OPENAI_BASE_URL`, `ARK_BASE_URL`, or a custom provider's `baseURL` | Every model turn, compaction and `/btw`. The model lists (`GET /models`): when the TUI starts, from each provider that has a key, and on `/model` |
+| MCP servers (`packages/mcp`) | The servers in your `mcp.json` files: started as local processes, or reached at the URL you gave | When they start, and on each MCP tool call |
+
+Requests to Anthropic go through Anthropic's SDK, which adds a `User-Agent` and `X-Stainless-*` headers
+naming the SDK version, the operating system, the CPU architecture and the Node.js version. The other
+providers send the body with `accept`, `content-type` and `authorization` headers, plus those Node.js adds
+(`host`, `connection`, `content-length`). `HTTPS_PROXY`,
+`HTTP_PROXY` and `NO_PROXY` are honoured.
+
+Commands the model runs with the `shell` tool can reach the network like any program you run; they are tool
+calls, subject to approval.
+
+## Seeing the exact request
+
+### The session log
+
+Every event that shapes the conversation is saved in the session's JSONL file
+(`~/.pure/sessions/<project>/<id>.jsonl`, see [Sessions](sessions.md)): your prompts, the model's turns, tool
+results, notices, instruction snapshots, the MCP catalog and compactions. The messages of the next request are
+rebuilt from it by `fold()` from `@pure-agent/core`. From a checkout of this repository, after `npm run build`:
+
+```sh
+node --input-type=module -e '
+import fs from "node:fs";
+import { fold, fromJSONL } from "./packages/core/dist/index.js";
+console.log(JSON.stringify(fold(fromJSONL(fs.readFileSync(process.argv[1], "utf8"))), null, 2));
+' ~/.pure/sessions/<project>/<id>.jsonl
+```
+
+The output is the `messages` array as it is sent, notices included. The system prompt is not in the log: it is
+the base prompt above with the `instructions` and `catalog` events of the log, the skills listing and your
+`--append-system-prompt`.
+
+### `--json`
+
+`pure --json "task"` prints the same events as they happen, one per line ([JSON and RPC](json-and-rpc.md)).
+The `user` and `notice` events at the start show exactly what was added to your task.
+
+### A logging endpoint
+
+To see the bytes on the wire, point the provider's base URL at a local server that records the request. This
+server writes each request to `requests.log` and answers with an error, so the task stops after its first
+request:
+
+```js
+// log-requests.mjs
+import fs from "node:fs";
+import http from "node:http";
+http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (chunk) => (body += chunk));
+  req.on("end", () => {
+    fs.appendFileSync("requests.log", `${req.method} ${req.url}\n${JSON.stringify(req.headers)}\n${body}\n\n`);
+    res.writeHead(400, { "content-type": "application/json" });
+    res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "logged" } }));
+  });
+}).listen(8899, "127.0.0.1");
+```
+
+```sh
+node log-requests.mjs &
+ANTHROPIC_BASE_URL=http://127.0.0.1:8899 ANTHROPIC_API_KEY=any pure --provider anthropic --no-session "say hi"
+```
+
+The logged body has `system`, `messages` and `tools` exactly as sent. For the OpenAI-style providers, set
+`OPENAI_BASE_URL` (with `--provider openai`) or `ARK_BASE_URL` instead. To forward requests to the real API
+while recording them, use a recording reverse proxy in the same place.
+
+### From code
+
+`defaultSystemPrompt(executor)` returns the base prompt. `agent.history` is the messages of the next request.
+A `provider` passed to `new Agent()` receives every request (`ModelRequest`: `system`, `messages`, `tools` and
+the settings) before anything is sent, so a wrapper around a real provider can record them.

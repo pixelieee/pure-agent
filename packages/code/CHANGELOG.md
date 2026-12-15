@@ -10,6 +10,9 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- `docs/what-pure-sends.md`: every text pure adds to the model's context (system prompt, notices, tool
+  results it writes, compaction, sub-agents, `/review`, `/btw`), where requests go, and how to see the exact
+  request. A test checks its quotes of the prompts in `@pure-agent/code` against the code.
 - `/review [--base <branch> | --commit <rev>] [focus]`: a fresh read-only agent reviews uncommitted changes, a
   branch or a commit, collected with git, and answers with P0-P3 findings and a verdict; they are shown and
   added to the conversation as a notice.
@@ -85,6 +88,9 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Changed
 
+- Two prompts lose their coaching: the `explore` sub-agent's no longer says "Read and search; don't guess.",
+  and the `/btw` prompt no longer tells the model to suggest asking in the main conversation (the TUI already
+  says so when a side answer tries a tool).
 - `packages/cli` renamed to `packages/code` (#70).
 - Internal reorganisation into `cli/`, `config/`, `session/`, `commands/` and `modes/`, with an
   `AgentSession` that every mode drives; no change in behaviour (#77, #78, #82).
