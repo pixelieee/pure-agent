@@ -1,4 +1,4 @@
-// OpenAI Chat Completions over fetch: for OpenAI-compatible hosts (Volcengine Ark, DeepSeek, Kimi, GLM, Qwen,
+// OpenAI Chat Completions over fetch: for OpenAI-compatible hosts (DeepSeek, Kimi, GLM, Qwen,
 // vLLM, Ollama, ...). Thinking arrives as `reasoning_content` (or `reasoning`) and goes back the same way.
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
 import type { ImageBlock, ModelMessage } from "../types.js";

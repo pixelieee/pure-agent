@@ -17,7 +17,7 @@ to. It is built on Pure Agent Core (`@pure-agent/core`).
 
 | Page | What it covers |
 |---|---|
-| [Providers and models](providers-and-models.md) | Anthropic, OpenAI, Volcengine Ark, OpenAI-compatible hosts; how one is chosen; effort |
+| [Providers and models](providers-and-models.md) | Anthropic, OpenAI, OpenAI-compatible hosts and your own; how one is chosen; effort |
 | [Configuration](configuration.md) | Settings files, precedence, every `PURE_*` variable, every flag |
 | [Sessions](sessions.md) | Where conversations are saved, `-c`, `--resume`, `--session`, the JSONL format |
 | [Permissions and security](permissions-and-security.md) | Permission modes, `--allow`, secret scrubbing, what is and is not a sandbox |

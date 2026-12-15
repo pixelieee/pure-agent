@@ -44,7 +44,7 @@ type ModelCache = Record<string, ModelEntry[]>;
 function cacheKey(name: string, env: Env, providers?: CustomProviders): string {
   const base =
     providers?.[name]?.baseURL ??
-    (name === "ark" ? env.ARK_BASE_URL : name === "openai" || name === "openai-compatible" ? env.OPENAI_BASE_URL : env.ANTHROPIC_BASE_URL);
+    (name === "openai" || name === "openai-compatible" ? env.OPENAI_BASE_URL : env.ANTHROPIC_BASE_URL);
   return `${name}:${createHash("sha256")
     .update(base ?? "")
     .digest("hex")
@@ -80,7 +80,7 @@ export interface AgentSessionOptions {
   provider: ProviderName;
   /** The provider's API, from createProvider(provider, env); undefined for anthropic (the Agent's default). */
   api: Provider | undefined;
-  /** Why this provider was chosen ("--provider", "ARK_API_KEY", ...), for /status. */
+  /** Why this provider was chosen ("--provider", "OPENAI_API_KEY", ...), for /status. */
   providerWhy: string;
   model: string;
   effort: Effort;
@@ -391,7 +391,7 @@ export class AgentSession {
   }
 
   /**
-   * The models of the current provider and of Ark and OpenAI when their keys are set, for the model picker and
+   * The models of the current provider, and of OpenAI and the user's own providers when their keys are set, for the model picker and
    * the status line's context share. The lists from the last run come back at once when there are any (a cold
    * list call takes seconds); the providers are asked again in the background either way, once per run, and a
    * provider that fails to answer keeps its cached list.
@@ -399,7 +399,7 @@ export class AgentSession {
   models(): Promise<ModelEntry[]> {
     if (this.catalog) return this.catalog;
     const custom = Object.keys(this.providers ?? {}).filter((n) => hasKey(n, this.env, this.providers));
-    const names = [this.providerName, ...["ark", "openai", ...custom].filter((n) => n !== this.providerName)];
+    const names = [this.providerName, ...["openai", ...custom].filter((n) => n !== this.providerName)];
     const cache = readModelCache(this.modelCache);
     const cached = names.flatMap((name) => cache[cacheKey(name, this.env, this.providers)] ?? []);
     // Each list goes into the cache as it comes. With nothing cached, the picker waits for the current provider's

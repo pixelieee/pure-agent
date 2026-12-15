@@ -2,7 +2,7 @@
 
 Pure Code: a coding agent for the terminal. Its command is `pure`. It reads and edits files in one
 directory and runs shell commands there, asking before it writes or runs anything unless you allow it. It
-works with Anthropic, OpenAI, Volcengine Ark and any OpenAI-compatible host.
+works with Anthropic, OpenAI and any OpenAI-compatible host.
 
 Pure Code is built on Pure Agent Core ([`@pure-agent/core`](../core), [`@pure-agent/ai`](../ai)) and draws
 its interface with [`@pure-agent/tui`](../tui).

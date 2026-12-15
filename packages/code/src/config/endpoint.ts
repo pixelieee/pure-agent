@@ -21,7 +21,6 @@ const within = (host: string, domain: string) => host === domain || host.endsWit
  * the full request.
  */
 export const COMPATIBLE_HOSTS = [
-  "volces.com", // Volcengine Ark, .../api/coding: https://docs.volcengine.com/docs/ark/coding-plan-personal-ai-claude-code
   "api.deepseek.com", // .../anthropic: https://api-docs.deepseek.com/guides/anthropic_api
   "api.moonshot.cn", // .../anthropic: https://platform.kimi.com/docs/guide/claude-code-kimi.md
   "open.bigmodel.cn", // .../api/anthropic: https://docs.bigmodel.cn/cn/guide/develop/claude/introduction

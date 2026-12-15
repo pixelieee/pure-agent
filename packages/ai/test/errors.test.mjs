@@ -46,12 +46,12 @@ describe("overflowOf()", () => {
       "Total tokens of image and text exceed max message tokens; input length exceeds",
       "token limit exceeded",
     ])
-      assert.ok(overflowOf("ark", 400, m), m);
-    assert.ok(overflowOf("ark", 400, "bad", "context_length_exceeded"), "by code alone");
-    assert.equal(overflowOf("ark", 429, "too many tokens"), undefined);
-    assert.equal(overflowOf("ark", 400, "Rate limit reached: too many tokens per minute (TPM)"), undefined);
-    assert.equal(overflowOf("ark", 400, "invalid tool schema"), undefined);
-    assert.equal(overflowOf("ark", 413, "payload too large"), undefined, "413 alone counts only for Anthropic");
+      assert.ok(overflowOf("compat", 400, m), m);
+    assert.ok(overflowOf("compat", 400, "bad", "context_length_exceeded"), "by code alone");
+    assert.equal(overflowOf("compat", 429, "too many tokens"), undefined);
+    assert.equal(overflowOf("compat", 400, "Rate limit reached: too many tokens per minute (TPM)"), undefined);
+    assert.equal(overflowOf("compat", 400, "invalid tool schema"), undefined);
+    assert.equal(overflowOf("compat", 413, "payload too large"), undefined, "413 alone counts only for Anthropic");
     assert.ok(overflowOf("anthropic", 413, "Request Entity Too Large", undefined, { strict413: true }));
     assert.ok(isContextOverflow(openai));
     assert.equal(isContextOverflow(new ProviderError("x", "y")), false);
@@ -60,7 +60,7 @@ describe("overflowOf()", () => {
 
 describe("providers throw ContextOverflowError", () => {
   test("chat and responses: an HTTP 400 with the API's code; chat: an error in the stream", async () => {
-    const chat = (url) => new ChatProvider({ name: "ark", baseURL: url, apiKey: "k", reasoningEffort: false, maxRetries: 0 });
+    const chat = (url) => new ChatProvider({ name: "compat", baseURL: url, apiKey: "k", reasoningEffort: false, maxRetries: 0 });
     const body = {
       error: {
         message: "This model's maximum context length is 32768 tokens. However, you requested 40000 tokens.",

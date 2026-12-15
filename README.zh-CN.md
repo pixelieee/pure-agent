@@ -35,7 +35,7 @@ npm run build
 ## 30 秒上手
 
 ```sh
-export OPENAI_API_KEY="<your key>"            # 或 ARK_API_KEY、ANTHROPIC_API_KEY
+export OPENAI_API_KEY="<your key>"            # 或 ANTHROPIC_API_KEY
 cd your-project
 node /path/to/pure-agent/packages/code/dist/main.js
 ```

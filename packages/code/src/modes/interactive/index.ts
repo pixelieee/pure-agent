@@ -88,7 +88,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   const warn = (text: string) => ({ text, tone: "warn" as const });
   const useTui = !opt.plain && env.TERM !== "dumb";
   // No key for any provider and none asked for: the TUI starts with the setup.
-  const firstRun = useTui && !credentials && !opt.provider && !opt.model && !env.ARK_API_KEY && !env.VOLCENGINE_API_KEY && !env.OPENAI_API_KEY;
+  const firstRun = useTui && !credentials && !opt.provider && !opt.model && !env.OPENAI_API_KEY;
   const anthropicCompat = session.effortOff;
   const header = await printBanner(
     [
@@ -197,7 +197,6 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       saveView: (view) => remember(quiet, view),
       providers: () => ({
         list: [
-          { name: "ark", label: "Volcengine Ark", builtin: true, keySet: hasKey("ark", env), ownURL: !!env.ARK_BASE_URL },
           { name: "openai", label: "OpenAI", builtin: true, keySet: hasKey("openai", env), ownURL: !!env.OPENAI_BASE_URL },
           ...Object.keys(session.providers).map((name) => ({
             name,
@@ -214,9 +213,8 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         const vars: Record<string, string> = {};
         let spec: CustomProvider | undefined;
         if (r.builtin) {
-          const [url, key] = r.name === "ark" ? ["ARK_BASE_URL", "ARK_API_KEY"] : ["OPENAI_BASE_URL", "OPENAI_API_KEY"];
-          if (r.baseURL) vars[url] = r.baseURL;
-          if (r.key) vars[key] = r.key;
+          if (r.baseURL) vars.OPENAI_BASE_URL = r.baseURL;
+          if (r.key) vars.OPENAI_API_KEY = r.key;
         } else {
           const was = session.providers[r.name];
           const keyEnv = was?.keyEnv ?? (r.key ? `${r.name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY` : undefined);

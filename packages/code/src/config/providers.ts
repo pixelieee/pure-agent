@@ -16,15 +16,14 @@ export interface Selection {
   provider: ProviderName;
   /** Undefined only for openai-compatible without -m. */
   model?: string;
-  /** Why this provider: "--provider", "-m openai/…", "PURE_PROVIDER", "ARK_API_KEY and ARK_BASE_URL", ... */
+  /** Why this provider: "--provider", "-m openai/…", "PURE_PROVIDER", "OPENAI_API_KEY", ... */
   why: string;
 }
 
 /**
  * The provider and model. Flags win over the environment: --provider, then a provider prefix on -m, then
  * PURE_PROVIDER, then a prefix on PURE_MODEL. With none of those, the credentials decide: Anthropic's (key,
- * token or `ant` profile; `anthropicCredentials`), else ARK_API_KEY (ARK_BASE_URL defaults to Volcengine's
- * endpoint), else OPENAI_API_KEY, else Anthropic (which then reports the missing credentials). An unprefixed
+ * token or `ant` profile; `anthropicCredentials`), else OPENAI_API_KEY, else Anthropic (which then reports the missing credentials). An unprefixed
  * PURE_MODEL is for the provider the environment picks, so it doesn't follow --provider elsewhere. Throws on an
  * unknown or conflicting provider. `providers` adds the user's own (settings' `providers`), chosen only by name.
  */
@@ -49,7 +48,6 @@ export function selectProvider(
   if (env.PURE_PROVIDER) detected = [env.PURE_PROVIDER as ProviderName, "PURE_PROVIDER"];
   else if (fromEnv.provider) detected = [fromEnv.provider, `PURE_MODEL ${fromEnv.provider}/…`];
   else if (anthropicCredentials) detected = ["anthropic", "Anthropic credentials"];
-  else if (env.ARK_API_KEY || env.VOLCENGINE_API_KEY) detected = ["ark", env.ARK_API_KEY ? "ARK_API_KEY" : "VOLCENGINE_API_KEY"];
   else if (env.OPENAI_API_KEY) detected = ["openai", "OPENAI_API_KEY"];
   else detected = ["anthropic", "default"];
   const [provider, why]: [ProviderName, string] = flags.provider

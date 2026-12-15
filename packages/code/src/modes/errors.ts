@@ -36,8 +36,10 @@ export function describeError(ctx: Pick<ModeContext, "session" | "interactive" |
   if (isContextOverflow(err) || (status === 400 && TOO_LONG.test((err as Error).message)))
     return `the conversation no longer fits ${ctx.session.model}'s context window${interactive ? " — /compact with a focus, or /new to start over" : ""} (${(err as Error).message})`;
   if (err instanceof ProviderError) {
-    const key = err.provider === "ark" ? "ARK_API_KEY" : "OPENAI_API_KEY";
-    if (err.status === 401 || err.status === 403) return `${err.message} — check ${key}`;
+    // Your own provider names its key variable, or has none (a local server); the built-in ones use OPENAI_API_KEY.
+    const own = ctx.session.providers?.[err.provider];
+    const key = own ? own.keyEnv : "OPENAI_API_KEY";
+    if ((err.status === 401 || err.status === 403) && key) return `${err.message} — check ${key}`;
     if (err.status === 404 && /model/i.test(err.message) && interactive) return `${err.message} — /model lists the models`;
     return err.message;
   }

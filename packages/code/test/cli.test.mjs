@@ -67,7 +67,7 @@ after(() => server.close());
  */
 function start(args, extraEnv = {}, input) {
   // Other providers' credentials are cleared, so the run can only go to the fake API.
-  const others = { ARK_API_KEY: "", ARK_BASE_URL: "", VOLCENGINE_API_KEY: "", OPENAI_API_KEY: "", OPENAI_BASE_URL: "", PURE_PROVIDER: "" };
+  const others = { OPENAI_API_KEY: "", OPENAI_BASE_URL: "", PURE_PROVIDER: "" };
   const env = {
     ...process.env,
     ...others,
@@ -461,9 +461,9 @@ describe("cli", () => {
     const bodies = [];
     reply = (body) => (bodies.push(body), { text: "ok" });
     // Any other host (the local fake here) still gets the full request: it may be a gateway to Anthropic.
-    let p = start(["-j", "-C", tmp(), "hi"], { ANTHROPIC_MODEL: "ark-code-latest" });
+    let p = start(["-j", "-C", tmp(), "hi"], { ANTHROPIC_MODEL: "deepseek-v4-pro" });
     assert.equal(await p.exited, 0);
-    assert.equal(bodies[0].model, "ark-code-latest");
+    assert.equal(bodies[0].model, "deepseek-v4-pro");
     assert.deepEqual(bodies[0].thinking, { type: "adaptive", display: "summarized" });
     assert.doesNotMatch(p.stderr(), /compatible mode/);
     // PURE_COMPAT=1 (or --compat) sends standard fields only, and says so on stderr even with -j.
@@ -610,8 +610,8 @@ describe("cli", () => {
     } = await import("file:///" + path.join(root, "packages/code/dist/config/endpoint.js"));
     const why = (url, flags = {}, env = {}) => compatReason(flags, { ANTHROPIC_BASE_URL: url, ...env });
     // Only known compatible hosts turn it on; case and a trailing dot don't matter; look-alikes don't count.
-    assert.equal(why("https://ark.cn-beijing.volces.com/api/coding"), "ark.cn-beijing.volces.com is a known Anthropic-compatible endpoint");
-    assert.match(why("https://ARK.CN-BEIJING.VOLCES.COM./api/coding"), /^ark\.cn-beijing\.volces\.com is/);
+    assert.equal(why("https://api.deepseek.com/anthropic"), "api.deepseek.com is a known Anthropic-compatible endpoint");
+    assert.match(why("https://API.DEEPSEEK.COM./anthropic"), /^api\.deepseek\.com is/);
     for (const url of [
       "https://api.deepseek.com/anthropic",
       "https://api.moonshot.cn/anthropic",
@@ -626,8 +626,8 @@ describe("cli", () => {
       "https://api.anthropic.com",
       "https://API.Anthropic.com.",
       "https://litellm.corp.example/v1",
-      "https://notvolces.com",
-      "https://volces.com.evil.example",
+      "https://notapi.deepseek.com",
+      "https://api.deepseek.com.evil.example",
       "not a url",
     ])
       assert.equal(why(url), null, String(url));
@@ -640,7 +640,7 @@ describe("cli", () => {
     assert.equal(resolveModel("Sonnet"), "claude-sonnet-5-5");
     assert.equal(resolveModel("haiku"), "claude-haiku-5-5");
     assert.equal(resolveModel("fable"), "claude-fable-5-2");
-    assert.equal(resolveModel("ark-code-latest"), "ark-code-latest");
+    assert.equal(resolveModel("deepseek-v4-pro"), "deepseek-v4-pro");
     assert.equal(apiHost({}), "api.anthropic.com");
     assert.equal(apiHost({ ANTHROPIC_BASE_URL: "https://llm.example.com:8443/x" }), "llm.example.com:8443");
     assert.equal(shown({ ANTHROPIC_BASE_URL: "https://user:secret@llm.example.com/api/?k=v#f" }), "https://llm.example.com/api/");

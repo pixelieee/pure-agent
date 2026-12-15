@@ -22,7 +22,7 @@ describe("config files", () => {
     const cwd = tmp();
     const warnings = [];
     write(userConfigFile(home), {
-      provider: "ark",
+      provider: "openai-compatible",
       model: "deepseek-v4-pro",
       effort: "low",
       preset: "core",
@@ -33,7 +33,7 @@ describe("config files", () => {
     write(path.join(cwd, ".pure", "config.json"), { model: "glm-5.4", mode: "plan" });
     assert.deepEqual(
       loadConfig(home, cwd, (w) => warnings.push(w)),
-      { provider: "ark", model: "glm-5.4", effort: "low", preset: "core", theme: "light", mode: "plan" },
+      { provider: "openai-compatible", model: "glm-5.4", effort: "low", preset: "core", theme: "light", mode: "plan" },
     );
     assert.equal(warnings.length, 2);
     assert.match(warnings.join("\n"), /unknown setting "colour"[\s\S]*bad value for "mode"/);
@@ -126,9 +126,6 @@ const run = (args, home, cwd, extra = {}) =>
       windowsHide: true,
       env: {
         ...process.env,
-        ARK_API_KEY: "",
-        ARK_BASE_URL: "",
-        VOLCENGINE_API_KEY: "",
         OPENAI_API_KEY: "",
         OPENAI_BASE_URL: "",
         PURE_PROVIDER: "",
@@ -159,7 +156,7 @@ describe("precedence: flags > environment > project > user", () => {
     assert.equal((await run([], home, cwd, { PURE_MODEL: "env-model" })).model, "env-model");
     assert.equal((await run(["-m", "flag-model"], home, cwd, { PURE_MODEL: "env-model" })).model, "flag-model");
     // A saved model of another provider does not apply when the environment picks a different provider.
-    write(path.join(cwd, ".pure", "config.json"), { provider: "ark", model: "glm-5.4" });
+    write(path.join(cwd, ".pure", "config.json"), { provider: "openai", model: "gpt-6.2-sol" });
     const r = await run([], home, cwd, { PURE_PROVIDER: "anthropic" });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.model, /^claude-/);
@@ -201,27 +198,27 @@ describe("first-run keys", async () => {
 
   test("a saved key is private, merged, and loses to the environment", () => {
     const home = path.join(tmp(), "home");
-    const file = saveCredential(home, "ARK_API_KEY", "ark-1");
+    const file = saveCredential(home, "ANTHROPIC_API_KEY", "an-1");
     saveCredential(home, "OPENAI_API_KEY", "oa-1");
     assert.equal(file, credentialsFile(home));
     if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     const env = { OPENAI_API_KEY: "from-env" };
     loadCredentials(home, env);
-    assert.deepEqual(env, { OPENAI_API_KEY: "from-env", ARK_API_KEY: "ark-1" });
+    assert.deepEqual(env, { OPENAI_API_KEY: "from-env", ANTHROPIC_API_KEY: "an-1" });
     // /provider saves endpoints and other providers' keys too; nothing else is read from the file.
-    saveCredential(home, "ARK_BASE_URL", "https://gateway.test/v3");
+    saveCredential(home, "OPENAI_BASE_URL", "https://gateway.test/v3");
     saveCredential(home, "LOCAL_API_KEY", "l-1");
     saveCredential(home, "NODE_OPTIONS", "--require evil");
     const more = {};
     loadCredentials(home, more);
-    assert.deepEqual(Object.keys(more).sort(), ["ARK_API_KEY", "ARK_BASE_URL", "LOCAL_API_KEY", "OPENAI_API_KEY"]);
+    assert.deepEqual(Object.keys(more).sort(), ["ANTHROPIC_API_KEY", "LOCAL_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"]);
     const none = {};
     loadCredentials(tmp(), none);
     assert.deepEqual(none, {}, "no file, no keys");
   });
 
   test("directions name the variable and never a value", () => {
-    assert.match(envHelp("ark", "win32").join("\n"), /setx ARK_API_KEY "<your key>"[\s\S]*ARK_BASE_URL/);
+    assert.match(envHelp("anthropic", "win32").join("\n"), /setx ANTHROPIC_API_KEY "<your key>"[\s\S]*Then run pure again\./);
     assert.match(envHelp("openai", "linux").join("\n"), /export OPENAI_API_KEY="<your key>"/);
   });
 });

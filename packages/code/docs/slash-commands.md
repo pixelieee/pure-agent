@@ -31,7 +31,7 @@ A command that waits says so ("/model waits for the task to finish"); press Esc 
 
 ## /model
 
-With no argument, the TUI opens the model picker. It lists the models of the current provider, and of Ark
+With no argument, the TUI opens the model picker. It lists the models of the current provider, and of OpenAI
 and OpenAI when their keys are set, grouped by provider and family, with the context window and effort
 levels of each. The current model is selected. Left and Right set the effort for the chosen model. You
 can also type an id that is not listed. In `--plain` mode, `/model` prints the same list.
@@ -40,7 +40,7 @@ With an argument:
 
 ```
 /model gpt-6.2-sol               another model of the current provider
-/model ark/kimi-k3               another provider and model
+/model deepseek/deepseek-chat    another provider and model
 /model opus                      on anthropic: opus, sonnet, haiku and fable name the current Claude models
 ```
 
@@ -70,7 +70,7 @@ so.
 
 ## /provider
 
-Lists Volcengine Ark, OpenAI and your own providers, each with whether its key is set and whether it uses
+Lists OpenAI and your own providers, each with whether its key is set and whether it uses
 its own endpoint (never the URL or the key). Pick one to set its base URL and key, or **Add a provider…** for
 a name, an API (Chat Completions, Responses or Anthropic Messages), a base URL, a key and a default model.
 One field at a time; Enter on an empty field keeps what is there, Esc goes back a step.
@@ -117,8 +117,8 @@ description. The default tools are `read`, `write`, `edit`, `shell` and `agent` 
 ## /status
 
 ```
-model       ark/deepseek-v4-pro · high
-via         $ARK_BASE_URL · ARK_API_KEY
+model       openai/gpt-6.3-astra · high
+via         $OPENAI_BASE_URL · OPENAI_API_KEY
 session     2 tasks · 5 model turns · e931f145
 tokens      41k in · 1.2k out
 cache       71% hit · 29k of 41k input read from cache
@@ -129,7 +129,7 @@ approvals   writes and commands ask first
 | Row | Shows |
 |---|---|
 | `model` | Provider and model, and the effort (`effort not sent` in compatible mode) |
-| `via` | Where requests go: `api.openai.com`, the Ark default URL, a variable's name (`$ARK_BASE_URL`), `providers.<name> in config.json`, or for Anthropic the base URL's scheme, host and path; then why this provider was chosen. Never a private URL |
+| `via` | Where requests go: `api.openai.com`, a variable's name (`$OPENAI_BASE_URL`), `providers.<name> in config.json`, or for Anthropic the base URL's scheme, host and path; then why this provider was chosen. Never a private URL |
 | `session` | Tasks and model turns in this conversation, and the saved session's id |
 | `tokens` | Input (cache reads and writes included) and output tokens, over the conversation |
 | `cache` | The share of input tokens read from the provider's prompt cache |

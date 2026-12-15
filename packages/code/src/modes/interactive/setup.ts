@@ -4,14 +4,14 @@
 import { hints, keyId, Picker, type InputEvent, type Look, type PickerResult } from "@pure-agent/tui";
 import { credentialsFile, KEY_VARS, type SetupProvider } from "../../config/credentials.js";
 
-const NAMES: Record<SetupProvider, string> = { ark: "Volcengine Ark", openai: "OpenAI", anthropic: "Anthropic" };
+const NAMES: Record<SetupProvider, string> = { openai: "OpenAI", anthropic: "Anthropic" };
 
 export type SetupResult = { kind: "env"; provider: SetupProvider } | { kind: "key"; provider: SetupProvider; key: string; save: boolean };
 
 /** The setup, drawn and driven like the other pickers. `done` gets the answer, or null to quit. */
 export class Setup {
   private step: "provider" | "method" | "key" = "provider";
-  private provider: SetupProvider = "ark";
+  private provider: SetupProvider = "openai";
   private save = false;
   private key = "";
   private picker: Picker<string>;
