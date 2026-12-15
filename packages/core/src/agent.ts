@@ -366,6 +366,9 @@ function tooLong(err: ContextOverflowError, why: string): ContextOverflowError {
   return new ContextOverflowError(err.provider, `${said} (${why})`, { status: err.status, code: err.code, tokens: err.tokens, limit: err.limit });
 }
 
+/** A request's size in tokens, and the part of it that is an estimate (all of it when not given). */
+type Size = { tokens: number; estimated?: number };
+
 export class Agent {
   readonly name: string;
   readonly model: string;
@@ -414,7 +417,7 @@ export class Agent {
   /** Estimated tokens of the tool definitions (they never change). */
   private toolTokens?: number;
   /** contextUsage() for a log length (it is asked for at every frame of a TUI). */
-  private usageMemo?: { key: string; value: ContextUsage };
+  private usageMemo?: { key: string; value: ContextUsage; estimated: number };
   /** Automatic compactions that failed in a row; at 3 they stop until a manual or overflow one succeeds. */
   private autoFailures = 0;
   /** Model turns at the last automatic compaction, and how many in a row came within 3 turns of the one before. */
@@ -1024,7 +1027,7 @@ export class Agent {
       for (const b of replayed.content) if (b.type === "text") rt.emit({ type: "text", delta: b.text });
       return replayed;
     }
-    const req = this.request(this.messages);
+    const req = this.request(this.messages, this.size());
     return this.provider.sample(toolChoice ? { ...req, toolChoice } : req, { signal: rt.signal, emit: rt.emit });
   }
 
@@ -1033,16 +1036,18 @@ export class Agent {
    * request starts with the previous one, byte for byte, and the provider's prompt cache keeps hitting. Anything
    * that changes mid-session reaches the model as a notice, never as an edit to what was already sent.
    */
-  private request(messages: Message[]): ModelRequest {
+  private request(messages: Message[], size?: Size): ModelRequest {
     const maxTokens = this.options.maxTokens ?? 64000;
     const window = this.window();
+    const cap = (s: Size) => outputCap(maxTokens, window!, s.tokens, s.estimated);
     return {
       model: this.model,
       system: this.system,
       messages,
       tools: this.tools,
       // With a known window, the output cap leaves room for the input, so a long conversation is not refused for it.
-      maxTokens: window ? outputCap(maxTokens, window, this.estimate(this.system, messages)) : maxTokens,
+      // Given the size contextUsage() counts, the reserve that compaction keeps is left for the reply.
+      maxTokens: window ? cap(size ?? { tokens: this.estimate(this.system, messages) }) : maxTokens,
       effort: this.options.effort ?? ("high" as Effort),
       showThinking: this.options.showThinking !== false,
       fallbacks: this.options.fallbacks !== false,
@@ -1075,9 +1080,19 @@ export class Agent {
    * whole request. Output tokens are not counted: they hold reasoning that is never sent again.
    */
   contextUsage(): ContextUsage {
+    return { ...this.measure().value };
+  }
+
+  /** The next request's size as contextUsage() counts it, and how much of that is an estimate. */
+  private size(): Required<Size> {
+    const m = this.measure();
+    return { tokens: m.value.tokens, estimated: m.estimated };
+  }
+
+  private measure(): { value: ContextUsage; estimated: number } {
     const window = this.window();
     const key = `${this.entries.length}:${this.system.length}:${window}`;
-    if (this.usageMemo?.key === key) return { ...this.usageMemo.value };
+    if (this.usageMemo?.key === key) return this.usageMemo;
     const log = this.entries;
     const from = lastEpoch(log) + 1;
     let last = -1;
@@ -1086,11 +1101,13 @@ export class Agent {
       if (e.type === "model_response" && e.message.stop_reason !== "refusal") last = i;
     }
     let tokens: number;
-    if (last < 0) tokens = this.estimate(this.system, this.messages);
+    let estimated: number;
+    if (last < 0) tokens = estimated = this.estimate(this.system, this.messages);
     else {
       const u = (log[last] as Extract<LogEvent, { type: "model_response" }>).message.usage;
-      tokens = u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
-      for (let i = last; i < log.length; i++) tokens += eventTokens(log[i]!);
+      estimated = 0;
+      for (let i = last; i < log.length; i++) estimated += eventTokens(log[i]!);
+      tokens = u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + estimated;
     }
     const reserve = window ? (this.compaction()?.reserveTokens ?? reserveFor(window)) : undefined;
     const value: ContextUsage = {
@@ -1098,8 +1115,8 @@ export class Agent {
       estimated: last < 0,
       ...(window ? { window, threshold: Math.max(0, window - reserve!) } : {}),
     };
-    this.usageMemo = { key, value };
-    return { ...value };
+    this.usageMemo = { key, value, estimated };
+    return this.usageMemo;
   }
 
   /**
@@ -1184,7 +1201,10 @@ export class Agent {
           apply(messages, { type: "tool_result", id: b.id, name: b.name, output: ASIDE_PENDING, isError: false });
     }
     messages.push({ role: "user", content });
-    const m = await this.provider.sample(this.request(messages), {
+    const added = this.estimate(this.system, messages) - this.estimate(this.system, this.messages);
+    const now = this.size();
+    const size = { tokens: now.tokens + added, estimated: now.estimated + added };
+    const m = await this.provider.sample(this.request(messages, size), {
       signal: opts.signal ?? new AbortController().signal,
       emit: (e) => (e.type === "text" ? opts.onText?.(e.delta) : undefined),
     });

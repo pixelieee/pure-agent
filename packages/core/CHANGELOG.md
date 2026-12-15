@@ -86,6 +86,11 @@ Not yet published.
 
 ### Fixed
 
+- The output cap counts the request as `contextUsage()` does: the size the provider last reported plus an
+  estimate of what came after, with the 15% error margin on the estimated part only. It used to estimate the whole
+  request, so near the compaction threshold the margin took most of the reserve: on a 200,000 window, the reply
+  had about 4,500 tokens at 170,000 and now has about 25,900. `outputCap()` takes the estimated part as a fourth
+  argument.
 - After a compaction, the kept turns go back without their thinking: it was written under the history the summary
   replaced, and models with preserved thinking (Claude Opus 5.5) can refuse the request for it. A turn that was only
   thinking becomes "(no output)"; the log keeps everything.
