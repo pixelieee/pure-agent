@@ -6,7 +6,7 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-15
+## [0.1.0] - 2026-12-16
 
 The package was split out of `@pure-agent/core` (#72); the entries below include the
 history of that code while it lived in core.

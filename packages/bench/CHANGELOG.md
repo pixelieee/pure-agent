@@ -6,7 +6,7 @@ All notable changes to `@pure-agent/bench` (the `pure-bench` command) are record
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-15
+## [0.1.0] - 2026-12-16
 
 ### Added
 
