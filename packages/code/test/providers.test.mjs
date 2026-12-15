@@ -301,11 +301,11 @@ describe("cli with other providers", () => {
       // The generic host names OPENAI_API_KEY.
       r = await run(["-j", "-C", tmp(), "-m", "openai-compatible/m", "hi"], { OPENAI_API_KEY: "bad", OPENAI_BASE_URL: stub.url });
       assert.equal(r.code, 1);
-      assert.equal(
-        r.events.find((e) => e.type === "error").message,
-        "openai-compatible: 401 Consumer authentication failed. — check OPENAI_API_KEY",
+      assert.equal(r.events.find((e) => e.type === "error").message, "openai-compatible: 401 Consumer authentication failed. — check OPENAI_API_KEY");
+      assert.ok(
+        r.events.every((e) => !JSON.stringify(e).includes(stub.url)),
+        "no URL",
       );
-      assert.ok(r.events.every((e) => !JSON.stringify(e).includes(stub.url)), "no URL");
     } finally {
       await stub.close();
     }

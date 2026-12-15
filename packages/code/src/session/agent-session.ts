@@ -42,9 +42,7 @@ type ModelCache = Record<string, ModelEntry[]>;
 
 /** A provider's cache key: its name, and a hash of its base URL so a private host is never written down. */
 function cacheKey(name: string, env: Env, providers?: CustomProviders): string {
-  const base =
-    providers?.[name]?.baseURL ??
-    (name === "openai" || name === "openai-compatible" ? env.OPENAI_BASE_URL : env.ANTHROPIC_BASE_URL);
+  const base = providers?.[name]?.baseURL ?? (name === "openai" || name === "openai-compatible" ? env.OPENAI_BASE_URL : env.ANTHROPIC_BASE_URL);
   return `${name}:${createHash("sha256")
     .update(base ?? "")
     .digest("hex")
