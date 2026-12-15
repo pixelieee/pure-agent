@@ -21,7 +21,8 @@ gives a read-only agent, `--tools none` an agent with no tools.
 For each `write` or `exec` call, in this order:
 
 1. **`--allow` and `--yes`.** `--allow write` runs edits and writes without asking, `--allow exec` runs
-   commands, `--allow all` or `--yes` both. This is checked first, in every mode.
+   commands, `--allow all` or `--yes` both. `--yolo` is `--allow all` plus protected paths (below). This is
+   checked first, in every mode.
 2. **The front end:**
 
 | Front end | Decision |
@@ -51,7 +52,8 @@ shows why it asks and has only Yes and No: there is no "always" for these. In pl
 usual. Without a terminal or with `--json`, it is denied, and the model is told not to try another way.
 `--rpc` sends an `approval_request` with the reason.
 
-`--allow protected` writes them like other files for one run; `--allow all` and `--yes` don't include it. In
+`--allow protected` writes them like other files for one run, and so does `--yolo`; `--allow all` and `--yes`
+don't include it. In
 `~/.pure/config.json`, `"protectedPaths": ["Makefile"]` adds names. A project's `.pure/config.json` can't
 change the list.
 
@@ -60,7 +62,7 @@ Shell commands are not checked: a command allowed to run can write anywhere in t
 
 ## Permission modes
 
-The TUI has four modes. Shift+Tab or Alt+M cycles them during a session.
+The TUI has four modes, and a fifth after `--yolo`. Shift+Tab or Alt+M cycles them during a session.
 
 | Mode | Edits and writes | Shell commands |
 |---|---|---|
@@ -68,6 +70,7 @@ The TUI has four modes. Shift+Tab or Alt+M cycles them during a session.
 | `accept-edits` | Run | Ask |
 | `plan` | Denied | Denied |
 | `auto` | Run | Run |
+| `yolo` | Run, protected paths too | Run |
 
 In `plan` mode pure adds a note to each prompt asking the model to investigate and propose a plan, and
 denies edits and commands with the reason "plan mode: propose the change instead". `--allow` still
@@ -75,10 +78,15 @@ applies in plan mode, because it is checked first.
 
 The starting mode is:
 
-1. `auto` with `--yes`, or with `--allow` covering both `write` and `exec`;
-2. `accept-edits` with `--allow write`;
-3. else the `mode` setting from the settings files;
-4. else `ask`.
+1. `yolo` with `--yolo`;
+2. `auto` with `--yes`, or with `--allow` covering both `write` and `exec`;
+3. `accept-edits` with `--allow write`;
+4. else the `mode` setting from the settings files;
+5. else `ask`.
+
+`yolo` is in the Shift+Tab cycle only when pure started with `--yolo`, and a settings file can't choose it.
+Leaving it puts protected paths back. It is how other agents' "skip all approvals" modes behave (Claude Code's
+`bypassPermissions`, Codex's and Gemini CLI's yolo): use it in a container or a checkout you can throw away.
 
 "Yes, always" in the approval prompt adds a rule for the rest of the session: a command prefix such as
 `git diff`, all edits (by switching to `accept-edits`), or one tool. Commands that chain, redirect or

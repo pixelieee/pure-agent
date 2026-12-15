@@ -6,16 +6,16 @@ import { fit } from "./layout.js";
 import type { BgToken, Token } from "./theme.js";
 import { stringWidth, truncate } from "./width.js";
 
-/** Permission modes, in Shift+Tab order. */
-export const MODES = ["ask", "accept-edits", "plan", "auto"] as const;
+/** Permission modes, in Shift+Tab order. `yolo` is in the cycle only when pure was started with --yolo. */
+export const MODES = ["ask", "accept-edits", "plan", "auto", "yolo"] as const;
 export type Mode = (typeof MODES)[number];
 
-const MODE_TOKEN: Record<Mode, Token> = { ask: "modeAsk", "accept-edits": "modeEdits", plan: "modePlan", auto: "modeAuto" };
-const MODE_BG: Partial<Record<Mode, BgToken>> = { "accept-edits": "modeEditsBg", plan: "modePlanBg", auto: "modeAutoBg" };
+const MODE_TOKEN: Record<Mode, Token> = { ask: "modeAsk", "accept-edits": "modeEdits", plan: "modePlan", auto: "modeAuto", yolo: "error" };
+const MODE_BG: Partial<Record<Mode, BgToken>> = { "accept-edits": "modeEditsBg", plan: "modePlanBg", auto: "modeAutoBg", yolo: "diffDelBg" };
 
 /**
  * The mode: `ask` (the default) as a muted word; the others as a small pill, the mode's colour on its
- * tint (green accept-edits, violet plan, amber auto). Where the theme has no tint, just the coloured word.
+ * tint (green accept-edits, violet plan, amber auto, red yolo). Where the theme has no tint, just the coloured word.
  */
 export function modeLabel(mode: Mode, { theme: t }: Look): string {
   const bg = MODE_BG[mode];

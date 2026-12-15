@@ -10,6 +10,8 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- `--yolo`: everything runs without asking, protected paths (`.git`, agent and editor config) too, like other
+  agents' skip-all-approvals modes; the TUI starts in a `yolo` mode, which is in the Shift+Tab cycle only then.
 - Presets: `--preset core` (or `"preset": "core"` in a settings file) runs pure as `@pure-agent/core` alone, with
   `read`, `write`, `edit` and `shell`, no sub-agents, no `ask_user` and no MCP servers; `code`, the default, is
   all of pure. AGENTS.md, skills and hooks apply in both. See `docs/configuration.md#presets`.

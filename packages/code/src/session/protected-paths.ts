@@ -1,5 +1,6 @@
 // Protected paths: a write to a file that can run code or configure an agent later (.git, .pure, other agents'
-// config, editor tasks, git-hook managers, .envrc) always asks, even in accept-edits, --allow write, auto and -y.
+// config, editor tasks, git-hook managers, .envrc) always asks, even in accept-edits, --allow write, auto and -y;
+// only --allow protected and --yolo (or the TUI's yolo mode) let them through.
 // Built on a PreToolUse hook that returns `ask`, which goes to a person whatever --allow says, so core is unchanged.
 // It is added after the user's hooks, so it sees a path they rewrote. Shell commands are not covered: matching
 // command text is unsound, and allowing exec already allows any write (an OS sandbox is the place for that).
@@ -18,6 +19,8 @@ export interface ProtectedPathsOptions {
   extra?: string[];
   /** pure's own directory ($PURE_HOME): protected when it lies inside the working directory. */
   home?: string;
+  /** While this returns true, nothing is protected (--yolo, the TUI's yolo mode). */
+  off?: () => boolean;
 }
 
 export interface ProtectedMatch {
@@ -105,7 +108,7 @@ export function protectedPathsHook(opts: ProtectedPathsOptions = {}): Hook {
     name: "protected-paths",
     event: "PreToolUse",
     run(input) {
-      if (input.tool?.permission !== "write") return;
+      if (input.tool?.permission !== "write" || opts.off?.()) return;
       const p = (input.call?.input as { path?: unknown } | undefined)?.path;
       if (typeof p !== "string" || !p) return;
       const m = matchProtected(input.cwd, p, opts);

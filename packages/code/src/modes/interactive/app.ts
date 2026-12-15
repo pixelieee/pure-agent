@@ -104,6 +104,10 @@ interface Overlay {
 
 export interface InteractiveOptions {
   mode?: Mode;
+  /** Started with --yolo: the yolo mode is in the Shift+Tab cycle. */
+  yolo?: boolean;
+  /** Called with each mode the session switches to (main turns protected paths off in yolo). */
+  onMode?: (mode: Mode) => void;
   theme?: "dark" | "light";
   terminal?: TerminalOptions;
   env?: Record<string, string | undefined>;
@@ -133,6 +137,7 @@ const MODE_HINT: Partial<Record<Mode, string>> = {
   "accept-edits": "edits run, commands ask · shift+tab to cycle",
   plan: "read-only, proposes a plan · shift+tab to cycle",
   auto: "edits and commands run unasked · shift+tab to cycle",
+  yolo: "everything runs unasked, protected paths too · shift+tab to cycle",
 };
 const PLAN_NOTE = "(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)";
 const PLAN_DENIAL = "plan mode: propose the change instead";
@@ -196,7 +201,18 @@ function contextShare(u: ContextUsage | undefined): Pick<StatusInfo, "context" |
 }
 
 export class Interactive {
-  mode: Mode;
+  #mode: Mode = "ask";
+  private readonly onMode?: (mode: Mode) => void;
+  /** The modes Shift+Tab goes through: yolo only when pure was started with --yolo. */
+  private readonly modes: readonly Mode[];
+
+  get mode(): Mode {
+    return this.#mode;
+  }
+  set mode(m: Mode) {
+    this.#mode = m;
+    this.onMode?.(m);
+  }
   private readonly term: Terminal;
   private readonly screen: Screen;
   private readonly look: Look;
@@ -244,6 +260,8 @@ export class Interactive {
   ) {
     const env = opts.env ?? process.env;
     const platform = opts.platform ?? process.platform;
+    this.onMode = opts.onMode;
+    this.modes = MODES.filter((m) => m !== "yolo" || opts.yolo);
     this.mode = opts.mode ?? "ask";
     this.shell = opts.shell && (/powershell|pwsh/i.test(opts.shell) ? "ps1" : "sh");
     this.term = new Terminal({ env, platform, ...opts.terminal });
@@ -323,7 +341,7 @@ export class Interactive {
    */
   gate(permission: Permission, call: ToolCall, hookAsk?: string): true | "ask" {
     if (hookAsk) return "ask";
-    if (permission === "read" || this.mode === "auto") return true;
+    if (permission === "read" || this.mode === "auto" || this.mode === "yolo") return true;
     if (this.mode === "plan") return "ask";
     if (permission === "write" && this.mode === "accept-edits") return true;
     if (this.allowedTools.has(call.name)) return true;
@@ -801,7 +819,7 @@ export class Interactive {
       case "effort":
         return this.effortPicker();
       case "cycle-mode":
-        this.mode = MODES[(MODES.indexOf(this.mode) + 1) % MODES.length];
+        this.mode = this.modes[(this.modes.indexOf(this.mode) + 1) % this.modes.length]!;
         return;
       case "stop":
         if (this.run && !menu) return this.interrupt();

@@ -271,7 +271,17 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         }
       },
       historyFile: path.join(env.PURE_HOME || path.join(os.homedir(), ".pure"), "history.jsonl"),
-      mode: opt.yes || (allowed.has("write") && allowed.has("exec")) ? "auto" : allowed.has("write") ? "accept-edits" : (config.mode ?? "ask"),
+      mode: opt.yolo
+        ? "yolo"
+        : opt.yes || (allowed.has("write") && allowed.has("exec"))
+          ? "auto"
+          : allowed.has("write")
+            ? "accept-edits"
+            : (config.mode ?? "ask"),
+      yolo: opt.yolo,
+      onMode: (m) => {
+        ctx.bypass.on = m === "yolo";
+      },
       theme: config.theme,
       thinking: config.thinking,
       toolOutput: config.toolOutput,

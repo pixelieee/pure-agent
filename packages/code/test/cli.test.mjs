@@ -250,6 +250,7 @@ describe("cli", () => {
       assert.match(r.result, /--allow protected/);
     }
     assert.equal((await run(["--allow", "write,protected"])).written, true);
+    assert.equal((await run(["--yolo"])).written, true, "--yolo: protected paths too");
   });
 
   test("protected paths: --rpc asks with the reason, even with --allow write", async () => {
