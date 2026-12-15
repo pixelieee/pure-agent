@@ -699,4 +699,30 @@ describe("cli", () => {
     assert.match(system, /<deferred_tools>\nmcp:fx:\n- mcp__fx__echo: Echo the text/);
     assert.match(system, /Guidance from mcp:fx/);
   });
+  test("MCP: a server with exposure \"direct\" that is up by the first task has its tools declared, not deferred (#146)", async () => {
+    const cwd = tmp();
+    fs.mkdirSync(path.join(cwd, ".git"));
+    const fixture = path.join(root, "packages/mcp/test/fixtures/server.mjs");
+    fs.writeFileSync(
+      path.join(cwd, ".mcp.json"),
+      JSON.stringify({ mcpServers: { fx: { command: process.execPath, args: [fixture], exposure: "direct" } } }),
+    );
+    const seen = [];
+    reply = (body) => {
+      const system = typeof body.system === "string" ? body.system : body.system.map((b) => b.text).join("");
+      seen.push({ tools: body.tools.map((t) => t.name), system });
+      return body.messages.length === 1 ? { tool: { id: "t1", name: "mcp__fx__echo", input: { text: "hi" } } } : { text: "done" };
+    };
+    const run = start(["--json", "-y", "-C", cwd, "--trust-project-mcp", "go"]);
+    const out = [];
+    for (let ev = (await run.next()).event; ; ev = (await run.next()).event) {
+      out.push(ev);
+      if (ev?.type === "done") break;
+    }
+    assert.equal(await run.exited, 0);
+    assert.ok(seen[0].tools.includes("mcp__fx__echo"), "declared on the first request");
+    assert.doesNotMatch(seen[0].system, /mcp__fx__echo/, "not in the deferred listing");
+    const result = out.find((e) => e.type === "tool_result");
+    assert.deepEqual([result.name, result.output, result.isError], ["mcp__fx__echo", "echo: hi", false]);
+  });
 });
