@@ -34,7 +34,7 @@ import {
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 
 /** What the model is told with a side question. */
-const BTW_PROMPT =
+export const BTW_PROMPT =
   "The user asked a side question while the main task continues. Answer it in one reply, from what this conversation already shows. Tools are off here: a tool call will not run. Don't continue the main task, and don't write tool calls or their output as text.";
 
 /** Model lists by provider and endpoint (`cacheKey`), as the last run got them. */

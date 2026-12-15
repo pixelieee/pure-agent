@@ -1,0 +1,25 @@
+// docs/what-pure-sends.md quotes the prompts pure sends; this keeps each quote equal to the text in the code.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { describe, test } from "node:test";
+import { defaultSystemPrompt } from "@pure-agent/core";
+import { BUILTIN_AGENTS } from "../dist/session/agents.js";
+import { BTW_PROMPT } from "../dist/session/agent-session.js";
+import { HEADLESS_NOTICE } from "../dist/session/ask-user.js";
+import { REVIEW_PROMPT } from "../dist/session/review.js";
+
+const doc = fs.readFileSync(new URL("../docs/what-pure-sends.md", import.meta.url), "utf8");
+const quoted = (text, what) => assert.ok(doc.includes(text), `the page quotes ${what} as it is in the code`);
+
+describe("what-pure-sends.md", () => {
+  test("the base system prompt, with its per-session values as placeholders", () => {
+    const base = defaultSystemPrompt({ cwd: "<cwd>", platform: "linux", shell: "<shell>" }).replace("POSIX", "<platform>");
+    quoted(`\`\`\`text\n${base}\n\`\`\``, "the base system prompt");
+  });
+  test("the headless notice and the sub-agent, /review and /btw prompts", () => {
+    quoted(HEADLESS_NOTICE, "the headless notice");
+    for (const a of BUILTIN_AGENTS) quoted(a.prompt, `the ${a.name} agent's prompt`);
+    quoted(REVIEW_PROMPT, "the /review prompt");
+    quoted(BTW_PROMPT, "the /btw prompt");
+  });
+});
