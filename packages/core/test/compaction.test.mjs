@@ -593,7 +593,10 @@ describe("thinking across a compaction", () => {
     const agent = new Agent({ provider, tools: [big], compaction: { keepTokens: 50 } });
     await agent.run("first task");
     const rec = await agent.compact();
-    assert.ok(agent.log.slice(rec.firstKept, -1).some((e) => e.type === "model_response"), "the kept part has a model turn");
+    assert.ok(
+      agent.log.slice(rec.firstKept, -1).some((e) => e.type === "model_response"),
+      "the kept part has a model turn",
+    );
     assert.deepEqual(thinkingIn(agent.history), []);
     await agent.run("second task");
     // The second task's turns 4 and 5 were sent back before the answer (6); none from before the compaction.
