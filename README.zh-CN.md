@@ -23,30 +23,29 @@ pure 可能发给模型的其他每一行，都逐字列在 [what pure sends](pa
 
 ## 安装
 
-Pure Agent 还没有发布到 npm。从源码构建（Node.js 20 或更高版本）：
+Node.js 20 或更高版本：
 
 ```sh
-git clone https://github.com/pixelieee/pure-agent.git
-cd pure-agent
-npm ci --ignore-scripts
-npm run build
+npm install -g @pure-agent/code
 ```
+
+装好后就有 `pure` 命令。想从源码构建，见[快速开始](packages/code/docs/quickstart.md#build-from-source)（英文）。
 
 ## 30 秒上手
 
 ```sh
 export OPENAI_API_KEY="<your key>"            # 或 ARK_API_KEY、ANTHROPIC_API_KEY
 cd your-project
-node /path/to/pure-agent/packages/code/dist/main.js
+pure
 ```
 
 输入你想做的事，按回车。pure 在每次编辑和运行命令之前都会先问你；`?` 列出按键，`/` 列出命令。在 shell 里跑一个任务：
 
 ```sh
-node packages/code/dist/main.js "explain what src/index.ts exports"
+pure "explain what src/index.ts exports"
 ```
 
-细节见[快速开始](packages/code/docs/quickstart.md)（英文），包括怎样用 `pure` 命令调用它。
+细节见[快速开始](packages/code/docs/quickstart.md)（英文）。
 
 ## 包
 

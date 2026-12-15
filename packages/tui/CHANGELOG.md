@@ -1,12 +1,12 @@
 # Changelog
 
 All notable changes to `@pure-agent/tui` are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package will follow
-[Semantic Versioning](https://semver.org/) from its first release.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package follows
+[Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Not yet published.
+## [0.1.0] - 2026-12-15
 
 ### Added
 

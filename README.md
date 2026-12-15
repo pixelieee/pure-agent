@@ -26,31 +26,30 @@ There is no telemetry.
 
 ## Install
 
-Pure Agent is not on npm yet. Build it from source (Node.js 20 or later):
+Node.js 20 or later:
 
 ```sh
-git clone https://github.com/pixelieee/pure-agent.git
-cd pure-agent
-npm ci --ignore-scripts
-npm run build
+npm install -g @pure-agent/code
 ```
+
+This installs the `pure` command. To build from source instead, see the [quickstart](packages/code/docs/quickstart.md#build-from-source).
 
 ## Use it in 30 seconds
 
 ```sh
 export OPENAI_API_KEY="<your key>"            # or ARK_API_KEY, or ANTHROPIC_API_KEY
 cd your-project
-node /path/to/pure-agent/packages/code/dist/main.js
+pure
 ```
 
 Type what you want done and press Enter. pure asks before each edit and command; `?` lists the keys and
 `/` the commands. One task from the shell:
 
 ```sh
-node packages/code/dist/main.js "explain what src/index.ts exports"
+pure "explain what src/index.ts exports"
 ```
 
-The [quickstart](packages/code/docs/quickstart.md) has the details, including how to call it as `pure`.
+The [quickstart](packages/code/docs/quickstart.md) has the details.
 
 ## Packages
 

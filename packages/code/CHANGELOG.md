@@ -1,12 +1,14 @@
 # Changelog
 
 All notable changes to `@pure-agent/code` (the `pure` command) are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package will follow
-[Semantic Versioning](https://semver.org/) from its first release.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package follows
+[Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Not yet published. The package was called `packages/cli` until #70.
+## [0.1.0] - 2026-12-15
+
+The package was called `packages/cli` until #70.
 
 ### Added
 
