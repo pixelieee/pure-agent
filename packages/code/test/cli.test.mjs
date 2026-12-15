@@ -699,7 +699,7 @@ describe("cli", () => {
     assert.match(system, /<deferred_tools>\nmcp:fx:\n- mcp__fx__echo: Echo the text/);
     assert.match(system, /Guidance from mcp:fx/);
   });
-  test("MCP: a server with exposure \"direct\" that is up by the first task has its tools declared, not deferred (#146)", async () => {
+  test('MCP: a server with exposure "direct" that is up by the first task has its tools declared, not deferred (#146)', async () => {
     const cwd = tmp();
     fs.mkdirSync(path.join(cwd, ".git"));
     const fixture = path.join(root, "packages/mcp/test/fixtures/server.mjs");
