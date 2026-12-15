@@ -28,14 +28,26 @@ The [release workflow](.github/workflows/release.yml) then:
 
 - checks that the tag matches every package, pin and changelog, and that the commit is on `main`;
 - runs `npm run check` and `npm test`;
-- publishes the packages to npm in dependency order, with provenance, skipping any already published (so a
-  failed run can be re-run);
-- creates the GitHub Release, with notes taken from the changelogs.
+- creates the GitHub Release, with notes taken from the changelogs and `pure.tgz` attached: pure in one file,
+  installed with `npm install -g <its URL>` (see below). The name is the same in every release, so
+  `releases/latest/download/pure.tgz`, the README's install line, always gives the newest;
+- when the repository variable `NPM_PUBLISH` is `true`, publishes the packages to npm in dependency order,
+  with provenance, skipping any already published (so a failed run can be re-run).
 
 A version with a pre-release part, such as `0.2.0-next.1`, goes to npm's `next` tag and is marked as a
 pre-release on GitHub.
 
+## The one-file install
+
+`node scripts/standalone.mjs [out-dir]`, after `npm run build`, writes `pure-X.Y.Z.tgz` (default
+`dist-standalone/`): `@pure-agent/code` with the workspace packages it uses and every third-party dependency,
+at the versions `package-lock.json` pins, bundled inside. It installs offline and needs nothing from npm, so a
+release does not wait for the npm organization. CI builds it and installs it into an empty prefix on Linux
+and Windows on every pull request.
+
 ## One-time setup
+
+npm is optional. To publish there as well:
 
 - An npm organization `pure-agent`, which owns the `@pure-agent` scope.
 - A GitHub environment `release` with a secret `NPM_TOKEN`: a granular npm token that can publish to
@@ -43,3 +55,4 @@ pre-release on GitHub.
 - After the first release, set up [trusted publishing](https://docs.npmjs.com/trusted-publishers) for each
   package (repository `pixelieee/pure-agent`, workflow `release.yml`, environment `release`), then delete the
   token.
+- Set the repository variable `NPM_PUBLISH` to `true`.

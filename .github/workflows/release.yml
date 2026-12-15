@@ -1,8 +1,9 @@
 name: release
 
 # A release is a commit that sets every package to one version (`node scripts/release.mjs version X.Y.Z`,
-# merged through a pull request) and a tag `vX.Y.Z` on it. Pushing the tag runs this: check and test,
-# publish to npm with provenance, then the GitHub Release with notes from the changelogs. See RELEASING.md.
+# merged through a pull request) and a tag `vX.Y.Z` on it. Pushing the tag runs this: check and test, then
+# the GitHub Release with notes from the changelogs and the one-file install attached, and, when the repository
+# variable NPM_PUBLISH is true, the packages on npm with provenance. See RELEASING.md.
 on:
   push:
     tags: ["v*.*.*"]
@@ -38,14 +39,55 @@ jobs:
       - name: What would be published
         run: node scripts/release.mjs publish --dry-run
 
-  publish:
-    name: publish
+  # The GitHub Release, with the one-file install (scripts/standalone.mjs) attached. It does not need npm.
+  github:
+    name: github release
     needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # the GitHub Release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: node scripts/standalone.mjs dist-standalone
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # One name in every release, so releases/latest/download/pure.tgz always installs the newest.
+          asset=dist-standalone/pure.tgz
+          cp "dist-standalone/pure-$version.tgz" "$asset"
+          {
+            echo "Install: \`npm install -g https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/pure.tgz\` (Node.js 20 or later)."
+            echo
+            node scripts/release.mjs notes "$version"
+          } > notes.md
+          pre=()
+          if [[ "$version" == *-* ]]; then pre=(--prerelease); fi
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+            gh release upload "$GITHUB_REF_NAME" "$asset" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$asset" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md "${pre[@]}"
+          fi
+
+  # npm, once the @pure-agent organization exists: set the repository variable NPM_PUBLISH to true.
+  npm:
+    name: npm
+    needs: verify
+    if: vars.NPM_PUBLISH == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release
     permissions:
-      contents: write # the GitHub Release
+      contents: read
       id-token: write # npm provenance
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,16 +105,3 @@ jobs:
         run: |
           if [ -z "$NODE_AUTH_TOKEN" ]; then echo "No NPM_TOKEN: publishing through trusted publishing (RELEASING.md)."; fi
           node scripts/release.mjs publish
-      - name: GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          node scripts/release.mjs notes "$version" > notes.md
-          pre=()
-          if [[ "$version" == *-* ]]; then pre=(--prerelease); fi
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
-          else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md "${pre[@]}"
-          fi
