@@ -8,7 +8,8 @@ import { describe, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { runCommand } from "../dist/commands/index.js";
 import { AgentSession } from "../dist/session/agent-session.js";
-import { INLINE_LIMIT, collectDiff, parseReviewArgs, renderReview, reviewTask } from "../dist/session/review.js";
+import { Agent } from "@pure-agent/core";
+import { INLINE_LIMIT, collectDiff, diffTool, parseReviewArgs, renderReview, reviewTask, reviewer } from "../dist/session/review.js";
 import { SessionStore } from "../dist/session/store.js";
 
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-review-")));
@@ -47,7 +48,7 @@ describe("/review", () => {
     assert.match(d.diff, /^-two\n\+TWO$/m);
     assert.match(d.diff, /^\+staged$/m);
     assert.deepEqual(d.untracked, ["新.txt"], "untracked listed, path not quoted");
-    const task = await reviewTask(cwd, d, "check naming");
+    const task = reviewTask(d, "check naming");
     assert.match(task, /^Review the uncommitted changes\.\n\nAlso: check naming\n\nNew files not yet in git .*\n- 新\.txt\n\n<diff>\ndiff --git/s);
   });
 
@@ -88,7 +89,7 @@ describe("/review", () => {
     const onlyUntracked = await collectDiff(cwd, { kind: "base", branch: "main" });
     assert.equal(onlyUntracked.diff, "");
     assert.deepEqual(onlyUntracked.untracked, ["new.txt"]);
-    assert.match(await reviewTask(cwd, onlyUntracked, ""), /- new\.txt/);
+    assert.match(reviewTask(onlyUntracked, ""), /- new\.txt/);
     fs.writeFileSync(path.join(cwd, "a.txt"), "one\nchanged\n");
     const mixed = await collectDiff(cwd, { kind: "base", branch: "main" });
     assert.match(mixed.diff, /\+changed/);
@@ -145,16 +146,57 @@ describe("/review", () => {
     await assert.rejects(collectDiff(shallow, { kind: "base", branch: "origin/old" }), /no merge base between HEAD and "origin\/old"/);
   });
 
-  test("a large diff goes to a file in the git directory; the task has the summary", async () => {
+  test("a large diff is read with the diff tool from any directory, and nothing is written (#170)", async () => {
     const cwd = repo();
-    fs.writeFileSync(path.join(cwd, "big.txt"), "x".repeat(80) + "\n".repeat(1) + `${"line\n".repeat(INLINE_LIMIT / 4)}`);
-    git(cwd, "add", ".");
-    const d = await collectDiff(cwd, { kind: "uncommitted" });
-    const task = await reviewTask(cwd, d, "");
-    assert.match(task, /so it is in \.git\/pure-review\.diff; read it in parts/);
-    assert.match(task, /big\.txt \| \d+/);
-    assert.doesNotMatch(task, /<diff>/);
-    assert.equal(fs.readFileSync(path.join(cwd, ".git", "pure-review.diff"), "utf8"), d.diff);
+    fs.writeFileSync(path.join(cwd, "a.txt"), "line\n".repeat(INLINE_LIMIT / 4));
+    const sub = path.join(cwd, "sub");
+    fs.mkdirSync(sub);
+    const wt = `${cwd}-wt`;
+    git(cwd, "worktree", "add", "-q", "-b", "wt", wt);
+    fs.writeFileSync(path.join(wt, "a.txt"), "line\n".repeat(INLINE_LIMIT / 4));
+    for (const dir of [cwd, sub, wt]) {
+      const d = await collectDiff(dir, { kind: "uncommitted" });
+      const task = reviewTask(d, "");
+      assert.match(task, /too large to include; read it in parts with the diff tool/);
+      assert.match(task, /a\.txt \| \d+/);
+      assert.doesNotMatch(task, /<diff>/);
+      const tool = reviewer(new Agent({ cwd: dir, provider: { name: "fake" } }), d.diff).tools.find((t) => t.name === "diff");
+      assert.ok(tool, dir);
+      const page = await tool.run({}, {});
+      assert.match(page, /^1\tdiff --git a\/a\.txt b\/a\.txt$/m);
+      assert.match(page, /use offset \d+ to continue\)$/);
+    }
+    assert.deepEqual(
+      fs.readdirSync(path.join(cwd, ".git")).filter((f) => f.includes("pure-review")),
+      [],
+      "nothing left in the git directory",
+    );
+    const small = reviewer(new Agent({ cwd, provider: { name: "fake" } }), "diff --git a/x b/x\n");
+    assert.equal(small.tools.some((t) => t.name === "diff"), false, "a diff in the task needs no tool");
+  });
+
+  test("the diff tool pages by line, and by column inside a line longer than a page (#170)", async () => {
+    const long = `${"a".repeat(50_000)}MIDDLE${"z".repeat(50_000)}`;
+    const tool = diffTool(`head\n${long}\ntail\n`);
+    assert.equal(await tool.run({}, {}), "1\thead\n... (use offset 2 to continue)");
+    let seen = "";
+    let next = { offset: 2 };
+    for (let pages = 0; pages < 10; pages++) {
+      const page = await tool.run(next, {});
+      const first = page.split("\n")[0];
+      seen += first.slice(first.indexOf("\t") + 1);
+      const more = page.match(/use offset (\d+) and column (\d+)/);
+      if (!more) {
+        assert.match(page, /^2:\d+\tz+\n3\ttail$/);
+        break;
+      }
+      next = { offset: Number(more[1]), column: Number(more[2]) };
+    }
+    assert.equal(seen, long, "every character of the long line, MIDDLE included");
+    assert.equal(await tool.run({ offset: 3 }, {}), "3\ttail");
+    await assert.rejects(tool.run({ offset: 4 }, {}), /offset 4 is past the end of the diff, which has 3 lines/);
+    await assert.rejects(tool.run({ offset: 1, column: 6 }, {}), /column 6 is past the end of line 1/);
+    assert.equal(await diffTool("").run({}, {}), "(empty diff)");
   });
 
   test("rendering: sorted by priority, then file and line; no findings", () => {

@@ -342,8 +342,9 @@ Finish with a verdict: "correct" if existing code and tests won't break and ther
 ```
 
 Its task is `Review the <target>[ ("<commit subject>")].`, then `Also: <focus>` when you gave one, a list of
-new untracked files, and the diff in a `<diff>` block. A diff over 100,000 bytes is written to
-`<git dir>/pure-review.diff` and the task names that file and gives `git diff --stat` instead.
+new untracked files, and the diff in a `<diff>` block. A diff over 100,000 bytes is left out: the task gives
+`git diff --stat` instead, and the reviewer gets a `diff` tool that returns the diff from memory, at most 25,000
+characters a call, by line and, inside a longer line, by column.
 
 The findings are shown to you and added to the main conversation as a `review` notice, in the same text.
 
