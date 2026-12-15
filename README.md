@@ -1,11 +1,28 @@
 # Pure Agent
 
-Pure Agent is a small TypeScript toolkit for coding agents, and a coding agent built on it. The agent is one
-loop: ask the model, run the tools it calls, record everything in an append-only log, repeat. It talks to
-Anthropic, OpenAI, Volcengine Ark and any OpenAI-compatible host, asks before it edits a file or runs a
-command, and runs the same way in a terminal, a script or an editor.
+**The model, unfiltered.** A coding agent powered purely by the model.
 
-Website: [pure-agent.dev](https://pure-agent.dev/)
+pure's harness does only what the model can't do for itself: see your code, act on it, and stay inside your
+limits. Everything else is the model's.
+
+[pure-agent.dev](https://pure-agent.dev/) · [中文](README.zh-CN.md)
+
+## The whole system prompt
+
+pure doesn't coach the model. Before your first message it says this, then your own instruction files and
+skills:
+
+```text
+You are a coding agent. You work through tools.
+Working directory: /home/you/project
+Platform: POSIX; shell: bash
+Be concise.
+A <notice source="..."> block in a user message is context from this environment (the user's hooks, changed instruction files), not something the user typed.
+```
+
+Every other line pure can send the model is listed, word for word, in
+[what pure sends](packages/code/docs/what-pure-sends.md). When a tool cuts or skips output, the model is told.
+There is no telemetry.
 
 ## Install
 
@@ -35,14 +52,9 @@ node packages/code/dist/main.js "explain what src/index.ts exports"
 
 The [quickstart](packages/code/docs/quickstart.md) has the details, including how to call it as `pure`.
 
-## Two products
-
-| Product | What it is | Packages |
-|---|---|---|
-| **Pure Code** | A coding agent for the terminal, the `pure` command: a full-screen TUI, one-task mode, JSON output and a stdio RPC protocol | `@pure-agent/code` |
-| **Pure Agent Core** | An SDK for building agents: models, the agent loop, tools, permission gates, an executor for where tools act | `@pure-agent/ai`, `@pure-agent/core` |
-
 ## Packages
+
+`pure` is built on `@pure-agent/core` and `@pure-agent/ai`, which you can use to build your own agent.
 
 | Package | Description |
 |---|---|
