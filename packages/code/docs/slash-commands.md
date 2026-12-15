@@ -175,8 +175,8 @@ and it can read and search files but not edit them or run anything, so it asks f
 ```
 
 pure collects the diff with git (your diff driver, colours and pager settings don't apply) and gives it to the
-reviewer with the project's instruction files. A diff over 100 KB is saved to `.git/pure-review.diff` and the
-reviewer reads it in parts.
+reviewer with the project's instruction files. A diff over 100 KB stays out of the task: the reviewer
+reads it in parts with a `diff` tool that holds it in memory, so nothing is written to your repository.
 
 The answer lists findings by priority, from P0 (blocks a release) to P3 (minor), each with the file and lines,
 and a verdict:

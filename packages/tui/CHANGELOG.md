@@ -51,3 +51,5 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 - Model, context and effort stay on the status line at 80 columns; CJK line breaks follow kinsoku rules (#50).
 - One timer while thinking (#65); thinking is revealed smoothly, like text (#67).
 - The input hint sits on the bottom rule, clear of an IME's composition (#71).
+- Retrying a turn clears uncommitted partial text and thinking from the failed attempt so it is never
+  concatenated onto the retried reply (#184).

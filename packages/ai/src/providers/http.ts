@@ -243,8 +243,13 @@ export async function* events(
   complete?: (done: boolean) => boolean,
 ): AsyncGenerator<SSEEvent> {
   const end = (done: boolean) => {
+    if (signal.aborted) throw signal.reason;
     if (complete && !complete(done)) throw new ProviderError(opts.provider, "the stream ended before the response was complete", { retryable: true });
   };
+  if (signal.aborted) {
+    res.body?.cancel().catch(() => {});
+    throw signal.reason;
+  }
   if (!res.body) return end(false);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -268,6 +273,7 @@ export async function* events(
         chunk = await Promise.race([reader.read(), stalled]);
       } catch (err) {
         if (signal.aborted) throw signal.reason;
+        if (complete?.(false)) return;
         if (err instanceof ProviderError) throw err;
         const cause = (err as { cause?: { code?: string } }).cause?.code ?? (err instanceof Error ? err.message : String(err));
         throw new ProviderError(opts.provider, `the stream broke off (${cause})`, { retryable: true });
@@ -275,7 +281,7 @@ export async function* events(
         clearTimeout(timer);
       }
       if (signal.aborted) throw signal.reason;
-      buf += chunk.done ? decoder.decode() + "\n\n" : decoder.decode(chunk.value, { stream: true });
+      buf += chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true });
       let nl: number;
       while ((nl = buf.indexOf("\n")) >= 0) {
         const line = buf.slice(0, nl).replace(/\r$/, "");
@@ -292,7 +298,25 @@ export async function* events(
         else if (line.startsWith("event:")) event = line.slice(6).trim();
         // ":" comments, id: and retry: are ignored
       }
-      if (chunk.done) return end(false);
+      if (chunk.done) {
+        const tail = buf.replace(/\r$/, "");
+        if (tail.startsWith("data:")) data.push(tail.slice(tail[5] === " " ? 6 : 5));
+        if (data.length) {
+          const payload = data.join("\n");
+          if (payload === "[DONE]") return end(true);
+          // An event at EOF without a terminating blank line: yield it if complete JSON (e.g. final usage
+          // or error chunk), otherwise treat the cut-off payload as an incomplete stream rather than bad JSON.
+          let parsed = false;
+          try {
+            JSON.parse(payload);
+            parsed = true;
+          } catch {
+            // truncated payload at EOF
+          }
+          if (parsed) yield { ...(event ? { event } : {}), data: payload };
+        }
+        return end(false);
+      }
     }
   } finally {
     signal.removeEventListener("abort", onAbort);

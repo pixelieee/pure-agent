@@ -54,3 +54,6 @@ history of that code while it lived in core.
 - A Chat Completions or Responses stream that ends before the protocol says the response is over (no
   `finish_reason` or `[DONE]`; no `response.completed` or `response.incomplete`) is a `ProviderError`, not
   a truncated answer that stopped at `end_turn` (#112).
+- SSE stream reading ignores a socket break or stall after protocol completion instead of reissuing the turn,
+  treats EOF mid-JSON as a retryable incomplete stream while keeping complete EOF payloads, and honours an
+  already-aborted signal immediately (#184).

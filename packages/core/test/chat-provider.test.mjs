@@ -236,6 +236,26 @@ describe("chat provider", () => {
     }
   });
 
+  test("does not retry if the socket breaks after finish_reason already completed the answer", async () => {
+    const stub = await stubServer(() => ({
+      sse: [
+        delta({ content: "done" }),
+        { ...base, choices: [{ delta: { content: "", role: "assistant" }, finish_reason: "stop", index: 0 }], usage },
+      ],
+      cut: true,
+    }));
+    try {
+      const events = [];
+      const r = await new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("x", { onEvent: (e) => events.push(e.event) });
+      assert.equal(r.stopReason, "end_turn");
+      assert.equal(r.result, "done");
+      assert.equal(stub.requests.length, 1);
+      assert.equal(events.filter((e) => e.type === "retry").length, 0);
+    } finally {
+      await stub.close();
+    }
+  });
+
   test("a host that rejects reasoning_effort is asked again without it", async () => {
     const stub = await stubServer((r) =>
       r.body.reasoning_effort
