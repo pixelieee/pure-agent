@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { runCommand } from "../dist/commands/index.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { INLINE_LIMIT, collectDiff, parseReviewArgs, renderReview, reviewTask } from "../dist/session/review.js";
@@ -78,6 +79,70 @@ describe("/review", () => {
     assert.doesNotMatch(c.diff, /changed/, "the working tree is not part of a commit");
     assert.match((await collectDiff(cwd, { kind: "commit", rev: "main" })).diff, /\+one/, "the root commit");
     await assert.rejects(collectDiff(cwd, { kind: "commit", rev: "zzz" }), /no branch or commit named "zzz"/);
+  });
+
+  test("--base includes untracked files and only errors when both diff and untracked are empty (#171)", async () => {
+    const cwd = repo();
+    await assert.rejects(collectDiff(cwd, { kind: "base", branch: "main" }), /Nothing to review: no changes against main\./);
+    fs.writeFileSync(path.join(cwd, "new.txt"), "hello\n");
+    const onlyUntracked = await collectDiff(cwd, { kind: "base", branch: "main" });
+    assert.equal(onlyUntracked.diff, "");
+    assert.deepEqual(onlyUntracked.untracked, ["new.txt"]);
+    assert.match(await reviewTask(cwd, onlyUntracked, ""), /- new\.txt/);
+    fs.writeFileSync(path.join(cwd, "a.txt"), "one\nchanged\n");
+    const mixed = await collectDiff(cwd, { kind: "base", branch: "main" });
+    assert.match(mixed.diff, /\+changed/);
+    assert.deepEqual(mixed.untracked, ["new.txt"]);
+  });
+
+  test("uncommitted review before the first commit reflects working-tree edits and untracked files (#171)", async () => {
+    const cwd = tmp();
+    git(cwd, "init", "-q", "-b", "main");
+    fs.writeFileSync(path.join(cwd, "a.txt"), "STAGED\n");
+    git(cwd, "add", "a.txt");
+    fs.writeFileSync(path.join(cwd, "a.txt"), "WORKTREE\n");
+    fs.writeFileSync(path.join(cwd, "extra.txt"), "untracked\n");
+    const d = await collectDiff(cwd, { kind: "uncommitted" });
+    assert.match(d.diff, /^\+WORKTREE$/m);
+    assert.doesNotMatch(d.diff, /\+STAGED/);
+    assert.deepEqual(d.untracked, ["extra.txt"]);
+  });
+
+  test("a working-tree file named HEAD does not break git diff or --base (#171)", async () => {
+    const cwd = repo();
+    fs.writeFileSync(path.join(cwd, "HEAD"), "plain file\n");
+    const uncommitted = await collectDiff(cwd, { kind: "uncommitted" });
+    assert.deepEqual(uncommitted.untracked, ["HEAD"]);
+    const againstBase = await collectDiff(cwd, { kind: "base", branch: "main" });
+    assert.deepEqual(againstBase.untracked, ["HEAD"]);
+  });
+
+  test("--base distinguishes missing merge base from a missing branch (#171)", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "--orphan", "unborn");
+    git(cwd, "rm", "-rf", "-q", ".");
+    await assert.rejects(collectDiff(cwd, { kind: "base", branch: "main" }), /no merge base with "main"/);
+    fs.writeFileSync(path.join(cwd, "b.txt"), "orphan\n");
+    git(cwd, "add", ".");
+    git(cwd, "commit", "-q", "-m", "orphan root");
+    await assert.rejects(collectDiff(cwd, { kind: "base", branch: "main" }), /no merge base between HEAD and "main"/);
+
+    // Shallow clone where the branch exists locally but the common ancestor is cut off.
+    const upstream = repo();
+    git(upstream, "checkout", "-q", "-b", "old");
+    fs.writeFileSync(path.join(upstream, "old.txt"), "old\n");
+    git(upstream, "add", ".");
+    git(upstream, "commit", "-q", "-m", "old branch");
+    git(upstream, "checkout", "-q", "main");
+    fs.writeFileSync(path.join(upstream, "a.txt"), "two\n");
+    git(upstream, "add", ".");
+    git(upstream, "commit", "-q", "-m", "second");
+    fs.writeFileSync(path.join(upstream, "a.txt"), "three\n");
+    git(upstream, "add", ".");
+    git(upstream, "commit", "-q", "-m", "third");
+    const shallow = path.join(tmp(), "clone");
+    git(path.dirname(shallow), "clone", "-q", "--origin", "origin", "--depth=1", "--no-single-branch", pathToFileURL(upstream).href, shallow);
+    await assert.rejects(collectDiff(shallow, { kind: "base", branch: "origin/old" }), /no merge base between HEAD and "origin\/old"/);
   });
 
   test("a large diff goes to a file in the git directory; the task has the summary", async () => {
