@@ -100,6 +100,8 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Fixed
 
+- `/review --base` includes untracked files, uncommitted review before the first commit reads working-tree
+  edits, `git diff` separates revisions with `--`, and missing merge bases report a distinct error (#171).
 - Plain mode queues questions and approvals in order and dismisses pending prompts on EOF (#162).
 - The tools now say what they skipped or cut, and their descriptions state their limits; the limits are
   listed in docs/permissions-and-security.md, and /compact's quoting and skill limits in docs/slash-commands.md.
