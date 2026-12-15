@@ -355,6 +355,8 @@ try {
     file: opt.session,
     // --no-session with -c or --resume: continue that conversation without saving over it.
     resume: log && { log, ...(opt["no-session"] ? {} : resumed), draw: !!resumed },
+    // MCP servers with exposure "direct": their tools are declared to the model if connected by the first task.
+    ...(mcpDefs.defs.length && periphery ? { direct: () => hub.directTools() } : {}),
   });
 } catch (err) {
   fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));

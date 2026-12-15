@@ -20,6 +20,7 @@ import {
 } from "@pure-agent/ai";
 import {
   Agent,
+  coreTools,
   skillText,
   toJSONL,
   type AgentOptions,
@@ -30,6 +31,7 @@ import {
   type LogEvent,
   type Run,
   type Skill,
+  type Tool,
 } from "@pure-agent/core";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 
@@ -96,6 +98,11 @@ export interface AgentSessionOptions {
   providers?: CustomProviders;
   /** A conversation to continue: its log, and its id and creation time in the store when it came from there. */
   resume?: { log: LogEvent[]; id?: string; created?: number; draw?: boolean };
+  /**
+   * Tools to declare to the model directly, asked for once, just before the first task: MCP servers with
+   * `exposure: "direct"` that are connected by then (McpHub.directTools). Later ones stay deferred.
+   */
+  direct?: () => Tool[];
 }
 
 export class AgentSession {
@@ -128,6 +135,8 @@ export class AgentSession {
    * agent for the same conversation. It skips startup and resume but still fires SessionStart on compaction.
    */
   private startedBy: Agent | undefined;
+  /** AgentSessionOptions.direct, until the first task takes it. */
+  private direct?: () => Tool[];
 
   constructor(o: AgentSessionOptions) {
     this.base = {
@@ -137,6 +146,7 @@ export class AgentSession {
       ...(o.agent.hooks ? { hooks: o.agent.hooks.map((h) => this.oncePerConversation(h)) } : {}),
     };
     this.env = o.env;
+    this.direct = o.direct;
     this.modelCache = o.modelCache;
     this.providers = { ...o.providers };
     this.providerName = o.provider;
@@ -184,12 +194,24 @@ export class AgentSession {
     return this.agent.log.length > before ? this.save() : undefined;
   }
 
+  /** Before the first task: add the direct tools to this agent and to every agent the session makes later. */
+  private declareDirect(): void {
+    const take = this.direct;
+    if (!take) return;
+    this.direct = undefined;
+    const tools = take();
+    if (!tools.length) return;
+    this.base.tools = [...(this.base.tools ?? coreTools), ...tools];
+    this.agent = this.agent.fork({ tools: this.base.tools, log: this.agent.log });
+  }
+
   private build(model: string, provider: Provider | undefined, log: LogEvent[] | undefined): Agent {
     return new Agent({ ...this.base, model, effort: this.effort, log, compat: this.compat, provider });
   }
 
   /** Start a task on the current agent. */
   stream(content: Content): Run {
+    this.declareDirect();
     const run = this.agent.stream(this.invokeSkill(content));
     this.startedBy ??= this.agent; // The first turn counts even if no SessionStart hook matched.
     return run;
