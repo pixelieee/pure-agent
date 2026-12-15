@@ -61,9 +61,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          asset="dist-standalone/pure-$version.tgz"
+          # One name in every release, so releases/latest/download/pure.tgz always installs the newest.
+          asset=dist-standalone/pure.tgz
+          cp "dist-standalone/pure-$version.tgz" "$asset"
           {
-            echo "Install: \`npm install -g https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/pure-$version.tgz\` (Node.js 20 or later)."
+            echo "Install: \`npm install -g https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/pure.tgz\` (Node.js 20 or later)."
             echo
             node scripts/release.mjs notes "$version"
           } > notes.md

@@ -28,8 +28,9 @@ The [release workflow](.github/workflows/release.yml) then:
 
 - checks that the tag matches every package, pin and changelog, and that the commit is on `main`;
 - runs `npm run check` and `npm test`;
-- creates the GitHub Release, with notes taken from the changelogs and `pure-X.Y.Z.tgz` attached: pure in one
-  file, installed with `npm install -g <its URL>` (see below);
+- creates the GitHub Release, with notes taken from the changelogs and `pure.tgz` attached: pure in one file,
+  installed with `npm install -g <its URL>` (see below). The name is the same in every release, so
+  `releases/latest/download/pure.tgz`, the README's install line, always gives the newest;
 - when the repository variable `NPM_PUBLISH` is `true`, publishes the packages to npm in dependency order,
   with provenance, skipping any already published (so a failed run can be re-run).
 
