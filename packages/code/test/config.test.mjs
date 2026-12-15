@@ -21,7 +21,15 @@ describe("config files", () => {
     const home = tmp();
     const cwd = tmp();
     const warnings = [];
-    write(userConfigFile(home), { provider: "ark", model: "deepseek-v4-pro", effort: "low", preset: "core", theme: "light", colour: "red", mode: "yolo" });
+    write(userConfigFile(home), {
+      provider: "ark",
+      model: "deepseek-v4-pro",
+      effort: "low",
+      preset: "core",
+      theme: "light",
+      colour: "red",
+      mode: "yolo",
+    });
     write(path.join(cwd, ".pure", "config.json"), { model: "glm-5.4", mode: "plan" });
     assert.deepEqual(
       loadConfig(home, cwd, (w) => warnings.push(w)),

@@ -271,11 +271,14 @@ for (const d of agentFiles.diagnostics) warn(d);
 
 // MCP servers: ~/.pure/mcp.json and --mcp-config files start; the project's .mcp.json once approved (/mcp), or with
 // --trust-project-mcp for this run. They connect in the background; their tools reach the model as deferred tools.
-const mcpDefs = mcpSet(opt["no-mcp"] || preset === "core" ? { defs: [], diagnostics: [] } : loadMcp({ home: pureHome(), projectDir, files: opt["mcp-config"] }), {
-  projectDir,
-  approvals: new HookApprovals(path.join(pureHome(), "mcp-approvals.json")),
-  trustProject: opt["trust-project-mcp"],
-});
+const mcpDefs = mcpSet(
+  opt["no-mcp"] || preset === "core" ? { defs: [], diagnostics: [] } : loadMcp({ home: pureHome(), projectDir, files: opt["mcp-config"] }),
+  {
+    projectDir,
+    approvals: new HookApprovals(path.join(pureHome(), "mcp-approvals.json")),
+    trustProject: opt["trust-project-mcp"],
+  },
+);
 for (const d of mcpDefs.diagnostics) warn(d);
 const pendingMcp = mcpDefs.defs.filter((d) => mcpDefs.status(d) === "pending").length;
 if (pendingMcp)
