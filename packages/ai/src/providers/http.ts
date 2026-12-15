@@ -163,15 +163,19 @@ function connectError(opts: HttpOptions, err: unknown): ProviderError {
     !proxyOn && PROXY_VARS.some((v) => process.env[v])
       ? " — a proxy is set (HTTPS_PROXY) but this Node ignores it; run with NODE_USE_ENV_PROXY=1"
       : "";
-  return new ProviderError(opts.provider, `cannot connect (${why})${hint}`, { code: cause?.code });
+  return new ProviderError(opts.provider, `cannot connect (${why})${hint}`, { code: cause?.code, retryable: TRANSIENT.has(cause?.code ?? "") });
 }
+
+/** Connection failures that a busy endpoint or network causes and that clear; not a wrong host or a refused port. */
+const TRANSIENT = new Set(["ECONNRESET", "ETIMEDOUT", "EPIPE", "EAI_AGAIN", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"]);
 
 const retryableStatus = (s: number) => s === 408 || s === 409 || s === 429 || s >= 500;
 
 /**
  * Send a request and return the response once it is OK. Connection failures and retryable statuses are
  * retried with capped, jittered backoff (honouring retry-after up to a minute), and each retry is announced
- * with a `retry` event. Nothing is retried once a response is accepted, so streamed output is never repeated.
+ * with a `retry` event. Nothing is retried here once a response is accepted. A transient connection failure
+ * that outlasts the budget is thrown `retryable`, so the agent loop sends the turn again.
  */
 export async function send(
   opts: HttpOptions,
@@ -229,7 +233,8 @@ export interface SSEEvent {
  * Server-sent events from a response body. Ends at the end of the body or at `data: [DONE]`. Aborts with
  * a ProviderError if nothing arrives for idleTimeoutMs. `complete`, when given, is asked at the end (with
  * whether it came at `[DONE]`) whether the protocol said the response was over: a stream that ended without
- * that is a ProviderError, as one that broke off is, not a shorter answer.
+ * that is a ProviderError, as one that broke off is, not a shorter answer. All three are `retryable`: the agent
+ * loop sends the turn again, as it does when an Anthropic stream fails midway.
  */
 export async function* events(
   opts: HttpOptions,
@@ -238,7 +243,7 @@ export async function* events(
   complete?: (done: boolean) => boolean,
 ): AsyncGenerator<SSEEvent> {
   const end = (done: boolean) => {
-    if (complete && !complete(done)) throw new ProviderError(opts.provider, "the stream ended before the response was complete");
+    if (complete && !complete(done)) throw new ProviderError(opts.provider, "the stream ended before the response was complete", { retryable: true });
   };
   if (!res.body) return end(false);
   const reader = res.body.getReader();
@@ -253,7 +258,10 @@ export async function* events(
     for (;;) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const stalled = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new ProviderError(opts.provider, `the stream stalled (nothing for ${Math.round(idle / 1000)} s)`)), idle);
+        timer = setTimeout(
+          () => reject(new ProviderError(opts.provider, `the stream stalled (nothing for ${Math.round(idle / 1000)} s)`, { retryable: true })),
+          idle,
+        );
       });
       let chunk: ReadableStreamReadResult<Uint8Array>;
       try {
@@ -262,7 +270,7 @@ export async function* events(
         if (signal.aborted) throw signal.reason;
         if (err instanceof ProviderError) throw err;
         const cause = (err as { cause?: { code?: string } }).cause?.code ?? (err instanceof Error ? err.message : String(err));
-        throw new ProviderError(opts.provider, `the stream broke off (${cause})`);
+        throw new ProviderError(opts.provider, `the stream broke off (${cause})`, { retryable: true });
       } finally {
         clearTimeout(timer);
       }
