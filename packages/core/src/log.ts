@@ -73,6 +73,8 @@ export const outputText = (output: ToolOutput): string =>
  * The conversation the model sees, derived from the log. After a compaction it is the last epoch: a message with
  * the compaction's content (and the first kept prompt, when the kept part starts with one), the kept events, then
  * everything after the compaction. Instruction changes in the kept part are left out: the epoch re-read the files.
+ * So is the kept part's thinking: it was written after the history the summary replaced, and a model may hold it
+ * to that history (Anthropic's preserved thinking turns it away once the history before it changed).
  */
 export function fold(log: readonly LogEvent[]): Message[] {
   const messages: Message[] = [];
@@ -85,9 +87,17 @@ export function fold(log: readonly LogEvent[]): Message[] {
   const first = log[rec.firstKept];
   messages.push({ role: "user", content: structuredClone(epochHead(rec, first)) });
   for (let i = rec.firstKept + (first?.type === "user" ? 1 : 0); i < c; i++)
-    if (log[i]!.type !== "instructions") apply(messages, structuredClone(log[i]!));
+    if (log[i]!.type !== "instructions") apply(messages, withoutThinking(structuredClone(log[i]!)));
   for (let i = c + 1; i < log.length; i++) apply(messages, structuredClone(log[i]!));
   return messages;
+}
+
+/** A model response without its thinking; one that was only thinking keeps a placeholder, as no turn may be empty. */
+function withoutThinking(ev: LogEvent): LogEvent {
+  if (ev.type !== "model_response") return ev;
+  const content = ev.message.content.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking");
+  if (content.length < ev.message.content.length) ev.message.content = content.length ? content : [{ type: "text", text: "(no output)" }];
+  return ev;
 }
 
 /** Serialize a log as JSON Lines. */

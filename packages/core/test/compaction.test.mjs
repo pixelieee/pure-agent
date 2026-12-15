@@ -542,3 +542,68 @@ describe("automatic compaction", () => {
     );
   });
 });
+
+describe("thinking across a compaction", () => {
+  const think = (n) => ({ type: "thinking", thinking: `thought ${n}`, signature: `sig${n}` });
+  const thinkingIn = (messages) =>
+    messages.flatMap((m) => (Array.isArray(m.content) ? m.content.filter((b) => b.type === "thinking" || b.type === "redacted_thinking") : []));
+
+  test("the kept part loses its thinking; what follows the compaction keeps it; the log is untouched", () => {
+    const log = [
+      { type: "user", content: "old" },
+      { type: "model_response", message: reply([think(0), { type: "text", text: "old answer" }]) },
+      { type: "user", content: "kept prompt" },
+      {
+        type: "model_response",
+        message: reply([think(1), { type: "redacted_thinking", data: "opaque" }, { type: "tool_use", id: "u1", name: "big", input: {} }], "tool_use"),
+      },
+      { type: "tool_result", id: "u1", name: "big", output: "out", isError: false },
+      { type: "model_response", message: reply([think(2)]) },
+      { type: "compaction", ok: true, firstKept: 2, content: [{ type: "text", text: "SUMMARY" }], skills: "" },
+      { type: "user", content: "next" },
+      { type: "model_response", message: reply([think(3), { type: "text", text: "after" }]) },
+    ];
+    const before = structuredClone(log);
+    assert.deepEqual(fold(log), [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "SUMMARY" },
+          { type: "text", text: "kept prompt" },
+        ],
+      },
+      { role: "assistant", content: [{ type: "tool_use", id: "u1", name: "big", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "u1", content: "out" }] },
+      { role: "assistant", content: [{ type: "text", text: "(no output)" }] },
+      { role: "user", content: "next" },
+      { role: "assistant", content: [think(3), { type: "text", text: "after" }] },
+    ]);
+    assert.deepEqual(log, before);
+  });
+
+  test("after compact(), the next request carries only the thinking written since", async () => {
+    let n = 0;
+    const { provider, requests } = fake((req) => {
+      if (isSummaryRequest(req)) return summary("SUMMARY");
+      n++;
+      // Per task: two tool calls, then an answer; each turn thinks first.
+      if (n % 3) return reply([think(n), { type: "tool_use", id: `t${n}`, name: "big", input: {} }], "tool_use");
+      return reply([think(n), { type: "text", text: `done ${n}` }]);
+    });
+    const agent = new Agent({ provider, tools: [big], compaction: { keepTokens: 50 } });
+    await agent.run("first task");
+    const rec = await agent.compact();
+    assert.ok(
+      agent.log.slice(rec.firstKept, -1).some((e) => e.type === "model_response"),
+      "the kept part has a model turn",
+    );
+    assert.deepEqual(thinkingIn(agent.history), []);
+    await agent.run("second task");
+    // The second task's turns 4 and 5 were sent back before the answer (6); none from before the compaction.
+    assert.deepEqual(
+      thinkingIn(requests.at(-1).messages).map((b) => b.signature),
+      ["sig4", "sig5"],
+    );
+    assert.deepEqual(fold(agent.log), agent.history);
+  });
+});

@@ -79,6 +79,9 @@ Not yet published.
 
 ### Fixed
 
+- After a compaction, the kept turns go back without their thinking: it was written under the history the summary
+  replaced, and models with preserved thinking (Claude Opus 5.5) can refuse the request for it. A turn that was only
+  thinking becomes "(no output)"; the log keeps everything.
 - Replaying a compacted log keeps the right prompt or model turn even when approvals or notices are omitted (#151).
 - Output caps respect `maxTokens` below 1,024, and fallback summaries account for the prompt size and context window.
 - Interrupting a run cancels queued tools and skips approval requests from gates that finish after the interrupt.
