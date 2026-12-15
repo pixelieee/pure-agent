@@ -22,6 +22,8 @@ export interface ModeContext {
   session: AgentSession;
   /** Permissions that run without asking; the plain prompt's "always" adds to it. */
   allowed: Set<Permission>;
+  /** --yolo: writes to protected paths don't ask while `on`; the TUI's yolo mode sets it. */
+  bypass: { on: boolean };
   /** Anthropic-compatible mode (see config/endpoint.ts). */
   compat: boolean;
   /** Where Anthropic credentials come from, checked once at startup; null when there are none. */

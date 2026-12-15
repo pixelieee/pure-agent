@@ -4,44 +4,141 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Pure Agent</title>
-  <link rel="icon" href="./favicon.ico" sizes="16x16 24x24 32x32 48x48 64x64 128x128 256x256">
-  <style>
-    :root { color-scheme: light dark; }
-    body {
-      margin: 0;
-      min-height: 100svh;
-      display: grid;
-      place-items: center;
-      background: #f7f7f8;
-      color: #141516;
-      text-align: center;
-    }
-    main { padding: 2rem; }
-    .portraits { display: flex; justify-content: center; align-items: end; gap: 0.75rem; }
-    .portraits img { display: block; }
-    h1 { margin: 1rem 0 1.2rem; font: 500 clamp(2.25rem, 7vw, 3.2rem)/1.15 Georgia, serif; }
-    a { color: inherit; font: 0.875rem/1.5 ui-monospace, monospace; text-underline-offset: 0.25em; }
-    @media (prefers-color-scheme: dark) { body { background: #0c0d0f; color: #e9eaeb; } }
-  </style>
+  <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1012" media="(prefers-color-scheme: dark)">
+  <title>Pure Agent — The model, unfiltered.</title>
+  <meta name="description" content="The model, unfiltered. A coding agent powered purely by the model.">
+  <link rel="canonical" href="https://pure-agent.dev/">
+  <link rel="alternate" hreflang="en" href="https://pure-agent.dev/">
+  <link rel="alternate" hreflang="zh-CN" href="https://pure-agent.dev/zh/">
+  <link rel="alternate" hreflang="x-default" href="https://pure-agent.dev/">
+  <meta property="og:title" content="Pure Agent — The model, unfiltered.">
+  <meta property="og:description" content="The model, unfiltered. A coding agent powered purely by the model.">
+  <meta property="og:url" content="https://pure-agent.dev/">
+  <meta property="og:image" content="https://pure-agent.dev/assets/pixel-portrait-mature-384.png">
+  <link rel="icon" href="favicon.ico" sizes="16x16 24x24 32x32 48x48 64x64 128x128 256x256">
+  <link rel="stylesheet" href="site.css">
 </head>
 <body>
-  <main>
-    <div class="portraits">
-      <img
-        src="./assets/pixel-portrait-mature-96.png"
-        srcset="./assets/pixel-portrait-mature-96.png 1x,
-                ./assets/pixel-portrait-mature-120.png 1.25x,
-                ./assets/pixel-portrait-mature-144.png 1.5x,
-                ./assets/pixel-portrait-mature-168.png 1.75x,
-                ./assets/pixel-portrait-mature-192.png 2x,
-                ./assets/pixel-portrait-mature-288.png 3x,
-                ./assets/pixel-portrait-mature-384.png 4x"
-        width="96" height="96" alt="Pure Agent, mature form">
-      <img src="./assets/pixel-portrait-chibi.png" width="76" height="76" alt="Pure Agent, chibi form">
-    </div>
-    <h1>Pure Agent</h1>
-    <a href="https://github.com/pixelieee/pure-agent">GitHub</a>
-  </main>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="./"><img src="assets/pixel-portrait-mature-96.png" srcset="assets/pixel-portrait-mature-96.png 96w, assets/pixel-portrait-mature-192.png 192w" sizes="28px" width="28" height="28" alt="">Pure Agent</a>
+      <nav>
+        <a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/index.md">Docs</a>
+        <a href="https://github.com/pixelieee/pure-agent/releases">Changelog</a>
+        <a href="https://github.com/pixelieee/pure-agent">GitHub</a>
+        <a href="zh/" lang="zh-CN" hreflang="zh-CN">中文</a>
+      </nav>
+    </header>
+    <main>
+      <h1>The model, unfiltered.</h1>
+      <p class="lead">A coding agent powered purely by the model.</p>
+      <p class="why">pure's harness does only what the model can't do for itself: see your code, act on it, and stay inside your limits. Everything else is the model's.</p>
+      <div class="cmd"><code><span class="d" aria-hidden="true">$ </span>npm install -g @pure-agent/code</code><button type="button" data-copy="npm install -g @pure-agent/code" hidden>copy</button></div>
+      <p class="facts">v0.1.0 · MIT · Node.js 20+</p>
+      <p class="then">Then run <code>pure</code> in a project. The <a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/quickstart.md">quickstart</a> covers API keys.</p>
+
+      <section>
+        <h2>The whole system prompt</h2>
+        <p>pure doesn't coach the model. Before your first message it says this, then your own instruction files and skills. Every other line it can send is listed in <a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/what-pure-sends.md">what pure sends</a>.</p>
+        <pre class="code prompt"><code>You are a coding agent. You work through tools.
+Working directory: /home/you/project
+Platform: POSIX; shell: bash
+Be concise.
+A &lt;notice source="..."&gt; block in a user message is context from this environment (the user's hooks, changed instruction files), not something the user typed.</code></pre>
+      </section>
+
+      <figure>
+        <pre class="demo" tabindex="0"><span class="p">❯ /review</span>
+<span class="m">reviewing uncommitted changes…</span>
+<span class="h">  Review of uncommitted changes · incorrect · 2 findings</span>
+  Both changed functions now return wrong results on ordinary inputs: paginate
+  silently drops trailing partial pages, and pageCount overcounts by one
+  whenever the total divides evenly (and for zero items). These regressions
+  break the existing pagination contract and would break callers/tests that
+  relied on the previous ceil/slice behavior.
+
+<span class="w">  [P0] paginate drops the final partial page of items — paginate.js:4</span>
+    The loop condition was changed from `i &lt; items.length` to `i &lt;= items.length
+    - size`, so the loop stops before emitting any trailing partial page.
+    Whenever `items.length` is not an exact multiple of `size`, the last
+    `items.length % size` items are silently lost; for example, paginating five
+    items with size 2 returns only two pages and drops the fifth item.
+
+<span class="w">  [P0] pageCount returns one extra page when total divides evenly — paginate.js:9</span>
+    Replacing `Math.ceil(total / size)` with `Math.floor(total / size) + 1`
+    gives the wrong result whenever `total` is an exact multiple of `size`: four
+    items at size 2 report three pages instead of two. It also returns 1 instead
+    of 0 for `total === 0`, and it is inconsistent with the new paginate loop,
+    which emits only whole pages.</pre>
+        <figcaption>A real session: <code>/review</code> on a repository with two planted bugs, run by deepseek-v4-pro.</figcaption>
+      </figure>
+
+      <section>
+        <h2><code>pure</code></h2>
+        <p>The command-line agent. It reads and edits files in one directory and runs commands there, asking before it writes or runs anything. The TUI, one-shot tasks and JSON modes share one session format.</p>
+      </section>
+
+      <section>
+        <h2><code>@pure-agent/core</code></h2>
+        <p>The loop, tools and permission gates <code>pure</code> is built on, with models from <code>@pure-agent/ai</code>. Use them to build your own agent:</p>
+        <div class="cmd"><code><span class="d" aria-hidden="true">$ </span>npm install @pure-agent/core @pure-agent/ai</code><button type="button" data-copy="npm install @pure-agent/core @pure-agent/ai" hidden>copy</button></div>
+        <pre class="code" tabindex="0"><code>import { createProvider } from "@pure-agent/ai";
+import { Agent, readOnlyTools } from "@pure-agent/core";
+
+const agent = new Agent({
+  provider: createProvider("openai", process.env),
+  model: "gpt-6.2-astra",
+  cwd: process.cwd(),
+  tools: readOnlyTools,
+});
+
+const { result } = await agent.run("What does this project do?");
+console.log(result);</code></pre>
+        <p class="more">More in the <a href="https://github.com/pixelieee/pure-agent/tree/main/packages/core#readme">core README</a>: approvals, hooks, sub-agents.</p>
+      </section>
+
+      <section>
+        <h2>What it does</h2>
+        <dl class="features">
+      <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/permissions-and-security.md">Asks first</a></dt>
+      <dd>Every edit and command waits for a yes. <code>--allow write</code> and <code>--allow exec</code> lift that; writes to <code>.git</code>, editor and hook config always ask.</dd>
+      <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/providers-and-models.md">Providers</a></dt>
+      <dd>Anthropic, OpenAI, and any OpenAI-compatible host. <code>/model</code> switches mid-session.</dd>
+      <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/sessions.md">Sessions</a></dt>
+      <dd>Each conversation is an append-only JSONL file. <code>pure -c</code> continues the latest; <code>--resume</code> picks one.</dd>
+      <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/instructions.md">Instructions and skills</a></dt>
+      <dd>Reads <code>AGENTS.md</code> (or <code>CLAUDE.md</code>) and <code>SKILL.md</code> directories, as other agents do.</dd>
+      <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/subagents.md">Sub-agents, MCP, hooks</a></dt>
+      <dd>The <code>agent</code> tool hands work to <code>explore</code>, <code>general</code> or your own agents. MCP servers over stdio and HTTP. Hooks in Claude Code's format.</dd>
+      <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/slash-commands.md#review">Review</a></dt>
+      <dd><code>/review</code> has a fresh read-only agent review uncommitted changes, a branch or a commit.</dd>
+      <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/json-and-rpc.md">Scripts and editors</a></dt>
+      <dd><code>pure "task"</code> runs one task and exits. <code>--json</code> and <code>--rpc</code> speak JSON lines.</dd>
+      <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/windows-and-terminals.md">Windows</a></dt>
+      <dd>Windows Terminal and the classic console, with IME input.</dd>
+        </dl>
+      </section>
+    </main>
+    <footer>
+      <a href="https://github.com/pixelieee/pure-agent">GitHub</a>
+      <a href="https://www.npmjs.com/package/@pure-agent/code">npm</a>
+      <a href="https://github.com/pixelieee/pure-agent/releases">Changelog</a>
+      <a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/index.md">Docs</a>
+      <a href="https://github.com/pixelieee/pure-agent/blob/main/LICENSE">MIT License</a>
+      <a href="zh/" lang="zh-CN" hreflang="zh-CN">中文</a>
+    </footer>
+  </div>
+  <script>
+    for (const b of document.querySelectorAll("button[data-copy]")) {
+      if (!navigator.clipboard) continue;
+      b.hidden = false;
+      b.addEventListener("click", async () => {
+        await navigator.clipboard.writeText(b.dataset.copy);
+        b.textContent = "copied";
+        setTimeout(() => { b.textContent = "copy"; }, 1500);
+      });
+    }
+  </script>
 </body>
 </html>

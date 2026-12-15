@@ -16,7 +16,7 @@ packages/
 ├─ core/    @pure-agent/core   the agent: loop, append-only log, tools, permission gates, the Executor port
 │                               and its local adapter
 ├─ tui/     @pure-agent/tui    terminal UI kit: keys, width, theme, screen, editor, markdown, transcript, pickers
-├─ code/    @pure-agent/code   Pure Code, the `pure` command: settings, sessions, slash commands, the four modes
+├─ code/    @pure-agent/code   Pure Code, the `pure` command: settings, sessions, slash commands, the permission modes
 ├─ team/    @pure-agent/team   several agents working together, on top of core
 ├─ mcp/     @pure-agent/mcp    MCP client: connects to MCP servers, serves their tools as deferred tools
 └─ bench/   @pure-agent/bench  benchmark runner (local cases, SWE-bench, Harbor), on top of core

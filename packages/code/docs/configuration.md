@@ -78,7 +78,7 @@ Choose one with `--preset core`, or `"preset": "core"` in a settings file.
 | Effort | `-e`, `PURE_EFFORT`, settings file, `high` |
 | Preset | `--preset`, settings file, `code` |
 | Theme | `PURE_THEME`, settings file, `COLORFGBG`, dark |
-| Permission mode | `--yes` or `--allow write,exec` (auto), `--allow write` (accept-edits), settings file, `ask` |
+| Permission mode | `--yolo` (yolo), `--yes` or `--allow write,exec` (auto), `--allow write` (accept-edits), settings file, `ask` |
 | Compatible mode | `--no-compat`, `--compat`, `PURE_COMPAT=1`, a known compatible host |
 
 ## Flags
@@ -95,6 +95,7 @@ Choose one with `--preset core`, or `"preset": "core"` in a settings file.
 | `--append-system-prompt <text\|@file>` | Add to the end of the system prompt, after everything else; repeatable; sub-agents don't get it |
 | `-a, --allow <list>` | Run these without asking: `write`, `exec`, or `all`; `protected` (named on its own) also runs writes to [protected paths](permissions-and-security.md#protected-paths) |
 | `-y, --yes` | Same as `--allow all` |
+| `--yolo` | Everything runs without asking, [protected paths](permissions-and-security.md#protected-paths) too: `--allow all,protected`, and the TUI starts in `yolo` mode |
 | `--pass-env <names>` | Let shell commands see these variables; comma-separated or repeated |
 | `-j, --json` | Print events as JSON lines |
 | `--rpc` | stdio JSON-lines protocol |

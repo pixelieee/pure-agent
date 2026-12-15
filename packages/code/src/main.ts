@@ -99,7 +99,9 @@ const tools: Tool[] = check(() => parseTools(opt.tools));
 const preset = check(() => parsePreset(opt.preset, config.preset));
 /** The tools pure adds on top of core's (sub-agents, ask_user, MCP): the code preset with the default tool list. */
 const periphery = preset === "code" && opt.tools === undefined;
-const allowed = check(() => parseAllow(opt.yes, opt.allow));
+const allowed = check(() => parseAllow(opt.yes || opt.yolo, opt.allow));
+// --yolo: protected paths don't ask either. The TUI turns this off and on with its yolo mode.
+const bypass = { on: opt.yolo };
 
 /** A flag's value, or with @, the file it names. */
 const textOrFile = (v: string): string => {
@@ -307,7 +309,7 @@ let session: AgentSession;
 // The repeat guard: built in (not a configured hook, so --no-hooks keeps it); `repeatGuard: false` turns it off.
 const guard = config.repeatGuard === false ? [] : check(() => repeatGuard(config.repeatGuard || undefined));
 // Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
-const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome() })];
+const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome(), off: () => bypass.on })];
 try {
   const executor = passEnv.length ? new LocalExecutor(opt.cwd ?? process.cwd(), { passSecrets: passEnv }) : undefined;
   session = new AgentSession({
@@ -364,6 +366,7 @@ const ctx: ModeContext = (context = {
   config,
   session,
   allowed,
+  bypass,
   compat,
   credentials,
   current: null,
