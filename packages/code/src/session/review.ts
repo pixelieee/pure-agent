@@ -2,14 +2,15 @@
 // The diff comes from git (no shell for the reviewer), the reviewer starts with an empty context (it doesn't
 // review its own reasoning), and the findings come back to the conversation as a notice, so the cache holds.
 import { execFile } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-import { toolsByName, type Agent, type JSONSchema } from "@pure-agent/core";
+import { ToolError, toolsByName, type Agent, type JSONSchema, type Tool } from "@pure-agent/core";
 
 export type ReviewTarget = { kind: "uncommitted" } | { kind: "base"; branch: string } | { kind: "commit"; rev: string };
 
-/** Above this many bytes the diff goes to a file the reviewer reads, and the task carries the summary. */
+/** Above this many bytes the reviewer reads the diff with the diff tool, and the task carries the summary. */
 export const INLINE_LIMIT = 100_000;
+
+/** How many characters of the diff one diff call returns at most. */
+export const DIFF_PAGE = 25_000;
 
 /** `/review [--uncommitted | --base <branch> | --commit <rev>] [focus…]`. Throws with a message for the user. */
 export function parseReviewArgs(arg: string): { target: ReviewTarget; focus: string } {
@@ -117,21 +118,67 @@ export async function collectDiff(cwd: string, target: ReviewTarget): Promise<Co
 }
 
 /** The reviewer's task: what to review, the focus, and the diff (or where to read it when it is large). */
-export async function reviewTask(cwd: string, c: CollectedDiff, focus: string): Promise<string> {
+export function reviewTask(c: CollectedDiff, focus: string): string {
   const head = [`Review the ${c.label}${c.subject ? ` ("${c.subject}")` : ""}.`];
   if (focus) head.push(`Also: ${focus}`);
   if (c.untracked.length)
     head.push(`New files not yet in git (read them; they are part of the change):\n${c.untracked.map((f) => `- ${f}`).join("\n")}`);
-  if (Buffer.byteLength(c.diff) <= INLINE_LIMIT) return [...head, `<diff>\n${c.diff}</diff>`].join("\n\n");
-  // Too large to inline: the full diff goes in the git directory, which the reviewer may read but nothing commits.
-  const gitDir = path.resolve(cwd, (await git(cwd, ["rev-parse", "--git-dir"])).trim());
-  const file = path.join(gitDir, "pure-review.diff");
-  fs.writeFileSync(file, c.diff);
-  const rel = path.relative(cwd, file).replaceAll("\\", "/");
+  if (!isLarge(c.diff)) return [...head, `<diff>\n${c.diff}</diff>`].join("\n\n");
   return [
     ...head,
-    `The diff is ${Math.round(Buffer.byteLength(c.diff) / 1000)} KB, so it is in ${rel}; read it in parts. Its summary:\n${c.stat}`,
+    `The diff is ${Math.round(Buffer.byteLength(c.diff) / 1000)} KB, too large to include; read it in parts with the diff tool. Its summary:\n${c.stat}`,
   ].join("\n\n");
+}
+
+const isLarge = (diff: string) => Buffer.byteLength(diff) > INLINE_LIMIT;
+
+/**
+ * The diff tool: the reviewer pages through this review's diff, held in memory. Nothing is written to disk, so
+ * it works wherever the git directory is (a subdirectory, a linked worktree), two reviews don't share a file, and
+ * nothing is left behind. A line too long for one page is continued by column.
+ */
+export function diffTool(diff: string): Tool<{ offset?: number; column?: number; limit?: number }> {
+  const lines = diff.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  return {
+    name: "diff",
+    description:
+      "Read the diff under review. Lines are prefixed with their 1-based number and a tab; a line that starts " +
+      `part-way is prefixed with line:column. One call returns at most ${DIFF_PAGE.toLocaleString("en-US")} characters ` +
+      "and says where to continue: use offset (a line) and, inside a very long line, column (a character).",
+    permission: "read",
+    inputSchema: {
+      type: "object",
+      properties: {
+        offset: { type: "integer", minimum: 1, description: "1-based line to start from." },
+        column: { type: "integer", minimum: 1, description: "1-based character of the offset line to start from." },
+        limit: { type: "integer", minimum: 1, description: "Maximum number of lines (default 2000)." },
+      },
+    },
+    async run({ offset = 1, column = 1, limit = 2000 }) {
+      if (!lines.length) return "(empty diff)";
+      if (offset > lines.length) throw new ToolError(`offset ${offset} is past the end of the diff, which has ${lines.length} lines.`);
+      if (column > lines[offset - 1]!.length + 1)
+        throw new ToolError(`column ${column} is past the end of line ${offset}, which has ${lines[offset - 1]!.length} characters.`);
+      const out: string[] = [];
+      let room = DIFF_PAGE;
+      const last = Math.min(lines.length, offset - 1 + limit);
+      for (let i = offset - 1; i < last; i++) {
+        const from = i === offset - 1 ? column - 1 : 0;
+        const text = lines[i]!.slice(from);
+        const label = from ? `${i + 1}:${from + 1}` : `${i + 1}`;
+        if (text.length > room) {
+          // A line that doesn't fit starts the next page, unless it is the first: then it is cut by column.
+          if (out.length) return [...out, `... (use offset ${i + 1} to continue)`].join("\n");
+          return [`${label}\t${text.slice(0, room)}`, `... (line ${i + 1} continues; use offset ${i + 1} and column ${from + room + 1})`].join("\n");
+        }
+        out.push(`${label}\t${text}`);
+        room -= text.length;
+      }
+      if (last < lines.length) out.push(`... (${lines.length - last} more lines; use offset ${last + 1} to continue)`);
+      return out.join("\n");
+    },
+  };
 }
 
 export const REVIEW_PROMPT = `You are reviewing a code change that another engineer made. The task gives you the change as a diff. Read the changed files in full where the diff alone doesn't show enough; you can read and search but not edit or run anything.
@@ -185,11 +232,14 @@ export interface Review {
 /** The reviewer's tools: it reads and searches, and can't write or run anything, so it needs no approvals. */
 export const REVIEW_TOOLS = ["read", "ls", "glob", "grep"] as const;
 
-/** A fresh reviewer from the session's agent: same model, system prompt and instruction files; read-only tools. */
-export function reviewer(parent: Agent): Agent {
+/**
+ * A fresh reviewer from the session's agent: same model, system prompt and instruction files; read-only tools,
+ * and the diff tool when the diff is too large for the task.
+ */
+export function reviewer(parent: Agent, diff = ""): Agent {
   return parent.fork({
     name: "review",
-    tools: REVIEW_TOOLS.map((n) => toolsByName[n]!),
+    tools: [...REVIEW_TOOLS.map((n) => toolsByName[n]!), ...(isLarge(diff) ? [diffTool(diff)] : [])],
     appendSystem: REVIEW_PROMPT,
     output: { schema: REVIEW_SCHEMA },
     canUseTool: undefined,

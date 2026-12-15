@@ -100,6 +100,9 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Fixed
 
+- `/review` of a diff over 100 KB works in a subdirectory and in a linked worktree, two reviews no longer share
+  a file, and nothing is left in `.git`: the reviewer pages through the diff with a `diff` tool held in memory,
+  by column inside a line longer than a page, instead of reading `.git/pure-review.diff` (#170).
 - `/review --base` includes untracked files, uncommitted review before the first commit reads working-tree
   edits, `git diff` separates revisions with `--`, and missing merge bases report a distinct error (#171).
 - Plain mode queues questions and approvals in order and dismisses pending prompts on EOF (#162).
