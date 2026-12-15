@@ -239,7 +239,7 @@ describe("AgentSession", () => {
     assert.equal(last.effort, "low");
     assert.equal(last.messages.length, 3); // one, ok m1, two
     assert.throws(() => session.switchModel("openai/"), /which model\?/);
-    assert.throws(() => session.switchModel("ark/x"), /needs ARK_API_KEY/);
+    assert.throws(() => session.switchModel("openai-compatible/x"), /needs OPENAI_BASE_URL/);
     assert.equal(session.providerName, "openai");
   });
 

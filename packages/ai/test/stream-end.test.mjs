@@ -25,13 +25,13 @@ async function sample(make, sse) {
 }
 
 describe("stream end", () => {
-  const chat = (url) => new ChatProvider({ name: "ark", baseURL: url, apiKey: "k", reasoningEffort: false, maxRetries: 0 });
+  const chat = (url) => new ChatProvider({ name: "compat", baseURL: url, apiKey: "k", reasoningEffort: false, maxRetries: 0 });
   const part = (d, extra = {}) => ({ id: "c1", model: "m", choices: [{ index: 0, delta: d, ...extra }] });
   const usage = { prompt_tokens: 5, completion_tokens: 2 };
 
   test("chat: a stream with neither finish_reason nor [DONE] is an error", async () => {
-    await assert.rejects(sample(chat, [part({ content: "half" })]), truncated("ark"));
-    await assert.rejects(sample(chat, []), truncated("ark"));
+    await assert.rejects(sample(chat, [part({ content: "half" })]), truncated("compat"));
+    await assert.rejects(sample(chat, []), truncated("compat"));
   });
 
   test("chat: finish_reason without [DONE], or [DONE] without finish_reason, is a whole answer", async () => {

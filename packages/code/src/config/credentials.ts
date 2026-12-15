@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export const KEY_VARS = { ark: "ARK_API_KEY", openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY" } as const;
+export const KEY_VARS = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY" } as const;
 export type SetupProvider = keyof typeof KEY_VARS;
 
 /** What to do to set the variable on this platform, as lines for the transcript. */
@@ -13,7 +13,6 @@ export function envHelp(provider: SetupProvider, platform: string): string[] {
     platform === "win32"
       ? [`Set ${name} for your account, then open a new terminal:`, `  setx ${name} "<your key>"`]
       : [`Add this to your shell profile (~/.bashrc, ~/.zshrc), then open a new terminal:`, `  export ${name}="<your key>"`];
-  if (provider === "ark") lines.push("If you use your own Ark endpoint, set ARK_BASE_URL the same way.");
   return [...lines, "Then run pure again."];
 }
 

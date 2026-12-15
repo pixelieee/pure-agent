@@ -150,7 +150,7 @@ export class ProviderForm {
     const v = this.text.trim();
     if (!v && !step.optional) return void (this.error = "this one is needed");
     if (v && step.field === "name" && !NAME.test(v)) return void (this.error = "letters, digits, - and _, starting with a letter");
-    if (v && step.field === "name" && ["anthropic", "openai", "ark", "openai-compatible"].includes(v))
+    if (v && step.field === "name" && ["anthropic", "openai", "openai-compatible"].includes(v))
       return void (this.error = "that name is taken by a built-in provider");
     if (v && step.field === "baseURL" && !URL.test(v)) return void (this.error = "an http:// or https:// URL");
     if (v && step.field === "model" && /\s/.test(v)) return void (this.error = "a model id has no spaces");

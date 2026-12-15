@@ -49,7 +49,7 @@ export interface ModelInfo {
 }
 
 export interface Provider {
-  /** "anthropic", "openai", "ark", ... */
+  /** "anthropic", "openai", or a name the user gave their own provider. */
   readonly name: string;
   /**
    * Run one model turn: stream text and thinking through `ctx.emit`, resolve with the whole message.

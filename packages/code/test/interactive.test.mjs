@@ -60,7 +60,7 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, asid
       queueMicrotask(() => run.push({ type: "user", content }));
       return run;
     },
-    info: () => ({ model: "ark/test-model", effort: "high", contextWindow: 100_000 }),
+    info: () => ({ model: "corp/test-model", effort: "high", contextWindow: 100_000 }),
     command: async (name, arg, out) => (out.print(`ran /${name}${arg ? " " + arg : ""}`), true),
     describeError: (e) => String(e),
     replay: () => replay?.splice(0),
@@ -70,8 +70,8 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, asid
     saveView: (v) => saved.push(v),
     providers: () => ({
       list: [
-        { name: "ark", label: "Volcengine Ark", builtin: true, keySet: true, ownURL: true },
-        { name: "openai", label: "OpenAI", builtin: true, keySet: false, ownURL: false },
+        { name: "openai", label: "OpenAI", builtin: true, keySet: true, ownURL: true },
+        { name: "corp", label: "corp", builtin: false, keySet: false, ownURL: true },
       ],
       credentialsFile: "~/.pure/credentials.json",
     }),
@@ -115,8 +115,8 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, asid
 
 const ESC = "\x1b";
 const MODELS = [
-  { id: "test-model", provider: "ark", family: "deepseek", contextWindow: 1_000_000, efforts: ["low", "high", "max"] },
-  { id: "glm-5.4", provider: "ark", family: "glm", contextWindow: 200_000 },
+  { id: "test-model", provider: "corp", family: "deepseek", contextWindow: 1_000_000, efforts: ["low", "high", "max"] },
+  { id: "glm-5.4", provider: "corp", family: "glm", contextWindow: 200_000 },
   { id: "gpt-6.2-astra", provider: "openai", contextWindow: 400_000, efforts: ["low", "medium", "high", "xhigh"] },
 ];
 const CALL = { type: "tool_call", id: "t1", name: "shell", input: { command: "git diff --stat" } };
@@ -125,7 +125,7 @@ const ASK = { type: "approval_request", id: "t1", name: "shell", input: { comman
 describe("cli interactive", () => {
   test("a prompt starts a task; the dock and status line are drawn", async () => {
     const t = setup();
-    assert.match(await t.screen(), /❯ *\n─+\n\? for shortcuts +ask · ark\/test-model · high/);
+    assert.match(await t.screen(), /❯ *\n─+\n\? for shortcuts +ask · corp\/test-model · high/);
     await t.type("hello");
     await t.type("\r");
     assert.deepEqual(t.tasks, ["hello"]);
@@ -256,7 +256,7 @@ describe("cli interactive", () => {
     assert.equal(t.ui.mode, "plan");
     assert.match(
       await t.screen(),
-      /❯ *\n─+\nread-only, proposes a plan · shift\+tab to cycle +plan {2}· ark\/test-model/,
+      /❯ *\n─+\nread-only, proposes a plan · shift\+tab to cycle +plan {2}· corp\/test-model/,
       "the mode as a pill, what it does at the left",
     );
     await t.type("think\r");
@@ -474,8 +474,8 @@ describe("cli interactive", () => {
     await t.type("/provider\r");
     let s = await t.screen();
     assert.match(s, /Providers/);
-    assert.match(s, /Volcengine Ark +key set · own endpoint/);
-    assert.match(s, /OpenAI +no key · default endpoint/);
+    assert.match(s, /OpenAI +key set · own endpoint/);
+    assert.match(s, /corp +no key · own endpoint/);
     assert.match(s, /Add a provider…/);
     await t.type("3"); // Add a provider…
     assert.match(await t.screen(), /Name +step 1 of 6/);
@@ -506,11 +506,11 @@ describe("cli interactive", () => {
     // A built-in one: base URL and key, both may be kept as they are.
     await t.type("/provider\r");
     await t.type("1");
-    assert.match(await t.screen(), /Volcengine Ark: base URL +step 1 of 3\n.*\n {2}enter keeps your current endpoint/);
+    assert.match(await t.screen(), /OpenAI: base URL +step 1 of 3\n.*\n {2}enter keeps your current endpoint/);
     await t.type("\r\r");
     await t.type("1");
     await t.screen();
-    assert.deepEqual(t.configured[1], { name: "ark", builtin: true, save: true });
+    assert.deepEqual(t.configured[1], { name: "openai", builtin: true, save: true });
   });
 
   test("the start card is live until the first output: it follows the window, then goes into the scrollback", async () => {
@@ -605,7 +605,7 @@ describe("cli interactive", () => {
     let s = await t.screen();
     assert.match(
       s,
-      /Select model +3 models\n {2}Filter:[\s\S]*Ark · Volcengine\n {2}❯ 1\. test-model \(current\) +deepseek +1M ctx +low\/high\/max[\s\S]*OpenAI\n[\s\S]*gpt-6\.2-astra +400k ctx +low–xhigh/,
+      /Select model +3 models\n {2}Filter:[\s\S]*corp\n {2}❯ 1\. test-model \(current\) +deepseek +1M ctx +low\/high\/max[\s\S]*OpenAI\n[\s\S]*gpt-6\.2-astra +400k ctx +low–xhigh/,
     );
     assert.match(s, /Effort +low +\[high\] +max/);
     await t.type("astra");
@@ -619,12 +619,12 @@ describe("cli interactive", () => {
   test("/effort and alt+e open the effort scale", async () => {
     const t = setup();
     await t.type("/effort\r");
-    assert.match(await t.screen(), /Effort · ark\/test-model\n +low \[high\] max/);
+    assert.match(await t.screen(), /Effort · corp\/test-model\n +low \[high\] max/);
     await t.type(`${ESC}[D`);
     await t.type("\r");
     assert.match(await t.screen(), / {2}ran \/effort low/);
     await t.type(`${ESC}e`);
-    assert.match(await t.screen(), /Effort · ark\/test-model/);
+    assert.match(await t.screen(), /Effort · corp\/test-model/);
     await t.type("\x03");
     assert.match(await t.screen(), /❯ *\n─+\n\? for shortcuts/);
   });
@@ -634,9 +634,9 @@ describe("cli interactive", () => {
     let s = await t.screen();
     assert.match(
       s,
-      /Welcome to pure · no API key found +step 1 of 2\n {2}❯ 1\. Volcengine Ark +ARK_API_KEY\n {4}2\. OpenAI +OPENAI_API_KEY\n {4}3\. Anthropic +ANTHROPIC_API_KEY/,
+      /Welcome to pure · no API key found +step 1 of 2\n {2}❯ 1\. OpenAI +OPENAI_API_KEY\n {4}2\. Anthropic +ANTHROPIC_API_KEY\n(?! {4}3\.)/,
     );
-    await t.type("2");
+    await t.type("1");
     s = await t.screen();
     assert.match(
       s,
@@ -658,7 +658,7 @@ describe("cli interactive", () => {
     await t.type("1");
     await t.type("1");
     await t.exited;
-    assert.match(await t.screen(), /ARK_API_KEY[\s\S]*Then run pure again\./);
+    assert.match(await t.screen(), /OPENAI_API_KEY[\s\S]*Then run pure again\./);
     assert.deepEqual(t.setups, []);
   });
 

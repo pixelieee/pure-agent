@@ -6,7 +6,7 @@ Method: the `claude-api` skill's `prompt-audit` (shared/prompt-audit.md) and `ha
 
 - **Project root:** a `git worktree` checkout of origin/main 2521e0f. Its `.git` is a file, so **git history was skipped**. Re-running the audit on the main checkout would add provenance.
 - **Target model:** Claude Opus 5.5 (`claude-opus-5-5`). It is the newest model the repository's code points at, and the default when no provider is given (`packages/core/README.md`).
-  - pure also runs on OpenAI and Volcengine Ark. Following the harness-audit rule, only the Claude route was audited as a harness. The prompt text is shared by every provider, so each prompt finding below also says what it would mean on the other routes (gpt-5.x, deepseek).
+  - pure also runs on OpenAI and OpenAI-compatible hosts. Following the harness-audit rule, only the Claude route was audited as a harness. The prompt text is shared by every provider, so each prompt finding below also says what it would mean on the other routes (gpt-5.x, deepseek).
 - **Prompt surface audited:**
   - `defaultSystemPrompt` (packages/core/src/agent.ts:195)
   - the compaction prompt and `FALLBACK_SYSTEM` (packages/core/src/compaction.ts:219-263)
@@ -91,7 +91,7 @@ This audit did not run your code or prompts, so it has not measured what any cha
   - Per the section, any assistant turn re-inserted after a compaction must have its `thinking` / `redacted_thinking` blocks removed, or `drop_block` must be set.
 - **Confidence:** High (the target section names it; the request errors on the target).
 - **Action:** rewrite.
-  - Strip thinking blocks from kept assistant turns in `fold`. This is provider-neutral: OpenAI and Ark turns carry no Anthropic thinking.
+  - Strip thinking blocks from kept assistant turns in `fold`. This is provider-neutral: OpenAI and Chat Completions turns carry no Anthropic thinking.
   - Separately, measure whether also sending `prefix_mismatch_behavior: "drop_block"` (beta `thinking-binding-controls-2026-08-01`) is worth it as a safety net. It is not needed once the fold is fixed.
 
 ### F2. Tool descriptions leave out the contract the code enforces

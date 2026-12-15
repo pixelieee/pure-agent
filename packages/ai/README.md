@@ -2,7 +2,7 @@
 
 The model layer of Pure Agent Core. It defines one message format, a `Provider` interface that turns a
 request in that format into one model turn, and adapters for three APIs: Anthropic Messages, OpenAI
-Responses and OpenAI Chat Completions (Volcengine Ark, DeepSeek, Kimi, GLM, Qwen, vLLM, Ollama and other
+Responses and OpenAI Chat Completions (DeepSeek, Kimi, GLM, Qwen, vLLM, Ollama and other
 compatible hosts). It also holds the model catalog: defaults, aliases, context windows and effort levels.
 
 It knows nothing about agents, tools that run, or files. The agent loop is
@@ -81,7 +81,7 @@ and reports each retry as a `retry` event. Nothing is retried after output start
 
 | Export | What it is |
 |---|---|
-| `PROVIDERS`, `ProviderName`, `isProvider` | `anthropic`, `openai`, `ark`, `openai-compatible` |
+| `PROVIDERS`, `ProviderName`, `isProvider` | `anthropic`, `openai`, `openai-compatible` |
 | `createProvider(name, env)` | The one place that turns a provider name and environment variables into a `Provider` (undefined for `anthropic`, which the agent builds itself) |
 | `splitModel(spec)` | `"openai/gpt-6.2-sol"` to `{ provider, model }`; a prefix that is not a provider stays in the id |
 | `endpointLabel(name, env)` | Where requests go, for display: a variable's name, never a private URL |
@@ -89,7 +89,6 @@ and reports each retry as a `retry` event. Nothing is retried after output start
 | `resolveModel(id)` | `opus`, `sonnet`, `haiku`, `fable` to the current Claude ids |
 | `ANTHROPIC_EFFORTS`, `effortsOf(id)`, `contextWindowOf(id)`, `reasoningModel(id)` | Facts the APIs do not report |
 | `familyOf(id)` | The family of a model id, for grouping |
-| `ARK_DEFAULT_BASE_URL` | Volcengine Ark's own endpoint |
 
 ## Writing a provider
 

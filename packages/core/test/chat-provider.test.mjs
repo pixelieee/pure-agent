@@ -1,4 +1,4 @@
-// The Chat Completions provider against a local stub that replays shapes recorded from Volcengine Ark
+// The Chat Completions provider against a local stub that replays shapes recorded from an OpenAI-compatible host
 // (docs: PROVIDERS notes in the PR). No network.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -15,7 +15,7 @@ fs.writeFileSync(path.join(dir, "a.txt"), "alpha\n");
 fs.writeFileSync(path.join(dir, "b.txt"), "beta\n");
 const exec = new LocalExecutor(dir);
 
-// Chunks as Ark sends them: no `event:` lines, `reasoning_content`, usage on the last choice and again alone.
+// Chunks as such a host sends them: no `event:` lines, `reasoning_content`, usage on the last choice and again alone.
 const base = { id: "0217969", object: "chat.completion.chunk", created: 1796909476, model: "deepseek-v4-flash-ga-260731", service_tier: "default" };
 const delta = (d, extra = {}) => ({ ...base, choices: [{ delta: { content: "", role: "assistant", ...d }, index: 0 }], usage: null, ...extra });
 const usage = {
@@ -41,7 +41,7 @@ const readCall = (file) => [
 ];
 const answer = (t) => [delta({ content: t.slice(0, 3) }), delta({ content: t.slice(3) }), ...finish("stop")];
 
-const provider = (url, o = {}) => new ChatProvider({ name: "ark", baseURL: url, apiKey: "test-key", retryBaseMs: 1, ...o });
+const provider = (url, o = {}) => new ChatProvider({ name: "compat", baseURL: url, apiKey: "test-key", retryBaseMs: 1, ...o });
 
 describe("chat provider", () => {
   test("runs a tool loop; reused provider ids can't cross-wire results", async () => {
@@ -119,7 +119,7 @@ describe("chat provider", () => {
       assert.match(result("call_1_1"), /beta/);
       await assert.rejects(
         new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("x"),
-        (err) => err instanceof ProviderError && err.message === "ark: upstream model overloaded" && err.code === "ServiceUnavailable",
+        (err) => err instanceof ProviderError && err.message === "compat: upstream model overloaded" && err.code === "ServiceUnavailable",
       );
     } finally {
       await stub.close();
@@ -216,9 +216,9 @@ describe("chat provider", () => {
         await stub.close();
       }
     };
-    assert.match((await run({ sse: [delta({ content: "partial" })], cut: true })).join("\n"), /^ark: the stream broke off \([a-z]+\)$/);
-    assert.deepEqual(await run({ hang: true }, { idleTimeoutMs: 100 }), ["ark: the stream stalled (nothing for 0 s)"]);
-    assert.deepEqual(await run({ sse: [delta({ content: "partial" })] }), ["ark: the stream ended before the response was complete"]);
+    assert.match((await run({ sse: [delta({ content: "partial" })], cut: true })).join("\n"), /^compat: the stream broke off \([a-z]+\)$/);
+    assert.deepEqual(await run({ hang: true }, { idleTimeoutMs: 100 }), ["compat: the stream stalled (nothing for 0 s)"]);
+    assert.deepEqual(await run({ sse: [delta({ content: "partial" })] }), ["compat: the stream ended before the response was complete"]);
   });
 
   test("a stream that keeps breaking off is sent twice more, then the run fails", async () => {
@@ -227,7 +227,7 @@ describe("chat provider", () => {
       const events = [];
       await assert.rejects(
         new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("x", { onEvent: (e) => events.push(e.event) }),
-        /ark: the stream broke off/,
+        /compat: the stream broke off/,
       );
       assert.equal(stub.requests.length, 3);
       assert.equal(events.filter((e) => e.type === "retry").length, 2);
@@ -264,14 +264,14 @@ describe("chat provider", () => {
           {
             id: "deepseek-v4-pro",
             object: "model",
-            owned_by: "APIG_Volcengine",
+            owned_by: "APIG_Gateway",
             name: "DeepSeek V4 Pro",
             context_window: 1048576,
             max_output_tokens: 393216,
             effort: { supported_levels: ["low", "high", "max"], default_level: "high" },
             supported_protocols: ["chat", "response", "anthropic"],
           },
-          { id: "volcengine/glm-5.4", object: "model", context_window: 1048576 },
+          { id: "openrouter/glm-5.4", object: "model", context_window: 1048576 },
           { id: "local-model", object: "model" },
         ],
       },
@@ -282,15 +282,15 @@ describe("chat provider", () => {
       assert.deepEqual(models, [
         {
           id: "deepseek-v4-pro",
-          provider: "ark",
+          provider: "compat",
           family: "deepseek",
           name: "DeepSeek V4 Pro",
           contextWindow: 1048576,
           maxOutputTokens: 393216,
           efforts: ["low", "high", "max"],
         },
-        { id: "volcengine/glm-5.4", provider: "ark", family: "glm", contextWindow: 1048576 },
-        { id: "local-model", provider: "ark", family: "local" },
+        { id: "openrouter/glm-5.4", provider: "compat", family: "glm", contextWindow: 1048576 },
+        { id: "local-model", provider: "compat", family: "local" },
       ]);
     } finally {
       await stub.close();

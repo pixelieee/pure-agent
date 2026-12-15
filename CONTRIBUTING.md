@@ -101,7 +101,7 @@ in comparable repos is 4–10 minutes (pi 4.2, hermes 5.4, kimi-code 6.8, MiniMa
 - Live tests never run for fork PRs ([Goose][goose]), cap turns and spend per run (Hermes caps a run under $0.50),
   and are not required for an ordinary merge, so a provider outage does not block work. They are required for a
   release ([Anthropic postmortem][postmortem]).
-- Other providers (for example Volcengine Ark) run locally only, from environment variables.
+- Other providers (OpenAI, OpenAI-compatible hosts) run locally only, from environment variables.
 - **Flaky tests are not retried.** No sleeps, no retry loops; find the cause or delete the test and write down why
   ([Claude Code team][verify]).
 

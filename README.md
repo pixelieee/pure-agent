@@ -38,7 +38,7 @@ npm run build
 ## Use it in 30 seconds
 
 ```sh
-export OPENAI_API_KEY="<your key>"            # or ARK_API_KEY, or ANTHROPIC_API_KEY
+export OPENAI_API_KEY="<your key>"            # or ANTHROPIC_API_KEY
 cd your-project
 node /path/to/pure-agent/packages/code/dist/main.js
 ```

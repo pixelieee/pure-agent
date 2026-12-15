@@ -1,33 +1,31 @@
 # Providers and models
 
-pure speaks three model APIs through four providers.
+pure speaks three model APIs through three built-in providers, and any host you add yourself.
 
 | Provider | API | Credentials | Default model |
 |---|---|---|---|
 | `anthropic` | Anthropic Messages | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or a profile from `ant auth login` | `claude-opus-5-5` |
 | `openai` | OpenAI Responses | `OPENAI_API_KEY`; optional `OPENAI_BASE_URL` | `gpt-6.3-astra` |
-| `ark` | Chat Completions, on Volcengine Ark or a gateway in front of it | `ARK_API_KEY` (or `VOLCENGINE_API_KEY`); optional `ARK_BASE_URL` | `deepseek-v4-pro` |
 | `openai-compatible` | Chat Completions on any compatible host (DeepSeek, Kimi, GLM, Qwen, vLLM, Ollama, ...) | `OPENAI_BASE_URL`, and usually `OPENAI_API_KEY` | none: pass `-m` |
 
-Without `ARK_BASE_URL`, Ark requests go to Volcengine's own endpoint. pure never prints the value of
-`ARK_BASE_URL` or `OPENAI_BASE_URL`: `/status` shows the variable's name.
+pure never prints the value of `OPENAI_BASE_URL` or a custom provider's URL: `/status` shows the
+variable's name, or `providers.<name> in config.json`.
 
 ## Choosing a provider
 
 The first of these that is set decides:
 
 1. `--provider <name>` (`-P`).
-2. A provider prefix on `-m`: `-m openai/gpt-6.2-sol`, `-m ark/kimi-k3`.
+2. A provider prefix on `-m`: `-m openai/gpt-6.2-sol`, `-m deepseek/deepseek-chat` (a provider of your own).
 3. `PURE_PROVIDER`.
 4. The provider saved in `~/.pure/config.json` or `.pure/config.json` (`/model` and the first-run setup
-   write it). A saved `ark`, `openai` or `openai-compatible` counts only while that provider's key is set.
+   write it). A saved `openai` or `openai-compatible` counts only while that provider's key is set.
 5. A provider prefix on `PURE_MODEL`.
-6. The credentials that are set: Anthropic's, else `ARK_API_KEY` or `VOLCENGINE_API_KEY`, else
-   `OPENAI_API_KEY`.
+6. The credentials that are set: Anthropic's, else `OPENAI_API_KEY`.
 7. `anthropic`, which then reports the missing credentials.
 
-Only a provider name counts as a prefix. A gateway id such as `ark/volcengine/glm-5.4` keeps everything
-after `ark/`. `--provider` and a different prefix on `-m` together are an error.
+Only a provider name counts as a prefix. A gateway id such as `openai/vendor/glm-5.4` keeps everything
+after `openai/`. `--provider` and a different prefix on `-m` together are an error.
 
 `/status` shows the provider and why it was chosen.
 
@@ -49,15 +47,14 @@ On `anthropic`, `opus`, `sonnet`, `haiku` and `fable` stand for the current Clau
 
 ```sh
 pure -m openai/gpt-6.2-sol                          # OpenAI, chosen by the prefix
-ARK_API_KEY=... pure                                 # Ark, chosen by its key
-pure -P ark -m kimi-k3                               # Ark, another model
+pure -P deepseek                                     # a provider of your own (below), by name
 OPENAI_BASE_URL=http://localhost:11434/v1 pure -P openai-compatible -m qwen3   # a local server
 pure -m sonnet                                       # Anthropic, an alias
 ```
 
 ## Your own providers
 
-In the TUI, `/provider` adds one (or sets Ark's or OpenAI's endpoint and key) without leaving the session;
+In the TUI, `/provider` adds one (or sets OpenAI's endpoint and key) without leaving the session;
 see [/provider](slash-commands.md#provider). By hand:
 
 Add providers under `providers` in `~/.pure/config.json`. Each has a name, the API it speaks, its base URL,
@@ -97,7 +94,7 @@ Effort is how much the model reasons before it answers. Levels, least first: `mi
 |---|---|---|
 | Anthropic Messages | `output_config` effort (not in compatible mode) | Claude has no `minimal`; `low` is the least |
 | OpenAI Responses | `reasoning.effort` | pure knows the levels of each OpenAI model family and sends the nearest one the model takes. If the API still rejects a level, pure asks again with the nearest level the error lists |
-| Chat Completions (Ark, compatible hosts) | `reasoning_effort` | A host that rejects the field is asked again without it |
+| Chat Completions (compatible hosts) | `reasoning_effort` | A host that rejects the field is asked again without it |
 
 The nearest level is the highest one below the level you chose, else the lowest one the model takes.
 pure says when it changes the level. Models that do not reason (the GPT-4 generation, for example) get no
@@ -106,13 +103,13 @@ effort setting.
 ## Thinking
 
 pure streams the model's thinking where the API returns it: Claude's thinking summaries,
-`reasoning_content` on Ark and other Chat Completions hosts, and reasoning summaries on OpenAI (not every
+`reasoning_content` on Chat Completions hosts, and reasoning summaries on OpenAI (not every
 OpenAI account receives them). `--no-thinking` stops pure from asking for it. `/view` only changes
 whether the TUI shows it.
 
 ## Model lists
 
-`/model` asks each provider for its models: the current provider's, plus Ark's, OpenAI's and your own
+`/model` asks each provider for its models: the current provider's, plus OpenAI's and your own
 providers' when their keys are set. The picker groups them by provider. The lists are kept in
 `~/.pure/models.json` (keyed by provider and a hash of its base URL, never the URL), so `/model` opens at
 once with the last run's lists while the providers are asked again in the background. With no saved lists,
@@ -160,7 +157,7 @@ fallbacks and eager input streaming. Compatible mode is on when:
 1. `--compat` is given, or
 2. `PURE_COMPAT=1` is set, or
 3. `ANTHROPIC_BASE_URL` is on a host whose own documentation describes an Anthropic-compatible endpoint
-   (subdomains included): `volces.com`, `api.deepseek.com`, `api.moonshot.cn`, `open.bigmodel.cn`,
+   (subdomains included): `api.deepseek.com`, `api.moonshot.cn`, `open.bigmodel.cn`,
    `api.minimaxi.com`, `dashscope.aliyuncs.com`.
 
 `--no-compat` always sends the full request and wins over all three. Any other host, such as a gateway in
@@ -171,7 +168,7 @@ front of Anthropic, gets the full request; if it answers 400 about an unknown fi
 
 | Error | What it means |
 |---|---|
-| `... 401` or `403` `— check OPENAI_API_KEY` (or `ARK_API_KEY`) | The key was rejected |
+| `... 401` or `403` `— check OPENAI_API_KEY` (or the provider's `keyEnv`) | The key was rejected |
 | `authentication failed at <host> — ...` | Anthropic credentials were rejected; the host is named so a wrong `ANTHROPIC_BASE_URL` is easy to spot |
 | `cannot reach <host> ...` | No connection to the Anthropic endpoint |
 | `... — /model lists the models` | The model id does not exist on this provider |

@@ -144,12 +144,12 @@ Removed, matched without regard to case:
 
 | Rule | Examples |
 |---|---|
-| Name is, or ends in `_` plus: `API_KEY`, `APIKEY`, `TOKEN`, `AUTHTOKEN`, `SECRET`, `SECRET_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `PAT`, `CREDENTIALS`, `CONNECTION_STRING` | `OPENAI_API_KEY`, `ARK_API_KEY`, `GITHUB_TOKEN`, `NPM_TOKEN`, `AWS_SECRET_ACCESS_KEY`, `GITHUB_PAT` |
+| Name is, or ends in `_` plus: `API_KEY`, `APIKEY`, `TOKEN`, `AUTHTOKEN`, `SECRET`, `SECRET_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `PAT`, `CREDENTIALS`, `CONNECTION_STRING` | `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GITHUB_TOKEN`, `NPM_TOKEN`, `AWS_SECRET_ACCESS_KEY`, `GITHUB_PAT` |
 | Ends in `__AUTH` | `NPM_CONFIG__AUTH` |
 | Ends in `PASSWORD` | `DB_PASSWORD`, `PGPASSWORD` |
 | Starts with `ANTHROPIC_` or `OPENAI_` | `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` |
 
-Kept: everything else, for example `MAX_TOKENS`, `TOKENIZERS_PARALLELISM`, `ARK_BASE_URL` and
+Kept: everything else, for example `MAX_TOKENS`, `TOKENIZERS_PARALLELISM`, `OPENAI_BASE_URL` and
 `GOOGLE_APPLICATION_CREDENTIALS` (a file path; the key file itself stays readable).
 
 To let commands see some of them, name them:
@@ -173,7 +173,7 @@ and your shell profile.
   first-run setup or in `/provider` (`~/.pure/credentials.json`, mode 0600). That file is read only for
   `*_API_KEY` and `*_BASE_URL` variables, and never over ones already set. A key typed in `/provider` is
   hidden and kept out of the prompt history, the transcript and the session log.
-- The start screen and `/status` never print a key or the value of `ARK_BASE_URL` or `OPENAI_BASE_URL`;
+- The start screen and `/status` never print a key or the value of `OPENAI_BASE_URL` or a custom provider's URL;
   `/status` prints the variable's name. `ANTHROPIC_BASE_URL` is shown without user info, query or fragment.
 - Session logs hold the whole conversation, including file contents and command output the model saw.
   They are readable only by you, but they are plain text: treat them like the project itself.
