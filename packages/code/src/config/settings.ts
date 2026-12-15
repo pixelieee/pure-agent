@@ -1,16 +1,22 @@
 // Settings files: ~/.pure/config.json for the user (PURE_HOME replaces ~/.pure) and .pure/config.json
 // in the project. A project file overrides the user file; environment variables and flags override
-// both. Only settings live here, never keys: provider, model, effort, theme and mode, and the user's own
+// both. Only settings live here, never keys: provider, model, effort, preset, theme and mode, and the user's own
 // providers (each names the variable that holds its key).
 import fs from "node:fs";
 import path from "node:path";
 import { isBuiltin, type CustomProviders } from "@pure-agent/ai";
+
+/** Presets are named after the package whose layer they run: @pure-agent/core, @pure-agent/code. */
+export const PRESETS = ["core", "code"] as const;
+export type Preset = (typeof PRESETS)[number];
 
 export interface PureConfig {
   provider?: string;
   /** Model id, without the provider prefix. */
   model?: string;
   effort?: string;
+  /** Which layer pure runs as: `core` (only @pure-agent/core's tools) or `code` (all of pure, the default). */
+  preset?: Preset;
   theme?: "dark" | "light";
   mode?: "ask" | "accept-edits" | "plan" | "auto";
   /** How thinking shows in the TUI while it happens (/view). */
@@ -56,6 +62,7 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
   provider: (v) => typeof v === "string" && /^[\w-]+$/.test(v),
   model: (v) => typeof v === "string" && v.length > 0 && !/\s/.test(v),
   effort: (v) => typeof v === "string" && /^[a-z]+$/.test(v),
+  preset: (v) => (PRESETS as readonly unknown[]).includes(v),
   theme: (v) => v === "dark" || v === "light",
   mode: (v) => v === "ask" || v === "accept-edits" || v === "plan" || v === "auto",
   thinking: (v) => v === "full" || v === "brief" || v === "hide",

@@ -1,9 +1,17 @@
 // The command line's option checks, without starting pure.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTools } from "../dist/cli/args.js";
+import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parsePreset, parseTools } from "../dist/cli/args.js";
 
 describe("cli args", () => {
+  test("--preset: the flag, else the config file, else code", () => {
+    assert.equal(parsePreset(undefined, undefined), "code");
+    assert.equal(parsePreset(undefined, "core"), "core");
+    assert.equal(parsePreset("code", "core"), "code");
+    assert.throws(() => parsePreset("minimal", undefined), /--preset takes core or code \(got "minimal"\)/);
+    assert.match(HELP, /--preset <name>/);
+  });
+
   test("options and positionals", () => {
     const { opt, positionals } = parseArgs(["-m", "openai/x", "--pass-env", "A", "--pass-env", "B", "fix", "it"]);
     assert.equal(opt.model, "openai/x");

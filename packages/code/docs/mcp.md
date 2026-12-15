@@ -84,6 +84,7 @@ agent files without `tools:` get the same ones as the main agent.
 | `/mcp reconnect <name>` | Connect a server again |
 | `--mcp-config <file>` | Also start the servers in this file |
 | `--no-mcp` | Start no servers |
+| `--preset core` | Start no servers ([presets](configuration.md#presets)) |
 | `--trust-project-mcp` | Start this project's servers without approval, for this run only |
 
 `/status` shows how many servers are ready and how many tools they offer.

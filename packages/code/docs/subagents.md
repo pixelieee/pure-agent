@@ -48,4 +48,4 @@ prompts. Your hooks run for its tool calls too, with `agent_id` set to its path 
 `agent/explore#2`). Its tokens are added to the task's usage. In `--json` and `--rpc`, its events carry its
 path in `agent`, between `subagent_start` and `subagent_end`.
 
-`--tools` turns sub-agents off (the `agent` tool is only added to the default tools).
+`--tools` and the `core` [preset](configuration.md#presets) turn sub-agents off (the `agent` tool is only added to the default tools of the `code` preset).

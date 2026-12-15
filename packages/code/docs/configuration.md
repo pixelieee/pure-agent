@@ -17,6 +17,7 @@ Both are JSON objects with these optional fields:
 | `provider` | `anthropic`, `openai`, `ark`, `openai-compatible` | From the credentials that are set |
 | `model` | A model id, without the provider prefix | The provider's default |
 | `effort` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | `high` |
+| `preset` | `core`, `code` ([presets](#presets)) | `code` |
 | `theme` | `dark`, `light` | From `COLORFGBG`, else `dark` |
 | `mode` | `ask`, `accept-edits`, `plan`, `auto` | `ask` |
 | `thinking` | `full`, `brief`, `hide` (what `/view` saves) | `full` |
@@ -54,6 +55,20 @@ set, so a key given for one session in the setup does not leave a broken default
 A project file comes with the repository. It can set the permission mode, including `auto`; see
 [Permissions and security](permissions-and-security.md#settings-from-a-repository).
 
+## Presets
+
+A preset chooses which layer pure runs as. Each is named after the package whose layer it is.
+
+| Preset | Tools the model gets | Also |
+|---|---|---|
+| `code` (default) | `read`, `write`, `edit`, `shell`; `agent` ([sub-agents](subagents.md)); `ask_user` when someone can answer; the tools of your [MCP servers](mcp.md) | All of pure |
+| `core` | `read`, `write`, `edit`, `shell`: the tools of `@pure-agent/core` | No sub-agents and no `ask_user`; MCP servers don't start |
+
+In both, your AGENTS.md (or CLAUDE.md), [skills](skills.md) and [hooks](hooks.md) apply: they are yours, not pure's.
+`--tools` names the tools in either preset, and then pure adds none of its own.
+
+Choose one with `--preset core`, or `"preset": "core"` in a settings file.
+
 ## Precedence
 
 | Setting | Order, first wins |
@@ -61,6 +76,7 @@ A project file comes with the repository. It can set the permission mode, includ
 | Provider | `--provider`, prefix on `-m`, `PURE_PROVIDER`, settings file, prefix on `PURE_MODEL`, credentials. See [Providers and models](providers-and-models.md#choosing-a-provider) |
 | Model | `-m`, `PURE_MODEL`, settings file, `ANTHROPIC_MODEL` (anthropic only), the provider's default |
 | Effort | `-e`, `PURE_EFFORT`, settings file, `high` |
+| Preset | `--preset`, settings file, `code` |
 | Theme | `PURE_THEME`, settings file, `COLORFGBG`, dark |
 | Permission mode | `--yes` or `--allow write,exec` (auto), `--allow write` (accept-edits), settings file, `ask` |
 | Compatible mode | `--no-compat`, `--compat`, `PURE_COMPAT=1`, a known compatible host |
@@ -73,6 +89,7 @@ A project file comes with the repository. It can set the permission mode, includ
 | `-P, --provider <name>` | `anthropic`, `openai`, `ark` or `openai-compatible` |
 | `-m, --model <id>` | Model id, or `<provider>/<id>`; on anthropic also `opus`, `sonnet`, `haiku`, `fable` |
 | `-e, --effort <level>` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
+| `--preset <name>` | `code` (default) or `core`: see [Presets](#presets) |
 | `-t, --tools <list>` | Comma-separated tools (default `read,write,edit,shell`; also `ls`, `glob`, `grep`); `none` for no tools |
 | `-s, --system-prompt <text\|@file>` | Replace pure's own system prompt, with the text or the contents of a file; AGENTS.md, skills and the MCP catalog still follow (`--system` is the old name) |
 | `--append-system-prompt <text\|@file>` | Add to the end of the system prompt, after everything else; repeatable; sub-agents don't get it |

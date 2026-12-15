@@ -3,6 +3,7 @@
 import { parseArgs as parseNodeArgs } from "node:util";
 import { DEFAULT_MODELS, PROVIDERS } from "@pure-agent/ai";
 import { coreTools, toolsByName, type Permission, type Tool } from "@pure-agent/core";
+import { PRESETS, type Preset } from "../config/settings.js";
 import { commandHelp } from "../commands/parse.js";
 
 export const HELP = `pure — a minimal, composable coding agent
@@ -27,6 +28,9 @@ Options:
   -e, --effort <level>       minimal | low | medium | high | xhigh | max (default: $PURE_EFFORT,
                              else the config file, else high); a level the model doesn't take
                              becomes the nearest one it does
+      --preset <name>        code (default): all of pure. core: only @pure-agent/core's tools
+                             (read, write, edit, shell), no sub-agents, ask_user or MCP servers;
+                             AGENTS.md, skills and hooks still apply. Also "preset" in the config file
   -t, --tools <list>         comma-separated (default: ${coreTools.map((t) => t.name).join(",")})
                              available: ${Object.keys(toolsByName).join(",")}; "none" for no tools
   -s, --system-prompt <text|@file>
@@ -90,6 +94,7 @@ const OPTIONS = {
   provider: { type: "string", short: "P" },
   model: { type: "string", short: "m" },
   effort: { type: "string", short: "e" },
+  preset: { type: "string" },
   tools: { type: "string", short: "t" },
   "system-prompt": { type: "string", short: "s" },
   /** The old name of --system-prompt. */
@@ -129,6 +134,13 @@ export function parseArgs(argv: string[] = process.argv.slice(2)) {
 }
 
 export type CliOptions = ReturnType<typeof parseArgs>["opt"];
+
+/** --preset, else the config file's preset, else code. */
+export function parsePreset(flag: string | undefined, configured: Preset | undefined): Preset {
+  if (flag === undefined) return configured ?? "code";
+  if (!(PRESETS as readonly string[]).includes(flag)) throw new Error(`--preset takes ${PRESETS.join(" or ")} (got "${flag}")`);
+  return flag as Preset;
+}
 
 /** --tools: the named tools; "none" for no tools; unset for the default set. */
 export function parseTools(spec: string | undefined): Tool[] {

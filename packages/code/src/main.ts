@@ -20,7 +20,7 @@ import {
   type ProviderName,
 } from "@pure-agent/ai";
 import { agentsMd, checkSchema, defaultSystemPrompt, fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
-import { allowsProtected, HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parseTimeout, parseTools } from "./cli/args.js";
+import { allowsProtected, HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parsePreset, parseTimeout, parseTools } from "./cli/args.js";
 import { loadCredentials } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
 import { McpHub } from "@pure-agent/mcp";
@@ -96,6 +96,9 @@ const timeout = opt.timeout === undefined ? undefined : check(() => parseTimeout
 // A one-shot run (a task argument, or one piped in) has nobody watching: the model is told its limits.
 const oneShot = mode !== "rpc" && (positionals.length > 0 || !process.stdin.isTTY);
 const tools: Tool[] = check(() => parseTools(opt.tools));
+const preset = check(() => parsePreset(opt.preset, config.preset));
+/** The tools pure adds on top of core's (sub-agents, ask_user, MCP): the code preset with the default tool list. */
+const periphery = preset === "code" && opt.tools === undefined;
 const allowed = check(() => parseAllow(opt.yes, opt.allow));
 
 /** A flag's value, or with @, the file it names. */
@@ -196,7 +199,7 @@ const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && proc
 /** Nobody can answer or approve: a one-shot run without a terminal on both ends, or --json. */
 const headless = oneShot && !interactiveTTY;
 /** ask_user is listed where someone can answer it (an --rpc client, a person at the terminal), with the default tools. */
-const canAsk = (mode === "rpc" || interactiveTTY) && opt.tools === undefined;
+const canAsk = (mode === "rpc" || interactiveTTY) && periphery;
 
 /** Piped stdin, or exit 2 when it is over the cap. */
 async function stdinOrFail(): Promise<string | null> {
@@ -262,13 +265,13 @@ if (skills.diagnostics.length)
     `${skills.diagnostics.length} problem${skills.diagnostics.length === 1 ? "" : "s"} with skills · ${interactiveTTY ? "/skills shows them" : skills.diagnostics[0]}`,
   );
 
-// Sub-agents: the agent tool, unless --tools chose the tools. Built-ins, then .agents/agents/*.md files.
-const agentFiles = opt.tools === undefined ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
+// Sub-agents: the agent tool, unless --tools chose the tools or the preset is core. Built-ins, then .agents/agents/*.md files.
+const agentFiles = periphery ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
 for (const d of agentFiles.diagnostics) warn(d);
 
 // MCP servers: ~/.pure/mcp.json and --mcp-config files start; the project's .mcp.json once approved (/mcp), or with
 // --trust-project-mcp for this run. They connect in the background; their tools reach the model as deferred tools.
-const mcpDefs = mcpSet(opt["no-mcp"] ? { defs: [], diagnostics: [] } : loadMcp({ home: pureHome(), projectDir, files: opt["mcp-config"] }), {
+const mcpDefs = mcpSet(opt["no-mcp"] || preset === "core" ? { defs: [], diagnostics: [] } : loadMcp({ home: pureHome(), projectDir, files: opt["mcp-config"] }), {
   projectDir,
   approvals: new HookApprovals(path.join(pureHome(), "mcp-approvals.json")),
   trustProject: opt["trust-project-mcp"],
@@ -308,18 +311,17 @@ try {
     agent: {
       system,
       ...(appendSystem ? { appendSystem } : {}),
-      tools:
-        opt.tools === undefined
-          ? [
-              ...tools,
-              agentTool(
-                [...BUILTIN_AGENTS, ...agentFiles.agents],
-                () => session.agent,
-                () => system ?? defaultSystemPrompt(session.agent.executor),
-              ),
-              ...(canAsk ? [askUserTool] : []),
-            ]
-          : tools,
+      tools: periphery
+        ? [
+            ...tools,
+            agentTool(
+              [...BUILTIN_AGENTS, ...agentFiles.agents],
+              () => session.agent,
+              () => system ?? defaultSystemPrompt(session.agent.executor),
+            ),
+            ...(canAsk ? [askUserTool] : []),
+          ]
+        : tools,
       cwd: opt.cwd,
       ...(executor ? { executor } : {}),
       maxTurns,
@@ -332,7 +334,7 @@ try {
       ...(guard.length || hooks.hooks.length || protect.length ? { hooks: [...guard, ...hooks.hooks, ...protect] } : {}),
       ...(opt["no-context-files"] ? {} : { instructions: agentsMd({ home: pureHome() }) }),
       ...(skills.skills.length ? { skills: skills.skills } : {}),
-      ...(mcpDefs.defs.length && opt.tools === undefined ? { deferred: hub } : {}),
+      ...(mcpDefs.defs.length && periphery ? { deferred: hub } : {}),
       ...(config.compaction ? { compaction: config.compaction } : {}),
     },
     provider: providerName,
