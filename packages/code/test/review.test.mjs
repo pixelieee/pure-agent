@@ -172,7 +172,11 @@ describe("/review", () => {
       "nothing left in the git directory",
     );
     const small = reviewer(new Agent({ cwd, provider: { name: "fake" } }), "diff --git a/x b/x\n");
-    assert.equal(small.tools.some((t) => t.name === "diff"), false, "a diff in the task needs no tool");
+    assert.equal(
+      small.tools.some((t) => t.name === "diff"),
+      false,
+      "a diff in the task needs no tool",
+    );
   });
 
   test("the diff tool pages by line, and by column inside a line longer than a page (#170)", async () => {
