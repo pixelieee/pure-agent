@@ -41,6 +41,8 @@ Options:
                              only names turn on: writes to .git, .pure, .claude, .vscode and the
                              like always ask otherwise
   -y, --yes                  same as --allow all
+      --yolo                 everything runs without asking, protected paths too (--allow
+                             all,protected); for a container or a throwaway checkout
       --pass-env <names>     let commands see these environment variables, comma-separated or
                              repeated (default: $PURE_PASS_ENV); keys, tokens and passwords are
                              otherwise removed from what commands inherit
@@ -104,6 +106,7 @@ const OPTIONS = {
   allow: { type: "string", short: "a" },
   "pass-env": { type: "string", multiple: true },
   yes: { type: "boolean", short: "y", default: false },
+  yolo: { type: "boolean", default: false },
   json: { type: "boolean", short: "j", default: false },
   rpc: { type: "boolean", default: false },
   session: { type: "string" },

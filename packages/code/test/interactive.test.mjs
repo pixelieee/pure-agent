@@ -40,7 +40,7 @@ function fakeRun() {
 const open = [];
 afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
 
-function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, aside } = {}) {
+function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, aside, options } = {}) {
   const setups = [];
   const saved = [];
   const configured = [];
@@ -85,6 +85,7 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, asid
     terminal: { input, output, process: proc, pasteInterval: 0 },
     ...(firstRun ? { firstRun } : {}),
     header,
+    ...options,
   });
   const exited = ui.start();
   open.push(ui);
@@ -268,6 +269,22 @@ describe("cli interactive", () => {
     await t.type(`${ESC}[Z`);
     assert.equal(t.ui.mode, "auto");
     assert.equal(t.ui.gate("exec", { id: "w", name: "shell", input: { command: "rm -rf x" } }), true);
+  });
+
+  test("yolo: only after --yolo, in the cycle after auto; each mode is reported (main's protected-path switch)", async () => {
+    const plain = setup();
+    for (let i = 0; i < 4; i++) await plain.type(`${ESC}[Z`);
+    assert.equal(plain.ui.mode, "ask", "four modes without --yolo: back to ask");
+    const seen = [];
+    const t = setup({ options: { mode: "yolo", yolo: true, onMode: (m) => seen.push(m) } });
+    assert.equal(t.ui.mode, "yolo");
+    assert.match(await t.screen(), /everything runs unasked, protected paths too · shift\+tab to cycle +yolo /);
+    assert.equal(t.ui.gate("exec", { id: "w", name: "shell", input: { command: "rm -rf x" } }), true);
+    await t.type(`${ESC}[Z`);
+    assert.equal(t.ui.mode, "ask");
+    for (let i = 0; i < 4; i++) await t.type(`${ESC}[Z`);
+    assert.equal(t.ui.mode, "yolo");
+    assert.deepEqual(seen, ["yolo", "ask", "accept-edits", "plan", "auto", "yolo"]);
   });
 
   test("while busy: enter queues, ctrl+enter steers, ↑ takes a queued message back", async () => {
