@@ -7,13 +7,13 @@
   <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f1012" media="(prefers-color-scheme: dark)">
   <title>Pure Agent — 模型，原样呈现。</title>
-  <meta name="description" content="模型，原样呈现。一个在你和模型之间什么都不加的编程智能体。">
+  <meta name="description" content="模型，原样呈现。一个纯粹由模型驱动的编程 agent。">
   <link rel="canonical" href="https://pure-agent.dev/zh/">
   <link rel="alternate" hreflang="en" href="https://pure-agent.dev/">
   <link rel="alternate" hreflang="zh-CN" href="https://pure-agent.dev/zh/">
   <link rel="alternate" hreflang="x-default" href="https://pure-agent.dev/">
   <meta property="og:title" content="Pure Agent — 模型，原样呈现。">
-  <meta property="og:description" content="模型，原样呈现。一个在你和模型之间什么都不加的编程智能体。">
+  <meta property="og:description" content="模型，原样呈现。一个纯粹由模型驱动的编程 agent。">
   <meta property="og:url" content="https://pure-agent.dev/zh/">
   <meta property="og:image" content="https://pure-agent.dev/assets/pixel-portrait-mature-384.png">
   <link rel="icon" href="../favicon.ico" sizes="16x16 24x24 32x32 48x48 64x64 128x128 256x256">
@@ -32,7 +32,8 @@
     </header>
     <main>
       <h1>模型，原样呈现。</h1>
-      <p class="lead">一个在你和模型之间什么都不加的编程智能体。</p>
+      <p class="lead">一个纯粹由模型驱动的编程 agent。</p>
+      <p class="why">pure 的 harness 只做模型自己做不到的事：看见代码、动手执行、守住边界。其余的，全交给模型。</p>
       <div class="cmd"><code><span class="d" aria-hidden="true">$ </span>npm install -g @pure-agent/code</code><button type="button" data-copy="npm install -g @pure-agent/code" hidden>复制</button></div>
       <p class="facts">v0.1.0 · MIT · Node.js 20+</p>
       <p class="then">然后在项目目录里运行 <code>pure</code>。API key 的设置见<a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/quickstart.md">快速开始（英文）</a>。</p>
@@ -75,12 +76,12 @@ A &lt;notice source="..."&gt; block in a user message is context from this envir
 
       <section>
         <h2><code>pure</code></h2>
-        <p>命令行智能体。它在一个目录里读写文件、运行命令，写入或执行之前先征得同意。TUI、单次任务和 JSON 模式共用同一种会话格式。</p>
+        <p>命令行 agent。它在一个目录里读写文件、运行命令，写入或执行之前先征得同意。TUI、单次任务和 JSON 模式共用同一种会话格式。</p>
       </section>
 
       <section>
         <h2><code>@pure-agent/core</code></h2>
-        <p><code>pure</code> 所依赖的循环、工具和权限关卡，模型来自 <code>@pure-agent/ai</code>。可以用它们构建自己的智能体：</p>
+        <p><code>pure</code> 所依赖的循环、工具和权限关卡，模型来自 <code>@pure-agent/ai</code>。可以用它们构建自己的 agent：</p>
         <div class="cmd"><code><span class="d" aria-hidden="true">$ </span>npm install @pure-agent/core @pure-agent/ai</code><button type="button" data-copy="npm install @pure-agent/core @pure-agent/ai" hidden>复制</button></div>
         <pre class="code" tabindex="0"><code>import { createProvider } from "@pure-agent/ai";
 import { Agent, readOnlyTools } from "@pure-agent/core";
@@ -94,7 +95,7 @@ const agent = new Agent({
 
 const { result } = await agent.run("What does this project do?");
 console.log(result);</code></pre>
-        <p class="more">审批、hooks、子智能体等见 <a href="https://github.com/pixelieee/pure-agent/tree/main/packages/core#readme">core README（英文）</a>。</p>
+        <p class="more">审批、hooks、子 agent 等见 <a href="https://github.com/pixelieee/pure-agent/tree/main/packages/core#readme">core README（英文）</a>。</p>
       </section>
 
       <section>
@@ -107,11 +108,11 @@ console.log(result);</code></pre>
       <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/sessions.md">会话</a></dt>
       <dd>每段对话是一个只追加的 JSONL 文件。<code>pure -c</code> 继续最近一次；<code>--resume</code> 选择一次。</dd>
       <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/instructions.md">指令与技能</a></dt>
-      <dd>读取 <code>AGENTS.md</code>（或 <code>CLAUDE.md</code>）和 <code>SKILL.md</code> 目录，与其他智能体一致。</dd>
-      <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/subagents.md">子智能体、MCP、hooks</a></dt>
-      <dd><code>agent</code> 工具把任务交给 <code>explore</code>、<code>general</code> 或你自己的智能体。支持 stdio 和 HTTP 的 MCP 服务器。Hooks 采用 Claude Code 的格式。</dd>
+      <dd>读取 <code>AGENTS.md</code>（或 <code>CLAUDE.md</code>）和 <code>SKILL.md</code> 目录，与其他 agent 一致。</dd>
+      <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/subagents.md">子 agent、MCP、hooks</a></dt>
+      <dd><code>agent</code> 工具把任务交给 <code>explore</code>、<code>general</code> 或你自己的 agent。支持 stdio 和 HTTP 的 MCP 服务器。Hooks 采用 Claude Code 的格式。</dd>
       <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/slash-commands.md#review">审查</a></dt>
-      <dd><code>/review</code> 让一个全新的只读智能体审查未提交的改动、一个分支或一次提交。</dd>
+      <dd><code>/review</code> 让一个全新的只读 agent 审查未提交的改动、一个分支或一次提交。</dd>
       <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/json-and-rpc.md">脚本与编辑器</a></dt>
       <dd><code>pure "task"</code> 运行一个任务后退出。<code>--json</code> 和 <code>--rpc</code> 使用 JSON lines。</dd>
       <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/windows-and-terminals.md">Windows</a></dt>
