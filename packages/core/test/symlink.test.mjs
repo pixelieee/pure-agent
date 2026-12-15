@@ -41,7 +41,7 @@ const dirLink = (t, target, where) => link(t, target, where, process.platform ==
 describe("symlinks", () => {
   test("grep and glob skip a symlinked file that leads outside", async (t) => {
     if (!fileLink(t, path.join(outside, "secret.txt"), at("creds"))) return;
-    assert.equal(await grep.run({ pattern: "TOPSECRET" }, ctx), "No matches.");
+    assert.equal(await grep.run({ pattern: "TOPSECRET" }, ctx), "No matches.\n[skipped 1 link leading outside the working directory]");
     assert.doesNotMatch(await glob.run({ pattern: "*" }, ctx), /creds/);
     await assert.rejects(read.run({ path: "creds" }, ctx), refused);
   });
@@ -55,7 +55,7 @@ describe("symlinks", () => {
       list: { value: async (p) => fs.readdirSync(p).map((name) => ({ name, dir: fs.statSync(path.join(p, name)).isDirectory() })) },
     });
     const fctx = { ...ctx, exec: following };
-    assert.equal(await grep.run({ pattern: "TOPSECRET" }, fctx), "No matches.");
+    assert.equal(await grep.run({ pattern: "TOPSECRET" }, fctx), "No matches.\n[skipped 1 link leading outside the working directory]");
     assert.doesNotMatch(await glob.run({ pattern: "**/*" }, fctx), /cloud/);
   });
 
@@ -68,7 +68,7 @@ describe("symlinks", () => {
       return [{ name: "d", dir: true }];
     };
     const loop = { cwd: dir, platform: exec.platform, resolve: async (p) => p, list, readFile: async () => "" };
-    assert.equal(await grep.run({ pattern: "x" }, { ...ctx, exec: loop }), "No matches.");
+    assert.equal(await grep.run({ pattern: "x" }, { ...ctx, exec: loop }), "No matches.\n[skipped 1 directory 64 levels down]");
     assert.ok(listed <= 100, `listed ${listed} directories`);
   });
 

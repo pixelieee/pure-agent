@@ -69,7 +69,7 @@ describe("grep", () => {
     execFileSync("mkfifo", [at("fifo", "pipe")]);
     fs.writeFileSync(at("fifo", "x.txt"), "x\n");
     await assert.rejects(read.run({ path: "fifo/pipe" }, ctx), /fifo\/pipe: not a regular file/);
-    assert.equal(await grep.run({ pattern: "x", path: "fifo" }, ctx), "fifo/x.txt:1: x");
+    assert.equal(await grep.run({ pattern: "x", path: "fifo" }, ctx), "fifo/x.txt:1: x\n[skipped 1 unreadable file]");
   });
   test("grep returns at an abort while a read is still pending", { timeout: 5000 }, async () => {
     fs.mkdirSync(at("stuck"));
@@ -83,6 +83,6 @@ describe("grep", () => {
       }
     }
     const res = await grep.run({ pattern: "x", path: "stuck" }, { ...ctx, exec: new Stuck(dir), signal: ac.signal });
-    assert.equal(res, "No matches.");
+    assert.equal(res, "No matches.\n[interrupted, so the results are partial]");
   });
 });

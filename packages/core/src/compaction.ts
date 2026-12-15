@@ -161,22 +161,30 @@ const escapeTag = (s: string, tag: string) => s.replaceAll(`</${tag}>`, `<\\/${t
 
 /**
  * The user's messages before the cut, newest first, within `budget` tokens: quoted by code, so the next epoch has
- * the user's own words and not a paraphrase. The message that crosses the budget is cut. "" when there are none.
+ * the user's own words and not a paraphrase. The message that crosses the budget is cut, and a closing line counts
+ * the older ones left out. "" when there are none.
  */
 export function quotePrompts(log: readonly LogEvent[], cut: number, budget: number): string {
+  const limit = budget;
   const quotes: string[] = [];
-  for (let i = cut - 1; i >= 0 && budget > 0; i--) {
+  let unquoted = 0;
+  for (let i = cut - 1; i >= 0; i--) {
     const e = log[i]!;
     if (e.type !== "user") continue;
     const text = textOf(e.content).trim();
     if (!text) continue;
+    if (budget <= 0) {
+      unquoted++;
+      continue;
+    }
     const n = estimateTokens(text);
     const body = n <= budget ? text : `${fit(text, budget)}\n[cut]`;
     budget -= n;
     quotes.push(`<user_message>\n${escapeTag(body, "user_message")}\n</user_message>`);
   }
-  if (!quotes.length) return "";
-  return ["The user's messages from the summarized part, newest first, quoted exactly:", ...quotes].join("\n\n");
+  if (!quotes.length && !unquoted) return "";
+  const note = `[${unquoted} older message${unquoted === 1 ? "" : "s"} not quoted: past the ${limit.toLocaleString("en-US")}-token limit for quotes]`;
+  return ["The user's messages from the summarized part, newest first, quoted exactly:", ...quotes, ...(unquoted ? [note] : [])].join("\n\n");
 }
 
 /**
@@ -228,7 +236,8 @@ const SECTIONS = `## Goal
 
 /**
  * The instruction for a summary. `update`: the conversation opens with an earlier summary, to be updated. `focus`:
- * the user's words for a manual compaction. `hook`: what PreCompact hooks added. `custom` replaces the default text.
+ * the user's words for a manual compaction. `hook`: what PreCompact hooks added, cut (and marked) past
+ * COMPACTION_LIMITS.hookInstructions characters. `custom` replaces the default text.
  */
 export function summaryPrompt(opts: { update: boolean; focus?: string; hook?: string; custom?: string }): string {
   const parts = [
@@ -254,7 +263,12 @@ export function summaryPrompt(opts: { update: boolean; focus?: string; hook?: st
   ];
   if (opts.focus?.trim())
     parts.push(`The user asked this summary to focus on:\n<user_focus>\n${escapeTag(opts.focus.trim(), "user_focus")}\n</user_focus>`);
-  if (opts.hook?.trim()) parts.push(`More instructions, from the user's PreCompact hooks:\n${opts.hook.trim()}`);
+  const hook = opts.hook?.trim();
+  if (hook) {
+    const max = COMPACTION_LIMITS.hookInstructions;
+    const text = hook.length <= max ? hook : `${hook.slice(0, max)}\n[hook instructions cut at ${max.toLocaleString("en-US")} characters]`;
+    parts.push(`More instructions, from the user's PreCompact hooks:\n${text}`);
+  }
   return parts.join("\n\n");
 }
 

@@ -53,6 +53,7 @@ export interface Executor {
   readonly platform: "posix" | "win32";
   /** Shell used by exec(), named for the model ("bash", "PowerShell"). */
   readonly shell: string;
+  /** Runs `command` with an empty stdin: the shell tool tells the model a read gets end of file. */
   exec(command: string, opts?: { cwd?: string; timeoutMs?: number; signal?: AbortSignal }): Promise<ExecResult>;
   /** Resolve a model-supplied path to an absolute path, or throw ToolError if it is not allowed. */
   resolve(path: string): Promise<string>;

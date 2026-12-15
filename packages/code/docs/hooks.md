@@ -60,7 +60,7 @@ Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJEC
 | `PostToolUse` | After a call succeeded | Add context (exit 2 sends stderr to the model) |
 | `PostToolUseFailure` | After a call failed, or was not run: `refused` says why (`invalid` input, `unknown` tool, input `cut` off, refused by a `hook`, `denied`) | The same |
 | `Stop` | When the model finishes | Keep it going (exit 2, or `decision: "block"`), at most 8 times in a row |
-| `PreCompact` | Before a compaction (`/compact`, or a request that no longer fits) | Refuse it (exit 2). Print instructions for the summary (plain text or `additionalContext`, at most 10,000 characters) |
+| `PreCompact` | Before a compaction (`/compact`, or a request that no longer fits) | Refuse it (exit 2). Print instructions for the summary (plain text or `additionalContext`, at most 10,000 characters from all `PreCompact` hooks together; past that they are cut, with a line saying so) |
 | `PostCompact` | After a compaction | Observe only: `compact_summary` is the summary |
 | `SubagentStop` | When a sub-agent finishes | The same, for the sub-agent |
 | `SessionEnd` | On `/new`, `/resume` and when pure exits | Clean up; all of them together get 1.5 seconds |
@@ -84,8 +84,8 @@ It answers with its exit code and output:
 | Exit 0, JSON | `hookSpecificOutput.permissionDecision`: `deny` refuses, `ask` asks you, `allow` is no opinion. `permissionDecisionReason`, `updatedInput` (a new tool input, checked again), `additionalContext`, `decision: "block"` with `reason`, `continue: false` with `stopReason` (on a tool event it ends the task once the current calls have their results, without refusing a call; before the prompt it refuses it) |
 
 What a hook adds for the model arrives as a `<notice source="hook">` block in the next message, at most
-10,000 characters. What a hook did (refused, asked, rewrote, added context, failed) is saved in the session
-log; a failed or refusing hook is also shown in the transcript.
+10,000 characters (past that it is cut, with a line saying so). What a hook did (refused, asked, rewrote,
+added context, failed) is saved in the session log; a failed or refusing hook is also shown in the transcript.
 
 When several hooks match, the ones that can refuse (`UserPromptSubmit`, `PreToolUse`, `Stop`, `PreCompact`) run one at a
 time in the order of the files and the lists, each on the input as rewritten so far; the first refusal

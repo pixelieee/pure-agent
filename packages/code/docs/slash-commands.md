@@ -196,8 +196,11 @@ session's model and waits for a running task, like `/compact`.
 
 Summarize the conversation and go on from the summary. What the model sees afterwards: the summary, your
 earlier messages quoted word for word, skills it had loaded, and the most recent part of the conversation as
-it was (about 20,000 tokens, or a fifth of the context window when that is smaller). Instruction files are read
-again. Text after the command says what the summary should keep:
+it was (about 20,000 tokens, or a fifth of the context window when that is smaller). Your messages are quoted
+newest first within that same size; a message that crosses it is cut and marked `[cut]`, and the older ones are
+counted in a closing line. Skills come back at up to 5,000 tokens each and 25,000 in all: a cut one says so, and
+those left out are named so the model can load them again. Instruction files are read again. Text after the
+command says what the summary should keep:
 
 ```
 /compact

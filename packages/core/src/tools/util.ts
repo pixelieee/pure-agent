@@ -7,10 +7,13 @@ export const pathOf = (exec: Executor) => (exec.platform === "win32" ? path.win3
 /** Path relative to the executor's cwd, with forward slashes. */
 export const relPath = (exec: Executor, abs: string) => pathOf(exec).relative(exec.cwd, abs).split("\\").join("/") || ".";
 
+/** "1 file", "3 files". */
+export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
 /** Keep output within a size the model can use: head and tail, middle omitted. */
 export function truncate(text: string, max = 30_000): string {
   if (text.length <= max) return text;
-  return `${text.slice(0, max * 0.6)}\n\n... [${text.length - max} characters omitted] ...\n\n${text.slice(-max * 0.4)}`;
+  return `${text.slice(0, max * 0.6)}\n\n... [${count(text.length - max, "character")} omitted] ...\n\n${text.slice(-max * 0.4)}`;
 }
 
 export const IGNORED_DIRS = new Set([
@@ -29,17 +32,46 @@ export const IGNORED_DIRS = new Set([
 ]);
 
 /** Walks stop this deep: an executor that reports a linked dir as a plain dir could loop forever. */
-const MAX_DEPTH = 64;
+export const MAX_DEPTH = 64;
 
-export async function* walk(exec: Executor, dir: string, signal: AbortSignal): AsyncGenerator<string> {
-  yield* walkFrom(exec, dir, signal, 0);
+/** What a walk left out besides IGNORED_DIRS, counted so a tool can say so. */
+export interface WalkSkips {
+  /** Directories that could not be listed. */
+  unreadable: number;
+  /** Links that resolve() refused: their target is outside the working directory. */
+  outside: number;
+  /** Directories not entered because they are MAX_DEPTH levels down. */
+  deep: number;
 }
 
-async function* walkFrom(exec: Executor, dir: string, signal: AbortSignal, depth: number): AsyncGenerator<string> {
+export const noSkips = (): WalkSkips => ({ unreadable: 0, outside: 0, deep: 0 });
+
+/** A walk's skips in words, for a tool's closing note. */
+export function describeSkips(s: WalkSkips): string[] {
+  const out: string[] = [];
+  if (s.unreadable) out.push(count(s.unreadable, "unreadable directory", "unreadable directories"));
+  if (s.outside) out.push(count(s.outside, "link", "links") + " leading outside the working directory");
+  if (s.deep) out.push(count(s.deep, "directory", "directories") + ` ${MAX_DEPTH} levels down`);
+  return out;
+}
+
+/** A closing line such as "[skipped 2 binary files; stopped at 200 matches]", or "" when there is nothing to say. */
+export function closingNote(skipped: readonly string[], other: readonly string[] = []): string {
+  const parts = [...(skipped.length ? [`skipped ${skipped.join(", ")}`] : []), ...other];
+  return parts.length ? `\n[${parts.join("; ")}]` : "";
+}
+
+/** Files under `dir`, sorted, outside IGNORED_DIRS. What else the walk leaves out is counted in `skips`. */
+export async function* walk(exec: Executor, dir: string, signal: AbortSignal, skips: WalkSkips = noSkips()): AsyncGenerator<string> {
+  yield* walkFrom(exec, dir, signal, 0, skips);
+}
+
+async function* walkFrom(exec: Executor, dir: string, signal: AbortSignal, depth: number, skips: WalkSkips): AsyncGenerator<string> {
   let entries: DirEntry[];
   try {
     entries = await exec.list(dir);
   } catch {
+    skips.unreadable++;
     return;
   }
   entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -54,12 +86,16 @@ async function* walkFrom(exec: Executor, dir: string, signal: AbortSignal, depth
         () => true,
         () => false,
       ))
-    )
+    ) {
+      skips.outside++;
       continue;
+    }
     if (e.dir) {
       // Not into a dir flagged as a link (it could loop; an inside target is walked where it is).
       // An unflagged linked dir is entered, so the depth cap ends any loop.
-      if (!IGNORED_DIRS.has(e.name) && !e.symlink && depth < MAX_DEPTH) yield* walkFrom(exec, full, signal, depth + 1);
+      if (IGNORED_DIRS.has(e.name) || e.symlink) continue;
+      if (depth < MAX_DEPTH) yield* walkFrom(exec, full, signal, depth + 1, skips);
+      else skips.deep++;
     } else {
       yield full;
     }

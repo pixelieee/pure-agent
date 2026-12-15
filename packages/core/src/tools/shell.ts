@@ -1,10 +1,16 @@
 import type { Tool } from "../types.js";
 import { truncate } from "./util.js";
 
+const STDOUT_MAX = 20_000;
+const STDERR_MAX = 10_000;
+
 export const shell: Tool<{ command: string; timeout_seconds?: number }> = {
   name: "shell",
   description:
-    "Run a shell command in the working directory. Returns exit code, stdout and stderr. " + "Commands must not wait for interactive input.",
+    "Run a shell command in the working directory. Returns exit code, stdout and stderr. " +
+    "stdin is empty, so a command that reads input gets end of file. " +
+    "Default timeout 120 seconds, at most 3600. " +
+    `Output over ${STDOUT_MAX.toLocaleString("en-US")} characters (stdout) or ${STDERR_MAX.toLocaleString("en-US")} (stderr) keeps its start and end, with the number of characters left out.`,
   permission: "exec",
   inputSchema: {
     type: "object",
@@ -19,8 +25,8 @@ export const shell: Tool<{ command: string; timeout_seconds?: number }> = {
     const killed = r.killed === "timeout" ? ` (timed out after ${timeout_seconds}s)` : r.killed ? ` (${r.killed})` : "";
     return [
       `Exit code: ${r.exitCode ?? "none"}${killed}`,
-      r.stdout && `stdout:\n${truncate(r.stdout, 20_000)}`,
-      r.stderr && `stderr:\n${truncate(r.stderr, 10_000)}`,
+      r.stdout && `stdout:\n${truncate(r.stdout, STDOUT_MAX)}`,
+      r.stderr && `stderr:\n${truncate(r.stderr, STDERR_MAX)}`,
     ]
       .filter(Boolean)
       .join("\n\n");
