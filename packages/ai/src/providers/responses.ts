@@ -221,7 +221,7 @@ export class ResponsesProvider implements Provider {
     d.thinking = d.thinking.trim();
     if (reasoning.length) d.thinkingState = JSON.stringify(reasoning);
     d.calls = [...calls.entries()].sort(([a], [b]) => a - b).map(([, c]) => c);
-    return toMessage(PROTOCOL, d, req.messages);
+    return toMessage(PROTOCOL, d, req.messages, req.turn);
   }
 
   warm(): Promise<void> {

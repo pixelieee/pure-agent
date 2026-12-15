@@ -36,6 +36,7 @@ history of that code while it lived in core.
 
 ### Fixed
 
+- Chat Completions and Responses keep tool call IDs unique after compaction (#145).
 - Custom Responses providers now list models with vendor-specific IDs.
 - Chat Completions tool calls are split by id, and errors inside a stream are surfaced (#35).
 - A cold connection no longer fails on a 10-second connect timeout (#43).

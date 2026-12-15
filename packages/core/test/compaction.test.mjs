@@ -4,8 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { ContextOverflowError, estimateMessages, estimateTokens } from "@pure-agent/ai";
+import { ChatProvider, ContextOverflowError, estimateMessages, estimateTokens, ResponsesProvider } from "@pure-agent/ai";
 import { Agent, fold, fromJSONL, outputCap, ToolError, toJSONL } from "@pure-agent/core";
+import { stubServer } from "../../../test/helpers.mjs";
 
 const usage = { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
 const reply = (content, stop_reason = "end_turn") => ({ id: "m", type: "message", role: "assistant", model: "fake", content, stop_reason, usage });
@@ -336,6 +337,274 @@ describe("compact()", () => {
     await agent.compact();
     const asked = lastText(f.requests.findLast(isSummaryRequest).messages.at(-1));
     assert.match(asked, /PreCompact hooks:\nAa+\n\nBb+\n\[hook instructions cut at 10,000 characters\]/);
+  });
+});
+
+describe("tool call IDs across compaction", () => {
+  const results = (agent) => agent.log.filter((e) => e.type === "tool_result");
+  const model = (message) => ({ type: "model_response", message });
+  const result = (id, output) => ({ type: "tool_result", id, name: "big", output, isError: false });
+  const runAcrossCompaction = async (agent) => {
+    await agent.run("first");
+    await agent.compact();
+    await agent.run("next");
+  };
+
+  for (const Provider of [ChatProvider, ResponsesProvider]) {
+    for (const keepTokens of [50, 250, 1]) {
+      test(`${Provider.name} keeps calls and outputs paired with keepTokens=${keepTokens} (#145)`, async (t) => {
+        const full = keepTokens === 1;
+        const firstTurns = full ? 3 : 2;
+        const stub = await stubServer((_, n) => {
+          const text = n === firstTurns + 1 ? summary("SUMMARY").content[0].text : "done";
+          const useTool = n <= 2 || n === firstTurns + 2;
+          const fn = { name: "big", arguments: "{}" };
+          if (Provider === ChatProvider) {
+            const delta = useTool ? { tool_calls: [{ index: 0, function: fn }] } : { content: text };
+            return { sse: [{ choices: [{ delta, finish_reason: useTool ? "tool_calls" : "stop" }] }] };
+          }
+          const event = useTool
+            ? { type: "response.output_item.done", item: { type: "function_call", ...fn } }
+            : { type: "response.output_text.delta", delta: text };
+          return { sse: [event, { type: "response.completed" }] };
+        });
+        t.after(() => stub.close());
+        const provider = new Provider({ baseURL: stub.url, maxRetries: 0 });
+        let count = 0;
+        const tools = [{ ...big, run: async () => (++count === 1 ? "x".repeat(4000) : String(count)) }];
+        const options = { provider, tools, maxTurns: firstTurns, compaction: { keepTokens } };
+        const live = new Agent(options);
+        await runAcrossCompaction(live);
+        const { body } = stub.requests.at(-1);
+        const ids = body.messages
+          ? body.messages.flatMap((m) => m.tool_calls?.map((c) => c.id) ?? [])
+          : body.input.filter((i) => i.type === "function_call").map((i) => i.call_id);
+        const outputs = body.messages
+          ? body.messages.filter((m) => m.role === "tool").map((m) => m.tool_call_id)
+          : body.input.filter((i) => i.type === "function_call_output").map((i) => i.call_id);
+        const next = full ? "call_4_0" : "call_3_0";
+        assert.deepEqual(ids, full ? [next] : ["call_2_0", next]);
+        assert.deepEqual(outputs, ids);
+        assert.ok(stub.requests.every((r) => !Object.hasOwn(r.body, "turn")));
+        assert.deepEqual(
+          results(live).map((e) => e.id),
+          ["call_1_0", "call_2_0", next],
+        );
+        const replay = new Agent({ ...options, replay: { log: live.log } });
+        await runAcrossCompaction(replay);
+        assert.deepEqual(replay.log, live.log);
+        assert.deepEqual(replay.history, live.history);
+        assert.equal(count, 3);
+      });
+    }
+  }
+
+  test("resuming and forking after compaction preserve the call ordinal (#145)", async () => {
+    const f = fake((req) => (isSummaryRequest(req) ? summary("SUMMARY") : call(`call_${req.turn}_0`, "big")));
+    const options = { provider: f.provider, tools: [big], maxTurns: 1, compaction: { keepTokens: 1 } };
+    const live = new Agent(options);
+    await live.run("first");
+    await live.run("second");
+    await live.compact();
+    const fork = live.fork();
+    assert.deepEqual(fork.history, []);
+    for (const agent of [new Agent({ ...options, log: live.log }), fork, live.fork({ log: live.log })]) {
+      await agent.run("next");
+      assert.equal(results(agent).at(-1).id, "call_3_0");
+    }
+    const log = [model(call("call_9_0", "big")), result("call_9_0", "x".repeat(4000)), model(say("done"))];
+    const resumed = new Agent({ ...options, log });
+    await resumed.compact();
+    await resumed.run("continue");
+    assert.equal(results(resumed).at(-1).id, "call_10_0");
+  });
+
+  test("a resumed turn beyond MAX_SAFE_INTEGER fails before sampling (#145)", async () => {
+    const id = "call_9007199254740991_0";
+    const log = [model(call(id, "big")), result(id, "ok")];
+    const { provider, requests } = fake(() => say("done"));
+    const agent = new Agent({ log, provider, tools: [big] });
+    await assert.rejects(agent.run("next"), new RangeError("Tool call turn counter exceeded MAX_SAFE_INTEGER"));
+    assert.equal(requests.length, 0);
+  });
+
+  test("a pre-fix log replays distinct results and hooks for call_2_0 across epochs (#145)", async () => {
+    let turn = 0;
+    const { provider } = fake((req) => {
+      if (isSummaryRequest(req)) return summary("SUMMARY");
+      if (++turn > 3) return say("done");
+      return call(turn === 1 ? "call_1_0" : "call_2_0", "big", { turn });
+    });
+    const hooks = [
+      { event: "PreToolUse", run: ({ call }) => ({ context: `before ${call.input.turn}` }) },
+      { event: "PostToolUse", run: ({ call }) => ({ context: `after ${call.input.turn}` }) },
+    ];
+    const tools = [{ ...big, run: async ({ turn }) => (turn === 1 ? "x".repeat(4000) : String(turn)) }];
+    const options = { provider, tools, maxTurns: 2, compaction: { keepTokens: 50 } };
+    const live = new Agent({ ...options, hooks });
+    await runAcrossCompaction(live);
+    const replay = new Agent({ ...options, replay: { log: live.log } });
+    await runAcrossCompaction(replay);
+    assert.deepEqual(
+      results(replay)
+        .slice(1)
+        .map((e) => e.output),
+      ["2", "3"],
+    );
+    assert.deepEqual(replay.log, live.log);
+  });
+
+  test("repeated IDs replay parallel reads by turn and ID despite reverse completion (#145)", async () => {
+    const a = "call_2_0";
+    const b = "call_2_1";
+    const pair = model(reply([...call(a, "big").content, ...call(b, "big").content], "tool_use"));
+    const log = [pair, result(b, "b1"), result(a, "a1"), pair, result(b, "b2"), result(a, "a2"), model(say("done"))];
+    const replay = new Agent({ tools: [big], replay: { log } });
+    await replay.run("read");
+    assert.deepEqual(results(replay), [result(a, "a1"), result(b, "b1"), result(a, "a2"), result(b, "b2")]);
+  });
+
+  test("a blocked call cannot change the next turn's hooks or result, even when re-executing (#145)", async () => {
+    const id = "call_2_0";
+    const { provider } = fake((_, n) => (n <= 2 ? call(id, "big", { n }) : say("done")));
+    const hooks = [
+      { event: "PreToolUse", run: ({ call }) => (call.input.n === 1 ? { block: "first" } : { input: { n: 3 } }) },
+      { event: "PostToolUseFailure", run: () => ({ context: "blocked" }) },
+      { event: "PostToolUse", run: () => ({ context: "ran" }) },
+    ];
+    const live = new Agent({ provider, hooks, tools: [{ ...big, run: async ({ n }) => String(n) }] });
+    await live.run("go");
+    assert.deepEqual(
+      results(live).map((e) => e.output),
+      ["Blocked by a hook: first", "3"],
+    );
+    for (const tools of ["replay", "execute"]) {
+      const log = live.log;
+      const replay = new Agent({ provider, tools: [{ ...big, run: async ({ n }) => `executed ${n}` }], replay: { log, tools } });
+      log.find((e) => e.type === "model_response").message.content[0].name = "edited";
+      log.find((e) => e.type === "hook").block = "edited";
+      log.find((e) => e.type === "tool_result" && !e.isError).output = "edited";
+      await replay.run("go");
+      const expected = live.log;
+      if (tools === "execute") expected.find((e) => e.type === "tool_result" && !e.isError).output = "executed 3";
+      assert.deepEqual(replay.log, expected);
+    }
+  });
+
+  test("an invalid call consumes its own result before another call with the same ID (#145)", async () => {
+    const id = "call_2_0";
+    const message = reply([...call(id, "missing").content, ...call(id, "big").content], "tool_use");
+    const log = [model(message), { ...result(id, "unknown"), name: "missing", isError: true }, result(id, "valid"), model(say("done"))];
+    const replay = new Agent({ tools: [big], replay: { log } });
+    await replay.run("go");
+    assert.deepEqual(
+      results(replay).map((e) => e.output),
+      ["Unknown tool: missing", "valid"],
+    );
+  });
+
+  for (const [name, error] of [
+    ["read", /^Invalid input:/],
+    ["missing", /^Unknown tool: missing/],
+    ["structured_output", /^Call structured_output on its own/],
+  ]) {
+    test(`an approved read and a rejected ${name} sharing an ID replay in result order (#145)`, async () => {
+      const message = reply([...call("x", "read", { path: "A" }).content, ...call("x", name).content], "tool_use");
+      const { provider } = fake(() => message);
+      let runs = 0;
+      const read = {
+        ...big,
+        name: "read",
+        inputSchema: { type: "object", required: ["path"] },
+        run: async ({ path }) => {
+          runs++;
+          return `read:${path}`;
+        },
+      };
+      const options = { provider, tools: [read], maxTurns: 1, output: { schema: { type: "object" } } };
+      const live = new Agent(options);
+      await live.run("go");
+      const [failure, success] = results(live);
+      assert.match(failure.output, error);
+      assert.equal(success.output, "read:A");
+      const replay = new Agent({ ...options, replay: { log: live.log } });
+      await replay.run("go");
+      assert.deepEqual(replay.log, live.log);
+      assert.equal(runs, 1);
+    });
+  }
+
+  test("a missing tool cannot consume a recorded write with the same ID in a partial replay (#145)", async () => {
+    const message = reply([...call("x", "write", { path: "A" }).content, ...call("x", "other", { path: "B" }).content], "tool_use");
+    const { provider } = fake(() => message);
+    const runs = [];
+    const write = { ...big, name: "write", permission: "write", run: async ({ path }) => (runs.push(path), `saved ${path}`) };
+    const other = { ...write, name: "other", run: async () => "saved B" };
+    const live = new Agent({ provider, tools: [write, other], maxTurns: 1, canUseTool: () => true });
+    await live.run("go");
+    const log = live.log;
+    log.length = log.findIndex((e) => e.type === "tool_result") + 1;
+    const approvals = [];
+    const replay = new Agent({ tools: [write], replay: { log }, maxTurns: 1, canUseTool: ({ input }) => (approvals.push(input.path), true) });
+    await replay.run("go");
+    assert.deepEqual(runs, ["A"]);
+    assert.deepEqual(approvals, []);
+    assert.deepEqual(results(replay), [
+      { type: "tool_result", id: "x", name: "other", output: "Unknown tool: other", isError: true },
+      { type: "tool_result", id: "x", name: "write", output: "saved A", isError: false },
+    ]);
+  });
+
+  test("parallel reads sharing an ID replay by tool name despite reverse completion (#145)", async () => {
+    const message = reply([...call("x", "r").content, ...call("x", "s").content], "tool_use");
+    const { provider } = fake(() => message);
+    const tools = [
+      {
+        ...big,
+        name: "r",
+        run: async () => {
+          await new Promise(setImmediate);
+          return "r:slow";
+        },
+      },
+      { ...big, name: "s", run: async () => "s:fast" },
+    ];
+    const live = new Agent({ provider, tools, maxTurns: 1 });
+    await live.run("read");
+    const [fast, slow] = results(live);
+    assert.equal(fast.output, "s:fast");
+    assert.equal(slow.output, "r:slow");
+    const replay = new Agent({ tools, replay: { log: live.log }, maxTurns: 1 });
+    await replay.run("read");
+    assert.deepEqual(results(replay), [slow, fast]);
+  });
+
+  test("a partial replay cannot authorize a second write with the same ID (#145)", async () => {
+    const message = reply([...call("x", "big", { path: "A" }).content, ...call("x", "big", { path: "B" }).content], "tool_use");
+    const log = [model(message), result("x", "saved")];
+    const writes = [];
+    const tools = [{ ...big, permission: "write", run: async ({ path }) => (writes.push(path), "written") }];
+    const agent = new Agent({ tools, replay: { log }, maxTurns: 1, canUseTool: ({ input }) => ({ deny: `denied ${input.path}` }) });
+    await agent.run("go");
+    assert.deepEqual(writes, []);
+    assert.deepEqual(
+      results(agent).map((e) => e.output),
+      ["saved", "denied B"],
+    );
+  });
+
+  test("a live call following partial replay needs fresh approval and ignores recorded hooks (#145)", async () => {
+    const id = "call_2_0";
+    const log = [model(call(id, "big")), { type: "hook", event: "PreToolUse", id, name: "rewrite", input: { n: 1 } }, result(id, "old")];
+    const { provider } = fake((_, n) => (n === 1 ? call(id, "big", { n: 2 }) : say("done")));
+    const tools = [{ ...big, permission: "write", run: async ({ n }) => String(n) }];
+    const agent = new Agent({ provider, tools, replay: { log }, canUseTool: () => true });
+    await agent.run("go");
+    assert.deepEqual(
+      results(agent).map((e) => e.output),
+      ["old", "2"],
+    );
+    assert.equal(agent.log.filter((e) => e.type === "approval").length, 1);
   });
 });
 
