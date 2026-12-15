@@ -40,6 +40,38 @@ jobs:
         run: npm run check
       - run: npm test
 
+  # The one-file install (scripts/standalone.mjs) on each system: built, installed alone and offline into an
+  # empty prefix, then run from outside the repository.
+  standalone:
+    name: standalone (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: node scripts/standalone.mjs "$RUNNER_TEMP/standalone"
+        shell: bash
+      - name: Install it alone, offline, and run it
+        shell: bash
+        run: |
+          version=$(node -p 'require("./packages/code/package.json").version')
+          prefix="$RUNNER_TEMP/prefix"
+          npm install -g "$RUNNER_TEMP/standalone/pure-$version.tgz" --prefix "$prefix" --offline --cache "$RUNNER_TEMP/empty-cache"
+          if [ -e "$prefix/bin/pure" ]; then pure="$prefix/bin/pure"; else pure="$prefix/pure"; fi
+          cd "$RUNNER_TEMP"
+          test "$("$pure" --version)" = "pure $version"
+          "$pure" --help > help.txt
+          grep -q -- "--allow" help.txt
+
   workflows:
     name: lint workflows
     runs-on: ubuntu-latest
@@ -87,7 +119,7 @@ jobs:
   # can be skipped (pr-size on main) without breaking branch protection.
   ci-ok:
     if: always()
-    needs: [test, workflows, pr-size]
+    needs: [test, standalone, workflows, pr-size]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
