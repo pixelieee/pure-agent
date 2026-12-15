@@ -118,7 +118,7 @@ A short task, from a real run (ids shortened):
 
 ```json
 {"type":"user","content":"Use the shell tool to run: echo hi. Then reply done."}
-{"type":"model_response","message":{"id":"resp_00f5…","type":"message","role":"assistant","model":"gpt-6.2-astra","content":[{"type":"tool_use","id":"call_1_0","name":"shell","input":{"command":"echo hi"}}],"stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":388,"output_tokens":18,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}
+{"type":"model_response","message":{"id":"resp_00f5…","type":"message","role":"assistant","model":"gpt-6.3-astra","content":[{"type":"tool_use","id":"call_1_0","name":"shell","input":{"command":"echo hi"}}],"stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":388,"output_tokens":18,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}
 {"type":"approval","id":"call_1_0","allow":true}
 {"type":"tool_result","id":"call_1_0","name":"shell","output":"Exit code: 0\n\nstdout:\nhi\r\n","isError":false}
 ```
