@@ -39,7 +39,11 @@ const npm = (args, cwd) =>
 /** Unpack an npm tarball (gzip, ustar, pax paths) into `into`, without its leading `package/`. */
 function untgz(file, into) {
   const tar = zlib.gunzipSync(fs.readFileSync(file));
-  const field = (b, at, len) => b.subarray(at, at + len).toString("utf8").replace(/\0.*$/s, "");
+  const field = (b, at, len) =>
+    b
+      .subarray(at, at + len)
+      .toString("utf8")
+      .replace(/\0.*$/s, "");
   let pax;
   for (let at = 0; at + 512 <= tar.length; ) {
     const h = tar.subarray(at, at + 512);
@@ -116,9 +120,7 @@ try {
   npm(["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock"], stage);
   for (const name of bundled) packInto(workspaces.get(name).dir, tarballs, path.join(stage, "node_modules", ...name.split("/")));
 
-  manifest.dependencies = Object.fromEntries(
-    Object.entries({ ...manifest.dependencies, ...third }).sort(([a], [b]) => a.localeCompare(b)),
-  );
+  manifest.dependencies = Object.fromEntries(Object.entries({ ...manifest.dependencies, ...third }).sort(([a], [b]) => a.localeCompare(b)));
   manifest.bundleDependencies = Object.keys(manifest.dependencies);
   fs.writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
 
