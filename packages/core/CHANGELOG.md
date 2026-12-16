@@ -10,6 +10,8 @@ Not yet published.
 
 ### Added
 
+- `Agent.continueWith(overrides)`: the same conversation on another model, effort or set of tools, keeping the
+  output schema and the notices not yet sent, which `fork({ log })` drops.
 - Live tool output: `ToolContext.output(text)` sends `tool_output` live events (`id`, `delta`) while a call runs,
   for display only. `Executor.exec` takes `onOutput`, and the shell tool streams stdout and stderr through it.
 - `ToolContext.ask(questions)` and `AgentOptions.askUser`: a tool can ask the user. The answerer replies

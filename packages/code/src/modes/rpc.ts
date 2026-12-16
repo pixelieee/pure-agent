@@ -37,6 +37,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     },
   };
 
+  session.declareDirect(); // so `ready` lists the direct MCP tools the first prompt will have
   emit({
     type: "ready",
     provider: session.providerName,

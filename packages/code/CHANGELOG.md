@@ -110,6 +110,10 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Fixed
 
+- With an MCP server of `exposure: "direct"`, declaring its tools rebuilt the agent and lost `--json-schema` (a
+  text answer passed, and stdout was empty), notices queued before the first task (the headless notice, `/review`
+  findings), and in `--rpc` the `ready` line left the tools out (#193). Switching model or effort lost the same
+  notices.
 - A request whose connection died before any response no longer leaves the session on "Sending" until
   interrupted: after 60 s (OpenAI) or 120 s it is sent again, and a line says so.
 - MCP servers with `"exposure": "direct"` had their tools listed as deferred like any other: pure never

@@ -191,7 +191,8 @@ an error result; any other exception is a bug.
 | `new Agent(options)` | See the options below |
 | `run(input, { onEvent?, signal? })` | Run a task to the end; resolves with `{ result, stopReason, turns, usage }` |
 | `stream(input, { signal? })` | Start a task; returns a `Run`: an async iterable of envelopes, plus `send(input)` and `result` |
-| `fork(overrides)` | A new agent with the same options, the same executor and provider, and an empty log; pass `log` to carry a conversation over |
+| `fork(overrides)` | A new agent with the same options, the same executor and provider, and an empty log; pass `log` to carry a conversation over. It answers in text: the output schema is not inherited |
+| `continueWith(overrides)` | The same conversation on a new configuration (model, effort, tools) for the next task: a fork with this log and output schema that takes over the notices not yet sent |
 | `asTool({ name, description })` | This agent as a tool another agent can call (a sub-agent); its permission is the highest of its tools |
 | `notice(text, source?)` | Add context for the model's next turn without touching what was already sent (see below) |
 | `end(reason?)` | End the session: run `SessionEnd` hooks |
