@@ -5,7 +5,9 @@
 //   npm install -g ./dist-standalone/pure-<version>.tgz       or the same file from a GitHub Release URL
 //
 // It is @pure-agent/code as npm would pack it, with everything it needs bundled inside (bundleDependencies):
-// the workspace packages, and the third-party ones at the versions package-lock.json pins.
+// the workspace packages, and every third-party package they need at run time, at any depth, exactly as
+// package-lock.json pins it. Those are copied from node_modules (npm ci first), each checked against the lock;
+// nothing is fetched, so what ships is what the tests ran against.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -78,6 +80,45 @@ function packInto(dir, dest, into) {
   untgz(path.join(dest, info.filename), into);
 }
 
+/**
+ * The third-party packages the given workspace folders need at run time, at any depth: [lock path, version],
+ * found as Node finds them (the nearest node_modules up from the one that asks), so a nested version stays nested.
+ * Dependencies, optional ones and peers count; a missing optional one or optional peer is left out.
+ */
+function closure(lock, starts) {
+  const found = new Map();
+  const resolve = (from, name) => {
+    const parts = from ? from.split("/") : [];
+    for (let i = parts.length; i >= 0; i--) {
+      if (parts[i - 1] === "node_modules") continue; // Node looks in x/node_modules, never in node_modules/node_modules
+      const at = [...parts.slice(0, i), "node_modules", name].join("/");
+      if (lock[at]) return at;
+    }
+    return undefined;
+  };
+  const walk = (at) => {
+    const entry = lock[at];
+    const meta = Object.entries(entry.peerDependenciesMeta ?? {});
+    const optional = new Set([...Object.keys(entry.optionalDependencies ?? {}), ...meta.filter(([, m]) => m.optional).map(([name]) => name)]);
+    const needs = { ...entry.dependencies, ...entry.optionalDependencies, ...entry.peerDependencies };
+    for (const name of Object.keys(needs)) {
+      if (workspaces.has(name)) continue;
+      const dep = resolve(at, name);
+      if (!dep) {
+        if (optional.has(name)) continue;
+        die(`${name}, needed by ${at || "the root"}, is not in package-lock.json`);
+      }
+      if (lock[dep].link) die(`${dep} is a link, not a package to bundle`);
+      if (!dep.startsWith("node_modules/")) die(`${dep} is installed inside a workspace folder; the bundle has one node_modules`);
+      if (found.has(dep)) continue;
+      found.set(dep, lock[dep].version);
+      walk(dep);
+    }
+  };
+  for (const start of starts) walk(start.split(path.sep).join("/"));
+  return [...found].sort(([a], [b]) => a.localeCompare(b));
+}
+
 const product = workspaces.get(PRODUCT) ?? die(`no workspace package ${PRODUCT}`);
 for (const { dir } of workspaces.values()) {
   if (!fs.existsSync(path.join(dir, "dist"))) die(`${path.relative(root, dir)} has no dist: run npm run build first`);
@@ -104,20 +145,22 @@ try {
   packInto(product.dir, tarballs, stage);
   const manifest = readJson(manifestFile);
 
-  // Every third-party dependency, of the product and of the bundled packages, at the versions the lockfile
-  // pins. They are bundled too: npm counts a dependency of a bundled package as part of the bundle and would
-  // not fetch it, so the file holds everything and installs without the registry.
+  // The third-party packages, bundled too: npm counts a dependency of a bundled package as part of the bundle
+  // and would not fetch it, so the file holds everything and installs without the registry.
   const lock = readJson(path.join(root, "package-lock.json")).packages;
   const third = {};
   for (const name of [PRODUCT, ...bundled]) {
     for (const dep of Object.keys(workspaces.get(name).pkg.dependencies ?? {})) {
-      if (workspaces.has(dep)) continue;
-      const version = lock[`node_modules/${dep}`]?.version ?? die(`${dep} is not in package-lock.json`);
-      third[dep] = version;
+      if (!workspaces.has(dep)) third[dep] = (lock[`node_modules/${dep}`] ?? die(`${dep} is not in package-lock.json`)).version;
     }
   }
-  fs.writeFileSync(manifestFile, `${JSON.stringify({ name: "stage", private: true, dependencies: third }, null, 2)}\n`);
-  npm(["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock"], stage);
+  for (const [at, version] of closure(lock, [PRODUCT, ...bundled].map((name) => path.relative(root, workspaces.get(name).dir)))) {
+    const from = path.join(root, at);
+    const installed = fs.existsSync(path.join(from, "package.json")) ? readJson(path.join(from, "package.json")).version : undefined;
+    if (installed !== version) die(`${at} is ${installed ?? "not installed"}, package-lock.json has ${version}: run npm ci first`);
+    // Its own node_modules are entries of their own, copied if they are needed.
+    fs.cpSync(from, path.join(stage, at), { recursive: true, filter: (p) => path.relative(from, p).split(path.sep)[0] !== "node_modules" });
+  }
   for (const name of bundled) packInto(workspaces.get(name).dir, tarballs, path.join(stage, "node_modules", ...name.split("/")));
 
   manifest.dependencies = Object.fromEntries(Object.entries({ ...manifest.dependencies, ...third }).sort(([a], [b]) => a.localeCompare(b)));
