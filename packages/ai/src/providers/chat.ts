@@ -5,7 +5,7 @@ import type { ImageBlock, ModelMessage } from "../types.js";
 import { familyOf } from "../models/index.js";
 import { imageLead, ownThinking, resultImages, resultTextWithImages, toMessage, turnStart, type Draft } from "./common.js";
 import { overflowOf, ProviderError } from "./errors.js";
-import { events, json, send, warm, type HttpOptions } from "./http.js";
+import { events, json, promptCacheKey, send, warm, type HttpOptions } from "./http.js";
 
 /** A model as `GET /models` lists it; providers add fields beyond OpenAI's `id`. */
 interface ListedModel {
@@ -121,6 +121,7 @@ export class ChatProvider implements Provider {
         : {}),
       max_tokens: req.maxTokens,
       ...(this.effort ? { reasoning_effort: req.effort } : {}),
+      ...promptCacheKey(this.http, req.cacheKey),
       stream: true,
       stream_options: { include_usage: true },
     };

@@ -5,7 +5,7 @@ import { EFFORT_LEVELS, fitEffort, type Effort, type ImageBlock, type ModelMessa
 import { contextWindowOf, effortsOf, familyOf, reasoningModel } from "../models/index.js";
 import { imageLead, ownThinking, resultImages, resultTextWithImages, toMessage, type Draft } from "./common.js";
 import { overflowOf, ProviderError } from "./errors.js";
-import { events, json, send, warm, type HttpOptions } from "./http.js";
+import { events, json, promptCacheKey, send, warm, type HttpOptions } from "./http.js";
 
 export interface ResponsesProviderOptions extends Omit<HttpOptions, "provider" | "baseURL"> {
   /** Default "openai". */
@@ -123,6 +123,7 @@ export class ResponsesProvider implements Provider {
             include: ["reasoning.encrypted_content"],
           }
         : {}),
+      ...promptCacheKey(this.http, req.cacheKey),
       store: false,
       stream: true,
     };

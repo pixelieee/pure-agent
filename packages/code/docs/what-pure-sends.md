@@ -394,7 +394,9 @@ text is added in translation.
 Besides the text above, an Anthropic request carries `thinking` (adaptive, summarized unless
 `--no-thinking`), `output_config.effort`, `cache_control` and `fallbacks` (with its beta flag), which lets the API retry a
 refused turn on a fallback model. Compatible
-mode (`--compat`) leaves these out ([Providers and models](providers-and-models.md)).
+mode (`--compat`) leaves these out ([Providers and models](providers-and-models.md)). A request to OpenAI's own API
+(`api.openai.com`) carries `prompt_cache_key`, a random ID per conversation that lets OpenAI find the cached
+start of the conversation more often; it is not sent to other hosts.
 
 ## Where requests go
 

@@ -8,6 +8,11 @@ export interface ModelRequest {
   system: string;
   /** The conversation so far: fold(log). */
   messages: Message[];
+  /**
+   * One key per conversation: OpenAI routes requests with the same key to the same prompt cache, so the shared
+   * prefix is found more often (prompt_cache_key). Sent to OpenAI's own API only.
+   */
+  cacheKey?: string;
   /** One-based model turn across compactions, when tracked by the caller. Used locally for tool call IDs. */
   turn?: number;
   tools: readonly ToolDefinition[];
