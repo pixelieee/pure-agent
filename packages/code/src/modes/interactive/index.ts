@@ -83,6 +83,25 @@ export function startExtras(sessions: { id: string; title: string; updated: numb
   return { tipsTitle: "Shortcuts", tips, recent };
 }
 
+/** POSIX folders that belong to the system: pure started in one (or under one) is not in a project. */
+const POSIX_SYSTEM = ["/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/sbin", "/sys", "/System"];
+
+/**
+ * A folder that is not a project, which the start card warns about: the home folder, a drive or filesystem root,
+ * or the system's own folders (Windows' folder, as a terminal run as administrator opens in System32). Tools
+ * reach everything under the folder pure starts in, and that is too much here.
+ */
+export function notAProject(cwd: string, env: Record<string, string | undefined> = process.env, home = os.homedir()): string | undefined {
+  const key = (dir: string) => (process.platform === "win32" ? path.resolve(dir).toLowerCase() : path.resolve(dir));
+  const p = key(cwd);
+  const under = (dir: string) => p === key(dir) || p.startsWith(key(dir).replace(/[\\/]+$/, "") + path.sep);
+  if (p === key(home)) return "home folder · cd to a project";
+  if (p === key(path.parse(p).root)) return "drive root · cd to a project";
+  const system = process.platform === "win32" ? [env.SystemRoot ?? env.windir ?? ""].filter(Boolean) : POSIX_SYSTEM;
+  if (system.some(under)) return "system folder · cd to a project";
+  return undefined;
+}
+
 export async function runInteractive(ctx: ModeContext): Promise<never> {
   const { opt, env, session, compat, credentials } = ctx;
   const warn = (text: string) => ({ text, tone: "warn" as const });
@@ -90,6 +109,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   // No key for any provider and none asked for: the TUI starts with the setup.
   const firstRun = useTui && !credentials && !opt.provider && !opt.model && !env.OPENAI_API_KEY;
   const anthropicCompat = session.effortOff;
+  const folder = notAProject(session.agent.executor.cwd, env);
   const header = await printBanner(
     [
       { text: "Pure Code", note: packageVersion() && `v${packageVersion()}`, tone: "title" },
@@ -101,8 +121,9 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
         const branch = gitBranch(cwd);
         return { label: "cwd", text: safe(tilde(cwd)), note: branch ? `· ${safe(branch)}` : undefined, elide: "middle" as const };
       })(),
-      // Only what needs attention: calls that run unasked, compatible mode, missing credentials. The endpoint
-      // and the default permissions are in /status and the status line.
+      // Only what needs attention: a folder that is not a project, calls that run unasked, compatible mode,
+      // missing credentials. The endpoint and the default permissions are in /status and the status line.
+      ...(folder ? [warn(folder)] : []),
       ...(ctx.allowed.size > 1 ? [warn(approvals(ctx))] : []),
       ...(session.providerName === "anthropic" && compat ? [{ text: COMPAT_NOTE, tone: "muted" as const }] : []),
       ...(session.providerName !== "anthropic" || credentials || firstRun
