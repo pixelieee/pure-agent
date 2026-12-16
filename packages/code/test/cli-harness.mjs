@@ -1,0 +1,96 @@
+// The CLI under test against a fake Messages API, shared by the cli*.test.mjs files (each its own process, so they
+// run side by side). Importing it starts the API before the file's tests and stops it after.
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import readline from "node:readline";
+import { fileURLToPath } from "node:url";
+import { after, before } from "node:test";
+
+// Children read settings from PURE_HOME: an empty one keeps the user's own config out of the tests.
+process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "pure-home-"));
+
+export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+export const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
+export const cli = path.join(root, "packages/code/dist/main.js");
+
+// A fake Messages API on localhost. `api.reply` decides each response from the request body.
+export const api = { reply: () => ({ text: "hi" }) };
+let baseURL;
+const server = http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (d) => (body += d));
+  req.on("end", () => {
+    const r = api.reply(JSON.parse(body));
+    if (r.status) {
+      res.writeHead(r.status, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: r.error } }));
+    }
+    const block = r.tool
+      ? {
+          start: { type: "tool_use", id: r.tool.id, name: r.tool.name, input: {} },
+          delta: { type: "input_json_delta", partial_json: JSON.stringify(r.tool.input) },
+        }
+      : { start: { type: "text", text: "" }, delta: { type: "text_delta", text: r.text } };
+    const events = [
+      {
+        type: "message_start",
+        message: {
+          id: "m",
+          type: "message",
+          role: "assistant",
+          model: "x",
+          content: [],
+          stop_reason: null,
+          usage: { input_tokens: 1, output_tokens: 1 },
+        },
+      },
+      { type: "content_block_start", index: 0, content_block: block.start },
+      { type: "content_block_delta", index: 0, delta: block.delta },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: r.stop ?? (r.tool ? "tool_use" : "end_turn") }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ];
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    for (const e of events) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+    res.end();
+  });
+});
+before(() => new Promise((ok) => server.listen(0, "127.0.0.1", () => ((baseURL = `http://127.0.0.1:${server.address().port}`), ok()))));
+after(() => server.close());
+
+/**
+ * Start the CLI against the fake API. Returns the child and an async iterator of its stdout lines. stdin is
+ * closed at once (a one-shot run reads piped stdin to its end), except for --rpc or when `input` is false.
+ */
+export function start(args, extraEnv = {}, input) {
+  // Other providers' credentials are cleared, so the run can only go to the fake API.
+  const others = { OPENAI_API_KEY: "", OPENAI_BASE_URL: "", PURE_PROVIDER: "" };
+  const env = {
+    ...process.env,
+    ...others,
+    ANTHROPIC_API_KEY: "test-key",
+    ANTHROPIC_BASE_URL: baseURL,
+    NO_COLOR: "1",
+    PURE_MODEL: "",
+    ANTHROPIC_MODEL: "",
+    ...extraEnv,
+  };
+  const child = spawn(process.execPath, [cli, ...args], { windowsHide: true, env, stdio: ["pipe", "pipe", "pipe"] });
+  if (typeof input === "string") child.stdin.end(input);
+  else if (input !== false && !args.includes("--rpc")) child.stdin.end();
+  const lines = readline.createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const exited = new Promise((ok) => child.on("close", (code) => ok(code)));
+  let stderr = "";
+  child.stderr.on("data", (d) => (stderr += d));
+  return { child, exited, lines, stderr: () => stderr, next: async () => JSON.parse((await lines.next()).value) };
+}
+export async function jsonRun(args, env) {
+  const run = start(["--json", ...args], env);
+  const output = [];
+  for await (const line of run.lines) output.push(JSON.parse(line));
+  return { output, code: await run.exited, stderr: run.stderr() };
+}
+export const toolThenDone = (tool) => (body) => (body.messages.length === 1 ? { tool } : { text: "done" });
