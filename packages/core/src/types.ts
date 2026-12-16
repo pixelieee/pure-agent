@@ -233,6 +233,14 @@ export type LogEvent =
   | CatalogRecord
   /** A compaction: a successful one starts an epoch (see fold()); a failed one records why. */
   | CompactionRecord
+  /**
+   * A model request was sent again: the provider retried it (a failed connection, a 5xx, no answer), or the run
+   * did (a stream that stalled or broke off). Kept with the time, for finding out later what happened; the model
+   * never sees it.
+   */
+  | { type: "retry"; reason: string; time: number }
+  /** The run failed (run.result rejects with this error): the last entry of that run, in place of `done`. */
+  | { type: "failure"; message: string; retryable: boolean; time: number }
   | ({ type: "done" } & RunResult);
 
 /** Ephemeral events: streaming and progress, not part of the log. */
