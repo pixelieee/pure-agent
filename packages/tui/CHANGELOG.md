@@ -6,7 +6,7 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-16
+## [0.1.0] - 2026-12-17
 
 ### Added
 

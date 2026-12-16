@@ -142,7 +142,8 @@ export function checkTag(tag) {
 /** Markdown release notes for `version`, from each package's changelog section. */
 export function notes(version) {
   const parts = [
-    `Every package is at ${version}. Install the \`pure\` command with \`npm install -g @pure-agent/code\`, or build agents with \`@pure-agent/core\`.`,
+    // How to install comes from the workflow: the release asset always, npm only when it publishes there.
+    `Every package is at ${version}. The \`pure\` command is \`@pure-agent/code\`; agents are built with \`@pure-agent/core\`.`,
   ];
   for (const short of NOTES_ORDER) {
     const p = packages.find((q) => q.dir === `packages/${short}`);
