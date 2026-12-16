@@ -86,19 +86,36 @@ export function startExtras(sessions: { id: string; title: string; updated: numb
 /** POSIX folders that belong to the system: pure started in one (or under one) is not in a project. */
 const POSIX_SYSTEM = ["/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/sbin", "/sys", "/System"];
 
+/** Look up an environment variable case-insensitively (Windows env keys may differ in case on plain objects). */
+function envValue(env: Record<string, string | undefined>, name: string): string | undefined {
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(env)) if (k.toLowerCase() === target && v) return v;
+  return undefined;
+}
+
 /**
  * A folder that is not a project, which the start card warns about: the home folder, a drive or filesystem root,
  * or the system's own folders (Windows' folder, as a terminal run as administrator opens in System32). Tools
  * reach everything under the folder pure starts in, and that is too much here.
  */
 export function notAProject(cwd: string, env: Record<string, string | undefined> = process.env, home = os.homedir()): string | undefined {
-  const key = (dir: string) => (process.platform === "win32" ? path.resolve(dir).toLowerCase() : path.resolve(dir));
-  const p = key(cwd);
-  const under = (dir: string) => p === key(dir) || p.startsWith(key(dir).replace(/[\\/]+$/, "") + path.sep);
-  if (p === key(home)) return "home folder · cd to a project";
-  if (p === key(path.parse(p).root)) return "drive root · cd to a project";
-  const system = process.platform === "win32" ? [env.SystemRoot ?? env.windir ?? ""].filter(Boolean) : POSIX_SYSTEM;
-  if (system.some(under)) return "system folder · cd to a project";
+  const norm = (dir: string) => (process.platform === "win32" ? dir.toLowerCase() : dir);
+  const keys = (dir: string): string[] => {
+    const resolved = norm(path.resolve(dir));
+    try {
+      const real = norm(fs.realpathSync.native(dir));
+      return real === resolved ? [resolved] : [resolved, real];
+    } catch {
+      return [resolved];
+    }
+  };
+  const cwdKeys = keys(cwd);
+  const homeKeys = keys(home);
+  if (cwdKeys.some((p) => homeKeys.includes(p))) return "home folder · cd to a project";
+  if (cwdKeys.some((p) => p === norm(path.parse(p).root))) return "drive root · cd to a project";
+  const under = (p: string, dir: string) => p === dir || p.startsWith(dir.replace(/[\\/]+$/, "") + path.sep);
+  const system = process.platform === "win32" ? [envValue(env, "SystemRoot") ?? envValue(env, "windir") ?? ""].filter(Boolean) : POSIX_SYSTEM;
+  if (system.some((dir) => keys(dir).some((base) => cwdKeys.some((p) => under(p, base))))) return "system folder · cd to a project";
   return undefined;
 }
 

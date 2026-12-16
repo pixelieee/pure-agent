@@ -204,6 +204,39 @@ describe("start screen", () => {
     if (win) assert.equal(ix.notAProject("c:\\windows\\system32", env, home), "system folder · cd to a project", "in any case");
   });
 
+  test("notAProject matches canonicalized symlinks, junctions and Windows env casing (#203)", async () => {
+    const os = await import("node:os");
+    const ix = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/index.js"));
+    const win = process.platform === "win32";
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pure-not-a-project-"));
+    try {
+      const realHomeDir = path.join(tmp, "real-home");
+      fs.mkdirSync(realHomeDir);
+      const realHome = fs.realpathSync.native(realHomeDir);
+      const linkHome = path.join(tmp, "link-home");
+      fs.symlinkSync(realHome, linkHome, win ? "junction" : "dir");
+      assert.equal(ix.notAProject(realHome, {}, linkHome), "home folder · cd to a project");
+      assert.equal(ix.notAProject(linkHome, {}, realHome), "home folder · cd to a project");
+      assert.equal(ix.notAProject(path.join(realHome, "app"), {}, linkHome), undefined);
+      if (win) {
+        const realSysDir = path.join(tmp, "real-win");
+        fs.mkdirSync(realSysDir);
+        const realSys = fs.realpathSync.native(realSysDir);
+        const linkSys = path.join(tmp, "link-win");
+        fs.symlinkSync(realSys, linkSys, "junction");
+        const sys32 = path.join(realSys, "System32");
+        assert.equal(ix.notAProject(sys32, { SYSTEMROOT: linkSys }, realHome), "system folder · cd to a project");
+        assert.equal(ix.notAProject(sys32, { SystemRoot: "", WINDIR: linkSys }, realHome), "system folder · cd to a project");
+      } else {
+        for (const dir of ["/bin", "/etc", "/lib", "/sbin"]) {
+          if (fs.existsSync(dir)) assert.equal(ix.notAProject(fs.realpathSync.native(dir), {}, realHome), "system folder · cd to a project", dir);
+        }
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   test("the start card's tips: how to start in a new folder, shortcuts after; the git branch", async () => {
     const os = await import("node:os");
     const ix = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/index.js"));
