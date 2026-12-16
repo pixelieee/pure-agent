@@ -726,4 +726,34 @@ describe("cli", () => {
     const result = out.find((e) => e.type === "tool_result");
     assert.deepEqual([result.name, result.output, result.isError], ["mcp__fx__echo", "echo: hi", false]);
   });
+  test("MCP: declaring direct tools keeps --json-schema and the queued notices; --rpc ready lists them (#193)", async () => {
+    const cwd = tmp();
+    fs.mkdirSync(path.join(cwd, ".git"));
+    const fixture = path.join(root, "packages/mcp/test/fixtures/server.mjs");
+    fs.writeFileSync(
+      path.join(cwd, ".mcp.json"),
+      JSON.stringify({ mcpServers: { fx: { command: process.execPath, args: [fixture], exposure: "direct" } } }),
+    );
+    const seen = [];
+    reply = (body) => {
+      seen.push({ tools: body.tools.map((t) => t.name), messages: JSON.stringify(body.messages) });
+      return { text: "plain text, not JSON" };
+    };
+    const schema = '{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}';
+    const run = start(["--json", "-y", "-C", cwd, "--trust-project-mcp", "--json-schema", schema, "go"]);
+    let done;
+    for (let ev = (await run.next()).event; ; ev = (await run.next()).event) if ((done = ev)?.type === "done") break;
+    await run.exited;
+    assert.ok(seen[0].tools.includes("mcp__fx__echo"), "the direct tool is declared");
+    assert.ok(seen[0].tools.includes("structured_output"), "and so is the answer schema");
+    assert.match(seen[0].messages, /<notice source=\\"headless\\">/, "the notice queued before the task arrives");
+    assert.equal(done.stopReason, "output_invalid", "a text answer does not pass for the schema");
+
+    const rpc = start(["--rpc", "-C", cwd, "--trust-project-mcp"]);
+    const ready = await rpc.next();
+    rpc.child.stdin.end();
+    await rpc.exited;
+    assert.equal(ready.type, "ready");
+    assert.ok(ready.tools.includes("mcp__fx__echo"), "ready lists the direct tool");
+  });
 });

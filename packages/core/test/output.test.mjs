@@ -14,6 +14,22 @@ const call = (id, input, name = "structured_output") => ({ stop_reason: "tool_us
 const look = { name: "look", description: "look", permission: "read", inputSchema: { type: "object" }, run: async () => "seen" };
 
 describe("output schema", () => {
+  test("continueWith keeps the conversation, the schema and the waiting notices; a fork answers in text", async () => {
+    const client = fakeClient((n) => (n === 1 ? { content: [text("hi")] } : call("t1", { answer: "42" })));
+    const first = new Agent({ client, tools: [look], output: { schema }, system: "s" });
+    await first.run("one");
+    first.notice("found by /review", "review");
+    assert.ok(!first.fork().tools.some((t) => t.name === "structured_output"), "a plain fork has no schema");
+    const next = first.continueWith({ model: "other" });
+    const r = await next.run("two");
+    assert.deepEqual(r.structured, { answer: "42" });
+    const sent = client.requests.at(-1);
+    assert.equal(sent.model, "other");
+    assert.ok(sent.tools.some((t) => t.name === "structured_output"));
+    assert.match(JSON.stringify(sent.messages), /<notice source=\\"review\\">\\nfound by \/review/);
+    assert.match(JSON.stringify(sent.messages[0]), /"one"/, "the same conversation");
+  });
+
   test("a valid structured_output call ends the run with the value", async () => {
     const client = fakeClient((n) => (n === 1 ? call("t1", { answer: "42", n: 1 }) : assert.fail("no second request")));
     const agent = new Agent({ client, tools: [look], output: { schema }, system: "s" });

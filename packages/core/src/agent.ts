@@ -697,6 +697,16 @@ export class Agent {
     this.notices.push(checkNotice({ content, source }));
   }
 
+  /**
+   * The same conversation on a new configuration (another model, effort or set of tools), for the next task: a
+   * fork with this agent's log and output schema that takes over the notices waiting for the next turn.
+   */
+  continueWith(overrides: AgentOptions = {}): Agent {
+    const next = this.fork({ log: this.entries, output: this.options.output, ...overrides });
+    next.notices.push(...this.notices.splice(0));
+    return next;
+  }
+
   /** A new agent with the same configuration. An empty fork continues the parent's turn numbering. */
   fork(overrides: AgentOptions = {}): Agent {
     // A fork shares the provider unless it brings its own: a provider, a client, or compat for the Anthropic one.
