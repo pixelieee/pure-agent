@@ -154,7 +154,8 @@ try {
       if (!workspaces.has(dep)) third[dep] = (lock[`node_modules/${dep}`] ?? die(`${dep} is not in package-lock.json`)).version;
     }
   }
-  for (const [at, version] of closure(lock, [PRODUCT, ...bundled].map((name) => path.relative(root, workspaces.get(name).dir)))) {
+  const starts = [PRODUCT, ...bundled].map((name) => path.relative(root, workspaces.get(name).dir));
+  for (const [at, version] of closure(lock, starts)) {
     const from = path.join(root, at);
     const installed = fs.existsSync(path.join(from, "package.json")) ? readJson(path.join(from, "package.json")).version : undefined;
     if (installed !== version) die(`${at} is ${installed ?? "not installed"}, package-lock.json has ${version}: run npm ci first`);
