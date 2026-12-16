@@ -104,6 +104,8 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Fixed
 
+- A request whose connection died before any response no longer leaves the session on "Sending" until
+  interrupted: after 60 s (OpenAI) or 120 s it is sent again, and a line says so.
 - MCP servers with `"exposure": "direct"` had their tools listed as deferred like any other: pure never
   declared them. Those connected by the first task are now declared to the model, as documented (#146).
 - `/review` of a diff over 100 KB works in a subdirectory and in a linked worktree, two reviews no longer share

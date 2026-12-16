@@ -62,7 +62,7 @@ When a task fails (a network or API error), pure prints one line without an enve
 `retryable` says whether trying again later may work, and `code` is the exit status that follows:
 
 ```json
-{"type":"error","message":"openai: the stream stalled (nothing for 120 s)","retryable":true,"code":75}
+{"type":"error","message":"openai: the stream stalled (nothing for 60 s)","retryable":true,"code":75}
 ```
 
 New event types and fields may be added. Ignore what you do not know.

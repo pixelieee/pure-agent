@@ -66,7 +66,7 @@ end_turn, 11 output tokens
 | `AnthropicProvider` | Anthropic Messages. Options: `client` (an `Anthropic` instance), `compat` (send only standard fields, for Anthropic-compatible endpoints) |
 | `ResponsesProvider` | OpenAI Responses. Options: `apiKey`, `baseURL`, `name`, plus the HTTP options |
 | `ChatProvider` | Chat Completions. Options: `baseURL`, `apiKey`, `name`, `reasoningEffort`, plus the HTTP options |
-| `HttpOptions` | `maxRetries` (3), `retryBaseMs` (500), `idleTimeoutMs` (120 s), `connectTimeoutMs` (30 s), `headers` |
+| `HttpOptions` | `maxRetries` (3), `retryBaseMs` (500), `idleTimeoutMs` (no response or a pause in the stream: 60 s for api.openai.com, else 120 s), `connectTimeoutMs` (30 s), `headers` |
 | `ProviderError` | A failed call: `provider`, `status`, `code`. Its message never contains the base URL |
 | `ContextOverflowError` | A `ProviderError` for a request larger than the context window, from every provider; `tokens` and `limit` when the API gave them. `isContextOverflow(err)` tests for it |
 | `overflowOf(provider, status, message, code?)` | The overflow error for an API error's text and code, or `undefined`: for a provider of your own |
