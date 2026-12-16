@@ -95,6 +95,9 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Changed
 
+- A saved session records each retry and a failed task's error, with the time: a stalled stream or a lost
+  connection can be found afterwards. `--json` and `--rpc` show `retry` (now with `time`) and a `failure`
+  envelope before the error line. A resumed session does not draw them.
 - Two prompts lose their coaching: the `explore` sub-agent's no longer says "Read and search; don't guess.",
   and the `/btw` prompt no longer tells the model to suggest asking in the main conversation (the TUI already
   says so when a side answer tries a tool).

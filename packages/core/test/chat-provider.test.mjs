@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import { ChatProvider, ProviderError } from "@pure-agent/ai";
-import { Agent, LocalExecutor } from "@pure-agent/core";
+import { Agent, LocalExecutor, fold } from "@pure-agent/core";
 import { fakeClient, stubServer, text } from "../../../test/helpers.mjs";
 
 const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-chat-")));
@@ -208,9 +208,14 @@ describe("chat provider", () => {
       const stub = await stubServer((_, n) => (n === 1 ? first : { sse: answer("ok") }));
       try {
         const events = [];
-        const r = await new Agent({ provider: provider(stub.url, o), executor: exec, tools: [] }).run("x", { onEvent: (e) => events.push(e.event) });
+        const agent = new Agent({ provider: provider(stub.url, o), executor: exec, tools: [] });
+        const r = await agent.run("x", { onEvent: (e) => events.push(e.event) });
         assert.equal(r.result, "ok");
         assert.equal(stub.requests.length, 2);
+        assert.deepEqual(
+          agent.log.map((e) => e.type),
+          ["user", "retry", "model_response", "done"],
+        );
         return events.filter((e) => e.type === "retry").map((e) => e.reason);
       } finally {
         await stub.close();
@@ -225,12 +230,21 @@ describe("chat provider", () => {
     const stub = await stubServer(() => ({ sse: [delta({ content: "partial" })], cut: true }));
     try {
       const events = [];
-      await assert.rejects(
-        new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("x", { onEvent: (e) => events.push(e.event) }),
-        /compat: the stream broke off/,
-      );
+      const agent = new Agent({ provider: provider(stub.url), executor: exec, tools: [] });
+      await assert.rejects(agent.run("x", { onEvent: (e) => events.push(e.event) }), /compat: the stream broke off/);
       assert.equal(stub.requests.length, 3);
       assert.equal(events.filter((e) => e.type === "retry").length, 2);
+      // The log says what happened, and when: two retries, then the failure in place of done.
+      assert.deepEqual(
+        agent.log.map((e) => e.type),
+        ["user", "retry", "retry", "failure"],
+      );
+      const failure = agent.log.at(-1);
+      assert.match(failure.message, /^compat: the stream broke off/);
+      assert.equal(failure.retryable, true);
+      assert.ok(agent.log.slice(1).every((e) => Math.abs(Date.now() - e.time) < 60_000));
+      // None of it reaches the model.
+      assert.deepEqual(fold(agent.log), [{ role: "user", content: "x" }]);
     } finally {
       await stub.close();
     }

@@ -177,7 +177,7 @@ export function replay(log: readonly LogEvent[], turns = 10): { type: string; [k
         else if (b.type === "tool_use") out.push({ type: "tool_call", id: b.id, name: b.name, input: b.input });
       }
       out.push(e);
-    } else if (e.type !== "done") out.push(e);
+    } else if (e.type !== "done" && e.type !== "retry" && e.type !== "failure") out.push(e);
   }
   return out;
 }
