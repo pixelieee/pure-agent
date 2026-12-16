@@ -220,6 +220,7 @@ an error result; any other exception is a bug.
 | `log` | A log to resume from |
 | `replay` | A recorded log to replay, with recorded or re-executed tool results |
 | `showThinking`, `fallbacks`, `compat` | `true`, `true`, `false` |
+| `cacheKey` | A random key per agent, kept by `fork()`, `continueWith()` and sub-agents. Sent to OpenAI's API as `prompt_cache_key` |
 
 ### Runs and events
 

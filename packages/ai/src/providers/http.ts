@@ -31,6 +31,16 @@ export interface HttpOptions {
 /** OpenAI's own API: during a long reasoning step its longest pause between events was measured at 5 s. */
 const OPENAI_HOST = "api.openai.com";
 
+/** The prompt_cache_key for a request, on OpenAI's own API, where it is known to be accepted (64 characters at most). */
+export function promptCacheKey(opts: HttpOptions, key: string | undefined): { prompt_cache_key?: string } {
+  if (!key) return {};
+  try {
+    return new URL(opts.baseURL).hostname === OPENAI_HOST ? { prompt_cache_key: key.slice(0, 64) } : {};
+  } catch {
+    return {};
+  }
+}
+
 /** How long a request may get nothing back (see HttpOptions.idleTimeoutMs). */
 export function idleTimeout(opts: HttpOptions): number {
   if (opts.idleTimeoutMs !== undefined) return opts.idleTimeoutMs;
