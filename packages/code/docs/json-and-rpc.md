@@ -45,10 +45,11 @@ Durable events are part of the conversation log and are saved in the session fil
 | `tool_result` | Durable | `id`, `name`, `output`, `isError` | What the tool returned to the model: a string, or text and image blocks |
 | `instructions` | Durable | `reason`, `files`, `skipped`, `removed?` | The instruction files read when the conversation started (`start`), or the ones edited since (`change`) |
 | `notice` | Durable | `content`, `source?` | Context the harness added for the model before its next turn |
-| `retry` | Live | `reason` | A request failed and is being retried |
+| `retry` | Durable | `reason`, `time` | A request failed and is being sent again. In the saved session too, with the time (ms since the epoch); the model never sees it |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
 | `subagent_start` | Live | `path`, `depth` | A [sub-agent](subagents.md) started; its events follow with `agent` set to `path` |
 | `subagent_end` | Live | `path`, `stopReason`, `usage`, `error` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`). `stopReason` `"error"`: its run failed (`error` says why), and `usage` is what it spent before |
+| `failure` | Durable | `message`, `retryable`, `time` | The task failed, in place of `done`; the error line below follows. Kept in the saved session, so a failed task can be told apart from one still running |
 | `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
 
 `done` also has `sessionId`, the saved session (for `--resume`; absent with `--no-session`), and `denied`,
@@ -62,7 +63,7 @@ When a task fails (a network or API error), pure prints one line without an enve
 `retryable` says whether trying again later may work, and `code` is the exit status that follows:
 
 ```json
-{"type":"error","message":"openai: the stream stalled (nothing for 120 s)","retryable":true,"code":75}
+{"type":"error","message":"openai: the stream stalled (nothing for 60 s)","retryable":true,"code":75}
 ```
 
 New event types and fields may be added. Ignore what you do not know.

@@ -194,15 +194,18 @@ export class AgentSession {
     return this.agent.log.length > before ? this.save() : undefined;
   }
 
-  /** Before the first task: add the direct tools to this agent and to every agent the session makes later. */
-  private declareDirect(): void {
+  /**
+   * Before the first task (or the rpc `ready` line): add the direct tools to this agent and to every agent the
+   * session makes later. Once; later calls do nothing.
+   */
+  declareDirect(): void {
     const take = this.direct;
     if (!take) return;
     this.direct = undefined;
     const tools = take();
     if (!tools.length) return;
     this.base.tools = [...(this.base.tools ?? coreTools), ...tools];
-    this.agent = this.agent.fork({ tools: this.base.tools, log: this.agent.log });
+    this.agent = this.agent.continueWith({ tools: this.base.tools });
   }
 
   private build(model: string, provider: Provider | undefined, log: LogEvent[] | undefined): Agent {
@@ -351,7 +354,7 @@ export class AgentSession {
 
   /** The same conversation on another agent, from the next task. */
   private reconfigure(o: { model?: string; effort?: Effort }): void {
-    this.agent = this.agent.fork({ ...o, log: this.agent.log });
+    this.agent = this.agent.continueWith(o);
   }
 
   /**

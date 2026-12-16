@@ -18,10 +18,27 @@ export interface HttpOptions {
   maxRetries?: number;
   /** First backoff step; doubles each retry, capped at 8 s, with jitter. Default 500 ms. */
   retryBaseMs?: number;
-  /** Abort a stream that sends nothing for this long. Default 120 s. */
+  /**
+   * Give up on a request that gets nothing back for this long: no response after it was sent, or a pause in the
+   * stream. Default 60 s for api.openai.com (it sends something every few seconds, reasoning included), else
+   * 120 s (a gateway may say nothing until the model's first token).
+   */
   idleTimeoutMs?: number;
   /** Give up on a connection (TCP, proxy tunnel and TLS) after this long. Default 30 s. */
   connectTimeoutMs?: number;
+}
+
+/** OpenAI's own API: during a long reasoning step its longest pause between events was measured at 5 s. */
+const OPENAI_HOST = "api.openai.com";
+
+/** How long a request may get nothing back (see HttpOptions.idleTimeoutMs). */
+export function idleTimeout(opts: HttpOptions): number {
+  if (opts.idleTimeoutMs !== undefined) return opts.idleTimeoutMs;
+  try {
+    return new URL(opts.baseURL).hostname === OPENAI_HOST ? 60_000 : 120_000;
+  } catch {
+    return 120_000;
+  }
 }
 
 const PROXY_VARS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
@@ -54,16 +71,23 @@ function agentFor(protocol: string): http.Agent {
   return agent;
 }
 
-/** One request, as a fetch Response. The connect timeout covers TCP, a proxy tunnel and TLS; not the wait for headers. */
+/**
+ * One request, as a fetch Response. The connect timeout covers TCP, a proxy tunnel and TLS. The answer timeout
+ * covers the wait for the response headers once the request is sent: a connection that died on the way (often
+ * one kept alive through a proxy) would otherwise leave the request waiting for ever.
+ */
 function request(
   url: URL,
   init: { method: string; headers: Record<string, string>; body?: string },
   signal: AbortSignal,
   connectTimeoutMs: number,
+  answerTimeoutMs: number,
 ): Promise<Response> {
   return new Promise((resolve, reject) => {
     const lib = url.protocol === "http:" ? http : https;
+    let answer: ReturnType<typeof setTimeout> | undefined;
     const req = lib.request(url, { method: init.method, headers: init.headers, agent: agentFor(url.protocol), signal }, (res) => {
+      clearTimeout(answer);
       const headers = new Headers();
       for (const [k, v] of Object.entries(res.headers)) for (const x of Array.isArray(v) ? v : v === undefined ? [] : [v]) headers.append(k, x);
       const empty = res.statusCode === 204 || res.statusCode === 205 || res.statusCode === 304;
@@ -83,9 +107,14 @@ function request(
       if (!socket.connecting && (ready === "connect" || (socket as tls.TLSSocket).authorized !== undefined)) clearTimeout(timer);
       else socket.once(ready, () => clearTimeout(timer));
     });
-    req.on("error", (err) => (clearTimeout(timer), reject(err)));
-    req.on("close", () => clearTimeout(timer));
+    req.on("error", (err) => (clearTimeout(timer), clearTimeout(answer), reject(err)));
+    req.on("close", () => (clearTimeout(timer), clearTimeout(answer)));
     req.end(init.body);
+    const seconds = Math.round(answerTimeoutMs / 1000);
+    answer = setTimeout(
+      () => req.destroy(Object.assign(new Error(`no answer (nothing for ${seconds} s)`), { code: "ANSWER_TIMEOUT" })),
+      answerTimeoutMs,
+    );
   });
 }
 
@@ -157,6 +186,9 @@ async function errorOf(opts: HttpOptions, res: Response): Promise<ProviderError>
 }
 
 function connectError(opts: HttpOptions, err: unknown): ProviderError {
+  // Sent, then nothing came back: the request was not answered, so sending it again is safe.
+  if ((err as { code?: string }).code === "ANSWER_TIMEOUT")
+    return new ProviderError(opts.provider, (err as Error).message, { code: "ANSWER_TIMEOUT", retryable: true });
   const cause = (err as { cause?: { code?: string; message?: string } }).cause ?? (err as { code?: string; message?: string });
   const why = cause?.code ?? cause?.message ?? (err instanceof Error ? err.message : String(err));
   const hint =
@@ -203,7 +235,7 @@ export async function send(
     let wait: number | undefined;
     try {
       const body = init.body === undefined ? undefined : JSON.stringify(init.body);
-      res = await request(url, { method: init.method ?? "POST", headers, body }, ctx.signal, opts.connectTimeoutMs ?? 30_000);
+      res = await request(url, { method: init.method ?? "POST", headers, body }, ctx.signal, opts.connectTimeoutMs ?? 30_000, idleTimeout(opts));
     } catch (err) {
       if (ctx.signal.aborted) throw err;
       failure = connectError(opts, err);
@@ -231,7 +263,7 @@ export interface SSEEvent {
 
 /**
  * Server-sent events from a response body. Ends at the end of the body or at `data: [DONE]`. Aborts with
- * a ProviderError if nothing arrives for idleTimeoutMs. `complete`, when given, is asked at the end (with
+ * a ProviderError if nothing arrives for the idle timeout (see idleTimeout). `complete`, when given, is asked at the end (with
  * whether it came at `[DONE]`) whether the protocol said the response was over: a stream that ended without
  * that is a ProviderError, as one that broke off is, not a shorter answer. All three are `retryable`: the agent
  * loop sends the turn again, as it does when an Anthropic stream fails midway.
@@ -253,7 +285,7 @@ export async function* events(
   if (!res.body) return end(false);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
-  const idle = opts.idleTimeoutMs ?? 120_000;
+  const idle = idleTimeout(opts);
   let buf = "";
   let event: string | undefined;
   let data: string[] = [];

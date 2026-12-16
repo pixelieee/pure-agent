@@ -9,6 +9,7 @@ import {
   isContextOverflow,
   type AnthropicProviderOptions,
   type JSONSchema,
+  type ModelEvent,
   type ModelRequest,
   type Provider,
   type ToolUseBlock,
@@ -697,6 +698,16 @@ export class Agent {
     this.notices.push(checkNotice({ content, source }));
   }
 
+  /**
+   * The same conversation on a new configuration (another model, effort or set of tools), for the next task: a
+   * fork with this agent's log and output schema that takes over the notices waiting for the next turn.
+   */
+  continueWith(overrides: AgentOptions = {}): Agent {
+    const next = this.fork({ log: this.entries, output: this.options.output, ...overrides });
+    next.notices.push(...this.notices.splice(0));
+    return next;
+  }
+
   /** A new agent with the same configuration. An empty fork continues the parent's turn numbering. */
   fork(overrides: AgentOptions = {}): Agent {
     // A fork shares the provider unless it brings its own: a provider, a client, or compat for the Anthropic one.
@@ -851,12 +862,22 @@ export class Agent {
             rt.timedOut = true;
             ctrl.abort();
           }, timeout);
-    const result = this.drive(input, rt).finally(() => {
-      clearTimeout(timer);
-      opts.signal?.removeEventListener("abort", onAbort);
-      this.running = false;
-      out.close();
-    });
+    const result = this.drive(input, rt)
+      .catch((err: unknown) => {
+        // An interrupt is not a failure; anything else ends the run's part of the log, as done would. A replay
+        // reproduces a log and adds nothing to it.
+        if (!ctrl.signal.aborted && !this.options.replay) {
+          const message = err instanceof Error ? err.message : String(err);
+          this.record({ type: "failure", message, retryable: (err as { retryable?: boolean }).retryable === true, time: Date.now() }, rt);
+        }
+        throw err;
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        opts.signal?.removeEventListener("abort", onAbort);
+        this.running = false;
+        out.close();
+      });
     result.catch(() => {}); // surfaced via run.result; don't crash on an unobserved rejection
 
     return { send, result, [Symbol.asyncIterator]: () => out[Symbol.asyncIterator]() };
@@ -997,7 +1018,7 @@ export class Agent {
           continue;
         }
         if ((err as { retryable?: boolean }).retryable && retries++ < 2) {
-          rt.emit({ type: "retry", reason: err instanceof Error ? err.message : String(err) });
+          this.record({ type: "retry", reason: err instanceof Error ? err.message : String(err), time: Date.now() }, rt);
           turns--;
           continue;
         }
@@ -1088,7 +1109,9 @@ export class Agent {
       return structuredClone(this.replayTurn.message);
     }
     const req = this.request(this.messages, this.size());
-    return this.provider.sample(toolChoice ? { ...req, toolChoice } : req, { signal: rt.signal, emit: rt.emit });
+    // The provider's own retries go into the log too: they say why a turn took long.
+    const emit = (e: ModelEvent) => (e.type === "retry" ? this.record({ type: "retry", reason: e.reason, time: Date.now() }, rt) : rt.emit(e));
+    return this.provider.sample(toolChoice ? { ...req, toolChoice } : req, { signal: rt.signal, emit });
   }
 
   private nextTurn(): number {

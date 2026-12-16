@@ -4,7 +4,7 @@ import http from "node:http";
 import net from "node:net";
 import { describe, test } from "node:test";
 import { ProviderError } from "@pure-agent/ai";
-import { events, send, warm } from "../dist/providers/http.js";
+import { events, idleTimeout, send, warm } from "../dist/providers/http.js";
 import { stubServer } from "../../../test/helpers.mjs";
 
 const opts = (baseURL, o = {}) => ({ provider: "compat", baseURL, apiKey: "test-key", retryBaseMs: 1, ...o });
@@ -234,6 +234,39 @@ describe("http transport", () => {
     } finally {
       silent.close();
     }
+  });
+
+  test("a request that gets no answer times out and is sent again on a new connection", async () => {
+    let n = 0;
+    const server = http.createServer((req, res) => {
+      if (++n === 1) return; // read, never answered: a connection that died after the request went out
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end('{"ok":true}');
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const log = [];
+      const start = Date.now();
+      const o = opts(`http://127.0.0.1:${server.address().port}/v1`, { idleTimeoutMs: 300 });
+      const res = await send(o, "/x", { body: {} }, ctx(log));
+      assert.deepEqual(await res.json(), { ok: true });
+      assert.deepEqual(log, [{ type: "retry", reason: "retrying (2/4) after no answer (nothing for 0 s)" }]);
+      assert.ok(Date.now() - start < 5000);
+      // With no retries left the error says what happened, and the agent loop may send the turn again.
+      n = 0;
+      const err = await send({ ...o, maxRetries: 0 }, "/x", { body: {} }, ctx()).catch((e) => e);
+      assert.ok(err instanceof ProviderError && err.retryable, String(err));
+      assert.match(err.message, /^compat: no answer/);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  test("how long a request may get nothing back: 60 s for OpenAI's own API, 120 s elsewhere, or as set", () => {
+    assert.equal(idleTimeout({ provider: "openai", baseURL: "https://api.openai.com/v1" }), 60_000);
+    assert.equal(idleTimeout({ provider: "compat", baseURL: "https://gateway.example/v1" }), 120_000);
+    assert.equal(idleTimeout({ provider: "openai", baseURL: "https://api.openai.com/v1", idleTimeoutMs: 5000 }), 5000);
   });
 
   test("SSE: a stalled stream times out; a cut one is reported", async () => {

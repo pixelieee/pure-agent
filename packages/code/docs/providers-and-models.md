@@ -124,7 +124,11 @@ Custom providers with `api: "responses"` list every model ID their `/models` end
 - **Retries.** A failed connection, a 408, 409, 429 or 5xx response is retried up to three times, with
   backoff, before anything has streamed. A line in the transcript says so. A spent quota is not retried.
   Nothing is retried once output has started, so streamed text is never repeated.
-- **Stalls.** A stream that sends nothing for 120 seconds is stopped with an error.
+- **Stalls.** A request that gets nothing back for 60 seconds (OpenAI's own API, which sends something every few
+  seconds even while the model reasons) or 120 seconds (any other endpoint) is stopped: no response after it
+  was sent, or a pause in the stream. No response is retried like a failed connection; a stalled stream sends
+  the turn again, at most twice. A connection that died on the way, often one kept open through a proxy, is
+  the usual cause.
 - **Warm start.** In an interactive session pure opens the connection while you type the first prompt.
 - **Tool call ids.** pure gives every tool call its own id, so a model that reuses ids cannot mix up
   results.
@@ -173,4 +177,5 @@ front of Anthropic, gets the full request; if it answers 400 about an unknown fi
 | `cannot reach <host> ...` | No connection to the Anthropic endpoint |
 | `... — /model lists the models` | The model id does not exist on this provider |
 | `the conversation no longer fits <model>'s context window — /new starts over` | The conversation outgrew the model |
-| `the stream stalled (nothing for 120 s)` | The provider stopped sending; try again |
+| `no answer (nothing for 60 s)` | The request got no response, after the retries; check the network or proxy |
+| `the stream stalled (nothing for 60 s)` | The provider stopped sending midway, after the retries; try again |

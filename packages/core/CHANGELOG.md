@@ -10,6 +10,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Added
 
+- `Agent.continueWith(overrides)`: the same conversation on another model, effort or set of tools, keeping the
+  output schema and the notices not yet sent, which `fork({ log })` drops.
 - Live tool output: `ToolContext.output(text)` sends `tool_output` live events (`id`, `delta`) while a call runs,
   for display only. `Executor.exec` takes `onOutput`, and the shell tool streams stdout and stderr through it.
 - `ToolContext.ask(questions)` and `AgentOptions.askUser`: a tool can ask the user. The answerer replies
@@ -76,6 +78,10 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
+- Retries are durable: a `retry` log event (`reason`, `time`) for each request sent again, the provider's own
+  retries included. A run that fails ends its part of the log with a `failure` event (`message`, `retryable`,
+  `time`) in place of `done`; `run.result` still rejects. Neither reaches the model (`fold` skips them), and a
+  replay adds neither. A saved log now shows why a turn took long and where a task failed.
 - The default system prompt drops "Work until the task is done, and verify your work when you can." and keeps
   "Be concise.": it was coaching, not a fact the model needs.
 - Model providers, message types and the model catalog moved to `@pure-agent/ai`; core re-exports only

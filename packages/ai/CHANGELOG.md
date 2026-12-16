@@ -43,6 +43,11 @@ history of that code while it lived in core.
 
 ### Fixed
 
+- A request that got no response after it was sent waited for ever (the idle timeout started only with the
+  response): a connection that died on the way, often one kept open through a proxy, left the session on
+  "Sending" until interrupted. It now times out like a stalled stream (`no answer (nothing for N s)`) and is
+  sent again on a new connection. The limit is 60 s for api.openai.com, whose longest pause between events
+  was measured at 5 s during long reasoning, and stays 120 s elsewhere.
 - On the Chat and Responses paths, a stream that stalls, breaks off or ends before the response is complete is
   `retryable`, so the agent sends the turn again (twice at most), as it does on the Anthropic path. A connection
   reset or timeout that outlasts the transport's retries is `retryable` too; a refused port or an unknown host is

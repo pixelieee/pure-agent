@@ -12,6 +12,9 @@ The package was called `packages/cli` until #70.
 
 ### Added
 
+- The start card warns, in one line, when pure starts in a folder that is not a project: the home folder, a
+  drive root, or a system folder (a terminal run as administrator opens in `C:\Windows\System32`). Tools reach
+  everything under the starting folder.
 - While a shell command runs, its last lines of output show under it, as they come, instead of only a timer.
   `--json` and `--rpc` carry them as `tool_output` events.
 - `--yolo`: everything runs without asking, protected paths (`.git`, agent and editor config) too, like other
@@ -97,6 +100,9 @@ The package was called `packages/cli` until #70.
 
 ### Changed
 
+- A saved session records each retry and a failed task's error, with the time: a stalled stream or a lost
+  connection can be found afterwards. `--json` and `--rpc` show `retry` (now with `time`) and a `failure`
+  envelope before the error line. A resumed session does not draw them.
 - Two prompts lose their coaching: the `explore` sub-agent's no longer says "Read and search; don't guess.",
   and the `/btw` prompt no longer tells the model to suggest asking in the main conversation (the TUI already
   says so when a side answer tries a tool).
@@ -106,6 +112,12 @@ The package was called `packages/cli` until #70.
 
 ### Fixed
 
+- With an MCP server of `exposure: "direct"`, declaring its tools rebuilt the agent and lost `--json-schema` (a
+  text answer passed, and stdout was empty), notices queued before the first task (the headless notice, `/review`
+  findings), and in `--rpc` the `ready` line left the tools out (#193). Switching model or effort lost the same
+  notices.
+- A request whose connection died before any response no longer leaves the session on "Sending" until
+  interrupted: after 60 s (OpenAI) or 120 s it is sent again, and a line says so.
 - MCP servers with `"exposure": "direct"` had their tools listed as deferred like any other: pure never
   declared them. Those connected by the first task are now declared to the model, as documented (#146).
 - `/review` of a diff over 100 KB works in a subdirectory and in a linked worktree, two reviews no longer share

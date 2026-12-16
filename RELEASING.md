@@ -39,9 +39,11 @@ pre-release on GitHub.
 
 ## The one-file install
 
-`node scripts/standalone.mjs [out-dir]`, after `npm run build`, writes `pure-X.Y.Z.tgz` (default
-`dist-standalone/`): `@pure-agent/code` with the workspace packages it uses and every third-party dependency,
-at the versions `package-lock.json` pins, bundled inside. It installs offline and needs nothing from npm, so a
+`node scripts/standalone.mjs [out-dir]`, after `npm ci` and `npm run build`, writes `pure-X.Y.Z.tgz` (default
+`dist-standalone/`): `@pure-agent/code` with the workspace packages it uses and every third-party package they
+need at run time, at any depth, bundled inside. Those are copied from `node_modules` exactly as
+`package-lock.json` pins them (a version that differs stops it), so the file holds what the tests ran against;
+building it fetches nothing. It installs offline and needs nothing from npm, so a
 release does not wait for the npm organization. CI builds it and installs it into an empty prefix on Linux
 and Windows on every pull request.
 

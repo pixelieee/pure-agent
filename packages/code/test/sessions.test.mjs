@@ -125,6 +125,16 @@ describe("session store", () => {
       replay(log, 1).map((e) => e.type),
       ["user", "text", "tool_call", "model_response", "tool_result"],
     );
+    // Retries and a failure are in the file for diagnosis; a resumed transcript does not draw them.
+    const failed = [
+      user("three"),
+      { type: "retry", reason: "stalled", time: 1 },
+      { type: "failure", message: "no answer", retryable: true, time: 2 },
+    ];
+    assert.deepEqual(
+      replay([...log, ...failed], 1).map((e) => e.type),
+      ["user"],
+    );
   });
 });
 

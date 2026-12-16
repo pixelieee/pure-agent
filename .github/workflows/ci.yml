@@ -58,8 +58,11 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run build
+      # Offline: everything comes from node_modules as package-lock.json pins it (#194).
       - run: node scripts/standalone.mjs "$RUNNER_TEMP/standalone"
         shell: bash
+        env:
+          npm_config_offline: "true"
       - name: Install it alone, offline, and run it
         shell: bash
         run: |
