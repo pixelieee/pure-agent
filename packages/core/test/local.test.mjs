@@ -138,13 +138,14 @@ describe("live output", () => {
   const script = at("live.js");
   fs.writeFileSync(script, 'console.log("first"); setTimeout(() => console.error("second"), 400);');
   const run = `${IS_WINDOWS ? "& " : ""}"${process.execPath}" "${script}"`;
+  const joined = (chunks) => chunks.join("").replace(/\r\n/g, "\n");
 
   test("exec passes stdout and stderr on as they come; the result keeps them apart", async () => {
     const seen = [];
     const start = Date.now();
     const r = await exec.exec(run, { onOutput: (t) => seen.push({ t, at: Date.now() - start }) });
     const took = Date.now() - start;
-    assert.equal(seen.map((s) => s.t).join("").replace(/\r\n/g, "\n"), "first\nsecond\n");
+    assert.equal(joined(seen.map((s) => s.t)), "first\nsecond\n");
     assert.ok(seen[0].at <= took - 300, `the first line came before the end (${seen[0].at} of ${took} ms)`);
     assert.deepEqual([r.exitCode, r.stdout.trim(), r.stderr.trim()], [0, "first", "second"]);
   });
@@ -170,7 +171,7 @@ describe("live output", () => {
     const outputs = events.filter((e) => e.type === "tool_output");
     assert.ok(outputs.length >= 2, "one per chunk at least");
     assert.ok(outputs.every((e) => e.id === "c1"));
-    assert.equal(outputs.map((e) => e.delta).join("").replace(/\r\n/g, "\n"), "first\nsecond\n");
+    assert.equal(joined(outputs.map((e) => e.delta)), "first\nsecond\n");
     const result = events.findIndex((e) => e.type === "tool_result");
     assert.ok(events.findLastIndex((e) => e.type === "tool_output") < result);
     assert.ok(!agent.log.some((e) => e.type === "tool_output"), "live only: never logged");

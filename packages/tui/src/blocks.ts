@@ -168,6 +168,12 @@ export interface ToolCardData {
   live?: string;
 }
 
+/** A line rewritten with carriage returns (a progress bar), as it ends. */
+const ending = (line: string): string => {
+  const parts = line.split("\r").filter((part) => part !== "");
+  return parts[parts.length - 1] ?? "";
+};
+
 /** Rows of live output a running card shows: its last ones. */
 export const LIVE_ROWS = 5;
 
@@ -179,7 +185,7 @@ export function liveTail(text: string, n = LIVE_ROWS): { earlier: number; lines:
   const all = stripAnsi(text)
     .replace(/\r\n/g, "\n")
     .split("\n")
-    .map((l) => l.split("\r").filter((part) => part !== "").pop() ?? "");
+    .map(ending);
   while (all.length && all[all.length - 1]?.trim() === "") all.pop();
   return { earlier: Math.max(0, all.length - n), lines: all.slice(-n) };
 }
