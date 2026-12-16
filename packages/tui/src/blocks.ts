@@ -182,10 +182,7 @@ export const LIVE_ROWS = 5;
  * with carriage returns (a progress bar) shown as it ends. Also how many lines came before them.
  */
 export function liveTail(text: string, n = LIVE_ROWS): { earlier: number; lines: string[] } {
-  const all = stripAnsi(text)
-    .replace(/\r\n/g, "\n")
-    .split("\n")
-    .map(ending);
+  const all = stripAnsi(text).replace(/\r\n/g, "\n").split("\n").map(ending);
   while (all.length && all[all.length - 1]?.trim() === "") all.pop();
   return { earlier: Math.max(0, all.length - n), lines: all.slice(-n) };
 }
