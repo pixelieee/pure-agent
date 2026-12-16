@@ -83,6 +83,7 @@ test("version, check and notes on a copy of the workspace", (t) => {
   assert.equal(JSON.parse(read("package-lock.json")).packages["packages/code"].dependencies["@pure-agent/core"], version);
   const notes = run("notes", version);
   assert.ok(notes.startsWith(`Every package is at ${version}.`));
+  assert.doesNotMatch(notes, /npm install/, "how to install is the workflow's to say: npm may be off");
   assert.ok(notes.indexOf("### @pure-agent/code") < notes.indexOf("### @pure-agent/core"), "the product comes first");
   assert.throws(
     () => run("version", version),

@@ -1,12 +1,14 @@
 # Changelog
 
 All notable changes to `@pure-agent/ai` are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package will follow
-[Semantic Versioning](https://semver.org/) from its first release.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package follows
+[Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Not yet published. The package was split out of `@pure-agent/core` (#72); the entries below include the
+## [0.1.0] - 2026-12-17
+
+The package was split out of `@pure-agent/core` (#72); the entries below include the
 history of that code while it lived in core.
 
 ### Added

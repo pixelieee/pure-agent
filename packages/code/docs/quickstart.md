@@ -8,9 +8,19 @@
   Completions API.
 - `git`, optional: the `@` file list uses `git ls-files` when the directory is a git work tree.
 
+## Install
+
+```sh
+npm install -g https://github.com/pixelieee/pure-agent/releases/latest/download/pure.tgz
+pure --help
+```
+
+This is the latest [release](https://github.com/pixelieee/pure-agent/releases), one file with everything it
+needs. For a given version, replace `latest/download` with `download/v0.1.0` (the tag).
+
 ## Build from source
 
-Pure Code is not published to npm yet. Build it from the repository:
+To run the latest code instead, build it from the repository:
 
 ```sh
 git clone https://github.com/pixelieee/pure-agent.git
@@ -20,8 +30,8 @@ npm run build
 node packages/code/dist/main.js --help
 ```
 
-The command is `packages/code/dist/main.js`. To call it as `pure`, add an alias or a small wrapper script
-on your `PATH`:
+The command is then `packages/code/dist/main.js`. To call it as `pure`, add an alias or a small wrapper
+script on your `PATH`:
 
 ```sh
 alias pure="node $PWD/packages/code/dist/main.js"          # bash, zsh
