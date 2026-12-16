@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { stubServer } from "../../../test/helpers.mjs";
 import { runJson } from "../dist/modes/json.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { SessionStore } from "../dist/session/store.js";
@@ -162,6 +163,39 @@ describe("AgentSession", () => {
     assert.equal(session.providerName, "local");
     assert.equal(session.label, "local/qwen3");
     assert.throws(() => session.switchModel("keyed/x"), /needs NOT_SET_KEY/);
+  });
+
+  test("cross-provider and fresh switchModel keep queued notices and rebuild the provider (#202)", async () => {
+    const reply = (text) => () => ({ sse: [{ choices: [{ delta: { content: text }, finish_reason: "stop" }] }, "[DONE]"] });
+    const [stub1, stub2] = await Promise.all([stubServer(reply("first")), stubServer(reply("second"))]);
+    try {
+      const providers = { local: { api: "chat", baseURL: stub1.url, model: "qwen3" } };
+      const { session } = make({ providers, compat: true });
+      session.agent.notice("found by /review", "review");
+      session.switchModel("local/qwen3");
+      await session.stream("fix the P1").result;
+      assert.equal(stub1.requests.length, 1);
+      assert.match(JSON.stringify(stub1.requests[0].body.messages), /<notice source=\\"review\\">\\nfound by \/review/);
+
+      session.providers.local = { api: "chat", baseURL: stub2.url, model: "qwen3-v2" };
+      session.agent.notice("second notice", "review");
+      session.switchModel("local/qwen3-v2", true);
+      await session.stream("apply second").result;
+      assert.equal(stub1.requests.length, 1, "fresh switch rebuilds the provider on the updated endpoint");
+      assert.equal(stub2.requests.length, 1);
+      assert.match(JSON.stringify(stub2.requests[0].body.messages), /<notice source=\\"review\\">\\nsecond notice/);
+
+      session.switchModel("anthropic/claude-opus-5-5");
+      assert.equal(session.providerName, "anthropic");
+      assert.equal(session.agent.provider.name, "anthropic");
+      assert.equal(session.agent.provider.compat, true);
+      const firstAnthropic = session.agent.provider;
+      session.switchModel("anthropic/claude-opus-5-5", true);
+      assert.notEqual(session.agent.provider, firstAnthropic, "fresh switch replaces AnthropicProvider too");
+      assert.equal(session.agent.provider.compat, true);
+    } finally {
+      await Promise.all([stub1.close(), stub2.close()]);
+    }
   });
 
   test("model lists come from the last run's cache at once, and are refreshed in the background", async () => {

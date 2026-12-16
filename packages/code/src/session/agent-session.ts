@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  AnthropicProvider,
   createProvider,
   fitEffort,
   hasKey,
@@ -365,18 +366,11 @@ export class AgentSession {
     const { provider: given, model: id } = splitModel(arg, this.providers);
     const name = given ?? this.providerName;
     if (!id) throw new Error("which model? /model <id> or <provider>/<id>");
-    if (!fresh && name === this.providerName) return this.reconfigure({ model: this.providerName === "anthropic" ? resolveModel(id) : id });
-    // createProvider gives undefined for anthropic: the Agent's own default then applies.
-    const next = createProvider(name, this.env, this.providers);
-    this.agent = new Agent({
-      ...this.base,
-      executor: this.agent.executor,
-      model: name === "anthropic" ? resolveModel(id) : id,
-      effort: this.effort,
-      log: this.agent.log,
-      compat: this.compat,
-      provider: next,
-    });
+    const model = name === "anthropic" ? resolveModel(id) : id;
+    if (!fresh && name === this.providerName) return this.reconfigure({ model });
+    // createProvider gives undefined for anthropic: construct a fresh AnthropicProvider so continueWith replaces the provider.
+    const next = createProvider(name, this.env, this.providers) ?? new AnthropicProvider({ compat: this.compat });
+    this.agent = this.agent.continueWith({ model, provider: next });
     this.providerName = name;
   }
 
