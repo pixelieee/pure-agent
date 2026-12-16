@@ -1,9 +1,10 @@
 import type { Tool } from "../types.js";
-import { edit, ls, read, write } from "./files.js";
+import { edit, editsOf, ls, read, write } from "./files.js";
 import { glob, grep } from "./search.js";
 import { shell } from "./shell.js";
 
-export { edit, glob, grep, ls, read, shell, write };
+export { edit, editsOf, glob, grep, ls, read, shell, write };
+export type { Replacement } from "./files.js";
 
 /** The default: four tools, the smallest set that does real coding work. */
 export const coreTools: Tool[] = [read, write, edit, shell];

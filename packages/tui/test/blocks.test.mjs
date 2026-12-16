@@ -148,6 +148,29 @@ describe("tui blocks", () => {
     assert.match(text(card)[1], /^ {2}⎿ {3}7 {2}7 {3}l7$/);
   });
 
+  test("several edits in one call: one hunk per area of the file, numbered by its lines; the flat form still shows", () => {
+    const file = Array.from({ length: 20 }, (_, i) => `l${i + 1}`).join("\n") + "\n";
+    const show = (h) => h.map((hunk) => hunk.map((r) => `${r.old ?? ""}/${r.new ?? ""}${r.op}${r.text}`));
+    const edits = [
+      { old_text: "l18", new_text: "eighteen" },
+      { old_text: "l2\n", new_text: "two\nmore\n" },
+    ];
+    assert.deepEqual(show(editHunks("edit", { path: "a", edits }, file)), [
+      ["1/1 l1", "2/-l2", "/2+two", "/3+more", "3/4 l3", "4/5 l4", "5/6 l5"],
+      ["15/16 l15", "16/17 l16", "17/18 l17", "18/-l18", "/19+eighteen", "19/20 l19", "20/21 l20"],
+    ]);
+    assert.deepEqual(
+      editHunks("edit", { path: "a", edits: [{ old_text: "l2", new_text: "two" }] }, "l1\nl2"),
+      editHunks("edit", { old_text: "l2", new_text: "two" }, "l1\nl2"),
+    );
+    assert.deepEqual(
+      show(editHunks("edit", { path: "a", edits: [...edits, { old_text: "gone", new_text: "x" }] }, file)).map((h) => h.length),
+      [2, 3, 2],
+      "a replacement not in the file: each one shown on its own, numbered from 1",
+    );
+    assert.deepEqual(editHunks("edit", { path: "a", edits: [] }, file), []);
+  });
+
   test("replace_all shows both nearby matches in one edit hunk", () => {
     const hunks = editHunks("edit", { path: "a", old_text: "old", new_text: "new", replace_all: true }, "old\nkeep\nold\n");
     assert.deepEqual(hunks, [

@@ -71,7 +71,8 @@ A command reads one JSON object on stdin: `hook_event_name`, `cwd`, `session_id`
 `agent_id` (`agent`, or a sub-agent's path), and by event `prompt`, `tool_name`, `tool_input`,
 `tool_use_id`, `tool_response` or `error` (and `refused`), `stop_hook_active`, `last_assistant_message`, `source`, `reason`,
 `trigger` and `custom_instructions` (`PreCompact`), `compact_summary` (`PostCompact`).
-Tool names and input keys are pure's: `shell` with `command`, `edit` with `path`, `old_text`, `new_text`.
+Tool names and input keys are pure's: `shell` with `command`, `edit` with `path` and `edits` (each with `old_text`, `new_text`
+and optionally `replace_all`).
 
 It answers with its exit code and output:
 

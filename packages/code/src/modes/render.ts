@@ -1,5 +1,5 @@
 // Human-readable terminal rendering of an envelope stream.
-import { outputText, type Envelope, type ToolCall } from "@pure-agent/core";
+import { editsOf, outputText, type Envelope, type ToolCall } from "@pure-agent/core";
 
 const color = process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (code: string) => (s: string) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -66,16 +66,22 @@ export function previewCall(call: ToolCall): string {
   const raw = (call.input ?? {}) as Record<string, unknown>;
   const o = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, typeof v === "string" ? safe(v) : v])) as Record<string, unknown>;
   const clip = (lines: string[], max = 30) => (lines.length > max ? [...lines.slice(0, max), c.gray(`  … ${lines.length - max} more lines`)] : lines);
-  if (call.name === "edit" && typeof o.old_text === "string") {
-    const diff = [
-      ...String(o.old_text)
-        .split("\n")
-        .map((l) => c.red(`  - ${l}`)),
-      ...String(o.new_text ?? "")
-        .split("\n")
-        .map((l) => c.green(`  + ${l}`)),
-    ];
-    return `${c.bold(`edit ${o.path}`)}${o.replace_all ? c.gray(" (all occurrences)") : ""}\n${clip(diff).join("\n")}`;
+  const edits = call.name === "edit" ? editsOf(raw) : [];
+  if (edits.length) {
+    // Each replacement is clipped on its own, so a long one can't hide the next.
+    const diff = edits.flatMap((e, i) => [
+      ...(i > 0 ? [c.gray("  …")] : []),
+      ...(e.replace_all && edits.length > 1 ? [c.gray("  (all occurrences)")] : []),
+      ...clip([
+        ...safe(String(e.old_text))
+          .split("\n")
+          .map((l) => c.red(`  - ${l}`)),
+        ...safe(String(e.new_text ?? ""))
+          .split("\n")
+          .map((l) => c.green(`  + ${l}`)),
+      ]),
+    ]);
+    return `${c.bold(`edit ${o.path}`)}${edits.length > 1 ? c.gray(` (${edits.length} edits)`) : edits[0].replace_all ? c.gray(" (all occurrences)") : ""}\n${diff.join("\n")}`;
   }
   if (call.name === "write" && typeof o.content === "string") {
     const lines = String(o.content).split("\n");

@@ -6,6 +6,11 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ## [Unreleased]
 
+### Changed
+
+- The `edit` tool takes several replacements in one call (see `@pure-agent/core`); the approval preview shows each
+  one, clipped on its own. Hook scripts see `tool_input.edits` in place of `old_text` and `new_text`.
+
 ## [0.1.0] - 2026-12-17
 
 The package was called `packages/cli` until #70.

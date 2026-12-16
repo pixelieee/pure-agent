@@ -1,6 +1,6 @@
 // Command hooks: a hook that runs a program on this machine and speaks Claude Code's hook protocol, so hook
 // scripts written for Claude Code work here. Input is JSON on stdin; the answer is the exit code plus stdout.
-// Field names are Claude Code's; tool names and input keys are pure's (shell.command, edit.old_text).
+// Field names are Claude Code's; tool names and input keys are pure's (shell.command, edit.edits).
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import type { Hook, HookInput, HookResult } from "./hooks.js";

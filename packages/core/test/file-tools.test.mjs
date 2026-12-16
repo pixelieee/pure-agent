@@ -86,3 +86,94 @@ describe("grep", () => {
     assert.equal(res, "No matches.\n[interrupted, so the results are partial]");
   });
 });
+
+describe("edit", () => {
+  const src = "const a = 1;\nconst b = 2;\nlet c = a;\nlet d = a;\n";
+  test("several edits in one call, each matched against the file as it was", async () => {
+    fs.writeFileSync(at("multi.js"), src);
+    const out = await edit
+      .run(
+        {
+          path: "multi.js",
+          edits: [
+            { old_text: "let d = a;", new_text: "let d = b;" },
+            { old_text: "const a = 1;", new_text: "const a = 10;\nconst z = 0;" },
+            { old_text: "let", new_text: "var", replace_all: true },
+          ],
+        },
+        ctx,
+      )
+      .catch((e) => e.message);
+    // "let" occurs twice, inside "let d = a;" too: that one overlaps the first edit.
+    assert.match(out, /edits\[0\] and edits\[2\] overlap in multi\.js/);
+    assert.equal(fs.readFileSync(at("multi.js"), "utf8"), src, "nothing is written when one edit fails");
+    assert.equal(
+      await edit
+        .run(
+          {
+            path: "multi.js",
+            edits: [
+              { old_text: "let d = a;", new_text: "let d = b;" },
+              { old_text: "const a = 1;", new_text: "const a = 10;\nconst z = 0;" },
+              { old_text: "const", new_text: "var", replace_all: true },
+            ],
+          },
+          ctx,
+        )
+        .catch((e) => e.message),
+      "edits[1] and edits[2] overlap in multi.js. Merge them into one edit.",
+    );
+    assert.equal(
+      await edit.run(
+        {
+          path: "multi.js",
+          edits: [
+            { old_text: "let d = a;", new_text: "let d = b;" },
+            { old_text: "const a = 1;", new_text: "const a = 10;\nconst z = 0;" },
+            { old_text: "= 2", new_text: "= 20" },
+          ],
+        },
+        ctx,
+      ),
+      "Edited multi.js (3 replacements).",
+    );
+    assert.equal(fs.readFileSync(at("multi.js"), "utf8"), "const a = 10;\nconst z = 0;\nconst b = 20;\nlet c = a;\nlet d = b;\n");
+  });
+
+  test("an edit that is missing or not unique is named by its index, and nothing is written", async () => {
+    fs.writeFileSync(at("multi2.js"), src);
+    const run = (edits) => edit.run({ path: "multi2.js", edits }, ctx).catch((e) => e.message);
+    assert.match(
+      await run([
+        { old_text: "const a", new_text: "x" },
+        { old_text: "nope", new_text: "y" },
+      ]),
+      /^edits\[1\]\.old_text not found in multi2\.js/,
+    );
+    assert.match(
+      await run([
+        { old_text: "const a", new_text: "x" },
+        { old_text: "let", new_text: "y" },
+      ]),
+      /^edits\[1\]\.old_text occurs 2 times/,
+    );
+    assert.match(await run([{ old_text: "", new_text: "y" }]), /^old_text must not be empty/);
+    assert.match(await run([]), /edits must contain at least one replacement/);
+    assert.equal(fs.readFileSync(at("multi2.js"), "utf8"), src);
+  });
+
+  test("CRLF files keep their line endings across several edits", async () => {
+    fs.writeFileSync(at("multi.txt"), "one\r\ntwo\r\nthree\r\n");
+    await edit.run(
+      {
+        path: "multi.txt",
+        edits: [
+          { old_text: "one\ntwo", new_text: "uno\ndos" },
+          { old_text: "three", new_text: "tres\nquatro" },
+        ],
+      },
+      ctx,
+    );
+    assert.equal(fs.readFileSync(at("multi.txt"), "utf8"), "uno\r\ndos\r\ntres\r\nquatro\r\n");
+  });
+});
