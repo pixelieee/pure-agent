@@ -10,6 +10,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Added
 
+- Live tool output: `ToolContext.output(text)` sends `tool_output` live events (`id`, `delta`) while a call runs,
+  for display only. `Executor.exec` takes `onOutput`, and the shell tool streams stdout and stderr through it.
 - `ToolContext.ask(questions)` and `AgentOptions.askUser`: a tool can ask the user. The answerer replies
   in-process or returns "client": then a `question_request` event goes out (id: the call's, `#2` for a second
   ask) and an `answer` input replies; no `answers` is a dismissal, as is a malformed answer. Sub-agents can't

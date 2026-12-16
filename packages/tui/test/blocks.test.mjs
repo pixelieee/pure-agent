@@ -9,6 +9,7 @@ import {
   glyphs,
   interruptNotice,
   lineDiff,
+  liveTail,
   safe,
   shortcutsSheet,
   statusLine,
@@ -437,5 +438,31 @@ describe("tui status line", () => {
     const at80 = shortcutsSheet(79, plain, SHEET).map(stripAnsi);
     assert.ok(at80.length <= 8 && at80.every((r) => stringWidth(r) <= 79), at80.join("\n"));
     assert.match(at80.join("\n"), /alt\+enter +interrupt & send/);
+  });
+
+  test("a running command shows the end of its output so far, with how much came before", () => {
+    const live = Array.from({ length: 8 }, (_, i) => `step ${i + 1}`).join("\n") + "\n";
+    assert.deepEqual(text(toolCard({ name: "shell", input: { command: "npm test" }, state: "running", live }, 60, plain)), [
+      "⠋ Run npm test",
+      "  ⎿  … 3 earlier lines",
+      "     step 4",
+      "     step 5",
+      "     step 6",
+      "     step 7",
+      "     step 8",
+    ]);
+    assert.deepEqual(text(toolCard({ name: "shell", input: { command: "npm test" }, state: "running", live: "one\n" }, 60, plain)), [
+      "⠋ Run npm test",
+      "  ⎿  one",
+    ]);
+    assert.deepEqual(text(toolCard({ name: "shell", input: { command: "npm test" }, state: "running" }, 60, plain)), ["⠋ Run npm test"]);
+  });
+
+  test("live output reads as the terminal would leave it: no escapes, a redrawn line as it ends", () => {
+    assert.deepEqual(liveTail("\x1b[32mok\x1b[0m\r\nloading 10%\rloading 55%\rloading 100%\n\n"), { earlier: 0, lines: ["ok", "loading 100%"] });
+    assert.deepEqual(liveTail("half a li"), { earlier: 0, lines: ["half a li"] });
+    assert.deepEqual(liveTail("a\nb\nc", 2), { earlier: 1, lines: ["b", "c"] });
+    const card = toolCard({ name: "shell", input: { command: "x" }, state: "running", live: "\x1b]52;c;aGk=\x07pwned\x1b[2J\u202e\n" }, 60, plain);
+    assert.doesNotMatch(card.join(""), /\x1b(?!\[[0-9;]*m)|\u202e/, "no escape or bidi control gets through");
   });
 });

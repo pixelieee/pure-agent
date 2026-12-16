@@ -47,14 +47,24 @@ export interface DirEntry {
   symlink?: boolean;
 }
 
+export interface ExecOptions {
+  cwd?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  onOutput?: (text: string) => void;
+}
+
 export interface Executor {
   /** Absolute working directory, in the executor's own path syntax. */
   readonly cwd: string;
   readonly platform: "posix" | "win32";
   /** Shell used by exec(), named for the model ("bash", "PowerShell"). */
   readonly shell: string;
-  /** Runs `command` with an empty stdin: the shell tool tells the model a read gets end of file. */
-  exec(command: string, opts?: { cwd?: string; timeoutMs?: number; signal?: AbortSignal }): Promise<ExecResult>;
+  /**
+   * Runs `command` with an empty stdin: the shell tool tells the model a read gets end of file. `onOutput` gets
+   * stdout and stderr as they come, decoded, interleaved in arrival order (for display; the result holds them apart).
+   */
+  exec(command: string, opts?: ExecOptions): Promise<ExecResult>;
   /** Resolve a model-supplied path to an absolute path, or throw ToolError if it is not allowed. */
   resolve(path: string): Promise<string>;
   /**
@@ -95,6 +105,11 @@ export interface ToolContext {
    * can answer, in a sub-agent, and on interrupt.
    */
   ask?(questions: Question[]): Promise<Answer>;
+  /**
+   * Show what the call is producing while it runs (the shell tool: stdout and stderr as they come). Display only:
+   * it goes out as `tool_output` live events, never to the model, which gets the tool's result.
+   */
+  output?(text: string): void;
 }
 
 /** A question for the user (ToolContext.ask). Without options the answer is free text. */
@@ -224,6 +239,8 @@ export type LogEvent =
 export type LiveEvent =
   | ModelEvent
   | { type: "tool_call"; id: string; name: string; input: unknown }
+  /** Output a running call produced (ToolContext.output), for display; its tool_result still holds the result. */
+  | { type: "tool_output"; id: string; delta: string }
   | { type: "approval_request"; id: string; name: string; input: unknown; permission: Permission; reason?: string }
   /** A tool asks the user (ToolContext.ask): `id` is the call's id, with #2, #3 for further asks in that call. */
   | { type: "question_request"; id: string; questions: Question[] }
