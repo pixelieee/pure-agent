@@ -159,7 +159,10 @@ describe("tui blocks", () => {
       ["1/1 l1", "2/-l2", "/2+two", "/3+more", "3/4 l3", "4/5 l4", "5/6 l5"],
       ["15/16 l15", "16/17 l16", "17/18 l17", "18/-l18", "/19+eighteen", "19/20 l19", "20/21 l20"],
     ]);
-    assert.deepEqual(editHunks("edit", { path: "a", edits: [{ old_text: "l2", new_text: "two" }] }, "l1\nl2"), editHunks("edit", { old_text: "l2", new_text: "two" }, "l1\nl2"));
+    assert.deepEqual(
+      editHunks("edit", { path: "a", edits: [{ old_text: "l2", new_text: "two" }] }, "l1\nl2"),
+      editHunks("edit", { old_text: "l2", new_text: "two" }, "l1\nl2"),
+    );
     assert.deepEqual(
       show(editHunks("edit", { path: "a", edits: [...edits, { old_text: "gone", new_text: "x" }] }, file)).map((h) => h.length),
       [2, 3, 2],

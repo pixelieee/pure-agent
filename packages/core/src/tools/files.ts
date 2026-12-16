@@ -149,7 +149,8 @@ export const edit: Tool<{ path: string; edits?: Replacement[]; old_text?: string
       const found: number[] = [];
       for (let at = content.indexOf(oldT); at >= 0; at = content.indexOf(oldT, at + oldT.length)) found.push(at);
       if (!found.length) throw new ToolError(`${name(i)} not found in ${p}. Read the file and copy the snippet exactly.`);
-      if (found.length > 1 && !e.replace_all) throw new ToolError(`${name(i)} occurs ${found.length} times in ${p}. Add context to make it unique, or set replace_all.`);
+      if (found.length > 1 && !e.replace_all)
+        throw new ToolError(`${name(i)} occurs ${found.length} times in ${p}. Add context to make it unique, or set replace_all.`);
       for (const at of e.replace_all ? found : found.slice(0, 1)) spans.push({ at, end: at + oldT.length, text, i });
       count += e.replace_all ? found.length : 1;
     });
@@ -157,7 +158,8 @@ export const edit: Tool<{ path: string; edits?: Replacement[]; old_text?: string
     let out = "";
     let pos = 0;
     for (const [k, s] of spans.entries()) {
-      if (k > 0 && s.at < spans[k - 1].end) throw new ToolError(`edits[${spans[k - 1].i}] and edits[${s.i}] overlap in ${p}. Merge them into one edit.`);
+      if (k > 0 && s.at < spans[k - 1].end)
+        throw new ToolError(`edits[${spans[k - 1].i}] and edits[${s.i}] overlap in ${p}. Merge them into one edit.`);
       out += content.slice(pos, s.at) + s.text;
       pos = s.end;
     }

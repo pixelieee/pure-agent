@@ -266,16 +266,17 @@ export function editHunks(name: string, input: unknown, before?: string): DiffRo
   const nl = (s: string) => s.replace(/\r\n/g, "\n");
   if (name === "write") return diffHunks(nl(before ?? ""), nl(str(o, "content")));
   const file = nl(before ?? "");
-  const edits = (
-    Array.isArray(o.edits) ? (o.edits as unknown[]) : [o] // older calls carry one flat replacement
-  ).map((e) => {
-    const r = (e && typeof e === "object" ? e : {}) as Record<string, unknown>;
-    return { old: nl(str(r, "old_text")), neu: nl(str(r, "new_text")), all: r.replace_all === true };
-  });
+  const edits = (Array.isArray(o.edits) ? (o.edits as unknown[]) : [o]) // older calls carry one flat replacement
+    .map((e) => {
+      const r = (e && typeof e === "object" ? e : {}) as Record<string, unknown>;
+      return { old: nl(str(r, "old_text")), neu: nl(str(r, "new_text")), all: r.replace_all === true };
+    });
   if (!edits.length) return [];
   if (edits.length > 1) {
     // Several replacements: each found in the file as it was, then shown together.
-    const spans = edits.flatMap(({ old, neu, all }) => (all ? occurrences(file, old) : occurrences(file, old).slice(0, 1)).map((at) => ({ at, end: at + old.length, text: neu })));
+    const spans = edits.flatMap(({ old, neu, all }) =>
+      (all ? occurrences(file, old) : occurrences(file, old).slice(0, 1)).map((at) => ({ at, end: at + old.length, text: neu })),
+    );
     spans.sort((a, b) => a.at - b.at);
     const found = edits.every(({ old }) => occurrences(file, old).length) && spans.every((sp, i) => !i || sp.at >= spans[i - 1].end);
     if (found) return hunksFromLines(replaceLines(file, spans));
@@ -285,7 +286,13 @@ export function editHunks(name: string, input: unknown, before?: string): DiffRo
   if (all && old === neu) return [];
   const at = old ? file.indexOf(old) : -1;
   if (at < 0) return diffHunks(old, neu);
-  if (all) return hunksFromLines(replaceLines(file, occurrences(file, old).map((at) => ({ at, end: at + old.length, text: neu }))));
+  if (all)
+    return hunksFromLines(
+      replaceLines(
+        file,
+        occurrences(file, old).map((at) => ({ at, end: at + old.length, text: neu })),
+      ),
+    );
   const start = file.lastIndexOf("\n", at - 1) + 1;
   const stop = file.indexOf("\n", at + old.length);
   const end = stop < 0 ? file.length : stop;
