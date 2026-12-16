@@ -6,6 +6,11 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `editHunks` shows an edit call's several replacements together, numbered by the file's lines; the old flat form
+  still shows.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

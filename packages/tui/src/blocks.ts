@@ -213,9 +213,18 @@ export function lineDiff(before: string, after: string): DiffLine[] {
   return out;
 }
 
-/** Diff touched lines locally, carrying partial lines across replacements that share a line. */
-function* replaceAllLines(file: string, old: string, neu: string): Generator<DiffLine> {
-  const gaps = file.split(old);
+type Span = { at: number; end: number; text: string };
+
+/** Where each occurrence of `old` is, left to right, without overlaps. */
+function occurrences(file: string, old: string): number[] {
+  const found: number[] = [];
+  for (let at = file.indexOf(old); old && at >= 0; at = file.indexOf(old, at + old.length)) found.push(at);
+  return found;
+}
+
+/** Diff touched lines locally, carrying partial lines across replacements that share a line. Spans are sorted and disjoint. */
+function* replaceLines(file: string, spans: Span[]): Generator<DiffLine> {
+  const gaps = [...spans.map((s, i) => file.slice(i ? spans[i - 1].end : 0, s.at)), file.slice(spans.at(-1)?.end ?? 0)];
   let before = "";
   let after = "";
   for (const [i, gap] of gaps.entries()) {
@@ -231,6 +240,8 @@ function* replaceAllLines(file: string, old: string, neu: string): Generator<Dif
       after += gap;
     }
     if (i === gaps.length - 1) break;
+    const old = file.slice(spans[i].at, spans[i].end);
+    const neu = spans[i].text;
     before += old;
     after += neu;
     // Chained multiline matches can share an unfinished line. Flush their complete lines.
@@ -247,18 +258,34 @@ function* replaceAllLines(file: string, old: string, neu: string): Generator<Dif
 
 /**
  * The change an edit or write call makes, as hunks numbered by the file's lines. `before` is the
- * file before the call; an edit's `old_text` is found in it and shown with 3 lines of context around.
+ * file before the call; an edit's replacements are found in it and shown with 3 lines of context around.
  * Without the file (or when the text is not found) the hunks are numbered from 1.
  */
 export function editHunks(name: string, input: unknown, before?: string): DiffRow[][] {
   const o = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   const nl = (s: string) => s.replace(/\r\n/g, "\n");
   if (name === "write") return diffHunks(nl(before ?? ""), nl(str(o, "content")));
-  const [old, neu, file] = [nl(str(o, "old_text")), nl(str(o, "new_text")), nl(before ?? "")];
-  if (o.replace_all === true && old === neu) return [];
+  const file = nl(before ?? "");
+  const edits = (
+    Array.isArray(o.edits) ? (o.edits as unknown[]) : [o] // older calls carry one flat replacement
+  ).map((e) => {
+    const r = (e && typeof e === "object" ? e : {}) as Record<string, unknown>;
+    return { old: nl(str(r, "old_text")), neu: nl(str(r, "new_text")), all: r.replace_all === true };
+  });
+  if (!edits.length) return [];
+  if (edits.length > 1) {
+    // Several replacements: each found in the file as it was, then shown together.
+    const spans = edits.flatMap(({ old, neu, all }) => (all ? occurrences(file, old) : occurrences(file, old).slice(0, 1)).map((at) => ({ at, end: at + old.length, text: neu })));
+    spans.sort((a, b) => a.at - b.at);
+    const found = edits.every(({ old }) => occurrences(file, old).length) && spans.every((sp, i) => !i || sp.at >= spans[i - 1].end);
+    if (found) return hunksFromLines(replaceLines(file, spans));
+    return edits.flatMap(({ old, neu }) => diffHunks(old, neu));
+  }
+  const { old, neu, all } = edits[0];
+  if (all && old === neu) return [];
   const at = old ? file.indexOf(old) : -1;
   if (at < 0) return diffHunks(old, neu);
-  if (o.replace_all === true) return hunksFromLines(replaceAllLines(file, old, neu));
+  if (all) return hunksFromLines(replaceLines(file, occurrences(file, old).map((at) => ({ at, end: at + old.length, text: neu }))));
   const start = file.lastIndexOf("\n", at - 1) + 1;
   const stop = file.indexOf("\n", at + old.length);
   const end = stop < 0 ? file.length : stop;

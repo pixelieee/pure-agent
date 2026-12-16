@@ -134,7 +134,7 @@ tags = [
         };
       return {
         stop_reason: "tool_use",
-        content: [toolUse("e" + n, "edit", { path: "stats.js", old_text: "[...values].sort()", new_text: "[...values].sort((a, b) => a - b)" })],
+        content: [toolUse("e" + n, "edit", { path: "stats.js", edits: [{ old_text: "[...values].sort()", new_text: "[...values].sort((a, b) => a - b)" }] })],
       };
     });
     const out = tmp();

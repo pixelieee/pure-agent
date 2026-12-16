@@ -6,6 +6,15 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `edit` takes `{ path, edits: [{ old_text, new_text, replace_all? }] }`: several replacements in one file in one
+  call, each matched against the file as it was before the call, applied together or not at all; overlapping ones are
+  refused. An error names the replacement (`edits[1].old_text not found`). A call in the old flat form
+  (`old_text`, `new_text`) now fails input validation; `edit.run` itself still takes it. `editsOf(input)` reads
+  both forms. Measured on seven real fixes with the same model, pure took 49 turns that only continued the previous
+  turn's single edit of the same file; pi, whose edit takes several replacements, took 1.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added
