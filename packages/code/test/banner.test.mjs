@@ -189,6 +189,21 @@ describe("start screen", () => {
     assert.ok(one.some((l) => /│ {2}Tips {4}\/model switch model · \? all shortcuts +│/.test(l)));
   });
 
+  test("the start card warns about a folder that is not a project: home, a root, the system's own", async () => {
+    const os = await import("node:os");
+    const ix = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/index.js"));
+    const win = process.platform === "win32";
+    const home = path.join(os.tmpdir(), "pure-home");
+    const env = { SystemRoot: "C:\\Windows" };
+    const system = win ? "C:\\Windows\\System32" : "/etc/ssh";
+    assert.equal(ix.notAProject(home, env, home), "home folder · cd to a project");
+    assert.equal(ix.notAProject(path.parse(home).root, env, home), "drive root · cd to a project");
+    assert.equal(ix.notAProject(system, env, home), "system folder · cd to a project");
+    assert.equal(ix.notAProject(path.join(home, "app"), env, home), undefined, "a project in the home folder");
+    assert.equal(ix.notAProject(win ? "C:\\WindowsApps" : "/etcetera", env, home), undefined, "a sibling with the same start");
+    if (win) assert.equal(ix.notAProject("c:\\windows\\system32", env, home), "system folder · cd to a project", "in any case");
+  });
+
   test("the start card's tips: how to start in a new folder, shortcuts after; the git branch", async () => {
     const os = await import("node:os");
     const ix = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/index.js"));

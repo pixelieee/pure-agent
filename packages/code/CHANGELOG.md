@@ -10,6 +10,9 @@ Not yet published. The package was called `packages/cli` until #70.
 
 ### Added
 
+- The start card warns, in one line, when pure starts in a folder that is not a project: the home folder, a
+  drive root, or a system folder (a terminal run as administrator opens in `C:\Windows\System32`). Tools reach
+  everything under the starting folder.
 - While a shell command runs, its last lines of output show under it, as they come, instead of only a timer.
   `--json` and `--rpc` carry them as `tool_output` events.
 - `--yolo`: everything runs without asking, protected paths (`.git`, agent and editor config) too, like other
