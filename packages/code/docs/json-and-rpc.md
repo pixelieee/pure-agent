@@ -37,6 +37,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `text` | Live | `delta` | A piece of the model's answer |
 | `model_response` | Durable | `message` | The whole model turn, in the Anthropic Messages format (`content`, `stop_reason`, `usage`) |
 | `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
+| `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. Its `tool_result` still holds what the model gets |
 | `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it |
 | `question_request` | Live | `id`, `questions` | `ask_user` waits for an `answer` (`--rpc` only); `id` is the call's |
 | `hook` | Durable | `event`, `name`, `id`, `block?`, `ask?`, `input?`, `context?`, `failed?` | What a hook did: refused, asked, rewrote the input, added context, or failed |

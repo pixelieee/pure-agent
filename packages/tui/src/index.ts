@@ -24,6 +24,7 @@ export {
   errorBlock,
   interruptNotice,
   lineDiff,
+  liveTail,
   plainText,
   PROSE_MAX,
   safe,

@@ -20,8 +20,8 @@ export const shell: Tool<{ command: string; timeout_seconds?: number }> = {
     },
     required: ["command"],
   },
-  async run({ command, timeout_seconds = 120 }, { exec, signal }) {
-    const r = await exec.exec(command, { timeoutMs: timeout_seconds * 1000, signal });
+  async run({ command, timeout_seconds = 120 }, { exec, signal, output }) {
+    const r = await exec.exec(command, { timeoutMs: timeout_seconds * 1000, signal, ...(output ? { onOutput: output } : {}) });
     const killed = r.killed === "timeout" ? ` (timed out after ${timeout_seconds}s)` : r.killed ? ` (${r.killed})` : "";
     return [
       `Exit code: ${r.exitCode ?? "none"}${killed}`,

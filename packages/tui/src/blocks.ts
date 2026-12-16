@@ -6,7 +6,7 @@ import type { Glyphs } from "./glyphs.js";
 import { highlight } from "./highlight.js";
 import { fit, wrap } from "./layout.js";
 import type { Theme } from "./theme.js";
-import { clusterWidth, graphemes, kinsoku, stringWidth, truncate } from "./width.js";
+import { clusterWidth, graphemes, kinsoku, stripAnsi, stringWidth, truncate } from "./width.js";
 
 /** The theme and glyph tier every block is drawn with. */
 export interface Look {
@@ -164,6 +164,24 @@ export interface ToolCardData {
   ms?: number;
   /** For edit and write: the change as hunks numbered by the file's real lines (see editHunks). */
   hunks?: DiffRow[][];
+  /** While it runs: the output so far (a shell command's stdout and stderr as they come). */
+  live?: string;
+}
+
+/** Rows of live output a running card shows: its last ones. */
+export const LIVE_ROWS = 5;
+
+/**
+ * The last `n` lines of output as a terminal would leave them: escape sequences dropped, and a line rewritten
+ * with carriage returns (a progress bar) shown as it ends. Also how many lines came before them.
+ */
+export function liveTail(text: string, n = LIVE_ROWS): { earlier: number; lines: string[] } {
+  const all = stripAnsi(text)
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((l) => l.split("\r").filter((part) => part !== "").pop() ?? "");
+  while (all.length && all[all.length - 1]?.trim() === "") all.pop();
+  return { earlier: Math.max(0, all.length - n), lines: all.slice(-n) };
 }
 
 const str = (o: Record<string, unknown>, k: string) => (typeof o[k] === "string" ? (o[k] as string) : "");
@@ -350,6 +368,12 @@ export function toolCard(card: ToolCardData, width: number, look: Look, opts: To
     detail = [t.fg("warning", "Denied") + (card.output ? t.fg("muted", ` ${g.separator} ${oneLine(card.output)}`) : "")];
   else if (d.diff && card.state === "ok") {
     detail = diffView(d.diff, Math.max(1, width - 5), look, { lang: extension(d.target) });
+  } else if (card.state === "running" && card.live) {
+    // The end of what it printed so far, muted, so a long command shows it is getting somewhere.
+    const tail = liveTail(card.live);
+    detail = tail.lines.map((l) => t.fg("muted", truncate(safe(l), Math.max(1, width - 5), g.ellipsis)));
+    if (tail.earlier) detail.unshift(t.fg("muted", `${g.ellipsis} ${tail.earlier} earlier line${tail.earlier === 1 ? "" : "s"}`));
+    return [...rows, ...detail.map((r, i) => (i ? "     " : `  ${t.fg("muted", g.result)}  `) + r)];
   } else {
     // Output that holds a unified diff (git diff) gets diff colours.
     const diff = d.detail.some((l) => l.startsWith("@@ "));
