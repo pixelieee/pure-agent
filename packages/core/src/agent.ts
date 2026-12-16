@@ -1679,6 +1679,11 @@ export class Agent {
         });
       };
     };
+    /** ToolContext.output for one call: tool_output events until its result is in. */
+    const finished = new Set<string>();
+    const outputFor = (callId: string) => (text: string) => {
+      if (text && !finished.has(callId)) rt.emit({ type: "tool_output", id: callId, delta: text });
+    };
     const exec = async ({ call, tool, replayed, check }: (typeof batch)[number]) => {
       if (!replayed && rt.signal.aborted) {
         this.record({ type: "tool_result", id: call.id, name: call.name, output: "Cancelled: the user interrupted.", isError: true }, rt);
@@ -1694,12 +1699,13 @@ export class Agent {
         output = nestingError(rt.depth, rt.maxDepth);
       } else
         try {
-          output = checkOutput(await tool.run(call.input, { ...ctx, ask: askFor(call.id) }));
+          output = checkOutput(await tool.run(call.input, { ...ctx, ask: askFor(call.id), output: outputFor(call.id) }));
         } catch (err) {
           isError = true;
           const msg = err instanceof Error ? err.message : String(err);
           output = err instanceof ToolError ? msg : `Tool failed: ${msg}`;
         }
+      finished.add(call.id);
       this.record({ type: "tool_result", id: call.id, name: call.name, output, isError }, rt);
       await post(call, tool, outputText(output), isError);
     };

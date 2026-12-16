@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { LocalExecutor, ToolError, glob, ls, write } from "@pure-agent/core";
+import { Agent, LocalExecutor, ToolError, glob, ls, shell, write } from "@pure-agent/core";
+import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
 
 const IS_WINDOWS = process.platform === "win32";
 const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-local-")));
@@ -129,5 +130,50 @@ describe("links", () => {
       });
     }
     assert.equal(fs.existsSync(at("not-made")), false);
+  });
+});
+
+describe("live output", () => {
+  // A script that prints, waits, then prints to stderr: run by path, so no shell quoting is involved.
+  const script = at("live.js");
+  fs.writeFileSync(script, 'console.log("first"); setTimeout(() => console.error("second"), 400);');
+  const run = `${IS_WINDOWS ? "& " : ""}"${process.execPath}" "${script}"`;
+  const joined = (chunks) => chunks.join("").replace(/\r\n/g, "\n");
+
+  test("exec passes stdout and stderr on as they come; the result keeps them apart", async () => {
+    const seen = [];
+    const start = Date.now();
+    const r = await exec.exec(run, { onOutput: (t) => seen.push({ t, at: Date.now() - start }) });
+    const took = Date.now() - start;
+    assert.equal(joined(seen.map((s) => s.t)), "first\nsecond\n");
+    assert.ok(seen[0].at <= took - 300, `the first line came before the end (${seen[0].at} of ${took} ms)`);
+    assert.deepEqual([r.exitCode, r.stdout.trim(), r.stderr.trim()], [0, "first", "second"]);
+  });
+
+  test("a listener that throws does not fail the command", async () => {
+    const r = await exec.exec(run, {
+      onOutput: () => {
+        throw new Error("display broke");
+      },
+    });
+    assert.deepEqual([r.exitCode, r.stdout.trim()], [0, "first"]);
+  });
+
+  test("the shell tool's output goes out as tool_output events of its call, all before its result", async () => {
+    const reply = (n) => (n === 1 ? { stop_reason: "tool_use", content: [toolUse("c1", "shell", { command: run })] } : { content: [text("ok")] });
+    const agent = new Agent({
+      client: fakeClient(reply),
+      tools: [shell],
+      executor: exec,
+    });
+    const events = [];
+    await agent.run("go", { onEvent: (e) => events.push(e.event) });
+    const outputs = events.filter((e) => e.type === "tool_output");
+    assert.ok(outputs.length >= 2, "one per chunk at least");
+    assert.ok(outputs.every((e) => e.id === "c1"));
+    assert.equal(joined(outputs.map((e) => e.delta)), "first\nsecond\n");
+    const result = events.findIndex((e) => e.type === "tool_result");
+    assert.ok(events.findLastIndex((e) => e.type === "tool_output") < result);
+    assert.ok(!agent.log.some((e) => e.type === "tool_output"), "live only: never logged");
   });
 });

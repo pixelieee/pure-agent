@@ -10,6 +10,8 @@ Not yet published.
 
 ### Added
 
+- A running tool card shows the last five lines of its output so far (`tool_output`), muted, with how many came
+  before; escape sequences are dropped and a line redrawn with `\r` (a progress bar) shows as it ends.
 - The approval prompt shows a hook's reason and, since such a call is asked every time, offers only Yes and No.
 - `QuestionPrompt`: up to four questions with options, a typed answer, and multi-select boxes. Tool
   cards show `ask_user` as `Ask <question>` with the answers under it.

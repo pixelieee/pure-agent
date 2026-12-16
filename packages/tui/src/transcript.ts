@@ -51,6 +51,9 @@ export interface TranscriptOptions {
   paint?: (text: string) => string;
 }
 
+/** Characters of a running call's output kept for its live rows. */
+const LIVE_KEEP = 16_000;
+
 interface Card extends ToolCardData {
   id: string;
   start: number;
@@ -259,6 +262,13 @@ export class Transcript {
         this.flushText();
         this.speaking = false;
         this.cards.push({ id: e.id, name: e.name, input: e.input, state: "running", start: time, hunks: this.hunksOf(e.name, e.input) });
+        return;
+      case "tool_output":
+        // Only the end shows; keep enough of it for the last lines (a line can be long).
+        this.card(e.id, (c) => {
+          const live = (c.live ?? "") + String(e.delta ?? "");
+          c.live = live.length > LIVE_KEEP ? live.slice(-LIVE_KEEP) : live;
+        });
         return;
       case "approval_request":
         // A hook's reason shows in the approval prompt.

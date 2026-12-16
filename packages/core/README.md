@@ -155,6 +155,7 @@ set on the top-level agent:
   short summary; an answer over `maxResultChars` keeps its end.
 - **Usage:** a sub-agent's usage is added to the caller's `RunResult.usage` and listed in `children`.
 - **Events:** `subagent_start` and `subagent_end` bracket its events, also when the sub-agent's run fails (`stopReason: "error"`, with `error` and the usage it had). `ToolContext.depth` says how deep a call is.
+- **Live output:** a tool calls `ToolContext.output(text)` to show what it is producing while it runs; it goes out as `tool_output` live events (never to the model or the log). The shell tool streams stdout and stderr this way, through `Executor.exec`'s `onOutput`.
 
 ### A tool of your own
 
@@ -258,7 +259,7 @@ The file tools keep encoding, BOM, line endings and the final newline, and refus
 
 | Export | What it is |
 |---|---|
-| `Executor` | Where tools act: `cwd`, `platform`, `shell`, `exec`, `resolve`, `readFile`, `writeFile`, `list`, `exists` |
+| `Executor` | Where tools act: `cwd`, `platform`, `shell`, `exec` (with `onOutput` for output as it comes), `resolve`, `readFile`, `writeFile`, `list`, `exists` |
 | `LocalExecutor(cwd, { passSecrets })` | This machine. File access is confined to `cwd`, symlinks included. Shell commands run in bash (PowerShell on Windows) with credential-like variables removed from their environment unless `passSecrets` names them; a timeout or interrupt kills the whole process tree |
 
 `LocalExecutor` confines file tools, not shell commands. It is not a sandbox; see

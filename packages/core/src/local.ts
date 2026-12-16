@@ -4,7 +4,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { ToolError, type DirEntry, type ExecResult, type Executor } from "./types.js";
+import { ToolError, type DirEntry, type ExecOptions, type ExecResult, type Executor } from "./types.js";
 
 const IS_WINDOWS = process.platform === "win32";
 
@@ -311,7 +311,7 @@ export class LocalExecutor implements Executor {
     );
   }
 
-  exec(command: string, opts: { cwd?: string; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<ExecResult> {
+  exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
     const [cmd, args] = IS_WINDOWS
       ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT]]
       : ["/bin/bash", ["-c", command]];
@@ -334,8 +334,24 @@ export class LocalExecutor implements Executor {
       // Decode as a stream: a multi-byte character can be split across two chunks (#116).
       const outText = new StringDecoder("utf8");
       const errText = new StringDecoder("utf8");
-      child.stdout.on("data", (d: Buffer) => (stdout += outText.write(d)));
-      child.stderr.on("data", (d: Buffer) => (stderr += errText.write(d)));
+      const show = (text: string) => {
+        if (!text || done || !opts.onOutput) return;
+        try {
+          opts.onOutput(text);
+        } catch {
+          // Display only: a failing listener never fails the command.
+        }
+      };
+      child.stdout.on("data", (d: Buffer) => {
+        const text = outText.write(d);
+        stdout += text;
+        show(text);
+      });
+      child.stderr.on("data", (d: Buffer) => {
+        const text = errText.write(d);
+        stderr += text;
+        show(text);
+      });
       const finish = (exitCode: number | null, error?: Error) => {
         if (done) return;
         done = true;
