@@ -1,5 +1,6 @@
 // The Pure Agent kernel: one loop. Sample a model turn, run its tool calls, record everything, repeat.
 // Inputs (steer / approve / interrupt) are applied at turn boundaries. No UI, no global state.
+import { randomUUID } from "node:crypto";
 import {
   AnthropicProvider,
   ContextOverflowError,
@@ -85,6 +86,11 @@ export interface AgentOptions {
   model?: string;
   /** Default "high". */
   effort?: Effort;
+  /**
+   * Groups this conversation's requests for the provider's prompt cache (OpenAI's prompt_cache_key). Default: a
+   * random key per agent, kept by fork(), continueWith() and sub-agents, which share the conversation's prefix.
+   */
+  cacheKey?: string;
   /** System prompt. Default: defaultSystemPrompt(executor). */
   system?: string;
   /**
@@ -459,7 +465,8 @@ export class Agent {
   private accepted?: { value: unknown };
 
   constructor(options: AgentOptions = {}) {
-    this.options = options;
+    this.options = options.cacheKey ? options : { ...options, cacheKey: randomUUID() };
+    options = this.options;
     this.name = options.name ?? "agent";
     this.model = options.model ?? DEFAULT_MODEL;
     this.skillSet = [...(options.skills ?? [])];
@@ -1153,6 +1160,7 @@ export class Agent {
       // Given the size contextUsage() counts, the reserve that compaction keeps is left for the reply.
       maxTokens: window ? cap(size ?? { tokens: this.estimate(this.system, messages) }) : maxTokens,
       effort: this.options.effort ?? ("high" as Effort),
+      cacheKey: this.options.cacheKey,
       showThinking: this.options.showThinking !== false,
       fallbacks: this.options.fallbacks !== false,
     };

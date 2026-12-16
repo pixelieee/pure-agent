@@ -6,6 +6,11 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `AgentOptions.cacheKey`, put on every request: by default a random key per agent, kept by `fork()`,
+  `continueWith()` and sub-agents, which share the conversation's prefix.
+
 ### Changed
 
 - `edit` takes `{ path, edits: [{ old_text, new_text, replace_all? }] }`: several replacements in one file in one
