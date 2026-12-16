@@ -46,7 +46,17 @@ describe("cache key", () => {
     assert.deepEqual(f.keys, ["session-1", "session-1"]);
   });
 
-  const req = (cacheKey) => ({ model: "gpt-x", system: "s", messages: [{ role: "user", content: "hi" }], tools: [], maxTokens: 10, effort: "high", showThinking: false, fallbacks: false, cacheKey });
+  const req = (cacheKey) => ({
+    model: "gpt-x",
+    system: "s",
+    messages: [{ role: "user", content: "hi" }],
+    tools: [],
+    maxTokens: 10,
+    effort: "high",
+    showThinking: false,
+    fallbacks: false,
+    cacheKey,
+  });
 
   test("sent as prompt_cache_key to api.openai.com only, at most 64 characters", () => {
     const openai = new ResponsesProvider({ apiKey: "k" });
