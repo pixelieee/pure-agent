@@ -68,6 +68,20 @@ function workspace(t) {
   return { dir, dirs, read, write, run, current, next };
 }
 
+test("commands run through a linked checkout too (#208)", (t) => {
+  const { dir, next } = workspace(t);
+  // A directory link to the copy: a junction on Windows (no privileges needed), a symlink elsewhere.
+  const link = `${dir}-link`;
+  fs.symlinkSync(dir, link, process.platform === "win32" ? "junction" : "dir");
+  t.after(() => fs.rmSync(link, { force: true }));
+  const run = (...args) => execFileSync(process.execPath, ["scripts/release.mjs", ...args], { cwd: link, encoding: "utf8", stdio: "pipe" });
+  // A tag that doesn't match the packages fails, instead of exiting 0 without doing anything.
+  assert.throws(
+    () => run("check", `v${next()}`),
+    (err) => /, not \d/.test(err.stderr),
+  );
+});
+
 test("version, check and notes on a copy of the workspace", (t) => {
   const { read, run, current, next } = workspace(t);
   const version = next();

@@ -187,7 +187,16 @@ function publish(dryRun) {
   }
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === self;
+// Compare real paths: import.meta.url has symlinks and junctions resolved (and, on Windows, the true letter case),
+// process.argv[1] doesn't. Comparing them as given made every command a silent no-op through a linked checkout (#208).
+const realPath = (p) => {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+const isMain = !!process.argv[1] && realPath(process.argv[1]) === realPath(self);
 if (isMain) {
   const [cmd, arg] = process.argv.slice(2);
   if (cmd === "version") setVersion(arg ?? die("usage: release.mjs version <x.y.z>"));
