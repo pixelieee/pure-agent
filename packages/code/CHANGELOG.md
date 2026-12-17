@@ -6,8 +6,13 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ## [Unreleased]
 
+### Added
+
+- A `shell` setting (user file only) picks the shell the `shell` tool runs in.
+
 ### Changed
 
+- On Windows, the `shell` tool runs Git Bash when it is installed, and Windows PowerShell only without it.
 - The `edit` tool takes several replacements in one call (see `@pure-agent/core`); the approval preview shows each
   one, clipped on its own. Hook scripts see `tool_input.edits` in place of `old_text` and `new_text`.
 

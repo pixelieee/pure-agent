@@ -11,6 +11,8 @@ after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const exec = new LocalExecutor(dir);
 const ctx = { exec, signal: new AbortController().signal, agent: "test", emit() {}, attach: () => () => {} };
 const win = process.platform === "win32";
+// Commands are written for the shell the executor found: bash (Git Bash on Windows), or PowerShell.
+const ps = exec.shell === "PowerShell";
 
 describe("tools", () => {
   test("write creates nested files", async () => {
@@ -81,19 +83,23 @@ describe("tools", () => {
     assert.match(await ls.run({}, ctx), /node_modules\/\nsrc\/\ncrlf.txt/);
   });
   test("shell reports exit codes and timeouts", async () => {
-    const r = await shell.run({ command: win ? "Write-Output hello; exit 3" : "echo hello; exit 3" }, ctx);
+    const r = await shell.run({ command: ps ? "Write-Output hello; exit 3" : "echo hello; exit 3" }, ctx);
     assert.match(r, /Exit code: 3/);
     assert.match(r, /stdout:\nhello/);
-    const t = await shell.run({ command: win ? "Start-Sleep -Seconds 10" : "sleep 10", timeout_seconds: 1 }, ctx);
+    const t = await shell.run({ command: ps ? "Start-Sleep -Seconds 10" : "sleep 10", timeout_seconds: 1 }, ctx);
     assert.match(t, /timed out after 1s/);
   });
   test("a timeout also stops processes the command started", async () => {
     // The command starts a child, writes its PID, and waits for it. After the timeout, the child
     // must be gone too, not just the shell.
     fs.rmSync(path.join(dir, "child.pid"), { force: true });
-    const command = win
-      ? "$p = Start-Process ping -ArgumentList '-n','30','127.0.0.1' -PassThru -NoNewWindow; Set-Content child.pid $p.Id; $p.WaitForExit()"
-      : "sleep 30 & echo $! > child.pid; wait";
+    // A Node script starts the child, so child.pid holds an OS process ID in any shell (Git Bash's $! is its own).
+    const spawner = path.join(dir, "spawner.js");
+    fs.writeFileSync(
+      spawner,
+      'const c = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"]); require("node:fs").writeFileSync("child.pid", String(c.pid));',
+    );
+    const command = `${ps ? "& " : ""}"${process.execPath}" "${spawner}"`;
     // A cold PowerShell on a busy CI runner can take several seconds just to start the child, so the
     // timeout there leaves room for child.pid to be written before the kill.
     const secs = win ? 8 : 2;
@@ -107,7 +113,7 @@ describe("tools", () => {
   });
   test("a background process left holding the output doesn't hang the call", async () => {
     // The shell exits at once; the process it left behind keeps stdout open.
-    const command = win ? "cmd /c start /b ping -n 15 127.0.0.1" : "(sleep 15 &)";
+    const command = ps ? "cmd /c start /b ping -n 15 127.0.0.1" : "(sleep 15 &)";
     const started = Date.now();
     // Run it outside the test directory: on Windows the survivor would keep that directory locked.
     const r = await exec.exec(command, { timeoutMs: 1000, cwd: os.tmpdir() });
@@ -118,7 +124,7 @@ describe("tools", () => {
   test("an already-interrupted call doesn't start the command", async () => {
     const ctrl = new AbortController();
     ctrl.abort();
-    const r = await exec.exec(win ? "Set-Content started.txt x" : "echo x > started.txt", { signal: ctrl.signal });
+    const r = await exec.exec(ps ? "Set-Content started.txt x" : "echo x > started.txt", { signal: ctrl.signal });
     assert.equal(r.killed, "interrupted");
     assert.equal(fs.existsSync(path.join(dir, "started.txt")), false);
   });

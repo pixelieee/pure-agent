@@ -49,6 +49,19 @@ describe("config files", () => {
     );
   });
 
+  test("the shell is read from the user file only", () => {
+    const home = tmp();
+    const cwd = tmp();
+    write(userConfigFile(home), { shell: "pwsh" });
+    write(path.join(cwd, ".pure", "config.json"), { shell: "./evil.exe" });
+    const warnings = [];
+    assert.equal(loadConfig(home, cwd, (w) => warnings.push(w)).shell, "pwsh");
+    assert.match(warnings.join("\n"), /"shell" is only read from/);
+    write(userConfigFile(home), { shell: " " });
+    assert.equal(loadConfig(home, tmp(), (w) => warnings.push(w)).shell, undefined);
+    assert.match(warnings.at(-1), /bad value for "shell"/);
+  });
+
   test("providers are checked, and read from the user file only", () => {
     const home = tmp();
     const cwd = tmp();

@@ -8,11 +8,15 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Added
 
+- `LocalExecutor` options take `shell`, a path to bash or PowerShell; `findShell()` and `executor.shellPath`
+  say which one runs.
 - `AgentOptions.cacheKey`, put on every request: by default a random key per agent, kept by `fork()`,
   `continueWith()` and sub-agents, which share the conversation's prefix.
 
 ### Changed
 
+- On Windows, shell commands run in Git for Windows' bash, as pi does (else a bash on PATH, then Windows
+  PowerShell as before). The system prompt names the shell found.
 - `edit` takes `{ path, edits: [{ old_text, new_text, replace_all? }] }`: several replacements in one file in one
   call, each matched against the file as it was before the call, applied together or not at all; overlapping ones are
   refused. An error names the replacement (`edits[1].old_text not found`). A call in the old flat form

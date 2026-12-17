@@ -23,7 +23,7 @@ export {
   type DeferredTools,
 } from "./deferred.js";
 export { HOOK_EVENTS, HOOK_LIMITS, type Hook, type HookEvent, type HookInput, type HookRecord, type HookResult } from "./hooks.js";
-export { LocalExecutor, type LocalExecutorOptions } from "./local.js";
+export { findShell, LocalExecutor, type LocalExecutorOptions, type Shell } from "./local.js";
 export {
   agentsMd,
   renderInstructions,

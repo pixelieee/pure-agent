@@ -27,9 +27,15 @@ ms of each other as one paste, so a pasted newline inserts a line instead of sen
 
 ### Shell commands
 
-The `shell` tool runs Windows PowerShell (`powershell.exe -NoProfile -NonInteractive`), not Git Bash or
-`cmd`. The model is told so in its system prompt. A failing native command's exit code is passed through,
-not flattened to 1. Commands run hidden, without a console window.
+The `shell` tool runs bash, as on Linux and macOS: Git for Windows' bash (`Git\bin\bash.exe` under Program
+Files, or under `%LOCALAPPDATA%\Programs` for a per-user install), else a `bash.exe` on PATH such as MSYS2's or
+Cygwin's. The WSL launcher (`System32\bash.exe`) is skipped: it runs Linux, where the working directory has
+another path. With no bash, commands run in Windows PowerShell (`powershell.exe -NoProfile -NonInteractive`),
+where a failing native command's exit code is passed through, not flattened to 1. The model is told which
+shell it has in its system prompt. Commands run hidden, without a console window.
+
+To choose the shell, set `shell` in `~/.pure/config.json` to a path, or to a name on PATH such as `pwsh`
+([settings](configuration.md)).
 
 ### Keys and paths
 

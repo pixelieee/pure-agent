@@ -311,7 +311,10 @@ const guard = config.repeatGuard === false ? [] : check(() => repeatGuard(config
 // Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
 const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome(), off: () => bypass.on })];
 try {
-  const executor = passEnv.length ? new LocalExecutor(opt.cwd ?? process.cwd(), { passSecrets: passEnv }) : undefined;
+  const executor =
+    passEnv.length || config.shell
+      ? new LocalExecutor(opt.cwd ?? process.cwd(), { ...(passEnv.length ? { passSecrets: passEnv } : {}), ...(config.shell ? { shell: config.shell } : {}) })
+      : undefined;
   session = new AgentSession({
     agent: {
       system,

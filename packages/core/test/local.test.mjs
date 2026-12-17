@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { Agent, LocalExecutor, ToolError, glob, ls, shell, write } from "@pure-agent/core";
+import { Agent, LocalExecutor, ToolError, findShell, glob, ls, shell, write } from "@pure-agent/core";
 import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
 
 const IS_WINDOWS = process.platform === "win32";
@@ -18,7 +18,10 @@ function dirLink(t, target, where) {
   fs.symlinkSync(target, where, IS_WINDOWS ? "junction" : "dir");
   t.after(() => fs.rmSync(where, { force: true }));
 }
-const code = async (command) => (await exec.exec(command)).exitCode;
+const ps = exec.shell === "PowerShell";
+// Windows PowerShell, chosen explicitly: its exit-code handling is tested whichever shell the machine has.
+const powershell = IS_WINDOWS ? new LocalExecutor(dir, { shell: "powershell.exe" }) : undefined;
+const code = async (command, e = powershell) => (await e.exec(command)).exitCode;
 
 describe("exit codes", () => {
   test("a native command's exit code comes through", { skip: !IS_WINDOWS }, async () => {
@@ -36,25 +39,64 @@ describe("exit codes", () => {
   test("output printed before a failure is kept", { skip: !IS_WINDOWS }, async () => {
     fs.mkdirSync(at("listing"), { recursive: true });
     fs.writeFileSync(at("listing", "listed.txt"), "x\n");
-    let r = await exec.exec("Get-ChildItem listing | Select-Object Name,Length; cmd /c exit 4");
+    let r = await powershell.exec("Get-ChildItem listing | Select-Object Name,Length; cmd /c exit 4");
     assert.equal(r.exitCode, 4);
     assert.match(r.stdout, /listed\.txt/);
-    r = await exec.exec("[pscustomobject]@{PureCol=42}; Get-Item -LiteralPath nothing-here-xyz");
+    r = await powershell.exec("[pscustomobject]@{PureCol=42}; Get-Item -LiteralPath nothing-here-xyz");
     assert.equal(r.exitCode, 1);
     assert.match(r.stdout, /PureCol[\s\S]*42/);
   });
 
   test("an unfinished command is still a parse error", { skip: !IS_WINDOWS }, async () => {
-    let r = await exec.exec("Get-Date |");
+    let r = await powershell.exec("Get-Date |");
     assert.equal(r.exitCode, 1);
     assert.match(r.stderr, /empty pipe element/);
-    r = await exec.exec("$x =");
+    r = await powershell.exec("$x =");
     assert.equal(r.exitCode, 1);
     assert.match(r.stderr, /value expression/);
   });
 
-  test("bash exit codes come through", { skip: IS_WINDOWS }, async () => {
-    assert.equal(await code("exit 5"), 5);
+  test("bash exit codes come through", { skip: ps }, async () => {
+    assert.equal(await code("exit 5", exec), 5);
+    assert.equal(await code("false; true", exec), 0);
+    assert.equal(await code("node -e \"process.exit(7)\"", exec), 7);
+  });
+});
+
+describe("which shell", () => {
+  const found = (files, env = {}, onPath) => findShell(env, "win32", () => onPath, (p) => files.includes(p));
+  const gitBash = "C:\\Program Files\\Git\\bin\\bash.exe";
+
+  test("POSIX: /bin/bash", () => {
+    assert.deepEqual(findShell({}, "linux"), { path: "/bin/bash", name: "bash" });
+  });
+
+  test("Windows: Git for Windows' bash first, as pi finds it", () => {
+    assert.deepEqual(found([gitBash], { ProgramFiles: "C:\\Program Files" }, "C:\\msys64\\usr\\bin\\bash.exe"), { path: gitBash, name: "bash" });
+    const user = "C:\\Users\\u\\AppData\\Local\\Programs\\Git\\bin\\bash.exe";
+    assert.deepEqual(found([user], { ProgramFiles: "C:\\Program Files", LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local" }), { path: user, name: "bash" });
+  });
+
+  test("Windows: then a bash on PATH, but not the WSL launcher", () => {
+    assert.deepEqual(found([], {}, "C:\\msys64\\usr\\bin\\bash.exe"), { path: "C:\\msys64\\usr\\bin\\bash.exe", name: "bash" });
+    assert.deepEqual(found([], {}, "C:\\Windows\\System32\\bash.exe"), { path: "powershell.exe", name: "PowerShell" });
+  });
+
+  test("Windows: PowerShell when there is no bash", () => {
+    assert.deepEqual(found([]), { path: "powershell.exe", name: "PowerShell" });
+  });
+
+  test("an explicit shell is used, and named from its program", () => {
+    assert.equal(new LocalExecutor(dir, { shell: "pwsh" }).shell, "PowerShell");
+    assert.equal(new LocalExecutor(dir, { shell: "C:\\tools\\PowerShell.exe" }).shell, "PowerShell");
+    const bash = new LocalExecutor(dir, { shell: "/usr/local/bin/bash" });
+    assert.deepEqual([bash.shell, bash.shellPath], ["bash", "/usr/local/bin/bash"]);
+  });
+
+  test("on this machine, commands run in the shell found", async () => {
+    const r = await exec.exec(ps ? "Write-Output $PSVersionTable.PSEdition" : "echo $BASH_VERSION");
+    assert.equal(r.exitCode, 0);
+    assert.notEqual(r.stdout.trim(), "");
   });
 });
 
@@ -85,7 +127,7 @@ describe("shell environment", () => {
     }
   });
   const show = async (e, vars = Object.keys(names)) => {
-    const cmd = IS_WINDOWS ? `Write-Output "${vars.map((v) => `[$env:${v}]`).join("")}"` : `echo "${vars.map((v) => `[$${v}]`).join("")}"`;
+    const cmd = e.shell === "PowerShell" ? `Write-Output "${vars.map((v) => `[$env:${v}]`).join("")}"` : `echo "${vars.map((v) => `[$${v}]`).join("")}"`;
     return (await e.exec(cmd)).stdout.trim();
   };
 
@@ -137,7 +179,7 @@ describe("live output", () => {
   // A script that prints, waits, then prints to stderr: run by path, so no shell quoting is involved.
   const script = at("live.js");
   fs.writeFileSync(script, 'console.log("first"); setTimeout(() => console.error("second"), 400);');
-  const run = `${IS_WINDOWS ? "& " : ""}"${process.execPath}" "${script}"`;
+  const run = `${ps ? "& " : ""}"${process.execPath}" "${script}"`;
   const joined = (chunks) => chunks.join("").replace(/\r\n/g, "\n");
 
   test("exec passes stdout and stderr on as they come; the result keeps them apart", async () => {
