@@ -204,6 +204,35 @@ describe("start screen", () => {
     if (win) assert.equal(ix.notAProject("c:\\windows\\system32", env, home), "system folder · cd to a project", "in any case");
   });
 
+  test("the folder warning compares real paths: linked home and system folders; Windows' folder in any case (#203)", async () => {
+    const os = await import("node:os");
+    const ix = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/index.js"));
+    const win = process.platform === "win32";
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pure-not-a-project-"));
+    const link = (name) => {
+      fs.mkdirSync(path.join(tmp, "real-" + name, "sub"), { recursive: true });
+      fs.symlinkSync(path.join(tmp, "real-" + name), path.join(tmp, "link-" + name), win ? "junction" : "dir");
+      return [path.join(tmp, "link-" + name), fs.realpathSync.native(path.join(tmp, "link-" + name))];
+    };
+    // LocalExecutor keeps its cwd as fs.realpathSync.native gives it, while home and SystemRoot may be links.
+    const [linkHome, realHome] = link("home");
+    assert.equal(ix.notAProject(realHome, {}, linkHome), "home folder · cd to a project", "home is a link");
+    assert.equal(ix.notAProject(linkHome, {}, realHome), "home folder · cd to a project", "cwd is a link");
+    assert.equal(ix.notAProject(path.join(realHome, "sub"), {}, linkHome), undefined, "a project in the home folder");
+    const [linkSystem, realSystem] = link("system");
+    const sub = path.join(realSystem, "sub");
+    if (win) {
+      assert.equal(ix.notAProject(sub, { SystemRoot: linkSystem }, linkHome), "system folder · cd to a project", "SystemRoot is a link");
+      assert.equal(ix.notAProject(sub, { SYSTEMROOT: realSystem }, linkHome), "system folder · cd to a project", "SYSTEMROOT");
+      assert.equal(ix.notAProject(sub, { SystemRoot: "", WINDIR: realSystem }, linkHome), "system folder · cd to a project", "empty SystemRoot");
+      assert.equal(ix.notAProject(sub, { SystemRoot: "" }, linkHome), undefined, "no Windows folder");
+    }
+    // macOS's /etc is /private/etc; a usr-merged Linux's /bin is /usr/bin.
+    for (const dir of win ? [] : ["/etc", "/bin"].filter((d) => fs.existsSync(d)))
+      assert.equal(ix.notAProject(fs.realpathSync.native(dir), {}, linkHome), "system folder · cd to a project", dir);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
   test("the start card's tips: how to start in a new folder, shortcuts after; the git branch", async () => {
     const os = await import("node:os");
     const ix = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/index.js"));

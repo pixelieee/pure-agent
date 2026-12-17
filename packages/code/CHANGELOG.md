@@ -16,6 +16,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `/model <provider>/<id>` to another provider, and the rebuild after `/provider` or first-run setup, lost the
   notices waiting for the next turn (`/review` findings, a changed skill set), as a same-provider switch did
   before #199 (#202).
+- The start card's folder warning compares real paths, as the working folder is held: it now warns in macOS's
+  `/etc` (`/private/etc`), a usr-merged Linux's `/bin`, `/sbin` and `/lib`, and a home or Windows folder reached
+  through a symlink, junction or 8.3 short name. On Windows, `SystemRoot` and `windir` are read in any case, and
+  an empty one is skipped (#203).
 
 ## [0.1.0] - 2026-12-17
 
