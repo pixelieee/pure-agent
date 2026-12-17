@@ -59,6 +59,13 @@ approval prompts shown back to back.
   real timing.
 - The session log has each model response's `id` removed. Nothing else in it was edited.
 
+## Adding eval results
+
+The page makes no performance or comparison claims. When the eval runs are published, their result goes in a
+`<section>` between the player and "Try it on your own code" in both `index.html` files, where a comment marks
+the place: tokens per solved task and pass rate, same model for every agent, each figure linking to the published
+trajectories. The section takes the home page's `.code` and `.features` styles and needs no new CSS.
+
 ## Making a new one
 
 ```sh
