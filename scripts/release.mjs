@@ -187,7 +187,14 @@ function publish(dryRun) {
   }
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === self;
+const real = (p) => {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+const isMain = Boolean(process.argv[1]) && real(process.argv[1]) === real(self);
 if (isMain) {
   const [cmd, arg] = process.argv.slice(2);
   if (cmd === "version") setVersion(arg ?? die("usage: release.mjs version <x.y.z>"));
