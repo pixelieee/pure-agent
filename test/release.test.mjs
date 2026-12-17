@@ -194,3 +194,20 @@ test("publish proceeds only when npm view confirms the version is missing", (t) 
     assert.deepEqual(calls(), ["view"]);
   }
 });
+
+test("CLI runs when invoked through a symlinked or junctioned path (#208)", (t) => {
+  const { dir, next } = workspace(t);
+  const realDir = fs.realpathSync.native(dir);
+  const linkBase = fs.mkdtempSync(path.join(os.tmpdir(), "pure-release-link-"));
+  t.after(() => fs.rmSync(linkBase, { recursive: true, force: true }));
+  const linkDir = path.join(linkBase, "repo");
+  fs.symlinkSync(realDir, linkDir, process.platform === "win32" ? "junction" : "dir");
+  const bad = next();
+  assert.throws(
+    () => execFileSync(process.execPath, ["scripts/release.mjs", "check", `v${bad}`], { cwd: linkDir, encoding: "utf8", stdio: "pipe" }),
+    (err) => err.stderr.includes(`not ${bad}`),
+  );
+  const script = path.join(linkDir, "scripts", "release.mjs");
+  const order = execFileSync(process.execPath, [script, "order"], { cwd: realDir, encoding: "utf8", stdio: "pipe" });
+  assert.deepEqual(order.trim().split("\n").slice(0, 2), ["@pure-agent/ai", "@pure-agent/core"]);
+});
