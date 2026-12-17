@@ -135,7 +135,8 @@ export interface Shell {
   name: "bash" | "PowerShell";
 }
 
-const isPowerShell = (p: string) => /^(pwsh|powershell)(\.exe)?$/i.test(path.basename(p));
+// path.win32.basename splits on both / and \, so a Windows path names its program on any platform.
+const isPowerShell = (p: string) => /^(pwsh|powershell)(\.exe)?$/i.test(path.win32.basename(p));
 const shellAt = (p: string): Shell => ({ path: p, name: isPowerShell(p) ? "PowerShell" : "bash" });
 
 /** The first match of `where <exe>` that exists (Windows), as pi looks a program up. */

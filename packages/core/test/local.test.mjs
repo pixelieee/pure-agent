@@ -137,7 +137,7 @@ describe("shell environment", () => {
   });
   const show = async (e, vars = Object.keys(names)) => {
     const cmd =
-      e.shell === "PowerShell" ? `Write-Output "${vars.map((v) => `[$env:${v}]`).join("")}"` : `echo "${vars.map((v) => `[${v}]`).join("")}"`;
+      e.shell === "PowerShell" ? `Write-Output "${vars.map((v) => `[$env:${v}]`).join("")}"` : `echo "${vars.map((v) => `[$${v}]`).join("")}"`;
     return (await e.exec(cmd)).stdout.trim();
   };
 
