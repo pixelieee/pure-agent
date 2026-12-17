@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { stubServer } from "../../../test/helpers.mjs";
 import { runJson } from "../dist/modes/json.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { SessionStore } from "../dist/session/store.js";
@@ -241,6 +242,30 @@ describe("AgentSession", () => {
     assert.throws(() => session.switchModel("openai/"), /which model\?/);
     assert.throws(() => session.switchModel("openai-compatible/x"), /needs OPENAI_BASE_URL/);
     assert.equal(session.providerName, "openai");
+  });
+
+  test("switching provider, or to a fresh one, keeps the notices waiting for the next turn (#202)", async () => {
+    const chunk = (d, extra = {}) => ({ id: "c", object: "chat.completion.chunk", model: "m", choices: [{ index: 0, delta: d, ...extra }] });
+    const stub = await stubServer(() => ({ sse: [chunk({ content: "ok" }), chunk({}, { finish_reason: "stop" }), "[DONE]"] }));
+    try {
+      const { session } = make({ providers: { local: { api: "chat", baseURL: stub.url } } });
+      await session.agent.run("one");
+      session.agent.notice("found by /review", "review");
+      session.switchModel("local/qwen3");
+      session.agent.notice("queued after the switch", "test");
+      session.switchModel("local/qwen3-v2", true);
+      await session.agent.run("two");
+      const [req] = stub.requests;
+      assert.equal(req.body.model, "qwen3-v2");
+      const sent = JSON.stringify(req.body.messages);
+      assert.match(sent, /<notice source=\\"review\\">\\nfound by \/review/, "queued before the provider switch");
+      assert.match(sent, /<notice source=\\"test\\">\\nqueued after the switch/, "queued before the fresh rebuild");
+      assert.match(sent, /"one"/, "the same conversation");
+      session.switchModel("anthropic/claude-x");
+      assert.equal(session.agent.provider.name, "anthropic", "not the previous provider");
+    } finally {
+      await stub.close();
+    }
   });
 
   test("reset starts a new saved session; resume loads one and draws it once", async () => {
