@@ -313,7 +313,10 @@ const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: c
 try {
   const executor =
     passEnv.length || config.shell
-      ? new LocalExecutor(opt.cwd ?? process.cwd(), { ...(passEnv.length ? { passSecrets: passEnv } : {}), ...(config.shell ? { shell: config.shell } : {}) })
+      ? new LocalExecutor(opt.cwd ?? process.cwd(), {
+          ...(passEnv.length ? { passSecrets: passEnv } : {}),
+          ...(config.shell ? { shell: config.shell } : {}),
+        })
       : undefined;
   session = new AgentSession({
     agent: {

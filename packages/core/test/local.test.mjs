@@ -59,12 +59,18 @@ describe("exit codes", () => {
   test("bash exit codes come through", { skip: ps }, async () => {
     assert.equal(await code("exit 5", exec), 5);
     assert.equal(await code("false; true", exec), 0);
-    assert.equal(await code("node -e \"process.exit(7)\"", exec), 7);
+    assert.equal(await code('node -e "process.exit(7)"', exec), 7);
   });
 });
 
 describe("which shell", () => {
-  const found = (files, env = {}, onPath) => findShell(env, "win32", () => onPath, (p) => files.includes(p));
+  const found = (files, env = {}, onPath) =>
+    findShell(
+      env,
+      "win32",
+      () => onPath,
+      (p) => files.includes(p),
+    );
   const gitBash = "C:\\Program Files\\Git\\bin\\bash.exe";
 
   test("POSIX: /bin/bash", () => {
@@ -74,7 +80,10 @@ describe("which shell", () => {
   test("Windows: Git for Windows' bash first, as pi finds it", () => {
     assert.deepEqual(found([gitBash], { ProgramFiles: "C:\\Program Files" }, "C:\\msys64\\usr\\bin\\bash.exe"), { path: gitBash, name: "bash" });
     const user = "C:\\Users\\u\\AppData\\Local\\Programs\\Git\\bin\\bash.exe";
-    assert.deepEqual(found([user], { ProgramFiles: "C:\\Program Files", LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local" }), { path: user, name: "bash" });
+    assert.deepEqual(found([user], { ProgramFiles: "C:\\Program Files", LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local" }), {
+      path: user,
+      name: "bash",
+    });
   });
 
   test("Windows: then a bash on PATH, but not the WSL launcher", () => {
@@ -127,7 +136,8 @@ describe("shell environment", () => {
     }
   });
   const show = async (e, vars = Object.keys(names)) => {
-    const cmd = e.shell === "PowerShell" ? `Write-Output "${vars.map((v) => `[$env:${v}]`).join("")}"` : `echo "${vars.map((v) => `[$${v}]`).join("")}"`;
+    const cmd =
+      e.shell === "PowerShell" ? `Write-Output "${vars.map((v) => `[$env:${v}]`).join("")}"` : `echo "${vars.map((v) => `[${v}]`).join("")}"`;
     return (await e.exec(cmd)).stdout.trim();
   };
 

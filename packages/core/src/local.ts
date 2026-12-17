@@ -149,7 +149,12 @@ function onPath(exe: string): string | undefined {
  * Program Files, then a bash.exe on PATH (MSYS2, Cygwin), then Windows PowerShell. The WSL launcher
  * (System32\bash.exe) is skipped: it runs Linux, where the working directory has another path.
  */
-export function findShell(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, lookup = onPath, exists = fs.existsSync): Shell {
+export function findShell(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  lookup = onPath,
+  exists = fs.existsSync,
+): Shell {
   if (platform !== "win32") return { path: "/bin/bash", name: "bash" };
   const installed = [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, "Programs")]
     .filter((d): d is string => !!d)
@@ -357,7 +362,9 @@ export class LocalExecutor implements Executor {
 
   exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
     const [cmd, args] =
-      this.shell === "PowerShell" ? [this.shellPath, ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT]] : [this.shellPath, ["-c", command]];
+      this.shell === "PowerShell"
+        ? [this.shellPath, ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT]]
+        : [this.shellPath, ["-c", command]];
     if (opts.signal?.aborted) return Promise.resolve({ stdout: "", stderr: "", exitCode: null, killed: "interrupted" });
     return new Promise((resolve) => {
       const child = spawn(cmd, args, {
