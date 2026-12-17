@@ -224,11 +224,7 @@ describe("start screen", () => {
     if (win) {
       assert.equal(ix.notAProject(sub, { SystemRoot: linkSystem }, linkHome), "system folder · cd to a project", "SystemRoot is a link");
       assert.equal(ix.notAProject(sub, { SYSTEMROOT: realSystem }, linkHome), "system folder · cd to a project", "SYSTEMROOT");
-      assert.equal(
-        ix.notAProject(sub, { SystemRoot: "", WINDIR: realSystem }, linkHome),
-        "system folder · cd to a project",
-        "empty SystemRoot",
-      );
+      assert.equal(ix.notAProject(sub, { SystemRoot: "", WINDIR: realSystem }, linkHome), "system folder · cd to a project", "empty SystemRoot");
       assert.equal(ix.notAProject(sub, { SystemRoot: "" }, linkHome), undefined, "no Windows folder");
     }
     // macOS's /etc is /private/etc; a usr-merged Linux's /bin is /usr/bin.
