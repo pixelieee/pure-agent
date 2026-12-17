@@ -11,6 +11,13 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - The `edit` tool takes several replacements in one call (see `@pure-agent/core`); the approval preview shows each
   one, clipped on its own. Hook scripts see `tool_input.edits` in place of `old_text` and `new_text`.
 
+### Fixed
+
+- The start card's folder warning compares real paths, as the working folder is held: it now warns in macOS's
+  `/etc` (`/private/etc`), a usr-merged Linux's `/bin`, `/sbin` and `/lib`, and a home or Windows folder reached
+  through a symlink, junction or 8.3 short name. On Windows, `SystemRoot` and `windir` are read in any case, and
+  an empty one is skipped (#203).
+
 ## [0.1.0] - 2026-12-17
 
 The package was called `packages/cli` until #70.

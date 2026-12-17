@@ -87,17 +87,39 @@ export function startExtras(sessions: { id: string; title: string; updated: numb
 const POSIX_SYSTEM = ["/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/sbin", "/sys", "/System"];
 
 /**
+ * A path as the executor holds its cwd: symlinks, junctions and 8.3 short names resolved (macOS's /etc is
+ * /private/etc, a usr-merged /bin is /usr/bin). A path that does not exist stays as given, made absolute.
+ */
+function realPath(dir: string): string {
+  try {
+    return fs.realpathSync.native(dir);
+  } catch {
+    return path.resolve(dir);
+  }
+}
+
+/** Windows' own folder: SystemRoot, else windir, in any case (a plain object is not case-insensitive like process.env); empty is unset. */
+function windowsFolder(env: Record<string, string | undefined>): string | undefined {
+  const vars = Object.entries(env);
+  for (const name of ["systemroot", "windir"]) {
+    const value = vars.find(([k, v]) => k.toLowerCase() === name && v)?.[1];
+    if (value) return value;
+  }
+  return undefined;
+}
+
+/**
  * A folder that is not a project, which the start card warns about: the home folder, a drive or filesystem root,
  * or the system's own folders (Windows' folder, as a terminal run as administrator opens in System32). Tools
  * reach everything under the folder pure starts in, and that is too much here.
  */
 export function notAProject(cwd: string, env: Record<string, string | undefined> = process.env, home = os.homedir()): string | undefined {
-  const key = (dir: string) => (process.platform === "win32" ? path.resolve(dir).toLowerCase() : path.resolve(dir));
+  const key = (dir: string) => (process.platform === "win32" ? realPath(dir).toLowerCase() : realPath(dir));
   const p = key(cwd);
   const under = (dir: string) => p === key(dir) || p.startsWith(key(dir).replace(/[\\/]+$/, "") + path.sep);
   if (p === key(home)) return "home folder · cd to a project";
   if (p === key(path.parse(p).root)) return "drive root · cd to a project";
-  const system = process.platform === "win32" ? [env.SystemRoot ?? env.windir ?? ""].filter(Boolean) : POSIX_SYSTEM;
+  const system = process.platform === "win32" ? [windowsFolder(env)].filter((d) => d !== undefined) : POSIX_SYSTEM;
   if (system.some(under)) return "system folder · cd to a project";
   return undefined;
 }
