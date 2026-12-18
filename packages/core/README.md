@@ -262,7 +262,7 @@ The file tools keep encoding, BOM, line endings and the final newline, and refus
 | Export | What it is |
 |---|---|
 | `Executor` | Where tools act: `cwd`, `platform`, `shell`, `exec` (with `onOutput` for output as it comes), `resolve`, `readFile`, `writeFile`, `list`, `exists` |
-| `LocalExecutor(cwd, { passSecrets })` | This machine. File access is confined to `cwd`, symlinks included. Shell commands run in bash (PowerShell on Windows) with credential-like variables removed from their environment unless `passSecrets` names them; a timeout or interrupt kills the whole process tree |
+| `LocalExecutor(cwd, { passSecrets, shell })` | This machine. File access is confined to `cwd`, symlinks included. Shell commands run in bash (on Windows Git Bash, else Windows PowerShell; `shell` picks another) with credential-like variables removed from their environment unless `passSecrets` names them; a timeout or interrupt kills the whole process tree |
 
 `LocalExecutor` confines file tools, not shell commands. It is not a sandbox; see
 [Permissions and security](../code/docs/permissions-and-security.md). For isolation, implement `Executor`

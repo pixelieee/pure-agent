@@ -28,7 +28,7 @@ A <notice source="..."> block in a user message is context from this environment
 |---|---|---|
 | `You are a coding agent. You work through tools.` | Fixed | Says what the model is for and that it acts only through tool calls |
 | `Working directory:` | The directory pure runs in (`--cwd`) | Relative paths in tool calls resolve against it; the model cannot know it otherwise |
-| `Platform:` / `shell:` | `Windows` and `PowerShell`, or `POSIX` and `bash` | Decides which commands the `shell` tool accepts |
+| `Platform:` / `shell:` | `Windows` or `POSIX`, and `bash` (or `PowerShell` on Windows without bash, or as set by `shell`) | Decides which commands the `shell` tool accepts |
 | `Be concise.` | Fixed | The only style line |
 | `A <notice …>` line | Fixed | Tells the model that notice blocks (below) come from pure and your configuration, not from you |
 

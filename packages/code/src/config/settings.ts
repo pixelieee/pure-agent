@@ -35,6 +35,11 @@ export interface PureConfig {
   repeatGuard?: false | { notices?: number[]; stopAt?: number | false; exempt?: string[]; resetAfter?: string[] };
   /** More names protected at any depth (session/protected-paths.ts); they add to the built-in list. User file only. */
   protectedPaths?: string[];
+  /**
+   * The shell the `shell` tool runs in: a path to bash or PowerShell, or the name of one on PATH ("pwsh").
+   * By default bash; on Windows, Git for Windows' bash, else Windows PowerShell. User file only.
+   */
+  shell?: string;
   /** Compaction: `auto` (default true) compacts before a request past the window less `reserveTokens`. */
   compaction?: { auto?: boolean; reserveTokens?: number };
 }
@@ -81,6 +86,7 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
             ? x === false || Number.isInteger(x)
             : (k === "exempt" || k === "resetAfter") && Array.isArray(x) && x.every((n) => typeof n === "string"),
       )),
+  shell: (v) => typeof v === "string" && v.trim().length > 0,
   compaction: (v) =>
     isObject(v) &&
     Object.entries(v).every(([k, x]) =>
@@ -118,12 +124,13 @@ export function readConfig(file: string, warn: (msg: string) => void = () => {})
 
 /**
  * The user file, then the project file over it. Providers come from the user file only: a project's could
- * send the user's keys to a host of its choosing.
+ * send the user's keys to a host of its choosing. So does the shell: a project's could run its own program.
  */
 export function loadConfig(home: string, cwd: string, warn: (msg: string) => void = () => {}): PureConfig {
   const project = readConfig(projectConfigFile(cwd), warn);
-  // A project's file can't point the user's keys elsewhere, or lift the protection of its own config.
-  for (const key of ["providers", "protectedPaths"] as const)
+  // A project's file can't point the user's keys elsewhere, lift the protection of its own config, or pick
+  // the program every command runs through.
+  for (const key of ["providers", "protectedPaths", "shell"] as const)
     if (project[key]) {
       warn(`${projectConfigFile(cwd)}: "${key}" is only read from ${userConfigFile(home)}, ignored`);
       delete project[key];

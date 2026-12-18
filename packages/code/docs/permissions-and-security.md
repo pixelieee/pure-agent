@@ -109,8 +109,8 @@ check that file, and check the mode on the status line when the session starts. 
   (`ls`, `glob`, `grep`) do not descend into links.
 - FIFOs, sockets and devices are not read.
 
-**Shell commands are not confined.** They run as you, with `/bin/bash` (Linux, macOS) or Windows
-PowerShell (Windows), starting in the working directory. A command can read and write anywhere you can,
+**Shell commands are not confined.** They run as you, in bash (on Windows Git Bash, or Windows PowerShell
+where there is no bash; see [Windows](windows-and-terminals.md#shell-commands)), starting in the working directory. A command can read and write anywhere you can,
 use the network, and start other programs. The approval prompt is the control: read each command before
 you allow it, and be careful with `--allow exec`, `--yes` and `auto` mode.
 

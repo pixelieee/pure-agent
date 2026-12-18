@@ -121,7 +121,51 @@ export interface LocalExecutorOptions {
    * this, pass your own: `new Agent({ executor: new LocalExecutor(cwd, { passSecrets: ["GH_TOKEN"] }) })`.
    */
   passSecrets?: boolean | string[];
+  /**
+   * The shell commands run in: a path to bash or PowerShell (`pwsh`, `powershell`), or the name of one on
+   * PATH. By default bash; on Windows, Git for Windows' bash, and Windows PowerShell where there is none
+   * (see findShell).
+   */
+  shell?: string;
 }
+
+/** A shell exec() runs commands in: its executable, and its name as the model is told it. */
+export interface Shell {
+  path: string;
+  name: "bash" | "PowerShell";
+}
+
+// path.win32.basename splits on both / and \, so a Windows path names its program on any platform.
+const isPowerShell = (p: string) => /^(pwsh|powershell)(\.exe)?$/i.test(path.win32.basename(p));
+const shellAt = (p: string): Shell => ({ path: p, name: isPowerShell(p) ? "PowerShell" : "bash" });
+
+/** The first match of `where <exe>` that exists (Windows), as pi looks a program up. */
+function onPath(exe: string): string | undefined {
+  const r = spawnSync("where", [exe], { encoding: "utf8", timeout: 5000, windowsHide: true });
+  return r.status === 0 ? r.stdout.split(/\r?\n/).find((p) => p && fs.existsSync(p)) : undefined;
+}
+
+/**
+ * The shell for this machine, found as pi finds it. POSIX: /bin/bash. Windows: Git for Windows' bash in
+ * Program Files, then a bash.exe on PATH (MSYS2, Cygwin), then Windows PowerShell. The WSL launcher
+ * (System32\bash.exe) is skipped: it runs Linux, where the working directory has another path.
+ */
+export function findShell(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  lookup = onPath,
+  exists = fs.existsSync,
+): Shell {
+  if (platform !== "win32") return { path: "/bin/bash", name: "bash" };
+  const installed = [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, "Programs")]
+    .filter((d): d is string => !!d)
+    .map((d) => path.win32.join(d, "Git", "bin", "bash.exe"));
+  const wsl = (p: string) => /\\windows\\(system32|sysnative)\\bash\.exe$/i.test(p);
+  const bash = installed.find((p) => exists(p)) ?? [lookup("bash.exe")].find((p): p is string => !!p && !wsl(p));
+  return bash ? { path: bash, name: "bash" } : { path: "powershell.exe", name: "PowerShell" };
+}
+
+let machineShell: Shell | undefined;
 
 function childEnv(pass: boolean | string[] = false): NodeJS.ProcessEnv | undefined {
   if (pass === true) return undefined; // spawn's default: process.env as it is
@@ -154,7 +198,10 @@ function isOutside(root: string, target: string): boolean {
 export class LocalExecutor implements Executor {
   readonly cwd: string;
   readonly platform = IS_WINDOWS ? ("win32" as const) : ("posix" as const);
-  readonly shell = IS_WINDOWS ? "PowerShell" : "bash";
+  /** The shell's name, as the model is told it: "bash" or "PowerShell". */
+  readonly shell: "bash" | "PowerShell";
+  /** The shell's executable. */
+  readonly shellPath: string;
 
   private readonly passSecrets: boolean | string[];
 
@@ -164,6 +211,9 @@ export class LocalExecutor implements Executor {
    */
   constructor(cwd: string = process.cwd(), options: LocalExecutorOptions = {}) {
     this.passSecrets = options.passSecrets ?? false;
+    const shell = options.shell ? shellAt(options.shell) : (machineShell ??= findShell());
+    this.shell = shell.name;
+    this.shellPath = shell.path;
     // The native realpath, like fsp.realpath in resolve(): on Windows the JS one keeps 8.3 short
     // names (C:\Users\RUNNER~1) while the native one expands them, so the two never compare equal.
     this.cwd = fs.realpathSync.native(cwd);
@@ -312,9 +362,10 @@ export class LocalExecutor implements Executor {
   }
 
   exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
-    const [cmd, args] = IS_WINDOWS
-      ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT]]
-      : ["/bin/bash", ["-c", command]];
+    const [cmd, args] =
+      this.shell === "PowerShell"
+        ? [this.shellPath, ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT]]
+        : [this.shellPath, ["-c", command]];
     if (opts.signal?.aborted) return Promise.resolve({ stdout: "", stderr: "", exitCode: null, killed: "interrupted" });
     return new Promise((resolve) => {
       const child = spawn(cmd, args, {
