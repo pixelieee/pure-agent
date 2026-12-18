@@ -89,15 +89,53 @@ describe("which shell", () => {
   test("Windows: then a bash on PATH, but not the WSL launcher", () => {
     assert.deepEqual(found([], {}, "C:\\msys64\\usr\\bin\\bash.exe"), { path: "C:\\msys64\\usr\\bin\\bash.exe", name: "bash" });
     assert.deepEqual(found([], {}, "C:\\Windows\\System32\\bash.exe"), { path: "powershell.exe", name: "PowerShell" });
+    assert.deepEqual(found([], {}, ["C:\\Windows\\System32\\bash.exe", "C:\\msys64\\usr\\bin\\bash.exe"]), {
+      path: "C:\\msys64\\usr\\bin\\bash.exe",
+      name: "bash",
+    });
+  });
+
+  test("Windows: scans env PATH in order, skipping WSL and relative entries, with case-insensitive env keys", () => {
+    const msys = "C:\\msys64\\usr\\bin\\bash.exe";
+    const wsl = "C:\\Windows\\System32\\bash.exe";
+    const customWsl = "D:\\WinNT\\System32\\bash.exe";
+    const quotedGit = "C:\\Tools\\Git\\usr\\bin\\bash.exe";
+    const exists = (files) => (p) => files.includes(p);
+    const pathEnv = { Path: ".;\\Program Files\\Git\\bin;C:\\Windows\\System32;C:\\msys64\\usr\\bin" };
+    assert.deepEqual(findShell(pathEnv, "win32", undefined, exists([".\\bash.exe", "\\Program Files\\Git\\bin\\bash.exe", wsl, msys])), {
+      path: msys,
+      name: "bash",
+    });
+    const customEnv = { SystemRoot: "D:\\WinNT", PATH: '"C:\\Program Files\\Git\\bin;extra";D:/WinNT/System32;"C:\\Tools\\Git\\usr\\bin"' };
+    assert.deepEqual(findShell(customEnv, "win32", undefined, exists([gitBash, customWsl, quotedGit])), { path: quotedGit, name: "bash" });
+    assert.deepEqual(findShell({ PROGRAMFILES: "C:\\Program Files" }, "win32", undefined, exists([gitBash])), { path: gitBash, name: "bash" });
+  });
+
+  test("Windows: never picks up a bash.exe in the working directory", { skip: !IS_WINDOWS }, () => {
+    const decoyDir = fs.mkdtempSync(path.join(os.tmpdir(), "pure-shell-cwd-"));
+    const prev = process.cwd();
+    try {
+      fs.writeFileSync(path.join(decoyDir, "bash.exe"), "decoy");
+      process.chdir(decoyDir);
+      const result = findShell({ ProgramFiles: path.join(decoyDir, "none"), LOCALAPPDATA: path.join(decoyDir, "none"), PATH: "" }, "win32");
+      assert.deepEqual(result, { path: "powershell.exe", name: "PowerShell" });
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(decoyDir, { recursive: true, force: true });
+    }
   });
 
   test("Windows: PowerShell when there is no bash", () => {
     assert.deepEqual(found([]), { path: "powershell.exe", name: "PowerShell" });
   });
 
-  test("an explicit shell is used, and named from its program", () => {
+  test("an explicit shell is used, trimmed, and named from its program", () => {
     assert.equal(new LocalExecutor(dir, { shell: "pwsh" }).shell, "PowerShell");
     assert.equal(new LocalExecutor(dir, { shell: "C:\\tools\\PowerShell.exe" }).shell, "PowerShell");
+    const trimmed = new LocalExecutor(dir, { shell: "  pwsh  " });
+    assert.deepEqual([trimmed.shell, trimmed.shellPath], ["PowerShell", "pwsh"]);
+    const blank = new LocalExecutor(dir, { shell: "   " });
+    assert.deepEqual([blank.shell, blank.shellPath], [exec.shell, exec.shellPath]);
     const bash = new LocalExecutor(dir, { shell: "/usr/local/bin/bash" });
     assert.deepEqual([bash.shell, bash.shellPath], ["bash", "/usr/local/bin/bash"]);
   });
