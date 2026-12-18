@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1012" media="(prefers-color-scheme: dark)">
+  <title>Pure Agent — 修好一个失败的测试</title>
+  <meta name="description" content="一段未经剪辑的 pure 会话：跑测试、读代码、修 bug、再验证修复。">
+  <link rel="canonical" href="https://pure-agent.dev/zh/demo/">
+  <link rel="alternate" hreflang="en" href="https://pure-agent.dev/demo/">
+  <link rel="alternate" hreflang="zh-CN" href="https://pure-agent.dev/zh/demo/">
+  <link rel="alternate" hreflang="x-default" href="https://pure-agent.dev/demo/">
+  <meta property="og:title" content="Pure Agent — 修好一个失败的测试">
+  <meta property="og:description" content="一段未经剪辑的 pure 会话：跑测试、读代码、修 bug、再验证修复。">
+  <meta property="og:url" content="https://pure-agent.dev/zh/demo/">
+  <meta property="og:image" content="https://pure-agent.dev/demo/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="../../favicon.ico" sizes="16x16 24x24 32x32 48x48 64x64 128x128 256x256">
+  <link rel="stylesheet" href="../../site.css">
+  <link rel="stylesheet" href="../../demo/demo.css">
+</head>
+<body>
+  <div class="wrap wide">
+    <header>
+      <a class="brand" href="../"><img src="../../assets/pixel-portrait-mature-96.png" srcset="../../assets/pixel-portrait-mature-96.png 96w, ../../assets/pixel-portrait-mature-192.png 192w" sizes="28px" width="28" height="28" alt="">Pure Agent</a>
+      <nav>
+        <a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/index.md">文档（英文）</a>
+        <a href="https://github.com/pixelieee/pure-agent/releases">更新日志</a>
+        <a href="https://github.com/pixelieee/pure-agent">GitHub</a>
+        <a href="../../demo/" lang="en" hreflang="en">English</a>
+      </nav>
+    </header>
+    <main>
+      <div class="intro">
+        <h1>修好一个失败的测试</h1>
+        <p class="lead">一段未经剪辑的 <code>pure</code> 会话，在一个小项目上进行。它跑测试、读代码、改代码，再验证修复。输入任务之后，唯一按下的键是每次审批时的 <kbd>y</kbd>。</p>
+      </div>
+      <figure class="player" data-src="../../demo/fix-a-failing-test.json" data-state="paused">
+        <div class="term"><div class="screen" role="img" aria-label="pure 在终端中运行的录像"></div></div>
+        <div class="controls"><button type="button" data-toggle data-play="播放" data-pause="暂停" data-replay="重播">播放</button><input type="range" min="0" value="0" aria-label="进度"><output>0:00 / 0:46</output></div>
+        <figcaption>2026 年 12 月 17 日录制于 Windows 伪终端：Pure Code v0.1.0，模型 deepseek-v4-pro，effort high，经由一个 OpenAI 兼容接口。超过 2 秒的停顿缩短为 2 秒，其余按真实速度播放。<a href="../../demo/fix-a-failing-test.cast">录像</a> · <a href="../../demo/fix-a-failing-test.jsonl">会话日志</a> · <a href="https://github.com/pixelieee/pure-agent/tree/main/docs/demo#readme">录制方法（英文）</a></figcaption>
+      </figure>
+      <!-- Cost per solved task goes here, as a <section> before "next", once the eval runs and their trajectories are published (see demo/README.md). -->
+      <section class="next">
+        <h2>在你自己的代码上试试</h2>
+        <div class="cmd"><code><span class="d" aria-hidden="true">$ </span>npm install -g https://github.com/pixelieee/pure-agent/releases/latest/download/pure.tgz</code><button type="button" data-copy="npm install -g https://github.com/pixelieee/pure-agent/releases/latest/download/pure.tgz" hidden>复制</button></div>
+        <p class="then">然后在项目目录里运行 <code>pure</code>。API key 的设置见<a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/quickstart.md">快速开始（英文）</a>。</p>
+      </section>
+    </main>
+    <footer>
+      <a href="../">首页</a>
+      <a href="https://github.com/pixelieee/pure-agent">GitHub</a>
+      <a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/index.md">文档（英文）</a>
+      <a href="https://github.com/pixelieee/pure-agent/blob/main/LICENSE">MIT 许可证</a>
+      <a href="../../demo/" lang="en" hreflang="en">English</a>
+    </footer>
+  </div>
+  <script>
+    for (const b of document.querySelectorAll("button[data-copy]")) {
+      if (!navigator.clipboard) continue;
+      b.hidden = false;
+      b.addEventListener("click", async () => {
+        await navigator.clipboard.writeText(b.dataset.copy);
+        b.textContent = "已复制";
+        setTimeout(() => { b.textContent = "复制"; }, 1500);
+      });
+    }
+  </script>
+  <script type="module" src="../../demo/demo.js"></script>
+</body>
+</html>
