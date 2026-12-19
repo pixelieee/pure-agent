@@ -306,7 +306,13 @@ export async function* events(
       let timer: ReturnType<typeof setTimeout> | undefined;
       const stalled = new Promise<never>((_, reject) => {
         timer = setTimeout(
-          () => reject(new ProviderError(opts.provider, `the stream stalled (nothing for ${Math.round(idle / 1000)} s)`, { retryable: true })),
+          () =>
+            reject(
+              new ProviderError(opts.provider, `the stream stalled (nothing for ${Math.round(idle / 1000)} s)`, {
+                code: "STREAM_STALLED",
+                retryable: true,
+              }),
+            ),
           idle,
         );
       });

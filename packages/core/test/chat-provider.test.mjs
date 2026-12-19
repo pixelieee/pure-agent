@@ -226,12 +226,50 @@ describe("chat provider", () => {
     assert.deepEqual(await run({ sse: [delta({ content: "partial" })] }), ["compat: the stream ended before the response was complete"]);
   });
 
-  test("a stream that keeps breaking off is sent twice more, then the run fails", async () => {
+  test("a run outlasts a stream that breaks off several times in a row, and the log says when", async () => {
+    const stub = await stubServer((_, n) => (n <= 3 ? { sse: [delta({ content: "partial" })], cut: true } : { sse: answer("ok") }));
+    try {
+      const agent = new Agent({ provider: provider(stub.url), executor: exec, tools: [] });
+      const r = await agent.run("x");
+      assert.equal(r.result, "ok");
+      assert.equal(r.turns, 1);
+      assert.equal(stub.requests.length, 4);
+      assert.deepEqual(
+        agent.log.map((e) => e.type),
+        ["user", "retry", "retry", "retry", "model_response", "done"],
+      );
+      const at = agent.log.filter((e) => e.type === "retry").map((e) => e.time);
+      assert.ok(at[2] - at[0] >= 700, `it waited ${at[2] - at[0]} ms between the first retry and the third`);
+    } finally {
+      await stub.close();
+    }
+  });
+
+  test("an interrupt ends the wait before a retry", async () => {
     const stub = await stubServer(() => ({ sse: [delta({ content: "partial" })], cut: true }));
     try {
-      const events = [];
+      const ctrl = new AbortController();
+      let retries = 0;
       const agent = new Agent({ provider: provider(stub.url), executor: exec, tools: [] });
-      await assert.rejects(agent.run("x", { onEvent: (e) => events.push(e.event) }), /compat: the stream broke off/);
+      const r = await agent.run("x", {
+        signal: ctrl.signal,
+        onEvent: (e) => {
+          if (e.event.type === "retry" && ++retries === 2) ctrl.abort();
+        },
+      });
+      assert.equal(r.stopReason, "interrupted");
+      assert.equal(stub.requests.length, 2);
+    } finally {
+      await stub.close();
+    }
+  });
+
+  test("a stream that keeps stalling is sent twice more, then the run fails", async () => {
+    const stub = await stubServer(() => ({ hang: true }));
+    try {
+      const events = [];
+      const agent = new Agent({ provider: provider(stub.url, { idleTimeoutMs: 100 }), executor: exec, tools: [] });
+      await assert.rejects(agent.run("x", { onEvent: (e) => events.push(e.event) }), /compat: the stream stalled/);
       assert.equal(stub.requests.length, 3);
       assert.equal(events.filter((e) => e.type === "retry").length, 2);
       // The log says what happened, and when: two retries, then the failure in place of done.
@@ -240,7 +278,7 @@ describe("chat provider", () => {
         ["user", "retry", "retry", "failure"],
       );
       const failure = agent.log.at(-1);
-      assert.match(failure.message, /^compat: the stream broke off/);
+      assert.match(failure.message, /^compat: the stream stalled/);
       assert.equal(failure.retryable, true);
       assert.ok(agent.log.slice(1).every((e) => Math.abs(Date.now() - e.time) < 60_000));
       // None of it reaches the model.
