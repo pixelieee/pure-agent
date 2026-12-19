@@ -50,6 +50,7 @@ import { diffCatalog, formatCatalog, toolCallTool, toolSearchTool, type CatalogR
 import { LocalExecutor } from "./local.js";
 import { diffInstructions, renderInstructions, type InstructionFile, type InstructionLoader, type InstructionsRecord } from "./instructions.js";
 import { apply, fold, outputText } from "./log.js";
+import { pause, TurnRetries } from "./retry.js";
 import { formatSkills, skillBudgetChars, skillsChange, skillTool, type Skill } from "./skills.js";
 import { coreTools } from "./tools/index.js";
 import {
@@ -917,7 +918,7 @@ export class Agent {
     let structured: { value: unknown } | undefined;
     let invalidOutputs = 0;
     let nudged = false;
-    let retries = 0;
+    let retries = new TurnRetries();
     /** This model turn was already compacted for an overflow; a second one fails the run. */
     let overflowed = false;
     /** The last response hit the context window: compact before the next request. */
@@ -1002,7 +1003,7 @@ export class Agent {
       let message: ModelMessage;
       try {
         message = await this.sample(rt, wrapUp && !noChoice ? "none" : undefined);
-        retries = 0;
+        retries = new TurnRetries();
         overflowed = false;
       } catch (err) {
         if (rt.signal.aborted) return finish("interrupted");
@@ -1024,9 +1025,12 @@ export class Agent {
           turns--;
           continue;
         }
-        if ((err as { retryable?: boolean }).retryable && retries++ < 2) {
+        const wait = retries.next(err);
+        if (wait !== undefined) {
           this.record({ type: "retry", reason: err instanceof Error ? err.message : String(err), time: Date.now() }, rt);
           turns--;
+          await pause(wait, rt.signal);
+          if (rt.signal.aborted) return finish("interrupted");
           continue;
         }
         throw err;

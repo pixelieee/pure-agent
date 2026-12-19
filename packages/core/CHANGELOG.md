@@ -15,6 +15,9 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
+- A turn whose stream broke off is sent again up to ten times, waiting half a second at first and up to ten seconds
+  between tries, instead of twice with no wait. A stream that stalled or a request that got no answer is still sent
+  twice more.
 - On Windows, shell commands run in Git for Windows' bash, as pi does (else a bash on PATH, then Windows
   PowerShell as before). The system prompt names the shell found.
 - `edit` takes `{ path, edits: [{ old_text, new_text, replace_all? }] }`: several replacements in one file in one
