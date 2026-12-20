@@ -685,7 +685,10 @@ describe("cli interactive", () => {
 
   test("first run: an endpoint can be added on the spot, by API format", async () => {
     const t = setup({ rows: 30, firstRun: { home: "/h/.pure" } });
-    assert.match(await t.screen(), /Add your own endpoint, by API format\n.*3\. OpenAI Chat Completions .*\n.*4\. OpenAI Responses .*\n.*5\. Anthropic Messages /);
+    assert.match(
+      await t.screen(),
+      /Add your own endpoint, by API format\n.*3\. OpenAI Chat Completions .*\n.*4\. OpenAI Responses .*\n.*5\. Anthropic Messages /,
+    );
     await t.type("5");
     assert.match(await t.screen(), /Anthropic Messages: name +step 1 of 5/);
     await t.type("mine\rhttps://relay.example.com\rsk-1\rm1\r");

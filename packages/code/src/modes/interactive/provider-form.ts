@@ -82,10 +82,7 @@ export class ProviderForm {
       title: "Providers",
       note: "change one, or add your own endpoint",
       filter: false,
-      items: [
-        ...providerItems(providers),
-        ...formatItems(),
-      ],
+      items: [...providerItems(providers), ...formatItems()],
     });
     if (typeof start === "string") this.add(start);
     else if (start) this.change(start);

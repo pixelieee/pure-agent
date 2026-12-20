@@ -47,7 +47,12 @@ export class Setup {
         ...providerItems(this.own),
         ...formatItems(),
         // "=" keeps them apart from providers' names.
-        ...(Object.keys(KEY_VARS) as SetupProvider[]).map((p) => ({ value: `=${p}`, label: NAMES[p], description: KEY_VARS[p], group: "An official API key" })),
+        ...(Object.keys(KEY_VARS) as SetupProvider[]).map((p) => ({
+          value: `=${p}`,
+          label: NAMES[p],
+          description: KEY_VARS[p],
+          group: "An official API key",
+        })),
       ],
       keys: [
         ["↑↓", "select"],

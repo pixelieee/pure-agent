@@ -264,7 +264,16 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
           })),
           // The one OPENAI_API_KEY makes; without the key there is nothing to list.
           ...(hasKey("openai", env)
-            ? [{ name: "openai", api: apiOf("openai"), where: endpointLabel("openai", env), builtin: true, keySet: true, ownURL: !!env.OPENAI_BASE_URL }]
+            ? [
+                {
+                  name: "openai",
+                  api: apiOf("openai"),
+                  where: endpointLabel("openai", env),
+                  builtin: true,
+                  keySet: true,
+                  ownURL: !!env.OPENAI_BASE_URL,
+                },
+              ]
             : []),
         ],
         credentialsFile: tilde(credentialsFile(pureHome())),
