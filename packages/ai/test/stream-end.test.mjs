@@ -153,24 +153,45 @@ describe("stream end", () => {
     const isConnRetry = (err) => err instanceof Anthropic.APIConnectionError && err.retryable === true;
     const isAnthropicRetry = (err) => err instanceof Anthropic.AnthropicError && err.retryable === true;
     // Mid-stream TCP cut -> APIConnectionError (extends APIError), still retryable.
-    await assert.rejects(run(() => ({ sse: start, cut: true })), isConnRetry);
+    await assert.rejects(
+      run(() => ({ sse: start, cut: true })),
+      isConnRetry,
+    );
     // Socket cut right after HTTP 200 headers (before any message event) -> retryable.
-    await assert.rejects(run(() => ({ sse: [{ type: "ping" }], cut: true })), isConnRetry);
+    await assert.rejects(
+      run(() => ({ sse: [{ type: "ping" }], cut: true })),
+      isConnRetry,
+    );
     // Empty 200 SSE body and ping-only 200 SSE body -> retryable.
-    await assert.rejects(run(() => ({ sse: [] })), isAnthropicRetry);
-    await assert.rejects(run(() => ({ sse: [{ type: "ping" }] })), isAnthropicRetry);
+    await assert.rejects(
+      run(() => ({ sse: [] })),
+      isAnthropicRetry,
+    );
+    await assert.rejects(
+      run(() => ({ sse: [{ type: "ping" }] })),
+      isAnthropicRetry,
+    );
     // Mid-stream SSE overloaded_error and api_error -> retryable.
     for (const type of ["overloaded_error", "api_error"]) {
       const sse = [...start, { type: "error", error: { type, message: "temporary" } }];
-      await assert.rejects(run(() => ({ sse })), (err) => err instanceof Anthropic.APIError && err.status === undefined && err.retryable === true);
+      await assert.rejects(
+        run(() => ({ sse })),
+        (err) => err instanceof Anthropic.APIError && err.status === undefined && err.retryable === true,
+      );
     }
     // Mid-stream non-transient SSE error -> not retryable.
     const badSse = [...start, { type: "error", error: { type: "invalid_request_error", message: "bad input" } }];
-    await assert.rejects(run(() => ({ sse: badSse })), (err) => err instanceof Anthropic.APIError && err.retryable === undefined);
+    await assert.rejects(
+      run(() => ({ sse: badSse })),
+      (err) => err instanceof Anthropic.APIError && err.retryable === undefined,
+    );
     // Pre-stream HTTP 500 / 401 -> not marked retryable by the adapter (SDK already handled HTTP retries).
     for (const status of [401, 500]) {
       const reply = { status, body: { type: "error", error: { type: "api_error", message: "boom" } } };
-      await assert.rejects(run(() => reply), (err) => err instanceof Anthropic.APIError && err.status === status && err.retryable === undefined);
+      await assert.rejects(
+        run(() => reply),
+        (err) => err instanceof Anthropic.APIError && err.status === status && err.retryable === undefined,
+      );
     }
     // Pre-connect failure (refused port) -> not retryable.
     const closed = await stubServer(() => ({ body: {} }));
