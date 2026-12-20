@@ -89,6 +89,8 @@ export interface Host {
   /** /provider: the providers to list, where keys are saved, and applying what the form got (lines to print; `pick`: choose a model next). */
   providers?(): { list: ProviderChoice[]; credentialsFile: string };
   configureProvider?(r: ProviderSetup): Promise<{ lines: string[]; pick: boolean }>;
+  /** Switch to a provider that is set up already; `pick`: it has no default model, so one is still to be picked. */
+  useProvider?(name: string): Promise<{ lines: string[]; pick: boolean }>;
   /** /btw: a side question on the conversation so far, never saved; and the last one asked. */
   aside?(question: string, opts: { signal: AbortSignal; onText: (text: string) => void }): Promise<SideAnswer>;
   lastAside?(): { question: string; answer: SideAnswer } | undefined;
@@ -305,7 +307,7 @@ export class Interactive {
       onUpdate: () => this.draw(),
     });
     this.header = opts.header ?? null;
-    if (opts.firstRun) this.overlay = new Setup(this.look, opts.firstRun.home, platform, (r) => void this.setupDone(r));
+    if (opts.firstRun) this.firstRunSetup(opts.firstRun.home, platform);
     this.transcript = new Transcript({
       look: this.look,
       width: () => this.width,
@@ -682,11 +684,12 @@ export class Interactive {
     this.overlay = new ProviderForm(this.look, got.list, got.credentialsFile, (r) => void this.providerDone(r));
   }
 
-  private async providerDone(r: ProviderSetup | null): Promise<void> {
+  /** Set a provider up, or use one that is ready, by name. */
+  private async providerDone(r: ProviderSetup | string | null): Promise<void> {
     this.overlay = null;
     if (!r) return this.draw();
     try {
-      const { lines, pick } = await this.host.configureProvider!(r);
+      const { lines, pick } = await (typeof r === "string" ? this.host.useProvider!(r) : this.host.configureProvider!(r));
       this.transcript.print(lines.map((l) => "  " + this.look.theme.fg("muted", l)));
       if (pick) await this.modelPicker();
     } catch (err) {
@@ -695,8 +698,21 @@ export class Interactive {
     this.draw();
   }
 
+  private firstRunSetup(home: string, platform: string): void {
+    const { list = [], credentialsFile = "" } = this.host.providers?.() ?? {};
+    const own = list.filter((p) => !p.builtin);
+    this.overlay = new Setup(this.look, home, platform, own, (r) => {
+      if (r?.kind !== "own") return void this.setupDone(r);
+      const { provider } = r;
+      if (typeof provider !== "string" && provider.keySet) return void this.providerDone(provider.name);
+      // The /provider form; Esc at its first step comes back here.
+      const done = (p: ProviderSetup | null) => (p ? void this.providerDone(p) : this.firstRunSetup(home, platform));
+      this.overlay = new ProviderForm(this.look, own, credentialsFile, done, provider);
+    });
+  }
+
   /** After the first-run setup: quit with directions, or take the key and pick the default model. */
-  private async setupDone(r: SetupResult | null): Promise<void> {
+  private async setupDone(r: Exclude<SetupResult, { kind: "own" }> | null): Promise<void> {
     this.overlay = null;
     if (!r) return this.exit();
     if (r.kind === "env") {

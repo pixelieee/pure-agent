@@ -6,6 +6,10 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `ModelChoice.group`: the heading over a provider's models in the model picker.
+
 ### Changed
 
 - `editHunks` shows an edit call's several replacements together, numbered by the file's lines; the old flat form

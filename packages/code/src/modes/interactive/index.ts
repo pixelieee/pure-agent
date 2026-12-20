@@ -3,12 +3,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DEFAULT_MODELS, fitEffort, hasKey, type CustomProvider } from "@pure-agent/ai";
+import { API_NAMES, apiOf, DEFAULT_MODELS, endpointLabel, fitEffort, hasKey, isBuiltin, type CustomProvider } from "@pure-agent/ai";
 import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel, tilde } from "../../commands/shared.js";
 import { parseLine } from "../../commands/parse.js";
 import { credentialsFile, KEY_VARS, saveCredential } from "../../config/credentials.js";
+import { apiHost } from "../../config/endpoint.js";
 import { pureHome } from "../../config/paths.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../../config/settings.js";
 import type { ModeContext } from "../context.js";
@@ -128,8 +129,9 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   const { opt, env, session, compat, credentials } = ctx;
   const warn = (text: string) => ({ text, tone: "warn" as const });
   const useTui = !opt.plain && env.TERM !== "dumb";
-  // No key for any provider and none asked for: the TUI starts with the setup.
-  const firstRun = useTui && !credentials && !opt.provider && !opt.model && !env.OPENAI_API_KEY;
+  // No usable provider and none asked for (with any other key or a saved provider of their own, it is not anthropic):
+  // the TUI starts with the setup.
+  const firstRun = useTui && session.providerName === "anthropic" && !credentials && !opt.provider && !opt.model;
   const anthropicCompat = session.effortOff;
   const folder = notAProject(session.agent.executor.cwd, env);
   const header = await printBanner(
@@ -205,6 +207,14 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
   const { session, env, opt, config, allowed } = ctx;
   /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
+  /** Switch to a provider's default model and keep the choice; without one, the model is still to be picked. */
+  const useProvider = (name: string) => {
+    const model = session.providers[name] ? session.providers[name].model : DEFAULT_MODELS[name as keyof typeof DEFAULT_MODELS];
+    if (!model) return { lines: [`${name}: now pick its model`], pick: true };
+    if (!switchModel(ctx, quiet, `${name}/${model}`, true)) throw new Error(`cannot use ${name}`);
+    remember(quiet, { provider: name, model: session.model });
+    return { lines: [`using ${session.label}; /model picks another`], pick: false };
+  };
   const ui = new Interactive(
     {
       start: (content) => {
@@ -220,7 +230,12 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         contextWindow: session.modelInfo()?.contextWindow,
         usage: session.agent.contextUsage(),
       }),
-      models: () => session.models(),
+      // Each provider's heading says which API format it speaks, and a built-in one's where its requests go.
+      models: async () =>
+        (await session.models()).map((m) => {
+          const where = isBuiltin(m.provider) ? (endpointLabel(m.provider, env) ?? apiHost(env)) : undefined;
+          return { ...m, group: [m.provider, API_NAMES[apiOf(m.provider, session.providers)], where].filter(Boolean).join(" · ") };
+        }),
       setup: async ({ provider: name, key, save: keep }) => {
         const variable = KEY_VARS[name];
         env[variable] = key;
@@ -240,14 +255,17 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       saveView: (view) => remember(quiet, view),
       providers: () => ({
         list: [
-          { name: "openai", label: "OpenAI", builtin: true, keySet: hasKey("openai", env), ownURL: !!env.OPENAI_BASE_URL },
           ...Object.keys(session.providers).map((name) => ({
             name,
-            label: name,
+            api: apiOf(name, session.providers),
             builtin: false,
             keySet: hasKey(name, env, session.providers),
             ownURL: true,
           })),
+          // The one OPENAI_API_KEY makes; without the key there is nothing to list.
+          ...(hasKey("openai", env)
+            ? [{ name: "openai", api: apiOf("openai"), where: endpointLabel("openai", env), builtin: true, keySet: true, ownURL: !!env.OPENAI_BASE_URL }]
+            : []),
         ],
         credentialsFile: tilde(credentialsFile(pureHome())),
       }),
@@ -283,12 +301,10 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
           );
         } else lines.push(`${r.name}: ${what} set for this session only; nothing was written to disk`);
         session.forgetModels();
-        const model = spec ? spec.model : DEFAULT_MODELS[r.name as keyof typeof DEFAULT_MODELS];
-        if (!model) return { lines: [...lines, "now pick its model"], pick: true };
-        if (!switchModel(ctx, quiet, `${r.name}/${model}`, true)) throw new Error(`cannot use ${r.name}`);
-        remember(quiet, { provider: r.name, model: session.model });
-        return { lines: [...lines, `using ${session.label}; /model picks another`], pick: false };
+        const used = useProvider(r.name);
+        return { lines: [...lines, ...used.lines], pick: used.pick };
       },
+      useProvider: async (name) => useProvider(name),
       efforts: () => (session.effortOff ? undefined : session.modelInfo()?.efforts),
       command: (name, arg, out) => runCommand(ctx, out, name, arg),
       aside: (question, opts) => session.aside(question, opts),

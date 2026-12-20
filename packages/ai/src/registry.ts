@@ -73,6 +73,18 @@ export function createProvider(name: ProviderName, env: Env, providers?: CustomP
   throw new Error(`unknown provider "${name}"`);
 }
 
+/** The API formats a provider can speak, by name. */
+export const API_NAMES: Record<CustomProvider["api"], string> = {
+  chat: "OpenAI Chat Completions",
+  responses: "OpenAI Responses",
+  anthropic: "Anthropic Messages",
+};
+
+/** The API format a provider speaks: a custom one's `api`, or the built-in one's own. */
+export function apiOf(name: ProviderName, providers?: CustomProviders): CustomProvider["api"] {
+  return custom(name, providers)?.api ?? (name === "anthropic" ? "anthropic" : name === "openai" ? "responses" : "chat");
+}
+
 /** Whether a provider's key is there (a custom one without `keyEnv` needs none). */
 export function hasKey(name: ProviderName, env: Env, providers?: CustomProviders): boolean {
   const spec = custom(name, providers);
