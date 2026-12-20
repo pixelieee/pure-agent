@@ -212,12 +212,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
 }
 
 /** The interactive session on the TUI (see app.ts). */
-async function runTui(
-  ctx: ModeContext,
-  firstRun = false,
-  header?: (columns: number, rows: number) => string[],
-  unset = () => false,
-): Promise<never> {
+async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[], unset = () => false): Promise<never> {
   const { session, env, opt, config, allowed } = ctx;
   /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
@@ -301,7 +296,14 @@ async function runTui(
           if (r.key) vars.OPENAI_API_KEY = r.key;
         } else {
           const was = session.providers[r.name];
-          const keyEnv = was?.keyEnv ?? (r.key ? `${r.name.toUpperCase().replace(/[^A-Z0-9]/g, "_").replace(/_API$/, "")}_API_KEY` : undefined);
+          const keyEnv =
+            was?.keyEnv ??
+            (r.key
+              ? `${r.name
+                  .toUpperCase()
+                  .replace(/[^A-Z0-9]/g, "_")
+                  .replace(/_API$/, "")}_API_KEY`
+              : undefined);
           spec = {
             api: r.api ?? was?.api ?? "chat",
             baseURL: r.baseURL ?? was?.baseURL ?? "",
