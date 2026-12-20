@@ -60,6 +60,13 @@ test("one missing price, packet or usage makes the group cost unknown", () => {
   assert.equal(writeAccounting(dir, tasks.slice(0, 1)).totalUsd, "unknown");
 });
 
+test("only nonzero cache writes need a rate (#223)", () => {
+  const prices = { ...pricing, models: { "m-1": { uncached_input: 2, cache_read: 1, output: 10 } } };
+  const row = { ...root, usage: { ...usage, cache_creation_input_tokens: 0 } };
+  assert.equal(writeAccounting(fixture([row], prices), tasks.slice(0, 1)).totalUsd, 0.00029);
+  assert.equal(writeAccounting(fixture([root], prices), tasks.slice(0, 1)).totalUsd, "unknown");
+});
+
 test("an explicit zero is free, and zero denominators have no ratio", () => {
   const zero = Object.fromEntries(Object.keys(usage).map((key) => [key, 0]));
   const r = writeAccounting(fixture([{ ...root, usage: zero, ttft: null }]), tasks.slice(0, 1));

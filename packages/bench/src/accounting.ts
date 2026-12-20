@@ -125,6 +125,7 @@ function measure({ usage: u, input_includes_cache: includes }: Packet, rates?: R
   }
   let microUsd = 0;
   for (const [key, n] of Object.entries(bill)) {
+    if (n === 0) continue;
     const price = rates?.[key];
     if (price === undefined || !Number.isFinite(price) || price < 0) return { tokens };
     microUsd += n * price;

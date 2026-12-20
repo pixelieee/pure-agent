@@ -172,13 +172,16 @@ export async function runHarbor(
       artifacts: [],
     };
     opts.log?.(`▶ ${label}`);
-    const start = Date.now();
+    let start: number | undefined;
     let toolCalls = 0;
     let agentBox: ContainerExecutor | undefined;
     let verifierBox: ContainerExecutor | undefined;
     try {
       fs.mkdirSync(dir, { recursive: true });
       const envImage = task.image ?? (await image(path.join(task.dir, "environment"), `pure-bench-env-${safeName(task.name).toLowerCase()}`));
+      const verifierImage = () => image(path.join(task.dir, "tests"), `pure-bench-verifier-${safeName(task.name).toLowerCase()}`);
+      const readyVerifier = opts.accounting && task.verifierSeparate ? await verifierImage() : undefined;
+      start = Date.now();
       agentBox = await sandbox.start(envImage, { workdir: task.workdir, network: task.agentNetwork });
       const a = await attempt({
         label,
@@ -227,7 +230,7 @@ export async function runHarbor(
       // Verify in a fresh container (or the agent's, when the task asks for a shared environment).
       let vbox = agentBox;
       if (task.verifierSeparate) {
-        const tag = await image(path.join(task.dir, "tests"), `pure-bench-verifier-${safeName(task.name).toLowerCase()}`);
+        const tag = readyVerifier ?? (await verifierImage());
         verifierBox = vbox = await sandbox.start(tag, { workdir: task.workdir, network: task.verifierNetwork });
         // Each artifact from its own staged file, back at the path it came from.
         for (const [src, p] of copied) await vbox.copyIn(src, p);
@@ -261,7 +264,8 @@ export async function runHarbor(
     } finally {
       if (opts.accounting) {
         const passed = r.passed === true && !r.error && r.stopReason === "end_turn";
-        outcomes.push({ task: label, start, end: Date.now(), passed, toolCalls });
+        const end = Date.now();
+        outcomes.push({ task: label, start: start ?? end, end, passed, toolCalls });
       }
       await verifierBox?.dispose();
       await agentBox?.dispose();
