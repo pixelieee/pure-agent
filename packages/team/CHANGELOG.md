@@ -6,6 +6,10 @@ All notable changes to `@pure-agent/team` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Optional tool-boundary notices, run settlement, evidence with expiring claims and session handoff.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

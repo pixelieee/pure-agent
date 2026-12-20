@@ -1,8 +1,6 @@
 # @pure-agent/team
 
-Common ways for several agents to work together, built only from `@pure-agent/core`'s `fork()` and
-`asTool()`. Each function is a few lines on purpose: read it, copy it and change it rather than configure
-it.
+Common ways for several agents to work together on top of `@pure-agent/core`.
 
 ## Install
 
@@ -54,6 +52,39 @@ const result = await lead.run("Where is the retry policy defined, and what are i
 ```
 
 A member's `write` and `exec` calls pass the lead's permission gate as well as its own.
+
+## Optional single-process coordination
+
+```ts
+import { EvidenceBoard, TeamSession } from "@pure-agent/team";
+
+const board = new EvidenceBoard((ref) => records.get(ref)); // { command, output } from the host
+const lease = board.claim("build", "worker", 60_000);
+if (lease) {
+  const member = new TeamSession(options, budget);
+  const run = member.stream("Check the build");
+  member.notice("The dependency is ready.");
+  for await (const envelope of run) record(envelope);
+  const { status } = await run.settled;
+  if (status === "completed") board.submit(lease, evidence);
+  const next = await member.retire({ board, lease, savePatch, archive, goal });
+  if (next) await next.session.stream(JSON.stringify(next.input)).result;
+}
+```
+
+`notice(text)` queues context until a tool returns. The core stream, controls and `result` remain available.
+`settled` resolves once per run with `completed` for a normal end, `cancelled` for interruption, or `failed`
+otherwise. Provider errors still reject `result`.
+
+`claim(task, holder, ttlMs)` returns a lease or `undefined` while occupied. Pass the same live handle to
+`submit` or `release`. A lease cannot prevent duplicate external effects. Only `{ ref, command, excerpt }`
+matching the host record is accepted. `board.evidence(task)` checks the originals again.
+
+`retire` waits for settlement. The host's `savePatch()` returns a snapshot ID after verifying the save.
+`archive(log, snapshot, refs)` must preserve the workspace and reject on failure. Errors propagate and the
+original session remains available. After archival the claim is released. With a goal and positive
+`budget.remaining`, the host gets a fresh session and only the goal, snapshot ID and evidence references.
+The host charges the same budget object throughout and decides when to start the replacement.
 
 ## Documentation
 
