@@ -68,4 +68,9 @@ export class EvidenceBoard {
     this.check(lease);
     this.leases.delete(lease.task);
   }
+
+  /** A completed archive retires the owner even if its lease expired during the write. */
+  releaseAfterArchive(lease: Lease): void {
+    if (this.leases.get(lease.task) === lease) this.leases.delete(lease.task);
+  }
 }

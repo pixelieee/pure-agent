@@ -47,18 +47,14 @@ test("notices wait for tool return and preserve the prefix, result and queue ord
     if (event.type === "tool_output") {
       session.notice("second");
       assert.equal(requests.length, 1);
-      assert.deepEqual(
-        session.history.map((m) => m.role),
-        ["user", "assistant"],
-      );
+      const roles = session.history.map((m) => m.role);
+      assert.deepEqual(roles, ["user", "assistant"]);
       finish();
     }
   }
   assert.equal((await run.settled).status, "completed");
-  assert.deepEqual(
-    types.filter((t) => ["tool_result", "notice"].includes(t)),
-    ["tool_result", "notice", "notice"],
-  );
+  const results = types.filter((t) => ["tool_result", "notice"].includes(t));
+  assert.deepEqual(results, ["tool_result", "notice", "notice"]);
   const [before, after] = requests;
   assert.deepEqual(before.messages, [{ role: "user", content: "do it" }]);
   assert.deepEqual(after.messages.slice(0, 1), before.messages);
@@ -67,6 +63,19 @@ test("notices wait for tool return and preserve the prefix, result and queue ord
     text('<notice source="team">\nfirst\n</notice>'),
     text('<notice source="team">\nsecond\n</notice>'),
   ]);
+});
+
+test("notices survive a tool-free run and follow refused calls", async () => {
+  const { session, requests } = fixture((n) => (n === 2 ? toolUse("t1", "missing", {}) : text("done")));
+  session.notice("carry");
+  await session.stream("first").settled;
+  session.notice("after refusal");
+  await session.stream("second").settled;
+  assert.match(requests[1].messages.at(-1).content.at(-1).text, /carry/);
+  assert.match(requests[2].messages.at(-1).content.at(-1).text, /after refusal/);
+  const { opts, archived } = handoff();
+  await session.retire(opts);
+  assert.deepEqual(archived[0][3], []);
 });
 
 test("one settlement follows a real retry, overflow compaction and the final response", async (t) => {
@@ -116,30 +125,17 @@ test("a plain agent sends the original requests with no team context", async () 
 function handoff() {
   let now = 0;
   const records = new Map([["r1", { command: "test", output: "ok" }]]);
-  const board = new EvidenceBoard(
-    (ref) => records.get(ref),
-    () => now,
-  );
+  const read = (ref) => records.get(ref);
+  const board = new EvidenceBoard(read, () => now);
   const lease = board.claim("task", "a", 10);
   board.submit(lease, { ref: "r1", command: "test", excerpt: "ok" });
   const archived = [];
-  const opts = {
-    board,
-    lease,
-    goal: "continue",
-    savePatch: async () => "snapshot",
-    async archive(...args) {
-      archived.push(args);
-    },
+  const archive = async (...args) => archived.push(args);
+  const opts = { board, lease, goal: "continue", savePatch: async () => "snapshot", archive };
+  const expire = () => {
+    now = 10;
   };
-  return {
-    opts,
-    archived,
-    records,
-    expire: () => {
-      now = 10;
-    },
-  };
+  return { opts, archived, records, expire };
 }
 
 test("retirement waits for settlement and starts a clean slot with the live balance", async () => {
@@ -182,15 +178,8 @@ test("failed handoff keeps edits, conversation and claim intact", async (t) => {
   await session.stream("edit").result;
   const before = session.history;
   await assert.rejects(session.retire({ ...opts, savePatch: async () => undefined }), /not saved/);
-  await assert.rejects(
-    session.retire({
-      ...opts,
-      archive: async () => {
-        throw new Error("disk full");
-      },
-    }),
-    /disk full/,
-  );
+  const archive = () => Promise.reject(new Error("disk full"));
+  await assert.rejects(session.retire({ ...opts, archive }), /disk full/);
   records.clear();
   await assert.rejects(session.retire(opts), /Cannot verify/);
   assert.deepEqual(archived, []);
@@ -203,18 +192,31 @@ test("a takeover during patch saving prevents archival under the old claim", asy
   const { session } = fixture();
   const { opts, expire, archived } = handoff();
   await session.stream("go").result;
-  await assert.rejects(
-    session.retire({
-      ...opts,
-      savePatch: async () => {
-        expire();
-        opts.board.claim("task", "b", 10);
-        return "snapshot";
-      },
-    }),
-    /stale/,
-  );
+  const savePatch = async () => {
+    expire();
+    opts.board.claim("task", "b", 10);
+    return "snapshot";
+  };
+  await assert.rejects(session.retire({ ...opts, savePatch }), /stale/);
   assert.deepEqual(archived, []);
+});
+
+test("archival keeps outstanding notices and leaves a successor's claim intact", async () => {
+  const { session } = fixture();
+  const { opts, expire, archived } = handoff();
+  session.stream("go");
+  session.notice("late");
+  let successor;
+  const archive = async (...args) => {
+    await opts.archive(...args);
+    expire();
+    successor = opts.board.claim("task", "b", 10);
+  };
+  const next = await session.retire({ ...opts, archive });
+  assert.deepEqual(archived[0][3], ["late"]);
+  assert.deepEqual(next.session.history, []);
+  assert.throws(() => session.stream("again"), /retiring/);
+  opts.board.release(successor);
 });
 
 test("no replacement without both work and budget", async () => {

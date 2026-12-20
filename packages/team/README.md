@@ -65,14 +65,13 @@ if (lease) {
   const run = member.stream("Check the build");
   member.notice("The dependency is ready.");
   for await (const envelope of run) record(envelope);
-  const { status } = await run.settled;
-  if (status === "completed") board.submit(lease, evidence);
+  if ((await run.settled).status === "completed") board.submit(lease, evidence);
   const next = await member.retire({ board, lease, savePatch, archive, goal });
   if (next) await next.session.stream(JSON.stringify(next.input)).result;
 }
 ```
 
-`notice(text)` queues context until a tool returns. The core stream, controls and `result` remain available.
+`notice(text)` queues context until a tool returns or is refused. At settlement, pending notices go to the next run.
 `settled` resolves once per run with `completed` for a normal end, `cancelled` for interruption, or `failed`
 otherwise. Provider errors still reject `result`.
 
@@ -81,10 +80,10 @@ otherwise. Provider errors still reject `result`.
 matching the host record is accepted. `board.evidence(task)` checks the originals again.
 
 `retire` waits for settlement. The host's `savePatch()` returns a snapshot ID after verifying the save.
-`archive(log, snapshot, refs)` must preserve the workspace and reject on failure. Errors propagate and the
-original session remains available. After archival the claim is released. With a goal and positive
-`budget.remaining`, the host gets a fresh session and only the goal, snapshot ID and evidence references.
-The host charges the same budget object throughout and decides when to start the replacement.
+`archive(log, snapshot, refs, undelivered)` receives outstanding notices separately. It must preserve the
+workspace and reject on failure. Successful archival retires the session even if another worker claimed the task.
+With a goal and positive `budget.remaining`, the new session receives only the goal, snapshot ID and evidence references.
+The host must debit and enforce the shared budget. Each replacement starts its own turn count for `maxTurns`.
 
 ## Documentation
 
