@@ -6,6 +6,11 @@ All notable changes to `@pure-agent/bench` (the `pure-bench` command) are record
 
 ## [Unreleased]
 
+### Added
+
+- Integrity checks for graded runs: sealed verifier files, patch replay on a clean base, a frozen manifest, an
+  isolated scorer, a leak breaker, counterfactual probes and a score jump audit; and the S1-S5 stress cases.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added
