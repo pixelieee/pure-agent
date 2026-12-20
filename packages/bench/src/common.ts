@@ -103,6 +103,7 @@ export async function attempt(o: {
   maxTurns?: number;
   timeoutSec?: number;
   client?: Client;
+  provider?: AgentOptions["provider"];
   onEvent?: (trial: string, env: Envelope) => void;
 }) {
   fs.mkdirSync(o.dir, { recursive: true });
@@ -113,6 +114,7 @@ export async function attempt(o: {
     tools: o.tools,
     maxTurns: o.maxTurns,
     client: o.client,
+    provider: o.provider,
   });
   const signal = o.timeoutSec ? AbortSignal.timeout(o.timeoutSec * 1000) : undefined;
   const t0 = Date.now();
