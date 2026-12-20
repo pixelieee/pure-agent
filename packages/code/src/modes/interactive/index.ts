@@ -132,14 +132,23 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   // No usable provider and none asked for (with any other key or a saved provider of their own, it is not anthropic):
   // the TUI starts with the setup.
   const firstRun = useTui && session.providerName === "anthropic" && !credentials && !opt.provider && !opt.model;
-  const anthropicCompat = session.effortOff;
+  /** During the first-run setup nothing is chosen yet: name no model then. Checked as the card and status line are drawn. */
+  const unset = () => firstRun && session.providerName === "anthropic" && !env.ANTHROPIC_API_KEY;
   const folder = notAProject(session.agent.executor.cwd, env);
   const header = await printBanner(
     [
       { text: "Pure Code", note: packageVersion() && `v${packageVersion()}`, tone: "title" },
       { text: "" },
       // The model without its route (the status line shows the full id), how hard it thinks, and the folder.
-      { label: "model", text: session.model.split("/").pop()!, note: anthropicCompat ? "· effort not sent" : `· effort ${session.effort}` },
+      {
+        label: "model",
+        get text() {
+          return unset() ? "no model yet" : session.model.split("/").pop()!;
+        },
+        get note() {
+          return unset() ? undefined : session.effortOff ? "· effort not sent" : `· effort ${session.effort}`;
+        },
+      },
       (() => {
         const cwd = session.agent.executor.cwd;
         const branch = gitBranch(cwd);
@@ -168,7 +177,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   ctx.interactive = true;
   void session.agent.provider.warm?.(); // connect while the user types: a cold TLS connection can take seconds
   if (!session.file && !session.id && !ctx.opt["no-session"]) session.newSession();
-  if (useTui) return runTui(ctx, firstRun, header);
+  if (useTui) return runTui(ctx, firstRun, header, unset);
   const out = printOutput(ctx);
   /** Command output on the line prompt: as printed, notes grey or yellow. */
   const lineOut: CommandOutput = {
@@ -203,7 +212,12 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
 }
 
 /** The interactive session on the TUI (see app.ts). */
-async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[]): Promise<never> {
+async function runTui(
+  ctx: ModeContext,
+  firstRun = false,
+  header?: (columns: number, rows: number) => string[],
+  unset = () => false,
+): Promise<never> {
   const { session, env, opt, config, allowed } = ctx;
   /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
@@ -225,8 +239,8 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         return run;
       },
       info: () => ({
-        model: session.label,
-        effort: session.effortOff ? undefined : fitEffort(session.effort, session.modelInfo()?.efforts),
+        model: unset() ? "no model yet" : session.label,
+        effort: session.effortOff || unset() ? undefined : fitEffort(session.effort, session.modelInfo()?.efforts),
         contextWindow: session.modelInfo()?.contextWindow,
         usage: session.agent.contextUsage(),
       }),
@@ -287,7 +301,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
           if (r.key) vars.OPENAI_API_KEY = r.key;
         } else {
           const was = session.providers[r.name];
-          const keyEnv = was?.keyEnv ?? (r.key ? `${r.name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY` : undefined);
+          const keyEnv = was?.keyEnv ?? (r.key ? `${r.name.toUpperCase().replace(/[^A-Z0-9]/g, "_").replace(/_API$/, "")}_API_KEY` : undefined);
           spec = {
             api: r.api ?? was?.api ?? "chat",
             baseURL: r.baseURL ?? was?.baseURL ?? "",
@@ -303,11 +317,9 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         if (r.save) {
           for (const [name, value] of Object.entries(vars)) saveCredential(home, name, value);
           if (spec) saveUserConfig(home, { providers: { ...readConfig(userConfigFile(home)).providers, [r.name]: spec } });
-          lines.push(
-            `${r.name}: ${what} saved` +
-              (Object.keys(vars).length ? ` · ${Object.keys(vars).join(", ")} in ${tilde(credentialsFile(home))}` : "") +
-              (spec ? ` · the provider in ${tilde(userConfigFile(home))}` : ""),
-          );
+          lines.push(`${r.name}: ${what} saved`);
+          if (Object.keys(vars).length) lines.push(`${Object.keys(vars).join(", ")} in ${tilde(credentialsFile(home))}`);
+          if (spec) lines.push(`the provider in ${tilde(userConfigFile(home))}`);
         } else lines.push(`${r.name}: ${what} set for this session only; nothing was written to disk`);
         session.forgetModels();
         const used = useProvider(r.name);

@@ -80,7 +80,7 @@ The key is typed or pasted hidden: it is never drawn, never goes into the prompt
 the session log. The last step asks where to keep it:
 
 - **Save it**: keys and a built-in provider's endpoint go to `~/.pure/credentials.json` (private to you), a
-  new provider to `providers` in `~/.pure/config.json` with `keyEnv` set to `<NAME>_API_KEY`.
+  new provider to `providers` in `~/.pure/config.json` with `keyEnv` set to `<NAME>_API_KEY` (`my-api` gives `MY_API_KEY`).
 - **This session only**: nothing is written to disk.
 
 pure then switches to that provider (its default model, or the model picker when it has none). The
