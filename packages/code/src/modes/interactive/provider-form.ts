@@ -85,7 +85,12 @@ export class ProviderForm {
   private at = -1; // -1: choosing the provider
   private text = "";
   private error = "";
-  private readonly typedModel: Extract<Step, { kind: "text" }> = { kind: "text", field: "model", title: "Default model", hint: "type the model's id" };
+  private readonly typedModel: Extract<Step, { kind: "text" }> = {
+    kind: "text",
+    field: "model",
+    title: "Default model",
+    hint: "type the model's id",
+  };
   private readonly got: Partial<ProviderSetup> & { name?: string } = {};
 
   constructor(
@@ -127,7 +132,9 @@ export class ProviderForm {
       {
         value: "save",
         label: "Save it",
-        description: choice ? `in ${this.host.credentialsFile}, private to you` : `the provider in config.json, the key in ${this.host.credentialsFile}`,
+        description: choice
+          ? `in ${this.host.credentialsFile}, private to you`
+          : `the provider in config.json, the key in ${this.host.credentialsFile}`,
       },
       { value: "session", label: "This session only", description: "nothing is written to disk" },
     ]);

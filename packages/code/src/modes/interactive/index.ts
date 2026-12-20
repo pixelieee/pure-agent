@@ -3,17 +3,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  API_NAMES,
-  apiOf,
-  createProvider,
-  DEFAULT_MODELS,
-  endpointLabel,
-  fitEffort,
-  hasKey,
-  isBuiltin,
-  type CustomProvider,
-} from "@pure-agent/ai";
+import { API_NAMES, apiOf, createProvider, DEFAULT_MODELS, endpointLabel, fitEffort, hasKey, isBuiltin, type CustomProvider } from "@pure-agent/ai";
 import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel, tilde } from "../../commands/shared.js";
