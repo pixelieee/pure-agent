@@ -9,6 +9,7 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 ### Added
 
 - `ModelChoice.group`: the heading over a provider's models in the model picker.
+- `PickerOptions.esc`: what the hint row says Esc does.
 
 ### Changed
 

@@ -63,7 +63,7 @@ import { commandHelp, parseLine } from "../../commands/parse.js";
 import { envHelp } from "../../config/credentials.js";
 import { BtwPanel, type SideAnswer } from "./btw-panel.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
-import { ProviderForm, type ProviderChoice, type ProviderSetup } from "./provider-form.js";
+import { type FormHost, ProviderForm, type ProviderChoice, type ProviderSetup } from "./provider-form.js";
 import { Setup, type SetupResult } from "./setup.js";
 
 export interface Host {
@@ -89,6 +89,8 @@ export interface Host {
   /** /provider: the providers to list, where keys are saved, and applying what the form got (lines to print; `pick`: choose a model next). */
   providers?(): { list: ProviderChoice[]; credentialsFile: string };
   configureProvider?(r: ProviderSetup): Promise<{ lines: string[]; pick: boolean }>;
+  /** The models a provider being added lists (see FormHost.models). */
+  endpointModels?: FormHost["models"];
   /** Switch to a provider that is set up already; `pick`: it has no default model, so one is still to be picked. */
   useProvider?(name: string): Promise<{ lines: string[]; pick: boolean }>;
   /** /btw: a side question on the conversation so far, never saved; and the last one asked. */
@@ -681,7 +683,15 @@ export class Interactive {
     if (this.run) return this.note("/provider waits for the task to finish (esc interrupts it)", "warning");
     const got = this.host.providers?.();
     if (!got || !this.host.configureProvider) return;
-    this.overlay = new ProviderForm(this.look, got.list, got.credentialsFile, (r) => void this.providerDone(r));
+    this.overlay = new ProviderForm(this.look, got.list, this.formHost(got.credentialsFile), (r) => void this.providerDone(r));
+  }
+
+  private formHost(credentialsFile: string): FormHost {
+    return {
+      credentialsFile,
+      models: this.host.endpointModels ?? (async () => ({ models: [] })),
+      redraw: () => this.draw(),
+    };
   }
 
   /** Set a provider up, or use one that is ready, by name. */
@@ -707,7 +717,7 @@ export class Interactive {
       if (typeof provider !== "string" && provider.keySet) return void this.providerDone(provider.name);
       // The /provider form; Esc at its first step comes back here.
       const done = (p: ProviderSetup | null) => (p ? void this.providerDone(p) : this.firstRunSetup(home, platform));
-      this.overlay = new ProviderForm(this.look, own, credentialsFile, done, provider);
+      this.overlay = new ProviderForm(this.look, own, this.formHost(credentialsFile), done, provider);
     });
   }
 

@@ -3,7 +3,17 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { API_NAMES, apiOf, DEFAULT_MODELS, endpointLabel, fitEffort, hasKey, isBuiltin, type CustomProvider } from "@pure-agent/ai";
+import {
+  API_NAMES,
+  apiOf,
+  createProvider,
+  DEFAULT_MODELS,
+  endpointLabel,
+  fitEffort,
+  hasKey,
+  isBuiltin,
+  type CustomProvider,
+} from "@pure-agent/ai";
 import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel, tilde } from "../../commands/shared.js";
@@ -211,6 +221,15 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   process.exit(0);
 }
 
+/** Why an endpoint being added gave no model list, and which field to look at. Names no URL. */
+export function listProblem(err: unknown): string {
+  const status = (err as { status?: number })?.status;
+  if (status === 401 || status === 403) return `the endpoint refused the key (${status}); esc goes back to it`;
+  if (status === 404) return "no model list at this address (404); esc goes back to check the base URL, or type an id";
+  if (status) return `the endpoint could not list its models (HTTP ${status})`;
+  return "no usable answer from this address; esc goes back to check the base URL, or type an id";
+}
+
 /** The interactive session on the TUI (see app.ts). */
 async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[], unset = () => false): Promise<never> {
   const { session, env, opt, config, allowed } = ctx;
@@ -328,6 +347,16 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         return { lines: [...lines, ...used.lines], pick: used.pick };
       },
       useProvider: async (name) => useProvider(name),
+      endpointModels: async ({ name, api, baseURL, key }, signal) => {
+        try {
+          const spec: CustomProvider = { api, baseURL, ...(key ? { keyEnv: "KEY" } : {}) };
+          const provider = createProvider(name, { KEY: key }, { [name]: spec })!;
+          const models = (await provider.listModels?.(AbortSignal.any([signal, AbortSignal.timeout(15_000)]))) ?? [];
+          return { models: models.map((m) => ({ ...m, provider: name, group: `${name} · ${API_NAMES[api]}` })) };
+        } catch (err) {
+          return { models: [], problem: listProblem(err) };
+        }
+      },
       efforts: () => (session.effortOff ? undefined : session.modelInfo()?.efforts),
       command: (name, arg, out) => runCommand(ctx, out, name, arg),
       aside: (question, opts) => session.aside(question, opts),

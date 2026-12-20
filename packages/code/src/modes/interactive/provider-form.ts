@@ -3,7 +3,7 @@
 // prompt history, the transcript or the log; where it is kept (memory, or the private credentials file) is
 // the user's choice on the last step.
 import { API_NAMES } from "@pure-agent/ai";
-import { hints, keyId, Picker, type InputEvent, type Look, type PickerResult } from "@pure-agent/tui";
+import { hints, keyId, modelItems, Picker, type InputEvent, type Look, type ModelChoice, type PickerResult } from "@pure-agent/tui";
 
 export type ProviderApi = "chat" | "responses" | "anthropic";
 
@@ -55,7 +55,24 @@ export interface ProviderSetup {
   save: boolean;
 }
 
+/** The models an endpoint lists, or why it lists none. */
+export interface ModelList {
+  models: ModelChoice[];
+  problem?: string;
+}
+
+/** What the form needs from the app around it. */
+export interface FormHost {
+  credentialsFile: string;
+  /** Ask a provider being added for its models. Never rejects. */
+  models(r: { name: string; api: ProviderApi; baseURL: string; key?: string }, signal: AbortSignal): Promise<ModelList>;
+  /** Something changed outside a key press: draw again. */
+  redraw(): void;
+}
+
 type Step =
+  /** The default model, picked from the endpoint's own list; typed only when it gives none. */
+  | { kind: "model"; list?: Picker<ModelChoice>; problem?: string; loading?: AbortController }
   | { kind: "text"; field: "name" | "baseURL" | "key" | "model"; title: string; hint: string; secret?: boolean; optional?: boolean }
   | { kind: "choice"; field: "save"; title: string; picker: Picker<string> };
 
@@ -68,12 +85,13 @@ export class ProviderForm {
   private at = -1; // -1: choosing the provider
   private text = "";
   private error = "";
+  private readonly typedModel: Extract<Step, { kind: "text" }> = { kind: "text", field: "model", title: "Default model", hint: "type the model's id" };
   private readonly got: Partial<ProviderSetup> & { name?: string } = {};
 
   constructor(
     private readonly look: Look,
     private readonly providers: ProviderChoice[],
-    private readonly credentialsFile: string,
+    private readonly host: FormHost,
     private readonly done: (r: ProviderSetup | null) => void,
     /** Skip the list (the first-run setup showed it): add one of this format, or set up this one. Esc then leaves the form. */
     private readonly start?: ProviderApi | ProviderChoice,
@@ -101,7 +119,7 @@ export class ProviderForm {
   }
 
   private choice(field: "save", title: string, items: { value: string; label: string; description: string }[]): Step {
-    return { kind: "choice", field, title, picker: new Picker(this.look, { title, filter: false, items }) };
+    return { kind: "choice", field, title, picker: new Picker(this.look, { title, filter: false, items, esc: "back" }) };
   }
 
   private plan(choice: ProviderChoice | undefined, api: ProviderApi = "chat"): Step[] {
@@ -109,7 +127,7 @@ export class ProviderForm {
       {
         value: "save",
         label: "Save it",
-        description: choice ? `in ${this.credentialsFile}, private to you` : `the provider in config.json, the key in ${this.credentialsFile}`,
+        description: choice ? `in ${this.host.credentialsFile}, private to you` : `the provider in config.json, the key in ${this.host.credentialsFile}`,
       },
       { value: "session", label: "This session only", description: "nothing is written to disk" },
     ]);
@@ -141,7 +159,7 @@ export class ProviderForm {
         hint: api === "anthropic" ? "without /v1, e.g. https://relay.example.com" : "e.g. https://api.example.com/v1",
       },
       { kind: "text", field: "key", title: "API key", hint: "enter for none (a local server)", secret: true, optional: true },
-      { kind: "text", field: "model", title: "Default model", hint: "enter to pick one later with /model", optional: true },
+      { kind: "model" },
       save,
     ];
   }
@@ -164,6 +182,26 @@ export class ProviderForm {
       }
       return;
     }
+    if (step.kind === "model") {
+      if (step.list) {
+        const r = step.list.handle(e);
+        if (r?.kind === "cancel") return this.go(this.at - 1);
+        if (r?.kind === "select") {
+          this.got.model = r.value.id;
+          this.go(this.at + 1);
+        }
+        return;
+      }
+      if (step.loading) {
+        if (e.kind === "key" && keyId(e) === "escape") this.go(this.at - 1);
+        return;
+      }
+      return this.typing(this.typedModel, e);
+    }
+    this.typing(step, e);
+  }
+
+  private typing(step: Extract<Step, { kind: "text" }>, e: InputEvent): void {
     if (e.kind === "paste") this.text += step.secret ? e.text.replace(/\s+/g, "") : e.text.replace(/[\r\n]+/g, "").trim();
     if (e.kind !== "key") return;
     const id = keyId(e);
@@ -188,26 +226,67 @@ export class ProviderForm {
     this.go(this.at + 1);
   }
 
+  /** Ask the new endpoint for its models; the answer makes the step a list, or a field when there is none. */
+  private async load(step: Extract<Step, { kind: "model" }>): Promise<void> {
+    const loading = new AbortController();
+    Object.assign(step, { loading, list: undefined, problem: undefined });
+    const { name, api, baseURL, key } = this.got;
+    const { models, problem } = await this.host.models({ name: name!, api: api!, baseURL: baseURL!, key }, loading.signal);
+    if (step.loading !== loading || loading.signal.aborted) return;
+    step.loading = undefined;
+    if (models.length)
+      step.list = new Picker(this.look, {
+        title: "Default model",
+        note: `${models.length} models · ${this.progress}`,
+        items: modelItems(models, this.got.model),
+        esc: "back",
+        freeText: (q) => ({ value: { id: q, provider: name! }, label: q, description: "use this id" }),
+      });
+    else step.problem = problem ?? "this endpoint lists no models";
+    this.host.redraw();
+  }
+
+  private get progress(): string {
+    return `step ${this.at + 1} of ${this.steps.length}`;
+  }
+
   private go(i: number): void {
+    const left = this.steps[this.at];
+    if (left?.kind === "model") left.loading?.abort();
     this.text = "";
     this.error = "";
     if (i < 0 && this.start) return this.done(null);
     if (i < 0) return void (this.at = -1);
     if (i >= this.steps.length) return this.done({ save: false, builtin: false, ...this.got, name: this.got.name! } as ProviderSetup);
     this.at = i;
+    const step = this.steps[i]!;
+    // Back at an earlier field, what was typed is there to correct.
+    if (step.kind === "text") this.text = this.got[step.field] ?? "";
+    if (step.kind === "model") void this.load(step);
   }
 
   render(width: number): { lines: string[]; cursor?: { row: number; col: number } } {
     if (this.at < 0) return this.picker.render(width);
-    const step = this.steps[this.at]!;
-    const progress = `step ${this.at + 1} of ${this.steps.length}`;
-    if (step.kind === "choice") return step.picker.render(width);
+    const now = this.steps[this.at]!;
+    if (now.kind === "choice") return now.picker.render(width);
     const { theme: t } = this.look;
+    if (now.kind === "model" && now.list) return now.list.render(width);
+    if (now.kind === "model" && now.loading)
+      return {
+        lines: [
+          "  " + t.bold("Default model") + t.fg("muted", `  ${this.progress}`),
+          "  " + t.fg("muted", `asking ${this.got.name} for its models…`),
+          "  " + hints([["esc", "back"]], this.look),
+        ],
+      };
+    const step = now.kind === "model" ? this.typedModel : now;
+    const problem = now.kind === "model" ? now.problem : undefined;
     const shown = step.secret ? "•".repeat(Math.min(this.text.length, Math.max(1, width - 30))) : this.text.slice(-(width - 6));
     const after = step.secret && this.text ? t.fg("muted", `  ${this.text.length} characters`) : "";
     return {
       lines: [
-        "  " + t.bold(step.title) + t.fg("muted", `  ${progress}`),
+        "  " + t.bold(step.title) + t.fg("muted", `  ${this.progress}`),
+        ...(problem ? ["  " + t.fg("warning", problem)] : []),
         "  " + t.fg("accent", "❯ ") + shown + after,
         "  " +
           (this.error ? t.fg("warning", this.error) : t.fg("muted", step.hint + (step.secret ? " · hidden, never shown or kept in history" : ""))),
@@ -220,7 +299,7 @@ export class ProviderForm {
             this.look,
           ),
       ],
-      cursor: { row: 1, col: 4 + shown.length },
+      cursor: { row: problem ? 2 : 1, col: 4 + shown.length },
     };
   }
 }

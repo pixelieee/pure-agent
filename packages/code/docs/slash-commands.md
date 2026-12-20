@@ -73,7 +73,8 @@ so.
 Lists your providers, each with the API format it speaks and whether its key is set (never the URL or the
 key); `openai` is among them while `OPENAI_API_KEY` is set. Pick one to set its base URL and key. Below them,
 pick an API format (OpenAI Chat Completions, OpenAI Responses or Anthropic Messages) to add an endpoint that
-speaks it: a name of your choice, a base URL, a key and a default model.
+speaks it: a name of your choice, a base URL, a key, and a default model picked from the list the endpoint
+gives (typed only when it gives none; pure then says why).
 One field at a time; Enter on an empty field keeps what is there, Esc goes back a step.
 
 The key is typed or pasted hidden: it is never drawn, never goes into the prompt history, the transcript or

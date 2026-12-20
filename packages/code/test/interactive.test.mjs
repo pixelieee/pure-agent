@@ -40,8 +40,9 @@ function fakeRun() {
 const open = [];
 afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
 
-function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, aside, options } = {}) {
+function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, sessions, firstRun, header, aside, options } = {}) {
   const setups = [];
+  const asked = [];
   const saved = [];
   const configured = [];
   const term = new xterm.Terminal({ cols, rows, scrollback: 500, allowProposedApi: true });
@@ -77,6 +78,7 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, asid
       credentialsFile: "~/.pure/credentials.json",
     }),
     configureProvider: async (r) => (configured.push(r), { lines: [`${r.name} set up`], pick: false }),
+    endpointModels: async (r) => (asked.push(r), listed),
     useProvider: async (name) => (configured.push(name), { lines: [`using ${name}`], pick: false }),
     efforts: () => ["low", "high", "max"],
     ...(aside ? { aside: aside.ask, lastAside: () => aside.last } : {}),
@@ -98,6 +100,7 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, asid
     tasks,
     exited,
     setups,
+    asked,
     saved,
     configured,
     resize: async (c, r = rows) => {
@@ -511,6 +514,8 @@ describe("cli interactive", () => {
     assert.doesNotMatch(s, /very-secret/, "never drawn");
     assert.match(s, /❯ •{14} +14 characters/);
     await t.type("\r");
+    // This endpoint lists no models: the id is typed.
+    assert.match(await t.screen(), /Default model +step 4 of 5\n {2}this endpoint lists no models\n/);
     await t.type("qwen3\r");
     assert.match(await t.screen(), /This session only/);
     await t.type("2");
@@ -683,15 +688,36 @@ describe("cli interactive", () => {
     assert.deepEqual(t.configured, ["relay"]);
   });
 
+  test("adding an endpoint: when its models can't be listed, it says why and takes a typed id", async () => {
+    const t = setup({ rows: 30, listed: { models: [], problem: "the endpoint refused the key (401); esc goes back to it" } });
+    await t.type("/provider\r");
+    await t.type("4");
+    await t.type("mine\rhttps://relay.example.com/v1\rsk-1\r");
+    assert.match(await t.screen(), /Default model +step 4 of 5\n {2}the endpoint refused the key \(401\); esc goes back to it\n {2}❯/);
+    await t.type("\r");
+    assert.match(await t.screen(), /this one is needed/);
+    await t.type("\x1b[27u\x1b[27u");
+    assert.match(await t.screen(), /Base URL +step 2 of 5\n {2}❯ https:\/\/relay\.example\.com\/v1\n/);
+  });
+
   test("first run: an endpoint can be added on the spot, by API format", async () => {
-    const t = setup({ rows: 30, firstRun: { home: "/h/.pure" } });
+    const listed = { models: ["m0", "m1"].map((id) => ({ id, provider: "mine" })) };
+    const t = setup({ rows: 30, listed, firstRun: { home: "/h/.pure" } });
     assert.match(
       await t.screen(),
       /Add your own endpoint, by API format\n.*3\. OpenAI Chat Completions .*\n.*4\. OpenAI Responses .*\n.*5\. Anthropic Messages /,
     );
     await t.type("5");
     assert.match(await t.screen(), /Anthropic Messages: name +step 1 of 5/);
-    await t.type("mine\rhttps://relay.example.com\rsk-1\rm1\r");
+    await t.type("mine\rhttps://relay.example.com\rsk-1\r");
+    // The default model is picked from what the endpoint lists.
+    assert.match(await t.screen(), /Default model +2 models · step 4 of 5\n[\s\S]*❯ 1\. m0[\s\S]*2\. m1/);
+    assert.deepEqual(t.asked, [{ name: "mine", api: "anthropic", baseURL: "https://relay.example.com", key: "sk-1" }]);
+    // Back to the key, which is kept, and on again.
+    await t.type("\x1b[27u");
+    assert.match(await t.screen(), /API key +step 3 of 5\n {2}❯ •{4} +4 characters/);
+    await t.type("\r");
+    await t.type("\x1b[B\r");
     await t.type("1");
     assert.match(await t.screen(), /mine set up/);
     assert.deepEqual(t.configured, [

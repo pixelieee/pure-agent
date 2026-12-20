@@ -15,7 +15,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 ### Changed
 
 - `/provider`, the `/model` picker and `/status` say which API format each provider speaks (OpenAI Chat Completions,
-  OpenAI Responses, Anthropic Messages). `/provider` adds an endpoint by picking its format first, and lists `openai`
+  OpenAI Responses, Anthropic Messages). `/provider` adds an endpoint by picking its format first, asks it
+  for its models to pick the default one from (it had to be typed), and lists `openai`
   only while `OPENAI_API_KEY` is set.
 - On Windows, the `shell` tool runs Git Bash when it is installed, and Windows PowerShell only without it.
 - The `edit` tool takes several replacements in one call (see `@pure-agent/core`); the approval preview shows each

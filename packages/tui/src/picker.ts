@@ -36,6 +36,8 @@ export interface PickerOptions<T> {
   freeText?: (query: string) => PickerItem<T> | null;
   /** Hint pairs before `esc cancel`; default `↑↓ select · enter choose`. */
   keys?: [string, string][];
+  /** What Esc does, in the hint row. Default `cancel`. */
+  esc?: string;
   empty?: string;
 }
 
@@ -104,7 +106,7 @@ export class Picker<T> {
               ["↑↓", "select"],
               ["enter", "choose"],
             ]),
-            ["esc", "cancel"],
+            ["esc", this.opts.esc ?? "cancel"],
           ],
           this.look,
         ),
