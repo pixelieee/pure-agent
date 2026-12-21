@@ -174,9 +174,51 @@ function retryAfter(res: Response): number | undefined {
   return Number.isNaN(at) ? undefined : Math.max(0, at - Date.now());
 }
 
+/** Read an error response body with a per-chunk idle timeout, cancelling the body if it stalls or `signal` aborts. */
+async function readErrorText(res: Response, idleMs: number, signal: AbortSignal): Promise<string> {
+  if (!res.body) return "";
+  if (signal.aborted) {
+    res.body.cancel().catch(() => {});
+    throw signal.reason;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => reader.cancel().catch(() => {});
+  const onTimeout = () => {
+    timedOut = true;
+    stop();
+  };
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    for (;;) {
+      timer = setTimeout(onTimeout, idleMs);
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } finally {
+        clearTimeout(timer);
+      }
+      if (chunk.done) break;
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    if (!timedOut && !signal.aborted) text += decoder.decode();
+  } catch {
+    // A broken or cancelled error body falls back to whatever arrived (or the HTTP status text).
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+    reader.cancel().catch(() => {});
+  }
+  if (signal.aborted) throw signal.reason;
+  return text;
+}
+
 /** The error message and code in a JSON error body ({error: {message, code}} and variants), else the text. */
-async function errorOf(opts: HttpOptions, res: Response): Promise<ProviderError> {
-  const text = (await res.text().catch(() => "")).trim();
+async function errorOf(opts: HttpOptions, res: Response, signal: AbortSignal): Promise<ProviderError> {
+  const text = (await readErrorText(res, idleTimeout(opts), signal)).trim();
   let message = text.slice(0, 500) || res.statusText || "request failed";
   let code: string | undefined;
   try {
@@ -252,7 +294,7 @@ export async function send(
     }
     if (res) {
       if (res.ok) return res;
-      failure = await errorOf(opts, res);
+      failure = await errorOf(opts, res, ctx.signal);
       // A spent quota or a long cool-down won't clear within a retry budget.
       if (!retryableStatus(res.status) || failure.code === "insufficient_quota") throw failure;
       wait = retryAfter(res);
