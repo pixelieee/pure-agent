@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
 import { describe, test } from "node:test";
-import { ProviderError } from "@pure-agent/ai";
+import { ContextOverflowError, ProviderError } from "@pure-agent/ai";
 import { events, idleTimeout, send, warm } from "../dist/providers/http.js";
 import { stubServer } from "../../../test/helpers.mjs";
 
@@ -290,6 +290,76 @@ describe("http transport", () => {
       assert.deepEqual(seen, [{ data: '{"x":1}' }]);
     } finally {
       await cut.close();
+    }
+  });
+
+  test("a stalled error response body times out while slow or large JSON error bodies still parse and aborts stop immediately (#220)", async () => {
+    let n = 0;
+    const ctrl = new AbortController();
+    const abortErr = new Error("stopped");
+    const server = http.createServer((_req, res) => {
+      n++;
+      if (n === 1) {
+        res.writeHead(503, "Service Unavailable", { "content-type": "text/plain" });
+        res.flushHeaders();
+        return; // headers sent, body stalls
+      }
+      if (n === 2) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end('{"ok":true}');
+        return;
+      }
+      if (n === 3) {
+        res.writeHead(400, { "content-type": "text/plain" });
+        res.flushHeaders();
+        return;
+      }
+      if (n === 4) {
+        res.writeHead(503, { "content-type": "text/plain" });
+        res.write("busy", () => setTimeout(() => ctrl.abort(abortErr), 20));
+        return;
+      }
+      if (n === 5) {
+        // Slowly trickling valid JSON (total > idleTimeoutMs, each gap < idleTimeoutMs) keeps insufficient_quota.
+        res.writeHead(429, { "content-type": "application/json" });
+        const payload = JSON.stringify({ error: { message: "quota spent", code: "insufficient_quota" } });
+        const parts = [payload.slice(0, 18), payload.slice(18, 36), payload.slice(36, 54), payload.slice(54)];
+        parts.forEach((p, i) => setTimeout(() => (i === parts.length - 1 ? res.end(p) : res.write(p)), i * 45));
+        return;
+      }
+      // Large (> 64 KiB) valid JSON error body keeps context_length_exceeded -> ContextOverflowError.
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ detail: "x".repeat(150_000), error: { message: "too long", code: "context_length_exceeded" } }));
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const o = opts(`http://127.0.0.1:${server.address().port}/v1`, { idleTimeoutMs: 120 });
+      // 1) Stalled 503 body times out at idleTimeoutMs, cancels the body, and retries cleanly.
+      const log = [];
+      const res = await send(o, "/x", { body: {} }, { signal: AbortSignal.timeout(3000), emit: (e) => log.push(e) });
+      assert.deepEqual(await res.json(), { ok: true });
+      assert.equal(log.length, 1);
+      assert.match(log[0].reason, /503 Service Unavailable/);
+      // 2) Stalled 400 body times out at idleTimeoutMs and rejects with ProviderError(400) instead of hanging.
+      const err400 = await send(o, "/x", { body: {} }, { signal: AbortSignal.timeout(3000), emit() {} }).catch((e) => e);
+      assert.ok(err400 instanceof ProviderError && err400.status === 400, String(err400));
+      // 3) Aborting while an error body is being read stops immediately instead of retrying.
+      const started = Date.now();
+      const got = await send({ ...o, idleTimeoutMs: 30_000 }, "/x", { body: {} }, { signal: ctrl.signal, emit() {} }).catch((e) => e);
+      assert.ok(got === abortErr || (got?.name === "AbortError" && got?.cause === abortErr), String(got));
+      assert.ok(Date.now() - started < 2000);
+      assert.equal(n, 4);
+      // 4) Slow-trickling 429 JSON error body completes under per-read idle timeout and preserves insufficient_quota (no retry).
+      const quota = await send({ ...o, maxRetries: 1 }, "/x", { body: {} }, { signal: AbortSignal.timeout(3000), emit() {} }).catch((e) => e);
+      assert.ok(quota instanceof ProviderError && quota.status === 429 && quota.code === "insufficient_quota", String(quota));
+      assert.equal(n, 5);
+      // 5) Large JSON 400 error body is not truncated and still maps to ContextOverflowError.
+      const overflow = await send(o, "/x", { body: {} }, { signal: AbortSignal.timeout(3000), emit() {} }).catch((e) => e);
+      assert.ok(overflow instanceof ContextOverflowError && overflow.code === "context_length_exceeded", String(overflow));
+      assert.equal(n, 6);
+    } finally {
+      server.closeAllConnections();
+      server.close();
     }
   });
 });

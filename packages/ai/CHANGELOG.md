@@ -22,6 +22,9 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   stream read timeouts), empty or cut-off HTTP 200 streams, and transient mid-stream SSE errors (`overloaded_error`,
   `api_error`) as `retryable`, returns the completed message if the socket breaks after `message_stop`, and never
   marks aborted streams `retryable` (#218).
+- Reading a non-OK HTTP error response body in `send()` now times out at `idleTimeoutMs` (cancelling the stalled
+  body so retryable 408/409/429/5xx responses retry instead of hanging forever) and honours `signal` aborts
+  immediately (#220).
 
 ## [0.1.0] - 2026-12-17
 
