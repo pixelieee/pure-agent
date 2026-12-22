@@ -133,4 +133,148 @@ describe("stream end", () => {
     ]);
     assert.equal(textOf(whole), "half");
   });
+
+  test("anthropic: broken sockets, empty 200 streams and transient mid-stream errors are retryable (#218)", async () => {
+    const message = { id: "msg_1", type: "message", role: "assistant", model: "m", content: [], stop_reason: null };
+    const start = [
+      { type: "message_start", message: { ...message, usage: { input_tokens: 5, output_tokens: 0 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "half" } },
+    ];
+    const run = async (handler, signal = new AbortController().signal) => {
+      const stub = await stubServer(handler);
+      try {
+        const client = new Anthropic({ apiKey: "k", baseURL: stub.url.replace(/\/v1$/, ""), maxRetries: 0 });
+        return await new AnthropicProvider({ client }).sample(req, { signal, emit() {} });
+      } finally {
+        await stub.close();
+      }
+    };
+    const isConnRetry = (err) => err instanceof Anthropic.APIConnectionError && err.retryable === true;
+    const isAnthropicRetry = (err) => err instanceof Anthropic.AnthropicError && err.retryable === true;
+    // Mid-stream TCP cut -> APIConnectionError (extends APIError), still retryable.
+    await assert.rejects(
+      run(() => ({ sse: start, cut: true })),
+      isConnRetry,
+    );
+    // Socket cut right after HTTP 200 headers (before any message event) -> retryable.
+    await assert.rejects(
+      run(() => ({ sse: [{ type: "ping" }], cut: true })),
+      isConnRetry,
+    );
+    // Empty 200 SSE body and ping-only 200 SSE body -> retryable.
+    await assert.rejects(
+      run(() => ({ sse: [] })),
+      isAnthropicRetry,
+    );
+    await assert.rejects(
+      run(() => ({ sse: [{ type: "ping" }] })),
+      isAnthropicRetry,
+    );
+    // Mid-stream SSE overloaded_error and api_error -> retryable.
+    for (const type of ["overloaded_error", "api_error"]) {
+      const sse = [...start, { type: "error", error: { type, message: "temporary" } }];
+      await assert.rejects(
+        run(() => ({ sse })),
+        (err) => err instanceof Anthropic.APIError && err.status === undefined && err.retryable === true,
+      );
+    }
+    // Mid-stream non-transient SSE error -> not retryable.
+    const badSse = [...start, { type: "error", error: { type: "invalid_request_error", message: "bad input" } }];
+    await assert.rejects(
+      run(() => ({ sse: badSse })),
+      (err) => err instanceof Anthropic.APIError && err.retryable === undefined,
+    );
+    // Pre-stream HTTP 500 / 401 -> not marked retryable by the adapter (SDK already handled HTTP retries).
+    for (const status of [401, 500]) {
+      const reply = { status, body: { type: "error", error: { type: "api_error", message: "boom" } } };
+      await assert.rejects(
+        run(() => reply),
+        (err) => err instanceof Anthropic.APIError && err.status === status && err.retryable === undefined,
+      );
+    }
+    // Pre-connect failure (refused port) -> not retryable.
+    const closed = await stubServer(() => ({ body: {} }));
+    const closedUrl = closed.url.replace(/\/v1$/, "");
+    await closed.close();
+    const refused = new AnthropicProvider({ client: new Anthropic({ apiKey: "k", baseURL: closedUrl, maxRetries: 0 }) });
+    await assert.rejects(refused.sample(req, ctx()), (err) => err instanceof Anthropic.APIConnectionError && err.retryable === undefined);
+    // Socket cut after message_stop already completed the response -> returns the message without retrying.
+    const doneSse = [
+      ...start,
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ];
+    const completed = await run(() => ({ sse: doneSse, cut: true }));
+    assert.equal(textOf(completed), "half");
+    // Stream read timeout (Undici UND_ERR_BODY_TIMEOUT wrapped in APIConnectionError) -> STREAM_STALLED so timeout retries cap at 2.
+    const bodyTimeout = Object.assign(new Error("Body Timeout Error"), { code: "UND_ERR_BODY_TIMEOUT" });
+    const stalledErr = new Anthropic.APIConnectionError({ cause: Object.assign(new TypeError("terminated"), { cause: bodyTimeout }) });
+    const stalledClient = {
+      beta: {
+        messages: {
+          stream() {
+            return {
+              async *[Symbol.asyncIterator]() {
+                yield start[0];
+                throw stalledErr;
+              },
+              finalMessage: async () => {
+                throw stalledErr;
+              },
+            };
+          },
+        },
+      },
+    };
+    await assert.rejects(
+      new AnthropicProvider({ client: stalledClient }).sample(req, ctx()),
+      (err) => err === stalledErr && err.retryable === true && err.code === "STREAM_STALLED",
+    );
+    // Frozen APIConnectionError -> rethrown intact rather than masked by a TypeError.
+    const frozenErr = Object.freeze(new Anthropic.APIConnectionError({ message: "frozen cut" }));
+    const frozenClient = {
+      beta: {
+        messages: {
+          stream() {
+            return {
+              async *[Symbol.asyncIterator]() {
+                yield start[0];
+                throw frozenErr;
+              },
+              finalMessage: async () => {
+                throw frozenErr;
+              },
+            };
+          },
+        },
+      },
+    };
+    await assert.rejects(new AnthropicProvider({ client: frozenClient }).sample(req, ctx()), (err) => err === frozenErr);
+    // User abort mid-stream (triggered deterministically on the first text delta) -> never retryable.
+    const ctrl = new AbortController();
+    let sawText = false;
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (const ev of start) res.write(`event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const client = new Anthropic({ apiKey: "k", baseURL: `http://127.0.0.1:${server.address().port}`, maxRetries: 0 });
+      await assert.rejects(
+        new AnthropicProvider({ client }).sample(req, {
+          signal: ctrl.signal,
+          emit: (e) => {
+            if (e.type === "text") (sawText = true), ctrl.abort();
+          },
+        }),
+        (err) => err instanceof Anthropic.APIUserAbortError && err.retryable === undefined,
+      );
+      assert.equal(sawText, true);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
 });
