@@ -8,6 +8,9 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Added
 
+- `AgentOptions.background`: work that goes on beside the agent's turns, such as workers in other processes. Its
+  reports reach the model as notices, and a run whose model has ended its turn waits for the next one, or for a
+  steer, while any of it is going.
 - `LocalExecutor` options take `shell`, a path to bash or PowerShell; `findShell()` and `executor.shellPath`
   say which one runs.
 - `AgentOptions.cacheKey`, put on every request: by default a random key per agent, kept by `fork()`,

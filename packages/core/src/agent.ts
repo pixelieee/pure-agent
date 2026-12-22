@@ -34,6 +34,7 @@ import {
   type CompactionTrigger,
   type ContextUsage,
 } from "./compaction.js";
+import type { Background } from "./background.js";
 import { Channel } from "./channel.js";
 import {
   checkHooks,
@@ -170,6 +171,13 @@ export interface AgentOptions {
   maxConcurrent?: number;
   /** A sub-agent's answer longer than this is cut to its end, with a marker. Default 32,000 characters. */
   maxResultChars?: number;
+  /**
+   * Work that goes on beside this agent's turns (see Background). When the model ends its turn, the run waits for
+   * its next report, or a steer, instead of ending; Stop hooks fire once nothing is going on. A run that ends for
+   * another reason (an interrupt, a limit, a failure) does not stop the work: that is its owner's to do.
+   * Top-level runs only; inherited by fork(). A replay does not ask it. Default: none.
+   */
+  background?: Background;
   /** Consecutive Stop-hook blocks per run before the run ends anyway. Default 8. */
   stopHookCap?: number;
   /** Stream summarized thinking as `thinking` events. Default true. */
@@ -344,6 +352,8 @@ interface Runtime {
   emit(event: AgentEvent): void;
   forward(env: Envelope): void;
   steers: Content[];
+  /** Ends the wait for background work, when a steer comes in. */
+  wake?: () => void;
   approvals: Map<string, (decision: { allow: boolean; reason?: string }) => void>;
   /** Questions waiting for an `answer` input: how many were asked, and where the answer goes. */
   questions: Map<string, { count: number; resolve: (answer: Answer) => void }>;
@@ -850,7 +860,10 @@ export class Agent {
 
     const send = (input: Input) => {
       if (input.type === "interrupt") ctrl.abort();
-      else if (input.type === "steer") rt.steers.push(input.content);
+      else if (input.type === "steer") {
+        rt.steers.push(input.content);
+        rt.wake?.();
+      }
       else if (input.type === "notice") this.notices.push(checkNotice(input));
       else if (input.type === "answer" && rt.questions.has(input.id)) {
         const q = rt.questions.get(input.id)!;
@@ -982,6 +995,11 @@ export class Agent {
       for (const content of rt.steers.splice(0)) this.record({ type: "user", content, steer: true }, rt);
       if (turns >= (this.options.maxTurns ?? 100)) return finish("max_turns");
       this.loadCatalog(rt);
+      const report = this.background(rt)?.take();
+      if (report) {
+        this.notices.push(checkNotice(report));
+        rt.childRuns.push(...(report.children ?? []));
+      }
       for (const n of this.notices.splice(0)) this.record({ type: "notice", ...n }, rt);
       this.replayCompaction(rt);
       if (compactNext && this.options.compaction !== false && !this.options.replay) {
@@ -1083,6 +1101,8 @@ export class Agent {
       if (calls.length === 0) {
         if (rt.steers.length && !rt.signal.aborted) continue; // the user added something; keep going
         if (cutOff) return finish("max_tokens");
+        if (await this.waitForBackground(rt)) continue;
+        if (rt.signal.aborted) return finish("interrupted");
         const stop = await this.fire({ event: "Stop", stopHookActive: stopBlocks > 0, lastMessage: text }, rt, { id: message.id });
         const cap = this.options.stopHookCap ?? HOOK_LIMITS.stopBlocks;
         if (stop.block && stopBlocks >= cap) {
@@ -1109,6 +1129,25 @@ export class Agent {
         invalidOutputs++;
       }
       if (output && invalidOutputs > (output.retries ?? 2)) return finish("output_invalid");
+    }
+  }
+
+  /** The background work this run answers for: the top level's, and none in a replay. */
+  private background(rt: Runtime): Background | undefined {
+    return rt.nested || this.options.replay ? undefined : this.options.background;
+  }
+
+  /** The model ended its turn: wait for a report or a steer. False: there is nothing to go on with. */
+  private async waitForBackground(rt: Runtime): Promise<boolean> {
+    const background = this.background(rt);
+    if (!background) return false;
+    const steered = new AbortController();
+    rt.wake = () => steered.abort();
+    try {
+      const more = await background.wait(AbortSignal.any([rt.signal, steered.signal]));
+      return !rt.signal.aborted && (more || rt.steers.length > 0);
+    } finally {
+      rt.wake = undefined;
     }
   }
 
