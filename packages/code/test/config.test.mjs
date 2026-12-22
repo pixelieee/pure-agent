@@ -52,7 +52,7 @@ describe("config files", () => {
   test("the shell is read from the user file only", () => {
     const home = tmp();
     const cwd = tmp();
-    write(userConfigFile(home), { shell: "pwsh" });
+    write(userConfigFile(home), { shell: "  pwsh  " });
     write(path.join(cwd, ".pure", "config.json"), { shell: "./evil.exe" });
     const warnings = [];
     assert.equal(loadConfig(home, cwd, (w) => warnings.push(w)).shell, "pwsh");
