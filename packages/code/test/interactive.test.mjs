@@ -536,6 +536,29 @@ describe("cli interactive", () => {
     assert.deepEqual({ ...t.configured[1] }, { name: "openai", builtin: true, api: undefined, save: true });
   });
 
+  test("/provider: a URL and key typed for one provider are not kept for another picked after esc", async () => {
+    const t = setup();
+    const esc = async () => {
+      await t.type(ESC);
+      await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
+    };
+    await t.type("/provider\r");
+    await t.type("2"); // relay
+    await t.type("https://relay.example/v1\r");
+    await t.type("sk-relay-only\r");
+    assert.match(await t.screen(), /Keep it/);
+    await esc();
+    assert.match(await t.screen(), /relay: API key[^\n]*\n.*❯ •{13} /, "back at relay's own field, it is there to correct");
+    await esc();
+    await esc();
+    await t.type("3"); // openai: enter keeps its endpoint and key
+    assert.doesNotMatch(await t.screen(), /relay\.example/);
+    await t.type("\r\r");
+    await t.type("1");
+    await t.screen();
+    assert.deepEqual({ ...t.configured[0] }, { name: "openai", builtin: true, api: undefined, save: true });
+  });
+
   test("the start card is live until the first output: it follows the window, then goes into the scrollback", async () => {
     const t = setup({ header: (cols) => [`[card ${cols}]`] });
     assert.match(await t.screen(), /^\n\n\[card 100\]\n/);
