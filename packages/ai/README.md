@@ -75,7 +75,8 @@ end_turn, 11 output tokens
 | `toChatMessages`, `toResponsesInput`, `anthropicFailure` | The adapters' conversions, exported for tests and other front ends |
 
 Every adapter retries a failed connection or a 408, 409, 429 or 5xx response before anything has streamed,
-and reports each retry as a `retry` event. Nothing is retried after output starts.
+and reports each retry as a `retry` event. An adapter retries nothing after output
+starts: it throws a `retryable` error, and the agent loop in `@pure-agent/core` sends the turn again.
 
 ### Registry and catalog
 
