@@ -98,6 +98,86 @@ describe("team", () => {
     assert.equal(r.result.result, "draft 2");
   });
 
+  /** A client that holds each request until the test lets it go, and counts the ones open at once. Like a real one, it sends nothing once aborted. */
+  const held = () => {
+    const state = { open: 0, most: 0, started: [], waiting: [] };
+    const c = echo();
+    const stream = c.beta.messages.stream;
+    c.beta.messages.stream = (p, o) => {
+      o.signal?.throwIfAborted();
+      state.started.push(p.messages[0].content);
+      state.most = Math.max(state.most, ++state.open);
+      const inner = stream(p, o);
+      const gate = new Promise((go) => {
+        state.waiting.push(go);
+        o.signal?.addEventListener("abort", go, { once: true });
+      }).then(() => void state.open--);
+      return new Proxy(inner, {
+        get: (t, k) => {
+          if (k === Symbol.asyncIterator)
+            return async function* () {
+              await gate;
+              o.signal?.throwIfAborted();
+              yield* t;
+            };
+          const v = Reflect.get(t, k);
+          return typeof v === "function" ? v.bind(t) : v;
+        },
+      });
+    };
+    return { client: c, state };
+  };
+  const until = async (ok) => {
+    while (!ok()) await new Promise((r) => setImmediate(r));
+  };
+
+  for (const [name, max] of [
+    ["4 by default", undefined],
+    ["maxConcurrent when given", 2],
+  ])
+    test(`parallel runs at most ${name} at once and still does every task in order`, async () => {
+      const { client, state } = held();
+      const a = new Agent({ client, cwd: tmp(), tools: [] });
+      const tasks = Array.from({ length: 10 }, (_, i) => `t${i}`);
+      const done = parallel(a, tasks, max ? { maxConcurrent: max } : {});
+      for (let i = 0; i < tasks.length; i++) {
+        await until(() => state.waiting.length);
+        state.waiting.shift()();
+      }
+      assert.deepEqual(
+        (await done).map((r) => r.result),
+        tasks.map((t) => `did: ${t}`),
+      );
+      assert.equal(state.most, max ?? 4);
+    });
+
+  test("tasks still waiting for a slot make no request once one fails", async () => {
+    const { client, state } = held();
+    const stream = client.beta.messages.stream;
+    client.beta.messages.stream = (p, o) => {
+      if (p.messages[0].content === "bad") throw new Error("boom");
+      return stream(p, o);
+    };
+    const a = new Agent({ client, cwd: tmp(), tools: [] });
+    await assert.rejects(parallel(a, ["bad", "x", "y", "z"], { maxConcurrent: 2 }), /boom/);
+    assert.ok(!state.started.includes("z"), `started ${state.started}`);
+  });
+
+  test("race starts at most maxConcurrent agents, and none after a winner", async () => {
+    const { client, state } = held();
+    const a = new Agent({ client, cwd: tmp(), tools: [] });
+    const done = race([a, a, a, a, a], "go", { maxConcurrent: 2 });
+    await until(() => state.waiting.length === 2);
+    state.waiting.shift()();
+    assert.equal((await done).winner, 0);
+    assert.equal(state.started.length, 2);
+  });
+
+  test("maxConcurrent must be a whole number of at least 1", async () => {
+    const a = new Agent({ client: echo(), cwd: tmp(), tools: [] });
+    for (const maxConcurrent of [0, -1, 1.5, NaN]) await assert.rejects(parallel(a, ["x"], { maxConcurrent }), RangeError);
+  });
+
   test("team() gives the lead its members as tools", () => {
     const lead = new Agent({ client: echo(), cwd: tmp(), tools: [] });
     const t = team(lead, [{ name: "researcher", description: "r", agent: lead }]);

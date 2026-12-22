@@ -30,14 +30,47 @@ function follow(ctrl: AbortController, signal?: AbortSignal): () => void {
   return () => signal.removeEventListener("abort", onAbort);
 }
 
+/** Agents running at once in one parallel() or race() unless `maxConcurrent` says otherwise. */
+const MAX_CONCURRENT = 4;
+
 /**
- * The same agent on many tasks at once, each in its own fork. Results keep the task order.
- * If one fails, the others are stopped before the error is returned.
+ * Runs jobs in order, at most `max` at once; the rest wait. Once `signal` aborts, a waiting job is started
+ * anyway: its run sees the aborted signal and settles without a request.
  */
-export async function parallel(agent: Agent, tasks: Content[], opts: { signal?: AbortSignal; onEvent?: OnEvent } = {}): Promise<RunResult[]> {
+function pool(max = MAX_CONCURRENT): <T>(job: () => Promise<T>) => Promise<T> {
+  if (!Number.isInteger(max) || max < 1) throw new RangeError(`maxConcurrent must be a whole number of at least 1 (got ${max})`);
+  let live = 0;
+  const waiting: (() => void)[] = [];
+  return async (job) => {
+    if (live >= max) await new Promise<void>((go) => waiting.push(go));
+    else live++;
+    try {
+      return await job();
+    } finally {
+      // The slot passes to the next job, or is free again.
+      const next = waiting.shift();
+      if (next) next();
+      else live--;
+    }
+  };
+}
+
+/**
+ * The same agent on many tasks, each in its own fork, at most `maxConcurrent` (4) at once. Results keep the
+ * task order. If one fails, the others are stopped before the error is returned. Each run's own sub-agents
+ * are counted by that run, not here.
+ */
+export async function parallel(
+  agent: Agent,
+  tasks: Content[],
+  opts: { signal?: AbortSignal; onEvent?: OnEvent; maxConcurrent?: number } = {},
+): Promise<RunResult[]> {
+  const slot = pool(opts.maxConcurrent);
   const ctrl = new AbortController();
   const detach = follow(ctrl, opts.signal);
-  const runs = tasks.map((task, i) => agent.fork().run(task, { onEvent: opts.onEvent, signal: ctrl.signal, path: `${agent.name}#${i + 1}` }));
+  const runs = tasks.map((task, i) =>
+    slot(() => agent.fork().run(task, { onEvent: opts.onEvent, signal: ctrl.signal, path: `${agent.name}#${i + 1}` })),
+  );
   try {
     return await Promise.all(runs);
   } catch (err) {
@@ -70,25 +103,25 @@ export async function pipeline(
 }
 
 /**
- * Several agents on the same task; the first to finish normally wins and the rest are stopped.
+ * Several agents on the same task, at most `maxConcurrent` (4) at once; the first to finish normally wins and
+ * the rest are stopped. Agents past the cap start only as earlier ones stop without winning.
  * Returns once the stopped runs have settled, so a tool or gate that ignores the abort signal
  * delays the return.
  */
 export async function race(
   agents: Agent[],
   task: Content,
-  opts: { signal?: AbortSignal; onEvent?: OnEvent } = {},
+  opts: { signal?: AbortSignal; onEvent?: OnEvent; maxConcurrent?: number } = {},
 ): Promise<{ winner: number; result: RunResult }> {
+  const slot = pool(opts.maxConcurrent);
   const ctrl = new AbortController();
   const detach = follow(ctrl, opts.signal);
   const runs = agents.map((a, i) =>
-    a
-      .fork()
-      .run(task, { signal: ctrl.signal, onEvent: opts.onEvent, path: `${a.name}#${i + 1}` })
-      .then((result) => {
-        if (result.stopReason !== "end_turn") throw new Error(`agent ${i} stopped: ${result.stopReason}`);
-        return { winner: i, result };
-      }),
+    slot(async () => {
+      const result = await a.fork().run(task, { signal: ctrl.signal, onEvent: opts.onEvent, path: `${a.name}#${i + 1}` });
+      if (result.stopReason !== "end_turn") throw new Error(`agent ${i} stopped: ${result.stopReason}`);
+      return { winner: i, result };
+    }),
   );
   try {
     return await Promise.any(runs);
