@@ -40,8 +40,9 @@ function fakeRun() {
 const open = [];
 afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
 
-function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, aside, options } = {}) {
+function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, sessions, firstRun, header, aside, options } = {}) {
   const setups = [];
+  const asked = [];
   const saved = [];
   const configured = [];
   const term = new xterm.Terminal({ cols, rows, scrollback: 500, allowProposedApi: true });
@@ -70,12 +71,15 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, asid
     saveView: (v) => saved.push(v),
     providers: () => ({
       list: [
-        { name: "openai", label: "OpenAI", builtin: true, keySet: true, ownURL: true },
-        { name: "corp", label: "corp", builtin: false, keySet: false, ownURL: true },
+        { name: "corp", api: "anthropic", builtin: false, keySet: false, ownURL: true },
+        { name: "relay", api: "chat", builtin: false, keySet: true, ownURL: true },
+        { name: "openai", api: "responses", where: "$OPENAI_BASE_URL", builtin: true, keySet: true, ownURL: true },
       ],
       credentialsFile: "~/.pure/credentials.json",
     }),
     configureProvider: async (r) => (configured.push(r), { lines: [`${r.name} set up`], pick: false }),
+    endpointModels: async (r) => (asked.push(r), listed),
+    useProvider: async (name) => (configured.push(name), { lines: [`using ${name}`], pick: false }),
     efforts: () => ["low", "high", "max"],
     ...(aside ? { aside: aside.ask, lastAside: () => aside.last } : {}),
   };
@@ -96,6 +100,7 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, asid
     tasks,
     exited,
     setups,
+    asked,
     saved,
     configured,
     resize: async (c, r = rows) => {
@@ -491,25 +496,26 @@ describe("cli interactive", () => {
     await t.type("/provider\r");
     let s = await t.screen();
     assert.match(s, /Providers/);
-    assert.match(s, /OpenAI +key set · own endpoint/);
-    assert.match(s, /corp +no key · own endpoint/);
-    assert.match(s, /Add a provider…/);
-    await t.type("3"); // Add a provider…
-    assert.match(await t.screen(), /Name +step 1 of 6/);
+    assert.match(s, /Your providers\n.*1\. corp +Anthropic Messages · no key\n.*2\. relay +OpenAI Chat Completions · key set\n/);
+    assert.match(s, /3\. openai +OpenAI Responses · \$OPENAI_BASE_URL · key set\n/);
+    assert.match(s, /Add your own endpoint, by API format\n.*4\. OpenAI Chat Completions .*\n.*5\. OpenAI Responses .*\n.*6\. Anthropic Messages /);
+    await t.type("4");
+    assert.match(await t.screen(), /OpenAI Chat Completions: name +step 1 of 5/);
     await t.type("open ai\r"); // a space is not a name
     assert.match(await t.screen(), /letters, digits, - and _/);
     await t.type("\x15local\r"); // ctrl+u clears
-    assert.match(await t.screen(), /Chat Completions/);
-    await t.type("1");
+    assert.match(await t.screen(), /Base URL +step 2 of 5/);
     await t.type("localhost\r");
     assert.match(await t.screen(), /an http:\/\/ or https:\/\/ URL/);
     await t.type("\x15http://localhost:11434/v1\r");
-    assert.match(await t.screen(), /API key +step 4 of 6/);
+    assert.match(await t.screen(), /API key +step 3 of 5/);
     await t.type("sk-very-secret");
     s = await t.screen();
     assert.doesNotMatch(s, /very-secret/, "never drawn");
     assert.match(s, /❯ •{14} +14 characters/);
     await t.type("\r");
+    // This endpoint lists no models: the id is typed.
+    assert.match(await t.screen(), /Default model +step 4 of 5\n {2}this endpoint lists no models\n/);
     await t.type("qwen3\r");
     assert.match(await t.screen(), /This session only/);
     await t.type("2");
@@ -522,12 +528,12 @@ describe("cli interactive", () => {
     assert.doesNotMatch(s, /very-secret/);
     // A built-in one: base URL and key, both may be kept as they are.
     await t.type("/provider\r");
-    await t.type("1");
-    assert.match(await t.screen(), /OpenAI: base URL +step 1 of 3\n.*\n {2}enter keeps your current endpoint/);
+    await t.type("3");
+    assert.match(await t.screen(), /openai: base URL +step 1 of 3\n.*\n {2}enter keeps your current endpoint/);
     await t.type("\r\r");
     await t.type("1");
     await t.screen();
-    assert.deepEqual(t.configured[1], { name: "openai", builtin: true, save: true });
+    assert.deepEqual({ ...t.configured[1] }, { name: "openai", builtin: true, api: undefined, save: true });
   });
 
   test("the start card is live until the first output: it follows the window, then goes into the scrollback", async () => {
@@ -649,11 +655,8 @@ describe("cli interactive", () => {
   test("first run: provider, then a key pasted for this session, then the model picker", async () => {
     const t = setup({ rows: 30, firstRun: { home: "/h/.pure" } });
     let s = await t.screen();
-    assert.match(
-      s,
-      /Welcome to pure · no API key found +step 1 of 2\n {2}❯ 1\. OpenAI +OPENAI_API_KEY\n {4}2\. Anthropic +ANTHROPIC_API_KEY\n(?! {4}3\.)/,
-    );
-    await t.type("1");
+    assert.match(s, /An official API key\n.*6\. OpenAI +OPENAI_API_KEY\n.*7\. Anthropic +ANTHROPIC_API_KEY\n/);
+    await t.type("6");
     s = await t.screen();
     assert.match(
       s,
@@ -670,9 +673,61 @@ describe("cli interactive", () => {
     assert.match(s, /key for openai taken[\s\S]*Select model/);
   });
 
-  test("first run: setting the variable yourself prints how, then quits", async () => {
-    const t = setup({ firstRun: { home: "/h/.pure" } });
+  test("first run: a provider from the settings is used at once, or asked for its key", async () => {
+    const t = setup({ rows: 30, firstRun: { home: "/h/.pure" } });
+    assert.match(
+      await t.screen(),
+      /Welcome to pure +choose how to reach a model\n {2}Your providers\n {2}❯ 1\. corp +Anthropic Messages · no key\n {4}2\. relay +OpenAI Chat Completions · key set\n/,
+    );
     await t.type("1");
+    assert.match(await t.screen(), /corp: base URL +step 1 of 3/);
+    await t.type("\x1b[27u"); // Esc goes back to the setup
+    assert.match(await t.screen(), /Welcome to pure/);
+    await t.type("2");
+    assert.match(await t.screen(), /using relay/);
+    assert.deepEqual(t.configured, ["relay"]);
+  });
+
+  test("adding an endpoint: when its models can't be listed, it says why and takes a typed id", async () => {
+    const t = setup({ rows: 30, listed: { models: [], problem: "the endpoint refused the key (401); esc goes back to it" } });
+    await t.type("/provider\r");
+    await t.type("4");
+    await t.type("mine\rhttps://relay.example.com/v1\rsk-1\r");
+    assert.match(await t.screen(), /Default model +step 4 of 5\n {2}the endpoint refused the key \(401\); esc goes back to it\n {2}❯/);
+    await t.type("\r");
+    assert.match(await t.screen(), /this one is needed/);
+    await t.type("\x1b[27u\x1b[27u");
+    assert.match(await t.screen(), /Base URL +step 2 of 5\n {2}❯ https:\/\/relay\.example\.com\/v1\n/);
+  });
+
+  test("first run: an endpoint can be added on the spot, by API format", async () => {
+    const listed = { models: ["m0", "m1"].map((id) => ({ id, provider: "mine" })) };
+    const t = setup({ rows: 30, listed, firstRun: { home: "/h/.pure" } });
+    assert.match(
+      await t.screen(),
+      /Add your own endpoint, by API format\n.*3\. OpenAI Chat Completions .*\n.*4\. OpenAI Responses .*\n.*5\. Anthropic Messages /,
+    );
+    await t.type("5");
+    assert.match(await t.screen(), /Anthropic Messages: name +step 1 of 5/);
+    await t.type("mine\rhttps://relay.example.com\rsk-1\r");
+    // The default model is picked from what the endpoint lists.
+    assert.match(await t.screen(), /Default model +2 models · step 4 of 5\n[\s\S]*❯ 1\. m0[\s\S]*2\. m1/);
+    assert.deepEqual(t.asked, [{ name: "mine", api: "anthropic", baseURL: "https://relay.example.com", key: "sk-1" }]);
+    // Back to the key, which is kept, and on again.
+    await t.type("\x1b[27u");
+    assert.match(await t.screen(), /API key +step 3 of 5\n {2}❯ •{4} +4 characters/);
+    await t.type("\r");
+    await t.type("\x1b[B\r");
+    await t.type("1");
+    assert.match(await t.screen(), /mine set up/);
+    assert.deepEqual(t.configured, [
+      { name: "mine", builtin: false, api: "anthropic", baseURL: "https://relay.example.com", key: "sk-1", model: "m1", save: true },
+    ]);
+  });
+
+  test("first run: setting the variable yourself prints how, then quits", async () => {
+    const t = setup({ rows: 30, firstRun: { home: "/h/.pure" } });
+    await t.type("6");
     await t.type("1");
     await t.exited;
     assert.match(await t.screen(), /OPENAI_API_KEY[\s\S]*Then run pure again\./);

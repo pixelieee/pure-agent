@@ -1,12 +1,18 @@
-// First run: no key for any provider. A short setup in the input's place picks the provider, then
-// either explains which environment variable to set (the default) or takes the key now, for this
-// session only or saved to a file the user explicitly chose. Keys are never stored otherwise.
+// First run: no key for any provider. A short setup in the input's place: a provider already in the settings, the user's
+// own endpoint, by the API format it speaks (provider-form.ts takes over), or an official API's key. For a key it either explains which environment
+// variable to set (the default) or takes the key now, for this session only or saved to a file the user explicitly
+// chose. Keys are never stored otherwise.
 import { hints, keyId, Picker, type InputEvent, type Look, type PickerResult } from "@pure-agent/tui";
 import { credentialsFile, KEY_VARS, type SetupProvider } from "../../config/credentials.js";
+import { formatItems, formatOf, type ProviderApi, type ProviderChoice, providerItems } from "./provider-form.js";
 
 const NAMES: Record<SetupProvider, string> = { openai: "OpenAI", anthropic: "Anthropic" };
 
-export type SetupResult = { kind: "env"; provider: SetupProvider } | { kind: "key"; provider: SetupProvider; key: string; save: boolean };
+export type SetupResult =
+  /** A provider from the settings, or the format of one to add. */
+  | { kind: "own"; provider: ProviderChoice | ProviderApi }
+  | { kind: "env"; provider: SetupProvider }
+  | { kind: "key"; provider: SetupProvider; key: string; save: boolean };
 
 /** The setup, drawn and driven like the other pickers. `done` gets the answer, or null to quit. */
 export class Setup {
@@ -20,6 +26,8 @@ export class Setup {
     private readonly look: Look,
     private readonly home: string,
     private readonly platform: string,
+    /** The user's own providers, from their settings. */
+    private readonly own: ProviderChoice[],
     private readonly done: (r: SetupResult | null) => void,
   ) {
     this.picker = this.providers();
@@ -32,10 +40,20 @@ export class Setup {
 
   private providers(): Picker<string> {
     return new Picker(this.look, {
-      title: "Welcome to pure · no API key found",
-      note: "step 1 of 2",
+      title: "Welcome to pure",
+      note: "choose how to reach a model",
       filter: false,
-      items: (Object.keys(KEY_VARS) as SetupProvider[]).map((p) => ({ value: p, label: NAMES[p], description: KEY_VARS[p] })),
+      items: [
+        ...providerItems(this.own),
+        ...formatItems(),
+        // "=" keeps them apart from providers' names.
+        ...(Object.keys(KEY_VARS) as SetupProvider[]).map((p) => ({
+          value: `=${p}`,
+          label: NAMES[p],
+          description: KEY_VARS[p],
+          group: "An official API key",
+        })),
+      ],
       keys: [
         ["↑↓", "select"],
         ["enter", "choose"],
@@ -47,7 +65,6 @@ export class Setup {
     const name = KEY_VARS[this.provider];
     return new Picker(this.look, {
       title: `How should pure get ${name}?`,
-      note: "step 2 of 2",
       filter: false,
       items: [
         { value: "env", label: `I'll set ${name} myself`, description: "recommended: pure shows how, then quits" },
@@ -69,7 +86,9 @@ export class Setup {
       this.step = "provider";
       this.picker = this.providers();
     } else if (r?.kind === "select" && this.step === "provider") {
-      this.provider = r.value as SetupProvider;
+      const provider = formatOf(r.value) ?? this.own.find((p) => p.name === r.value);
+      if (provider) return this.done({ kind: "own", provider });
+      this.provider = r.value.slice(1) as SetupProvider;
       this.step = "method";
       this.picker = this.methods();
     } else if (r?.kind === "select") {

@@ -11,6 +11,7 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 - `ModelRequest.cacheKey`: the Responses and Chat Completions providers send it as `prompt_cache_key` to
   `api.openai.com` (only there, at most 64 characters), so requests of one conversation find their cached prefix more
   often.
+- `API_NAMES` and `apiOf(name, providers)`: the API format a provider speaks, for display.
 
 ### Changed
 

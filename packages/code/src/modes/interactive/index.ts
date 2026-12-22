@@ -3,12 +3,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DEFAULT_MODELS, fitEffort, hasKey, type CustomProvider } from "@pure-agent/ai";
+import { API_NAMES, apiOf, createProvider, DEFAULT_MODELS, endpointLabel, fitEffort, hasKey, isBuiltin, type CustomProvider } from "@pure-agent/ai";
 import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel, tilde } from "../../commands/shared.js";
 import { parseLine } from "../../commands/parse.js";
 import { credentialsFile, KEY_VARS, saveCredential } from "../../config/credentials.js";
+import { apiHost } from "../../config/endpoint.js";
 import { pureHome } from "../../config/paths.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../../config/settings.js";
 import type { ModeContext } from "../context.js";
@@ -128,16 +129,26 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   const { opt, env, session, compat, credentials } = ctx;
   const warn = (text: string) => ({ text, tone: "warn" as const });
   const useTui = !opt.plain && env.TERM !== "dumb";
-  // No key for any provider and none asked for: the TUI starts with the setup.
-  const firstRun = useTui && !credentials && !opt.provider && !opt.model && !env.OPENAI_API_KEY;
-  const anthropicCompat = session.effortOff;
+  // No usable provider and none asked for (with any other key or a saved provider of their own, it is not anthropic):
+  // the TUI starts with the setup.
+  const firstRun = useTui && session.providerName === "anthropic" && !credentials && !opt.provider && !opt.model;
+  /** During the first-run setup nothing is chosen yet: name no model then. Checked as the card and status line are drawn. */
+  const unset = () => firstRun && session.providerName === "anthropic" && !env.ANTHROPIC_API_KEY;
   const folder = notAProject(session.agent.executor.cwd, env);
   const header = await printBanner(
     [
       { text: "Pure Code", note: packageVersion() && `v${packageVersion()}`, tone: "title" },
       { text: "" },
       // The model without its route (the status line shows the full id), how hard it thinks, and the folder.
-      { label: "model", text: session.model.split("/").pop()!, note: anthropicCompat ? "· effort not sent" : `· effort ${session.effort}` },
+      {
+        label: "model",
+        get text() {
+          return unset() ? "no model yet" : session.model.split("/").pop()!;
+        },
+        get note() {
+          return unset() ? undefined : session.effortOff ? "· effort not sent" : `· effort ${session.effort}`;
+        },
+      },
       (() => {
         const cwd = session.agent.executor.cwd;
         const branch = gitBranch(cwd);
@@ -166,7 +177,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   ctx.interactive = true;
   void session.agent.provider.warm?.(); // connect while the user types: a cold TLS connection can take seconds
   if (!session.file && !session.id && !ctx.opt["no-session"]) session.newSession();
-  if (useTui) return runTui(ctx, firstRun, header);
+  if (useTui) return runTui(ctx, firstRun, header, unset);
   const out = printOutput(ctx);
   /** Command output on the line prompt: as printed, notes grey or yellow. */
   const lineOut: CommandOutput = {
@@ -200,11 +211,28 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   process.exit(0);
 }
 
+/** Why an endpoint being added gave no model list, and which field to look at. Names no URL. */
+export function listProblem(err: unknown): string {
+  const status = (err as { status?: number })?.status;
+  if (status === 401 || status === 403) return `the endpoint refused the key (${status}); esc goes back to it`;
+  if (status === 404) return "no model list at this address (404); esc goes back to check the base URL, or type an id";
+  if (status) return `the endpoint could not list its models (HTTP ${status})`;
+  return "no usable answer from this address; esc goes back to check the base URL, or type an id";
+}
+
 /** The interactive session on the TUI (see app.ts). */
-async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[]): Promise<never> {
+async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[], unset = () => false): Promise<never> {
   const { session, env, opt, config, allowed } = ctx;
   /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
+  /** Switch to a provider's default model and keep the choice; without one, the model is still to be picked. */
+  const useProvider = (name: string) => {
+    const model = session.providers[name] ? session.providers[name].model : DEFAULT_MODELS[name as keyof typeof DEFAULT_MODELS];
+    if (!model) return { lines: [`${name}: now pick its model`], pick: true };
+    if (!switchModel(ctx, quiet, `${name}/${model}`, true)) throw new Error(`cannot use ${name}`);
+    remember(quiet, { provider: name, model: session.model });
+    return { lines: [`using ${session.label}; /model picks another`], pick: false };
+  };
   const ui = new Interactive(
     {
       start: (content) => {
@@ -215,12 +243,17 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         return run;
       },
       info: () => ({
-        model: session.label,
-        effort: session.effortOff ? undefined : fitEffort(session.effort, session.modelInfo()?.efforts),
+        model: unset() ? "no model yet" : session.label,
+        effort: session.effortOff || unset() ? undefined : fitEffort(session.effort, session.modelInfo()?.efforts),
         contextWindow: session.modelInfo()?.contextWindow,
         usage: session.agent.contextUsage(),
       }),
-      models: () => session.models(),
+      // Each provider's heading says which API format it speaks, and a built-in one's where its requests go.
+      models: async () =>
+        (await session.models()).map((m) => {
+          const where = isBuiltin(m.provider) ? (endpointLabel(m.provider, env) ?? apiHost(env)) : undefined;
+          return { ...m, group: [m.provider, API_NAMES[apiOf(m.provider, session.providers)], where].filter(Boolean).join(" · ") };
+        }),
       setup: async ({ provider: name, key, save: keep }) => {
         const variable = KEY_VARS[name];
         env[variable] = key;
@@ -240,14 +273,26 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       saveView: (view) => remember(quiet, view),
       providers: () => ({
         list: [
-          { name: "openai", label: "OpenAI", builtin: true, keySet: hasKey("openai", env), ownURL: !!env.OPENAI_BASE_URL },
           ...Object.keys(session.providers).map((name) => ({
             name,
-            label: name,
+            api: apiOf(name, session.providers),
             builtin: false,
             keySet: hasKey(name, env, session.providers),
             ownURL: true,
           })),
+          // The one OPENAI_API_KEY makes; without the key there is nothing to list.
+          ...(hasKey("openai", env)
+            ? [
+                {
+                  name: "openai",
+                  api: apiOf("openai"),
+                  where: endpointLabel("openai", env),
+                  builtin: true,
+                  keySet: true,
+                  ownURL: !!env.OPENAI_BASE_URL,
+                },
+              ]
+            : []),
         ],
         credentialsFile: tilde(credentialsFile(pureHome())),
       }),
@@ -260,7 +305,14 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
           if (r.key) vars.OPENAI_API_KEY = r.key;
         } else {
           const was = session.providers[r.name];
-          const keyEnv = was?.keyEnv ?? (r.key ? `${r.name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY` : undefined);
+          const keyEnv =
+            was?.keyEnv ??
+            (r.key
+              ? `${r.name
+                  .toUpperCase()
+                  .replace(/[^A-Z0-9]/g, "_")
+                  .replace(/_API$/, "")}_API_KEY`
+              : undefined);
           spec = {
             api: r.api ?? was?.api ?? "chat",
             baseURL: r.baseURL ?? was?.baseURL ?? "",
@@ -276,18 +328,24 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         if (r.save) {
           for (const [name, value] of Object.entries(vars)) saveCredential(home, name, value);
           if (spec) saveUserConfig(home, { providers: { ...readConfig(userConfigFile(home)).providers, [r.name]: spec } });
-          lines.push(
-            `${r.name}: ${what} saved` +
-              (Object.keys(vars).length ? ` · ${Object.keys(vars).join(", ")} in ${tilde(credentialsFile(home))}` : "") +
-              (spec ? ` · the provider in ${tilde(userConfigFile(home))}` : ""),
-          );
+          lines.push(`${r.name}: ${what} saved`);
+          if (Object.keys(vars).length) lines.push(`${Object.keys(vars).join(", ")} in ${tilde(credentialsFile(home))}`);
+          if (spec) lines.push(`the provider in ${tilde(userConfigFile(home))}`);
         } else lines.push(`${r.name}: ${what} set for this session only; nothing was written to disk`);
         session.forgetModels();
-        const model = spec ? spec.model : DEFAULT_MODELS[r.name as keyof typeof DEFAULT_MODELS];
-        if (!model) return { lines: [...lines, "now pick its model"], pick: true };
-        if (!switchModel(ctx, quiet, `${r.name}/${model}`, true)) throw new Error(`cannot use ${r.name}`);
-        remember(quiet, { provider: r.name, model: session.model });
-        return { lines: [...lines, `using ${session.label}; /model picks another`], pick: false };
+        const used = useProvider(r.name);
+        return { lines: [...lines, ...used.lines], pick: used.pick };
+      },
+      useProvider: async (name) => useProvider(name),
+      endpointModels: async ({ name, api, baseURL, key }, signal) => {
+        try {
+          const spec: CustomProvider = { api, baseURL, ...(key ? { keyEnv: "KEY" } : {}) };
+          const provider = createProvider(name, { KEY: key }, { [name]: spec })!;
+          const models = (await provider.listModels?.(AbortSignal.any([signal, AbortSignal.timeout(15_000)]))) ?? [];
+          return { models: models.map((m) => ({ ...m, provider: name, group: `${name} · ${API_NAMES[api]}` })) };
+        } catch (err) {
+          return { models: [], problem: listProblem(err) };
+        }
       },
       efforts: () => (session.effortOff ? undefined : session.modelInfo()?.efforts),
       command: (name, arg, out) => runCommand(ctx, out, name, arg),

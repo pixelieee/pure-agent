@@ -15,6 +15,8 @@ export interface ModelChoice {
   family?: string;
   contextWindow?: number;
   efforts?: string[];
+  /** The heading over its provider's models. Default: the provider's name. */
+  group?: string;
 }
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -55,7 +57,7 @@ export function modelItems(models: ModelChoice[], current?: string): PickerItem<
       providers.indexOf(a.provider) - providers.indexOf(b.provider) ||
       families.indexOf(`${a.provider}\0${a.family ?? ""}`) - families.indexOf(`${b.provider}\0${b.family ?? ""}`),
   );
-  const group = (m: ModelChoice) => providerLabel(m.provider);
+  const group = (m: ModelChoice) => safe(m.group ?? providerLabel(m.provider));
   const cols = sorted.map((m) => [
     safe(m.name ?? m.family ?? ""),
     m.contextWindow ? `${contextLabel(m.contextWindow)} ctx` : "",

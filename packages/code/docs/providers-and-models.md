@@ -54,8 +54,9 @@ pure -m sonnet                                       # Anthropic, an alias
 
 ## Your own providers
 
-In the TUI, `/provider` adds one (or sets OpenAI's endpoint and key) without leaving the session;
-see [/provider](slash-commands.md#provider). By hand:
+In the TUI, `/provider` adds one without leaving the session; see [/provider](slash-commands.md#provider). With no
+key set, pure starts with a setup that does the same: pick a provider you already have in the settings, add an
+endpoint by its API format, or give an official OpenAI or Anthropic key. By hand:
 
 Add providers under `providers` in `~/.pure/config.json`. Each has a name, the API it speaks, its base URL,
 and the environment variable that holds its key:

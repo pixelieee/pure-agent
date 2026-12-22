@@ -31,9 +31,9 @@ A command that waits says so ("/model waits for the task to finish"); press Esc 
 
 ## /model
 
-With no argument, the TUI opens the model picker. It lists the models of the current provider, and of OpenAI
-and OpenAI when their keys are set, grouped by provider and family, with the context window and effort
-levels of each. The current model is selected. Left and Right set the effort for the chosen model. You
+With no argument, the TUI opens the model picker. It lists the models of the current provider, of your own
+providers and of `openai` when their keys are set, grouped by provider and family, with the context window and
+effort levels of each. A provider's heading says which API format it speaks. The current model is selected. Left and Right set the effort for the chosen model. You
 can also type an id that is not listed. In `--plain` mode, `/model` prints the same list.
 
 With an argument:
@@ -70,16 +70,18 @@ so.
 
 ## /provider
 
-Lists OpenAI and your own providers, each with whether its key is set and whether it uses
-its own endpoint (never the URL or the key). Pick one to set its base URL and key, or **Add a provider…** for
-a name, an API (Chat Completions, Responses or Anthropic Messages), a base URL, a key and a default model.
+Lists your providers, each with the API format it speaks and whether its key is set (never the URL or the
+key); `openai` is among them while `OPENAI_API_KEY` is set. Pick one to set its base URL and key. Below them,
+pick an API format (OpenAI Chat Completions, OpenAI Responses or Anthropic Messages) to add an endpoint that
+speaks it: a name of your choice, a base URL, a key, and a default model picked from the list the endpoint
+gives (typed only when it gives none; pure then says why).
 One field at a time; Enter on an empty field keeps what is there, Esc goes back a step.
 
 The key is typed or pasted hidden: it is never drawn, never goes into the prompt history, the transcript or
 the session log. The last step asks where to keep it:
 
 - **Save it**: keys and a built-in provider's endpoint go to `~/.pure/credentials.json` (private to you), a
-  new provider to `providers` in `~/.pure/config.json` with `keyEnv` set to `<NAME>_API_KEY`.
+  new provider to `providers` in `~/.pure/config.json` with `keyEnv` set to `<NAME>_API_KEY` (`my-api` gives `MY_API_KEY`).
 - **This session only**: nothing is written to disk.
 
 pure then switches to that provider (its default model, or the model picker when it has none). The

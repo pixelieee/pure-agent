@@ -9,15 +9,22 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 ### Added
 
 - A `shell` setting (user file only) picks the shell the `shell` tool runs in.
+- The first-run setup lists the providers already in the settings, to use one at once, and adds an endpoint on the
+  spot, by its API format, next to the official OpenAI and Anthropic keys. Until one is chosen, the start card and the status line say `no model yet`.
 
 ### Changed
 
+- `/provider`, the `/model` picker and `/status` say which API format each provider speaks (OpenAI Chat Completions,
+  OpenAI Responses, Anthropic Messages). `/provider` adds an endpoint by picking its format first, asks it
+  for its models to pick the default one from (it had to be typed), and lists `openai`
+  only while `OPENAI_API_KEY` is set.
 - On Windows, the `shell` tool runs Git Bash when it is installed, and Windows PowerShell only without it.
 - The `edit` tool takes several replacements in one call (see `@pure-agent/core`); the approval preview shows each
   one, clipped on its own. Hook scripts see `tool_input.edits` in place of `old_text` and `new_text`.
 
 ### Fixed
 
+- The first-run setup no longer opens on every start when a provider of your own is saved and `OPENAI_API_KEY` is not set.
 - `/model <provider>/<id>` to another provider, and the rebuild after `/provider` or first-run setup, lost the
   notices waiting for the next turn (`/review` findings, a changed skill set), as a same-provider switch did
   before #199 (#202).
