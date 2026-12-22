@@ -111,13 +111,22 @@ export class ProviderForm {
     else if (start) this.change(start);
   }
 
+  /** Drop what was typed for another provider: one's key must never be filled in, or saved, for the next. */
+  private clear(): void {
+    delete this.got.baseURL;
+    delete this.got.key;
+    delete this.got.model;
+  }
+
   private change(choice: ProviderChoice): void {
+    this.clear();
     Object.assign(this.got, { name: choice.name, builtin: choice.builtin, api: undefined });
     this.steps = this.plan(choice);
     this.go(0);
   }
 
   private add(api: ProviderApi): void {
+    this.clear();
     Object.assign(this.got, { name: undefined, builtin: false, api });
     this.steps = this.plan(undefined, api);
     this.go(0);
