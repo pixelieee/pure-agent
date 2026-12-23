@@ -192,6 +192,113 @@ describe("custom providers", () => {
       await stub.close();
     }
   });
+
+  test("providerKeyEnv avoids built-in key collisions and non-letter starts (#228)", async () => {
+    const { providerKeyEnv } = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/index.js"));
+    assert.equal(providerKeyEnv("my-api"), "MY_API_KEY");
+    assert.equal(providerKeyEnv("deepseek"), "DEEPSEEK_API_KEY");
+    assert.equal(providerKeyEnv("OpenAI"), "OPENAI_2_API_KEY");
+    assert.equal(providerKeyEnv("Anthropic"), "ANTHROPIC_2_API_KEY");
+    assert.equal(providerKeyEnv("openai-api"), "OPENAI_API_API_KEY");
+    assert.equal(providerKeyEnv("anthropic-api"), "ANTHROPIC_API_API_KEY");
+    assert.equal(providerKeyEnv("openai-api-api", ["OPENAI_API_API_KEY"]), "OPENAI_API_API_API_KEY");
+    assert.equal(providerKeyEnv("my", ["MY_API_KEY"]), "MY_2_API_KEY");
+    assert.equal(providerKeyEnv("relay", ["relay_api_key"]), "RELAY_2_API_KEY");
+    assert.equal(providerKeyEnv("_api"), "PROVIDER__API_API_KEY");
+    assert.equal(providerKeyEnv("123"), "PROVIDER_123_API_KEY");
+  });
+
+  test("applyProviderSetup honors session-only without touching disk and isolates re-added providers (#228)", async () => {
+    const { applyProviderSetup, applySessionModel } = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/index.js"));
+    const home = tmp();
+    const configPath = path.join(home, "config.json");
+    const credPath = path.join(home, "credentials.json");
+    const initial = {
+      provider: "deepseek",
+      model: "deepseek-chat",
+      providers: {
+        deepseek: { api: "chat", baseURL: "https://ds.example/v1", keyEnv: "DEEPSEEK_API_KEY", model: "deepseek-chat" },
+      },
+    };
+    fs.writeFileSync(configPath, JSON.stringify(initial));
+
+    const env = { DEEPSEEK_API_KEY: "ds-key", OPENAI_API_KEY: "real-openai" };
+    const sessionProviders = structuredClone(initial.providers);
+    const switched = [];
+    const remembered = [];
+    const useProvider = (name, save) => {
+      switched.push([name, save]);
+      if (save) remembered.push(name);
+      return { lines: [`using ${name}`], pick: false };
+    };
+
+    // Session-only new provider: writes neither config.json nor credentials.json, and does not overwrite saved default.
+    const r1 = applyProviderSetup(
+      { name: "local", builtin: false, api: "chat", baseURL: "http://127.0.0.1:11434/v1", key: "sk-temp", model: "qwen3", save: false },
+      { home, env, providers: sessionProviders, useProvider },
+    );
+    assert.equal(r1.pick, false);
+    assert.deepEqual(switched.at(-1), ["local", false]);
+    assert.deepEqual(remembered, []);
+    assert.deepEqual(JSON.parse(fs.readFileSync(configPath, "utf8")), initial);
+    assert.equal(fs.existsSync(credPath), false);
+
+    // Re-adding an existing provider name via API format without a key must not inherit the old keyEnv.
+    applyProviderSetup(
+      { name: "deepseek", builtin: false, api: "chat", baseURL: "http://127.0.0.1:11434/v1", model: "qwen3", save: false },
+      { home, env, providers: sessionProviders, useProvider },
+    );
+    assert.equal(sessionProviders.deepseek.keyEnv, undefined);
+
+    // Adding OpenAI, openai-api, and openai-api-api must never overwrite OPENAI_API_KEY or each other's keys.
+    applyProviderSetup(
+      { name: "OpenAI", builtin: false, api: "responses", baseURL: "https://o1.example/v1", key: "sk-o1", model: "gpt-x", save: true },
+      { home, env, providers: sessionProviders, useProvider },
+    );
+    applyProviderSetup(
+      { name: "openai-api", builtin: false, api: "responses", baseURL: "https://o2.example/v1", key: "sk-o2", model: "gpt-x", save: true },
+      { home, env, providers: sessionProviders, useProvider },
+    );
+    applyProviderSetup(
+      { name: "openai-api-api", builtin: false, api: "responses", baseURL: "https://o3.example/v1", key: "sk-o3", model: "gpt-x", save: true },
+      { home, env, providers: sessionProviders, useProvider },
+    );
+    assert.equal(env.OPENAI_API_KEY, "real-openai");
+    assert.equal(sessionProviders.OpenAI.keyEnv, "OPENAI_2_API_KEY");
+    assert.equal(sessionProviders["openai-api"].keyEnv, "OPENAI_API_API_KEY");
+    assert.equal(sessionProviders["openai-api-api"].keyEnv, "OPENAI_API_API_API_KEY");
+    const savedCreds = JSON.parse(fs.readFileSync(credPath, "utf8"));
+    assert.equal(savedCreds.OPENAI_API_KEY, undefined);
+    assert.equal(savedCreds.OPENAI_2_API_KEY, "sk-o1");
+    assert.equal(savedCreds.OPENAI_API_API_KEY, "sk-o2");
+    assert.equal(savedCreds.OPENAI_API_API_API_KEY, "sk-o3");
+    assert.deepEqual(remembered, ["OpenAI", "openai-api", "openai-api-api"]);
+
+    // applySessionModel switches model first, then applies effort even when effort was previously unset (first run), without touching config.json.
+    const before = fs.readFileSync(configPath, "utf8");
+    const calls = [];
+    const fakeSession = {
+      label: "openai/gpt-6.2-astra",
+      model: "gpt-6.2-astra",
+      effort: "high",
+      effortOff: false,
+      switchModel: (spec) => calls.push(["model", spec]),
+      modelInfo: () => ({ efforts: ["low", "medium", "high", "xhigh"] }),
+      setEffort: (lvl) => ((fakeSession.effort = lvl), calls.push(["effort", lvl]), lvl),
+    };
+    const lines = applySessionModel({ session: fakeSession }, "openai/gpt-6.2-astra", "xhigh");
+    assert.deepEqual(calls, [
+      ["model", "openai/gpt-6.2-astra"],
+      ["effort", "xhigh"],
+    ]);
+    assert.match(lines.at(-1), /for this session only/);
+    // When effortOff is true (Anthropic compat), effort is not applied.
+    calls.length = 0;
+    fakeSession.effortOff = true;
+    applySessionModel({ session: fakeSession }, "anthropic/claude-opus-5-5", "low");
+    assert.deepEqual(calls, [["model", "anthropic/claude-opus-5-5"]]);
+    assert.equal(fs.readFileSync(configPath, "utf8"), before);
+  });
 });
 
 describe("cli with other providers", () => {

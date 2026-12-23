@@ -75,9 +75,12 @@ if (opt.banner) await printPortrait().then(() => process.exit(0));
 
 const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "pretty";
 // Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
-// Keys saved by the first-run setup (only when the user chose to); the environment wins.
-loadCredentials(pureHome(), process.env);
+// Keys saved by the first-run setup or /provider (only when the user chose to); the environment wins.
 const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), (msg) => process.stderr.write(`pure: ${msg}\n`));
+const providerKeys = Object.values(config.providers ?? {})
+  .map((p) => p.keyEnv)
+  .filter((k): k is string => !!k);
+loadCredentials(pureHome(), process.env, providerKeys);
 const effort = (opt.effort ?? (process.env.PURE_EFFORT || config.effort) ?? "high") as Effort;
 if (!EFFORTS.includes(effort))
   fail(

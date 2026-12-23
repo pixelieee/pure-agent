@@ -93,6 +93,8 @@ export interface Host {
   endpointModels?: FormHost["models"];
   /** Switch to a provider that is set up already; `pick`: it has no default model, so one is still to be picked. */
   useProvider?(name: string): Promise<{ lines: string[]; pick: boolean }>;
+  /** Switch model (and optional effort) for this session only, without writing config.json. */
+  setSessionModel?(spec: string, effort?: string): Promise<string[]>;
   /** /btw: a side question on the conversation so far, never saved; and the last one asked. */
   aside?(question: string, opts: { signal: AbortSignal; onText: (text: string) => void }): Promise<SideAnswer>;
   lastAside?(): { question: string; answer: SideAnswer } | undefined;
@@ -572,8 +574,8 @@ export class Interactive {
     return Math.max(3, Math.min(12, this.term.rows - 12));
   }
 
-  /** /model: the model picker, once the lists are in; choosing runs /model and /effort with the choice. */
-  private async modelPicker(): Promise<void> {
+  /** /model: the model picker, once the lists are in; choosing runs /model and /effort (or switches in memory when `save` is false). */
+  private async modelPicker(save = true): Promise<void> {
     const { theme: t } = this.look;
     const loading: Overlay = {
       handle: (e) => void (e.kind === "key" && e.name === "escape" && (this.overlay = null)),
@@ -596,7 +598,16 @@ export class Interactive {
       note: models.length ? `${models.length} models` : "no list from the providers: type an id",
     });
     this.pick(picker, async ({ model, effort }) => {
-      await this.command("model", `${model.provider || provider}/${model.id}`);
+      const spec = `${model.provider || provider}/${model.id}`;
+      if (!save && this.host.setSessionModel) {
+        try {
+          this.transcript.print((await this.host.setSessionModel(spec, effort)).map((l) => "  " + this.look.theme.fg("muted", l)));
+        } catch (err) {
+          this.note(this.host.describeError(err), "warning");
+        }
+        return this.draw();
+      }
+      await this.command("model", spec);
       if (effort && this.host.info().effort !== undefined && effort !== this.host.info().effort) await this.command("effort", effort);
     });
     this.draw();
@@ -701,7 +712,7 @@ export class Interactive {
     try {
       const { lines, pick } = await (typeof r === "string" ? this.host.useProvider!(r) : this.host.configureProvider!(r));
       this.transcript.print(lines.map((l) => "  " + this.look.theme.fg("muted", l)));
-      if (pick) await this.modelPicker();
+      if (pick) await this.modelPicker(typeof r === "string" ? true : r.save);
     } catch (err) {
       this.note(this.host.describeError(err), "warning");
     }
@@ -734,7 +745,7 @@ export class Interactive {
     } catch (err) {
       return this.note(this.host.describeError(err), "warning");
     }
-    await this.modelPicker();
+    await this.modelPicker(r.save);
   }
 
   /** Show a picker in the input's place; `done` gets the chosen value. Esc or Ctrl+C closes it. */

@@ -3,7 +3,21 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { API_NAMES, apiOf, createProvider, DEFAULT_MODELS, endpointLabel, fitEffort, hasKey, isBuiltin, type CustomProvider } from "@pure-agent/ai";
+import {
+  API_NAMES,
+  apiOf,
+  createProvider,
+  DEFAULT_MODELS,
+  EFFORT_LEVELS,
+  endpointLabel,
+  fitEffort,
+  hasKey,
+  isBuiltin,
+  type CustomProvider,
+  type CustomProviders,
+  type Effort,
+  type Env,
+} from "@pure-agent/ai";
 import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel, tilde } from "../../commands/shared.js";
@@ -19,6 +33,7 @@ import { c, safe } from "../render.js";
 import { runTask } from "../task.js";
 import { Interactive, startScheme } from "./app.js";
 import { type CardExtras, printBanner } from "./banner.js";
+import type { ProviderSetup } from "./provider-form.js";
 import { packageVersion } from "../../version.js";
 
 /** How to come back to this conversation, printed on exit. */
@@ -220,17 +235,105 @@ export function listProblem(err: unknown): string {
   return "no usable answer from this address; esc goes back to check the base URL, or type an id";
 }
 
+const BUILTIN_KEY_ENVS = new Set<string>(Object.values(KEY_VARS));
+
+/** Environment variable name for a custom provider's key, never colliding (even case-insensitively) with built-in or already-used key variables. */
+export function providerKeyEnv(name: string, used: Iterable<string> = []): string {
+  const taken = new Set([...BUILTIN_KEY_ENVS, ...Array.from(used, (k) => k.toUpperCase())]);
+  const stem = name.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+  const trimmed = stem.replace(/_API$/, "");
+  const format = (base: string) => `${/^[A-Z]/.test(base) ? base : `PROVIDER_${base}`}_API_KEY`;
+  const first = trimmed ? format(trimmed) : format(stem);
+  if (!taken.has(first)) return first;
+  const full = format(stem);
+  if (!taken.has(full)) return full;
+  const numberedBase = /^[A-Z]/.test(stem) ? stem : `PROVIDER_${stem}`;
+  for (let n = 2; ; n++) {
+    const candidate = `${numberedBase}_${n}_API_KEY`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+/** Switch model and optional effort for the current session only, without writing config.json. */
+export function applySessionModel(ctx: Pick<ModeContext, "session">, spec: string, level?: string): string[] {
+  const lines: string[] = [];
+  const out: CommandOutput = { print: (...l) => void lines.push(...l.join("\n").split("\n")), note: () => {} };
+  if (/\s/.test(spec)) {
+    out.print(c.red("a model id has no spaces"));
+    return lines;
+  }
+  if (!switchModel(ctx, out, spec)) return lines;
+  const { session } = ctx;
+  if (level && !session.effortOff && level !== session.effort && EFFORT_LEVELS.includes(level as Effort)) {
+    const levels = session.modelInfo()?.efforts;
+    const used = session.setEffort(level as Effort);
+    if (used !== level && levels) out.print(c.gray(`${session.model} takes ${levels.join(", ")}: using ${used}`));
+  }
+  lines.push(`using ${session.label} (${session.effort}) for this session only`);
+  return lines;
+}
+
+/** Apply a completed /provider form: update env and providers, persist only when `r.save` is true, and activate the provider. */
+export function applyProviderSetup(
+  r: ProviderSetup,
+  deps: {
+    home: string;
+    env: Env;
+    providers: CustomProviders;
+    useProvider: (name: string, save: boolean) => { lines: string[]; pick: boolean };
+    forgetModels?: () => void;
+  },
+): { lines: string[]; pick: boolean } {
+  const { home, env, providers, useProvider, forgetModels } = deps;
+  const vars: Record<string, string> = {};
+  let spec: CustomProvider | undefined;
+  const savedProviders = r.save ? readConfig(userConfigFile(home)).providers : undefined;
+  if (r.builtin) {
+    if (r.baseURL) vars.OPENAI_BASE_URL = r.baseURL;
+    if (r.key) vars.OPENAI_API_KEY = r.key;
+  } else {
+    // Adding a new endpoint by API format starts fresh so an older provider's keyEnv never leaks to the new host.
+    const was = r.api ? undefined : providers[r.name];
+    const used = [...Object.entries(providers), ...Object.entries(savedProviders ?? {})]
+      .filter(([k]) => k !== r.name)
+      .map(([, p]) => p.keyEnv)
+      .filter((k): k is string => !!k);
+    const keyEnv = was?.keyEnv ?? (r.key ? providerKeyEnv(r.name, used) : undefined);
+    spec = {
+      api: r.api ?? was?.api ?? "chat",
+      baseURL: r.baseURL ?? was?.baseURL ?? "",
+      ...(keyEnv ? { keyEnv } : {}),
+      ...((r.model ?? was?.model) ? { model: r.model ?? was?.model } : {}),
+    };
+    if (r.key && keyEnv) vars[keyEnv] = r.key;
+    providers[r.name] = spec;
+  }
+  Object.assign(env, vars);
+  const lines: string[] = [];
+  const what = [r.baseURL || spec ? "endpoint" : "", r.key ? "key" : ""].filter(Boolean).join(" and ") || "settings";
+  if (r.save) {
+    for (const [name, value] of Object.entries(vars)) saveCredential(home, name, value);
+    if (spec) saveUserConfig(home, { providers: { ...savedProviders, [r.name]: spec } });
+    lines.push(`${r.name}: ${what} saved`);
+    if (Object.keys(vars).length) lines.push(`${Object.keys(vars).join(", ")} in ${tilde(credentialsFile(home))}`);
+    if (spec) lines.push(`the provider in ${tilde(userConfigFile(home))}`);
+  } else lines.push(`${r.name}: ${what} set for this session only; nothing was written to disk`);
+  forgetModels?.();
+  const used = useProvider(r.name, r.save);
+  return { lines: [...lines, ...used.lines], pick: used.pick };
+}
+
 /** The interactive session on the TUI (see app.ts). */
 async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[], unset = () => false): Promise<never> {
   const { session, env, opt, config, allowed } = ctx;
   /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
-  /** Switch to a provider's default model and keep the choice; without one, the model is still to be picked. */
-  const useProvider = (name: string) => {
+  /** Switch to a provider's default model (and save the choice when `save` is true); without one, the model is still to be picked. */
+  const useProvider = (name: string, save = true) => {
     const model = session.providers[name] ? session.providers[name].model : DEFAULT_MODELS[name as keyof typeof DEFAULT_MODELS];
     if (!model) return { lines: [`${name}: now pick its model`], pick: true };
     if (!switchModel(ctx, quiet, `${name}/${model}`, true)) throw new Error(`cannot use ${name}`);
-    remember(quiet, { provider: name, model: session.model });
+    if (save) remember(quiet, { provider: name, model: session.model });
     return { lines: [`using ${session.label}; /model picks another`], pick: false };
   };
   const ui = new Interactive(
@@ -266,9 +369,14 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
           );
         } else out.push(`${variable} is set for this session only; nothing was written to disk`);
         if (!switchModel(ctx, quiet, `${name}/${DEFAULT_MODELS[name]}`, true)) throw new Error(`cannot use ${variable}`);
-        remember(quiet, { provider: name, model: session.model });
+        if (keep) remember(quiet, { provider: name, model: session.model });
         session.forgetModels();
-        return [...out, `provider ${name} saved to ${tilde(userConfigFile(pureHome()))}; now pick the default model`];
+        return [
+          ...out,
+          keep
+            ? `provider ${name} saved to ${tilde(userConfigFile(pureHome()))}; now pick the default model`
+            : `using ${session.label}; now pick a model`,
+        ];
       },
       saveView: (view) => remember(quiet, view),
       providers: () => ({
@@ -296,47 +404,16 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         ],
         credentialsFile: tilde(credentialsFile(pureHome())),
       }),
-      configureProvider: async (r) => {
-        const home = pureHome();
-        const vars: Record<string, string> = {};
-        let spec: CustomProvider | undefined;
-        if (r.builtin) {
-          if (r.baseURL) vars.OPENAI_BASE_URL = r.baseURL;
-          if (r.key) vars.OPENAI_API_KEY = r.key;
-        } else {
-          const was = session.providers[r.name];
-          const keyEnv =
-            was?.keyEnv ??
-            (r.key
-              ? `${r.name
-                  .toUpperCase()
-                  .replace(/[^A-Z0-9]/g, "_")
-                  .replace(/_API$/, "")}_API_KEY`
-              : undefined);
-          spec = {
-            api: r.api ?? was?.api ?? "chat",
-            baseURL: r.baseURL ?? was?.baseURL ?? "",
-            ...(keyEnv ? { keyEnv } : {}),
-            ...((r.model ?? was?.model) ? { model: r.model ?? was?.model } : {}),
-          };
-          if (r.key && keyEnv) vars[keyEnv] = r.key;
-          session.providers[r.name] = spec;
-        }
-        Object.assign(env, vars);
-        const lines: string[] = [];
-        const what = [r.baseURL || spec ? "endpoint" : "", r.key ? "key" : ""].filter(Boolean).join(" and ") || "settings";
-        if (r.save) {
-          for (const [name, value] of Object.entries(vars)) saveCredential(home, name, value);
-          if (spec) saveUserConfig(home, { providers: { ...readConfig(userConfigFile(home)).providers, [r.name]: spec } });
-          lines.push(`${r.name}: ${what} saved`);
-          if (Object.keys(vars).length) lines.push(`${Object.keys(vars).join(", ")} in ${tilde(credentialsFile(home))}`);
-          if (spec) lines.push(`the provider in ${tilde(userConfigFile(home))}`);
-        } else lines.push(`${r.name}: ${what} set for this session only; nothing was written to disk`);
-        session.forgetModels();
-        const used = useProvider(r.name);
-        return { lines: [...lines, ...used.lines], pick: used.pick };
-      },
+      configureProvider: async (r) =>
+        applyProviderSetup(r, {
+          home: pureHome(),
+          env,
+          providers: session.providers,
+          useProvider,
+          forgetModels: () => session.forgetModels(),
+        }),
       useProvider: async (name) => useProvider(name),
+      setSessionModel: async (spec, level) => applySessionModel(ctx, spec, level),
       endpointModels: async ({ name, api, baseURL, key }, signal) => {
         try {
           const spec: CustomProvider = { api, baseURL, ...(key ? { keyEnv: "KEY" } : {}) };

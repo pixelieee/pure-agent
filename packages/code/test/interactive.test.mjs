@@ -40,7 +40,7 @@ function fakeRun() {
 const open = [];
 afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
 
-function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, sessions, firstRun, header, aside, options } = {}) {
+function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, sessions, firstRun, header, aside, options, hostOver } = {}) {
   const setups = [];
   const asked = [];
   const saved = [];
@@ -82,6 +82,7 @@ function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, session
     useProvider: async (name) => (configured.push(name), { lines: [`using ${name}`], pick: false }),
     efforts: () => ["low", "high", "max"],
     ...(aside ? { aside: aside.ask, lastAside: () => aside.last } : {}),
+    ...hostOver,
   };
   const ui = new Interactive(host, {
     env: { TERM: "xterm-256color", COLORTERM: "truecolor" },
@@ -755,6 +756,49 @@ describe("cli interactive", () => {
     await t.exited;
     assert.match(await t.screen(), /OPENAI_API_KEY[\s\S]*Then run pure again\./);
     assert.deepEqual(t.setups, []);
+  });
+
+  test("session-only first-run setup and /provider pass follow-up model and effort picks to setSessionModel (#228)", async () => {
+    const ran = [];
+    const sessionOnly = [];
+    const t1 = setup({
+      rows: 30,
+      firstRun: { home: "/h/.pure" },
+      hostOver: {
+        command: async (name, arg) => (ran.push([name, arg]), true),
+        setSessionModel: async (spec, effort) => (sessionOnly.push([spec, effort]), [`using ${spec} for this session only`]),
+      },
+    });
+    await t1.type("6"); // OpenAI
+    await t1.type("2"); // this session only
+    await t1.type("sk-test123\r");
+    await t1.screen();
+    await t1.type("astra");
+    await t1.type(`${ESC}[C\r`); // raise effort to xhigh and pick
+    await t1.screen();
+    assert.deepEqual(ran, []);
+    assert.deepEqual(sessionOnly, [["openai/gpt-6.2-astra", "xhigh"]]);
+
+    sessionOnly.length = 0;
+    const t2 = setup({
+      rows: 30,
+      hostOver: {
+        info: () => ({ model: "no model yet" }),
+        command: async (name, arg) => (ran.push([name, arg]), true),
+        configureProvider: async (r) => ({ lines: [`${r.name}: now pick its model`], pick: true }),
+        setSessionModel: async (spec, effort) => (sessionOnly.push([spec, effort]), [`using ${spec} for this session only`]),
+      },
+    });
+    await t2.type("/provider\r");
+    await t2.type("2"); // relay
+    await t2.type("\r\r");
+    await t2.type("2"); // This session only -> pick: true
+    await t2.screen();
+    await t2.type("astra");
+    await t2.type(`${ESC}[C\r`);
+    await t2.screen();
+    assert.deepEqual(ran, []);
+    assert.deepEqual(sessionOnly, [["openai/gpt-6.2-astra", "xhigh"]]);
   });
 
   test("a resumed conversation is drawn above a rule", async () => {

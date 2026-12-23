@@ -24,6 +24,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Choosing "This session only" in `/provider` or first-run setup (including the follow-up model/effort picker) no longer writes `~/.pure/config.json`, re-adding an endpoint by an existing provider's name no longer inherits its `keyEnv`, derived key names never overwrite `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or another provider's key variable, and saved keys for custom `keyEnv` names declared in `~/.pure/config.json` (such as `RELAY_KEY`) now load on restart (#228).
 - The first-run setup no longer opens on every start when a provider of your own is saved and `OPENAI_API_KEY` is not set.
 - `/model <provider>/<id>` to another provider, and the rebuild after `/provider` or first-run setup, lost the
   notices waiting for the next turn (`/review` findings, a changed skill set), as a same-provider switch did
