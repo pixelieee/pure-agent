@@ -573,7 +573,7 @@ export class Interactive {
   }
 
   /** /model: the model picker, once the lists are in; choosing runs /model and /effort with the choice. */
-  private async modelPicker(): Promise<void> {
+  private async modelPicker(target?: string): Promise<void> {
     const { theme: t } = this.look;
     const loading: Overlay = {
       handle: (e) => void (e.kind === "key" && e.name === "escape" && (this.overlay = null)),
@@ -584,19 +584,29 @@ export class Interactive {
     const models = await this.host.models!();
     if (this.overlay !== loading) return;
     const info = this.host.info();
-    const [provider, id] = [info.model.split("/")[0], info.model.slice(info.model.indexOf("/") + 1)];
-    // The current model first, so it is selected even when another provider lists the same id.
-    const list = [...models.filter((m) => m.provider === provider), ...models.filter((m) => m.provider !== provider)];
+    const slash = info.model.indexOf("/");
+    const currentProvider = slash > 0 ? info.model.slice(0, slash) : undefined;
+    const provider = target ?? currentProvider;
+    const id = slash < 0 || (target && target !== currentProvider) ? undefined : info.model.slice(slash + 1);
+    // When picking a model for a specific provider (/provider or first-run setup), list only that provider's models
+    // so another provider's same-named model cannot shadow it or clamp its effort levels.
+    const list = target
+      ? models.filter((m) => m.provider === target)
+      : provider
+        ? [...models.filter((m) => m.provider === provider), ...models.filter((m) => m.provider !== provider)]
+        : models;
     const picker = new ModelPicker(this.look, {
       models: list,
       current: id,
+      ...(provider ? { provider } : {}),
       effort: info.effort,
       rows: this.pickerRows,
       freeText: true,
-      note: models.length ? `${models.length} models` : "no list from the providers: type an id",
+      note: list.length ? `${list.length} models` : target ? `no list from ${target}: type an id` : "no list from the providers: type an id",
     });
     this.pick(picker, async ({ model, effort }) => {
-      await this.command("model", `${model.provider || provider}/${model.id}`);
+      const chosen = model.provider || provider;
+      await this.command("model", chosen ? `${chosen}/${model.id}` : model.id);
       if (effort && this.host.info().effort !== undefined && effort !== this.host.info().effort) await this.command("effort", effort);
     });
     this.draw();
@@ -701,7 +711,7 @@ export class Interactive {
     try {
       const { lines, pick } = await (typeof r === "string" ? this.host.useProvider!(r) : this.host.configureProvider!(r));
       this.transcript.print(lines.map((l) => "  " + this.look.theme.fg("muted", l)));
-      if (pick) await this.modelPicker();
+      if (pick) await this.modelPicker(typeof r === "string" ? r : r.name);
     } catch (err) {
       this.note(this.host.describeError(err), "warning");
     }
@@ -734,7 +744,7 @@ export class Interactive {
     } catch (err) {
       return this.note(this.host.describeError(err), "warning");
     }
-    await this.modelPicker();
+    await this.modelPicker(r.provider);
   }
 
   /** Show a picker in the input's place; `done` gets the chosen value. Esc or Ctrl+C closes it. */

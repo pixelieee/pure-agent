@@ -3,7 +3,7 @@
 // prompt history, the transcript or the log; where it is kept (memory, or the private credentials file) is
 // the user's choice on the last step.
 import { API_NAMES } from "@pure-agent/ai";
-import { hints, keyId, modelItems, Picker, type InputEvent, type Look, type ModelChoice, type PickerResult } from "@pure-agent/tui";
+import { hints, keyId, modelItems, Picker, safe, type InputEvent, type Look, type ModelChoice, type PickerResult } from "@pure-agent/tui";
 
 export type ProviderApi = "chat" | "responses" | "anthropic";
 
@@ -180,6 +180,12 @@ export class ProviderForm {
     ];
   }
 
+  /** Ctrl+C closed the form: stop any model list request still in flight. */
+  cancel(): void {
+    const step = this.steps[this.at];
+    if (step?.kind === "model") step.loading?.abort();
+  }
+
   handle(e: InputEvent): void {
     if (this.at < 0) {
       const r: PickerResult<string> = this.picker.handle(e);
@@ -256,9 +262,12 @@ export class ProviderForm {
         note: `${models.length} models · ${this.progress}`,
         items: modelItems(models, this.got.model),
         esc: "back",
-        freeText: (q) => ({ value: { id: q, provider: name! }, label: q, description: "use this id" }),
+        freeText: (q) => (/\s/.test(q) ? null : { value: { id: q, provider: name! }, label: safe(q), description: "use this id" }),
       });
-    else step.problem = problem ?? "this endpoint lists no models";
+    else {
+      step.problem = problem ?? "this endpoint lists no models";
+      this.text = this.got.model ?? "";
+    }
     this.host.redraw();
   }
 

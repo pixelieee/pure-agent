@@ -220,19 +220,25 @@ export function listProblem(err: unknown): string {
   return "no usable answer from this address; esc goes back to check the base URL, or type an id";
 }
 
+/** Switch to a provider's default model and remember it; without one, rebuild the current client if active and ask to pick a model. */
+export function useProviderFor(ctx: Pick<ModeContext, "session">, out: CommandOutput, name: string): { lines: string[]; pick: boolean } {
+  const { session } = ctx;
+  const model = session.providers[name] ? session.providers[name].model : DEFAULT_MODELS[name as keyof typeof DEFAULT_MODELS];
+  if (!model) {
+    if (name === session.providerName && !switchModel(ctx, out, `${name}/${session.model}`, true)) throw new Error(`cannot use ${name}`);
+    return { lines: [`${name}: now pick its model`], pick: true };
+  }
+  if (!switchModel(ctx, out, `${name}/${model}`, true)) throw new Error(`cannot use ${name}`);
+  remember(out, { provider: name, model: session.model });
+  return { lines: [`using ${session.label}; /model picks another`], pick: false };
+}
+
 /** The interactive session on the TUI (see app.ts). */
 async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[], unset = () => false): Promise<never> {
   const { session, env, opt, config, allowed } = ctx;
   /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
-  /** Switch to a provider's default model and keep the choice; without one, the model is still to be picked. */
-  const useProvider = (name: string) => {
-    const model = session.providers[name] ? session.providers[name].model : DEFAULT_MODELS[name as keyof typeof DEFAULT_MODELS];
-    if (!model) return { lines: [`${name}: now pick its model`], pick: true };
-    if (!switchModel(ctx, quiet, `${name}/${model}`, true)) throw new Error(`cannot use ${name}`);
-    remember(quiet, { provider: name, model: session.model });
-    return { lines: [`using ${session.label}; /model picks another`], pick: false };
-  };
+  const useProvider = (name: string) => useProviderFor(ctx, quiet, name);
   const ui = new Interactive(
     {
       start: (content) => {

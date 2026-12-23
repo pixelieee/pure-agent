@@ -24,6 +24,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Picking a provider with no default `model` in first-run setup or `/provider` now filters the model picker to that provider (preventing other providers from shadowing same-named ids or clamping effort) and rebuilds the active provider client when editing the current endpoint; `/provider`'s model list picker also rejects free-text ids containing spaces, restores a typed fallback id on Esc, and aborts in-flight model fetches on Ctrl+C (#227).
 - The first-run setup no longer opens on every start when a provider of your own is saved and `OPENAI_API_KEY` is not set.
 - `/model <provider>/<id>` to another provider, and the rebuild after `/provider` or first-run setup, lost the
   notices waiting for the next turn (`/review` findings, a changed skill set), as a same-provider switch did

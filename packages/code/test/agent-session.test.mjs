@@ -373,4 +373,35 @@ describe("AgentSession", () => {
     assert.match(fs.readFileSync(file, "utf8"), /in a file/);
     assert.deepEqual(session.store.list(), []);
   });
+
+  test("updating the current provider with no default model rebuilds its client before /model switches (#227)", async () => {
+    const { createProvider } = await import("@pure-agent/ai");
+    const { useProviderFor } = await import("../dist/modes/interactive/index.js");
+    const chunk = (d, extra = {}) => ({ id: "c", object: "chat.completion.chunk", model: "m2", choices: [{ index: 0, delta: d, ...extra }] });
+    const oldStub = await stubServer(() => ({ sse: [chunk({ content: "from old" }), chunk({}, { finish_reason: "stop" }), "[DONE]"] }));
+    const newStub = await stubServer(() => ({ sse: [chunk({ content: "from new" }), chunk({}, { finish_reason: "stop" }), "[DONE]"] }));
+    try {
+      const providers = { relay: { api: "chat", baseURL: oldStub.url } };
+      const { session } = make({
+        provider: "relay",
+        api: createProvider("relay", {}, providers),
+        model: "m1",
+        providers,
+      });
+      session.providers.relay = { api: "chat", baseURL: newStub.url };
+      const out = { print: () => {}, note: () => {} };
+      const res = useProviderFor({ session }, out, "relay");
+      assert.equal(res.pick, true);
+      // Subsequent non-fresh /model relay/m2 must hit the new baseURL, not reuse the old client.
+      session.switchModel("relay/m2");
+      const r = await session.stream("hi").result;
+      assert.equal(r.result, "from new");
+      assert.equal(oldStub.requests.length, 0);
+      assert.equal(newStub.requests.length, 1);
+      assert.equal(newStub.requests[0].body.model, "m2");
+    } finally {
+      await oldStub.close();
+      await newStub.close();
+    }
+  });
 });

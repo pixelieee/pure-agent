@@ -40,7 +40,7 @@ function fakeRun() {
 const open = [];
 afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
 
-function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, sessions, firstRun, header, aside, options } = {}) {
+function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, sessions, firstRun, header, aside, options, hostOver } = {}) {
   const setups = [];
   const asked = [];
   const saved = [];
@@ -82,6 +82,7 @@ function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, session
     useProvider: async (name) => (configured.push(name), { lines: [`using ${name}`], pick: false }),
     efforts: () => ["low", "high", "max"],
     ...(aside ? { aside: aside.ask, lastAside: () => aside.last } : {}),
+    ...hostOver,
   };
   const ui = new Interactive(host, {
     env: { TERM: "xterm-256color", COLORTERM: "truecolor" },
@@ -755,6 +756,87 @@ describe("cli interactive", () => {
     await t.exited;
     assert.match(await t.screen(), /OPENAI_API_KEY[\s\S]*Then run pure again\./);
     assert.deepEqual(t.setups, []);
+  });
+
+  test("model picker targets the chosen provider when it has no default model, on first run and mid-session (#227)", async () => {
+    const ran = [];
+    const first = setup({
+      rows: 30,
+      firstRun: { home: "/h/.pure" },
+      hostOver: {
+        info: () => ({ model: "no model yet" }),
+        models: async () => [],
+        useProvider: async (name) => ({ lines: [`${name}: now pick its model`], pick: true }),
+        command: async (name, arg, out) => (ran.push([name, arg]), out.print(`ran /${name} ${arg}`), true),
+      },
+    });
+    await first.type("2"); // relay (keySet: true) -> pick: true
+    await first.screen();
+    await first.type("qwen3\r");
+    await first.screen();
+    assert.deepEqual(ran, [["model", "relay/qwen3"]]);
+
+    ran.length = 0;
+    const mid = setup({
+      rows: 30,
+      hostOver: {
+        info: () => ({ model: "corp/test-model", effort: "high" }),
+        models: async () => [{ id: "test-model", provider: "corp", efforts: ["low"] }, ...MODELS.slice(1)],
+        configureProvider: async (r) => ({ lines: [`${r.name}: now pick its model`], pick: true }),
+        command: async (name, arg, out) => (ran.push([name, arg]), out.print(`ran /${name} ${arg}`), true),
+      },
+    });
+    await mid.type("/provider\r");
+    await mid.type("2"); // relay
+    await mid.type("\r\r");
+    await mid.type("1"); // save -> pick: true
+    await mid.screen();
+    // Even when another provider lists the exact same id (and restricts effort to low), free-text binds to relay without clamping effort.
+    await mid.type("test-model\r");
+    await mid.screen();
+    assert.deepEqual(ran, [["model", "relay/test-model"]]);
+  });
+
+  test("/provider: model list picker rejects spaces in free-text ids, esc keeps typed id, ctrl+c aborts fetch (#227)", async () => {
+    const listed = { models: [{ id: "m0", provider: "mine" }] };
+    const t = setup({ rows: 30, listed });
+    await t.type("/provider\r");
+    await t.type("4");
+    await t.type("mine\rhttps://relay.example.com/v1\rsk-1\r");
+    await t.screen();
+    await t.type("my model\r");
+    assert.match(await t.screen(), /nothing matches/, "a query with spaces is not offered as a model id");
+    await t.type("\x15custom-id\r");
+    await t.type("1");
+    await t.screen();
+    assert.equal(t.configured[0]?.model, "custom-id");
+
+    // Fallback typed model: Esc from "Keep it" restores the typed model id.
+    const t2 = setup({ rows: 30, listed: { models: [] } });
+    await t2.type("/provider\r");
+    await t2.type("4");
+    await t2.type("local\rhttp://localhost:11434/v1\r\r");
+    await t2.screen();
+    await t2.type("qwen3\r");
+    assert.match(await t2.screen(), /Keep it/);
+    await t2.type("\x1b[27u");
+    assert.match(await t2.screen(), /Default model[\s\S]*❯ qwen3/);
+
+    // Ctrl+C while loading models aborts the in-flight request.
+    let signal;
+    const t3 = setup({
+      rows: 30,
+      hostOver: {
+        endpointModels: (_r, s) => ((signal = s), new Promise(() => {})),
+      },
+    });
+    await t3.type("/provider\r");
+    await t3.type("4");
+    await t3.type("slow\rhttps://slow.example/v1\r\r");
+    await t3.screen();
+    assert.equal(signal.aborted, false);
+    await t3.type("\x03");
+    assert.equal(signal.aborted, true);
   });
 
   test("a resumed conversation is drawn above a rule", async () => {
