@@ -81,6 +81,15 @@ describe("background work", () => {
     assert.equal((await run.result).stopReason, "interrupted");
   });
 
+  test("a fork leaves the work to the conversation it reports to; continueWith keeps it", async () => {
+    const bg = work();
+    bg.report({ content: "for the lead" });
+    bg.end();
+    const lead = new Agent({ client: fakeClient((_n, p) => ({ content: [text(last(p))] })), tools: [], background: bg });
+    assert.doesNotMatch((await lead.fork().run("review")).result, /for the lead/);
+    assert.match((await lead.continueWith().run("go")).result, /for the lead/);
+  });
+
   test("a sub-agent does not wait for its caller's background work", async () => {
     const bg = work();
     const client = fakeClient((n) => (n === 1 ? { stop_reason: "tool_use", content: [toolUse("a", "sub", { task: "x" })] } : { content: [text("ok")] }));

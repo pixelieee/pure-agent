@@ -175,7 +175,8 @@ export interface AgentOptions {
    * Work that goes on beside this agent's turns (see Background). When the model ends its turn, the run waits for
    * its next report, or a steer, instead of ending; Stop hooks fire once nothing is going on. A run that ends for
    * another reason (an interrupt, a limit, a failure) does not stop the work: that is its owner's to do.
-   * Top-level runs only; inherited by fork(). A replay does not ask it. Default: none.
+   * Top-level runs only. continueWith() keeps it and fork() does not, so a side agent (a reviewer) never takes the
+   * reports. A replay does not ask it. Default: none.
    */
   background?: Background;
   /** Consecutive Stop-hook blocks per run before the run ends anyway. Default 8. */
@@ -718,10 +719,10 @@ export class Agent {
 
   /**
    * The same conversation on a new configuration (another model, effort or set of tools), for the next task: a
-   * fork with this agent's log and output schema that takes over the notices waiting for the next turn.
+   * fork with this agent's log, output schema and background work that takes over the notices waiting for the next turn.
    */
   continueWith(overrides: AgentOptions = {}): Agent {
-    const next = this.fork({ log: this.entries, output: this.options.output, ...overrides });
+    const next = this.fork({ log: this.entries, output: this.options.output, background: this.options.background, ...overrides });
     next.notices.push(...this.notices.splice(0));
     return next;
   }
@@ -739,6 +740,8 @@ export class Agent {
       replay: undefined,
       // A fork answers in text unless it is given its own output schema.
       output: undefined,
+      // The work reports to this conversation, not to a new one.
+      background: undefined,
       ...overrides,
       provider,
     });
@@ -863,8 +866,7 @@ export class Agent {
       else if (input.type === "steer") {
         rt.steers.push(input.content);
         rt.wake?.();
-      }
-      else if (input.type === "notice") this.notices.push(checkNotice(input));
+      } else if (input.type === "notice") this.notices.push(checkNotice(input));
       else if (input.type === "answer" && rt.questions.has(input.id)) {
         const q = rt.questions.get(input.id)!;
         q.resolve(checkAnswer(input, q.count));
