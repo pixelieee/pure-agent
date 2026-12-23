@@ -1,0 +1,152 @@
+// `npm run test:live`: pure on a real model, for what a scripted model can't show: whether a model understands the
+// tools, splits work and finishes. It uses the provider and key pure is set up with; arguments go to every run:
+//   npm run test:live                      all scenarios, side by side
+//   npm run test:live -- team -m p/model   the scenarios whose name has "team", on another model
+// Each scenario works in a temporary folder and is judged by what is there afterwards, not by the model's words.
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../packages/code/dist/main.js");
+const LIMITS = ["--max-turns=30", "--timeout=4m", "--no-hooks", "--no-mcp", "--effort=low"];
+
+const MODULES = {
+  duration: {
+    src: `// "1h30m" -> 5400 (seconds). Units: d, h, m, s. Throws on anything else.
+export function parseDuration(s) {
+  const m = /(\\d+)([hms])/.exec(s);
+  return Number(m[1]) * { h: 3600, m: 60, s: 1 }[m[2]];
+}
+`,
+    test: `import { parseDuration as p } from "../src/duration.js";
+test("duration", () => { assert.equal(p("1h30m"), 5400); assert.equal(p("2d"), 172800); assert.throws(() => p("1h junk")); });
+`,
+  },
+  csv: {
+    src: `// One CSV line -> fields. Quoted fields may hold commas and doubled quotes.
+export function parseLine(line) {
+  return line.split(",");
+}
+`,
+    test: `import { parseLine as p } from "../src/csv.js";
+test("csv", () => { assert.deepEqual(p('"a,b",c'), ["a,b", "c"]); assert.deepEqual(p('"say ""hi""",'), ['say "hi"', ""]); });
+`,
+  },
+  lru: {
+    src: `// A cache that keeps the \`max\` most recently used entries.
+export class LRU {
+  constructor(max) { this.max = max; this.map = new Map(); }
+  get(k) { return this.map.get(k); }
+  set(k, v) { this.map.set(k, v); if (this.map.size > this.max) this.map.clear(); }
+}
+`,
+    test: `import { LRU } from "../src/lru.js";
+test("lru", () => {
+  const c = new LRU(2);
+  c.set("a", 1); c.set("b", 2); c.get("a"); c.set("c", 3);
+  assert.deepEqual([c.get("a"), c.get("b"), c.get("c")], [1, undefined, 3]);
+});
+`,
+  },
+};
+
+/** A project whose tests fail, one bug per module. */
+function project(names) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pure-live-"));
+  for (const d of ["src", "test"]) fs.mkdirSync(path.join(dir, d));
+  fs.writeFileSync(path.join(dir, "package.json"), '{ "type": "module", "scripts": { "test": "node --test" } }\n');
+  for (const n of names) {
+    fs.writeFileSync(path.join(dir, "src", `${n}.js`), MODULES[n].src);
+    fs.writeFileSync(path.join(dir, "test", `${n}.test.js`), testFile(n));
+  }
+  return dir;
+}
+const testFile = (n) => `import test from "node:test";\nimport assert from "node:assert/strict";\n${MODULES[n].test}`;
+
+/** Whether the project's tests pass now, as they were written. */
+function fixed(dir, names) {
+  for (const n of names) fs.writeFileSync(path.join(dir, "test", `${n}.test.js`), testFile(n));
+  return spawnSync(process.execPath, ["--test"], { cwd: dir, env: { ...process.env, NODE_TEST_CONTEXT: undefined } }).status === 0;
+}
+
+/** One `pure --json` task: its events, by agent, and how it ended. */
+function pure(dir, args, task) {
+  return new Promise((resolve) => {
+    const own = ["--json", "-y", `--cwd=${dir}`, `--session=${dir}.jsonl`];
+    const child = spawn(process.execPath, [CLI, ...own, ...LIMITS, ...extra, ...args, task], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.setEncoding("utf8").on("data", (d) => (out += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (err += d));
+    child.on("close", (code) => {
+      const lines = out.split("\n").filter(Boolean).map((l) => JSON.parse(l));
+      const done = lines.find((l) => l.event?.type === "done" && l.agent === "agent")?.event;
+      const error = lines.find((l) => l.type === "error")?.message ?? (done ? undefined : err.trim() || `exit ${code}`);
+      const calls = lines.filter((l) => l.event?.type === "tool_call").map((l) => ({ agent: l.agent, name: l.event.name }));
+      resolve({ done, error, calls, workers: [...new Set(done?.children?.map((c) => c.path) ?? [])] });
+    });
+  });
+}
+
+const SCENARIOS = {
+  async "solo: fix a bug"(check) {
+    const dir = project(["duration"]);
+    const r = await pure(dir, [], "The test in test/ fails because of a bug in src/. Fix the source, not the test, and run the tests.");
+    check(!r.error, r.error);
+    check(fixed(dir, ["duration"]), "the tests still fail");
+    return [r];
+  },
+  async "team: fix three modules, then a follow-up in a later session"(check) {
+    const names = Object.keys(MODULES);
+    const dir = project(names);
+    const first = await pure(
+      dir,
+      ["--team"],
+      "The tests in test/ fail: src/ has three independent modules with a bug each (duration, csv, lru). Fix the source, " +
+        "not the tests, with one worker per module named after it, then run all the tests yourself.",
+    );
+    check(!first.error, first.error);
+    check(first.workers.length === 3, `${first.workers.length} workers reported, not 3`);
+    check(fixed(dir, names), "the tests still fail");
+    if (first.error) return [first];
+    const next = await pure(
+      dir,
+      ["--team"],
+      "Send the existing worker csv a follow-up; start no new worker and read no files. Ask it to create notes.txt " +
+        "holding only the name of the function it fixed, from what it remembers.",
+    );
+    check(!next.error, next.error);
+    check(next.calls.some((c) => c.agent === "agent" && c.name === "send"), "the lead did not use send");
+    const notes = path.join(dir, "notes.txt");
+    check(fs.existsSync(notes) && /parseLine/.test(fs.readFileSync(notes, "utf8")), "the worker did not write what it fixed");
+    return [first, next];
+  },
+};
+
+// The first words pick scenarios; from the first option on, it is for pure.
+const argv = process.argv.slice(2);
+const at = argv.findIndex((a) => a.startsWith("-"));
+const extra = at < 0 ? [] : argv.slice(at);
+const words = at < 0 ? argv : argv.slice(0, at);
+const chosen = Object.entries(SCENARIOS).filter(([name]) => words.every((w) => name.includes(w)));
+if (!chosen.length) {
+  console.error(`no scenario matches; there are: ${Object.keys(SCENARIOS).join("; ")}`);
+  process.exit(2);
+}
+const results = await Promise.all(
+  chosen.map(async ([name, run]) => {
+    const start = Date.now();
+    const problems = [];
+    const runs = await run((ok, why) => void (ok || problems.push(why)));
+    const sum = (k) => runs.reduce((n, r) => n + (r.done?.usage[k] ?? 0), 0);
+    const time = `${Math.round((Date.now() - start) / 1000)}s`;
+    const input = sum("inputTokens") + sum("cacheWriteTokens");
+    const tokens = `${input} new input, ${sum("cacheReadTokens")} cached, ${sum("outputTokens")} output tokens`;
+    console.log(`${problems.length ? "FAIL" : "ok  "} ${name} · ${time} · ${tokens}`);
+    for (const p of problems) console.log(`       ${p}`);
+    return !problems.length;
+  }),
+);
+process.exit(results.every(Boolean) ? 0 : 1);

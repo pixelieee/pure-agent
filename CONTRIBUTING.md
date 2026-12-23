@@ -94,14 +94,15 @@ in comparable repos is 4–10 minutes (pi 4.2, hermes 5.4, kimi-code 6.8, MiniMa
 
 | Kind | When | Needs |
 |---|---|---|
-| Unit, fake model client | every push; required | nothing |
-| Live model (`npm run test:live`, added with the model adapters) | label `live` on a same-repo PR, nightly, before every release | `OPENAI_API_KEY` secret |
+| Unit, scripted model (`npm test`) | every push; required | nothing |
+| Live model (`npm run test:live`) | on your machine, before a model-facing change merges and before every release | the provider and key your `pure` uses |
 
-- Unit tests never call a model or the network (pi uses a faux provider the same way).
-- Live tests never run for fork PRs ([Goose][goose]), cap turns and spend per run (Hermes caps a run under $0.50),
-  and are not required for an ordinary merge, so a provider outage does not block work. They are required for a
-  release ([Anthropic postmortem][postmortem]).
-- Other providers (OpenAI, OpenAI-compatible hosts) run locally only, from environment variables.
+- Unit tests never call a model or the network (pi uses a faux provider the same way). They show that the code is
+  right, not that a model can use it; [AGENTS.md](AGENTS.md#tests) says which kind a change needs.
+- Live scenarios (`test/live/run.mjs`) cap turns and time, and are judged by the files a run leaves, not by the
+  model's words. The pull request says which model ran and what came out ([Anthropic postmortem][postmortem]). When
+  the provider is down, a maintainer may merge without it and says so.
+- CI does not run them: there is no key in CI. If that changes, never for fork PRs ([Goose][goose]).
 - **Flaky tests are not retried.** No sleeps, no retry loops; find the cause or delete the test and write down why
   ([Claude Code team][verify]).
 
