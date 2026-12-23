@@ -359,8 +359,11 @@ function describe(card: ToolCardData): { verb: string; target: string; diff?: Di
       };
     }
     default: {
-      const key = ["command", "path", "pattern", "task", "query"].find((k) => str(o, k));
-      return { verb: card.name, target: key ? str(o, key) : JSON.stringify(card.input ?? {}), detail: done ? lines(out) : [], note: "" };
+      const key = ["command", "path", "pattern", "task", "message", "to", "query"].find((k) => str(o, k));
+      // A team's worker, before its task or the message to it.
+      const who = key === "task" ? str(o, "name") : key === "message" ? str(o, "to") : "";
+      const target = key ? (who ? `${who}: ` : "") + str(o, key) : JSON.stringify(card.input ?? {});
+      return { verb: card.name, target, detail: done ? lines(out) : [], note: "" };
     }
   }
 }

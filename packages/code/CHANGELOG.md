@@ -8,6 +8,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- Team mode: `/team <task>` and `--team` let the agent split a task among workers that run at the same time, each its
+  own `pure` process with its own saved conversation. Workers' approvals come to you, `/team` lists what each one used,
+  and the `team` setting limits how many are busy and the tokens they may use. See `docs/subagents.md#team-mode`.
 - A `shell` setting (user file only) picks the shell the `shell` tool runs in.
 - The first-run setup lists the providers already in the settings, to use one at once, and adds an endpoint on the
   spot, by its API format, next to the official OpenAI and Anthropic keys. Until one is chosen, the start card and the status line say `no model yet`.
@@ -24,6 +27,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- The plain prompt's slash menu shows every command again; it had cut `/exit` off.
 - The first-run setup no longer opens on every start when a provider of your own is saved and `OPENAI_API_KEY` is not set.
 - `/model <provider>/<id>` to another provider, and the rebuild after `/provider` or first-run setup, lost the
   notices waiting for the next turn (`/review` findings, a changed skill set), as a same-provider switch did

@@ -46,6 +46,8 @@ Options:
       --pass-env <names>     let commands see these environment variables, comma-separated or
                              repeated (default: $PURE_PASS_ENV); keys, tokens and passwords are
                              otherwise removed from what commands inherit
+      --team                 team mode: the agent splits the task among workers that run at the same time,
+                             each its own pure process (see /team)
   -j, --json                 print events as NDJSON
       --rpc                  stdio JSON-lines protocol
       --session <file>       load the log from this .jsonl file and save it back after each task
@@ -107,6 +109,9 @@ const OPTIONS = {
   "pass-env": { type: "string", multiple: true },
   yes: { type: "boolean", short: "y", default: false },
   yolo: { type: "boolean", default: false },
+  team: { type: "boolean", default: false },
+  /** Not in --help: this process is a team's worker (session/worker.ts): no sub-agents, nobody to ask. */
+  worker: { type: "boolean", default: false },
   json: { type: "boolean", short: "j", default: false },
   rpc: { type: "boolean", default: false },
   session: { type: "string" },
@@ -138,6 +143,41 @@ export function parseArgs(argv: string[] = process.argv.slice(2)) {
 }
 
 export type CliOptions = ReturnType<typeof parseArgs>["opt"];
+
+/** Flags a team's workers run with too: what they may see and load. Approvals are the lead's to give, so --allow is not one. */
+const FOR_WORKERS = [
+  "cwd",
+  "preset",
+  "tools",
+  "system-prompt",
+  "system",
+  "pass-env",
+  "max-turns",
+  "no-thinking",
+  "no-hooks",
+  "trust-hooks",
+  "no-context-files",
+  "mcp-config",
+  "no-mcp",
+  "trust-project-mcp",
+  "compat",
+  "no-compat",
+] as const satisfies readonly (keyof CliOptions)[];
+
+/** The command line of a team worker: this session's flags, then what is the worker's own. */
+export function workerArgs(opt: CliOptions, own: { model: string; effort: string; session: string; tools?: readonly string[]; prompt?: string }): string[] {
+  const args = ["--rpc", "--worker", `--model=${own.model}`, `--effort=${own.effort}`, `--session=${own.session}`];
+  for (const name of FOR_WORKERS) {
+    if (name === "tools" && own.tools) continue;
+    const v = opt[name];
+    if (v === true) args.push(`--${name}`);
+    else if (Array.isArray(v)) args.push(...v.map((x) => `--${name}=${x}`));
+    else if (typeof v === "string") args.push(`--${name}=${v}`);
+  }
+  if (own.tools) args.push(`--tools=${own.tools.join(",")}`);
+  if (own.prompt) args.push(`--append-system-prompt=@${own.prompt}`);
+  return args;
+}
 
 /** --preset, else the config file's preset, else code. */
 export function parsePreset(flag: string | undefined, configured: Preset | undefined): Preset {

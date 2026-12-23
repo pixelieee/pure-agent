@@ -7,6 +7,7 @@
 //   pure --rpc               long-lived stdio JSON-lines protocol for IDEs and harnesses
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   createProvider,
   EFFORT_LEVELS,
@@ -20,7 +21,7 @@ import {
   type ProviderName,
 } from "@pure-agent/ai";
 import { agentsMd, checkSchema, defaultSystemPrompt, fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
-import { allowsProtected, HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parsePreset, parseTimeout, parseTools } from "./cli/args.js";
+import { allowsProtected, HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parsePreset, parseTimeout, parseTools, workerArgs } from "./cli/args.js";
 import { loadCredentials } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
 import { McpHub } from "@pure-agent/mcp";
@@ -44,6 +45,8 @@ import { PrettyRenderer } from "./modes/render.js";
 import { runRpc } from "./modes/rpc.js";
 import { AgentSession } from "./session/agent-session.js";
 import { SessionStore } from "./session/store.js";
+import { Team } from "./session/team.js";
+import { teamTools } from "./session/team-tools.js";
 import { packageVersion } from "./version.js";
 
 const EFFORTS = EFFORT_LEVELS;
@@ -201,7 +204,7 @@ const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && proc
 /** Nobody can answer or approve: a one-shot run without a terminal on both ends, or --json. */
 const headless = oneShot && !interactiveTTY;
 /** ask_user is listed where someone can answer it (an --rpc client, a person at the terminal), with the default tools. */
-const canAsk = (mode === "rpc" || interactiveTTY) && periphery;
+const canAsk = (mode === "rpc" || interactiveTTY) && periphery && !opt.worker;
 
 /** Piped stdin, or exit 2 when it is over the cap. */
 async function stdinOrFail(): Promise<string | null> {
@@ -268,7 +271,7 @@ if (skills.diagnostics.length)
   );
 
 // Sub-agents: the agent tool, unless --tools chose the tools or the preset is core. Built-ins, then .agents/agents/*.md files.
-const agentFiles = periphery ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
+const agentFiles = periphery && !opt.worker ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
 for (const d of agentFiles.diagnostics) warn(d);
 
 // MCP servers: ~/.pure/mcp.json and --mcp-config files start; the project's .mcp.json once approved (/mcp), or with
@@ -306,6 +309,32 @@ process.on("exit", () => void hub.close());
 const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
 
 let session: AgentSession;
+/** The team for /team and --team. Its workers are this same program (session/worker.ts), on the session's model. */
+const makeTeam = (dir: string): { team: Team; tools: Tool[] } => {
+  // Workers do whole tasks: `general` first, so it is the default.
+  const roles = [...BUILTIN_AGENTS.filter((a) => a.name === "general"), ...BUILTIN_AGENTS.filter((a) => a.name !== "general"), ...agentFiles.agents];
+  const team = new Team({
+    dir,
+    roles,
+    ...config.team,
+    launch: (role, file, prompt) => ({
+      command: process.execPath,
+      args: [
+        fileURLToPath(import.meta.url),
+        ...workerArgs(opt, { model: session.label, effort: session.effort, session: file, tools: role.tools, prompt }),
+        ...(role.lean && !opt["no-context-files"] ? ["--no-context-files"] : []),
+      ],
+      env: process.env,
+    }),
+    gate: (call, tool, signal, o) => {
+      // The worker's own hook asks for a protected path; the lead's --allow protected and yolo mode cover it here.
+      const ask = o.ask && protectedDenial(o.ask) && (bypass.on || allowsProtected(opt.allow)) ? undefined : o.ask;
+      return !ask && allowed.has(tool.permission) ? true : context!.approve(call, tool, signal, { ask, from: o.from });
+    },
+    note: (text) => context!.teamNote(text),
+  });
+  return { team, tools: teamTools(team, roles) };
+};
 // The repeat guard: built in (not a configured hook, so --no-hooks keeps it); `repeatGuard: false` turns it off.
 const guard = config.repeatGuard === false ? [] : check(() => repeatGuard(config.repeatGuard || undefined));
 // Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
@@ -325,11 +354,16 @@ try {
       tools: periphery
         ? [
             ...tools,
-            agentTool(
-              [...BUILTIN_AGENTS, ...agentFiles.agents],
-              () => session.agent,
-              () => system ?? defaultSystemPrompt(session.agent.executor),
-            ),
+            // A team's workers do their part themselves.
+            ...(opt.worker
+              ? []
+              : [
+                  agentTool(
+                    [...BUILTIN_AGENTS, ...agentFiles.agents],
+                    () => session.agent,
+                    () => system ?? defaultSystemPrompt(session.agent.executor),
+                  ),
+                ]),
             ...(canAsk ? [askUserTool] : []),
           ]
         : tools,
@@ -337,7 +371,7 @@ try {
       ...(executor ? { executor } : {}),
       maxTurns,
       ...(timeout ? { timeout } : {}),
-      ...(oneShot ? { limitNotices: true } : {}),
+      ...(oneShot || opt.worker ? { limitNotices: true } : {}),
       ...(outputSchema ? { output: { schema: outputSchema } } : {}),
       canUseTool,
       askUser: (questions, signal) => context!.askUser(questions, signal),
@@ -359,6 +393,7 @@ try {
     modelCache: path.join(pureHome(), "models.json"),
     providers: config.providers,
     file: opt.session,
+    ...(opt.worker ? {} : { team: makeTeam }),
     // --no-session with -c or --resume: continue that conversation without saving over it.
     resume: log && { log, ...(opt["no-session"] ? {} : resumed), draw: !!resumed },
     // MCP servers with exposure "direct": their tools are declared to the model if connected by the first task.
@@ -383,6 +418,7 @@ const ctx: ModeContext = (context = {
   // RPC and the TUI set their own.
   approve: (_call, _tool, _signal, opts) => ({ deny: (opts?.ask && protectedDenial(opts.ask)) || HEADLESS_DENIAL }),
   askUser: () => ({ dismissed: true, reason: "Nobody can answer questions in this run." }),
+  teamNote: () => {}, // the plain output shows a worker's end already
   renderer: new PrettyRenderer("agent"),
   lines: new LineInput(onInterrupt),
   hooks,
@@ -397,7 +433,11 @@ if (interactiveTTY) {
 // ---------- run ----------
 
 // Without a person at the prompt, the first request waits for every server to connect or fail.
-if (mode === "rpc") await mcpStarted.then(() => runRpc(ctx));
+if (mode === "rpc") {
+  await mcpStarted;
+  if (opt.team) session.startTeam();
+  await runRpc(ctx);
+}
 let task = positionals.join(" ").trim();
 const piped = !process.stdin.isTTY;
 if (task === "-" || (!task && piped)) task = (await stdinOrFail()) ?? "";
@@ -413,6 +453,10 @@ if (task) await mcpStarted;
 if (task && headless) session.agent.notice(HEADLESS_NOTICE, "headless");
 // A one-shot run is saved like an interactive one, so `pure -c` can go on after it; --no-session opts out.
 if (task && !session.file && !session.id && !opt["no-session"]) session.newSession();
+if (opt.team) {
+  if (!session.file && !session.id && !opt["no-session"]) session.newSession();
+  session.startTeam();
+}
 if (task) await (mode === "json" ? runJson(ctx, task) : runPrint(ctx, task));
 if (mode === "json") fail("--json needs a task (as an argument or on stdin)");
 await runInteractive(ctx);

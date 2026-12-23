@@ -38,8 +38,9 @@ const oneLine = (s: string, max = 100) => {
 export function summarizeInput(input: unknown): string {
   if (!input || typeof input !== "object") return "";
   const o = input as Record<string, unknown>;
-  const key = ["command", "path", "pattern", "task"].find((k) => typeof o[k] === "string");
-  return oneLine(key ? String(o[key]) : JSON.stringify(o), 120);
+  const key = ["command", "path", "pattern", "task", "message", "to"].find((k) => typeof o[k] === "string");
+  const who = key === "task" ? o.name : key === "message" ? o.to : undefined;
+  return oneLine(key ? `${typeof who === "string" ? `${who}: ` : ""}${o[key]}` : JSON.stringify(o), 120);
 }
 
 /**

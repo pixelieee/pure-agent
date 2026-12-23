@@ -64,8 +64,11 @@ export class ApprovalPrompt {
   constructor(
     readonly request: ApprovalRequest,
     private readonly look: Look,
-    /** File-numbered hunks of an edit or write (see editHunks), and the shell's language for colouring a command. */
-    private readonly opts: { hunks?: DiffRow[][]; shell?: string } = {},
+    /**
+     * File-numbered hunks of an edit or write (see editHunks), the shell's language for colouring a command, and
+     * who asks, when it is not the main agent.
+     */
+    private readonly opts: { hunks?: DiffRow[][]; shell?: string; from?: string } = {},
   ) {}
 
   /** What option 2 allows: `'git diff' this session`, or all edits. */
@@ -160,10 +163,11 @@ export class ApprovalPrompt {
             this.look,
           );
 
+    const who = this.opts.from ? t.fg("muted", ` ${g.separator} ${safe(this.opts.from)}`) : "";
     const why = this.request.reason ? [t.fg("warning", safe(this.request.reason))] : [];
     const room = Math.max(1, maxRows - options.length - 5 - why.length);
     if (preview.length > room) preview = [...preview.slice(0, room - 1), t.fg("muted", `  ${g.ellipsis} ${preview.length - room + 1} more lines`)];
-    const rows = [t.fg("rule", g.horizontal.repeat(width)), t.bold(question), ...why, ...preview, "", ...options, "", "  " + hint].map((r) =>
+    const rows = [t.fg("rule", g.horizontal.repeat(width)), t.bold(question) + who, ...why, ...preview, "", ...options, "", "  " + hint].map((r) =>
       truncate(r, width, g.ellipsis),
     );
     if (this.reason === null) return { rows };

@@ -8,7 +8,9 @@ import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel, tilde } from "../../commands/shared.js";
 import { parseLine } from "../../commands/parse.js";
+import { teamTable } from "../../commands/team.js";
 import { credentialsFile, KEY_VARS, saveCredential } from "../../config/credentials.js";
+import { tokens } from "../../config/providers.js";
 import { apiHost } from "../../config/endpoint.js";
 import { pureHome } from "../../config/paths.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../../config/settings.js";
@@ -199,8 +201,11 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
     }
     if (!line) continue;
     const parsed = parseLine(line);
-    if (parsed.kind === "prompt") await runTask(ctx, parsed.text, out);
-    else if (parsed.kind === "unknown") {
+    if (parsed.kind === "prompt") {
+      await runTask(ctx, parsed.text, out);
+      const workers = session.team?.summary() ?? [];
+      if (workers.length) lineOut.print(...teamTable(workers));
+    } else if (parsed.kind === "unknown") {
       const hint = parsed.suggestion ? `did you mean /${parsed.suggestion}?` : "/help lists the commands";
       console.log(`${c.yellow(`unknown command ${safe(parsed.word)}`)} ${c.gray(`— ${hint} · //${safe(parsed.word.slice(1))} sends it as text`)}`);
     } else if (!(await runCommand(ctx, lineOut, parsed.name, parsed.arg))) break;
@@ -238,7 +243,12 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       start: (content) => {
         const run = session.stream(content);
         ctx.current = run;
-        const save = () => session.save();
+        const save = () => {
+          session.save();
+          // Under the task's footer, once the UI has drawn its end.
+          const done = session.team?.summary() ?? [];
+          if (done.length) setImmediate(() => ui.inform(teamTable(done)));
+        };
         run.result.then(save, save).finally(() => ctx.current === run && (ctx.current = null));
         return run;
       },
@@ -351,6 +361,19 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       command: (name, arg, out) => runCommand(ctx, out, name, arg),
       aside: (question, opts) => session.aside(question, opts),
       lastAside: () => session.lastAside,
+      startTeam: () => void session.startTeam(),
+      team: () => {
+        const { team } = session;
+        if (!team) return undefined;
+        const workers = team
+          .list()
+          .filter((x) => x.state === "working")
+          .map((x) => {
+            const used = x.usage.inputTokens + x.usage.cacheWriteTokens + x.usage.outputTokens;
+            return { name: x.name, doing: `${x.doing ?? "thinking"} · ${x.turns} turn${x.turns === 1 ? "" : "s"} · ${tokens(used)} tokens` };
+          });
+        return { workers, waiting: team.awaited.length > 0 };
+      },
       sessions: () => ({
         list: session.store.list().map((m) => ({ id: m.id, updated: m.updated, firstPrompt: m.title, turns: m.turns, model: m.model })),
         current: session.id ?? undefined,
@@ -392,6 +415,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
     },
   );
   ctx.approve = (call, tool, _signal, opts) => ui.gate(tool.permission, call, opts?.ask);
+  ctx.teamNote = (text) => ui.inform([text]);
   ctx.askUser = () => "client";
   // Save notices go to the transcript while the TUI is up, and back to stderr once it is gone.
   const toStderr = session.notify;

@@ -105,6 +105,8 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   // Input closed. Approvals can no longer come: deny the pending ones and any later ones, so the
   // run finishes on its own (work that needs no approval still completes) and the session is saved.
   inputClosed = true;
+  // A team's worker works for its lead: with the lead gone, or done with it, it stops.
+  if (ctx.opt.worker) ctx.current?.send({ type: "interrupt" });
   for (const id of pendingApprovals) ctx.current?.send({ type: "approve", id, allow: false, reason: CLOSED });
   for (const id of pendingQuestions) ctx.current?.send({ type: "answer", id, reason: CLOSED });
   pendingApprovals.clear();

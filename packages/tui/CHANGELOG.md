@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Added
 
+- `ApprovalPrompt` takes `from`: who asks, shown beside the question. The cards of calls with a `name` and a `task`, or a
+  `to` and a `message`, show the name first.
 - `ModelChoice.group`: the heading over a provider's models in the model picker.
 - `PickerOptions.esc`: what the hint row says Esc does.
 

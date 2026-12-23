@@ -96,6 +96,10 @@ export interface Host {
   /** /btw: a side question on the conversation so far, never saved; and the last one asked. */
   aside?(question: string, opts: { signal: AbortSignal; onText: (text: string) => void }): Promise<SideAnswer>;
   lastAside?(): { question: string; answer: SideAnswer } | undefined;
+  /** /team: turn team mode on, before a task starts. Throws with a message for the user. */
+  startTeam?(): void;
+  /** The team's busy workers, each with what it does now; and whether the lead has nothing to do but wait for them. */
+  team?(): { workers: { name: string; doing: string }[]; waiting: boolean } | undefined;
 }
 
 /** A picker shown in the input's place. */
@@ -354,6 +358,12 @@ export class Interactive {
     return "ask";
   }
 
+  /** Lines from outside a command (a team worker ended, the team's table): muted, in the transcript. */
+  inform(lines: string[]): void {
+    this.transcript.print(lines.flatMap((l) => this.commandRows(l)));
+    this.draw();
+  }
+
   /** Something the user should know that no command printed (a save that went elsewhere): a warning note. */
   notice(text: string): void {
     this.note(text, "warning");
@@ -458,8 +468,17 @@ export class Interactive {
     }
     if (e.type === "approval_request") {
       if (this.mode === "plan") this.run?.run.send({ type: "approve", id: e.id, allow: false, reason: PLAN_DENIAL });
-      else this.prompts.push(new ApprovalPrompt(e, this.look, { hunks: this.transcript.hunks(e.id), shell: this.shell }));
+      else
+        this.prompts.push(
+          new ApprovalPrompt(e, this.look, {
+            hunks: this.transcript.hunks(e.id),
+            shell: this.shell,
+            ...(env.agent.includes("/") ? { from: env.agent.slice(env.agent.indexOf("/") + 1) } : {}),
+          }),
+        );
     }
+    // Settled without the user: a sub-agent or worker that asked was stopped.
+    if (e.type === "approval") this.prompts = this.prompts.filter((p) => p.request.id !== e.id);
     // Questions are asked in plan mode too: answering one changes nothing on disk.
     if (e.type === "question_request") this.prompts.push(new QuestionPrompt(e, this.look));
     this.draw();
@@ -502,7 +521,25 @@ export class Interactive {
     view: (arg) => this.view(arg),
     provider: () => this.providerForm(),
     btw: (arg) => this.btw(arg),
+    team: (task) => this.team(task),
   };
+
+  /** /team <task>: the task goes to the agent as typed, with team mode on. */
+  private team(task: string): boolean {
+    if (!this.host.startTeam) return false;
+    if (this.run || this.busy) {
+      this.note("/team waits for the task to finish (esc interrupts it)", "warning");
+      return true;
+    }
+    try {
+      this.host.startTeam();
+    } catch (err) {
+      this.note((err as Error).message, "warning");
+      return true;
+    }
+    this.startTask(task);
+    return true;
+  }
 
   /** /btw: the answer in a panel in the input's place, not in the transcript. False: let the command print. */
   private btw(arg: string): boolean {
@@ -881,8 +918,10 @@ export class Interactive {
     const text = r.mode === "shell" ? `Run this shell command and show me its output: ${r.text}` : r.text;
     if (!this.run || parseLine(text).kind === "command") return this.submit(text);
     if (this.historyFile) appendHistory(this.historyFile, text);
-    this.pending.push({ kind: intent === "steer" ? "steer" : "queue", text });
-    if (intent === "steer") this.run.run.send({ type: "steer", content: text });
+    // While the agent only waits for its workers, a message goes to it at once: queued, it would wait for all of them.
+    const steer = intent === "steer" || this.host.team?.()?.waiting === true;
+    this.pending.push({ kind: steer ? "steer" : "queue", text });
+    if (steer) this.run.run.send({ type: "steer", content: text });
   }
 
   /** True when the terminal cannot tell Ctrl+Enter from Enter (the hints show the fallbacks). */
@@ -932,7 +971,9 @@ export class Interactive {
       ? asking
         ? "Waiting for your answer"
         : "Waiting for approval"
-      : p.verb === "Sending" && now - Math.max(p.since, start) < 300
+      : this.host.team?.()?.waiting
+        ? "Waiting for workers"
+        : p.verb === "Sending" && now - Math.max(p.since, start) < 300
         ? ""
         : p.verb;
     const tokens = this.transcript.outputTokens;
@@ -963,7 +1004,10 @@ export class Interactive {
       if (head.length + 10 > this.term.rows) this.commitHeader();
       else rows.unshift("", "", ...head);
     }
-    if (this.run) rows.push(this.phase(this.run.start));
+    if (this.run) {
+      rows.push(this.phase(this.run.start));
+      for (const x of this.host.team?.()?.workers ?? []) rows.push(t.fg("muted", truncate(`  ${g.followUp} ${x.name}: ${x.doing}`, w, g.ellipsis)));
+    }
     for (const p of this.pending) {
       const label =
         p.kind === "steer"
@@ -1014,7 +1058,7 @@ export class Interactive {
           : { context: info.contextWindow && used.context ? (100 * used.context) / info.contextWindow : undefined }),
         tokens: used.total || undefined,
         // An approval prompt has its own keys; the busy ones would not apply to it.
-        keys: this.run ? (this.prompts.length ? [[]] : busyKeys(this.legacyKeys)) : undefined,
+        keys: this.run ? (this.prompts.length ? [[]] : busyKeys(this.legacyKeys, this.host.team?.()?.waiting)) : undefined,
         notice: Date.now() - this.exitArmed < 2000 ? "press ctrl+c again to exit" : undefined,
         hint: this.editor.mode === "shell" ? "shell command · backspace leaves shell mode" : MODE_HINT[this.mode],
       },
