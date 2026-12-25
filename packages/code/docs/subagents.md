@@ -76,8 +76,8 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
 - **Approvals come to you**, marked with the worker's name, under the same mode, `--allow` and "always" answers as
   the lead's own calls. Without a terminal, what `--allow` doesn't cover is denied.
 - **When the lead's task ends, its workers stop**, also by an interrupt, a limit or an error, and if pure itself is
-  killed. What they changed stays, and so do their conversations. A worker that has not stopped after 5 seconds is
-  killed; its conversation is then kept up to its last finished tool call.
+  killed. What they changed stays, and so do their conversations. A worker that has not stopped after 8 seconds is
+  killed; its conversation is then kept up to the last step whose tool calls had all finished.
 - **Hooks run in workers too.** For hooks a worker's task is a session of its own: `SessionStart`, `UserPromptSubmit`,
   `Stop` and `SessionEnd` run for each.
 - **Workers share your directory.** The lead is told to give workers that edit at the same time different files;
