@@ -34,11 +34,12 @@ function follow(ctrl: AbortController, signal?: AbortSignal): () => void {
 const MAX_CONCURRENT = 4;
 
 /**
- * Runs jobs in order, at most `max` at once; the rest wait. Once `signal` aborts, a waiting job is started
- * anyway: its run sees the aborted signal and settles without a request.
+ * Runs jobs in order, at most `max` at once; the rest wait. A waiting job is started even after the
+ * runs were stopped: its run is given the aborted signal, and ends before it asks the model anything.
  */
 function pool(max = MAX_CONCURRENT): <T>(job: () => Promise<T>) => Promise<T> {
-  if (!Number.isInteger(max) || max < 1) throw new RangeError(`maxConcurrent must be a whole number of at least 1 (got ${max})`);
+  if (max !== Infinity && (!Number.isInteger(max) || max < 1))
+    throw new RangeError(`maxConcurrent must be a whole number of at least 1, or Infinity (got ${max})`);
   let live = 0;
   const waiting: (() => void)[] = [];
   return async (job) => {
@@ -104,7 +105,8 @@ export async function pipeline(
 
 /**
  * Several agents on the same task, at most `maxConcurrent` (4) at once; the first to finish normally wins and
- * the rest are stopped. Agents past the cap start only as earlier ones stop without winning.
+ * the rest are stopped. Agents past the cap start only as earlier ones stop without winning,
+ * so one behind slow agents may never run: pass `Infinity` to start all.
  * Returns once the stopped runs have settled, so a tool or gate that ignores the abort signal
  * delays the return.
  */

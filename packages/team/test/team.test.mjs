@@ -176,6 +176,7 @@ describe("team", () => {
   test("maxConcurrent must be a whole number of at least 1", async () => {
     const a = new Agent({ client: echo(), cwd: tmp(), tools: [] });
     for (const maxConcurrent of [0, -1, 1.5, NaN]) await assert.rejects(parallel(a, ["x"], { maxConcurrent }), RangeError);
+    assert.equal((await parallel(a, ["1", "2", "3", "4", "5"], { maxConcurrent: Infinity })).length, 5);
   });
 
   test("team() gives the lead its members as tools", () => {
