@@ -1178,7 +1178,8 @@ export class Agent {
   }
 
   /**
-   * The run is ending: stop its background work, count what it reports, and keep the reports for the next run's model.
+   * The run is ending: stop its background work, count what it reports, and log the report: the model sees it in
+   * the next run, also when that is in a resumed conversation.
    * The run has its outcome by now, so nothing here may change it: not an error, nor work that does not stop.
    */
   private async stopBackground(rt: Runtime): Promise<void> {
@@ -1193,7 +1194,7 @@ export class Agent {
       const report = background.take();
       if (!report) return;
       rt.childRuns.push(...(report.children ?? []));
-      this.notices.push(checkNotice(report));
+      this.record({ type: "notice", ...checkNotice(report) }, rt);
     } catch {
       // A report that is no notice (blank, say) has nothing for the model.
     } finally {

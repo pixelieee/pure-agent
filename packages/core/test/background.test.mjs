@@ -153,6 +153,13 @@ describe("background work", () => {
     assert.equal(r.stopReason, "interrupted");
     assert.deepEqual(r.children, [{ path: "agent/a", usage, stopReason: "interrupted" }]);
     assert.equal(r.usage.inputTokens, 100 + 7);
+    // Logged, so a conversation resumed from the log has it too.
+    assert.deepEqual(
+      agent.log.slice(-2).map((e) => e.type),
+      ["notice", "done"],
+    );
+    const resumed = new Agent({ client: fakeClient((_n, p) => ({ content: [text(JSON.stringify(p.messages))] })), tools: [], log: agent.log });
+    assert.equal((await resumed.run("and now?")).result.split("was stopped").length, 2);
     const next = await agent.run("and now?");
     assert.match(next.result, /was stopped/);
     assert.equal(next.children, undefined);
