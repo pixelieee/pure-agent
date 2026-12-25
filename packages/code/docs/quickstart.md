@@ -73,7 +73,8 @@ Start `pure` with no key set and it opens a short setup instead of the prompt:
    - **Paste it now, for this session only**: kept in memory, nothing written to disk.
    - **Paste it now and save it**: written to `~/.pure/credentials.json`, readable only by you (mode 0600
      on Linux and macOS; on Windows the file is in your user profile).
-3. Pick the default model. pure saves the provider and model to `~/.pure/config.json`.
+3. Pick the default model. pure saves the provider and model to `~/.pure/config.json`, unless the key is for this
+   session only.
 
 A variable in the environment always wins over a saved key.
 

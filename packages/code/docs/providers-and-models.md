@@ -85,6 +85,12 @@ may not be those of built-in providers. Providers are read only from your own se
 `.pure/config.json` in a project could otherwise send your keys to a host of its choosing, so one there is
 ignored with a warning.
 
+Providers may share a `keyEnv`, also `OPENAI_API_KEY`: they then use the same key, so replacing the OpenAI key in
+`/provider` replaces it for all of them. Type a key for one of them there, and it gets a variable of its own.
+While a provider has settings for **This session only**, later model, effort and view changes, and the model lists
+fetched meanwhile, stay in memory too. **Save it** for that provider ends this. `/provider` does not list
+Anthropic: after **This session only** for it in the first-run setup, saving resumes at the next start.
+
 ## Effort
 
 Effort is how much the model reasons before it answers. Levels, least first: `minimal`, `low`, `medium`,
@@ -112,7 +118,8 @@ whether the TUI shows it.
 
 `/model` asks each provider for its models: the current provider's, plus OpenAI's and your own
 providers' when their keys are set. The picker groups them by provider. The lists are kept in
-`~/.pure/models.json` (keyed by provider and a hash of its base URL, never the URL), so `/model` opens at
+`~/.pure/models.json` (keyed by provider and a hash of its base URL, never the URL). While a
+provider has settings for **This session only**, lists stay in memory. `/model` opens at
 once with the last run's lists while the providers are asked again in the background. With no saved lists,
 it waits for the current provider and then up to 3 seconds for the others; a provider that does not answer
 within 15 seconds keeps its saved list, if any. pure adds what the APIs do not report, such as the context window and effort

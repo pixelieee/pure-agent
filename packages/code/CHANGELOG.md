@@ -28,6 +28,14 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- A key typed for a provider that shares its variable with another no longer replaces the other's key: the provider
+  gets a variable of its own. A late model list can no longer overwrite the catalog after provider setup (#228).
+- Saving a provider also saves the key and URL typed for it earlier for this session only. Before, the next start sent
+  an older saved key to the new endpoint, or had none (#228).
+- Choosing "This session only" in `/provider` or the first-run setup no longer writes `~/.pure/config.json`, nor do
+  later model, effort and view changes in that session. Adding an endpoint under an existing provider's name no
+  longer inherits its `keyEnv`, and a new provider's key variable is never `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or
+  another provider's (#228).
 - An approval or a question that comes up while you type no longer takes those keys as its answer: it waits until the
   keyboard has rested for half a second.
 - Quitting in the middle of a task saves the conversation; what the task had done was lost.

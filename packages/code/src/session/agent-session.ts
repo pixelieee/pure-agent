@@ -137,11 +137,13 @@ export class AgentSession {
   private readonly base: AgentSessionOptions["agent"];
   private readonly env: Env;
   private readonly modelCache?: string;
+  private readonly sessionOnly = new Set<string>();
   /** The user's own providers; /provider adds to them. */
   providers: CustomProviders;
   /** A loaded log the front end should draw once (after -c, --resume or /resume). */
   private pendingReplay: LogEvent[] | null = null;
   private catalog: Promise<ModelEntry[]> | null = null;
+  private catalogGeneration = 0;
   private known: ModelEntry[] = [];
   /**
    * The agent whose first run fired SessionStart for this conversation. Switching model or effort makes a new
@@ -474,8 +476,16 @@ export class AgentSession {
     return n;
   }
 
-  /** Forget the model lists, so the next models() asks the providers again (after a key was added). */
-  forgetModels(): void {
+  /** Keep model and effort changes in memory while the session has temporary provider settings. */
+  get hasTemporaryProvider(): boolean {
+    return this.sessionOnly.size > 0;
+  }
+
+  /** Refresh after setup. While any provider has session-only settings, no list goes to the disk cache: others may share its key. */
+  forgetModels(name: string, save: boolean): void {
+    if (save) this.sessionOnly.delete(name);
+    else this.sessionOnly.add(name);
+    this.catalogGeneration++;
     this.catalog = null;
   }
 
@@ -487,6 +497,8 @@ export class AgentSession {
    */
   models(): Promise<ModelEntry[]> {
     if (this.catalog) return this.catalog;
+    const gen = this.catalogGeneration;
+    const temporary = this.hasTemporaryProvider;
     const custom = Object.keys(this.providers ?? {}).filter((n) => hasKey(n, this.env, this.providers));
     const names = [this.providerName, ...["openai", ...custom].filter((n) => n !== this.providerName)];
     const cache = readModelCache(this.modelCache);
@@ -499,19 +511,24 @@ export class AgentSession {
       try {
         const p = name === this.providerName ? this.agent.provider : createProvider(name, this.env, this.providers);
         const list = ((await p?.listModels?.(AbortSignal.timeout(15_000))) ?? []).map((m): ModelEntry => ({ ...m, provider: name }));
-        if (!list.length) return;
-        lists[i] = cache[key] = list;
+        if (!list.length || gen !== this.catalogGeneration) return;
+        lists[i] = list;
+        if (temporary) return;
+        cache[key] = list;
         writeModelCache(this.modelCache, cache);
       } catch {
         // Not answering: its cached list (if any) stays.
       }
     });
-    const all = Promise.all(each).then(() => {
+    const publish = (complete: boolean) => {
+      // Setup finished meanwhile: whoever still waits gets the new lists.
+      if (gen !== this.catalogGeneration) return complete ? this.known : this.models();
       this.known = lists.flat();
-      this.catalog = Promise.resolve(this.known);
+      if (complete) this.catalog = Promise.resolve(this.known);
       return this.known;
-    });
-    const fresh = each[0].then(() => Promise.race([all, new Promise((r) => setTimeout(r, 3000).unref?.())])).then(() => (this.known = lists.flat()));
+    };
+    const all = Promise.all(each).then(() => publish(true));
+    const fresh = each[0].then(() => Promise.race([all, new Promise((r) => setTimeout(r, 3000).unref?.())])).then(() => publish(false));
     if (cached.length) this.known = cached;
     this.catalog = cached.length ? Promise.resolve(cached) : fresh;
     return this.catalog;
