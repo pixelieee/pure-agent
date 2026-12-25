@@ -2,9 +2,9 @@
 // chose to save, the credentials and settings files. Says what it did in lines that never show a key or a URL.
 import type { CustomProvider, CustomProviders, Env } from "@pure-agent/ai";
 import { tilde } from "../../commands/shared.js";
-import { credentialsFile, KEY_VARS, readCredentials, saveCredentials, type SetupProvider } from "../../config/credentials.js";
+import { credentialsFile, KEY_VARS, readCredentials, SAVED, saveCredentials, type SetupProvider } from "../../config/credentials.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../../config/settings.js";
-import type { ProviderSetup } from "./provider-form.js";
+import { nameTaken, type ProviderSetup } from "./provider-form.js";
 
 /** What a provider is set up in. All but `home` are the session's own, and changed in place. */
 export interface ProviderContext {
@@ -60,8 +60,18 @@ export function providerKeyEnv(name: string, used: Iterable<string> = []): strin
   }
 }
 
+/** What the credentials file holds in `name`; undefined too when the file can't be read, as then none of it is in use. */
+function savedKey(home: string, name: string): unknown {
+  try {
+    return readCredentials(home)[name];
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Apply a completed /provider form. Saving a provider also saves what was typed for it earlier for this session only.
+ * Apply a completed /provider form. Throws, and changes nothing, when a new provider's name is taken. Saving a provider
+ * also saves what was typed for it earlier for this session only.
  * `saved` is false when it is set for this session only, also when that is because its key is the environment's.
  */
 export function configureProvider(r: ProviderSetup, { home, env, providers, typed }: ProviderContext): { lines: string[]; saved: boolean } {
@@ -76,16 +86,22 @@ export function configureProvider(r: ProviderSetup, { home, env, providers, type
     if (r.key) vars.OPENAI_API_KEY = r.key;
     own = ["OPENAI_BASE_URL", KEY_VARS.openai];
   } else {
-    // Adding a new endpoint by API format starts fresh so an older provider's keyEnv never leaks to the new host.
+    // The saved ones include those another pure has added since this one started.
+    const taken = r.api && nameTaken(r.name, Object.keys({ ...savedProviders, ...providers }));
+    if (taken) throw new Error(`cannot add ${r.name}: ${taken}`);
     const was = r.api ? undefined : providers[r.name];
     const used = [...Object.entries(providers), ...Object.entries(savedProviders ?? {})]
-      .filter(([k]) => r.api || k !== r.name)
+      .filter(([k]) => k !== r.name)
       .map(([, p]) => p.keyEnv)
       .filter((k): k is string => !!k);
     // A saved provider may deliberately share a variable. Replacing its key must leave the other users alone.
     const current = was?.keyEnv?.toUpperCase();
     const shared = current && (BUILTIN_KEY_ENVS.has(current) || used.some((k) => k.toUpperCase() === current));
-    const keyEnv = r.key && (!current || shared) ? providerKeyEnv(r.name, [...used, ...Object.keys(env)]) : was?.keyEnv;
+    // Nor can a typed key stay in a variable that the credentials file can't set (RELAY_KEY), or that the shell sets to
+    // another key: the next start would use that one.
+    const usable = (v: string) => SAVED.test(v) && (!env[v] || env[v] === r.key || typed.has(v) || env[v] === savedKey(home, v));
+    const move = !was?.keyEnv || shared || !usable(was.keyEnv);
+    const keyEnv = r.key && move ? providerKeyEnv(r.name, [...used, ...Object.keys(env)]) : was?.keyEnv;
     spec = {
       api: r.api ?? was?.api ?? "chat",
       baseURL: r.baseURL ?? was?.baseURL ?? "",
@@ -121,6 +137,13 @@ export function configureProvider(r: ProviderSetup, { home, env, providers, type
     const names = Object.keys(kept).filter((name) => kept[name]);
     if (names.length) lines.push(`${names.join(", ")} in ${tilde(credentialsFile(home))}`);
     if (spec) lines.push(`the provider in ${tilde(userConfigFile(home))}`);
+    const other = spec?.keyEnv;
+    const before = other && savedKey(home, other);
+    if (other && !vars[other] && typed.has(other) && env[other] !== before)
+      lines.push(
+        `${other} is shared, and its key was typed for this session only: the next start uses ${before ? "the one saved before" : "none"}`,
+        `to change that, save the provider it was typed for, or type a key for ${r.name}`,
+      );
   } else lines.push(`${r.name}: ${what} set for this session only; nothing was written to disk`);
   return { lines, saved: r.save && !!kept };
 }

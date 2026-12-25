@@ -39,9 +39,13 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Saving a provider also saves the key and URL typed for it earlier for this session only. Before, the next start sent
   an older saved key to the new endpoint, or had none (#228).
 - Choosing "This session only" in `/provider` or the first-run setup no longer writes `~/.pure/config.json`, nor do
-  later model, effort and view changes in that session. Adding an endpoint under an existing provider's name no
-  longer inherits its `keyEnv`, and a new provider's key variable is never `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or
-  another provider's (#228).
+  later model, effort and view changes in that session. A new provider's key variable is never `OPENAI_API_KEY`,
+  `ANTHROPIC_API_KEY` or another provider's (#228).
+- `/provider` no longer replaces a provider when a new one is added under its name, which sent the stored key to the
+  new host. Names of existing and built-in providers are refused in any case (`OpenAI`).
+- A key typed in `/provider` for a provider whose `keyEnv` does not end in `_API_KEY` (`RELAY_KEY`), or is set to
+  another key in the environment, was not used at the next start. It now gets a variable of its own, and `keyEnv`
+  changes with it.
 - An approval or a question that comes up while you type no longer takes those keys as its answer: it waits until the
   keyboard has rested for half a second.
 - Quitting in the middle of a task saves the conversation; what the task had done was lost.

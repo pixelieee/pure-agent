@@ -77,7 +77,9 @@ key); `openai` is among them while `OPENAI_API_KEY` is set. Pick one to set its 
 pick an API format (OpenAI Chat Completions, OpenAI Responses or Anthropic Messages) to add an endpoint that
 speaks it: a name of your choice, a base URL, a key, and a default model picked from the list the endpoint
 gives (typed only when it gives none; pure then says why).
-One field at a time; Enter on an empty field keeps what is there, Esc goes back a step.
+One field at a time; Enter on an empty field keeps what is there, Esc goes back a step. A new provider can't take
+the name of one you have or of a built-in one, in any case: pick the existing one in the list to change it. When you
+give an existing provider a new base URL and keep its key, that key goes to the new URL; the key step says so.
 
 The key is typed or pasted hidden: it is never drawn, never goes into the prompt history, the transcript or
 the session log. The last step asks where to keep it:
@@ -85,7 +87,8 @@ the session log. The last step asks where to keep it:
 - **Save it**: keys and a built-in provider's endpoint go to `~/.pure/credentials.json` (private to you), a
   new provider to `providers` in `~/.pure/config.json` with `keyEnv` set to `<NAME>_API_KEY` (`my-api` gives `MY_API_KEY`).
   When that variable is taken by a built-in or another provider, or set in your environment, pure picks another:
-  `OpenAI` gives `OPENAI_2_API_KEY`.
+  `openai-api` gives `OPENAI_API_API_KEY`. A key typed for a provider whose own `keyEnv` is shared, does not end in
+  `_API_KEY`, or is set to another key in your environment moves to such a variable too, and `keyEnv` changes with it.
   `openai`'s endpoint and key are saved together. If you change only the endpoint and the key comes from your
   environment, the endpoint is set for this session only: pure does not copy your key to disk unasked.
 - **This session only**: nothing is written to `config.json` or `credentials.json`, and the default provider and model
