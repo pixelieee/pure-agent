@@ -21,16 +21,16 @@ export class ContextMeter {
   /** usage() for a log length (it is asked for at every frame of a TUI). */
   private memo?: { key: string; value: ContextUsage; estimated: number };
 
-  /** `settings`: undefined when compaction is off; the window is then unknown. */
+  /** `settings`: the compaction settings now; undefined when compaction is off, and the window is then unknown. */
   constructor(
     private readonly conversation: Conversation,
     private readonly tools: readonly Tool[],
-    private readonly settings: CompactionOptions | undefined,
+    private readonly settings: () => CompactionOptions | undefined,
   ) {}
 
   /** The model's input window, when known. */
   window(): number | undefined {
-    const w = this.settings?.contextWindow;
+    const w = this.settings()?.contextWindow;
     return typeof w === "function" ? w() : w;
   }
 
@@ -74,7 +74,7 @@ export class ContextMeter {
       for (let i = last; i < log.length; i++) estimated += eventTokens(log[i]!);
       tokens = u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + estimated;
     }
-    const reserve = window ? (this.settings?.reserveTokens ?? reserveFor(window)) : undefined;
+    const reserve = window ? (this.settings()?.reserveTokens ?? reserveFor(window)) : undefined;
     const value: ContextUsage = {
       tokens,
       estimated: last < 0,

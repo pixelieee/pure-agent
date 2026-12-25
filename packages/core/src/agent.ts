@@ -16,7 +16,7 @@ import {
 import { outputCap, type CompactionOptions, type CompactionRecord, type ContextUsage } from "./compaction.js";
 import type { Background } from "./background.js";
 import { Channel } from "./channel.js";
-import { Compactor, type CompactionRun } from "./compactor.js";
+import { Compactor, type CompactionRun, type InstructionSource } from "./compactor.js";
 import { ContextMeter, type Size } from "./context-meter.js";
 import {
   checkHooks,
@@ -472,14 +472,15 @@ export class Agent {
     this.messages = fold(this.entries);
     if (options.replay) this.replay = new Replay(options.replay);
     const conversation = { log: this.entries, messages: this.messages, system: () => this.system };
-    const settings = options.compaction === false ? undefined : (options.compaction ?? {});
+    // Read when used, like every other option.
+    const settings = () => (this.options.compaction === false ? undefined : (this.options.compaction ?? {}));
     this.meter = new ContextMeter(conversation, this.tools, settings);
     this.compactor = new Compactor({
       conversation,
       meter: this.meter,
       provider: this.provider,
       settings,
-      maxTokens: options.maxTokens ?? 64000,
+      maxTokens: () => this.options.maxTokens ?? 64000,
       request: (messages) => this.request(messages),
       skills: () => formatSkills(this.skillSet, this.skillBudget).text,
       epochSystem: (skills) => [this.baseSystem, this.instructionsTail, skills, this.catalogTail].filter(Boolean).join("\n\n"),
@@ -1302,20 +1303,16 @@ export class Agent {
     };
   }
 
-  /** After a compaction: drop the news its epoch opens with, and record the instruction files as they are now. */
-  private async openEpoch(rt: Runtime): Promise<void> {
+  /** See CompactionRun. */
+  private openEpoch(rt: Runtime): InstructionSource | undefined {
     // The new epoch carries the current skills; changes waiting to be announced are in its listing.
     for (let i = this.notices.length - 1; i >= 0; i--) if (this.notices[i]!.source === "skills") this.notices.splice(i, 1);
     const loader = this.options.instructions;
-    if (loader) {
-      let now: Awaited<ReturnType<InstructionLoader>>;
-      try {
-        now = await loader(this.executor, rt.signal);
-      } catch {
-        now = { files: [...this.instructionFiles.values()], skipped: [] };
-      }
-      this.record({ type: "instructions", reason: "compact", files: now.files, skipped: now.skipped }, rt);
-    }
+    if (!loader) return undefined;
+    return {
+      load: () => loader(this.executor, rt.signal),
+      current: () => ({ files: [...this.instructionFiles.values()], skipped: [] }),
+    };
   }
 
   /** This agent's hooks: its callers' (outermost first), then its own that no caller already has. */

@@ -20,6 +20,7 @@ import {
 } from "./compaction.js";
 import type { ContextMeter, Conversation } from "./context-meter.js";
 import type { HookInput, HookOutcome } from "./hooks.js";
+import type { InstructionLoader } from "./instructions.js";
 import { fold } from "./log.js";
 import type { AgentEvent, LogEvent, Message, Usage } from "./types.js";
 
@@ -28,16 +29,22 @@ export interface CompactorHost {
   readonly conversation: Conversation;
   readonly meter: ContextMeter;
   readonly provider: Provider;
-  /** Undefined when compaction is off. */
-  readonly settings: CompactionOptions | undefined;
-  /** The agent's output cap. */
-  readonly maxTokens: number;
+  /** The compaction settings now; undefined when compaction is off. */
+  settings(): CompactionOptions | undefined;
+  /** The agent's output cap now. */
+  maxTokens(): number;
   /** A request as the agent's next turn would send it, with these messages. */
   request(messages: Message[]): ModelRequest;
   /** The skills listing a new epoch opens with. */
   skills(): string;
-  /** The system prompt of an epoch with this skills listing, for its size. */
+  /** The system prompt of an epoch with this skills listing, for its size (without `appendSystem`). */
   epochSystem(skills: string): string;
+}
+
+/** An agent's instruction files: read them again, or, when that fails, take them as last read. */
+export interface InstructionSource {
+  load(): ReturnType<InstructionLoader>;
+  current(): Awaited<ReturnType<InstructionLoader>>;
 }
 
 /** The run (or the compact() call) a compaction belongs to. */
@@ -52,8 +59,8 @@ export interface CompactionRun {
   record(event: LogEvent): void;
   /** Run the hooks for an event. The caller records the outcome. */
   fire(input: Omit<HookInput, "agent" | "cwd">, id: string): Promise<HookOutcome>;
-  /** Right after a new epoch is logged: bring in the instruction files as they are now. */
-  openEpoch(): Promise<void>;
+  /** Right after a new epoch is logged: drop the news it opens with. Returns the instruction files to read again, if any. */
+  openEpoch(): InstructionSource | undefined;
 }
 
 /** Compacts one agent's conversation, and remembers how its automatic compactions went. */
@@ -72,7 +79,8 @@ export class Compactor {
    * within three model turns of each other stop it for the run. True when the run was interrupted meanwhile.
    */
   async auto(run: CompactionRun, add: (u: Usage) => void): Promise<boolean> {
-    const { settings, meter } = this.host;
+    const { meter } = this.host;
+    const settings = this.host.settings();
     if (!settings || settings.auto === false || run.paused || this.autoFailures >= 3) return false;
     const { log } = this.host.conversation;
     // Not twice without a response in between: the new epoch has not been measured yet.
@@ -108,7 +116,8 @@ export class Compactor {
     run: CompactionRun,
     opts: { focus?: string; overflow?: ContextOverflowError; landing?: number } = {},
   ): Promise<CompactionRecord | string> {
-    const { settings, meter, conversation } = this.host;
+    const { meter, conversation } = this.host;
+    const settings = this.host.settings();
     const { log } = conversation;
     const prev = lastEpoch(log);
     const prevRec = log[prev];
@@ -164,7 +173,7 @@ export class Compactor {
       const budget = window ? window - reserveFor(window) : Number.POSITIVE_INFINITY;
       const text = transcript(log, earlier?.firstKept ?? 0, cut, earlier?.content ?? [], budget - estimateTokens(instruction) - 1_000);
       const fallbackMessages: Message[] = [{ role: "user", content: `${text}\n\n${instruction}` }];
-      const cap = Math.min(this.host.maxTokens, 32_000);
+      const cap = Math.min(this.host.maxTokens(), 32_000);
       summary = await ask({
         ...this.host.request(fallbackMessages),
         system: FALLBACK_SYSTEM,
@@ -198,7 +207,17 @@ export class Compactor {
 
     run.record(rec);
     this.autoFailures = 0;
-    await run.openEpoch();
+    // Awaited only when there are files to read: the hooks below start in the same tick as the new epoch otherwise.
+    const source = run.openEpoch();
+    if (source) {
+      let now: ReturnType<InstructionSource["current"]>;
+      try {
+        now = await source.load();
+      } catch {
+        now = source.current();
+      }
+      run.record({ type: "instructions", reason: "compact", files: now.files, skipped: now.skipped });
+    }
     if (!run.nested) {
       const start = await run.fire({ event: "SessionStart", source: "compact" }, id);
       for (const r of start.records) run.record(r);
