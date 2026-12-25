@@ -145,7 +145,7 @@ describe("background work", () => {
 
   test("an interrupt stops the work: its usage counts for that run, its report goes to the next", async () => {
     const bg = work();
-    const agent = new Agent({ client: fakeClient((_n, p) => ({ content: [text(last(p))] })), tools: [], background: bg });
+    const agent = new Agent({ client: fakeClient((_n, p) => ({ content: [text(JSON.stringify(p.messages))] })), tools: [], background: bg });
     const run = agent.stream("go");
     await bg.isWaiting;
     run.send({ type: "interrupt" });
