@@ -89,7 +89,13 @@ export function shortcuts(legacy = false): [string, string][] {
  * waits for its team's workers, so Enter sends at once.
  */
 export function busyKeys(legacy = false, waiting = false): [string, string][][] {
-  if (waiting) return [[[keyOf("send", legacy)!, "send now"], [keyOf("stop", legacy)!, "stop the team"]]];
+  if (waiting)
+    return [
+      [
+        [keyOf("send", legacy)!, "send now"],
+        [keyOf("stop", legacy)!, "stop the team"],
+      ],
+    ];
   const queue: [string, string] = [keyOf("send", legacy)!, "queue"];
   const stop: [string, string] = [keyOf("stop", legacy)!, "stop"];
   const steer = keyOf("steer", legacy);

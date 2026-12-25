@@ -95,7 +95,11 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
   team: (v) =>
     isObject(v) &&
     Object.entries(v).every(([k, x]) =>
-      k === "workers" ? Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 16 : k === "tokens" ? Number.isInteger(x) && (x as number) >= 1 : false,
+      k === "workers"
+        ? Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 16
+        : k === "tokens"
+          ? Number.isInteger(x) && (x as number) >= 1
+          : false,
     ),
   compaction: (v) =>
     isObject(v) &&

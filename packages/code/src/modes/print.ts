@@ -42,7 +42,12 @@ export async function runPrint(ctx: ModeContext, task: string): Promise<never> {
   } else if (split && end.stop !== "error" && end.result && !ctx.opt["json-schema"])
     process.stdout.write(end.result.endsWith("\n") ? end.result : `${end.result}\n`);
   const workers = ctx.session.team?.summary() ?? [];
-  if (workers.length) process.stderr.write(`${teamTable(workers).map((r) => c.gray(r)).join("\n")}\n`);
+  if (workers.length)
+    process.stderr.write(
+      `${teamTable(workers)
+        .map((r) => c.gray(r))
+        .join("\n")}\n`,
+    );
   ctx.lines.close();
   await ctx.session.end("exit");
   process.exit(exitCode(end, ctx.terminated));

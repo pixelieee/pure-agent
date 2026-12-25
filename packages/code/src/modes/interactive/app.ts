@@ -974,8 +974,8 @@ export class Interactive {
       : this.host.team?.()?.waiting
         ? "Waiting for workers"
         : p.verb === "Sending" && now - Math.max(p.since, start) < 300
-        ? ""
-        : p.verb;
+          ? ""
+          : p.verb;
     const tokens = this.transcript.outputTokens;
     if (!verb) return phaseLine({ verb: "", ms: now - start, frame: this.frame }, this.look).replace(/ \S*$/, "");
     const paint = this.shimmering ? (v: string) => shimmer(v, now, this.look.theme) : undefined;
