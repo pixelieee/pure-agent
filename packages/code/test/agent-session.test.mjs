@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { fromJSONL } from "@pure-agent/core";
 import { stubServer } from "../../../test/helpers.mjs";
 import { runCommand } from "../dist/commands/index.js";
 import { applyProviderSetup } from "../dist/modes/interactive/index.js";
@@ -460,7 +461,8 @@ describe("AgentSession", () => {
         tools: [{ name: "look", description: "", permission: "read", inputSchema: { type: "object" }, run }],
       },
     });
-    const saved = () => session.store.load(session.id).map((e) => e.type);
+    // The file as it is: load() would leave out a call without its result.
+    const saved = () => fromJSONL(fs.readFileSync(session.store.file(session.id), "utf8")).map((e) => e.type);
     const answer = api.sample;
     let calls = 0;
     api.sample = async (req) => {

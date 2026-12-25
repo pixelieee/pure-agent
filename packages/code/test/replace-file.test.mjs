@@ -50,6 +50,21 @@ describe("replaceFile", () => {
     assert.deepEqual([...modes, fs.statSync(file).mode & 0o777], [0o600, 0o600]);
   });
 
+  test("a file of another owner stays theirs, or is written in place", { skip: process.platform === "win32" }, (t) => {
+    const file = path.join(tmp(), "a");
+    fs.writeFileSync(file, "one");
+    const { uid, gid, ino } = fs.statSync(file);
+    const real = fs.fstatSync;
+    t.mock.method(fs, "fstatSync", (fd) => Object.assign(real(fd), { uid: uid + 1 }));
+    const chown = t.mock.method(fs, "fchownSync", () => {
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    });
+    replaceFile(file, bytes("two"), { orInPlace: true });
+    assert.deepEqual(chown.mock.calls[0].arguments.slice(1), [uid, gid]);
+    assert.equal(fs.readFileSync(file, "utf8"), "two");
+    assert.equal(fs.statSync(file).ino, ino);
+  });
+
   test("a read-only file is not replaced", { skip: process.getuid?.() === 0 }, () => {
     const file = path.join(tmp(), "a");
     fs.writeFileSync(file, "one");

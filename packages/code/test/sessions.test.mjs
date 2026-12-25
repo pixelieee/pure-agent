@@ -85,6 +85,12 @@ describe("session store", () => {
     store.save("abc12345", [user("a"), answer("ok"), user("b")], "x", 1, true);
     assert.equal(store.meta("abc12345").turns, 2);
     assert.deepEqual([fs.existsSync(old), fs.existsSync(young)], [false, true]);
+    // Another session is saved, then this task's next step: this one is the latest.
+    store.save("fff00000", [user("other")], "x", 1);
+    const latest = store.meta("fff00000").updated;
+    while (Date.now() <= latest + 20);
+    store.save("abc12345", [user("a"), answer("ok"), user("b"), answer("ok")], "x", 1, true);
+    assert.equal(store.list()[0].id, "abc12345");
   });
 
   test("a save never overwrites a log changed on disk since this store read or wrote it (#113)", () => {

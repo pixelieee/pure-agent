@@ -150,9 +150,10 @@ export class SessionStore {
     for (const n of names) {
       try {
         const m = JSON.parse(fs.readFileSync(path.join(this.dir, n), "utf8")) as SessionMeta;
-        if (typeof m.id === "string" && fs.existsSync(this.file(m.id))) out.push(m);
+        // During a task only the log is written: its time says when the session was last saved.
+        if (typeof m.id === "string") out.push({ ...m, updated: Math.max(m.updated, Math.round(fs.statSync(this.file(m.id)).mtimeMs)) });
       } catch {
-        // A damaged sidecar hides that session from the list; its log stays on disk.
+        // No log, or a damaged sidecar, which hides that session from the list; its log stays on disk.
       }
     }
     return out.sort((a, b) => b.updated - a.updated);

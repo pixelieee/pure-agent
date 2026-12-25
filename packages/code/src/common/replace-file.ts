@@ -6,7 +6,7 @@ import path from "node:path";
 const DISK = new Set(["ENOSPC", "EDQUOT", "EIO"]);
 
 export interface ReplaceOptions {
-  /** Mode of a new file (POSIX); one that exists keeps its own. */
+  /** Mode of a new file (POSIX); one that exists keeps its own, and its owner. */
   mode?: number;
   /**
    * When the file can't be replaced (on Windows another program has it open; a folder that takes no new files): write
@@ -40,12 +40,16 @@ export function replaceFile(file: string, data: Uint8Array, opts: ReplaceOptions
     const fd = fs.openSync(tmp, "wx", mode); // never readable by more people than the file
     made = true;
     try {
+      if (old && process.platform !== "win32") {
+        const now = fs.fstatSync(fd);
+        if (now.uid !== old.uid || now.gid !== old.gid) fs.fchownSync(fd, old.uid, old.gid); // else the file changes hands
+        fs.fchmodSync(fd, mode!); // what the umask took away
+      }
       fs.writeFileSync(fd, data);
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
     }
-    if (old && process.platform !== "win32") fs.chmodSync(tmp, mode!); // what the umask took away
     fs.renameSync(tmp, target);
   } catch (err) {
     if (made) fs.rmSync(tmp, { force: true });
