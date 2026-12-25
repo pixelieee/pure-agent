@@ -24,9 +24,13 @@ const MAX_FAILURES = 3;
 const MAX_REPORT = 32_000;
 const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
+/** How the notice that turns team mode on begins, in this and earlier versions: a log that has it had a team. */
+export const TEAM_ON = "The user turned on team mode.";
+/** What the model is told when a conversation that had a team goes on without one. */
+export const TEAM_OFF =
+  "Team mode is off now. Workers from before can't be reached, and nothing runs beside you: go by the tools and descriptions you have now.";
 /** What the lead is told when the user turns the team on. */
-export const TEAM_NOTICE =
-  "The user turned on team mode. The agent tool now starts workers that run beside you: it returns at once, and each worker's final message reaches you later as a notice. Split the task into parts that don't depend on each other and give each to a worker; do small or tightly coupled work yourself. When you have nothing to do until a worker reports, end your turn: its report wakes you. Don't poll, sleep or repeat a worker's work. Workers share this directory, so give workers that edit at the same time different files. Check the result before you say the task is done.";
+export const TEAM_NOTICE = `${TEAM_ON} The agent tool now starts workers that run beside you: it returns at once, and each worker's final message reaches you later as a notice. Split the task into parts that don't depend on each other and give each to a worker; do small or tightly coupled work yourself. When you have nothing to do until a worker reports, end your turn: its report wakes you. Don't poll, sleep or repeat a worker's work. Workers share this directory, so give workers that edit at the same time different files. Check the result before you say the task is done.`;
 
 /** Decides a worker's write or command, as the session's own calls are decided; "ask" puts it to the user. */
 export type TeamGate = (
@@ -74,6 +78,10 @@ interface Worker extends WorkerInfo {
   now: { turns: number; usage: Usage };
   /** Approval requests that wait for the user. */
   asked: Set<string>;
+  /** It was told to stop; it reports once its process has exited. */
+  stopping?: boolean;
+  /** Aborts when its process has exited: nobody needs an answer to its questions any more. */
+  gone?: AbortController;
 }
 
 const zero = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
@@ -83,6 +91,9 @@ const add = (to: Usage, u: Usage) => {
 const cost = (u: Usage): number => u.inputTokens + u.cacheWriteTokens + u.outputTokens;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const cut = (s: string) => (s.length <= MAX_REPORT ? s : `[cut: the last ${MAX_REPORT} of ${s.length} characters]\n${s.slice(-MAX_REPORT)}`);
+
+/** A worker's words, for the lead: they can't end the notice they stand in, nor start one of their own. */
+const quoted = (s: string) => s.replace(/<(\/?)(notice|report)\b/gi, "&lt;$1$2");
 
 export class Team implements Background {
   private readonly workers = new Map<string, Worker>();
@@ -153,6 +164,21 @@ export class Team implements Background {
     });
   }
 
+  /** The lead's run ends: whoever still works is stopped, since nobody would read the result or answer for them. */
+  async stop(): Promise<void> {
+    const running = [...this.workers.values()].flatMap((w) => (w.process ? [w.process.ended] : []));
+    this.halt();
+    await Promise.all(running);
+  }
+
+  private halt(workers: Iterable<Worker> = this.workers.values()): void {
+    for (const w of workers) {
+      if (!w.process) continue;
+      w.stopping = true;
+      w.process.stop();
+    }
+  }
+
   // ---------- what the tools do ----------
 
   /** Start a new worker on a task. */
@@ -161,6 +187,9 @@ export class Team implements Background {
     if (this.workers.has(name)) throw new ToolError(`There is a worker ${name} already. Use send for a follow-up, or another name.`);
     const def = role === undefined ? this.o.roles[0]! : this.o.roles.find((r) => r.name === role);
     if (!def) throw new ToolError(`No role named ${role}. Roles: ${this.o.roles.map((r) => r.name).join(", ")}`);
+    if (!task.trim()) throw new ToolError("The task is empty: say what the worker is to do.");
+    // Its record is damaged or missing: a new worker must not go on with that conversation.
+    if (fs.existsSync(this.file(name, "jsonl"))) throw new ToolError(`An earlier worker was named ${name}. Use another name.`);
     this.checkRoom();
     this.bind(ctx);
     const w: Worker = {
@@ -187,9 +216,10 @@ export class Team implements Background {
   /** A message to a worker: added to its task while it works, else a new task on its conversation. */
   send(name: string, message: string, ctx: ToolContext): string {
     const w = this.find(name);
+    if (!message.trim()) throw new ToolError("The message is empty.");
     this.bind(ctx);
     if (w.process) {
-      if (w.state !== "working") throw new ToolError(`${name} is being stopped. Send this again once its notice has come.`);
+      if (w.stopping) throw new ToolError(`${name} is being stopped. Send this again once its notice has come.`);
       w.process.steer(message);
       return `Sent. ${name} reads it at its next step.`;
     }
@@ -198,34 +228,26 @@ export class Team implements Background {
         `${name} failed ${MAX_FAILURES} times in a row, so it is not started again. Do the work yourself, or start another worker.`,
       );
     this.checkRoom();
+    const kept = fs.existsSync(this.file(name, "jsonl"));
     this.run(w, message);
+    if (!kept) return `Sent, but ${name}'s earlier conversation is lost: it knows only this message. Its final message will reach you as a notice.`;
     return `Sent. ${name} goes on from its earlier work; its final message will reach you as a notice.`;
   }
 
   /** Stop a worker's task. Its conversation is kept. */
-  async stop(name: string): Promise<string> {
+  async stopWorker(name: string): Promise<string> {
     const w = this.find(name);
     if (!w.process) return `${name} was not working.`;
-    w.state = "stopped";
     const { ended } = w.process;
-    w.process.stop();
+    this.halt([w]);
     await ended;
     return `Stopped ${name}. Its conversation is kept: send starts it again.`;
-  }
-
-  /** The lead's run ended: whoever still works is stopped, since nobody would read the result or answer for them. */
-  runEnded(): void {
-    for (const w of this.workers.values()) {
-      w.process?.stop();
-    }
   }
 
   /** Stop everyone and wait until the processes have exited. No worker starts after it. */
   async close(): Promise<void> {
     this.closed = true;
-    const running = [...this.workers.values()].flatMap((w) => (w.process ? [w.process.ended] : []));
-    this.runEnded();
-    await Promise.all(running);
+    await this.stop();
   }
 
   private find(name: string): Worker {
@@ -283,13 +305,16 @@ export class Team implements Background {
     fs.mkdirSync(this.o.dir, { recursive: true, mode: 0o700 });
     let prompt: string | undefined;
     if (role.prompt) fs.writeFileSync((prompt = this.file(w.name, "prompt.md")), role.prompt, { mode: 0o600 });
+    const process = startWorker({ ...this.o.launch(role, this.file(w.name, "jsonl"), prompt), task, onEvent: (env) => this.event(w, env) });
+    w.process = process;
     w.state = "working";
+    w.stopping = false;
+    w.gone = new AbortController();
     w.doing = undefined;
     w.tasks++;
     w.now = { turns: 0, usage: zero() };
+    this.save(w);
     this.emit(w, { type: "subagent_start", path: `${this.lead?.agent}/${w.name}`, depth: 1 });
-    const process = startWorker({ ...this.o.launch(role, this.file(w.name, "jsonl"), prompt), task, onEvent: (env) => this.event(w, env) });
-    w.process = process;
     void process.ended.then((end) => this.ended(w, end));
   }
 
@@ -307,7 +332,7 @@ export class Team implements Background {
         cacheReadTokens: u.cache_read_input_tokens ?? 0,
         cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
       });
-      if (this.overBudget) this.runEnded();
+      if (this.overBudget) this.halt();
     }
     if (e.type === "approval_request") return void this.decide(w, e, env.agent.slice(CHILD_ROOT.length));
     this.emit(w, e, env.agent.slice(CHILD_ROOT.length));
@@ -317,7 +342,8 @@ export class Team implements Background {
   private async decide(w: Worker, e: Extract<Envelope["event"], { type: "approval_request" }>, below: string): Promise<void> {
     const id = e.id.slice(w.name.length + 1);
     const process = w.process;
-    const signal = this.lead!.signal;
+    // A question on screen goes when the worker does: its answer would allow nothing, or something else.
+    const signal = AbortSignal.any([this.lead!.signal, w.gone!.signal]);
     let answer: Awaited<ReturnType<TeamGate>>;
     try {
       const tool = { name: e.name, permission: e.permission };
@@ -326,6 +352,7 @@ export class Team implements Background {
     } catch {
       answer = false;
     }
+    if (w.process !== process) return;
     if (answer === "ask") {
       w.asked.add(e.id);
       this.emit(w, e, below);
@@ -335,13 +362,15 @@ export class Team implements Background {
 
   private ended(w: Worker, end: WorkerEnd): void {
     w.process = undefined;
+    w.gone?.abort();
     // A killed process did not say its requests are over: take them off the screen.
     for (const id of w.asked) this.emit(w, { type: "approval", id, allow: false, reason: "The worker ended." });
     w.asked.clear();
     add(w.usage, end.usage);
     w.turns += end.turns;
     w.now = { turns: 0, usage: zero() };
-    const stopped = w.state === "stopped" || end.stop === "interrupted";
+    // One that finished just before it was told to stop has finished.
+    const stopped = end.stop !== "end_turn" && (w.stopping === true || end.stop === "interrupted");
     w.failures = end.stop === "error" && !stopped ? w.failures + 1 : 0;
     w.state = stopped ? "stopped" : end.stop === "error" ? "failed" : "done";
     this.reported = false;
@@ -358,14 +387,17 @@ export class Team implements Background {
         ? "was stopped: the team's token budget is used up"
         : "was stopped"
       : end.stop === "error"
-        ? `failed: ${end.error}`
+        ? `failed: ${quoted(end.error ?? "")}`
         : end.stop === "end_turn"
           ? "finished"
           : `stopped before it finished (${end.stop})`;
     const head = `Worker ${w.name} ${how} (${plural(end.turns, "turn")}).`;
-    const text = end.text ? `${head} Its last message:\n${cut(end.text)}` : head;
+    // A message that came as it was finishing: go on with it from the saved conversation.
+    const goOn = end.unread.length > 0 && end.stop === "end_turn" && !w.stopping && !this.lead?.signal.aborted && !this.closed && !this.overBudget;
+    const missed = end.unread.length && !goOn ? " It did not read your last message." : "";
+    const said = end.text ? ` Its last message:\n<report from="${w.name}">\n${quoted(cut(end.text))}\n</report>` : "";
     this.reports.push({
-      text,
+      text: head + missed + said,
       child: {
         path: `${this.lead?.agent}/${w.name}`,
         usage: end.usage,
@@ -374,8 +406,7 @@ export class Team implements Background {
       },
     });
     this.o.note?.(head);
-    // A message that came as it was finishing: go on with it from the saved conversation.
-    if (end.stop === "end_turn" && !stopped && end.unread.length && !this.closed && !this.overBudget && !this.lead?.signal.aborted)
+    if (goOn)
       try {
         this.run(w, end.unread.join("\n\n"));
       } catch (err) {
@@ -410,7 +441,8 @@ export class Team implements Background {
         if (!NAME.test(s.name) || f !== `w-${s.name}.json` || !fs.existsSync(this.file(s.name, "jsonl"))) continue;
         const usage = zero();
         for (const k of Object.keys(usage) as (keyof Usage)[]) usage[k] = Number(s.usage?.[k]) || 0;
-        const state = s.state === "failed" || s.state === "stopped" ? s.state : "done";
+        // "working": pure itself ended without a word, and the worker with it.
+        const state = s.state === "failed" || s.state === "done" ? s.state : "stopped";
         this.workers.set(s.name, {
           name: s.name,
           role: String(s.role),

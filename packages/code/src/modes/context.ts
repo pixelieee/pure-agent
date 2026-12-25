@@ -6,6 +6,7 @@ import type { CliOptions } from "../cli/args.js";
 import type { PureConfig } from "../config/settings.js";
 import type { AgentSession } from "../session/agent-session.js";
 import type { LineInput } from "./interactive/lines.js";
+import { jsonLine } from "./json-lines.js";
 import type { PrettyRenderer } from "./render.js";
 import type { McpHub } from "@pure-agent/mcp";
 import type { HookSet } from "../config/hooks.js";
@@ -61,7 +62,7 @@ export interface ModeContext {
 }
 
 /** One JSON object per line on stdout. */
-export const emit = (obj: object): void => void process.stdout.write(JSON.stringify(obj) + "\n");
+export const emit = (obj: object): void => void process.stdout.write(jsonLine(obj));
 
 /** The most pure reads from stdin: 10 MB. */
 export const STDIN_CAP = 10 * 1024 * 1024;

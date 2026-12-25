@@ -9,6 +9,7 @@ function work() {
   const reports = [];
   let live = true;
   let changed = () => {};
+  let stopped = 0;
   let waiting;
   const isWaiting = new Promise((r) => (waiting = r));
   return {
@@ -16,6 +17,17 @@ function work() {
     report: (r) => (reports.push(r), changed()),
     end: () => ((live = false), changed()),
     take: () => reports.shift(),
+    get stopped() {
+      return stopped;
+    },
+    /** As a worker does: it is still going when the run ends, and reports once it has stopped. */
+    async stop() {
+      if (!live) return;
+      stopped++;
+      live = false;
+      await new Promise((r) => setImmediate(r));
+      reports.push({ content: "was stopped", children: [{ path: "agent/a", usage, stopReason: "interrupted" }] });
+    },
     async wait(signal) {
       waiting();
       while (!reports.length && live && !signal.aborted)
@@ -79,12 +91,72 @@ describe("background work", () => {
     assert.match((await run.result).result, /never mind/);
   });
 
-  test("an interrupt ends the wait", async () => {
+  test("an interrupt stops the work: its usage counts for that run, its report goes to the next", async () => {
     const bg = work();
-    const run = new Agent({ client: fakeClient(() => ({ content: [text("waiting")] })), tools: [], background: bg }).stream("go");
+    const agent = new Agent({ client: fakeClient((_n, p) => ({ content: [text(last(p))] })), tools: [], background: bg });
+    const run = agent.stream("go");
     await bg.isWaiting;
     run.send({ type: "interrupt" });
-    assert.equal((await run.result).stopReason, "interrupted");
+    const r = await run.result;
+    assert.equal(r.stopReason, "interrupted");
+    assert.deepEqual(r.children, [{ path: "agent/a", usage, stopReason: "interrupted" }]);
+    assert.equal(r.usage.inputTokens, 100 + 7);
+    const next = await agent.run("and now?");
+    assert.match(next.result, /was stopped/);
+    assert.equal(next.children, undefined);
+  });
+
+  test("a run that fails stops the work too", async () => {
+    const bg = work();
+    const client = fakeClient(() => {
+      throw Object.assign(new Error("bad key"), { status: 401 });
+    });
+    await assert.rejects(new Agent({ client, tools: [], background: bg }).run("go"), /bad key/);
+    assert.equal(bg.stopped, 1);
+  });
+
+  test("with an output schema, the run waits for the work before it asks for the answer", async () => {
+    const bg = work();
+    const client = fakeClient((n, p) => {
+      if (n === 1) return { content: [text("waiting")] };
+      bg.end();
+      if (n === 2) return { content: [text("have it")] };
+      assert.match(last(p), /calling `structured_output`/);
+      return { stop_reason: "tool_use", content: [toolUse("a", "structured_output", { n: 1 })] };
+    });
+    const output = { schema: { type: "object", properties: { n: { type: "number" } }, required: ["n"] } };
+    const done = new Agent({ client, tools: [], background: bg, output }).run("go");
+    await bg.isWaiting;
+    bg.report({ content: "found it" });
+    const r = await done;
+    assert.deepEqual([r.stopReason, r.structured, client.requests.length], ["end_turn", { n: 1 }, 3]);
+  });
+
+  test("near the time limit the wait ends, and the last turn sums up", async () => {
+    const bg = work();
+    const client = fakeClient((n, p) => ({ content: [text(n === 1 ? "waiting" : last(p))] }));
+    const r = await new Agent({ client, tools: [], background: bg, limitNotices: true, timeout: 2_000 }).run("go");
+    assert.equal(r.stopReason, "timeout");
+    assert.match(r.result, /This is the last turn/);
+    assert.equal(bg.stopped, 1);
+  });
+
+  test("work whose wait rejects when it is woken does not fail the run", async () => {
+    const bg = work();
+    const wait = bg.wait;
+    bg.wait = async (signal) => {
+      const more = await wait(signal);
+      signal.throwIfAborted();
+      return more;
+    };
+    const client = fakeClient((n, p) => {
+      if (n === 2) bg.end();
+      return { content: [text(last(p))] };
+    });
+    const run = new Agent({ client, tools: [], background: bg }).stream("go");
+    await bg.isWaiting;
+    run.send({ type: "steer", content: "never mind" });
+    assert.match((await run.result).result, /never mind/);
   });
 
   test("a fork leaves the work to the conversation it reports to; continueWith keeps it", async () => {
