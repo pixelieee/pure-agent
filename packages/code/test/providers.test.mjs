@@ -11,8 +11,6 @@ import { loadCredentials } from "../dist/config/credentials.js";
 import { readConfig, userConfigFile } from "../dist/config/settings.js";
 import { providerKeyEnv } from "../dist/modes/interactive/configure-provider.js";
 import { applyProviderSetup, applySessionModel } from "../dist/modes/interactive/index.js";
-import { AgentSession } from "../dist/session/agent-session.js";
-import { SessionStore } from "../dist/session/store.js";
 
 // Children read settings from PURE_HOME: an empty one keeps the user's own config out of the tests.
 process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "pure-home-"));
@@ -217,7 +215,7 @@ describe("custom providers", () => {
       const typed = new Set();
       applyProviderSetup(
         { name: "relay", builtin: false, key: "temporary", save: false },
-        { home, env, providers, typed, useProvider: () => ({ lines: [], pick: false }) },
+        { home, shell: {}, env, providers, typed, useProvider: () => ({ lines: [], pick: false }) },
       );
       assert.equal(env.SHARED_KEY, "saved");
       for (const [name, expected] of [
@@ -233,7 +231,7 @@ describe("custom providers", () => {
       }
       applyProviderSetup(
         { name: "keyless", api: "responses", baseURL: stub.url, save: false },
-        { home, env, providers, typed, useProvider: () => ({ lines: [], pick: true }) },
+        { home, shell: {}, env, providers, typed, useProvider: () => ({ lines: [], pick: true }) },
       );
       const keyless = await run(["-j", "--worker", "--no-session", "-C", tmp(), "-m", "keyless/m", "hi"], {
         ...env,
@@ -253,7 +251,8 @@ describe("custom providers", () => {
     const home = tmp();
     if (saved) fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify(saved));
     fs.writeFileSync(userConfigFile(home), JSON.stringify({ providers }));
-    const deps = { home, env, providers: structuredClone(providers), typed: new Set(), useProvider: () => ({ lines: [], pick: false }) };
+    const session = { home, shell: { ...env }, env, providers: structuredClone(providers), typed: new Set() };
+    const deps = { ...session, useProvider: () => ({ lines: [], pick: false }) };
     loadCredentials(home, env);
     const keys = () => {
       const file = path.join(home, "credentials.json");
@@ -332,7 +331,7 @@ describe("custom providers", () => {
     const providers = {};
     applyProviderSetup(
       { name: "relay", api: "chat", baseURL: "http://localhost", key: "temporary", save: false },
-      { home: tmp(), env, providers, typed: new Set(), useProvider: () => ({ lines: [], pick: true }) },
+      { home: tmp(), shell: { ...env }, env, providers, typed: new Set(), useProvider: () => ({ lines: [], pick: true }) },
     );
     assert.equal(providers.relay.keyEnv, "RELAY_2_API_KEY");
     assert.deepEqual(env, { relay_api_key: "existing", RELAY_2_API_KEY: "temporary" });
@@ -379,7 +378,7 @@ describe("custom providers", () => {
     // Session-only new provider: writes neither config.json nor credentials.json, and does not overwrite saved default.
     const r1 = applyProviderSetup(
       { name: "local", builtin: false, api: "chat", baseURL: "http://127.0.0.1:11434/v1", key: "sk-temp", model: "qwen3", save: false },
-      { home, env, providers: sessionProviders, typed, useProvider },
+      { home, shell: { ...env }, env, providers: sessionProviders, typed, useProvider },
     );
     assert.equal(r1.pick, false);
     assert.deepEqual(switched.at(-1), ["local", false]);
@@ -390,11 +389,11 @@ describe("custom providers", () => {
     // Adding openai-api and openai-api-api must never overwrite OPENAI_API_KEY or each other's keys.
     applyProviderSetup(
       { name: "openai-api", builtin: false, api: "responses", baseURL: "https://o2.example/v1", key: "sk-o2", model: "gpt-x", save: true },
-      { home, env, providers: sessionProviders, typed, useProvider },
+      { home, shell: { ...env }, env, providers: sessionProviders, typed, useProvider },
     );
     applyProviderSetup(
       { name: "openai-api-api", builtin: false, api: "responses", baseURL: "https://o3.example/v1", key: "sk-o3", model: "gpt-x", save: true },
-      { home, env, providers: sessionProviders, typed, useProvider },
+      { home, shell: { ...env }, env, providers: sessionProviders, typed, useProvider },
     );
     assert.equal(env.OPENAI_API_KEY, "real-openai");
     assert.equal(sessionProviders["openai-api"].keyEnv, "OPENAI_API_API_KEY");

@@ -27,6 +27,8 @@ export interface ModeContext {
   mode: ModeName;
   opt: CliOptions;
   env: Env;
+  /** What the shell set in `env`, before the saved keys were added (see shellEnv). */
+  shell: Env;
   config: PureConfig;
   session: AgentSession;
   /** Permissions that run without asking; the plain prompt's "always" adds to it. */

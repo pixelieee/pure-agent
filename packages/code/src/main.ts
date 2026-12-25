@@ -33,7 +33,7 @@ import {
   parseTools,
   workerArgs,
 } from "./cli/args.js";
-import { loadCredentials } from "./config/credentials.js";
+import { loadCredentials, shellEnv } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
 import { McpHub } from "@pure-agent/mcp";
 import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
@@ -93,6 +93,7 @@ const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "p
 // Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
 // Keys saved by the first-run setup (only when the user chose to); the environment wins.
 const warn = (msg: string) => void process.stderr.write(`pure: ${msg}\n`);
+const shell = shellEnv(process.env);
 loadCredentials(pureHome(), process.env, warn);
 const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), warn);
 // A worker's lead may use a provider that no settings file has, or has otherwise: one set for that session only.
@@ -420,6 +421,7 @@ try {
   fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));
 }
 const ctx: ModeContext = (context = {
+  shell,
   mode,
   opt,
   env,

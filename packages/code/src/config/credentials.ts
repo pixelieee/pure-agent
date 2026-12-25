@@ -61,6 +61,14 @@ function unpaired(prefix: string, saved: Record<string, unknown>, env: Vars): st
 }
 
 /**
+ * A copy of the environment as the shell set it, to take before loadCredentials adds the saved keys: the next start gets
+ * these again. Names are in upper case on Windows, where case does not matter.
+ */
+export function shellEnv(env: Vars): Vars {
+  return process.platform === "win32" ? Object.fromEntries(Object.entries(env).map(([name, v]) => [name.toUpperCase(), v])) : { ...env };
+}
+
+/**
  * Put saved keys (and endpoints) into `env` where it has none; the environment always wins. An endpoint and its key
  * are used together or not at all. `warn` hears why saved ones are not used.
  */
@@ -72,15 +80,14 @@ export function loadCredentials(home: string, env: Vars, warn: (msg: string) => 
     return warn(`${(err as Error).message}; saved keys are not used`);
   }
   const apart = new Set<string>();
-  for (const url of Object.keys(saved).filter((name) => name.endsWith("_BASE_URL"))) {
+  for (const url of Object.keys(saved).filter((name) => SAVED.test(name) && name.endsWith("_BASE_URL"))) {
     const key = url.replace(/BASE_URL$/, "API_KEY");
     const why = unpaired(url.replace(/_BASE_URL$/, ""), saved, env);
     if (!why) continue;
     apart.add(url).add(key);
-    if (!env[url] || !env[key]) warn(why); // else the environment replaces both, as it should
+    if (!env[url] || !(env[key] || env[key.replace(/API_KEY$/, "AUTH_TOKEN")])) warn(why); // else the environment replaces both, as it should
   }
-  for (const [name, v] of Object.entries(saved))
-    if (SAVED.test(name) && !apart.has(name) && typeof v === "string" && v && !env[name]) env[name] = v;
+  for (const [name, v] of Object.entries(saved)) if (SAVED.test(name) && !apart.has(name) && typeof v === "string" && v && !env[name]) env[name] = v;
 }
 
 /**

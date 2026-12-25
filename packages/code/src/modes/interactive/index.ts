@@ -274,7 +274,7 @@ export function applyProviderSetup(
 
 /** The interactive session on the TUI (see app.ts). */
 async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[], unset = () => false): Promise<never> {
-  const { session, env, opt, config, allowed } = ctx;
+  const { session, env, shell, opt, config, allowed } = ctx;
   /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
   /** The key and endpoint variables typed in this session (see ProviderContext). */
@@ -318,7 +318,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
           return { ...m, group: [m.provider, API_NAMES[apiOf(m.provider, session.providers)], where].filter(Boolean).join(" · ") };
         }),
       setup: async ({ provider: name, key, save: keep }) => {
-        const out = configureKey(name, key, keep, { home: pureHome(), env, typed });
+        const out = configureKey(name, key, keep, { home: pureHome(), shell, env, typed });
         if (!switchModel(ctx, quiet, `${name}/${DEFAULT_MODELS[name]}`, true)) throw new Error(`cannot use ${KEY_VARS[name]}`);
         if (keep) remember(quiet, { provider: name, model: session.model });
         session.forgetModels(name, keep);
@@ -360,6 +360,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       configureProvider: async (r) =>
         applyProviderSetup(r, {
           home: pureHome(),
+          shell,
           env,
           providers: session.providers,
           typed,

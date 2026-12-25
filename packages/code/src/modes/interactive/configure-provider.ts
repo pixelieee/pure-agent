@@ -2,14 +2,16 @@
 // chose to save, the credentials and settings files. Says what it did in lines that never show a key or a URL.
 import type { CustomProvider, CustomProviders, Env } from "@pure-agent/ai";
 import { tilde } from "../../commands/shared.js";
-import { credentialsFile, KEY_VARS, readCredentials, SAVED, saveCredentials, type SetupProvider } from "../../config/credentials.js";
+import { credentialsFile, KEY_VARS, loadCredentials, readCredentials, SAVED, saveCredentials, type SetupProvider } from "../../config/credentials.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../../config/settings.js";
 import { nameTaken, type ProviderSetup } from "./provider-form.js";
 
-/** What a provider is set up in. All but `home` are the session's own, and changed in place. */
+/** What a provider is set up in. All but `home` and `shell` are the session's own, and changed in place. */
 export interface ProviderContext {
   /** pure's home folder. */
   home: string;
+  /** What the shell set, which the next start gets again (see shellEnv). */
+  shell: Env;
   env: Env;
   providers: CustomProviders;
   /** The variables typed in this session: "Save it" later saves them too. The environment's own keys are never copied to disk. */
@@ -32,13 +34,15 @@ function pair(provider: SetupProvider, typed: Env, { home, env }: Pick<ProviderC
 export function configureKey(provider: SetupProvider, key: string, save: boolean, ctx: Omit<ProviderContext, "providers">): string[] {
   const { home, env, typed } = ctx;
   const variable = KEY_VARS[provider];
+  const kept = pair(provider, { [variable]: key }, ctx)!;
   // Saved first: when that fails, nothing has changed.
-  const file = save && saveCredentials(home, pair(provider, { [variable]: key }, ctx)!);
+  const file = save && saveCredentials(home, kept);
   env[variable] = key;
   typed.add(variable);
   if (!file) return [`${variable} is set for this session only; nothing was written to disk`];
   const how = process.platform === "win32" ? " (in your user profile)" : " with permissions 0600, so only you can read it";
-  return [`saved ${variable} to ${tilde(file)}${how}`];
+  const names = Object.keys(kept).filter((name) => kept[name]);
+  return [`saved ${names.join(" and ")} to ${tilde(file)}${how}`];
 }
 
 const BUILTIN_KEY_ENVS = new Set<string>(Object.values(KEY_VARS));
@@ -60,21 +64,12 @@ export function providerKeyEnv(name: string, used: Iterable<string> = []): strin
   }
 }
 
-/** What the credentials file holds in `name`; undefined too when the file can't be read, as then none of it is in use. */
-function savedKey(home: string, name: string): unknown {
-  try {
-    return readCredentials(home)[name];
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * Apply a completed /provider form. Throws, and changes nothing, when a new provider's name is taken. Saving a provider
  * also saves what was typed for it earlier for this session only.
  * `saved` is false when it is set for this session only, also when that is because its key is the environment's.
  */
-export function configureProvider(r: ProviderSetup, { home, env, providers, typed }: ProviderContext): { lines: string[]; saved: boolean } {
+export function configureProvider(r: ProviderSetup, { home, shell, env, providers, typed }: ProviderContext): { lines: string[]; saved: boolean } {
   const vars: Record<string, string> = {};
   let spec: CustomProvider | undefined;
   /** The variables that are this provider's alone. */
@@ -97,10 +92,9 @@ export function configureProvider(r: ProviderSetup, { home, env, providers, type
     // A saved provider may deliberately share a variable. Replacing its key must leave the other users alone.
     const current = was?.keyEnv?.toUpperCase();
     const shared = current && (BUILTIN_KEY_ENVS.has(current) || used.some((k) => k.toUpperCase() === current));
-    // Nor can a typed key stay in a variable that the credentials file can't set (RELAY_KEY), or that the shell sets to
-    // another key: the next start would use that one.
-    const usable = (v: string) => SAVED.test(v) && (!env[v] || env[v] === r.key || typed.has(v) || env[v] === savedKey(home, v));
-    const move = !was?.keyEnv || shared || !usable(was.keyEnv);
+    // Nor can a typed key stay in a variable that the credentials file can't set (RELAY_KEY), or that the shell sets:
+    // the next start would use the shell's.
+    const move = !was?.keyEnv || shared || !SAVED.test(was.keyEnv) || shell[was.keyEnv];
     const keyEnv = r.key && move ? providerKeyEnv(r.name, [...used, ...Object.keys(env)]) : was?.keyEnv;
     spec = {
       api: r.api ?? was?.api ?? "chat",
@@ -117,8 +111,16 @@ export function configureProvider(r: ProviderSetup, { home, env, providers, type
   const kept: Env | undefined = !r.save || !changed.length ? {} : r.builtin ? pair("openai", vars, { home, env }) : vars;
   // Saved first: when that fails, nothing has changed.
   if (r.save) {
-    if (kept && Object.keys(kept).length) saveCredentials(home, kept);
-    if (spec) saveUserConfig(home, { providers: { ...savedProviders, [r.name]: spec } });
+    const names = Object.keys(kept ?? {});
+    const before = names.length ? readCredentials(home) : {};
+    if (kept && names.length) saveCredentials(home, kept);
+    try {
+      if (spec) saveUserConfig(home, { providers: { ...savedProviders, [r.name]: spec } });
+    } catch (err) {
+      // The settings still have the old endpoint, which must not get the new key.
+      if (names.length) saveCredentials(home, Object.fromEntries(names.map((name) => [name, before[name] as string | undefined])));
+      throw err;
+    }
   }
   if (spec) providers[r.name] = spec;
   Object.assign(env, vars);
@@ -137,11 +139,19 @@ export function configureProvider(r: ProviderSetup, { home, env, providers, type
     const names = Object.keys(kept).filter((name) => kept[name]);
     if (names.length) lines.push(`${names.join(", ")} in ${tilde(credentialsFile(home))}`);
     if (spec) lines.push(`the provider in ${tilde(userConfigFile(home))}`);
-    const other = spec?.keyEnv;
-    const before = other && savedKey(home, other);
-    if (other && !vars[other] && typed.has(other) && env[other] !== before)
+    // What was typed for a variable that the shell sets, or for another provider that shares it, does not last.
+    const mine = r.builtin ? ["OPENAI_BASE_URL", KEY_VARS.openai] : spec?.keyEnv ? [spec.keyEnv] : [];
+    const over = mine.filter((name) => typed.has(name) && shell[name] && shell[name] !== env[name]);
+    const next = { ...shell };
+    loadCredentials(home, next);
+    if (over.length)
       lines.push(
-        `${other} is shared, and its key was typed for this session only: the next start uses ${before ? "the one saved before" : "none"}`,
+        `${over.join(" and ")} ${over.length > 1 ? "are" : "is"} also set in your environment: the next start uses that, not what was typed`,
+        `to change that, unset it there${spec ? `, or type a key for ${r.name}` : ""}`,
+      );
+    else if (spec?.keyEnv && typed.has(spec.keyEnv) && next[spec.keyEnv] !== env[spec.keyEnv])
+      lines.push(
+        `${spec.keyEnv} is shared, and its key was typed for this session only: the next start uses ${next[spec.keyEnv] ? "the one saved before" : "none"}`,
         `to change that, save the provider it was typed for, or type a key for ${r.name}`,
       );
   } else lines.push(`${r.name}: ${what} set for this session only; nothing was written to disk`);

@@ -182,7 +182,8 @@ and your shell profile.
   `*_API_KEY` and `*_BASE_URL` variables, and never over ones already set. A key typed in `/provider` is
   hidden and kept out of the prompt history, the transcript and the session log.
 - A saved endpoint and its key (`OPENAI_BASE_URL` and `OPENAI_API_KEY`, say) are used together or not at all. If
-  the environment sets either of them to something else, pure uses neither saved value and says so on stderr, so a
+  the environment sets either of them to something else, or sets the provider's `*_AUTH_TOKEN`, pure uses neither saved
+  value and says so on stderr (unless the environment sets both an endpoint and a key or token), so a
   key is never sent to an endpoint it was not saved with. A key saved without an endpoint goes to the default one,
   or to the one your environment sets.
 - When `credentials.json` is there but can't be read or is not valid JSON, pure uses no saved key, says so on

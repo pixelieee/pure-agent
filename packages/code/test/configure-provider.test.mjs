@@ -9,12 +9,13 @@ import { readConfig, saveUserConfig, userConfigFile } from "../dist/config/setti
 import { configureKey, configureProvider } from "../dist/modes/interactive/configure-provider.js";
 
 const RELAY = "https://relay.test/v1";
-/** A home, an environment and the session's providers; `restart` reads the saved keys into a fresh environment. */
+/** A home and a session started in it from the shell's `env`; `restart` reads the saved keys into a fresh environment. */
 function setup({ env = {}, providers = {}, saved } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "pure-provider-"));
   if (saved) fs.writeFileSync(credentialsFile(home), JSON.stringify(saved));
   if (Object.keys(providers).length) saveUserConfig(home, { providers });
-  const ctx = { home, env, providers, typed: new Set() };
+  const ctx = { home, shell: { ...env }, env, providers, typed: new Set() };
+  loadCredentials(home, env);
   return {
     ...ctx,
     add: (name, rest) => configureProvider({ name, builtin: false, api: "chat", baseURL: RELAY, save: true, ...rest }, ctx),
@@ -46,7 +47,7 @@ describe("a new provider's key variable", () => {
         const { keyEnv } = t.providers[name];
         assert.notEqual(keyEnv, variable);
         assert.equal(t.env[keyEnv], "relay-key");
-        assert.equal(t.env[variable], env[variable], "the official key is untouched");
+        assert.equal(t.env[variable], "official", "the official key is untouched");
         assert.deepEqual(t.file(), { [variable]: "official", [keyEnv]: "relay-key" });
         assert.equal(t.restart()[keyEnv], "relay-key", "and the new one is read at the next start");
       }
@@ -105,9 +106,38 @@ test("a new key for a provider whose variable the shell sets moves to one of its
   t.edit("relay", { key: "typed-2" });
   assert.equal(t.config().relay.keyEnv, keyEnv, "a second key stays there");
   // A key that is saved, or typed before, is the provider's own to replace.
-  const saved = setup({ env: { RELAY_API_KEY: "old" }, providers: { relay }, saved: { RELAY_API_KEY: "old" } });
+  const saved = setup({ providers: { relay }, saved: { RELAY_API_KEY: "old" } });
   saved.edit("relay", { key: "new" });
   assert.deepEqual(saved.file(), { RELAY_API_KEY: "new" });
+});
+
+test("the shell's variable is told from the saved one also when both hold the same key", () => {
+  const relay = { api: "chat", baseURL: RELAY, keyEnv: "RELAY_API_KEY" };
+  const shell = { RELAY_API_KEY: "k-1" };
+  const used = (t) => t.restart({ ...shell })[t.config().relay.keyEnv];
+  const both = setup({ env: { ...shell }, providers: { relay }, saved: shell });
+  both.edit("relay", { baseURL: "https://new.test", key: "k-2" });
+  assert.equal(used(both), "k-2");
+  const again = setup({ env: { ...shell }, providers: { relay } });
+  again.edit("relay", { key: "k-1" });
+  again.edit("relay", { baseURL: "https://new.test", key: "k-2" });
+  assert.equal(used(again), "k-2");
+});
+
+test("what is typed over a variable that the shell sets is said not to last", () => {
+  const gate = { api: "chat", baseURL: RELAY, keyEnv: "OPENAI_API_KEY" };
+  for (const saved of [undefined, { OPENAI_API_KEY: "old" }]) {
+    const t = setup({ env: { OPENAI_API_KEY: "shell" }, providers: { gate }, saved });
+    t.edit("openai", { key: "typed", save: false });
+    const says = /OPENAI_API_KEY is also set in your environment: the next start uses that/;
+    assert.match(t.edit("gate", { baseURL: "https://new.test" }).lines.join("\n"), says);
+    assert.match(t.edit("openai", {}).lines.join("\n"), says);
+    assert.equal(t.restart({ OPENAI_API_KEY: "shell" }).OPENAI_API_KEY, "shell");
+  }
+  const url = setup({ env: { OPENAI_BASE_URL: RELAY } });
+  assert.match(url.edit("openai", { baseURL: "https://new.test", key: "k" }).lines.join("\n"), /OPENAI_BASE_URL is also set in your environment/);
+  const free = setup();
+  assert.doesNotMatch(free.edit("openai", { key: "k" }).lines.join("\n"), /environment/);
 });
 
 test("saving a provider that shares a key typed for the session only says what the next start uses", () => {
@@ -116,7 +146,7 @@ test("saving a provider that shares a key typed for the session only says what t
     [{ OPENAI_API_KEY: "old" }, /OPENAI_API_KEY is shared.*the next start uses the one saved before/],
     [{}, /OPENAI_API_KEY is shared.*the next start uses none/],
   ]) {
-    const t = setup({ env: { ...saved }, providers: { gate }, saved });
+    const t = setup({ providers: { gate }, saved });
     t.edit("openai", { key: "typed", save: false });
     const { lines } = t.edit("gate", { baseURL: "https://new.test" });
     assert.match(lines.join("\n"), says);
@@ -147,7 +177,7 @@ describe("a name that is taken", () => {
   });
 
   test("changing a provider on purpose keeps what was not typed", () => {
-    const t = setup({ env: { RELAY_API_KEY: "stored" }, providers: { relay }, saved: { RELAY_API_KEY: "stored" } });
+    const t = setup({ providers: { relay }, saved: { RELAY_API_KEY: "stored" } });
     t.edit("relay", { baseURL: "https://new.test" });
     assert.deepEqual(t.config(), { relay: { ...relay, baseURL: "https://new.test" } });
     t.edit("relay", { key: "k-2" });
@@ -167,7 +197,7 @@ describe("OpenAI's endpoint and key are saved as a pair", () => {
   });
 
   test("only the endpoint typed: saved when its key is, else kept for the session and said so", () => {
-    const saved = setup({ env: { OPENAI_API_KEY: "k" }, saved: { OPENAI_API_KEY: "k" } });
+    const saved = setup({ saved: { OPENAI_API_KEY: "k" } });
     saved.edit("openai", { baseURL: RELAY });
     assert.deepEqual(saved.file(), { OPENAI_API_KEY: "k", OPENAI_BASE_URL: RELAY });
     const shell = setup({ env: { OPENAI_API_KEY: "from-shell" } });
@@ -205,10 +235,26 @@ test("when the credentials file can't be read, nothing is changed anywhere", () 
   assert.equal(fs.readFileSync(credentialsFile(t.home), "utf8"), '{ "OPENAI_API_KEY": "sk-half');
 });
 
+test("when the settings file can't be written, the saved key goes back to what it was: the old URL never gets the new key", () => {
+  const relay = { api: "chat", baseURL: RELAY, keyEnv: "RELAY_API_KEY" };
+  const t = setup({ saved: { RELAY_API_KEY: "old", OTHER_API_KEY: "o" }, providers: { relay } });
+  fs.rmSync(userConfigFile(t.home));
+  fs.mkdirSync(userConfigFile(t.home));
+  assert.throws(() => t.edit("relay", { baseURL: "https://new.test", key: "new" }));
+  assert.deepEqual(t.file(), { RELAY_API_KEY: "old", OTHER_API_KEY: "o" });
+  assert.deepEqual([t.env.RELAY_API_KEY, t.providers], ["old", { relay }]);
+});
+
+test("the first-run setup names the endpoint too when it saves the one in use", () => {
+  const t = setup({ env: { ANTHROPIC_BASE_URL: RELAY } });
+  assert.match(t.key("anthropic", "k").join("\n"), /^saved ANTHROPIC_API_KEY and ANTHROPIC_BASE_URL to /);
+  assert.match(setup().key("anthropic", "k").join("\n"), /^saved ANTHROPIC_API_KEY to /);
+});
+
 describe("saving a provider whose key was typed for the session only", () => {
   test("saves that key too, so an older saved one never goes to the new host", () => {
     const relay = { api: "chat", baseURL: RELAY, keyEnv: "RELAY_API_KEY" };
-    const t = setup({ env: { RELAY_API_KEY: "old" }, providers: { relay }, saved: { RELAY_API_KEY: "old" } });
+    const t = setup({ providers: { relay }, saved: { RELAY_API_KEY: "old" } });
     t.edit("relay", { baseURL: "https://new.test", key: "new", save: false });
     assert.deepEqual([t.file(), t.config()], [{ RELAY_API_KEY: "old" }, { relay }], "nothing on disk yet");
     t.edit("relay", {});

@@ -202,6 +202,7 @@ describe("AgentSession", () => {
       const { session } = make({ env, providers: {} });
       const deps = {
         home,
+        shell: { ...env },
         env,
         providers: session.providers,
         typed: new Set(),

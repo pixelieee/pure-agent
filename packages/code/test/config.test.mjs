@@ -245,10 +245,14 @@ describe("first-run keys", async () => {
     assert.deepEqual(load({ OPENAI_BASE_URL: "https://relay.test" }, { OPENAI_API_KEY: "official" }), [{ OPENAI_API_KEY: "official" }, 1]);
     const claude = { ANTHROPIC_BASE_URL: "https://relay.test", ANTHROPIC_API_KEY: "relay-key" };
     assert.deepEqual(load(claude, { ANTHROPIC_AUTH_TOKEN: "official" }), [{ ANTHROPIC_AUTH_TOKEN: "official" }, 1]);
+    const token = { ANTHROPIC_BASE_URL: "https://official.test", ANTHROPIC_AUTH_TOKEN: "official" };
+    assert.deepEqual(load(claude, { ...token }), [token, 0]);
     // The same key in both places is still the pair; an environment that sets both leaves nothing to say.
     assert.deepEqual(load(pair, { OPENAI_API_KEY: "relay-key" }), [pair, 0]);
     const both = { OPENAI_BASE_URL: "https://official.test", OPENAI_API_KEY: "official" };
     assert.deepEqual(load(pair, { ...both }), [both, 0]);
+    // A name the file can't set is never shown: it could hold anything, such as terminal escapes.
+    assert.deepEqual(load({ "\u001b[31m_BASE_URL": "x" }), [{}, 0]);
     // One provider's mismatch leaves the others' keys alone.
     assert.deepEqual(load({ ...pair, LOCAL_API_KEY: "l" }, { OPENAI_API_KEY: "official" })[0], { OPENAI_API_KEY: "official", LOCAL_API_KEY: "l" });
   });

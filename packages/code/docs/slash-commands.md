@@ -88,7 +88,8 @@ the session log. The last step asks where to keep it:
   new provider to `providers` in `~/.pure/config.json` with `keyEnv` set to `<NAME>_API_KEY` (`my-api` gives `MY_API_KEY`).
   When that variable is taken by a built-in or another provider, or set in your environment, pure picks another:
   `openai-api` gives `OPENAI_API_API_KEY`. A key typed for a provider whose own `keyEnv` is shared, does not end in
-  `_API_KEY`, or is set to another key in your environment moves to such a variable too, and `keyEnv` changes with it.
+  `_API_KEY`, or is set in your environment moves to such a variable too, and `keyEnv` changes with it.
+  Your environment still wins over what you save for `openai`; pure says so when that is the case.
   `openai`'s endpoint and key are saved together. If you change only the endpoint and the key comes from your
   environment, the endpoint is set for this session only: pure does not copy your key to disk unasked.
 - **This session only**: nothing is written to `config.json` or `credentials.json`, and the default provider and model

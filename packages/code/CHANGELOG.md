@@ -43,9 +43,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   `ANTHROPIC_API_KEY` or another provider's (#228).
 - `/provider` no longer replaces a provider when a new one is added under its name, which sent the stored key to the
   new host. Names of existing and built-in providers are refused in any case (`OpenAI`).
-- A key typed in `/provider` for a provider whose `keyEnv` does not end in `_API_KEY` (`RELAY_KEY`), or is set to
-  another key in the environment, was not used at the next start. It now gets a variable of its own, and `keyEnv`
-  changes with it.
+- A key typed in `/provider` for a provider whose `keyEnv` does not end in `_API_KEY` (`RELAY_KEY`), or is set in
+  the environment, was not used at the next start. It now gets a variable of its own, and `keyEnv` changes with it.
+  Where the environment still wins (`OPENAI_API_KEY`), `/provider` says so.
 - An approval or a question that comes up while you type no longer takes those keys as its answer: it waits until the
   keyboard has rested for half a second.
 - Quitting in the middle of a task saves the conversation; what the task had done was lost.
