@@ -174,9 +174,9 @@ export interface AgentOptions {
   /**
    * Work that goes on beside this agent's turns (see Background). When the model ends its turn, the run waits for
    * its next report, or a steer, instead of ending; Stop hooks fire once nothing is going on. A run that ends for
-   * another reason (an interrupt, a limit, a failure) does not stop the work: that is its owner's to do.
+   * another reason (an interrupt, a limit, a failure, a valid `output`) stops the work first.
    * Top-level runs only. continueWith() keeps it and fork() does not, so a side agent (a reviewer) never takes the
-   * reports. A replay does not ask it. Default: none.
+   * reports. A replay does not ask it, and ends where the log's run first waited. Default: none.
    */
   background?: Background;
   /** Consecutive Stop-hook blocks per run before the run ends anyway. Default 8. */
@@ -886,7 +886,8 @@ export class Agent {
             ctrl.abort();
           }, timeout);
     const result = this.drive(input, rt)
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
+        await this.stopBackground(rt);
         // An interrupt is not a failure; anything else ends the run's part of the log, as done would. A replay
         // reproduces a log and adds nothing to it.
         if (!ctrl.signal.aborted && !this.options.replay) {
@@ -941,8 +942,9 @@ export class Agent {
     /** Automatic compaction paused for this run (refill guard). */
     const refill = { paused: false };
     this.replayCompaction(rt);
-    const finish = (stop: StopReason): RunResult => {
+    const finish = async (stop: StopReason): Promise<RunResult> => {
       const stopReason = stop === "interrupted" && rt.timedOut ? "timeout" : stop;
+      await this.stopBackground(rt);
       const total = { ...usage };
       for (const c of rt.childRuns) for (const k of Object.keys(total) as (keyof Usage)[]) total[k] += c.usage[k];
       const r: RunResult = {
@@ -989,6 +991,8 @@ export class Agent {
     }
     /** The last turn: no tools, then the run ends for this reason. */
     let wrapUp: "max_turns" | "timeout" | undefined;
+    /** When the last turn is due for time: waiting for background work ends then. */
+    const lastTurnAt = limits && timeout !== undefined ? started + 0.9 * timeout : undefined;
     /** The provider refused tool_choice "none" on the last turn: send it without. */
     let noChoice = false;
 
@@ -1012,7 +1016,7 @@ export class Agent {
         if (rt.signal.aborted) return finish("interrupted");
       }
       if (await this.autoCompact(rt, add, refill)) return finish("interrupted");
-      if (limits && !wrapUp && (turns + 1 >= maxTurns || (timeout !== undefined && Date.now() - started >= 0.9 * timeout))) {
+      if (limits && !wrapUp && (turns + 1 >= maxTurns || (lastTurnAt !== undefined && Date.now() >= lastTurnAt))) {
         wrapUp = turns + 1 >= maxTurns ? "max_turns" : "timeout";
         const why = wrapUp === "max_turns" ? "the turn limit is reached" : "the time limit is near";
         const content = `This is the last turn: ${why}, and tools are unavailable. Reply with what was done and what remains.`;
@@ -1092,6 +1096,8 @@ export class Agent {
         invalidOutputs++;
       }
       if (output && calls.length === 0 && !rt.steers.length && message.stop_reason !== "max_tokens") {
+        if (await this.waitForBackground(rt, lastTurnAt)) continue;
+        if (rt.signal.aborted) return finish("interrupted");
         if (nudged) return finish("output_invalid");
         nudged = true;
         this.record({ type: "notice", content: "Return your answer by calling `structured_output`.", source: "output" }, rt);
@@ -1103,7 +1109,7 @@ export class Agent {
       if (calls.length === 0) {
         if (rt.steers.length && !rt.signal.aborted) continue; // the user added something; keep going
         if (cutOff) return finish("max_tokens");
-        if (await this.waitForBackground(rt)) continue;
+        if (await this.waitForBackground(rt, lastTurnAt)) continue;
         if (rt.signal.aborted) return finish("interrupted");
         const stop = await this.fire({ event: "Stop", stopHookActive: stopBlocks > 0, lastMessage: text }, rt, { id: message.id });
         const cap = this.options.stopHookCap ?? HOOK_LIMITS.stopBlocks;
@@ -1139,18 +1145,36 @@ export class Agent {
     return rt.nested || this.options.replay ? undefined : this.options.background;
   }
 
-  /** The model ended its turn: wait for a report or a steer. False: there is nothing to go on with. */
-  private async waitForBackground(rt: Runtime): Promise<boolean> {
+  /** The model ended its turn: wait for a report, a steer, or the time `until`. False: there is nothing to go on with. */
+  private async waitForBackground(rt: Runtime, until?: number): Promise<boolean> {
     const background = this.background(rt);
     if (!background) return false;
-    const steered = new AbortController();
-    rt.wake = () => steered.abort();
+    const woken = new AbortController();
+    rt.wake = () => woken.abort();
+    // One more millisecond: a timer may fire just before the clock says so.
+    const timer = until === undefined ? undefined : setTimeout(rt.wake, Math.max(0, until - Date.now()) + 1);
     try {
-      const more = await background.wait(AbortSignal.any([rt.signal, steered.signal]));
-      return !rt.signal.aborted && (more || rt.steers.length > 0);
+      const more = await background.wait(AbortSignal.any([rt.signal, woken.signal]));
+      return !rt.signal.aborted && (more || woken.signal.aborted);
+    } catch (err) {
+      if (rt.signal.aborted) return false;
+      if (woken.signal.aborted) return true; // it rejected because it was woken, as many APIs do
+      throw err;
     } finally {
+      clearTimeout(timer);
       rt.wake = undefined;
     }
+  }
+
+  /** The run is ending: stop its background work, count what it reports, and keep the reports for the next run's model. */
+  private async stopBackground(rt: Runtime): Promise<void> {
+    const background = this.background(rt);
+    if (!background) return;
+    await background.stop();
+    const report = background.take();
+    if (!report) return;
+    this.notices.push(checkNotice(report));
+    rt.childRuns.push(...(report.children ?? []));
   }
 
   /** One model turn: from the replay log if there is one, otherwise streamed from the API. */
