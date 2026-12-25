@@ -665,7 +665,7 @@ export class Interactive {
       models: list,
       current: id,
       ...(provider ? { provider } : {}),
-      effort: switching ? info.preferredEffort : info.effort,
+      effort: switching ? (info.preferredEffort ?? info.effort) : info.effort,
       rows: this.pickerRows,
       freeText: true,
       note: list.length ? `${list.length} models` : target ? `no list from ${target}: type an id` : "no list from the providers: type an id",

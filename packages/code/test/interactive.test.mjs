@@ -1258,6 +1258,82 @@ describe("cli interactive", () => {
     assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
   });
 
+  test("session-only /provider preserves preferredEffort when target model clamps it, while explicit changes update in memory (#227, #228)", async (t) => {
+    const corp = await stubServer(() => ({ body: { data: [{ id: "test-model", effort: { supported_levels: ["low"] } }] } }));
+    t.after(() => corp.close());
+    const relay = await stubServer(() => ({ body: { data: [{ id: "limited", effort: { supported_levels: ["medium", "max"] } }] } }));
+    t.after(() => relay.close());
+    const home = mkdtempSync(join(tmpdir(), "pure-picker-"));
+    const previous = process.env.PURE_HOME;
+    process.env.PURE_HOME = home;
+    t.after(() => {
+      if (previous === undefined) delete process.env.PURE_HOME;
+      else process.env.PURE_HOME = previous;
+      rmSync(home, { recursive: true });
+    });
+    const providers = { corp: { api: "chat", baseURL: corp.url }, relay: { api: "chat", baseURL: relay.url } };
+    saveUserConfig(home, { provider: "corp", model: "test-model", effort: "high", providers });
+    const originalConfig = readFileSync(userConfigFile(home), "utf8");
+    const env = {};
+    const typed = new Set();
+    const session = new AgentSession({
+      agent: { cwd: home, tools: [] },
+      provider: "corp",
+      api: createProvider("corp", env, providers),
+      providerWhy: "test",
+      providers,
+      model: "test-model",
+      effort: "high",
+      compat: false,
+      env,
+      store: new SessionStore(home, home),
+    });
+    await session.models();
+    const quiet = { print() {}, note() {} };
+    const ui = setup({
+      rows: 30,
+      hostOver: {
+        info: () => interactiveInfo(session),
+        models: () => session.models(),
+        configureProvider: async (r) =>
+          applyProviderSetup(r, {
+            home,
+            env,
+            providers: session.providers,
+            typed,
+            useProvider: (name, save) => useProviderFor({ session }, quiet, name, save),
+            forgetModels: (name, save) => session.forgetModels(name, save),
+          }),
+        setSessionModel: async (spec, level) => applySessionModel({ session }, spec, level),
+        command: (name, arg, out) => runCommand({ session }, out, name, arg),
+      },
+    });
+
+    // Accepting without moving effort preserves preferredEffort ("high") while displaying fitted "medium" and writing nothing to disk.
+    await ui.type("/provider\r");
+    await ui.type("2\r\r2"); // relay, keep endpoint/key, This session only
+    assert.match(await ui.screen(), /Select model[\s\S]*❯ 1\. limited/);
+    await ui.type("\r");
+    assert.match(await ui.screen(), /using relay\/limited \(medium\) for this session only/);
+    assert.equal(session.label, "relay/limited");
+    assert.equal(session.effort, "high");
+    assert.equal(interactiveInfo(session).effort, "medium");
+    assert.equal(interactiveInfo(session).preferredEffort, "high");
+    assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
+    assert.equal(existsSync(credentialsFile(home)), false);
+
+    // Explicitly moving effort to "max" updates session.effort in memory without writing to disk.
+    await ui.type("/provider\r");
+    await ui.type("2\r\r2");
+    await ui.screen();
+    await ui.type(`${ESC}[C\r`);
+    assert.match(await ui.screen(), /using relay\/limited \(max\) for this session only/);
+    assert.equal(session.label, "relay/limited");
+    assert.equal(session.effort, "max");
+    assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
+    assert.equal(existsSync(credentialsFile(home)), false);
+  });
+
   test("a resumed conversation is drawn above a rule", async () => {
     const t = setup({
       replay: [

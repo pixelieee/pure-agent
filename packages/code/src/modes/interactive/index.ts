@@ -295,12 +295,13 @@ export function applySessionModel(ctx: Pick<ModeContext, "session">, spec: strin
   }
   if (!switchModel(ctx, out, spec)) return lines;
   const { session } = ctx;
-  if (level && !session.effortOff && level !== session.effort && EFFORT_LEVELS.includes(level as Effort)) {
-    const levels = session.modelInfo()?.efforts;
+  const levels = session.modelInfo()?.efforts;
+  const current = fitEffort(session.effort, levels);
+  if (level && !session.effortOff && level !== current && EFFORT_LEVELS.includes(level as Effort)) {
     const used = session.setEffort(level as Effort);
     if (used !== level && levels) out.print(c.gray(`${session.model} takes ${levels.join(", ")}: using ${used}`));
   }
-  lines.push(`using ${session.label} (${session.effort}) for this session only`);
+  lines.push(`using ${session.label} (${fitEffort(session.effort, levels)}) for this session only`);
   return lines;
 }
 
