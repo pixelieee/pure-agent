@@ -329,11 +329,12 @@ describe("cli: --json and --rpc", () => {
   test("a client that goes away mid-task stops it, and the conversation is saved", async () => {
     const cwd = tmp();
     const session = path.join(cwd, "s.jsonl");
-    const wait = `node -e "setInterval(() => {}, 1000)"`;
+    // It keeps writing: pure learns that the client is gone from its next line of output.
+    const wait = `node -e "setInterval(() => console.log(1), 50)"`;
     api.reply = () => ({ tool: { id: "t1", name: "shell", input: { command: wait } } });
     const p = start(["--rpc", "-y", "-C", cwd, "--session", session]);
     p.child.stdin.write('{"type":"prompt","content":"go"}\n');
-    while ((await p.next()).event?.type !== "tool_call");
+    while ((await p.next()).event?.type !== "approval"); // the last event before the command's output
     p.child.stdout.destroy();
     p.child.stdin.destroy();
     p.child.stdin.on("error", () => {});
