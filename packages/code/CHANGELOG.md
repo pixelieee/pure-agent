@@ -31,6 +31,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   one of those characters in a message broke its line in two, and the message was lost.
 - `--rpc` stops the task and saves the session when it finds, writing its next line, that the client is gone. It crashed
   instead, and a running command went on.
+- Esc, `interrupt` and the 30 s connect timeout now work while a request waits for an HTTPS proxy that does not
+  answer.
 - The first-run setup no longer opens on every start when a provider of your own is saved and `OPENAI_API_KEY` is not set.
 - `/model <provider>/<id>` to another provider, and the rebuild after `/provider` or first-run setup, lost the
   notices waiting for the next turn (`/review` findings, a changed skill set), as a same-provider switch did
