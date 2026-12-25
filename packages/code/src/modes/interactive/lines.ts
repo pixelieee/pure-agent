@@ -1,9 +1,9 @@
 // The plain line prompt (--plain, TERM=dumb, or a one-shot task in a terminal that needs an approval):
 // readline with Tab completion of slash commands and, where the terminal can move the cursor, a live menu.
 import readline from "node:readline/promises";
-import type { Answer, AskUser, CanUseTool } from "@pure-agent/core";
+import type { Answer, AskUser } from "@pure-agent/core";
 import { complete } from "../../commands/parse.js";
-import type { ModeContext } from "../context.js";
+import type { Approve, ModeContext } from "../context.js";
 import { c, previewCall } from "../render.js";
 import { attachMenu, type Menu } from "./menu.js";
 
@@ -110,13 +110,14 @@ async function askLine(rl: readline.Interface, prompt: string, signal: AbortSign
  * (a protected path, say) is asked every time, so it has no "always" and shows its reason.
  */
 export const askOnLine =
-  (ctx: ModeContext): CanUseTool =>
+  (ctx: ModeContext): Approve =>
   async (call, tool, signal, opts) => {
     if (signal.aborted) throw new Error("interrupted");
     const rl = ctx.lines.get();
     return withLine(rl, signal, async () => {
       if ((rl as { closed?: boolean }).closed) return false;
       ctx.renderer.newline();
+      if (opts?.from) console.log(c.magenta(`worker ${opts.from} asks:`));
       console.log(previewCall(call));
       if (opts?.ask) console.log(c.yellow(`  ${opts.ask}`));
       const line = await askLine(rl, c.yellow(opts?.ask ? "  Allow? [y/N] " : "  Allow? [y/N/a=always] "), signal);

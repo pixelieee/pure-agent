@@ -32,6 +32,8 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     ...json,
     event: (env: Parameters<typeof json.event>[0]) => {
       json.event(env);
+      // A worker may be killed with its lead: what it did so far is on disk.
+      if (ctx.opt.worker && (env.event.type === "user" || env.event.type === "tool_result")) session.checkpoint();
       if (env.event.type === "approval_request") pendingApprovals.add(env.event.id);
       if (env.event.type === "question_request") pendingQuestions.add(env.event.id);
     },
@@ -109,6 +111,8 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   // Input closed. Approvals can no longer come: deny the pending ones and any later ones, so the
   // run finishes on its own (work that needs no approval still completes) and the session is saved.
   inputClosed = true;
+  // A team's worker works for its lead: with the lead gone, or done with it, it stops.
+  if (ctx.opt.worker) ctx.current?.send({ type: "interrupt" });
   for (const id of pendingApprovals) ctx.current?.send({ type: "approve", id, allow: false, reason: CLOSED });
   for (const id of pendingQuestions) ctx.current?.send({ type: "answer", id, reason: CLOSED });
   pendingApprovals.clear();

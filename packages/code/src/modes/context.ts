@@ -1,7 +1,7 @@
 // What every mode works with: the session, the settings it was started with, the running task, and how a
 // write/exec call that --allow doesn't cover is decided. main.ts builds one; the modes read and update it.
 import type { Env } from "@pure-agent/ai";
-import type { AskUser, CanUseTool, Permission, Run } from "@pure-agent/core";
+import type { AskUser, Permission, Run, Tool, ToolCall } from "@pure-agent/core";
 import type { CliOptions } from "../cli/args.js";
 import type { PureConfig } from "../config/settings.js";
 import type { AgentSession } from "../session/agent-session.js";
@@ -14,6 +14,14 @@ import type { McpSet } from "../config/mcp.js";
 import type { SkillsResult } from "../config/skills.js";
 
 export type ModeName = "rpc" | "json" | "pretty";
+
+/** Decides a write/exec call, as core's CanUseTool does. `from`: the team worker that made it; absent for the session's own. */
+export type Approve = (
+  call: ToolCall,
+  tool: Pick<Tool, "name" | "permission">,
+  signal: AbortSignal,
+  opts?: { ask?: string; from?: string },
+) => boolean | "ask" | { deny: string } | Promise<boolean | "ask" | { deny: string }>;
 
 export interface ModeContext {
   mode: ModeName;
@@ -36,9 +44,11 @@ export interface ModeContext {
   /** True once the interactive prompt is up: hints may then name slash commands. */
   interactive: boolean;
   /** Decides the write/exec calls --allow doesn't cover. Each mode sets its own. */
-  approve: CanUseTool;
+  approve: Approve;
   /** Who answers ask_user's questions in this mode (the tool is listed only where someone can). */
   askUser: AskUser;
+  /** Tells the user that a team worker ended; the TUI shows it, the other modes print the worker's events. */
+  teamNote: (text: string) => void;
   /** Human-readable output for the plain modes. */
   renderer: PrettyRenderer;
   /** The plain line prompt, made on first use. */

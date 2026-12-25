@@ -28,6 +28,7 @@ Both are JSON objects with these optional fields:
 | `compaction` | `{ "auto": false }` turns automatic compaction off; `{ "reserveTokens": n }` (1,024 to 1,000,000) is how much of the window to keep free: compaction starts past the window less this ([/compact](slash-commands.md#compact)) | on; max(16,384, 15% of the window) |
 | `shell` | The shell the `shell` tool runs in: a path to bash or PowerShell, or a name on PATH (`pwsh`). User file only | bash; on Windows Git Bash, else Windows PowerShell ([Windows](windows-and-terminals.md#shell-commands)) |
 | `protectedPaths` | More names whose writes always ask ([protected paths](permissions-and-security.md#protected-paths)), at any depth. They add to the built-in list. User file only | none |
+| `team` | [Team mode](subagents.md#team-mode): `{ "workers": 4, "tokens": 500000 }`: how many workers are busy at once (1 to 16), and the tokens all of them may use in a conversation. User file only | 4 workers, no token limit |
 | `providers` | Your own providers: name → `api`, `baseURL`, `keyEnv`, `model` ([details](providers-and-models.md#your-own-providers)). User file only | none |
 
 ```json

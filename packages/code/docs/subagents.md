@@ -49,3 +49,46 @@ prompts. Your hooks run for its tool calls too, with `agent_id` set to its path 
 path in `agent`, between `subagent_start` and `subagent_end`.
 
 `--tools` and the `core` [preset](configuration.md#presets) turn sub-agents off (the `agent` tool is only added to the default tools of the `code` preset).
+
+## Team mode
+
+In team mode the main agent leads and gives parts of the task to workers that run beside it. You turn it on,
+with `pure --team "<task>"`; the model never does.
+
+```
+pure --team -y "fix the failing tests, one worker per module"
+```
+
+The lead's `agent` tool then starts a worker and returns at once, and it gets two more tools:
+
+| Tool | What it does |
+|---|---|
+| `agent` | Start a named worker on a task, as `general` (the default), `explore` or one of your own agents |
+| `send` | Write to a worker. A busy one reads it at its next step; a finished one goes on from its earlier work |
+| `stop` | Stop a worker's task |
+
+- **Workers are processes.** Each is a `pure` of its own, on the session's model and effort, with its own saved
+  conversation in `<session>.team/` beside the session's log. In a later session on the same conversation
+  (`pure -c --team`), the lead can still write to them; without `--team` it is told that team mode is off. With
+  `--no-session` the workers' conversations are in a temporary folder, removed at the end.
+- **Results come to the lead.** A worker's last message reaches it as a notice. The lead's task stays open while a
+  worker is busy. A message you send while the lead only waits reaches it at once.
+- **Approvals come to you**, marked with the worker's name, under the same mode, `--allow` and "always" answers as
+  the lead's own calls. Without a terminal, what `--allow` doesn't cover is denied.
+- **When the lead's task ends, its workers stop**, also by an interrupt, a limit or an error, and if pure itself is
+  killed. What they changed stays, and so do their conversations. A worker that has not stopped after 8 seconds is
+  killed; its conversation is then kept up to the last step whose tool calls had all finished.
+- **Hooks run in workers too.** For hooks a worker's task is a session of its own: `SessionStart`, `UserPromptSubmit`,
+  `Stop` and `SessionEnd` run for each.
+- **Workers share your directory.** The lead is told to give workers that edit at the same time different files;
+  nothing enforces it.
+
+| Limit | Value |
+|---|---|
+| Busy workers | 4; a start past it is refused, not queued. `team.workers` in [the settings](configuration.md) |
+| Tokens of all workers in a conversation | None unless you set `team.tokens`. Counts input not read from the cache, and output; at the limit, workers stop and no more start. Needs a provider that reports token usage |
+| Failures in a row | After 3, a worker is not started again |
+| Depth | Workers can't start sub-agents or ask you questions |
+
+When the task ends, a table lists each worker's turns and tokens. A worker connects to
+your MCP servers itself. Its tools don't include `ask_user`.

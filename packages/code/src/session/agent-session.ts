@@ -3,6 +3,7 @@
 // models, resuming and saving work the same in the TUI, the plain REPL, print, JSON and RPC modes.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   AnthropicProvider,
@@ -35,6 +36,7 @@ import {
   type Tool,
 } from "@pure-agent/core";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
+import { TEAM_NOTICE, TEAM_OFF, TEAM_ON, type Team } from "./team.js";
 
 /** What the model is told with a side question. */
 export const BTW_PROMPT =
@@ -104,6 +106,10 @@ export interface AgentSessionOptions {
    * `exposure: "direct"` that are connected by then (McpHub.directTools). Later ones stay deferred.
    */
   direct?: () => Tool[];
+  /** Makes the team for /team and --team, its workers' logs in `dir`, and the tools the lead gets for it. */
+  team?: (dir: string) => { team: Team; tools: Tool[] };
+  /** The prompts come from another agent, not a person (a team's worker): "/skill:name" in one is plain text. */
+  worker?: boolean;
 }
 
 export class AgentSession {
@@ -122,6 +128,12 @@ export class AgentSession {
    * stderr by default; the TUI shows it as a note.
    */
   notify: (text: string) => void = (text) => void process.stderr.write(`pure: ${text}\n`);
+  /** The team while team mode is on; it lasts until the conversation ends. */
+  team?: Team;
+  private readonly makeTeam?: AgentSessionOptions["team"];
+  /** The folder of a team whose conversation is not saved: removed with the conversation. */
+  private teamTemp?: string;
+  private readonly worker: boolean;
   private readonly base: AgentSessionOptions["agent"];
   private readonly env: Env;
   private readonly modelCache?: string;
@@ -148,6 +160,8 @@ export class AgentSession {
     };
     this.env = o.env;
     this.direct = o.direct;
+    this.makeTeam = o.team;
+    this.worker = o.worker === true;
     this.modelCache = o.modelCache;
     this.providers = { ...o.providers };
     this.providerName = o.provider;
@@ -190,6 +204,9 @@ export class AgentSession {
 
   /** Run SessionEnd hooks (at most 1.5 s). Return the save result, or undefined if they added nothing. */
   async end(reason: string): Promise<boolean | undefined> {
+    await this.team?.close();
+    if (this.teamTemp) fs.rmSync(this.teamTemp, { recursive: true, force: true, maxRetries: 3 });
+    this.teamTemp = undefined;
     const before = this.agent.log.length;
     await this.agent.end(reason);
     return this.agent.log.length > before ? this.save() : undefined;
@@ -213,10 +230,66 @@ export class AgentSession {
     return new Agent({ ...this.base, model, effort: this.effort, log, compat: this.compat, provider });
   }
 
+  /**
+   * Turn team mode on for this conversation: the lead's tools replace the `agent` tool, and the model is told.
+   * Not while a task runs. Later calls return the same team.
+   */
+  startTeam(): Team {
+    if (this.team) return this.team;
+    if (!this.makeTeam) throw new Error("this session has no team mode");
+    this.declareDirect(); // or it would put the plain tools back later
+    const dir = this.file
+      ? `${path.resolve(this.file)}.team`
+      : this.id
+        ? path.join(this.store.dir, `${this.id}.team`)
+        : (this.teamTemp = fs.mkdtempSync(path.join(os.tmpdir(), "pure-team-")));
+    const { team, tools } = this.makeTeam(dir);
+    const own = (this.base.tools ?? coreTools).filter((t) => !tools.some((x) => x.name === t.name));
+    this.agent = this.agent.continueWith({ tools: [...own, ...tools], background: team });
+    this.agent.notice(TEAM_NOTICE, "team");
+    return (this.team = team);
+  }
+
+  /** What the next conversation's agent is made with: without the team, when there was one. */
+  private withoutTeam(): Partial<AgentOptions> {
+    if (!this.team) return {};
+    this.team = undefined;
+    return { tools: this.base.tools ?? coreTools };
+  }
+
+  /** Whether the model still believes in a team: the conversation had one, and nothing has said it is off. */
+  private hadTeam(): boolean {
+    let had = false;
+    for (const e of this.agent.log)
+      if (e.type === "notice" && e.source === "team") had = e.content.startsWith(TEAM_ON) || (had && e.content !== TEAM_OFF);
+    return had;
+  }
+
+  /**
+   * Save a task that is still going, so that little is lost if the process is killed. Only with a session file, and
+   * only while every call has its result, as a saved conversation must.
+   */
+  checkpoint(): void {
+    if (!this.file) return;
+    const { log } = this.agent;
+    let open = 0;
+    for (const e of log)
+      if (e.type === "model_response") open = e.message.content.filter((b) => b.type === "tool_use").length;
+      else if (e.type === "tool_result") open--;
+    if (open > 0) return;
+    try {
+      fs.writeFileSync(`${this.file}.tmp`, toJSONL(log), { mode: 0o600 });
+      fs.renameSync(`${this.file}.tmp`, this.file);
+    } catch {
+      // On Windows a reader of the file (an editor, a scanner) is in the way: the next one, or save() at the end, does it.
+    }
+  }
+
   /** Start a task on the current agent. */
   stream(content: Content): Run {
     this.declareDirect();
-    const run = this.agent.stream(this.invokeSkill(content));
+    if (!this.team && this.hadTeam()) this.agent.notice(TEAM_OFF, "team");
+    const run = this.agent.stream(this.worker ? content : this.invokeSkill(content));
     this.startedBy ??= this.agent; // The first turn counts even if no SessionStart hook matched.
     return run;
   }
@@ -330,7 +403,7 @@ export class AgentSession {
   /** End the conversation and start a new one, kept as a new saved session. */
   async reset(): Promise<void> {
     await this.end("clear");
-    this.agent = this.agent.fork(); // a fresh agent: the skills listing and tool follow the current set
+    this.agent = this.agent.fork(this.withoutTeam()); // a fresh agent: the skills listing and tool follow the current set
     this.startedBy = undefined;
     // A saved conversation stays as it was and the new one gets its own id; one that wasn't saved still isn't.
     if (this.id) this.newSession();
@@ -341,7 +414,7 @@ export class AgentSession {
     const log = this.store.load(meta.id);
     await this.end("resume");
     this.save();
-    this.agent = this.agent.fork({ log: (this.pendingReplay = log) });
+    this.agent = this.agent.fork({ ...this.withoutTeam(), log: (this.pendingReplay = log) });
     this.startedBy = undefined;
     [this.id, this.created] = [meta.id, meta.created];
   }
