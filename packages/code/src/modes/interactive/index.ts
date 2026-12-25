@@ -14,19 +14,17 @@ import {
   hasKey,
   isBuiltin,
   type CustomProvider,
-  type CustomProviders,
   type Effort,
-  type Env,
 } from "@pure-agent/ai";
 import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel, tilde } from "../../commands/shared.js";
 import { parseLine } from "../../commands/parse.js";
-import { credentialsFile, KEY_VARS, saveCredential } from "../../config/credentials.js";
+import { credentialsFile, KEY_VARS } from "../../config/credentials.js";
 import { tokens } from "../../config/providers.js";
 import { apiHost } from "../../config/endpoint.js";
 import { pureHome } from "../../config/paths.js";
-import { readConfig, saveUserConfig, userConfigFile } from "../../config/settings.js";
+import { userConfigFile } from "../../config/settings.js";
 import type { ModeContext } from "../context.js";
 import { describeError } from "../errors.js";
 import { printOutput } from "../print.js";
@@ -35,6 +33,7 @@ import { swarmTable } from "../swarm-table.js";
 import { runTask } from "../task.js";
 import { Interactive, startScheme } from "./app.js";
 import { type CardExtras, printBanner } from "./banner.js";
+import { configureKey, configureProvider, type ProviderContext } from "./configure-provider.js";
 import type { ProviderSetup } from "./provider-form.js";
 import { packageVersion } from "../../version.js";
 
@@ -240,25 +239,6 @@ export function listProblem(err: unknown): string {
   return "no usable answer from this address; esc goes back to check the base URL, or type an id";
 }
 
-const BUILTIN_KEY_ENVS = new Set<string>(Object.values(KEY_VARS));
-
-/** Environment variable name for a custom provider's key, never colliding (even case-insensitively) with built-in or already-used key variables. */
-export function providerKeyEnv(name: string, used: Iterable<string> = []): string {
-  const taken = new Set([...BUILTIN_KEY_ENVS, ...Array.from(used, (k) => k.toUpperCase())]);
-  const stem = name.toUpperCase().replace(/[^A-Z0-9]/g, "_");
-  const trimmed = stem.replace(/_API$/, "");
-  const format = (base: string) => `${/^[A-Z]/.test(base) ? base : `PROVIDER_${base}`}_API_KEY`;
-  const first = trimmed ? format(trimmed) : format(stem);
-  if (!taken.has(first)) return first;
-  const full = format(stem);
-  if (!taken.has(full)) return full;
-  const numberedBase = /^[A-Z]/.test(stem) ? stem : `PROVIDER_${stem}`;
-  for (let n = 2; ; n++) {
-    const candidate = `${numberedBase}_${n}_API_KEY`;
-    if (!taken.has(candidate)) return candidate;
-  }
-}
-
 /** Switch model and optional effort for the current session only, without writing config.json. */
 export function applySessionModel(ctx: Pick<ModeContext, "session">, spec: string, level?: string): string[] {
   const lines: string[] = [];
@@ -278,81 +258,26 @@ export function applySessionModel(ctx: Pick<ModeContext, "session">, spec: strin
   return lines;
 }
 
-/**
- * Apply a completed /provider form: update env and providers, persist only when `r.save` is true, and activate the
- * provider. Saving a provider also saves what was typed for it earlier for this session only.
- */
+/** Apply a completed /provider form (see configureProvider) and switch to the provider. */
 export function applyProviderSetup(
   r: ProviderSetup,
-  deps: {
-    home: string;
-    env: Env;
-    providers: CustomProviders;
-    /** The variables typed in this session. The environment's own keys are never copied to disk. */
-    typed: Set<string>;
+  deps: ProviderContext & {
     useProvider: (name: string, save: boolean) => { lines: string[]; pick: boolean };
     forgetModels?: (name: string, save: boolean) => void;
   },
 ): { lines: string[]; pick: boolean } {
-  const { home, env, providers, typed, useProvider, forgetModels } = deps;
-  const vars: Record<string, string> = {};
-  let spec: CustomProvider | undefined;
-  /** The variables that are this provider's alone. */
-  let own: string[] = [];
-  // Read for a session-only edit too: a key typed now must not land in a variable that a saved provider uses.
-  const savedProviders = !r.builtin ? readConfig(userConfigFile(home)).providers : undefined;
-  if (r.builtin) {
-    if (r.baseURL) vars.OPENAI_BASE_URL = r.baseURL;
-    if (r.key) vars.OPENAI_API_KEY = r.key;
-    own = ["OPENAI_BASE_URL", KEY_VARS.openai];
-  } else {
-    // Adding a new endpoint by API format starts fresh so an older provider's keyEnv never leaks to the new host.
-    const was = r.api ? undefined : providers[r.name];
-    const used = [...Object.entries(providers), ...Object.entries(savedProviders ?? {})]
-      .filter(([k]) => r.api || k !== r.name)
-      .map(([, p]) => p.keyEnv)
-      .filter((k): k is string => !!k);
-    // A saved provider may deliberately share a variable. Replacing its key must leave the other users alone.
-    const current = was?.keyEnv?.toUpperCase();
-    const shared = current && (BUILTIN_KEY_ENVS.has(current) || used.some((k) => k.toUpperCase() === current));
-    const keyEnv = r.key && (!current || shared) ? providerKeyEnv(r.name, [...used, ...Object.keys(env)]) : was?.keyEnv;
-    spec = {
-      api: r.api ?? was?.api ?? "chat",
-      baseURL: r.baseURL ?? was?.baseURL ?? "",
-      ...(keyEnv ? { keyEnv } : {}),
-      ...((r.model ?? was?.model) ? { model: r.model ?? was?.model } : {}),
-    };
-    if (r.key && keyEnv) vars[keyEnv] = r.key;
-    // A shared variable may hold a key typed for another provider for this session only: that one stays off disk.
-    if (keyEnv && !shared) own = [keyEnv];
-    providers[r.name] = spec;
-  }
-  if (r.save) for (const name of own) if (typed.has(name) && env[name]) vars[name] ??= env[name];
-  Object.assign(env, vars);
-  for (const name of Object.keys(vars)) typed.add(name);
-  const lines: string[] = [];
-  const changed = Object.keys(vars);
-  const endpoint = spec || changed.includes("OPENAI_BASE_URL");
-  const key = changed.some((name) => name !== "OPENAI_BASE_URL");
-  const what = [endpoint ? "endpoint" : "", key ? "key" : ""].filter(Boolean).join(" and ") || "settings";
-  if (r.save) {
-    for (const [name, value] of Object.entries(vars)) saveCredential(home, name, value);
-    if (spec) saveUserConfig(home, { providers: { ...savedProviders, [r.name]: spec } });
-    lines.push(`${r.name}: ${what} saved`);
-    if (changed.length) lines.push(`${changed.join(", ")} in ${tilde(credentialsFile(home))}`);
-    if (spec) lines.push(`the provider in ${tilde(userConfigFile(home))}`);
-  } else lines.push(`${r.name}: ${what} set for this session only; nothing was written to disk`);
-  forgetModels?.(r.name, r.save);
-  const used = useProvider(r.name, r.save);
+  const { lines, saved } = configureProvider(r, deps);
+  deps.forgetModels?.(r.name, saved);
+  const used = deps.useProvider(r.name, saved);
   return { lines: [...lines, ...used.lines], pick: used.pick };
 }
 
 /** The interactive session on the TUI (see app.ts). */
 async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[], unset = () => false): Promise<never> {
-  const { session, env, opt, config, allowed } = ctx;
+  const { session, env, shell, opt, config, allowed } = ctx;
   /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
-  /** The key and endpoint variables typed in this session (see applyProviderSetup). */
+  /** The key and endpoint variables typed in this session (see ProviderContext). */
   const typed = new Set<string>();
   /** Switch to a provider's default model (and save the choice when `save` is true); without one, the model is still to be picked. */
   const useProvider = (name: string, save = true) => {
@@ -393,18 +318,8 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
           return { ...m, group: [m.provider, API_NAMES[apiOf(m.provider, session.providers)], where].filter(Boolean).join(" · ") };
         }),
       setup: async ({ provider: name, key, save: keep }) => {
-        const variable = KEY_VARS[name];
-        env[variable] = key;
-        typed.add(variable);
-        const out = [];
-        if (keep) {
-          const file = saveCredential(pureHome(), variable, key);
-          out.push(
-            `saved ${variable} to ${tilde(file)}` +
-              (process.platform === "win32" ? " (in your user profile)" : " with permissions 0600, so only you can read it"),
-          );
-        } else out.push(`${variable} is set for this session only; nothing was written to disk`);
-        if (!switchModel(ctx, quiet, `${name}/${DEFAULT_MODELS[name]}`, true)) throw new Error(`cannot use ${variable}`);
+        const out = configureKey(name, key, keep, { home: pureHome(), shell, env, typed });
+        if (!switchModel(ctx, quiet, `${name}/${DEFAULT_MODELS[name]}`, true)) throw new Error(`cannot use ${KEY_VARS[name]}`);
         if (keep) remember(quiet, { provider: name, model: session.model });
         session.forgetModels(name, keep);
         return [
@@ -445,6 +360,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       configureProvider: async (r) =>
         applyProviderSetup(r, {
           home: pureHome(),
+          shell,
           env,
           providers: session.providers,
           typed,

@@ -66,7 +66,7 @@ and the environment variable that holds its key:
   "providers": {
     "deepseek": { "api": "chat", "baseURL": "https://api.deepseek.com/v1", "keyEnv": "DEEPSEEK_API_KEY", "model": "deepseek-chat" },
     "local": { "api": "chat", "baseURL": "http://localhost:11434/v1", "model": "qwen3" },
-    "relay": { "api": "anthropic", "baseURL": "https://relay.example.com", "keyEnv": "RELAY_KEY" }
+    "relay": { "api": "anthropic", "baseURL": "https://relay.example.com", "keyEnv": "RELAY_API_KEY" }
   }
 }
 ```
@@ -75,7 +75,7 @@ and the environment variable that holds its key:
 |---|---|
 | `api` | `chat` (OpenAI Chat Completions; most compatible hosts), `responses` (OpenAI Responses) or `anthropic` (Messages, in compatible mode) |
 | `baseURL` | Where requests go: `http://` or `https://` |
-| `keyEnv` | The variable with the key. Leave it out for a server that needs none |
+| `keyEnv` | The variable with the key. Leave it out for a server that needs none. End it in `_API_KEY`: shell commands see a variable whose name does not [look like a credential](permissions-and-security.md#secrets-in-the-environment), such as `RELAY_KEY` |
 | `model` | The model when none is given. Without it, pass `-m` |
 
 Use one with `-P <name>`, `-m <name>/<id>`, `PURE_PROVIDER`, or `/model <name>/<id>`; its models join the

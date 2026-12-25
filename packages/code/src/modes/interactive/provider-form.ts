@@ -2,7 +2,7 @@
 // of providers and formats, then one field at a time in the input's place. The key is typed or pasted hidden and never goes into the
 // prompt history, the transcript or the log; where it is kept (memory, or the private credentials file) is
 // the user's choice on the last step.
-import { API_NAMES } from "@pure-agent/ai";
+import { API_NAMES, PROVIDERS } from "@pure-agent/ai";
 import { hints, keyId, modelItems, Picker, type InputEvent, type Look, type ModelChoice, type PickerResult } from "@pure-agent/tui";
 
 export type ProviderApi = "chat" | "responses" | "anthropic";
@@ -39,6 +39,14 @@ export const providerItems = (providers: ProviderChoice[]) =>
     description: [API_NAMES[p.api], p.where, p.keySet ? "key set" : "no key"].filter(Boolean).join(" · "),
     group: "Your providers",
   }));
+
+/** Why a new provider can't be called `name`; undefined when it can. Names that differ only in case count as the same. */
+export function nameTaken(name: string, existing: string[]): string | undefined {
+  const same = (other: string) => other.toLowerCase() === name.toLowerCase();
+  if (PROVIDERS.some(same)) return "that name is taken by a built-in provider";
+  const has = existing.find(same);
+  return has && `"${has}" exists: pick it in the list to change it, or use another name`;
+}
 
 export interface ProviderSetup {
   name: string;
@@ -147,6 +155,7 @@ export class ProviderForm {
       },
       { value: "session", label: "This session only", description: "nothing is written to disk" },
     ]);
+    const { got } = this;
     if (choice)
       return [
         {
@@ -160,7 +169,10 @@ export class ProviderForm {
           kind: "text",
           field: "key",
           title: `${choice.name}: API key`,
-          hint: choice.keySet ? "enter keeps the current key" : "paste it here",
+          get hint() {
+            if (!choice.keySet) return "paste it here";
+            return got.baseURL ? "enter sends the current key to the new URL" : "enter keeps the current key";
+          },
           secret: true,
           optional: choice.keySet,
         },
@@ -233,8 +245,9 @@ export class ProviderForm {
     const v = this.text.trim();
     if (!v && !step.optional) return void (this.error = "this one is needed");
     if (v && step.field === "name" && !NAME.test(v)) return void (this.error = "letters, digits, - and _, starting with a letter");
-    if (v && step.field === "name" && ["anthropic", "openai", "openai-compatible"].includes(v))
-      return void (this.error = "that name is taken by a built-in provider");
+    const names = this.providers.map((p) => p.name);
+    const taken = step.field === "name" && nameTaken(v, names);
+    if (taken) return void (this.error = taken);
     if (v && step.field === "baseURL" && !URL.test(v)) return void (this.error = "an http:// or https:// URL");
     if (v && step.field === "model" && /\s/.test(v)) return void (this.error = "a model id has no spaces");
     if (v) this.got[step.field] = v;
