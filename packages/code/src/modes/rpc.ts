@@ -6,8 +6,8 @@
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}  {"type":"reset"}
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, and {"type":"error","message"}.
-import readline from "node:readline/promises";
 import { emit, type ModeContext } from "./context.js";
+import { readLines } from "./json-lines.js";
 import { jsonOutput } from "./json.js";
 import { runTask } from "./task.js";
 
@@ -45,9 +45,13 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     cwd: session.agent.executor.cwd,
     tools: session.agent.tools.map((t) => t.name),
   });
-  const lines = readline.createInterface({ input: process.stdin, terminal: false });
+  // The client is gone: stop the task and end the input, so the session is saved. Unhandled, the error would exit at once.
+  process.stdout.on("error", () => {
+    ctx.current?.send({ type: "interrupt" });
+    process.stdin.destroy();
+  });
   let running: Promise<unknown> | null = null;
-  for await (const line of lines) {
+  for await (const line of readLines(process.stdin)) {
     if (!line.trim()) continue;
     let msg: { type?: unknown; content?: unknown; id?: unknown; allow?: unknown; reason?: unknown; answers?: unknown };
     try {
