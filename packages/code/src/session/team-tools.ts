@@ -47,7 +47,7 @@ export function teamTools(team: Team, roles: readonly AgentDef[]): Tool[] {
     description: "Stop a worker's task, when it is no longer needed or going wrong. What it changed stays, and send can start it again.",
     permission: "read",
     inputSchema: { type: "object", properties: { to: text("The worker's name") }, required: ["to"] },
-    run: async ({ to }) => team.stop(to),
+    run: async ({ to }) => team.stopWorker(to),
   };
   return [agent, send, stop] as Tool[];
 }

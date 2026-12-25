@@ -177,7 +177,11 @@ export function workerArgs(
     else if (Array.isArray(v)) args.push(...v.map((x) => `--${name}=${x}`));
     else if (typeof v === "string") args.push(`--${name}=${v}`);
   }
-  if (own.tools) args.push(`--tools=${own.tools.join(",")}`);
+  if (own.tools) {
+    // A role narrows the session's tools; it doesn't add to them.
+    const mine = opt.tools === undefined ? own.tools : own.tools.filter((t) => parseTools(opt.tools).some((x) => x.name === t));
+    args.push(`--tools=${mine.join(",") || "none"}`);
+  }
   if (own.prompt) args.push(`--append-system-prompt=@${own.prompt}`);
   return args;
 }

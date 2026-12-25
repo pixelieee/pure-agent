@@ -36,7 +36,7 @@ import {
   type Tool,
 } from "@pure-agent/core";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
-import { TEAM_NOTICE, type Team } from "./team.js";
+import { TEAM_NOTICE, TEAM_OFF, TEAM_ON, type Team } from "./team.js";
 
 /** What the model is told with a side question. */
 export const BTW_PROMPT =
@@ -108,6 +108,8 @@ export interface AgentSessionOptions {
   direct?: () => Tool[];
   /** Makes the team for /team and --team, its workers' logs in `dir`, and the tools the lead gets for it. */
   team?: (dir: string) => { team: Team; tools: Tool[] };
+  /** The prompts come from another agent, not a person (a team's worker): "/skill:name" in one is plain text. */
+  worker?: boolean;
 }
 
 export class AgentSession {
@@ -129,6 +131,9 @@ export class AgentSession {
   /** The team while team mode is on; it lasts until the conversation ends. */
   team?: Team;
   private readonly makeTeam?: AgentSessionOptions["team"];
+  /** The folder of a team whose conversation is not saved: removed with the conversation. */
+  private teamTemp?: string;
+  private readonly worker: boolean;
   private readonly base: AgentSessionOptions["agent"];
   private readonly env: Env;
   private readonly modelCache?: string;
@@ -156,6 +161,7 @@ export class AgentSession {
     this.env = o.env;
     this.direct = o.direct;
     this.makeTeam = o.team;
+    this.worker = o.worker === true;
     this.modelCache = o.modelCache;
     this.providers = { ...o.providers };
     this.providerName = o.provider;
@@ -199,6 +205,8 @@ export class AgentSession {
   /** Run SessionEnd hooks (at most 1.5 s). Return the save result, or undefined if they added nothing. */
   async end(reason: string): Promise<boolean | undefined> {
     await this.team?.close();
+    if (this.teamTemp) fs.rmSync(this.teamTemp, { recursive: true, force: true, maxRetries: 3 });
+    this.teamTemp = undefined;
     const before = this.agent.log.length;
     await this.agent.end(reason);
     return this.agent.log.length > before ? this.save() : undefined;
@@ -234,7 +242,7 @@ export class AgentSession {
       ? `${path.resolve(this.file)}.team`
       : this.id
         ? path.join(this.store.dir, `${this.id}.team`)
-        : fs.mkdtempSync(path.join(os.tmpdir(), "pure-team-"));
+        : (this.teamTemp = fs.mkdtempSync(path.join(os.tmpdir(), "pure-team-")));
     const { team, tools } = this.makeTeam(dir);
     const own = (this.base.tools ?? coreTools).filter((t) => !tools.some((x) => x.name === t.name));
     this.agent = this.agent.continueWith({ tools: [...own, ...tools], background: team });
@@ -249,15 +257,35 @@ export class AgentSession {
     return { tools: this.base.tools ?? coreTools };
   }
 
+  /** Whether the model still believes in a team: the conversation had one, and nothing has said it is off. */
+  private hadTeam(): boolean {
+    let had = false;
+    for (const e of this.agent.log)
+      if (e.type === "notice" && e.source === "team") had = e.content.startsWith(TEAM_ON) || (had && e.content !== TEAM_OFF);
+    return had;
+  }
+
+  /**
+   * Save a task that is still going, so that little is lost if the process is killed. Only with a session file, and
+   * only while every call has its result, as a saved conversation must.
+   */
+  checkpoint(): void {
+    if (!this.file) return;
+    const { log } = this.agent;
+    let open = 0;
+    for (const e of log)
+      if (e.type === "model_response") open = e.message.content.filter((b) => b.type === "tool_use").length;
+      else if (e.type === "tool_result") open--;
+    if (open > 0) return;
+    fs.writeFileSync(`${this.file}.tmp`, toJSONL(log), { mode: 0o600 });
+    fs.renameSync(`${this.file}.tmp`, this.file);
+  }
+
   /** Start a task on the current agent. */
   stream(content: Content): Run {
     this.declareDirect();
-    const run = this.agent.stream(this.invokeSkill(content));
-    const team = this.team;
-    if (team) {
-      const ended = () => team.runEnded();
-      run.result.then(ended, ended);
-    }
+    if (!this.team && this.hadTeam()) this.agent.notice(TEAM_OFF, "team");
+    const run = this.agent.stream(this.worker ? content : this.invokeSkill(content));
     this.startedBy ??= this.agent; // The first turn counts even if no SessionStart hook matched.
     return run;
   }

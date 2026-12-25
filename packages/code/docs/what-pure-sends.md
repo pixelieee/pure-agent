@@ -339,8 +339,15 @@ The user turned on team mode. The agent tool now starts workers that run beside 
 A worker is a separate `pure` process. It gets what a new session gets, without `agent` and `ask_user`; the role's
 prompt is added to its system prompt, and its first message is the `task` the lead wrote. `explore` gets no
 instruction files. When a worker's task ends, the lead gets a `team` notice: `Worker <name> finished (<n> turns).
-Its last message:` and the message, cut to its last 32,000 characters. Other endings say `was stopped`,
-`failed: <error>` or `stopped before it finished (<reason>)`.
+Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`
+or `<report` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
+`failed: <error>` or `stopped before it finished (<reason>)`; `It did not read your last message.` is added when so.
+
+When a conversation that had a team goes on without `--team`, the model gets one more `team` notice:
+
+```text
+Team mode is off now. Workers from before can't be reached, and nothing runs beside you: go by the tools and descriptions you have now.
+```
 
 ## /review
 

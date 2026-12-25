@@ -370,7 +370,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
           .filter((x) => x.state === "working")
           .map((x) => {
             const used = x.usage.inputTokens + x.usage.cacheWriteTokens + x.usage.outputTokens;
-            return { name: x.name, doing: `${x.doing ?? "thinking"} · ${x.turns} turn${x.turns === 1 ? "" : "s"} · ${tokens(used)} tokens` };
+            return { name: x.name, doing: `${safe(x.doing ?? "thinking")} · ${x.turns} turn${x.turns === 1 ? "" : "s"} · ${tokens(used)} tokens` };
           });
         return { workers, waiting: team.awaited.length > 0 };
       },
@@ -415,7 +415,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
     },
   );
   ctx.approve = (call, tool, _signal, opts) => ui.gate(tool.permission, call, opts?.ask);
-  ctx.teamNote = (text) => ui.inform([text]);
+  ctx.teamNote = (text) => ui.inform([safe(text)]);
   ctx.askUser = () => "client";
   // Save notices go to the transcript while the TUI is up, and back to stderr once it is gone.
   const toStderr = session.notify;
