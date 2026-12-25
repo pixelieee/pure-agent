@@ -31,9 +31,32 @@ describe("replaceFile", () => {
     fs.chmodSync(file, 0o664);
     fs.symlinkSync("a", path.join(dir, "link"));
     replaceFile(path.join(dir, "link"), bytes("two"), { mode: 0o600 });
+    fs.symlinkSync("new", path.join(dir, "dangling"));
+    replaceFile(path.join(dir, "dangling"), bytes("three"));
+    assert.equal(fs.readFileSync(path.join(dir, "new"), "utf8"), "three");
     assert.equal(fs.readFileSync(file, "utf8"), "two");
     assert.equal(fs.statSync(file).mode & 0o777, 0o664);
     assert.ok(fs.lstatSync(path.join(dir, "link")).isSymbolicLink());
+  });
+
+  test("the new content is never readable by more people than the file", { skip: process.platform === "win32" }, (t) => {
+    const file = path.join(tmp(), "a");
+    fs.writeFileSync(file, "one", { mode: 0o600 });
+    fs.writeFileSync(`${file}.${process.pid}.tmp`, "left over", { mode: 0o644 });
+    const modes = [];
+    const flush = fs.fsyncSync;
+    t.mock.method(fs, "fsyncSync", (fd) => (modes.push(fs.fstatSync(fd).mode & 0o777), flush(fd)));
+    replaceFile(file, bytes("two"));
+    assert.deepEqual([...modes, fs.statSync(file).mode & 0o777], [0o600, 0o600]);
+  });
+
+  test("a read-only file is not replaced", { skip: process.getuid?.() === 0 }, () => {
+    const file = path.join(tmp(), "a");
+    fs.writeFileSync(file, "one");
+    fs.chmodSync(file, 0o444);
+    assert.throws(() => replaceFile(file, bytes("two"), { orInPlace: true }));
+    assert.equal(fs.readFileSync(file, "utf8"), "one");
+    fs.chmodSync(file, 0o644);
   });
 
   test("something that is not a regular file is written to, not replaced", { skip: process.platform === "win32" }, () => {

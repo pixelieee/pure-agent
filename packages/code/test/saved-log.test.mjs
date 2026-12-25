@@ -32,6 +32,7 @@ describe("saved logs", () => {
     assert.deepEqual(read(text), [6, false]);
     assert.deepEqual(read(text.slice(0, -1)), [6, false], "only the final newline is missing");
     assert.deepEqual(read(text.slice(0, -4)), [3, true]);
+    assert.deepEqual(read(toJSONL([user, calls("a"), result("a"), calls("b")])), [3, true], "cut at the end of a line");
     assert.deepEqual(read(""), [0, false]);
     assert.throws(() => readLog("{\n" + text));
     assert.throws(() => readLog(text + "{\n"));

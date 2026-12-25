@@ -275,14 +275,18 @@ export class AgentSession {
    * process is killed. Only while every call has its result, as a saved conversation must.
    */
   private async *saving(run: Run, agent: Agent): AsyncGenerator<Envelope> {
+    const due = (e: { type: string }) => e.type === "user" || e.type === "tool_result";
+    let saved = 0;
     for await (const env of run) {
-      yield env; // first, so the save never holds up the screen
-      const { type } = env.event;
-      if (env.agent !== agent.name || (type !== "user" && type !== "tool_result") || agent !== this.agent) continue;
+      yield env;
+      if (env.agent !== agent.name || !due(env.event) || agent !== this.agent) continue;
       const { log } = agent;
-      if (settled(log) < log.length) continue;
+      // The log may be ahead of the events: calls answered together are all in it by the first one's event, and saved once.
+      const n = log.filter(due).length;
+      if (n === saved || settled(log) < log.length) continue;
       try {
         if (this.write(log, true)) this.nameSaved();
+        saved = n;
       } catch {
         // A full disk, or on Windows a reader of the file (an editor, a scanner): the next one does it, or save() at the end.
       }
@@ -390,7 +394,8 @@ export class AgentSession {
   /** Write the log to its file or to the store; false when it has neither, or no events. Throws when it can't. */
   private write(log: LogEvent[], midTask: boolean): boolean {
     if (this.file) {
-      replaceFile(this.file, Buffer.from(toJSONL(log), "utf8"), { orInPlace: !midTask });
+      // A worker's log is pure's own file; any other --session file is the user's, with the mode they give it.
+      replaceFile(this.file, Buffer.from(toJSONL(log), "utf8"), { ...(this.worker ? { mode: 0o600 } : {}), orInPlace: !midTask });
       return true;
     }
     if (!this.id || !log.length) return false;

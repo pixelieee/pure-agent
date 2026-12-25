@@ -66,6 +66,27 @@ describe("session store", () => {
     assert.deepEqual(new SessionStore(home, path.join(home, "other")).list(), []);
   });
 
+  test("a save during a task writes the sidecar once; the first save removes old temporary files, not new ones", () => {
+    const home = tmp();
+    const seed = new SessionStore(home, home);
+    seed.save("abc12345", [user("a")], "x", 1);
+    const [old, young] = ["dead0000.jsonl.1.tmp", "dead0000.jsonl.2.tmp"].map((n) => path.join(seed.dir, n));
+    fs.writeFileSync(old, "");
+    fs.writeFileSync(young, "");
+    fs.utimesSync(old, new Date(0), new Date(0));
+    const store = new SessionStore(home, home);
+    store.load("abc12345");
+    const sidecar = () => store.meta("abc12345").updated;
+    const before = sidecar();
+    while (Date.now() === before);
+    store.save("abc12345", [user("a"), answer("ok")], "x", 1, true);
+    assert.equal(sidecar(), before);
+    assert.equal(store.load("abc12345").length, 2);
+    store.save("abc12345", [user("a"), answer("ok"), user("b")], "x", 1, true);
+    assert.equal(store.meta("abc12345").turns, 2);
+    assert.deepEqual([fs.existsSync(old), fs.existsSync(young)], [false, true]);
+  });
+
   test("a save never overwrites a log changed on disk since this store read or wrote it (#113)", () => {
     const home = tmp();
     const start = [user("start"), answer("ok"), done];

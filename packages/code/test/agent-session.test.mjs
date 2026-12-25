@@ -448,10 +448,16 @@ describe("AgentSession", () => {
 
   test("a task is saved at its prompt and after each step, and while a call runs up to the step before", async () => {
     const seen = [];
+    const run = async ({ slow }) => {
+      // The slow one ends after the other's result is in the log and its event was read.
+      if (slow) await new Promise((r) => setImmediate(r));
+      seen.push(saved());
+      return "x";
+    };
     const { session, api } = make({
       agent: {
         cwd: tmp(),
-        tools: [{ name: "look", description: "", permission: "read", inputSchema: { type: "object" }, run: async () => (seen.push(saved()), "x") }],
+        tools: [{ name: "look", description: "", permission: "read", inputSchema: { type: "object" }, run }],
       },
     });
     const saved = () => session.store.load(session.id).map((e) => e.type);
@@ -464,7 +470,7 @@ describe("AgentSession", () => {
       const m = await answer(req);
       return ++calls > 1
         ? m
-        : { ...m, stop_reason: "tool_use", content: ["a", "b"].map((id) => ({ type: "tool_use", id, name: "look", input: {} })) };
+        : { ...m, stop_reason: "tool_use", content: ["a", "b"].map((id) => ({ type: "tool_use", id, name: "look", input: { slow: id === "b" } })) };
     };
     session.newSession();
     session.rename("mine");
@@ -474,6 +480,21 @@ describe("AgentSession", () => {
       session.store.list().map((m) => [m.title, m.turns]),
       [["mine", 1]],
     );
+  });
+
+  test("calls answered together are saved once", async (t) => {
+    const { session, api } = make();
+    const answer = api.sample;
+    let calls = 0;
+    api.sample = async (req) => {
+      const m = await answer(req);
+      const content = ["a", "b", "c", "d"].map((id) => ({ type: "tool_use", id, name: "none", input: {} }));
+      return ++calls > 1 ? m : { ...m, stop_reason: "tool_use", content };
+    };
+    session.newSession();
+    const writes = t.mock.method(session.store, "save").mock;
+    for await (const _ of session.stream("go"));
+    assert.equal(writes.callCount(), 2, "the prompt, and the step");
   });
 
   test("a save that fails during a task is quiet; the one at the end tells", async () => {

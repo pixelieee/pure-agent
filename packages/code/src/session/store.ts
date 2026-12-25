@@ -8,7 +8,7 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { toJSONL, type LogEvent } from "@pure-agent/core";
-import { replaceFile } from "../common/replace-file.js";
+import { replaceFile, sweepTemporary } from "../common/replace-file.js";
 import { readLog } from "./saved-log.js";
 
 export interface SessionMeta {
@@ -60,6 +60,7 @@ export class SessionStore {
   readonly dir: string;
   /** Each log as this store last read or wrote it. */
   private readonly seen = new Map<string, Fingerprint>();
+  private swept = false;
   constructor(
     readonly home: string,
     readonly cwd: string,
@@ -74,7 +75,8 @@ export class SessionStore {
   /**
    * Write the log and its sidecar. Files are private to the user (0600 on POSIX). Returns false, and writes
    * nothing, when the log on disk is not the one this store last read or wrote: someone else saved it since.
-   * `midTask`: another save follows, so throw rather than write over a file that can't be replaced now.
+   * `midTask`: another save follows, so throw rather than write over a file that can't be replaced now, and leave the
+   * sidecar as it is once it has this task.
    */
   save(id: string, log: readonly LogEvent[], model: string, created: number, midTask = false): boolean {
     if (!log.length) return true;
@@ -83,7 +85,11 @@ export class SessionStore {
     const bytes = Buffer.from(toJSONL(log), "utf8");
     replaceFile(this.file(id), bytes, { mode: 0o600, orInPlace: !midTask });
     this.seen.set(id, fingerprint(bytes));
+    if (!this.swept) sweepTemporary(this.dir);
+    this.swept = true;
     const prev = this.meta(id);
+    const turns = log.filter((e) => e.type === "user" && !e.steer).length;
+    if (midTask && prev?.turns === turns && prev.model === model) return true;
     const meta: SessionMeta = {
       id,
       cwd: path.resolve(this.cwd),
@@ -92,7 +98,7 @@ export class SessionStore {
       model,
       created,
       updated: Date.now(),
-      turns: log.filter((e) => e.type === "user" && !e.steer).length,
+      turns,
     };
     this.writeMeta(meta, !midTask);
     return true;

@@ -18,20 +18,24 @@ export function settled(log: readonly LogEvent[]): number {
 }
 
 /**
- * The events of a saved log. When its last line was cut off (a write that did not finish), that line and the step it
- * was in are left out, and `onCut` is called. Throws when anything else in it is not valid, or nothing would be left.
+ * The events of a saved log. When its end is missing (a write that did not finish), the step that was cut is left out,
+ * and `onCut` is called. Throws when anything else in it is not valid, or nothing would be left.
  */
 export function readLog(text: string, onCut?: () => void): LogEvent[] {
+  let whole: LogEvent[];
+  let torn = false;
   try {
-    return fromJSONL(text);
+    whole = fromJSONL(text);
   } catch (err) {
     if (text.endsWith("\n")) throw err;
-    const whole = fromJSONL(text.slice(0, text.lastIndexOf("\n") + 1));
-    const log = whole.slice(0, settled(whole));
-    if (!log.length) throw err;
-    onCut?.();
-    return log;
+    whole = fromJSONL(text.slice(0, text.lastIndexOf("\n") + 1));
+    torn = true;
   }
+  const log = whole.slice(0, settled(whole));
+  if (!torn && log.length === whole.length) return log;
+  if (!log.length) throw new Error("the log holds no complete step");
+  onCut?.();
+  return log;
 }
 
 /** For the user, when readLog() left something out of `what`. */

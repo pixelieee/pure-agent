@@ -70,7 +70,8 @@ its own turns, one session each; pure does not merge them.
 - `<id>` is 8 random hex digits, for example `3fa91c07`.
 - The files are readable only by you (mode 0600, in directories with mode 0700, on Linux and macOS).
 - The log is rewritten whole at each save, to a file beside it that then takes its place, so a killed pure leaves the
-  old log or the new one. If the last line of a log is cut off all the same, pure leaves out the step it was in and
+  old log or the new one. It can also leave a `<id>.jsonl.<number>.tmp`, a copy of the conversation, which a later
+  pure in this directory removes. If the end of a log is missing all the same, pure leaves out the step it was in and
   says so. It is not written when another process changed it since (see
   [The same session in two windows](#the-same-session-in-two-windows)).
 
@@ -87,7 +88,7 @@ The summary file holds:
 | `turns` | Tasks started |
 
 A damaged summary hides the session from `/resume`; the log stays on disk. To delete a session, delete
-both files.
+both files, and any `.tmp` beside them with its id.
 
 ## A session in a file of your choice
 
@@ -96,7 +97,8 @@ pure --session work.jsonl "start the refactor"
 pure --session work.jsonl "continue"
 ```
 
-`--session <file>` loads the conversation from the file if it exists and writes it back as it does a saved session.
+`--session <file>` loads the conversation from the file if it exists and writes it back as it does a saved session
+(a `<file>.<number>.tmp` that a killed pure left beside it is yours to delete).
 It works in every mode and takes precedence over `-c` and `--resume`. A session kept this way is not listed
 in `/resume`, and `/resume` is not available in it.
 
