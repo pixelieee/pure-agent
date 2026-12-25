@@ -27,6 +27,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- An approval or a question that comes up while you type no longer takes those keys as its answer: it waits until the
+  keyboard has rested for half a second.
+- Quitting in the middle of a task saves the conversation; what the task had done was lost.
 - The plain prompt's slash menu shows every command again; it had cut `/exit` off.
 - `--rpc` ends an input line at `\n` only, and `--json` and `--rpc` escape U+2028 and U+2029 in their output. Before,
   one of those characters in a message broke its line in two, and the message was lost.

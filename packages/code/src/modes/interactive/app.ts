@@ -138,6 +138,8 @@ export interface InteractiveOptions {
   scheme?: string;
   /** No key for any provider: run the first-run setup, with the pure directory it may save to. */
   firstRun?: { home: string };
+  /** How long, in ms, the keyboard must rest before a question that just came up takes keys. Default 500. */
+  settle?: number;
 }
 
 /** The status row's left while the box is idle, in place of `? for shortcuts`: what a non-default mode does. */
@@ -236,6 +238,11 @@ export class Interactive {
   private busy: { name: string; queued: string[] } | null = null;
   /** Approvals and questions waiting for the user, first come first asked. */
   private prompts: (ApprovalPrompt | QuestionPrompt)[] = [];
+  /** The question that takes keys, and since when the keyboard has rested or a new one has been in front. */
+  private asking: ApprovalPrompt | QuestionPrompt | undefined;
+  private restingSince = 0;
+  private shown: ApprovalPrompt | QuestionPrompt | undefined;
+  private readonly settle: number;
   /**
    * Messages typed while a task runs: steers (already sent to the run, shown until it delivers them)
    * and queued ones (sent together as the next task).
@@ -269,6 +276,7 @@ export class Interactive {
     const env = opts.env ?? process.env;
     const platform = opts.platform ?? process.platform;
     this.onMode = opts.onMode;
+    this.settle = opts.settle ?? 500;
     this.modes = MODES.filter((m) => m !== "yolo" || opts.yolo);
     this.mode = opts.mode ?? "ask";
     this.shell = opts.shell && (/powershell|pwsh/i.test(opts.shell) ? "ps1" : "sh");
@@ -808,6 +816,19 @@ export class Interactive {
 
   // ---------- keys ----------
 
+  /**
+   * Whether `prompt` came up while the user was typing: a "y" meant for the input box, or for the question before,
+   * must not answer it. It takes keys once the keyboard has rested.
+   */
+  private unsettled(prompt: ApprovalPrompt | QuestionPrompt | undefined): boolean {
+    const now = Date.now();
+    const rested = now - this.restingSince;
+    this.restingSince = now;
+    if (prompt && prompt !== this.asking && rested < this.settle) return true;
+    this.asking = prompt;
+    return false;
+  }
+
   private input(e: InputEvent): void {
     if (e.kind === "reply") return;
     if (this.pager) {
@@ -822,12 +843,13 @@ export class Interactive {
       } else this.overlay.handle(e);
       return this.frames.flush();
     }
+    if (e.kind === "key" && e.ctrl && e.name === "c") return this.ctrlC();
+    if (this.unsettled(prompt)) return;
     if (e.kind === "paste") {
       if (prompt) prompt.paste(e.text);
       else this.completer.handle(e);
       return this.frames.flush();
     }
-    if (e.ctrl && e.name === "c") return this.ctrlC();
     if (prompt instanceof QuestionPrompt) {
       const a = prompt.key(e);
       if (a) this.reply(prompt, a);
@@ -933,6 +955,10 @@ export class Interactive {
 
   /** Ask for a frame (see Frames). */
   private draw(): void {
+    if (this.prompts[0] !== this.shown) {
+      this.shown = this.prompts[0];
+      this.restingSince = Date.now();
+    }
     if (!this.ended) this.frames.request();
   }
 
