@@ -23,7 +23,7 @@ export interface WorkerProcess {
   steer(text: string): void;
   /** Answer one of its approval requests. */
   approve(id: string, allow: boolean, reason?: string): void;
-  /** Stop its task; the process saves its log and exits, or is killed after 5 seconds. */
+  /** Stop its task; the process saves its log and exits, or is killed after 8 seconds. */
   stop(): void;
   /** Settles once the process has exited; never rejects. */
   readonly ended: Promise<WorkerEnd>;
@@ -40,7 +40,10 @@ export interface WorkerStart {
 
 /** The agent's name in the child, which its events carry. */
 export const CHILD_ROOT = "agent";
-const GRACE = 5_000;
+/** Longer than a command gets to stop (5 s), so that it is not left behind; core waits 10 s for all workers. */
+const GRACE = 8_000;
+/** For the hooks at its session's end, after its task. */
+const EXIT = 120_000;
 
 const zero = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
 
@@ -58,15 +61,21 @@ export function startWorker(o: WorkerStart): WorkerProcess {
   let turns = 0;
   const spent = zero();
   let killer: NodeJS.Timeout | undefined;
+  let stopping = false;
 
   const write = (msg: object) => {
     if (child.stdin.writable) child.stdin.write(jsonLine(msg));
   };
-  const stop = (grace: number) => {
-    if (killer) return;
+  const killIn = (ms: number) => {
+    clearTimeout(killer);
+    killer = setTimeout(() => child.kill("SIGKILL"), ms);
+  };
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
     write({ type: "interrupt" });
     child.stdin.end();
-    killer = setTimeout(() => child.kill("SIGKILL"), grace);
+    killIn(GRACE);
   };
   const event = (env: Envelope) => {
     const e = env.event;
@@ -84,6 +93,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
       } else if (e.type === "done") {
         done = { stop: e.stopReason, text: e.result, turns: e.turns, usage: e.usage };
         child.stdin.end(); // it saves its log and exits
+        if (!stopping) killIn(EXIT);
       }
     }
     o.onEvent(env);
@@ -98,7 +108,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
     if (!msg || typeof msg !== "object" || (msg.type === undefined && msg.event === undefined)) {
       // An event may be lost, perhaps the last one: waiting for it could take for ever.
       error ??= "the worker wrote a line that is not an event";
-      return stop(GRACE);
+      return stop();
     }
     if (typeof msg.agent === "string" && typeof msg.event?.type === "string") event(msg as unknown as Envelope);
     // A failed task says whether it may be retried. Errors about our own input lines don't, and matter only when the
@@ -133,6 +143,6 @@ export function startWorker(o: WorkerStart): WorkerProcess {
       write({ type: "steer", content: text });
     },
     approve: (id, allow, reason) => write({ type: "approve", id, allow, ...(reason ? { reason } : {}) }),
-    stop: () => stop(GRACE),
+    stop,
   };
 }

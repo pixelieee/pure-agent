@@ -43,7 +43,7 @@ import { agentTool, BUILTIN_AGENTS, loadAgents } from "./session/agents.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { pureHome } from "./config/paths.js";
 import { selectProvider } from "./config/providers.js";
-import { loadConfig } from "./config/settings.js";
+import { loadConfig, parseProviders } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
 import { repeatGuard } from "./session/repeat-guard.js";
 import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
@@ -61,6 +61,8 @@ import { teamTools } from "./session/team-tools.js";
 import { packageVersion } from "./version.js";
 
 const EFFORTS = EFFORT_LEVELS;
+/** The variable that takes the session's own providers, as in the settings, to a team's workers. */
+const WORKER_PROVIDERS = "PURE_WORKER_PROVIDERS";
 
 function fail(msg: string): never {
   process.stderr.write(`pure: ${msg}\n`);
@@ -92,6 +94,9 @@ const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "p
 // Keys saved by the first-run setup (only when the user chose to); the environment wins.
 loadCredentials(pureHome(), process.env);
 const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), (msg) => process.stderr.write(`pure: ${msg}\n`));
+// A worker's lead may use a provider that no settings file has, or has otherwise: one set for that session only.
+if (opt.worker) config.providers = { ...config.providers, ...parseProviders(process.env[WORKER_PROVIDERS] ?? "{}") };
+delete process.env[WORKER_PROVIDERS];
 const effort = (opt.effort ?? (process.env.PURE_EFFORT || config.effort) ?? "high") as Effort;
 if (!EFFORTS.includes(effort))
   fail(
@@ -335,7 +340,8 @@ const makeTeam = (dir: string): { team: Team; tools: Tool[] } => {
         ...workerArgs(opt, { model: session.label, effort: session.effort, session: file, tools: role.tools, prompt }),
         ...(role.lean && !opt["no-context-files"] ? ["--no-context-files"] : []),
       ],
-      env: process.env,
+      // The keys are in the environment already.
+      env: { ...process.env, [WORKER_PROVIDERS]: JSON.stringify(session.providers) },
     }),
     gate: (call, tool, signal, o) => {
       // The worker's own hook asks for a protected path; the lead's --allow protected and yolo mode cover it here.

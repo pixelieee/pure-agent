@@ -146,7 +146,8 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 
 ### Approvals
 
-Calls not covered by `--allow` become `approval_request` events. The task waits until you answer with the
+Calls not covered by `--allow` become `approval_request` events. A [team](subagents.md#team-mode)
+worker's request has `agent` `agent/<worker>` and an `id` of the form `<worker>:<call id>`. The task waits until you answer with the
 same `id`. A typical sequence:
 
 ```json

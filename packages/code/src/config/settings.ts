@@ -68,6 +68,16 @@ const validProviders = (v: unknown): boolean =>
       Object.entries(p).every(([k, x]) => Object.hasOwn(PROVIDER_FIELDS, k) && PROVIDER_FIELDS[k]!(x)),
   );
 
+/** The providers in a JSON text, checked as those in the settings are; undefined if it is anything else. */
+export function parseProviders(json: string): PureConfig["providers"] {
+  try {
+    const v: unknown = JSON.parse(json);
+    return validProviders(v) ? (v as PureConfig["providers"]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
   provider: (v) => typeof v === "string" && /^[\w-]+$/.test(v),
   model: (v) => typeof v === "string" && v.length > 0 && !/\s/.test(v),

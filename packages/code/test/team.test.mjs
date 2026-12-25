@@ -7,7 +7,7 @@ import { describe, test } from "node:test";
 import { parseArgs, workerArgs } from "../dist/cli/args.js";
 import { loadConfig } from "../dist/config/settings.js";
 import { Team } from "../dist/session/team.js";
-import { api, jsonRun, start, tmp } from "./cli-harness.mjs";
+import { api, baseURL, jsonRun, start, tmp } from "./cli-harness.mjs";
 
 const GENERAL = { name: "general", description: "", source: "builtin" };
 
@@ -21,6 +21,7 @@ function setup(script, opts = {}) {
   const team = new Team({ dir, roles: [GENERAL], launch, gate: () => "ask", ...opts });
   return { team, dir, ctx, events, send: (i) => inputs.forEach((f) => f(i)) };
 }
+const LEAD = { id: "l1", name: "agent", input: { name: "a", task: "x" } };
 const never = new AbortController().signal;
 /** The start of such a script: `say` writes an event, `done` ends the task, `on` gets each message to the worker. */
 const CHILD = `const say = (event) => console.log(JSON.stringify({ seq: 0, agent: "agent", time: 0, event }));
@@ -191,6 +192,39 @@ describe("team mode", () => {
       fs.readdirSync(temp).filter((f) => f.startsWith("pure-team-")),
       [],
     );
+  });
+
+  test("workers use the session's provider, not what the settings say when they start", async () => {
+    const home = tmp();
+    const config = path.join(home, "config.json");
+    const settings = JSON.stringify({ providers: { mine: { api: "anthropic", baseURL, keyEnv: "MINE_API_KEY" } } });
+    fs.writeFileSync(config, settings);
+    api.reply = (b) => (b.tools.some((t) => t.name === "stop") && b.messages.length < 3 ? { tool: LEAD } : { text: "ok" });
+    const p = start(["--rpc", "--team", "-m", "mine/m1", "-C", tmp()], { PURE_HOME: home, MINE_API_KEY: "k", ANTHROPIC_BASE_URL: "http://127.0.0.1:1" });
+    await p.next();
+    // As after /provider "for this session only": the settings know nothing of it.
+    fs.writeFileSync(config, "{}");
+    p.child.stdin.write('{"type":"prompt","content":"go"}\n');
+    let m;
+    do m = await p.next();
+    while (!(m.event?.type === "done" && m.agent === "agent"));
+    p.child.stdin.end();
+    assert.deepEqual(m.event.children.map((c) => [c.path, c.stopReason]), [["agent/a", "end_turn"]]);
+    await p.exited;
+  });
+
+  test("a worker's log that another program holds open does not fail its task", async () => {
+    const file = path.join(tmp(), "w.jsonl");
+    fs.mkdirSync(`${file}.tmp`); // no checkpoint can be written, on any system
+    api.reply = () => ({ text: "ok" });
+    const p = start(["--rpc", "--worker", "-C", tmp(), "--session", file]);
+    p.child.stdin.write('{"type":"prompt","content":"go"}\n');
+    let m;
+    do m = await p.next();
+    while (m.event?.type !== "done" && m.type !== "error");
+    p.child.stdin.end();
+    assert.equal(m.event?.result, "ok", JSON.stringify(m));
+    await p.exited;
   });
 
   test("a worker killed while it waits for approval takes its question back", async () => {
