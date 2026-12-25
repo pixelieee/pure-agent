@@ -2,7 +2,15 @@
 // chose to save, the credentials and settings files. Says what it did in lines that never show a key or a URL.
 import type { CustomProvider, CustomProviders, Env } from "@pure-agent/ai";
 import { tilde } from "../../commands/shared.js";
-import { credentialsFile, KEY_VARS, loadCredentials, readCredentials, SAVED, saveCredentials, type SetupProvider } from "../../config/credentials.js";
+import {
+  credentialsFile,
+  credentialsToChange,
+  KEY_VARS,
+  loadCredentials,
+  SAVED,
+  saveCredentials,
+  type SetupProvider,
+} from "../../config/credentials.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../../config/settings.js";
 import { nameTaken, type ProviderSetup } from "./provider-form.js";
 
@@ -26,7 +34,7 @@ export interface ProviderContext {
 function pair(provider: SetupProvider, typed: Env, { home, env }: Pick<ProviderContext, "home" | "env">): Env | undefined {
   const key = KEY_VARS[provider];
   const url = key.replace(/API_KEY$/, "BASE_URL");
-  if (!typed[key] && (!env[key] || env[key] !== readCredentials(home)[key])) return undefined;
+  if (!typed[key] && (!env[key] || env[key] !== credentialsToChange(home)[key])) return undefined;
   return { [key]: typed[key] ?? env[key], [url]: (typed[url] ?? env[url]) || undefined };
 }
 
@@ -112,7 +120,7 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
   // Saved first: when that fails, nothing has changed.
   if (r.save) {
     const names = Object.keys(kept ?? {});
-    const before = names.length ? readCredentials(home) : {};
+    const before = names.length ? credentialsToChange(home) : {};
     if (kept && names.length) saveCredentials(home, kept);
     try {
       if (spec) saveUserConfig(home, { providers: { ...savedProviders, [r.name]: spec } });

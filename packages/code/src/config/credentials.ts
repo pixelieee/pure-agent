@@ -90,18 +90,22 @@ export function loadCredentials(home: string, env: Vars, warn: (msg: string) => 
   for (const [name, v] of Object.entries(saved)) if (SAVED.test(name) && !apart.has(name) && typeof v === "string" && v && !env[name]) env[name] = v;
 }
 
+/** What the file holds, to be changed. Throws a message for the user when it can't be read: a new file would lose the keys in it. */
+export function credentialsToChange(home: string): Record<string, unknown> {
+  try {
+    return readCredentials(home);
+  } catch (err) {
+    throw new Error(`${(err as Error).message}; nothing was saved, so the keys in it are not lost: fix or move the file, then try again`);
+  }
+}
+
 /**
  * Save keys (and endpoints) by variable, readable only by the user (0600; on Windows the file sits in the user's
  * profile); undefined removes one. Throws, and writes nothing, when there is a file that can't be read: the keys in it would be lost.
  */
 export function saveCredentials(home: string, vars: Vars): string {
   const file = credentialsFile(home);
-  let saved: Record<string, unknown>;
-  try {
-    saved = readCredentials(home);
-  } catch (err) {
-    throw new Error(`${(err as Error).message}; nothing was saved, so the keys in it are not lost: fix or move the file, then try again`);
-  }
+  const saved = credentialsToChange(home);
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
   fs.writeFileSync(file, JSON.stringify({ ...saved, ...vars }, null, 2) + "\n", { mode: 0o600 });
   fs.chmodSync(file, 0o600);

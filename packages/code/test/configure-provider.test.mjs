@@ -229,8 +229,9 @@ describe("OpenAI's endpoint and key are saved as a pair", () => {
 test("when the credentials file can't be read, nothing is changed anywhere", () => {
   const t = setup({ env: { OPENAI_API_KEY: "official" } });
   fs.writeFileSync(credentialsFile(t.home), '{ "OPENAI_API_KEY": "sk-half');
-  for (const change of [() => t.add("relay", { key: "k" }), () => t.edit("openai", { key: "k" }), () => t.key("openai", "k")])
-    assert.throws(change, (err) => err.message.includes("credentials.json") && !/sk-half/.test(err.message));
+  const url = () => t.edit("openai", { baseURL: RELAY });
+  for (const change of [() => t.add("relay", { key: "k" }), () => t.edit("openai", { key: "k" }), url, () => t.key("openai", "k")])
+    assert.throws(change, (err) => /credentials\.json.*nothing was saved.*fix or move the file/.test(err.message) && !/sk-half/.test(err.message));
   assert.deepEqual([t.env, t.providers, t.config()], [{ OPENAI_API_KEY: "official" }, {}, undefined]);
   assert.equal(fs.readFileSync(credentialsFile(t.home), "utf8"), '{ "OPENAI_API_KEY": "sk-half');
 });
