@@ -21,4 +21,10 @@ export interface Background {
    * settle then, with either answer, and keep what has not been taken.
    */
   wait(signal: AbortSignal): Promise<boolean>;
+  /**
+   * The run is ending, for whatever reason: stop what is still going, since nothing would take it in, and settle once
+   * it has stopped. The run's result waits for this and counts the reports that are left; the model gets them in the
+   * next run.
+   */
+  stop(): Promise<void>;
 }
