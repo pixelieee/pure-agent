@@ -515,6 +515,8 @@ export class Agent {
     this.catalogTail = "";
     this.skillListing = this.firstListing;
     this.system = this.composeSystem();
+    this.meter.reset();
+    this.compactor.reset();
   }
 
   private composeSystem(): string {
