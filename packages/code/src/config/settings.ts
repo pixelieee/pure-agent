@@ -41,10 +41,10 @@ export interface PureConfig {
    */
   shell?: string;
   /**
-   * Team mode (session/team.ts): how many workers are busy at once (default 4), and the tokens all of them may use
+   * Swarm mode (session/swarm.ts): how many workers are busy at once (default 4), and the tokens all of them may use
    * together in a conversation (input not read from the cache, and output; default no limit). User file only.
    */
-  team?: { workers?: number; tokens?: number };
+  swarm?: { workers?: number; tokens?: number };
   /** Compaction: `auto` (default true) compacts before a request past the window less `reserveTokens`. */
   compaction?: { auto?: boolean; reserveTokens?: number };
 }
@@ -102,7 +102,7 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
             : (k === "exempt" || k === "resetAfter") && Array.isArray(x) && x.every((n) => typeof n === "string"),
       )),
   shell: (v) => typeof v === "string" && v.trim().length > 0,
-  team: (v) =>
+  swarm: (v) =>
     isObject(v) &&
     Object.entries(v).every(([k, x]) =>
       k === "workers"
@@ -154,7 +154,7 @@ export function loadConfig(home: string, cwd: string, warn: (msg: string) => voi
   const project = readConfig(projectConfigFile(cwd), warn);
   // A project's file can't point the user's keys elsewhere, lift the protection of its own config, or pick
   // the program every command runs through, or spend more of the user's tokens at once.
-  for (const key of ["providers", "protectedPaths", "shell", "team"] as const)
+  for (const key of ["providers", "protectedPaths", "shell", "swarm"] as const)
     if (project[key]) {
       warn(`${projectConfigFile(cwd)}: "${key}" is only read from ${userConfigFile(home)}, ignored`);
       delete project[key];

@@ -50,13 +50,13 @@ path in `agent`, between `subagent_start` and `subagent_end`.
 
 `--tools` and the `core` [preset](configuration.md#presets) turn sub-agents off (the `agent` tool is only added to the default tools of the `code` preset).
 
-## Team mode
+## Swarm mode
 
-In team mode the main agent leads and gives parts of the task to workers that run beside it. You turn it on, with
-`/team <task>` or `pure --team "<task>"`; the model never does.
+In swarm mode the main agent leads and gives parts of the task to workers that run beside it. You turn it on, with
+`/swarm <task>` or `pure --swarm "<task>"`; the model never does.
 
 ```
-pure --team -y "fix the failing tests, one worker per module"
+pure --swarm -y "fix the failing tests, one worker per module"
 ```
 
 The lead's `agent` tool then starts a worker and returns at once, and it gets two more tools:
@@ -68,8 +68,8 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
 | `stop` | Stop a worker's task |
 
 - **Workers are processes.** Each is a `pure` of its own, on the session's model and effort, with its own saved
-  conversation in `<session>.team/` beside the session's log. In a later session on the same conversation
-  (`pure -c --team`), the lead can still write to them; without `--team` it is told that team mode is off. With
+  conversation in `<session>.swarm/` beside the session's log. In a later session on the same conversation
+  (`pure -c --swarm`), the lead can still write to them; without `--swarm` it is told that swarm mode is off. With
   `--no-session` the workers' conversations are in a temporary folder, removed at the end.
 - **Results come to the lead.** A worker's last message reaches it as a notice. The lead's task stays open while a
   worker is busy. A message you send while the lead only waits reaches it at once.
@@ -85,10 +85,10 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
 
 | Limit | Value |
 |---|---|
-| Busy workers | 4; a start past it is refused, not queued. `team.workers` in [the settings](configuration.md) |
-| Tokens of all workers in a conversation | None unless you set `team.tokens`. Counts input not read from the cache, and output; at the limit, workers stop and no more start. Needs a provider that reports token usage |
+| Busy workers | 4; a start past it is refused, not queued. `swarm.workers` in [the settings](configuration.md) |
+| Tokens of all workers in a conversation | None unless you set `swarm.tokens`. Counts input not read from the cache, and output; at the limit, workers stop and no more start. Needs a provider that reports token usage |
 | Failures in a row | After 3, a worker is not started again |
 | Depth | Workers can't start sub-agents or ask you questions |
 
-When the task ends, a table lists each worker's turns and tokens (`/team` shows it any time). A worker connects to
+When the task ends, a table lists each worker's turns and tokens (`/swarm` shows it any time). A worker connects to
 your MCP servers itself. Its tools don't include `ask_user`.

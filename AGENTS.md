@@ -67,7 +67,7 @@ code                ← core, ai, tui, mcp
 - `node:test`, one test file per module: `packages/<pkg>/test/<module>.test.mjs`. Tests that span packages
   live in the root `test/`.
 - **Two kinds of proof.** A scripted model shows that the code is right; only a real one shows that the feature
-  works. A change to what the model sees or does (prompts, tools, the loop, providers, sub-agents, team mode) needs
+  works. A change to what the model sees or does (prompts, tools, the loop, providers, sub-agents, swarm mode) needs
   a real run before it merges: `npm run test:live`, or `pure` on a task that uses the change. Say in the pull
   request what ran, on which model, and what came out. The one exception: CONTRIBUTING.md, when the provider is down.
 - **Scripted tests are for what a real run can't show on demand**: error paths, races, limits, permissions, parsing,

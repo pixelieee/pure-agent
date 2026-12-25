@@ -15,7 +15,7 @@ import type { SkillsResult } from "../config/skills.js";
 
 export type ModeName = "rpc" | "json" | "pretty";
 
-/** Decides a write/exec call, as core's CanUseTool does. `from`: the team worker that made it; absent for the session's own. */
+/** Decides a write/exec call, as core's CanUseTool does. `from`: the swarm worker that made it; absent for the session's own. */
 export type Approve = (
   call: ToolCall,
   tool: Pick<Tool, "name" | "permission">,
@@ -47,8 +47,8 @@ export interface ModeContext {
   approve: Approve;
   /** Who answers ask_user's questions in this mode (the tool is listed only where someone can). */
   askUser: AskUser;
-  /** Tells the user that a team worker ended; the TUI shows it, the other modes print the worker's events. */
-  teamNote: (text: string) => void;
+  /** Tells the user that a swarm worker ended; the TUI shows it, the other modes print the worker's events. */
+  swarmNote: (text: string) => void;
   /** Human-readable output for the plain modes. */
   renderer: PrettyRenderer;
   /** The plain line prompt, made on first use. */
