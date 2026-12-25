@@ -22,11 +22,8 @@ export const credentialsFile = (home: string) => path.join(home, "credentials.js
 /** What the credentials file may set: the providers' keys, and *_API_KEY and *_BASE_URL variables (/provider). */
 const SAVED = /^[A-Z][A-Z0-9_]*_(API_KEY|BASE_URL)$/;
 
-/**
- * Put saved keys (and endpoints) into `env` where it has none; the environment always wins.
- * `extra` allows custom `keyEnv` names declared in the user's config.
- */
-export function loadCredentials(home: string, env: Record<string, string | undefined>, extra?: Iterable<string>): void {
+/** Put saved keys (and endpoints) into `env` where it has none; the environment always wins. */
+export function loadCredentials(home: string, env: Record<string, string | undefined>): void {
   let saved: unknown;
   try {
     saved = JSON.parse(fs.readFileSync(credentialsFile(home), "utf8"));
@@ -34,9 +31,7 @@ export function loadCredentials(home: string, env: Record<string, string | undef
     return;
   }
   if (!saved || typeof saved !== "object") return;
-  const allowed = new Set(extra);
-  for (const [name, v] of Object.entries(saved))
-    if ((SAVED.test(name) || allowed.has(name)) && typeof v === "string" && v && !env[name]) env[name] = v;
+  for (const [name, v] of Object.entries(saved)) if (SAVED.test(name) && typeof v === "string" && v && !env[name]) env[name] = v;
 }
 
 /** Save one key, readable only by the user (0600; on Windows the file sits in the user's profile). */

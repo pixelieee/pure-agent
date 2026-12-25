@@ -481,7 +481,7 @@ export class AgentSession {
     return this.sessionOnly.size > 0;
   }
 
-  /** Refresh after setup. Lists fetched with a session-only key or endpoint stay out of the disk cache. */
+  /** Refresh after setup. While any provider has session-only settings, no list goes to the disk cache: others may share its key. */
   forgetModels(name: string, save: boolean): void {
     if (save) this.sessionOnly.delete(name);
     else this.sessionOnly.add(name);
@@ -498,6 +498,7 @@ export class AgentSession {
   models(): Promise<ModelEntry[]> {
     if (this.catalog) return this.catalog;
     const gen = this.catalogGeneration;
+    const temporary = this.hasTemporaryProvider;
     const custom = Object.keys(this.providers ?? {}).filter((n) => hasKey(n, this.env, this.providers));
     const names = [this.providerName, ...["openai", ...custom].filter((n) => n !== this.providerName)];
     const cache = readModelCache(this.modelCache);
@@ -507,7 +508,6 @@ export class AgentSession {
     const lists: ModelEntry[][] = names.map((name) => cache[cacheKey(name, this.env, this.providers)] ?? []);
     const each = names.map(async (name, i) => {
       const key = cacheKey(name, this.env, this.providers);
-      const temporary = this.sessionOnly.has(name === "openai-compatible" ? "openai" : name);
       try {
         const p = name === this.providerName ? this.agent.provider : createProvider(name, this.env, this.providers);
         const list = ((await p?.listModels?.(AbortSignal.timeout(15_000))) ?? []).map((m): ModelEntry => ({ ...m, provider: name }));
@@ -521,7 +521,8 @@ export class AgentSession {
       }
     });
     const publish = (complete: boolean) => {
-      if (gen !== this.catalogGeneration) return this.known;
+      // Setup finished meanwhile: whoever still waits gets the new lists.
+      if (gen !== this.catalogGeneration) return complete ? this.known : this.models();
       this.known = lists.flat();
       if (complete) this.catalog = Promise.resolve(this.known);
       return this.known;

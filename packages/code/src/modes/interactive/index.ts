@@ -22,7 +22,7 @@ import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel, tilde } from "../../commands/shared.js";
 import { parseLine } from "../../commands/parse.js";
-import { credentialsFile, KEY_VARS, loadCredentials, saveCredential } from "../../config/credentials.js";
+import { credentialsFile, KEY_VARS, saveCredential } from "../../config/credentials.js";
 import { tokens } from "../../config/providers.js";
 import { apiHost } from "../../config/endpoint.js";
 import { pureHome } from "../../config/paths.js";
@@ -278,105 +278,32 @@ export function applySessionModel(ctx: Pick<ModeContext, "session">, spec: strin
   return lines;
 }
 
-// A later save must migrate disk-only peers from the environment before the first temporary edit.
-const beforeTemporaryOpenAI = new WeakMap<Env, Env>();
-// A peer moved in memory still needs its key copied when its new variable is first saved.
-const migratedKeys = new WeakMap<Env, Set<string>>();
-
-type SetupField = "key" | "baseURL" | "spec";
-const unsavedFields = new WeakMap<Env, Map<string, Set<SetupField>>>();
-
-/** Track partial saves and report whether model lists may now go to disk. */
-function trackProviderEdit(env: Env, r: ProviderSetup): boolean {
-  const byProvider = unsavedFields.get(env) ?? new Map<string, Set<SetupField>>();
-  const fields = byProvider.get(r.name) ?? new Set<SetupField>();
-  const update = (field: SetupField) => (r.save ? fields.delete(field) : fields.add(field));
-  if (r.key) update("key");
-  if (r.baseURL) update("baseURL");
-  if (!r.builtin && r.api) update("spec");
-  if (fields.size) {
-    byProvider.set(r.name, fields);
-    unsavedFields.set(env, byProvider);
-  } else byProvider.delete(r.name);
-  return r.save && !fields.size;
-}
-
-/** Move shared keys before replacing OpenAI's. Session and saved providers can differ. */
-function isolateOpenAIKey(home: string, env: Env, providers: CustomProviders, save: boolean, forgetModels?: (name: string, save: boolean) => void) {
-  const original = beforeTemporaryOpenAI.get(env) ?? env;
-  const configured = readConfig(userConfigFile(home)).providers;
-  const saved = save ? configured : undefined;
-  const keys = [...Object.values(providers), ...Object.values(configured ?? {})].flatMap((p) => (p.keyEnv ? [p.keyEnv] : []));
-  if (!save && original === env) {
-    const snapshot: Env = {};
-    // Let the environment decide whether different spellings refer to the same key.
-    for (const key of [KEY_VARS.openai, ...keys]) {
-      if (key.toUpperCase() === KEY_VARS.openai && env[key] !== undefined) snapshot[key] = env[key];
-    }
-    beforeTemporaryOpenAI.set(env, snapshot);
-  }
-  const disk: Env = {};
-  if (saved) loadCredentials(home, disk, keys);
-  const taken = [...keys, ...Object.keys(env), ...Object.keys(disk)];
-  const sharedKey = (p?: CustomProvider) => (p?.keyEnv?.toUpperCase() === KEY_VARS.openai ? p.keyEnv : undefined);
-  const updated = new Map<string, string>();
-  for (const name of Object.keys({ ...saved, ...providers })) {
-    const live = sharedKey(providers[name]);
-    const stored = sharedKey(saved?.[name]);
-    if (!live && !stored) continue;
-    const current = providers[name]?.keyEnv;
-    const keyEnv = current && migratedKeys.get(env)?.has(current) ? current : providerKeyEnv(name, taken);
-    taken.push(keyEnv);
-    if (live) {
-      const previous = original[live] ?? disk[live];
-      if (previous) env[keyEnv] = previous;
-      if (!save) {
-        const migrated = migratedKeys.get(env) ?? new Set<string>();
-        migrated.add(keyEnv);
-        migratedKeys.set(env, migrated);
-      }
-      providers[name] = { ...providers[name], keyEnv };
-      if (!save) forgetModels?.(name, false);
-    }
-    if (saved && stored) {
-      const previous = disk[stored] ?? original[stored];
-      if (previous) saveCredential(home, keyEnv, previous);
-      saved[name] = { ...saved[name], keyEnv };
-      updated.set(name, keyEnv);
-    }
-  }
-  if (saved && updated.size) {
-    saveUserConfig(home, { providers: saved });
-    for (const [name, key] of updated) {
-      migratedKeys.get(env)?.delete(key);
-      // Saving the shared key does not save a peer's own temporary endpoint.
-      if (providers[name]?.keyEnv === key && !unsavedFields.get(env)?.has(name)) forgetModels?.(name, true);
-    }
-  }
-  if (save) beforeTemporaryOpenAI.delete(env);
-}
-
-/** Apply a completed /provider form: update env and providers, persist only when `r.save` is true, and activate the provider. */
+/**
+ * Apply a completed /provider form: update env and providers, persist only when `r.save` is true, and activate the
+ * provider. Saving a provider also saves what was typed for it earlier for this session only.
+ */
 export function applyProviderSetup(
   r: ProviderSetup,
   deps: {
     home: string;
     env: Env;
     providers: CustomProviders;
+    /** The variables typed in this session. The environment's own keys are never copied to disk. */
+    typed: Set<string>;
     useProvider: (name: string, save: boolean) => { lines: string[]; pick: boolean };
     forgetModels?: (name: string, save: boolean) => void;
   },
 ): { lines: string[]; pick: boolean } {
-  const { home, env, providers, useProvider, forgetModels } = deps;
+  const { home, env, providers, typed, useProvider, forgetModels } = deps;
   const vars: Record<string, string> = {};
   let spec: CustomProvider | undefined;
+  /** The variables that are this provider's alone. */
+  let own: string[] = [];
   const savedProviders = !r.builtin && r.save ? readConfig(userConfigFile(home)).providers : undefined;
   if (r.builtin) {
     if (r.baseURL) vars.OPENAI_BASE_URL = r.baseURL;
-    if (r.key) {
-      isolateOpenAIKey(home, env, providers, r.save, forgetModels);
-      vars.OPENAI_API_KEY = r.key;
-    }
+    if (r.key) vars.OPENAI_API_KEY = r.key;
+    own = ["OPENAI_BASE_URL", KEY_VARS.openai];
   } else {
     // Adding a new endpoint by API format starts fresh so an older provider's keyEnv never leaks to the new host.
     const was = r.api ? undefined : providers[r.name];
@@ -394,30 +321,24 @@ export function applyProviderSetup(
       ...(keyEnv ? { keyEnv } : {}),
       ...((r.model ?? was?.model) ? { model: r.model ?? was?.model } : {}),
     };
-    if (r.key && keyEnv) {
-      vars[keyEnv] = r.key;
-      // A later endpoint save must never copy a temporary replacement key.
-      if (!r.save) migratedKeys.get(env)?.delete(keyEnv);
-    } else if (r.save && keyEnv && migratedKeys.get(env)?.has(keyEnv) && env[keyEnv]) {
-      vars[keyEnv] = env[keyEnv];
-    }
+    if (r.key && keyEnv) vars[keyEnv] = r.key;
+    // A shared variable may hold a key typed for another provider for this session only: that one stays off disk.
+    if (keyEnv && !shared) own = [keyEnv];
     providers[r.name] = spec;
   }
+  if (r.save) for (const name of own) if (typed.has(name) && env[name]) vars[name] ??= env[name];
   Object.assign(env, vars);
+  for (const name of Object.keys(vars)) typed.add(name);
   const lines: string[] = [];
   const what = [r.baseURL || spec ? "endpoint" : "", r.key ? "key" : ""].filter(Boolean).join(" and ") || "settings";
   if (r.save) {
-    for (const [name, value] of Object.entries(vars)) {
-      saveCredential(home, name, value);
-      migratedKeys.get(env)?.delete(name);
-    }
+    for (const [name, value] of Object.entries(vars)) saveCredential(home, name, value);
     if (spec) saveUserConfig(home, { providers: { ...savedProviders, [r.name]: spec } });
     lines.push(`${r.name}: ${what} saved`);
     if (Object.keys(vars).length) lines.push(`${Object.keys(vars).join(", ")} in ${tilde(credentialsFile(home))}`);
     if (spec) lines.push(`the provider in ${tilde(userConfigFile(home))}`);
   } else lines.push(`${r.name}: ${what} set for this session only; nothing was written to disk`);
-  const cache = trackProviderEdit(env, r);
-  forgetModels?.(r.name, cache);
+  forgetModels?.(r.name, r.save);
   const used = useProvider(r.name, r.save);
   return { lines: [...lines, ...used.lines], pick: used.pick };
 }
@@ -427,6 +348,8 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
   const { session, env, opt, config, allowed } = ctx;
   /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
+  /** The key and endpoint variables typed in this session (see applyProviderSetup). */
+  const typed = new Set<string>();
   /** Switch to a provider's default model (and save the choice when `save` is true); without one, the model is still to be picked. */
   const useProvider = (name: string, save = true) => {
     const model = session.providers[name] ? session.providers[name].model : DEFAULT_MODELS[name as keyof typeof DEFAULT_MODELS];
@@ -467,8 +390,8 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         }),
       setup: async ({ provider: name, key, save: keep }) => {
         const variable = KEY_VARS[name];
-        if (name === "openai") isolateOpenAIKey(pureHome(), env, session.providers, keep, (peer, save) => session.forgetModels(peer, save));
         env[variable] = key;
+        typed.add(variable);
         const out = [];
         if (keep) {
           const file = saveCredential(pureHome(), variable, key);
@@ -479,7 +402,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         } else out.push(`${variable} is set for this session only; nothing was written to disk`);
         if (!switchModel(ctx, quiet, `${name}/${DEFAULT_MODELS[name]}`, true)) throw new Error(`cannot use ${variable}`);
         if (keep) remember(quiet, { provider: name, model: session.model });
-        session.forgetModels(name, trackProviderEdit(env, { name, builtin: true, key, save: keep }));
+        session.forgetModels(name, keep);
         return [
           ...out,
           keep
@@ -520,6 +443,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
           home: pureHome(),
           env,
           providers: session.providers,
+          typed,
           useProvider,
           forgetModels: (name, save) => session.forgetModels(name, save),
         }),

@@ -234,16 +234,4 @@ describe("first-run keys", async () => {
     assert.match(envHelp("anthropic", "win32").join("\n"), /setx ANTHROPIC_API_KEY "<your key>"[\s\S]*Then run pure again\./);
     assert.match(envHelp("openai", "linux").join("\n"), /export OPENAI_API_KEY="<your key>"/);
   });
-
-  test("loadCredentials loads the extra names it is given while still blocking others (#228)", async () => {
-    const home = path.join(tmp(), "home");
-    saveCredential(home, "RELAY_KEY", "relay-saved");
-    saveCredential(home, "NODE_OPTIONS", "--require evil");
-    const env = {};
-    loadCredentials(home, env, ["RELAY_KEY"]);
-    assert.deepEqual(env, { RELAY_KEY: "relay-saved" });
-    const withEnv = { RELAY_KEY: "from-env" };
-    loadCredentials(home, withEnv, ["RELAY_KEY"]);
-    assert.equal(withEnv.RELAY_KEY, "from-env");
-  });
 });
