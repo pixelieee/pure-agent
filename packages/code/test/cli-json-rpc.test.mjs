@@ -311,4 +311,35 @@ describe("cli: --json and --rpc", () => {
     assert.match(bad('{"type":"object","patternProperties":{}}').stderr, /patternProperties/);
     assert.equal(bad("{nope").status, 2);
   });
+
+  test("U+2028 and U+2029 in a message break no line, in or out", async () => {
+    const odd = "one\u2028two\u2029three";
+    api.reply = (b) => ({ text: JSON.stringify(b.messages).includes(odd) ? odd : "lost" });
+    const p = start(["--rpc", "-C", tmp()]);
+    p.child.stdin.write(`${JSON.stringify({ type: "prompt", content: odd })}\n`);
+    // Every line parses, though this reader ends one at those characters.
+    let m;
+    do m = await p.next();
+    while (m.event?.type !== "done" && m.type !== "error");
+    p.child.stdin.end();
+    assert.equal(m.event?.result, odd);
+    assert.equal(await p.exited, 0);
+  });
+
+  test("a client that goes away mid-task stops it, and the conversation is saved", async () => {
+    const cwd = tmp();
+    const session = path.join(cwd, "s.jsonl");
+    // It keeps writing: pure learns that the client is gone from its next line of output.
+    const wait = `node -e "setInterval(() => console.log(1), 50)"`;
+    api.reply = () => ({ tool: { id: "t1", name: "shell", input: { command: wait } } });
+    const p = start(["--rpc", "-y", "-C", cwd, "--session", session]);
+    p.child.stdin.write('{"type":"prompt","content":"go"}\n');
+    while ((await p.next()).event?.type !== "approval"); // the last event before the command's output
+    p.child.stdout.destroy();
+    p.child.stdin.destroy();
+    p.child.stdin.on("error", () => {});
+    p.child.stderr.resume();
+    assert.equal(await p.exited, 0, p.stderr());
+    assert.match(fs.readFileSync(session, "utf8"), /"go"[\s\S]*"done"/);
+  });
 });

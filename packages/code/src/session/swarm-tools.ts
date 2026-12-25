@@ -1,0 +1,59 @@
+// The lead's tools in swarm mode: `agent` starts a worker, `send` writes to one, `stop` ends its task. They take the
+// place of the in-process `agent` tool (agents.ts) while the swarm is on.
+import type { Tool } from "@pure-agent/core";
+import type { AgentDef } from "./agents.js";
+import type { Swarm } from "./swarm.js";
+
+const text = (description: string) => ({ type: "string" as const, description });
+
+/** The tools for a swarm whose workers can have these roles. */
+export function swarmTools(swarm: Swarm, roles: readonly AgentDef[]): Tool[] {
+  const agent: Tool<{ name: string; task: string; role?: string }> = {
+    name: "agent",
+    description: [
+      "Start a worker on a self-contained task. It runs beside you in its own process and starts with an empty context: put everything it needs in the task. This returns at once; the worker's final message reaches you later as a notice.",
+      "Start several in one message to have them work at the same time. When you have nothing else to do, end your turn: the next report wakes you. Never poll or sleep. Workers can't start their own, and share your directory: workers that edit at the same time need different files.",
+      "Roles:",
+      ...roles.map((r) => `- ${r.name}: ${ROLE_TEXT[r.name] ?? r.description}`),
+    ].join("\n"),
+    // Starting one needs no approval of its own: what it does is approved call by call, as yours is.
+    permission: "read",
+    spawns: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: text("A short name for the worker, such as parser or test-fixes: lowercase letters, digits, - and _"),
+        task: text("The complete task, with all the context it needs"),
+        role: { type: "string", enum: roles.map((r) => r.name), description: `Default: ${roles[0]!.name}` },
+      },
+      required: ["name", "task"],
+    },
+    run: async ({ name, task, role }, ctx) => swarm.start(name, task, role, ctx),
+  };
+  const send: Tool<{ to: string; message: string }> = {
+    name: "send",
+    description:
+      "Send a worker a message. A busy worker reads it at its next step; one that has finished goes on from its earlier work, with its context kept, and reports again.",
+    permission: "read",
+    inputSchema: {
+      type: "object",
+      properties: { to: text("The worker's name"), message: text("What to tell it") },
+      required: ["to", "message"],
+    },
+    run: async ({ to, message }, ctx) => swarm.send(to, message, ctx),
+  };
+  const stop: Tool<{ to: string }> = {
+    name: "stop",
+    description: "Stop a worker's task, when it is no longer needed or going wrong. What it changed stays, and send can start it again.",
+    permission: "read",
+    inputSchema: { type: "object", properties: { to: text("The worker's name") }, required: ["to"] },
+    run: async ({ to }) => swarm.stopWorker(to),
+  };
+  return [agent, send, stop] as Tool[];
+}
+
+/** The built-in agents' descriptions say how many run at once in-process; as workers that is different. */
+const ROLE_TEXT: Record<string, string> = {
+  general: "The same tools as you.",
+  explore: "Reads and searches the code to answer a question (where something is, how it works); can't edit files or run commands.",
+};

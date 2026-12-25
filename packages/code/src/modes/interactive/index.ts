@@ -3,21 +3,38 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DEFAULT_MODELS, fitEffort, hasKey, type CustomProvider } from "@pure-agent/ai";
+import {
+  API_NAMES,
+  apiOf,
+  createProvider,
+  DEFAULT_MODELS,
+  EFFORT_LEVELS,
+  endpointLabel,
+  fitEffort,
+  hasKey,
+  isBuiltin,
+  type CustomProvider,
+  type Effort,
+} from "@pure-agent/ai";
 import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel, tilde } from "../../commands/shared.js";
 import { parseLine } from "../../commands/parse.js";
-import { credentialsFile, KEY_VARS, saveCredential } from "../../config/credentials.js";
+import { credentialsFile, KEY_VARS } from "../../config/credentials.js";
+import { tokens } from "../../config/providers.js";
+import { apiHost } from "../../config/endpoint.js";
 import { pureHome } from "../../config/paths.js";
-import { readConfig, saveUserConfig, userConfigFile } from "../../config/settings.js";
+import { userConfigFile } from "../../config/settings.js";
 import type { ModeContext } from "../context.js";
 import { describeError } from "../errors.js";
 import { printOutput } from "../print.js";
-import { c, safe } from "../render.js";
+import { c, safe } from "../../common/terminal-text.js";
+import { swarmTable } from "../swarm-table.js";
 import { runTask } from "../task.js";
 import { Interactive, startScheme } from "./app.js";
 import { type CardExtras, printBanner } from "./banner.js";
+import { configureKey, configureProvider, type ProviderContext } from "./configure-provider.js";
+import type { ProviderSetup } from "./provider-form.js";
 import { packageVersion } from "../../version.js";
 
 /** How to come back to this conversation, printed on exit. */
@@ -128,16 +145,26 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   const { opt, env, session, compat, credentials } = ctx;
   const warn = (text: string) => ({ text, tone: "warn" as const });
   const useTui = !opt.plain && env.TERM !== "dumb";
-  // No key for any provider and none asked for: the TUI starts with the setup.
-  const firstRun = useTui && !credentials && !opt.provider && !opt.model && !env.OPENAI_API_KEY;
-  const anthropicCompat = session.effortOff;
+  // No usable provider and none asked for (with any other key or a saved provider of their own, it is not anthropic):
+  // the TUI starts with the setup.
+  const firstRun = useTui && session.providerName === "anthropic" && !credentials && !opt.provider && !opt.model;
+  /** During the first-run setup nothing is chosen yet: name no model then. Checked as the card and status line are drawn. */
+  const unset = () => firstRun && session.providerName === "anthropic" && !env.ANTHROPIC_API_KEY;
   const folder = notAProject(session.agent.executor.cwd, env);
   const header = await printBanner(
     [
       { text: "Pure Code", note: packageVersion() && `v${packageVersion()}`, tone: "title" },
       { text: "" },
       // The model without its route (the status line shows the full id), how hard it thinks, and the folder.
-      { label: "model", text: session.model.split("/").pop()!, note: anthropicCompat ? "· effort not sent" : `· effort ${session.effort}` },
+      {
+        label: "model",
+        get text() {
+          return unset() ? "no model yet" : session.model.split("/").pop()!;
+        },
+        get note() {
+          return unset() ? undefined : session.effortOff ? "· effort not sent" : `· effort ${session.effort}`;
+        },
+      },
       (() => {
         const cwd = session.agent.executor.cwd;
         const branch = gitBranch(cwd);
@@ -166,7 +193,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   ctx.interactive = true;
   void session.agent.provider.warm?.(); // connect while the user types: a cold TLS connection can take seconds
   if (!session.file && !session.id && !ctx.opt["no-session"]) session.newSession();
-  if (useTui) return runTui(ctx, firstRun, header);
+  if (useTui) return runTui(ctx, firstRun, header, unset);
   const out = printOutput(ctx);
   /** Command output on the line prompt: as printed, notes grey or yellow. */
   const lineOut: CommandOutput = {
@@ -188,8 +215,11 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
     }
     if (!line) continue;
     const parsed = parseLine(line);
-    if (parsed.kind === "prompt") await runTask(ctx, parsed.text, out);
-    else if (parsed.kind === "unknown") {
+    if (parsed.kind === "prompt") {
+      await runTask(ctx, parsed.text, out);
+      const workers = session.swarm?.summary() ?? [];
+      if (workers.length) lineOut.print(...swarmTable(workers));
+    } else if (parsed.kind === "unknown") {
       const hint = parsed.suggestion ? `did you mean /${parsed.suggestion}?` : "/help lists the commands";
       console.log(`${c.yellow(`unknown command ${safe(parsed.word)}`)} ${c.gray(`— ${hint} · //${safe(parsed.word.slice(1))} sends it as text`)}`);
     } else if (!(await runCommand(ctx, lineOut, parsed.name, parsed.arg))) break;
@@ -200,99 +230,172 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   process.exit(0);
 }
 
+/** Why an endpoint being added gave no model list, and which field to look at. Names no URL. */
+export function listProblem(err: unknown): string {
+  const status = (err as { status?: number })?.status;
+  if (status === 401 || status === 403) return `the endpoint refused the key (${status}); esc goes back to it`;
+  if (status === 404) return "no model list at this address (404); esc goes back to check the base URL, or type an id";
+  if (status) return `the endpoint could not list its models (HTTP ${status})`;
+  return "no usable answer from this address; esc goes back to check the base URL, or type an id";
+}
+
+/** Switch model and optional effort for the current session only, without writing config.json. */
+export function applySessionModel(ctx: Pick<ModeContext, "session">, spec: string, level?: string): string[] {
+  const lines: string[] = [];
+  const out: CommandOutput = { print: (...l) => void lines.push(...l.join("\n").split("\n")), note: () => {} };
+  if (/\s/.test(spec)) {
+    out.print(c.red("a model id has no spaces"));
+    return lines;
+  }
+  if (!switchModel(ctx, out, spec)) return lines;
+  const { session } = ctx;
+  if (level && !session.effortOff && level !== session.effort && EFFORT_LEVELS.includes(level as Effort)) {
+    const levels = session.modelInfo()?.efforts;
+    const used = session.setEffort(level as Effort);
+    if (used !== level && levels) out.print(c.gray(`${session.model} takes ${levels.join(", ")}: using ${used}`));
+  }
+  lines.push(`using ${session.label} (${session.effort}) for this session only`);
+  return lines;
+}
+
+/** Apply a completed /provider form (see configureProvider) and switch to the provider. */
+export function applyProviderSetup(
+  r: ProviderSetup,
+  deps: ProviderContext & {
+    useProvider: (name: string, save: boolean) => { lines: string[]; pick: boolean };
+    forgetModels?: (name: string, save: boolean) => void;
+  },
+): { lines: string[]; pick: boolean } {
+  const { lines, saved } = configureProvider(r, deps);
+  deps.forgetModels?.(r.name, saved);
+  const used = deps.useProvider(r.name, saved);
+  return { lines: [...lines, ...used.lines], pick: used.pick };
+}
+
 /** The interactive session on the TUI (see app.ts). */
-async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[]): Promise<never> {
-  const { session, env, opt, config, allowed } = ctx;
+async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[], unset = () => false): Promise<never> {
+  const { session, env, shell, opt, config, allowed } = ctx;
   /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
+  /** The key and endpoint variables typed in this session (see ProviderContext). */
+  const typed = new Set<string>();
+  /** Switch to a provider's default model (and save the choice when `save` is true); without one, the model is still to be picked. */
+  const useProvider = (name: string, save = true) => {
+    const model = session.providers[name] ? session.providers[name].model : DEFAULT_MODELS[name as keyof typeof DEFAULT_MODELS];
+    if (!model) {
+      // Refresh the active client before listing models when its key or endpoint just changed.
+      if (name === session.providerName) session.switchModel(session.label, true);
+      return { lines: [`${name}: now pick its model`], pick: true };
+    }
+    if (!switchModel(ctx, quiet, `${name}/${model}`, true)) throw new Error(`cannot use ${name}`);
+    if (save) remember(quiet, { provider: name, model: session.model });
+    return { lines: [`using ${session.label}; /model picks another`], pick: false };
+  };
   const ui = new Interactive(
     {
       start: (content) => {
         const run = session.stream(content);
         ctx.current = run;
-        const save = () => session.save();
+        const save = () => {
+          session.save();
+          // Under the task's footer, once the UI has drawn its end.
+          const done = session.swarm?.summary() ?? [];
+          if (done.length) setImmediate(() => ui.inform(swarmTable(done)));
+        };
         run.result.then(save, save).finally(() => ctx.current === run && (ctx.current = null));
         return run;
       },
       info: () => ({
-        model: session.label,
-        effort: session.effortOff ? undefined : fitEffort(session.effort, session.modelInfo()?.efforts),
+        model: unset() ? "no model yet" : session.label,
+        effort: session.effortOff || unset() ? undefined : fitEffort(session.effort, session.modelInfo()?.efforts),
         contextWindow: session.modelInfo()?.contextWindow,
         usage: session.agent.contextUsage(),
       }),
-      models: () => session.models(),
+      // Each provider's heading says which API format it speaks, and a built-in one's where its requests go.
+      models: async () =>
+        (await session.models()).map((m) => {
+          const where = isBuiltin(m.provider) ? (endpointLabel(m.provider, env) ?? apiHost(env)) : undefined;
+          return { ...m, group: [m.provider, API_NAMES[apiOf(m.provider, session.providers)], where].filter(Boolean).join(" · ") };
+        }),
       setup: async ({ provider: name, key, save: keep }) => {
-        const variable = KEY_VARS[name];
-        env[variable] = key;
-        const out = [];
-        if (keep) {
-          const file = saveCredential(pureHome(), variable, key);
-          out.push(
-            `saved ${variable} to ${tilde(file)}` +
-              (process.platform === "win32" ? " (in your user profile)" : " with permissions 0600, so only you can read it"),
-          );
-        } else out.push(`${variable} is set for this session only; nothing was written to disk`);
-        if (!switchModel(ctx, quiet, `${name}/${DEFAULT_MODELS[name]}`, true)) throw new Error(`cannot use ${variable}`);
-        remember(quiet, { provider: name, model: session.model });
-        session.forgetModels();
-        return [...out, `provider ${name} saved to ${tilde(userConfigFile(pureHome()))}; now pick the default model`];
+        const out = configureKey(name, key, keep, { home: pureHome(), shell, env, typed });
+        if (!switchModel(ctx, quiet, `${name}/${DEFAULT_MODELS[name]}`, true)) throw new Error(`cannot use ${KEY_VARS[name]}`);
+        if (keep) remember(quiet, { provider: name, model: session.model });
+        session.forgetModels(name, keep);
+        return [
+          ...out,
+          keep
+            ? `provider ${name} saved to ${tilde(userConfigFile(pureHome()))}; now pick the default model`
+            : `using ${session.label}; now pick a model`,
+        ];
       },
-      saveView: (view) => remember(quiet, view),
+      saveView: (view) => {
+        if (!session.hasTemporaryProvider) remember(quiet, view);
+      },
       providers: () => ({
         list: [
-          { name: "openai", label: "OpenAI", builtin: true, keySet: hasKey("openai", env), ownURL: !!env.OPENAI_BASE_URL },
           ...Object.keys(session.providers).map((name) => ({
             name,
-            label: name,
+            api: apiOf(name, session.providers),
             builtin: false,
             keySet: hasKey(name, env, session.providers),
             ownURL: true,
           })),
+          // The one OPENAI_API_KEY makes; without the key there is nothing to list.
+          ...(hasKey("openai", env)
+            ? [
+                {
+                  name: "openai",
+                  api: apiOf("openai"),
+                  where: endpointLabel("openai", env),
+                  builtin: true,
+                  keySet: true,
+                  ownURL: !!env.OPENAI_BASE_URL,
+                },
+              ]
+            : []),
         ],
         credentialsFile: tilde(credentialsFile(pureHome())),
       }),
-      configureProvider: async (r) => {
-        const home = pureHome();
-        const vars: Record<string, string> = {};
-        let spec: CustomProvider | undefined;
-        if (r.builtin) {
-          if (r.baseURL) vars.OPENAI_BASE_URL = r.baseURL;
-          if (r.key) vars.OPENAI_API_KEY = r.key;
-        } else {
-          const was = session.providers[r.name];
-          const keyEnv = was?.keyEnv ?? (r.key ? `${r.name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY` : undefined);
-          spec = {
-            api: r.api ?? was?.api ?? "chat",
-            baseURL: r.baseURL ?? was?.baseURL ?? "",
-            ...(keyEnv ? { keyEnv } : {}),
-            ...((r.model ?? was?.model) ? { model: r.model ?? was?.model } : {}),
-          };
-          if (r.key && keyEnv) vars[keyEnv] = r.key;
-          session.providers[r.name] = spec;
+      configureProvider: async (r) =>
+        applyProviderSetup(r, {
+          home: pureHome(),
+          shell,
+          env,
+          providers: session.providers,
+          typed,
+          useProvider,
+          forgetModels: (name, save) => session.forgetModels(name, save),
+        }),
+      useProvider: async (name) => useProvider(name, !session.hasTemporaryProvider),
+      setSessionModel: async (spec, level) => applySessionModel(ctx, spec, level),
+      endpointModels: async ({ name, api, baseURL, key }, signal) => {
+        try {
+          const spec: CustomProvider = { api, baseURL, ...(key ? { keyEnv: "KEY" } : {}) };
+          const provider = createProvider(name, { KEY: key }, { [name]: spec })!;
+          const models = (await provider.listModels?.(AbortSignal.any([signal, AbortSignal.timeout(15_000)]))) ?? [];
+          return { models: models.map((m) => ({ ...m, provider: name, group: `${name} · ${API_NAMES[api]}` })) };
+        } catch (err) {
+          return { models: [], problem: listProblem(err) };
         }
-        Object.assign(env, vars);
-        const lines: string[] = [];
-        const what = [r.baseURL || spec ? "endpoint" : "", r.key ? "key" : ""].filter(Boolean).join(" and ") || "settings";
-        if (r.save) {
-          for (const [name, value] of Object.entries(vars)) saveCredential(home, name, value);
-          if (spec) saveUserConfig(home, { providers: { ...readConfig(userConfigFile(home)).providers, [r.name]: spec } });
-          lines.push(
-            `${r.name}: ${what} saved` +
-              (Object.keys(vars).length ? ` · ${Object.keys(vars).join(", ")} in ${tilde(credentialsFile(home))}` : "") +
-              (spec ? ` · the provider in ${tilde(userConfigFile(home))}` : ""),
-          );
-        } else lines.push(`${r.name}: ${what} set for this session only; nothing was written to disk`);
-        session.forgetModels();
-        const model = spec ? spec.model : DEFAULT_MODELS[r.name as keyof typeof DEFAULT_MODELS];
-        if (!model) return { lines: [...lines, "now pick its model"], pick: true };
-        if (!switchModel(ctx, quiet, `${r.name}/${model}`, true)) throw new Error(`cannot use ${r.name}`);
-        remember(quiet, { provider: r.name, model: session.model });
-        return { lines: [...lines, `using ${session.label}; /model picks another`], pick: false };
       },
       efforts: () => (session.effortOff ? undefined : session.modelInfo()?.efforts),
       command: (name, arg, out) => runCommand(ctx, out, name, arg),
       aside: (question, opts) => session.aside(question, opts),
       lastAside: () => session.lastAside,
+      startSwarm: () => void session.startSwarm(),
+      swarm: () => {
+        const { swarm } = session;
+        if (!swarm) return undefined;
+        const workers = swarm
+          .list()
+          .filter((x) => x.state === "working")
+          .map((x) => {
+            const used = x.usage.inputTokens + x.usage.cacheWriteTokens + x.usage.outputTokens;
+            return { name: x.name, doing: `${safe(x.doing ?? "thinking")} · ${x.turns} turn${x.turns === 1 ? "" : "s"} · ${tokens(used)} tokens` };
+          });
+        return { workers, waiting: swarm.awaited.length > 0 };
+      },
       sessions: () => ({
         list: session.store.list().map((m) => ({ id: m.id, updated: m.updated, firstPrompt: m.title, turns: m.turns, model: m.model })),
         current: session.id ?? undefined,
@@ -334,6 +437,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
     },
   );
   ctx.approve = (call, tool, _signal, opts) => ui.gate(tool.permission, call, opts?.ask);
+  ctx.swarmNote = (text) => ui.inform([safe(text)]);
   ctx.askUser = () => "client";
   // Save notices go to the transcript while the TUI is up, and back to stderr once it is gone.
   const toStderr = session.notify;
@@ -341,6 +445,9 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
   void session.models();
   await ui.start();
   session.notify = toStderr;
+  // Quit in the middle of a task: it was interrupted, and is saved when it ends. Not for ever: a tool may ignore it.
+  const ending = ctx.current?.result.catch(() => {});
+  if (ending) await Promise.race([ending, new Promise((r) => setTimeout(r, 15_000))]);
   await session.end("exit");
   farewell(ctx);
   process.exit(0);

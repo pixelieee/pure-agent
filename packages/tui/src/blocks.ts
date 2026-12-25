@@ -359,8 +359,13 @@ function describe(card: ToolCardData): { verb: string; target: string; diff?: Di
       };
     }
     default: {
-      const key = ["command", "path", "pattern", "task", "query"].find((k) => str(o, k));
-      return { verb: card.name, target: key ? str(o, key) : JSON.stringify(card.input ?? {}), detail: done ? lines(out) : [], note: "" };
+      // send and stop, to a swarm's worker; not any tool that has such a field among others.
+      const swarm = str(o, "to") && Object.keys(o).every((k) => k === "to" || k === "message") ? ["message", "to"] : [];
+      const key = ["command", "path", "pattern", "task", ...swarm, "query"].find((k) => str(o, k));
+      // The worker, before its task or the message to it.
+      const who = key === "task" ? str(o, "name") : key === "message" ? str(o, "to") : "";
+      const target = key ? (who ? `${who}: ` : "") + str(o, key) : JSON.stringify(card.input ?? {});
+      return { verb: card.name, target, detail: done ? lines(out) : [], note: "" };
     }
   }
 }

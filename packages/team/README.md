@@ -31,9 +31,9 @@ for (const r of results) console.log(r.result);
 | Function | What it does |
 |---|---|
 | `team(lead, members, overrides?)` | A fork of `lead` that has each member as a tool (`asTool`). The model decides whom to call; calls to read-only members in the same turn run in parallel |
-| `parallel(agent, tasks, { signal?, onEvent? })` | Each task in its own fork, at once. Results keep the task order. If one fails, the others are stopped before the error is thrown |
+| `parallel(agent, tasks, { signal?, onEvent?, maxConcurrent? })` | Each task in its own fork, at most `maxConcurrent` (4) at once. Results keep the task order. If one fails, the others are stopped before the error is thrown |
 | `pipeline(steps, input, { signal?, onEvent? })` | Steps in sequence; each builds its task from the previous result. Stops after a step that did not end with `end_turn` |
-| `race(agents, task, { signal?, onEvent? })` | Several agents on one task; the first to finish normally wins and the others are stopped. Returns `{ winner, result }` |
+| `race(agents, task, { signal?, onEvent?, maxConcurrent? })` | Several agents on one task, at most `maxConcurrent` (4) at once; the first to finish normally wins and the others are stopped. With more agents than that, the rest start only when one stops without winning; `Infinity` starts all. Returns `{ winner, result }` |
 | `review(worker, reviewer, task, { rounds?, signal?, onEvent? })` | The worker does the task; the reviewer answers `APPROVED` or gives feedback; the worker addresses it, up to `rounds` (3) times. Returns `{ approved, rounds, result }` |
 | `Member` | `{ name, description, agent }` for `team` |
 

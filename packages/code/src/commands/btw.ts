@@ -1,6 +1,6 @@
 // /btw <question>: a side question answered from the conversation so far, on the warm cache and without tools,
 // while the main task goes on. Nothing is saved. A bare /btw shows the last answer again.
-import { c } from "../modes/render.js";
+import { c } from "../common/terminal-text.js";
 import type { SlashCommand } from "./types.js";
 
 export const btw: SlashCommand = {

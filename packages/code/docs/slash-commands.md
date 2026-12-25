@@ -31,9 +31,9 @@ A command that waits says so ("/model waits for the task to finish"); press Esc 
 
 ## /model
 
-With no argument, the TUI opens the model picker. It lists the models of the current provider, and of OpenAI
-and OpenAI when their keys are set, grouped by provider and family, with the context window and effort
-levels of each. The current model is selected. Left and Right set the effort for the chosen model. You
+With no argument, the TUI opens the model picker. It lists the models of the current provider, of your own
+providers and of `openai` when their keys are set, grouped by provider and family, with the context window and
+effort levels of each. A provider's heading says which API format it speaks. The current model is selected. Left and Right set the effort for the chosen model. You
 can also type an id that is not listed. In `--plain` mode, `/model` prints the same list.
 
 With an argument:
@@ -47,7 +47,8 @@ With an argument:
 - The conversation is kept. The new model answers from the next task.
 - Switching provider needs that provider's key. Otherwise pure says which variable is missing and keeps the
   current model.
-- The choice becomes the default: pure writes the provider and model to `~/.pure/config.json`.
+- The choice becomes the default: pure writes the provider and model to `~/.pure/config.json`,
+  unless a provider has [settings for this session only](providers-and-models.md).
 
 See [Providers and models](providers-and-models.md).
 
@@ -63,33 +64,46 @@ With an argument, one of `minimal`, `low`, `medium`, `high`, `xhigh`, `max`:
 ```
 
 If the model lists the levels it takes and `level` is not one of them, pure uses the highest level below
-it, else the lowest the model takes, and says so. The choice is written to `~/.pure/config.json`.
+it, else the lowest the model takes, and says so. The choice is written to `~/.pure/config.json`,
+unless a provider has [settings for this session only](providers-and-models.md).
 
 With an Anthropic-compatible endpoint in compatible mode, effort is not sent; the picker and `/status` say
 so.
 
 ## /provider
 
-Lists OpenAI and your own providers, each with whether its key is set and whether it uses
-its own endpoint (never the URL or the key). Pick one to set its base URL and key, or **Add a provider…** for
-a name, an API (Chat Completions, Responses or Anthropic Messages), a base URL, a key and a default model.
-One field at a time; Enter on an empty field keeps what is there, Esc goes back a step.
+Lists your providers, each with the API format it speaks and whether its key is set (never the URL or the
+key); `openai` is among them while `OPENAI_API_KEY` is set. Pick one to set its base URL and key. Below them,
+pick an API format (OpenAI Chat Completions, OpenAI Responses or Anthropic Messages) to add an endpoint that
+speaks it: a name of your choice, a base URL, a key, and a default model picked from the list the endpoint
+gives (typed only when it gives none; pure then says why).
+One field at a time; Enter on an empty field keeps what is there, Esc goes back a step. A new provider can't take
+the name of one you have or of a built-in one, in any case: pick the existing one in the list to change it. When you
+give an existing provider a new base URL and keep its key, that key goes to the new URL; the key step says so.
 
 The key is typed or pasted hidden: it is never drawn, never goes into the prompt history, the transcript or
 the session log. The last step asks where to keep it:
 
 - **Save it**: keys and a built-in provider's endpoint go to `~/.pure/credentials.json` (private to you), a
-  new provider to `providers` in `~/.pure/config.json` with `keyEnv` set to `<NAME>_API_KEY`.
-- **This session only**: nothing is written to disk.
+  new provider to `providers` in `~/.pure/config.json` with `keyEnv` set to `<NAME>_API_KEY` (`my-api` gives `MY_API_KEY`).
+  When that variable is taken by a built-in or another provider, or set in your environment, pure picks another:
+  `openai-api` gives `OPENAI_API_API_KEY`. A key typed for a provider whose own `keyEnv` is shared, does not end in
+  `_API_KEY`, or is set in your environment moves to such a variable too, and `keyEnv` changes with it.
+  Your environment still wins over what you save for `openai`; pure says so when that is the case.
+  `openai`'s endpoint and key are saved together. If you change only the endpoint and the key comes from your
+  environment, the endpoint is set for this session only: pure does not copy your key to disk unasked.
+- **This session only**: nothing is written to `config.json` or `credentials.json`, and the default provider and model
+  you saved stay. If you later choose **Save it** for that provider, the key and URL you typed are saved with it.
 
 pure then switches to that provider (its default model, or the model picker when it has none). The
-environment still wins over the saved file. In `--plain` mode, `/provider` says where to set them instead.
+environment still wins over the saved file, and a saved endpoint is used only with the key it was saved with (see
+[Keys and logs](permissions-and-security.md#keys-and-logs)). In `--plain` mode, `/provider` says where to set them instead.
 
 ## /view
 
 `/view` opens a picker like the effort row: ↑↓ choose the setting, ←→ its value, Enter applies them all,
 Esc leaves them as they were. Changes apply at once, also while a task runs, and are saved in
-`~/.pure/config.json`.
+`~/.pure/config.json`, unless a provider has [settings for this session only](providers-and-models.md).
 
 | Setting | Values |
 |---|---|
@@ -191,6 +205,17 @@ The new retry loop never ends when the server keeps returning 503.
 
 The review is added to the conversation as a notice, so the next message can say "fix the P1". It runs on the
 session's model and waits for a running task, like `/compact`.
+
+## /swarm
+
+Split a task among workers that run at the same time. See [Swarm mode](subagents.md#swarm-mode).
+
+```
+/swarm fix the failing tests, one worker per package   start the task in swarm mode
+/swarm                                                 list the workers: state, turns, tokens
+```
+
+Swarm mode stays on until `/new` or `/resume`.
 
 ## /compact
 

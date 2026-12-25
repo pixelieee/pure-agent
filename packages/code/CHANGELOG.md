@@ -8,16 +8,55 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- Swarm mode: `/swarm <task>` and `--swarm` let the agent split a task among workers that run at the same time, each
+  its own `pure` process with its own saved conversation. Workers' approvals come to you, `/swarm` lists what each one
+  used, and the `swarm` setting limits how many are busy and the tokens they may use. See
+  `docs/subagents.md#swarm-mode`.
 - A `shell` setting (user file only) picks the shell the `shell` tool runs in.
+- The first-run setup lists the providers already in the settings, to use one at once, and adds an endpoint on the
+  spot, by its API format, next to the official OpenAI and Anthropic keys. Until one is chosen, the start card and the status line say `no model yet`.
 
 ### Changed
 
+- `/provider`, the `/model` picker and `/status` say which API format each provider speaks (OpenAI Chat Completions,
+  OpenAI Responses, Anthropic Messages). `/provider` adds an endpoint by picking its format first, asks it
+  for its models to pick the default one from (it had to be typed), and lists `openai`
+  only while `OPENAI_API_KEY` is set.
 - On Windows, the `shell` tool runs Git Bash when it is installed, and Windows PowerShell only without it.
 - The `edit` tool takes several replacements in one call (see `@pure-agent/core`); the approval preview shows each
   one, clipped on its own. Hook scripts see `tool_input.edits` in place of `old_text` and `new_text`.
 
 ### Fixed
 
+- Saving a key no longer overwrites a `credentials.json` that is there but can't be read or is not valid JSON, which
+  lost every saved key: it stops with a message that names the file, and a start warns that the file is not used.
+- A saved `OPENAI_BASE_URL` is no longer combined with an `OPENAI_API_KEY` from the environment, which sent that key
+  to the saved endpoint: a saved endpoint and its key (`*_BASE_URL` and `*_API_KEY`) are used together or not at all,
+  with a line on stderr when they are not. `/provider` and the first-run setup save them together, so a key saved for
+  the default endpoint removes an old saved URL. An endpoint saved without its key by an earlier version is not used.
+- A key typed for a provider that shares its variable with another no longer replaces the other's key: the provider
+  gets a variable of its own. A late model list can no longer overwrite the catalog after provider setup (#228).
+- Saving a provider also saves the key and URL typed for it earlier for this session only. Before, the next start sent
+  an older saved key to the new endpoint, or had none (#228).
+- Choosing "This session only" in `/provider` or the first-run setup no longer writes `~/.pure/config.json`, nor do
+  later model, effort and view changes in that session. A new provider's key variable is never `OPENAI_API_KEY`,
+  `ANTHROPIC_API_KEY` or another provider's (#228).
+- `/provider` no longer replaces a provider when a new one is added under its name, which sent the stored key to the
+  new host. Names of existing and built-in providers are refused in any case (`OpenAI`).
+- A key typed in `/provider` for a provider whose `keyEnv` does not end in `_API_KEY` (`RELAY_KEY`), or is set in
+  the environment, was not used at the next start. It now gets a variable of its own, and `keyEnv` changes with it.
+  Where the environment still wins (`OPENAI_API_KEY`), `/provider` says so.
+- An approval or a question that comes up while you type no longer takes those keys as its answer: it waits until the
+  keyboard has rested for half a second.
+- Quitting in the middle of a task saves the conversation; what the task had done was lost.
+- The plain prompt's slash menu shows every command again; it had cut `/exit` off.
+- `--rpc` ends an input line at `\n` only, and `--json` and `--rpc` escape U+2028 and U+2029 in their output. Before,
+  one of those characters in a message broke its line in two, and the message was lost.
+- `--rpc` stops the task and saves the session when it finds, writing its next line, that the client is gone. It crashed
+  instead, and a running command went on.
+- Esc, `interrupt` and the 30 s connect timeout now work while a request waits for an HTTPS proxy that does not
+  answer.
+- The first-run setup no longer opens on every start when a provider of your own is saved and `OPENAI_API_KEY` is not set.
 - `/model <provider>/<id>` to another provider, and the rebuild after `/provider` or first-run setup, lost the
   notices waiting for the next turn (`/review` findings, a changed skill set), as a same-provider switch did
   before #199 (#202).

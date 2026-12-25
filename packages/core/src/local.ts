@@ -139,10 +139,56 @@ export interface Shell {
 const isPowerShell = (p: string) => /^(pwsh|powershell)(\.exe)?$/i.test(path.win32.basename(p));
 const shellAt = (p: string): Shell => ({ path: p, name: isPowerShell(p) ? "PowerShell" : "bash" });
 
-/** The first match of `where <exe>` that exists (Windows), as pi looks a program up. */
-function onPath(exe: string): string | undefined {
-  const r = spawnSync("where", [exe], { encoding: "utf8", timeout: 5000, windowsHide: true });
-  return r.status === 0 ? r.stdout.split(/\r?\n/).find((p) => p && fs.existsSync(p)) : undefined;
+/** Read a Windows env variable in any case (a plain object is not case-insensitive like process.env); empty is unset. */
+function envVar(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const direct = env[name];
+  if (direct) return direct;
+  const lower = name.toLowerCase();
+  return Object.entries(env).find(([k, v]) => k.toLowerCase() === lower && !!v)?.[1];
+}
+
+function isFile(p: string): boolean {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Split a Windows PATH on unquoted semicolons and strip quotes, so a quoted ";" never splits an entry. */
+function splitWinPath(raw: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quoted = false;
+  for (const ch of raw) {
+    if (ch === '"') quoted = !quoted;
+    else if (ch === ";" && !quoted) {
+      out.push(cur.trim());
+      cur = "";
+    } else cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+/** Fully qualified Windows path (drive letter or UNC); rejects relative and drive-root-relative ("\foo") paths. */
+const isFullWinPath = (p: string) => /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(p);
+
+/**
+ * Every matching executable on Windows PATH, in PATH order. Reading PATH directly instead of running `where`
+ * avoids searching the working directory first (a repo's own bash.exe or where.exe must not win), honors the
+ * given `env`, and returns every match so a later MSYS2/Cygwin bash is not masked by WSL's System32\bash.exe.
+ */
+function onPath(exe: string, env: NodeJS.ProcessEnv, exists: (p: string) => boolean): string[] {
+  const raw = envVar(env, "PATH");
+  if (!raw) return [];
+  const hits: string[] = [];
+  for (const dir of splitWinPath(raw)) {
+    if (!dir || !isFullWinPath(dir)) continue;
+    const candidate = path.win32.join(dir, exe);
+    if (exists(candidate)) hits.push(candidate);
+  }
+  return hits;
 }
 
 /**
@@ -153,16 +199,29 @@ function onPath(exe: string): string | undefined {
 export function findShell(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
-  lookup = onPath,
-  exists = fs.existsSync,
+  lookup?: (exe: string) => string | readonly string[] | undefined,
+  exists: (p: string) => boolean = isFile,
 ): Shell {
   if (platform !== "win32") return { path: "/bin/bash", name: "bash" };
-  const installed = [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, "Programs")]
+  const pf = envVar(env, "ProgramFiles");
+  const pf86 = envVar(env, "ProgramFiles(x86)");
+  const local = envVar(env, "LOCALAPPDATA");
+  const installed = [pf, pf86, local && path.win32.join(local, "Programs")]
     .filter((d): d is string => !!d)
     .map((d) => path.win32.join(d, "Git", "bin", "bash.exe"));
-  const wsl = (p: string) => /\\windows\\(system32|sysnative)\\bash\.exe$/i.test(p);
-  const bash = installed.find((p) => exists(p)) ?? [lookup("bash.exe")].find((p): p is string => !!p && !wsl(p));
-  return bash ? { path: bash, name: "bash" } : { path: "powershell.exe", name: "PowerShell" };
+  const rawWinRoot = envVar(env, "SystemRoot") ?? envVar(env, "windir");
+  const winRoot = rawWinRoot && path.win32.normalize(rawWinRoot).replace(/\\+$/, "").toLowerCase();
+  const wsl = (p: string) => {
+    const norm = path.win32.normalize(p).toLowerCase();
+    if (/\\windows\\(system32|sysnative)\\bash\.exe$/.test(norm)) return true;
+    return !!winRoot && (norm === `${winRoot}\\system32\\bash.exe` || norm === `${winRoot}\\sysnative\\bash.exe`);
+  };
+  const foundInstalled = installed.find((p) => exists(p));
+  if (foundInstalled) return { path: foundInstalled, name: "bash" };
+  const raw = lookup ? lookup("bash.exe") : onPath("bash.exe", env, exists);
+  const candidates = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const onEnvPath = candidates.find((p) => !!p && !wsl(p));
+  return onEnvPath ? { path: onEnvPath, name: "bash" } : { path: "powershell.exe", name: "PowerShell" };
 }
 
 let machineShell: Shell | undefined;
@@ -211,7 +270,8 @@ export class LocalExecutor implements Executor {
    */
   constructor(cwd: string = process.cwd(), options: LocalExecutorOptions = {}) {
     this.passSecrets = options.passSecrets ?? false;
-    const shell = options.shell ? shellAt(options.shell) : (machineShell ??= findShell());
+    const explicit = options.shell?.trim();
+    const shell = explicit ? shellAt(explicit) : (machineShell ??= findShell());
     this.shell = shell.name;
     this.shellPath = shell.path;
     // The native realpath, like fsp.realpath in resolve(): on Windows the JS one keeps 8.3 short

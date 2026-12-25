@@ -1,0 +1,148 @@
+// One task of a swarm worker: a `pure --rpc --worker` child process that loads the worker's session log, does the
+// task, saves the log and exits. The swarm (swarm.ts) starts one per task, so a follow-up is a new process on the
+// same log. Everything read from the child is checked here.
+import { spawn } from "node:child_process";
+import type { ChildStop, Envelope, Usage } from "@pure-agent/core";
+import { jsonLine, readLines } from "../common/json-lines.js";
+
+/** How a worker's task ended. */
+export interface WorkerEnd {
+  stop: ChildStop;
+  /** The text of its last message. */
+  text: string;
+  turns: number;
+  usage: Usage;
+  /** With stop "error": why. */
+  error?: string;
+  /** Messages sent while it worked that it ended without reading. */
+  unread: string[];
+}
+
+export interface WorkerProcess {
+  /** Add a message at the worker's next turn. */
+  steer(text: string): void;
+  /** Answer one of its approval requests. */
+  approve(id: string, allow: boolean, reason?: string): void;
+  /** Stop its task; the process saves its log and exits, or is killed after 8 seconds. */
+  stop(): void;
+  /** Settles once the process has exited; never rejects. */
+  readonly ended: Promise<WorkerEnd>;
+}
+
+export interface WorkerStart {
+  command: string;
+  args: string[];
+  env: Record<string, string | undefined>;
+  task: string;
+  /** Each event of the task, as the child numbered and named it. */
+  onEvent(env: Envelope): void;
+}
+
+/** The agent's name in the child, which its events carry. */
+export const CHILD_ROOT = "agent";
+/** Longer than a command gets to stop (5 s), so that it is not left behind; core waits 10 s for all workers. */
+const GRACE = 8_000;
+/** For the hooks at its session's end, after its task. */
+const EXIT = 120_000;
+
+const zero = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
+
+/** Start a worker on a task. */
+export function startWorker(o: WorkerStart): WorkerProcess {
+  // Detached, or it would be killed along with this process (Windows) or get its Ctrl+C (POSIX). On its own it sees
+  // its input close, stops the command it runs, and saves.
+  const child = spawn(o.command, o.args, { detached: true, windowsHide: true, env: o.env, stdio: ["pipe", "pipe", "pipe"] });
+  /** Messages sent and not yet seen in the child's log, oldest first. */
+  const unread: string[] = [];
+  let started = false;
+  let done: Pick<WorkerEnd, "stop" | "text" | "turns" | "usage"> | undefined;
+  let error: string | undefined;
+  let stderr = "";
+  let turns = 0;
+  const spent = zero();
+  let killer: NodeJS.Timeout | undefined;
+  let stopping = false;
+
+  const write = (msg: object) => {
+    if (child.stdin.writable) child.stdin.write(jsonLine(msg));
+  };
+  const killIn = (ms: number) => {
+    clearTimeout(killer);
+    killer = setTimeout(() => child.kill("SIGKILL"), ms);
+  };
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    write({ type: "interrupt" });
+    child.stdin.end();
+    killIn(GRACE);
+  };
+  const event = (env: Envelope) => {
+    const e = env.event;
+    if (env.agent === CHILD_ROOT) {
+      if (e.type === "user") {
+        if (started) unread.shift();
+        started = true;
+      } else if (e.type === "model_response") {
+        const u = e.message.usage;
+        turns++;
+        spent.inputTokens += u.input_tokens;
+        spent.outputTokens += u.output_tokens;
+        spent.cacheReadTokens += u.cache_read_input_tokens ?? 0;
+        spent.cacheWriteTokens += u.cache_creation_input_tokens ?? 0;
+      } else if (e.type === "done") {
+        done = { stop: e.stopReason, text: e.result, turns: e.turns, usage: e.usage };
+        child.stdin.end(); // it saves its log and exits
+        if (!stopping) killIn(EXIT);
+      }
+    }
+    o.onEvent(env);
+  };
+  const line = (text: string) => {
+    let msg: { type?: unknown; message?: unknown; retryable?: unknown; event?: { type?: unknown }; agent?: unknown };
+    try {
+      msg = JSON.parse(text);
+    } catch {
+      msg = {};
+    }
+    if (!msg || typeof msg !== "object" || (msg.type === undefined && msg.event === undefined)) {
+      // An event may be lost, perhaps the last one: waiting for it could take for ever.
+      error ??= "the worker wrote a line that is not an event";
+      return stop();
+    }
+    if (typeof msg.agent === "string" && typeof msg.event?.type === "string") event(msg as unknown as Envelope);
+    // A failed task says whether it may be retried. Errors about our own input lines don't, and matter only when the
+    // task was refused.
+    else if (msg.type === "error" && (!started || typeof msg.retryable === "boolean")) {
+      error = String(msg.message);
+      child.stdin.end();
+    }
+  };
+
+  child.stdin.on("error", () => {}); // it exited first; `close` says how
+  child.stderr.setEncoding("utf8").on("data", (d: string) => (stderr = (stderr + d).slice(-2_000)));
+  const read = (async () => {
+    for await (const text of readLines(child.stdout)) if (text.trim()) line(text);
+  })();
+  const ended = new Promise<WorkerEnd>((resolve) => {
+    const settle = (why: string) => {
+      clearTimeout(killer);
+      if (done) resolve({ ...done, unread });
+      else resolve({ stop: "error", text: "", turns, usage: spent, error: error ?? (stderr.trim() || why), unread });
+    };
+    child.once("error", (err) => settle(`cannot start the worker: ${err.message}`));
+    child.once("close", (code, signal) => void read.then(() => settle(`the worker's process ended early (${signal ?? `exit ${code}`})`)));
+  });
+  write({ type: "prompt", content: o.task });
+
+  return {
+    ended,
+    steer(text) {
+      unread.push(text);
+      // Not "prompt": one that arrives after the end must not start a task; it is left in `unread` instead.
+      write({ type: "steer", content: text });
+    },
+    approve: (id, allow, reason) => write({ type: "approve", id, allow, ...(reason ? { reason } : {}) }),
+    stop,
+  };
+}

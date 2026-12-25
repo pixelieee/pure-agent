@@ -63,7 +63,7 @@ import { commandHelp, parseLine } from "../../commands/parse.js";
 import { envHelp } from "../../config/credentials.js";
 import { BtwPanel, type SideAnswer } from "./btw-panel.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
-import { ProviderForm, type ProviderChoice, type ProviderSetup } from "./provider-form.js";
+import { type FormHost, ProviderForm, type ProviderChoice, type ProviderSetup } from "./provider-form.js";
 import { Setup, type SetupResult } from "./setup.js";
 
 export interface Host {
@@ -89,9 +89,19 @@ export interface Host {
   /** /provider: the providers to list, where keys are saved, and applying what the form got (lines to print; `pick`: choose a model next). */
   providers?(): { list: ProviderChoice[]; credentialsFile: string };
   configureProvider?(r: ProviderSetup): Promise<{ lines: string[]; pick: boolean }>;
+  /** The models a provider being added lists (see FormHost.models). */
+  endpointModels?: FormHost["models"];
+  /** Switch to a provider that is set up already; `pick`: it has no default model, so one is still to be picked. */
+  useProvider?(name: string): Promise<{ lines: string[]; pick: boolean }>;
+  /** Switch model (and optional effort) for this session only, without writing config.json. */
+  setSessionModel?(spec: string, effort?: string): Promise<string[]>;
   /** /btw: a side question on the conversation so far, never saved; and the last one asked. */
   aside?(question: string, opts: { signal: AbortSignal; onText: (text: string) => void }): Promise<SideAnswer>;
   lastAside?(): { question: string; answer: SideAnswer } | undefined;
+  /** /swarm: turn swarm mode on, before a task starts. Throws with a message for the user. */
+  startSwarm?(): void;
+  /** The swarm's busy workers, each with what it does now; and whether the lead has nothing to do but wait for them. */
+  swarm?(): { workers: { name: string; doing: string }[]; waiting: boolean } | undefined;
 }
 
 /** A picker shown in the input's place. */
@@ -130,6 +140,8 @@ export interface InteractiveOptions {
   scheme?: string;
   /** No key for any provider: run the first-run setup, with the pure directory it may save to. */
   firstRun?: { home: string };
+  /** How long, in ms, the keyboard must rest before a question that just came up takes keys. Default 500. */
+  settle?: number;
 }
 
 /** The status row's left while the box is idle, in place of `? for shortcuts`: what a non-default mode does. */
@@ -228,6 +240,11 @@ export class Interactive {
   private busy: { name: string; queued: string[] } | null = null;
   /** Approvals and questions waiting for the user, first come first asked. */
   private prompts: (ApprovalPrompt | QuestionPrompt)[] = [];
+  /** The question that takes keys, and since when the keyboard has rested or a new one has been in front. */
+  private asking: ApprovalPrompt | QuestionPrompt | undefined;
+  private restingSince = 0;
+  private shown: ApprovalPrompt | QuestionPrompt | undefined;
+  private readonly settle: number;
   /**
    * Messages typed while a task runs: steers (already sent to the run, shown until it delivers them)
    * and queued ones (sent together as the next task).
@@ -261,6 +278,7 @@ export class Interactive {
     const env = opts.env ?? process.env;
     const platform = opts.platform ?? process.platform;
     this.onMode = opts.onMode;
+    this.settle = opts.settle ?? 500;
     this.modes = MODES.filter((m) => m !== "yolo" || opts.yolo);
     this.mode = opts.mode ?? "ask";
     this.shell = opts.shell && (/powershell|pwsh/i.test(opts.shell) ? "ps1" : "sh");
@@ -305,7 +323,7 @@ export class Interactive {
       onUpdate: () => this.draw(),
     });
     this.header = opts.header ?? null;
-    if (opts.firstRun) this.overlay = new Setup(this.look, opts.firstRun.home, platform, (r) => void this.setupDone(r));
+    if (opts.firstRun) this.firstRunSetup(opts.firstRun.home, platform);
     this.transcript = new Transcript({
       look: this.look,
       width: () => this.width,
@@ -348,6 +366,12 @@ export class Interactive {
     const command = (call.input as { command?: unknown })?.command;
     if (call.name === "shell" && typeof command === "string" && this.rules.some((r) => ruleAllows(r, command))) return true;
     return "ask";
+  }
+
+  /** Lines from outside a command (a swarm worker ended, the swarm's table): muted, in the transcript. */
+  inform(lines: string[]): void {
+    this.transcript.print(lines.flatMap((l) => this.commandRows(l)));
+    this.draw();
   }
 
   /** Something the user should know that no command printed (a save that went elsewhere): a warning note. */
@@ -454,8 +478,17 @@ export class Interactive {
     }
     if (e.type === "approval_request") {
       if (this.mode === "plan") this.run?.run.send({ type: "approve", id: e.id, allow: false, reason: PLAN_DENIAL });
-      else this.prompts.push(new ApprovalPrompt(e, this.look, { hunks: this.transcript.hunks(e.id), shell: this.shell }));
+      else
+        this.prompts.push(
+          new ApprovalPrompt(e, this.look, {
+            hunks: this.transcript.hunks(e.id),
+            shell: this.shell,
+            ...(env.agent.includes("/") ? { from: env.agent.slice(env.agent.indexOf("/") + 1) } : {}),
+          }),
+        );
     }
+    // Settled without the user: a sub-agent or worker that asked was stopped.
+    if (e.type === "approval") this.prompts = this.prompts.filter((p) => p.request.id !== e.id);
     // Questions are asked in plan mode too: answering one changes nothing on disk.
     if (e.type === "question_request") this.prompts.push(new QuestionPrompt(e, this.look));
     this.draw();
@@ -498,7 +531,25 @@ export class Interactive {
     view: (arg) => this.view(arg),
     provider: () => this.providerForm(),
     btw: (arg) => this.btw(arg),
+    swarm: (task) => this.swarm(task),
   };
+
+  /** /swarm <task>: the task goes to the agent as typed, with swarm mode on. */
+  private swarm(task: string): boolean {
+    if (!this.host.startSwarm) return false;
+    if (this.run || this.busy) {
+      this.note("/swarm waits for the task to finish (esc interrupts it)", "warning");
+      return true;
+    }
+    try {
+      this.host.startSwarm();
+    } catch (err) {
+      this.note((err as Error).message, "warning");
+      return true;
+    }
+    this.startTask(task);
+    return true;
+  }
 
   /** /btw: the answer in a panel in the input's place, not in the transcript. False: let the command print. */
   private btw(arg: string): boolean {
@@ -568,8 +619,8 @@ export class Interactive {
     return Math.max(3, Math.min(12, this.term.rows - 12));
   }
 
-  /** /model: the model picker, once the lists are in; choosing runs /model and /effort with the choice. */
-  private async modelPicker(): Promise<void> {
+  /** /model: the model picker, once the lists are in; choosing runs /model and /effort (or switches in memory when `save` is false). */
+  private async modelPicker(save = true): Promise<void> {
     const { theme: t } = this.look;
     const loading: Overlay = {
       handle: (e) => void (e.kind === "key" && e.name === "escape" && (this.overlay = null)),
@@ -592,7 +643,16 @@ export class Interactive {
       note: models.length ? `${models.length} models` : "no list from the providers: type an id",
     });
     this.pick(picker, async ({ model, effort }) => {
-      await this.command("model", `${model.provider || provider}/${model.id}`);
+      const spec = `${model.provider || provider}/${model.id}`;
+      if (!save && this.host.setSessionModel) {
+        try {
+          this.transcript.print((await this.host.setSessionModel(spec, effort)).map((l) => "  " + this.look.theme.fg("muted", l)));
+        } catch (err) {
+          this.note(this.host.describeError(err), "warning");
+        }
+        return this.draw();
+      }
+      await this.command("model", spec);
       if (effort && this.host.info().effort !== undefined && effort !== this.host.info().effort) await this.command("effort", effort);
     });
     this.draw();
@@ -679,24 +739,46 @@ export class Interactive {
     if (this.run) return this.note("/provider waits for the task to finish (esc interrupts it)", "warning");
     const got = this.host.providers?.();
     if (!got || !this.host.configureProvider) return;
-    this.overlay = new ProviderForm(this.look, got.list, got.credentialsFile, (r) => void this.providerDone(r));
+    this.overlay = new ProviderForm(this.look, got.list, this.formHost(got.credentialsFile), (r) => void this.providerDone(r));
   }
 
-  private async providerDone(r: ProviderSetup | null): Promise<void> {
+  private formHost(credentialsFile: string): FormHost {
+    return {
+      credentialsFile,
+      models: this.host.endpointModels ?? (async () => ({ models: [] })),
+      redraw: () => this.draw(),
+    };
+  }
+
+  /** Set a provider up, or use one that is ready, by name. */
+  private async providerDone(r: ProviderSetup | string | null): Promise<void> {
     this.overlay = null;
     if (!r) return this.draw();
     try {
-      const { lines, pick } = await this.host.configureProvider!(r);
+      const { lines, pick } = await (typeof r === "string" ? this.host.useProvider!(r) : this.host.configureProvider!(r));
       this.transcript.print(lines.map((l) => "  " + this.look.theme.fg("muted", l)));
-      if (pick) await this.modelPicker();
+      if (pick) await this.modelPicker(typeof r === "string" ? true : r.save);
     } catch (err) {
       this.note(this.host.describeError(err), "warning");
     }
     this.draw();
   }
 
+  private firstRunSetup(home: string, platform: string): void {
+    const { list = [], credentialsFile = "" } = this.host.providers?.() ?? {};
+    const own = list.filter((p) => !p.builtin);
+    this.overlay = new Setup(this.look, home, platform, own, (r) => {
+      if (r?.kind !== "own") return void this.setupDone(r);
+      const { provider } = r;
+      if (typeof provider !== "string" && provider.keySet) return void this.providerDone(provider.name);
+      // The /provider form; Esc at its first step comes back here.
+      const done = (p: ProviderSetup | null) => (p ? void this.providerDone(p) : this.firstRunSetup(home, platform));
+      this.overlay = new ProviderForm(this.look, own, this.formHost(credentialsFile), done, provider);
+    });
+  }
+
   /** After the first-run setup: quit with directions, or take the key and pick the default model. */
-  private async setupDone(r: SetupResult | null): Promise<void> {
+  private async setupDone(r: Exclude<SetupResult, { kind: "own" }> | null): Promise<void> {
     this.overlay = null;
     if (!r) return this.exit();
     if (r.kind === "env") {
@@ -708,7 +790,7 @@ export class Interactive {
     } catch (err) {
       return this.note(this.host.describeError(err), "warning");
     }
-    await this.modelPicker();
+    await this.modelPicker(r.save);
   }
 
   /** Show a picker in the input's place; `done` gets the chosen value. Esc or Ctrl+C closes it. */
@@ -745,6 +827,19 @@ export class Interactive {
 
   // ---------- keys ----------
 
+  /**
+   * Whether `prompt` came up while the user was typing: a "y" meant for the input box, or for the question before,
+   * must not answer it. It takes keys once the keyboard has rested.
+   */
+  private unsettled(prompt: ApprovalPrompt | QuestionPrompt | undefined): boolean {
+    const now = Date.now();
+    const rested = now - this.restingSince;
+    this.restingSince = now;
+    if (prompt && prompt !== this.asking && rested < this.settle) return true;
+    this.asking = prompt;
+    return false;
+  }
+
   private input(e: InputEvent): void {
     if (e.kind === "reply") return;
     if (this.pager) {
@@ -759,12 +854,13 @@ export class Interactive {
       } else this.overlay.handle(e);
       return this.frames.flush();
     }
+    if (e.kind === "key" && e.ctrl && e.name === "c") return this.ctrlC();
+    if (this.unsettled(prompt)) return;
     if (e.kind === "paste") {
       if (prompt) prompt.paste(e.text);
       else this.completer.handle(e);
       return this.frames.flush();
     }
-    if (e.ctrl && e.name === "c") return this.ctrlC();
     if (prompt instanceof QuestionPrompt) {
       const a = prompt.key(e);
       if (a) this.reply(prompt, a);
@@ -855,8 +951,10 @@ export class Interactive {
     const text = r.mode === "shell" ? `Run this shell command and show me its output: ${r.text}` : r.text;
     if (!this.run || parseLine(text).kind === "command") return this.submit(text);
     if (this.historyFile) appendHistory(this.historyFile, text);
-    this.pending.push({ kind: intent === "steer" ? "steer" : "queue", text });
-    if (intent === "steer") this.run.run.send({ type: "steer", content: text });
+    // While the agent only waits for its workers, a message goes to it at once: queued, it would wait for all of them.
+    const steer = intent === "steer" || this.host.swarm?.()?.waiting === true;
+    this.pending.push({ kind: steer ? "steer" : "queue", text });
+    if (steer) this.run.run.send({ type: "steer", content: text });
   }
 
   /** True when the terminal cannot tell Ctrl+Enter from Enter (the hints show the fallbacks). */
@@ -868,6 +966,10 @@ export class Interactive {
 
   /** Ask for a frame (see Frames). */
   private draw(): void {
+    if (this.prompts[0] !== this.shown) {
+      this.shown = this.prompts[0];
+      this.restingSince = Date.now();
+    }
     if (!this.ended) this.frames.request();
   }
 
@@ -906,9 +1008,11 @@ export class Interactive {
       ? asking
         ? "Waiting for your answer"
         : "Waiting for approval"
-      : p.verb === "Sending" && now - Math.max(p.since, start) < 300
-        ? ""
-        : p.verb;
+      : this.host.swarm?.()?.waiting
+        ? "Waiting for workers"
+        : p.verb === "Sending" && now - Math.max(p.since, start) < 300
+          ? ""
+          : p.verb;
     const tokens = this.transcript.outputTokens;
     if (!verb) return phaseLine({ verb: "", ms: now - start, frame: this.frame }, this.look).replace(/ \S*$/, "");
     const paint = this.shimmering ? (v: string) => shimmer(v, now, this.look.theme) : undefined;
@@ -937,7 +1041,10 @@ export class Interactive {
       if (head.length + 10 > this.term.rows) this.commitHeader();
       else rows.unshift("", "", ...head);
     }
-    if (this.run) rows.push(this.phase(this.run.start));
+    if (this.run) {
+      rows.push(this.phase(this.run.start));
+      for (const x of this.host.swarm?.()?.workers ?? []) rows.push(t.fg("muted", truncate(`  ${g.followUp} ${x.name}: ${x.doing}`, w, g.ellipsis)));
+    }
     for (const p of this.pending) {
       const label =
         p.kind === "steer"
@@ -988,7 +1095,7 @@ export class Interactive {
           : { context: info.contextWindow && used.context ? (100 * used.context) / info.contextWindow : undefined }),
         tokens: used.total || undefined,
         // An approval prompt has its own keys; the busy ones would not apply to it.
-        keys: this.run ? (this.prompts.length ? [[]] : busyKeys(this.legacyKeys)) : undefined,
+        keys: this.run ? (this.prompts.length ? [[]] : busyKeys(this.legacyKeys, this.host.swarm?.()?.waiting)) : undefined,
         notice: Date.now() - this.exitArmed < 2000 ? "press ctrl+c again to exit" : undefined,
         hint: this.editor.mode === "shell" ? "shell command · backspace leaves shell mode" : MODE_HINT[this.mode],
       },

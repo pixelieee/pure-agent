@@ -5,8 +5,6 @@ import {
   AnthropicProvider,
   ContextOverflowError,
   DEFAULT_MODEL,
-  estimateMessages,
-  estimateTokens,
   isContextOverflow,
   type AnthropicProviderOptions,
   type JSONSchema,
@@ -15,26 +13,11 @@ import {
   type Provider,
   type ToolUseBlock,
 } from "@pure-agent/ai";
-import {
-  checkSummary,
-  cutPoint,
-  epochContent,
-  eventTokens,
-  FALLBACK_SYSTEM,
-  keepFor,
-  lastEpoch,
-  outputCap,
-  quotePrompts,
-  reserveFor,
-  skillBodies,
-  summaryPrompt,
-  transcript,
-  type CompactionOptions,
-  type CompactionRecord,
-  type CompactionTrigger,
-  type ContextUsage,
-} from "./compaction.js";
+import { outputCap, type CompactionOptions, type CompactionRecord, type ContextUsage } from "./compaction.js";
+import type { Background } from "./background.js";
 import { Channel } from "./channel.js";
+import { Compactor, type CompactionRun, type InstructionSource } from "./compactor.js";
+import { ContextMeter, type Size } from "./context-meter.js";
 import {
   checkHooks,
   dispatch,
@@ -50,6 +33,7 @@ import { diffCatalog, formatCatalog, toolCallTool, toolSearchTool, type CatalogR
 import { LocalExecutor } from "./local.js";
 import { diffInstructions, renderInstructions, type InstructionFile, type InstructionLoader, type InstructionsRecord } from "./instructions.js";
 import { apply, fold, outputText } from "./log.js";
+import { Replay } from "./replay.js";
 import { pause, TurnRetries } from "./retry.js";
 import { formatSkills, skillBudgetChars, skillsChange, skillTool, type Skill } from "./skills.js";
 import { coreTools } from "./tools/index.js";
@@ -170,6 +154,15 @@ export interface AgentOptions {
   maxConcurrent?: number;
   /** A sub-agent's answer longer than this is cut to its end, with a marker. Default 32,000 characters. */
   maxResultChars?: number;
+  /**
+   * Work that goes on beside this agent's turns (see Background). When the model ends its turn, the run waits for
+   * its next report, or a steer, instead of ending; Stop hooks fire once nothing is going on. A run that ends for
+   * another reason (an interrupt, a limit, a failure, a valid `output`) stops the work first.
+   * Top-level runs only. continueWith() keeps it and fork() does not, so a side agent (a reviewer) never takes the
+   * reports. A replay does not ask it, and ends where the log's run first waited: a further
+   * prompt on it would get the turns that run made after waiting, so replay such a log one run at a time. Default: none.
+   */
+  background?: Background;
   /** Consecutive Stop-hook blocks per run before the run ends anyway. Default 8. */
   stopHookCap?: number;
   /** Stream summarized thinking as `thinking` events. Default true. */
@@ -323,19 +316,6 @@ function highest(tools: readonly Tool[]): Permission {
   return max;
 }
 
-type ReplayAnchor = { type: "user" | "model_response"; ordinal: number };
-type ReplayGroup = { event: LogEvent; anchor: ReplayAnchor | undefined }[];
-type ToolResult = Extract<LogEvent, { type: "tool_result" }>;
-type ReplayTurn = {
-  message: ModelMessage;
-  results: Map<string, ToolResult[]>;
-  hooks: Map<string, HookRecord[]>;
-};
-
-function isToolHook(event: HookRecord["event"]): boolean {
-  return event === "PreToolUse" || event === "PostToolUse" || event === "PostToolUseFailure";
-}
-
 interface Runtime {
   path: string;
   /** Run by asTool() for a caller: no session or prompt hooks. */
@@ -344,6 +324,8 @@ interface Runtime {
   emit(event: AgentEvent): void;
   forward(env: Envelope): void;
   steers: Content[];
+  /** Ends the wait for background work, when a steer comes in. */
+  wake?: () => void;
   approvals: Map<string, (decision: { allow: boolean; reason?: string }) => void>;
   /** Questions waiting for an `answer` input: how many were asked, and where the answer goes. */
   questions: Map<string, { count: number; resolve: (answer: Answer) => void }>;
@@ -375,6 +357,9 @@ function checkAnswer(a: unknown, count: number): Answer {
 /** The result an aside() gives a call of the main run that has none yet. */
 const ASIDE_PENDING = "No result yet: this call is still running or waiting for approval in the main conversation.";
 
+/** How long a run that ends waits for its background work to stop. */
+const BACKGROUND_STOP_MS = 10_000;
+
 /** The tool a run with `output` ends with. */
 function structuredOutputTool(schema: JSONSchema, accept: (value: unknown) => void): Tool {
   return {
@@ -400,9 +385,6 @@ function tooLong(err: ContextOverflowError, why: string): ContextOverflowError {
   return new ContextOverflowError(err.provider, `${said} (${why})`, { status: err.status, code: err.code, tokens: err.tokens, limit: err.limit });
 }
 
-/** A request's size in tokens, and the part of it that is an estimate (all of it when not given). */
-type Size = { tokens: number; estimated?: number };
-
 export class Agent {
   readonly name: string;
   readonly model: string;
@@ -424,19 +406,15 @@ export class Agent {
   /** Instruction files in effect: the snapshot, with later changes applied. */
   private readonly instructionFiles = new Map<string, InstructionFile>();
   private instructionsStarted = false;
-  /** Recorded instruction events to apply instead of loading (replay), by the number of prompts before them. */
-  private readonly replayInstructions = new Map<number, InstructionsRecord>();
   /** The deferred-tools catalog in the system prompt, and the entries in effect (the catalog plus changes). */
   private catalogTail = "";
   private readonly catalogEntries = new Map<string, DeferredEntry>();
   private catalogStarted = false;
-  /** Recorded catalog events to apply instead of listing (replay), by "<prompts>:<model turns>" before them. */
-  private readonly replayCatalog = new Map<string, CatalogRecord>();
   private readonly entries: LogEvent[];
   private readonly messages: Message[];
   private turnOffset = 0;
-  private readonly replayTurns: ReplayTurn[] = [];
-  private replayTurn?: ReplayTurn;
+  /** The recorded log that stands in for the model, files, tools and hooks (AgentOptions.replay). */
+  private readonly replay?: Replay;
   /** Notices waiting for the next model turn (see notice()). */
   private readonly notices: Notice[] = [];
   /** Gates of the callers when this agent runs as a tool (set by asTool() on its fresh fork). */
@@ -445,19 +423,8 @@ export class Agent {
   private callerHooks: readonly Hook[] = [];
   /** Set by asTool() on the worker: its depth, and the limits of the tree it runs in. */
   private parentScope?: { depth: number; maxDepth: number; limiter: Limiter };
-  /** Recorded hook effects to apply instead of running hooks, by "<event>|<id>" (replay). */
-  private readonly replayHooks = new Map<string, HookRecord[]>();
-  /** Recorded compactions, with the hook and instruction events around them, by "<prompts>:<model turns>" (replay). */
-  private readonly replayCompactions = new Map<string, ReplayGroup>();
-  /** Estimated tokens of the tool definitions (they never change). */
-  private toolTokens?: number;
-  /** contextUsage() for a log length (it is asked for at every frame of a TUI). */
-  private usageMemo?: { key: string; value: ContextUsage; estimated: number };
-  /** Automatic compactions that failed in a row; at 3 they stop until a manual or overflow one succeeds. */
-  private autoFailures = 0;
-  /** Model turns at the last automatic compaction, and how many in a row came within 3 turns of the one before. */
-  private lastAuto?: number;
-  private rapidAutos = 0;
+  private readonly meter: ContextMeter;
+  private readonly compactor: Compactor;
   /** Whether SessionStart has fired (and SessionEnd is due), and whether the log came from an earlier session. */
   private started = false;
   private resumed: boolean;
@@ -503,45 +470,21 @@ export class Agent {
     }
     this.system = this.composeSystem();
     this.messages = fold(this.entries);
-    const replay = options.replay?.log ?? [];
-    let prompts = 0;
-    let turns = 0;
-    const anchors = new Map<number, ReplayAnchor>();
-    let group: ReplayGroup | undefined;
-    let currentTurn: ReplayTurn | undefined;
-    for (const [index, e] of replay.entries()) {
-      // A compaction is replayed as a whole: its hooks, the record, the epoch's instructions and SessionStart.
-      if (
-        e.type === "compaction" ||
-        (e.type === "hook" && !isToolHook(e.event) && e.id.startsWith("compact:")) ||
-        (e.type === "instructions" && e.reason === "compact")
-      ) {
-        if (!group) this.replayCompactions.set(`${prompts}:${turns}`, (group = []));
-        const anchor = e.type === "compaction" && e.ok ? anchors.get(e.firstKept) : undefined;
-        group.push({ event: structuredClone(e), anchor });
-        continue;
-      }
-      group = undefined;
-      if (e.type === "user") {
-        anchors.set(index, { type: e.type, ordinal: prompts++ });
-        currentTurn = undefined;
-      }
-      if (e.type === "model_response") {
-        anchors.set(index, { type: e.type, ordinal: turns++ });
-        currentTurn = { message: structuredClone(e.message), results: new Map(), hooks: new Map() };
-        this.replayTurns.push(currentTurn);
-      }
-      if (e.type === "tool_result" && currentTurn && options.replay?.tools !== "execute") {
-        const results = currentTurn.results;
-        results.set(e.id, [...(results.get(e.id) ?? []), structuredClone(e)]);
-      }
-      if (e.type === "instructions") this.replayInstructions.set(prompts, e);
-      if (e.type === "catalog") this.replayCatalog.set(`${prompts}:${turns}`, e);
-      if (e.type !== "hook") continue;
-      const key = `${e.event}|${e.id}`;
-      const hooks = currentTurn && isToolHook(e.event) ? currentTurn.hooks : this.replayHooks;
-      hooks.set(key, [...(hooks.get(key) ?? []), structuredClone(e)]);
-    }
+    if (options.replay) this.replay = new Replay(options.replay);
+    const conversation = { log: this.entries, messages: this.messages, system: () => this.system };
+    // Read when used, like every other option.
+    const settings = () => (this.options.compaction === false ? undefined : (this.options.compaction ?? {}));
+    this.meter = new ContextMeter(conversation, this.tools, settings);
+    this.compactor = new Compactor({
+      conversation,
+      meter: this.meter,
+      provider: this.provider,
+      settings,
+      maxTokens: () => this.options.maxTokens ?? 64000,
+      request: (messages) => this.request(messages),
+      skills: () => formatSkills(this.skillSet, this.skillBudget).text,
+      epochSystem: (skills) => [this.baseSystem, this.instructionsTail, skills, this.catalogTail].filter(Boolean).join("\n\n"),
+    });
   }
 
   /** The append-only log of everything that happened (JSON-serializable). */
@@ -559,7 +502,7 @@ export class Agent {
     if (this.running) throw new Error("Cannot reset a running agent.");
     this.entries.length = 0;
     this.turnOffset = 0;
-    this.replayTurn = undefined;
+    this.replay?.leaveTurn();
     this.messages.length = 0;
     this.notices.length = 0;
     this.started = false;
@@ -596,11 +539,9 @@ export class Agent {
   private loadCatalog(rt: Runtime): void {
     const deferred = this.options.deferred;
     if (!deferred) return;
-    if (this.options.replay) {
-      const key = `${this.entries.filter((e) => e.type === "user").length}:${this.entries.filter((e) => e.type === "model_response").length}`;
-      const rec = this.replayCatalog.get(key);
-      this.replayCatalog.delete(key);
-      if (rec) this.record(structuredClone(rec), rt);
+    if (this.replay) {
+      const rec = this.replay.catalog(this.entries);
+      if (rec) this.record(rec, rt);
       return;
     }
     let entries: DeferredEntry[];
@@ -651,9 +592,9 @@ export class Agent {
   private async loadInstructions(rt: Runtime): Promise<void> {
     const loader = this.options.instructions;
     if (!loader) return;
-    if (this.options.replay) {
-      const rec = this.replayInstructions.get(this.entries.filter((e) => e.type === "user").length);
-      if (rec) this.record(structuredClone(rec), rt);
+    if (this.replay) {
+      const rec = this.replay.instructions(this.entries);
+      if (rec) this.record(rec, rt);
       return;
     }
     let now: Awaited<ReturnType<InstructionLoader>>;
@@ -686,7 +627,7 @@ export class Agent {
   async end(reason = "exit"): Promise<void> {
     if (!this.started && !this.entries.length) return;
     this.started = false;
-    if (this.options.replay) return;
+    if (this.replay) return;
     const input: HookInput = { event: "SessionEnd", agent: this.name, cwd: this.executor.cwd, reason };
     const out = await dispatch(this.hooks(), input, new AbortController().signal, { id: "session", budgetMs: HOOK_LIMITS.sessionEnd });
     for (const r of out.records) {
@@ -708,10 +649,10 @@ export class Agent {
 
   /**
    * The same conversation on a new configuration (another model, effort or set of tools), for the next task: a
-   * fork with this agent's log and output schema that takes over the notices waiting for the next turn.
+   * fork with this agent's log, output schema and background work that takes over the notices waiting for the next turn.
    */
   continueWith(overrides: AgentOptions = {}): Agent {
-    const next = this.fork({ log: this.entries, output: this.options.output, ...overrides });
+    const next = this.fork({ log: this.entries, output: this.options.output, background: this.options.background, ...overrides });
     next.notices.push(...this.notices.splice(0));
     return next;
   }
@@ -729,6 +670,8 @@ export class Agent {
       replay: undefined,
       // A fork answers in text unless it is given its own output schema.
       output: undefined,
+      // The work reports to this conversation, not to a new one.
+      background: undefined,
       ...overrides,
       provider,
     });
@@ -850,8 +793,10 @@ export class Agent {
 
     const send = (input: Input) => {
       if (input.type === "interrupt") ctrl.abort();
-      else if (input.type === "steer") rt.steers.push(input.content);
-      else if (input.type === "notice") this.notices.push(checkNotice(input));
+      else if (input.type === "steer") {
+        rt.steers.push(input.content);
+        rt.wake?.();
+      } else if (input.type === "notice") this.notices.push(checkNotice(input));
       else if (input.type === "answer" && rt.questions.has(input.id)) {
         const q = rt.questions.get(input.id)!;
         q.resolve(checkAnswer(input, q.count));
@@ -862,7 +807,7 @@ export class Agent {
       else for (const child of rt.children) child(input); // approval for a nested agent
     };
 
-    const timeout = this.options.replay ? undefined : this.options.timeout;
+    const timeout = this.replay ? undefined : this.options.timeout;
     const timer =
       timeout === undefined
         ? undefined
@@ -871,10 +816,12 @@ export class Agent {
             ctrl.abort();
           }, timeout);
     const result = this.drive(input, rt)
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
+        const { aborted } = ctrl.signal; // as it failed: an interrupt while the background stops changes nothing
+        await this.stopBackground(rt);
         // An interrupt is not a failure; anything else ends the run's part of the log, as done would. A replay
         // reproduces a log and adds nothing to it.
-        if (!ctrl.signal.aborted && !this.options.replay) {
+        if (!aborted && !this.replay) {
           const message = err instanceof Error ? err.message : String(err);
           this.record({ type: "failure", message, retryable: (err as { retryable?: boolean }).retryable === true, time: Date.now() }, rt);
         }
@@ -923,11 +870,11 @@ export class Agent {
     let overflowed = false;
     /** The last response hit the context window: compact before the next request. */
     let compactNext = false;
-    /** Automatic compaction paused for this run (refill guard). */
-    const refill = { paused: false };
+    const compacting = this.compactionRun(rt);
     this.replayCompaction(rt);
-    const finish = (stop: StopReason): RunResult => {
+    const finish = async (stop: StopReason): Promise<RunResult> => {
       const stopReason = stop === "interrupted" && rt.timedOut ? "timeout" : stop;
+      await this.stopBackground(rt);
       const total = { ...usage };
       for (const c of rt.childRuns) for (const k of Object.keys(total) as (keyof Usage)[]) total[k] += c.usage[k];
       const r: RunResult = {
@@ -964,7 +911,7 @@ export class Agent {
     for (const r of prelude) this.record(r, rt);
     let stopBlocks = 0;
     const maxTurns = this.options.maxTurns ?? 100;
-    const timeout = this.options.replay ? undefined : this.options.timeout;
+    const timeout = this.replay ? undefined : this.options.timeout;
     const started = Date.now();
     const limits = this.options.limitNotices === true && !rt.nested;
     if (limits) {
@@ -974,6 +921,8 @@ export class Agent {
     }
     /** The last turn: no tools, then the run ends for this reason. */
     let wrapUp: "max_turns" | "timeout" | undefined;
+    /** When the last turn is due for time: waiting for background work ends then. */
+    const lastTurnAt = limits && timeout !== undefined ? started + 0.9 * timeout : undefined;
     /** The provider refused tool_choice "none" on the last turn: send it without. */
     let noChoice = false;
 
@@ -982,17 +931,22 @@ export class Agent {
       for (const content of rt.steers.splice(0)) this.record({ type: "user", content, steer: true }, rt);
       if (turns >= (this.options.maxTurns ?? 100)) return finish("max_turns");
       this.loadCatalog(rt);
+      const report = this.background(rt)?.take();
+      if (report) {
+        this.notices.push(checkNotice(report));
+        rt.childRuns.push(...(report.children ?? []));
+      }
       for (const n of this.notices.splice(0)) this.record({ type: "notice", ...n }, rt);
       this.replayCompaction(rt);
-      if (compactNext && this.options.compaction !== false && !this.options.replay) {
+      if (compactNext && this.options.compaction !== false && !this.replay) {
         compactNext = false;
         // Fail open: if this does not help, the next request overflows and recovery tries once more.
-        const out = await this.compactNow("overflow", rt);
+        const out = await this.compactor.compact("overflow", compacting);
         if (typeof out !== "string" && out.usage) add(out.usage);
         if (rt.signal.aborted) return finish("interrupted");
       }
-      if (await this.autoCompact(rt, add, refill)) return finish("interrupted");
-      if (limits && !wrapUp && (turns + 1 >= maxTurns || (timeout !== undefined && Date.now() - started >= 0.9 * timeout))) {
+      if (await this.compactor.auto(compacting, add)) return finish("interrupted");
+      if (limits && !wrapUp && (turns + 1 >= maxTurns || (lastTurnAt !== undefined && Date.now() >= lastTurnAt))) {
         wrapUp = turns + 1 >= maxTurns ? "max_turns" : "timeout";
         const why = wrapUp === "max_turns" ? "the turn limit is reached" : "the time limit is near";
         const content = `This is the last turn: ${why}, and tools are unavailable. Reply with what was done and what remains.`;
@@ -1014,10 +968,10 @@ export class Agent {
           continue;
         }
         // Too large for the context window: compact once, then send the turn again.
-        if (isContextOverflow(err) && this.options.compaction !== false && !this.options.replay) {
+        if (isContextOverflow(err) && this.options.compaction !== false && !this.replay) {
           if (overflowed) throw tooLong(err, "it still did not fit after compacting the conversation");
           overflowed = true;
-          const out = await this.compactNow("overflow", rt, { overflow: err });
+          const out = await this.compactor.compact("overflow", compacting, { overflow: err });
           if (typeof out !== "string" && out.usage) add(out.usage);
           if (rt.signal.aborted) return finish("interrupted");
           if (typeof out === "string") throw tooLong(err, `a PreCompact hook refused to compact: ${out}`);
@@ -1066,12 +1020,14 @@ export class Agent {
         const why = "Call structured_output on its own, in a turn of its own, once the other tools are done.";
         for (const c of asked) {
           this.record({ type: "tool_result", id: c.id, name: c.name, output: why, isError: true }, rt);
-          this.consumeReplayResult(c.id, c.name, why);
+          this.replay?.dropRejection(c.id, c.name, why);
         }
         run = calls.filter((c) => c.name !== STRUCTURED_OUTPUT);
         invalidOutputs++;
       }
       if (output && calls.length === 0 && !rt.steers.length && message.stop_reason !== "max_tokens") {
+        if (await this.waitForBackground(rt, lastTurnAt)) continue;
+        if (rt.signal.aborted) return finish("interrupted");
         if (nudged) return finish("output_invalid");
         nudged = true;
         this.record({ type: "notice", content: "Return your answer by calling `structured_output`.", source: "output" }, rt);
@@ -1083,6 +1039,8 @@ export class Agent {
       if (calls.length === 0) {
         if (rt.steers.length && !rt.signal.aborted) continue; // the user added something; keep going
         if (cutOff) return finish("max_tokens");
+        if (await this.waitForBackground(rt, lastTurnAt)) continue;
+        if (rt.signal.aborted) return finish("interrupted");
         const stop = await this.fire({ event: "Stop", stopHookActive: stopBlocks > 0, lastMessage: text }, rt, { id: message.id });
         const cap = this.options.stopHookCap ?? HOOK_LIMITS.stopBlocks;
         if (stop.block && stopBlocks >= cap) {
@@ -1112,14 +1070,71 @@ export class Agent {
     }
   }
 
+  /** The background work this run answers for: the top level's, and none in a replay. */
+  private background(rt: Runtime): Background | undefined {
+    return rt.nested || this.replay ? undefined : this.options.background;
+  }
+
+  /** The model ended its turn: wait for a report, a steer, or the time `until`. False: there is nothing to go on with. */
+  private async waitForBackground(rt: Runtime, until?: number): Promise<boolean> {
+    const background = this.background(rt);
+    if (!background) return false;
+    const woken = new AbortController();
+    rt.wake = () => woken.abort();
+    // One more millisecond: a timer may fire just before the clock says so.
+    const timer = until === undefined ? undefined : setTimeout(rt.wake, Math.max(0, until - Date.now()) + 1);
+    const signal = AbortSignal.any([rt.signal, woken.signal]);
+    // An interrupt or a steer goes on at once, also when wait() is slow to notice.
+    const left = new Promise<boolean>((resolve) => {
+      if (signal.aborted) resolve(false);
+      else signal.addEventListener("abort", () => resolve(false), { once: true });
+    });
+    try {
+      const more = await Promise.race([background.wait(signal), left]);
+      return !rt.signal.aborted && (more || woken.signal.aborted);
+    } catch (err) {
+      if (rt.signal.aborted) return false;
+      if (woken.signal.aborted) return true; // it rejected because it was woken, as many APIs do
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      rt.wake = undefined;
+    }
+  }
+
+  /**
+   * The run is ending: stop its background work, count what it reports, and log the report: the model sees it in
+   * the next run, also when that is in a resumed conversation.
+   * The run has its outcome by now, so nothing here may change it: not an error, nor work that does not stop.
+   */
+  private async stopBackground(rt: Runtime): Promise<void> {
+    const background = this.background(rt);
+    if (!background) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, BACKGROUND_STOP_MS);
+    });
+    try {
+      await Promise.race([background.stop(), late]).catch(() => {});
+      const report = background.take();
+      if (!report) return;
+      rt.childRuns.push(...(report.children ?? []));
+      this.record({ type: "notice", ...checkNotice(report) }, rt);
+    } catch {
+      // A report that is no notice (blank, say) has nothing for the model.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** One model turn: from the replay log if there is one, otherwise streamed from the API. */
   private async sample(rt: Runtime, toolChoice?: "none"): Promise<ModelMessage> {
-    this.replayTurn = this.replayTurns.shift();
-    if (this.replayTurn) {
-      for (const b of this.replayTurn.message.content) if (b.type === "text") rt.emit({ type: "text", delta: b.text });
-      return structuredClone(this.replayTurn.message);
+    const replayed = this.replay?.nextTurn();
+    if (replayed) {
+      for (const b of replayed.content) if (b.type === "text") rt.emit({ type: "text", delta: b.text });
+      return replayed;
     }
-    const req = this.request(this.messages, this.size());
+    const req = this.request(this.messages, this.meter.size());
     // The provider's own retries go into the log too: they say why a turn took long.
     const emit = (e: ModelEvent) => (e.type === "retry" ? this.record({ type: "retry", reason: e.reason, time: Date.now() }, rt) : rt.emit(e));
     return this.provider.sample(toolChoice ? { ...req, toolChoice } : req, { signal: rt.signal, emit });
@@ -1152,7 +1167,7 @@ export class Agent {
    */
   private request(messages: Message[], size?: Size): ModelRequest {
     const maxTokens = this.options.maxTokens ?? 64000;
-    const window = this.window();
+    const window = this.meter.window();
     const cap = (s: Size) => outputCap(maxTokens, window!, s.tokens, s.estimated);
     return {
       model: this.model,
@@ -1162,32 +1177,12 @@ export class Agent {
       tools: this.tools,
       // With a known window, the output cap leaves room for the input, so a long conversation is not refused for it.
       // Given the size contextUsage() counts, the reserve that compaction keeps is left for the reply.
-      maxTokens: window ? cap(size ?? { tokens: this.estimate(this.system, messages) }) : maxTokens,
+      maxTokens: window ? cap(size ?? { tokens: this.meter.estimate(this.system, messages) }) : maxTokens,
       effort: this.options.effort ?? ("high" as Effort),
       cacheKey: this.options.cacheKey,
       showThinking: this.options.showThinking !== false,
       fallbacks: this.options.fallbacks !== false,
     };
-  }
-
-  /** The compaction settings, unless compaction is off. */
-  private compaction(): CompactionOptions | undefined {
-    const c = this.options.compaction;
-    return c === false ? undefined : (c ?? {});
-  }
-
-  /** The model's input window, when known. */
-  private window(): number | undefined {
-    const w = this.compaction()?.contextWindow;
-    return typeof w === "function" ? w() : w;
-  }
-
-  /** Estimated tokens of a request with this system prompt and these messages, tools included. */
-  private estimate(system: string, messages: readonly Message[]): number {
-    this.toolTokens ??= estimateTokens(
-      JSON.stringify(this.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }))),
-    );
-    return estimateTokens(system) + estimateMessages(messages) + this.toolTokens;
   }
 
   /**
@@ -1196,103 +1191,19 @@ export class Agent {
    * whole request. Output tokens are not counted: they hold reasoning that is never sent again.
    */
   contextUsage(): ContextUsage {
-    return { ...this.measure().value };
-  }
-
-  /** The next request's size as contextUsage() counts it, and how much of that is an estimate. */
-  private size(): Required<Size> {
-    const m = this.measure();
-    return { tokens: m.value.tokens, estimated: m.estimated };
-  }
-
-  private measure(): { value: ContextUsage; estimated: number } {
-    const window = this.window();
-    const key = `${this.entries.length}:${this.system.length}:${window}`;
-    if (this.usageMemo?.key === key) return this.usageMemo;
-    const log = this.entries;
-    const from = lastEpoch(log) + 1;
-    let last = -1;
-    for (let i = log.length - 1; i >= from && last < 0; i--) {
-      const e = log[i]!;
-      if (e.type === "model_response" && e.message.stop_reason !== "refusal") last = i;
-    }
-    let tokens: number;
-    let estimated: number;
-    if (last < 0) tokens = estimated = this.estimate(this.system, this.messages);
-    else {
-      const u = (log[last] as Extract<LogEvent, { type: "model_response" }>).message.usage;
-      estimated = 0;
-      for (let i = last; i < log.length; i++) estimated += eventTokens(log[i]!);
-      tokens = u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + estimated;
-    }
-    const reserve = window ? (this.compaction()?.reserveTokens ?? reserveFor(window)) : undefined;
-    const value: ContextUsage = {
-      tokens,
-      estimated: last < 0,
-      ...(window ? { window, threshold: Math.max(0, window - reserve!) } : {}),
-    };
-    this.usageMemo = { key, value, estimated };
-    return this.usageMemo;
-  }
-
-  /**
-   * Before a request: compact when the conversation is past the threshold. Fails open (the request goes as it
-   * is); three failures in a row stop it until a manual or overflow compaction succeeds, and three compactions
-   * within three model turns of each other stop it for the run. True when the run was interrupted meanwhile.
-   */
-  private async autoCompact(rt: Runtime, add: (u: Usage) => void, refill: { paused: boolean }): Promise<boolean> {
-    const c = this.compaction();
-    if (!c || c.auto === false || this.options.replay || refill.paused || this.autoFailures >= 3) return false;
-    const log = this.entries;
-    // Not twice without a response in between: the new epoch has not been measured yet.
-    const epoch = lastEpoch(log);
-    if (epoch >= 0 && !log.slice(epoch + 1).some((e) => e.type === "model_response")) return false;
-    const usage = this.contextUsage();
-    if (usage.threshold === undefined || usage.tokens <= usage.threshold) return false;
-    const out = await this.compactNow("auto", rt, { landing: Math.floor(0.8 * usage.threshold) });
-    if (typeof out !== "string" && out.usage) add(out.usage);
-    if (rt.signal.aborted) return true;
-    if (typeof out === "string" || !out.ok) {
-      if (++this.autoFailures === 3) rt.emit({ type: "compaction_paused", reason: "breaker" });
-      return false;
-    }
-    const turns = log.filter((e) => e.type === "model_response").length;
-    this.rapidAutos = this.lastAuto !== undefined && turns - this.lastAuto < 3 ? this.rapidAutos + 1 : 0;
-    this.lastAuto = turns;
-    if (this.rapidAutos >= 3) {
-      this.rapidAutos = 0;
-      refill.paused = true;
-      rt.emit({ type: "compaction_paused", reason: "refill" });
-    }
-    return false;
-  }
-
-  /** Approvals and notices can differ on replay. Locate the same prompt or model turn by its ordinal. */
-  private replayCut(anchor: ReplayAnchor | undefined, firstKept: number): number {
-    if (!anchor) throw new Error(`The replayed compaction has an invalid firstKept index: ${firstKept}.`);
-    const { type, ordinal } = anchor;
-    let seen = 0;
-    const cut = this.entries.findIndex((entry) => entry.type === type && seen++ === ordinal);
-    if (cut < 0) throw new Error(`Replay is missing ${type} #${ordinal + 1} for compaction firstKept ${firstKept}.`);
-    return cut;
+    return this.meter.usage();
   }
 
   /** In a replay, apply a compaction recorded at this point, with the events around it. */
   private replayCompaction(rt: Runtime): CompactionRecord | undefined {
-    if (!this.options.replay) return undefined;
-    const key = `${this.entries.filter((e) => e.type === "user").length}:${this.entries.filter((e) => e.type === "model_response").length}`;
-    const group = this.replayCompactions.get(key);
-    if (!group) return undefined;
-    const prepared = structuredClone(group);
+    const events = this.replay?.compaction(this.entries);
+    if (!events) return undefined;
     let rec: CompactionRecord | undefined;
-    for (const { event, anchor } of prepared) {
-      if (event.type !== "compaction") continue;
-      if (event.ok) event.firstKept = this.replayCut(anchor, event.firstKept);
-      rec = event;
+    for (const e of events) {
+      if (e.type === "compaction") rec = e;
+      this.record(e, rt);
     }
-    this.replayCompactions.delete(key);
-    for (const { event } of prepared) this.record(event, rt);
-    return rec ? structuredClone(rec) : undefined;
+    return rec && structuredClone(rec);
   }
 
   /**
@@ -1317,8 +1228,8 @@ export class Agent {
           apply(messages, { type: "tool_result", id: b.id, name: b.name, output: ASIDE_PENDING, isError: false });
     }
     messages.push({ role: "user", content });
-    const added = this.estimate(this.system, messages) - this.estimate(this.system, this.messages);
-    const now = this.size();
+    const added = this.meter.estimate(this.system, messages) - this.meter.estimate(this.system, this.messages);
+    const now = this.meter.size();
     const size = { tokens: now.tokens + added, estimated: now.estimated + added };
     const m = await this.provider.sample(this.request(messages, size), {
       signal: opts.signal ?? new AbortController().signal,
@@ -1364,13 +1275,13 @@ export class Agent {
         childRuns: [],
         denied: [],
       };
-      if (this.options.replay) {
+      if (this.replay) {
         const rec = this.replayCompaction(rt);
         if (!rec) throw new Error("The replayed log has no compaction here.");
         if (!rec.ok) throw new Error(`Compaction failed: ${rec.error}`);
         return rec;
       }
-      const out = await this.compactNow("manual", rt, { focus: opts.instructions });
+      const out = await this.compactor.compact("manual", this.compactionRun(rt), { focus: opts.instructions });
       if (typeof out === "string") throw new Error(`A PreCompact hook refused to compact: ${out}`);
       if (!out.ok) throw new Error(`Compaction failed: ${out.error}`);
       return out;
@@ -1379,127 +1290,29 @@ export class Agent {
     }
   }
 
-  /**
-   * Summarize the conversation before a cut point and start a new epoch (see compaction.ts): the summary request
-   * first shares the last request's prefix, so its cache holds; if that fails, a text-only fallback with long
-   * outputs clipped and the oldest exchanges dropped. Returns the logged record, or a PreCompact hook's refusal.
-   */
-  private async compactNow(
-    trigger: CompactionTrigger,
-    rt: Runtime,
-    opts: { focus?: string; overflow?: ContextOverflowError; landing?: number } = {},
-  ): Promise<CompactionRecord | string> {
-    const log = this.entries;
-    const n = log.length;
-    const prev = lastEpoch(log);
-    const prevRec = log[prev];
-    const earlier = prevRec?.type === "compaction" && prevRec.ok ? prevRec : undefined;
-    const tokensBefore = this.estimate(this.system, this.messages);
-    // Unknown window: what the API reported, or a little less than what it refused.
-    const overflow = opts.overflow;
-    const window = this.window() ?? overflow?.limit ?? (overflow ? Math.floor(0.85 * (overflow.tokens ?? tokensBefore)) : undefined);
-    const keep = this.compaction()?.keepTokens ?? keepFor(window);
-    const usage = emptyUsage();
-    const fail = (error: string): CompactionRecord => {
-      const rec: CompactionRecord = { type: "compaction", trigger, ok: false, error, tokensBefore, ...(usage.inputTokens ? { usage } : {}) };
-      this.record(rec, rt);
-      return rec;
+  /** What the compactor needs of a run. A replay compacts only where its log did, so its automatic compaction is off. */
+  private compactionRun(rt: Runtime): CompactionRun {
+    return {
+      signal: rt.signal,
+      nested: rt.nested,
+      paused: this.replay !== undefined,
+      emit: rt.emit,
+      record: (e) => this.record(e, rt),
+      fire: (input, id) => this.fire(input, rt, { id }),
+      openEpoch: () => this.openEpoch(rt),
     };
-    const cut = cutPoint(log, prev + 1, earlier?.firstKept ?? 0, keep);
-    if (cut === undefined) return fail("there is nothing earlier to summarize");
-    rt.emit({ type: "compaction_start", trigger, tokens: tokensBefore });
+  }
 
-    const hookTrigger = trigger === "manual" ? "manual" : "auto";
-    const pre = await this.fire({ event: "PreCompact", trigger: hookTrigger, ...(opts.focus ? { customInstructions: opts.focus } : {}) }, rt, {
-      id: `compact:${n}`,
-    });
-    for (const r of pre.records) this.record(r, rt);
-    if (pre.block) return pre.block;
-    if (rt.signal.aborted) return fail("interrupted");
-    const hook = pre.records.flatMap((r) => (r.context ? [r.context] : [])).join("\n\n");
-    const instruction = summaryPrompt({ update: earlier !== undefined, focus: opts.focus, hook, custom: this.compaction()?.prompt });
-
-    // A summary that fails its checks, or a request that does not fit, may work as the fallback; other API errors won't.
-    const ask = async (req: ModelRequest): Promise<{ text: string } | { error: string; retry: boolean }> => {
-      try {
-        const m = await this.provider.sample(req, { signal: rt.signal, emit: () => {} });
-        usage.inputTokens += m.usage.input_tokens;
-        usage.outputTokens += m.usage.output_tokens;
-        usage.cacheReadTokens += m.usage.cache_read_input_tokens ?? 0;
-        usage.cacheWriteTokens += m.usage.cache_creation_input_tokens ?? 0;
-        const checked = checkSummary(m, this.compaction()?.prompt === undefined);
-        return checked.ok ? { text: checked.text } : { error: checked.error, retry: true };
-      } catch (err) {
-        return { error: err instanceof Error ? err.message : String(err), retry: isContextOverflow(err) };
-      }
-    };
-
-    // Level 1: the conversation before the cut, as last sent, then the instruction as a message of its own. Not a
-    // notice in the last message: that one may hold a question the model would answer instead.
-    const before = fold(log.slice(0, cut));
-    before.push({ role: "user", content: [{ type: "text", text: instruction }] });
-    let summary = await ask(this.request(before));
-    let fallback = false;
-    if ("error" in summary && summary.retry && !rt.signal.aborted) {
-      // Level 2: no tools, the conversation as text, long outputs clipped, the oldest exchanges dropped to fit.
-      fallback = true;
-      const budget = window ? window - reserveFor(window) : Number.POSITIVE_INFINITY;
-      const text = transcript(log, earlier?.firstKept ?? 0, cut, earlier?.content ?? [], budget - estimateTokens(instruction) - 1_000);
-      const fallbackMessages: Message[] = [{ role: "user", content: `${text}\n\n${instruction}` }];
-      const cap = Math.min(this.options.maxTokens ?? 64000, 32_000);
-      summary = await ask({
-        ...this.request(fallbackMessages),
-        system: FALLBACK_SYSTEM,
-        tools: [],
-        maxTokens: window ? outputCap(cap, window, estimateTokens(FALLBACK_SYSTEM) + estimateMessages(fallbackMessages)) : cap,
-      });
-    }
-    if (rt.signal.aborted) return fail("interrupted");
-    if ("error" in summary) return fail(summary.error);
-
-    const skills = formatSkills(this.skillSet, this.skillBudget).text;
-    const rec: CompactionRecord = {
-      type: "compaction",
-      trigger,
-      ok: true,
-      firstKept: cut,
-      content: epochContent(summary.text, quotePrompts(log, cut, keep), skillBodies(log, cut)),
-      skills,
-      tokensBefore,
-      tokensAfter: 0,
-      usage,
-      ...(opts.focus?.trim() ? { instructions: opts.focus.trim() } : {}),
-      ...(fallback ? { fallback: true as const } : {}),
-    };
-    const system = [this.baseSystem, this.instructionsTail, skills, this.catalogTail].filter(Boolean).join("\n\n");
-    rec.tokensAfter = this.estimate(system, fold([...log, rec]));
-    if (rec.tokensAfter >= tokensBefore)
-      return fail(`the summary did not make the conversation smaller (${rec.tokensAfter} of ${tokensBefore} tokens)`);
-    // An automatic compaction must land well below the threshold, or the next request would compact again.
-    if (opts.landing !== undefined && rec.tokensAfter > opts.landing)
-      return fail(`the conversation stayed too large (${rec.tokensAfter} tokens; at most ${opts.landing} would last)`);
-
-    this.record(rec, rt);
-    this.autoFailures = 0;
+  /** See CompactionRun. */
+  private openEpoch(rt: Runtime): InstructionSource | undefined {
     // The new epoch carries the current skills; changes waiting to be announced are in its listing.
     for (let i = this.notices.length - 1; i >= 0; i--) if (this.notices[i]!.source === "skills") this.notices.splice(i, 1);
     const loader = this.options.instructions;
-    if (loader) {
-      let now: Awaited<ReturnType<InstructionLoader>>;
-      try {
-        now = await loader(this.executor, rt.signal);
-      } catch {
-        now = { files: [...this.instructionFiles.values()], skipped: [] };
-      }
-      this.record({ type: "instructions", reason: "compact", files: now.files, skipped: now.skipped }, rt);
-    }
-    if (!rt.nested) {
-      const start = await this.fire({ event: "SessionStart", source: "compact" }, rt, { id: `compact:${n}` });
-      for (const r of start.records) this.record(r, rt);
-    }
-    const post = await this.fire({ event: "PostCompact", trigger: hookTrigger, summary: summary.text }, rt, { id: `compact:${n}` });
-    for (const r of post.records) this.record(r, rt);
-    return rec;
+    if (!loader) return undefined;
+    return {
+      load: () => loader(this.executor, rt.signal),
+      current: () => ({ files: [...this.instructionFiles.values()], skipped: [] }),
+    };
   }
 
   /** This agent's hooks: its callers' (outermost first), then its own that no caller already has. */
@@ -1510,10 +1323,7 @@ export class Agent {
 
   /** Run the hooks for an event, or in a replay apply what they did then. The caller records the outcome. */
   private async fire(input: Omit<HookInput, "agent" | "cwd">, rt: Runtime, opts: DispatchOptions): Promise<HookOutcome> {
-    if (this.options.replay) {
-      const hooks = isToolHook(input.event) ? this.replayTurn?.hooks : this.replayHooks;
-      return outcomeOf(hooks?.get(`${input.event}|${opts.id}`) ?? []);
-    }
+    if (this.replay) return outcomeOf(this.replay.hooks(input.event, opts.id));
     const hooks = this.hooks();
     if (!hooks.length) return { records: [] };
     return dispatch(hooks, { ...input, agent: rt.path, cwd: this.executor.cwd }, rt.signal, opts);
@@ -1571,16 +1381,6 @@ export class Agent {
     });
   }
 
-  /** Rejections are logged before approved calls run, even when they share an ID and appear later in the response. */
-  private consumeReplayResult(id: string, name: string, output: string): void {
-    const results = this.replayTurn?.results.get(id);
-    if (!results?.length) return;
-    const matches = (e: ToolResult) => e.isError === true && e.name === name;
-    let index = results.findIndex((e) => matches(e) && e.output === output);
-    if (index < 0) index = results.findIndex(matches);
-    if (index >= 0) results.splice(index, 1);
-  }
-
   /** Run a response's tool calls. Returns why a hook stopped the run, if one did. */
   private async runTools(calls: ToolUseBlock[], truncated: boolean, rt: Runtime): Promise<string | undefined> {
     const approved: { call: ToolUseBlock; tool: Tool; check?: () => Promise<boolean> }[] = [];
@@ -1603,7 +1403,7 @@ export class Agent {
     /** A call that does not run: its error result, then (unless the run was interrupted) PostToolUseFailure. */
     const fail = async (call: ToolUseBlock, output: string, refused?: HookInput["refused"], tool?: Tool) => {
       this.record({ type: "tool_result", id: call.id, name: call.name, output, isError: true }, rt);
-      if (refused !== "denied") this.consumeReplayResult(call.id, call.name, output);
+      if (refused !== "denied") this.replay?.dropRejection(call.id, call.name, output);
       if (refused && !rt.signal.aborted) await post(call, tool, output, true, refused);
     };
     const approve = async (call: ToolUseBlock, tool: Tool, ask?: string) => {
@@ -1654,18 +1454,14 @@ export class Agent {
           continue;
         }
         if (pre.input !== undefined) call = { ...call, input: pre.input };
-        const hasReplayed = (this.replayTurn?.results.get(call.id)?.length ?? 0) > 0;
+        const hasReplayed = this.replay?.hasResult(call.id) ?? false;
         const check = tool.permission !== "read" || pre.ask ? () => approve(call, tool, pre.ask) : undefined;
         if (check && !hasReplayed && !(await check())) continue;
         approved.push({ call, tool, check: hasReplayed ? check : undefined });
       }
     }
 
-    const batch = approved.map((a) => {
-      const results = this.replayTurn?.results.get(a.call.id);
-      const index = results?.findIndex((e) => e.name === a.call.name) ?? -1;
-      return { ...a, replayed: results?.splice(Math.max(index, 0), 1)[0] };
-    });
+    const batch = approved.map((a) => ({ ...a, replayed: this.replay?.takeResult(a.call.id, a.call.name) }));
     const ctx: GatedContext = {
       exec: this.executor,
       signal: rt.signal,

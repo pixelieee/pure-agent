@@ -1,7 +1,7 @@
 import { providerNames } from "@pure-agent/ai";
 import { modelLines } from "../config/providers.js";
 import { describeError } from "../modes/errors.js";
-import { c, safe } from "../modes/render.js";
+import { c, safe } from "../common/terminal-text.js";
 import { remember, row, switchModel } from "./shared.js";
 import type { CommandContext, SlashCommand } from "./types.js";
 
@@ -26,8 +26,9 @@ export const model: SlashCommand = {
   async run(ctx, arg) {
     const { session, out } = ctx;
     if (/\s/.test(arg)) out.print(c.red("a model id has no spaces"));
-    else if (arg) switchModel(ctx, out, arg) && remember(out, { provider: session.providerName, model: session.model });
-    else await listModels(ctx);
+    else if (arg) {
+      if (switchModel(ctx, out, arg) && !session.hasTemporaryProvider) remember(out, { provider: session.providerName, model: session.model });
+    } else await listModels(ctx);
     row(out, "model", session.label + (arg ? c.gray(" (from the next task)") : ""));
   },
 };

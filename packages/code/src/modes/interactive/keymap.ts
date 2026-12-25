@@ -84,8 +84,18 @@ export function shortcuts(legacy = false): [string, string][] {
   return KEYMAP.filter((b) => !b.unlisted && shown(b, legacy)).map((b) => [b.key, b.does]);
 }
 
-/** Keys while a task runs, longest first; `legacy` as for shortcuts (no steer key there). */
-export function busyKeys(legacy = false): [string, string][][] {
+/**
+ * Keys while a task runs, longest first; `legacy` as for shortcuts (no steer key there). `waiting`: the agent only
+ * waits for its swarm's workers, so Enter sends at once.
+ */
+export function busyKeys(legacy = false, waiting = false): [string, string][][] {
+  if (waiting)
+    return [
+      [
+        [keyOf("send", legacy)!, "send now"],
+        [keyOf("stop", legacy)!, "stop the swarm"],
+      ],
+    ];
   const queue: [string, string] = [keyOf("send", legacy)!, "queue"];
   const stop: [string, string] = [keyOf("stop", legacy)!, "stop"];
   const steer = keyOf("steer", legacy);

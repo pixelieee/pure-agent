@@ -7,6 +7,7 @@
 //   pure --rpc               long-lived stdio JSON-lines protocol for IDEs and harnesses
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   createProvider,
   EFFORT_LEVELS,
@@ -20,8 +21,19 @@ import {
   type ProviderName,
 } from "@pure-agent/ai";
 import { agentsMd, checkSchema, defaultSystemPrompt, fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
-import { allowsProtected, HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parsePreset, parseTimeout, parseTools } from "./cli/args.js";
-import { loadCredentials } from "./config/credentials.js";
+import {
+  allowsProtected,
+  HELP,
+  parseAllow,
+  parseArgs,
+  parseMaxTurns,
+  parsePassEnv,
+  parsePreset,
+  parseTimeout,
+  parseTools,
+  workerArgs,
+} from "./cli/args.js";
+import { loadCredentials, shellEnv } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
 import { McpHub } from "@pure-agent/mcp";
 import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
@@ -31,7 +43,7 @@ import { agentTool, BUILTIN_AGENTS, loadAgents } from "./session/agents.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { pureHome } from "./config/paths.js";
 import { selectProvider } from "./config/providers.js";
-import { loadConfig } from "./config/settings.js";
+import { loadConfig, parseProviders } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
 import { repeatGuard } from "./session/repeat-guard.js";
 import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
@@ -44,9 +56,13 @@ import { PrettyRenderer } from "./modes/render.js";
 import { runRpc } from "./modes/rpc.js";
 import { AgentSession } from "./session/agent-session.js";
 import { SessionStore } from "./session/store.js";
+import { Swarm } from "./session/swarm.js";
+import { swarmTools } from "./session/swarm-tools.js";
 import { packageVersion } from "./version.js";
 
 const EFFORTS = EFFORT_LEVELS;
+/** The variable that takes the session's own providers, as in the settings, to a swarm's workers. */
+const WORKER_PROVIDERS = "PURE_WORKER_PROVIDERS";
 
 function fail(msg: string): never {
   process.stderr.write(`pure: ${msg}\n`);
@@ -76,8 +92,13 @@ if (opt.banner) await printPortrait().then(() => process.exit(0));
 const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "pretty";
 // Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
 // Keys saved by the first-run setup (only when the user chose to); the environment wins.
-loadCredentials(pureHome(), process.env);
-const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), (msg) => process.stderr.write(`pure: ${msg}\n`));
+const warn = (msg: string) => void process.stderr.write(`pure: ${msg}\n`);
+const shell = shellEnv(process.env);
+loadCredentials(pureHome(), process.env, warn);
+const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), warn);
+// A worker's lead may use a provider that no settings file has, or has otherwise: one set for that session only.
+if (opt.worker) config.providers = { ...config.providers, ...parseProviders(process.env[WORKER_PROVIDERS] ?? "{}") };
+delete process.env[WORKER_PROVIDERS];
 const effort = (opt.effort ?? (process.env.PURE_EFFORT || config.effort) ?? "high") as Effort;
 if (!EFFORTS.includes(effort))
   fail(
@@ -201,7 +222,7 @@ const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && proc
 /** Nobody can answer or approve: a one-shot run without a terminal on both ends, or --json. */
 const headless = oneShot && !interactiveTTY;
 /** ask_user is listed where someone can answer it (an --rpc client, a person at the terminal), with the default tools. */
-const canAsk = (mode === "rpc" || interactiveTTY) && periphery;
+const canAsk = (mode === "rpc" || interactiveTTY) && periphery && !opt.worker;
 
 /** Piped stdin, or exit 2 when it is over the cap. */
 async function stdinOrFail(): Promise<string | null> {
@@ -241,7 +262,6 @@ process.on("SIGTERM", () => {
 // Hooks: the user's run; the project's once approved (/hooks), or with --trust-hooks for this run. None inside a
 // hook's own pure (PURE_HOOK_DEPTH), so a hook that runs pure can't loop.
 const projectDir = path.resolve(opt.cwd ?? ".");
-const warn = (msg: string) => process.stderr.write(`pure: ${msg}\n`);
 const hookDefs = opt["no-hooks"] || process.env.PURE_HOOK_DEPTH ? [] : loadHooks(pureHome(), projectDir, warn);
 const hooks = hookSet(hookDefs, {
   home: pureHome(),
@@ -268,7 +288,7 @@ if (skills.diagnostics.length)
   );
 
 // Sub-agents: the agent tool, unless --tools chose the tools or the preset is core. Built-ins, then .agents/agents/*.md files.
-const agentFiles = periphery ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
+const agentFiles = periphery && !opt.worker ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
 for (const d of agentFiles.diagnostics) warn(d);
 
 // MCP servers: ~/.pure/mcp.json and --mcp-config files start; the project's .mcp.json once approved (/mcp), or with
@@ -306,6 +326,33 @@ process.on("exit", () => void hub.close());
 const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
 
 let session: AgentSession;
+/** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model. */
+const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
+  // Workers do whole tasks: `general` first, so it is the default.
+  const roles = [...BUILTIN_AGENTS.filter((a) => a.name === "general"), ...BUILTIN_AGENTS.filter((a) => a.name !== "general"), ...agentFiles.agents];
+  const swarm = new Swarm({
+    dir,
+    roles,
+    ...config.swarm,
+    launch: (role, file, prompt) => ({
+      command: process.execPath,
+      args: [
+        fileURLToPath(import.meta.url),
+        ...workerArgs(opt, { model: session.label, effort: session.effort, session: file, tools: role.tools, prompt }),
+        ...(role.lean && !opt["no-context-files"] ? ["--no-context-files"] : []),
+      ],
+      // The keys are in the environment already.
+      env: { ...process.env, [WORKER_PROVIDERS]: JSON.stringify(session.providers) },
+    }),
+    gate: (call, tool, signal, o) => {
+      // The worker's own hook asks for a protected path; the lead's --allow protected and yolo mode cover it here.
+      const ask = o.ask && protectedDenial(o.ask) && (bypass.on || allowsProtected(opt.allow)) ? undefined : o.ask;
+      return !ask && allowed.has(tool.permission) ? true : context!.approve(call, tool, signal, { ask, from: o.from });
+    },
+    note: (text) => context!.swarmNote(text),
+  });
+  return { swarm, tools: swarmTools(swarm, roles) };
+};
 // The repeat guard: built in (not a configured hook, so --no-hooks keeps it); `repeatGuard: false` turns it off.
 const guard = config.repeatGuard === false ? [] : check(() => repeatGuard(config.repeatGuard || undefined));
 // Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
@@ -325,11 +372,16 @@ try {
       tools: periphery
         ? [
             ...tools,
-            agentTool(
-              [...BUILTIN_AGENTS, ...agentFiles.agents],
-              () => session.agent,
-              () => system ?? defaultSystemPrompt(session.agent.executor),
-            ),
+            // A swarm's workers do their part themselves.
+            ...(opt.worker
+              ? []
+              : [
+                  agentTool(
+                    [...BUILTIN_AGENTS, ...agentFiles.agents],
+                    () => session.agent,
+                    () => system ?? defaultSystemPrompt(session.agent.executor),
+                  ),
+                ]),
             ...(canAsk ? [askUserTool] : []),
           ]
         : tools,
@@ -337,7 +389,7 @@ try {
       ...(executor ? { executor } : {}),
       maxTurns,
       ...(timeout ? { timeout } : {}),
-      ...(oneShot ? { limitNotices: true } : {}),
+      ...(oneShot || opt.worker ? { limitNotices: true } : {}),
       ...(outputSchema ? { output: { schema: outputSchema } } : {}),
       canUseTool,
       askUser: (questions, signal) => context!.askUser(questions, signal),
@@ -359,6 +411,7 @@ try {
     modelCache: path.join(pureHome(), "models.json"),
     providers: config.providers,
     file: opt.session,
+    ...(opt.worker ? { worker: true } : { swarm: makeSwarm }),
     // --no-session with -c or --resume: continue that conversation without saving over it.
     resume: log && { log, ...(opt["no-session"] ? {} : resumed), draw: !!resumed },
     // MCP servers with exposure "direct": their tools are declared to the model if connected by the first task.
@@ -368,6 +421,7 @@ try {
   fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));
 }
 const ctx: ModeContext = (context = {
+  shell,
   mode,
   opt,
   env,
@@ -383,6 +437,7 @@ const ctx: ModeContext = (context = {
   // RPC and the TUI set their own.
   approve: (_call, _tool, _signal, opts) => ({ deny: (opts?.ask && protectedDenial(opts.ask)) || HEADLESS_DENIAL }),
   askUser: () => ({ dismissed: true, reason: "Nobody can answer questions in this run." }),
+  swarmNote: () => {}, // the plain output shows a worker's end already
   renderer: new PrettyRenderer("agent"),
   lines: new LineInput(onInterrupt),
   hooks,
@@ -397,7 +452,11 @@ if (interactiveTTY) {
 // ---------- run ----------
 
 // Without a person at the prompt, the first request waits for every server to connect or fail.
-if (mode === "rpc") await mcpStarted.then(() => runRpc(ctx));
+if (mode === "rpc") {
+  await mcpStarted;
+  if (opt.swarm) session.startSwarm();
+  await runRpc(ctx);
+}
 let task = positionals.join(" ").trim();
 const piped = !process.stdin.isTTY;
 if (task === "-" || (!task && piped)) task = (await stdinOrFail()) ?? "";
@@ -413,6 +472,10 @@ if (task) await mcpStarted;
 if (task && headless) session.agent.notice(HEADLESS_NOTICE, "headless");
 // A one-shot run is saved like an interactive one, so `pure -c` can go on after it; --no-session opts out.
 if (task && !session.file && !session.id && !opt["no-session"]) session.newSession();
+if (opt.swarm) {
+  if (!session.file && !session.id && !opt["no-session"]) session.newSession();
+  session.startSwarm();
+}
 if (task) await (mode === "json" ? runJson(ctx, task) : runPrint(ctx, task));
 if (mode === "json") fail("--json needs a task (as an argument or on stdin)");
 await runInteractive(ctx);

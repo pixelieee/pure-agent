@@ -1,11 +1,12 @@
 // What every mode works with: the session, the settings it was started with, the running task, and how a
 // write/exec call that --allow doesn't cover is decided. main.ts builds one; the modes read and update it.
 import type { Env } from "@pure-agent/ai";
-import type { AskUser, CanUseTool, Permission, Run } from "@pure-agent/core";
+import type { AskUser, Permission, Run, Tool, ToolCall } from "@pure-agent/core";
 import type { CliOptions } from "../cli/args.js";
 import type { PureConfig } from "../config/settings.js";
 import type { AgentSession } from "../session/agent-session.js";
 import type { LineInput } from "./interactive/lines.js";
+import { jsonLine } from "../common/json-lines.js";
 import type { PrettyRenderer } from "./render.js";
 import type { McpHub } from "@pure-agent/mcp";
 import type { HookSet } from "../config/hooks.js";
@@ -14,10 +15,20 @@ import type { SkillsResult } from "../config/skills.js";
 
 export type ModeName = "rpc" | "json" | "pretty";
 
+/** Decides a write/exec call, as core's CanUseTool does. `from`: the swarm worker that made it; absent for the session's own. */
+export type Approve = (
+  call: ToolCall,
+  tool: Pick<Tool, "name" | "permission">,
+  signal: AbortSignal,
+  opts?: { ask?: string; from?: string },
+) => boolean | "ask" | { deny: string } | Promise<boolean | "ask" | { deny: string }>;
+
 export interface ModeContext {
   mode: ModeName;
   opt: CliOptions;
   env: Env;
+  /** What the shell set in `env`, before the saved keys were added (see shellEnv). */
+  shell: Env;
   config: PureConfig;
   session: AgentSession;
   /** Permissions that run without asking; the plain prompt's "always" adds to it. */
@@ -35,9 +46,11 @@ export interface ModeContext {
   /** True once the interactive prompt is up: hints may then name slash commands. */
   interactive: boolean;
   /** Decides the write/exec calls --allow doesn't cover. Each mode sets its own. */
-  approve: CanUseTool;
+  approve: Approve;
   /** Who answers ask_user's questions in this mode (the tool is listed only where someone can). */
   askUser: AskUser;
+  /** Tells the user that a swarm worker ended; the TUI shows it, the other modes print the worker's events. */
+  swarmNote: (text: string) => void;
   /** Human-readable output for the plain modes. */
   renderer: PrettyRenderer;
   /** The plain line prompt, made on first use. */
@@ -51,7 +64,7 @@ export interface ModeContext {
 }
 
 /** One JSON object per line on stdout. */
-export const emit = (obj: object): void => void process.stdout.write(JSON.stringify(obj) + "\n");
+export const emit = (obj: object): void => void process.stdout.write(jsonLine(obj));
 
 /** The most pure reads from stdin: 10 MB. */
 export const STDIN_CAP = 10 * 1024 * 1024;

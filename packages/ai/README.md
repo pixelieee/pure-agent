@@ -85,6 +85,7 @@ starts: it throws a `retryable` error, and the agent loop in `@pure-agent/core` 
 | `PROVIDERS`, `ProviderName`, `isProvider` | `anthropic`, `openai`, `openai-compatible` |
 | `createProvider(name, env)` | The one place that turns a provider name and environment variables into a `Provider` (undefined for `anthropic`, which the agent builds itself) |
 | `splitModel(spec)` | `"openai/gpt-6.2-sol"` to `{ provider, model }`; a prefix that is not a provider stays in the id |
+| `apiOf(name, providers)`, `API_NAMES` | The API format a provider speaks, and the formats' names for display |
 | `endpointLabel(name, env)` | Where requests go, for display: a variable's name, never a private URL |
 | `DEFAULT_MODEL`, `DEFAULT_MODELS` | The default model overall and per provider |
 | `resolveModel(id)` | `opus`, `sonnet`, `haiku`, `fable` to the current Claude ids |
