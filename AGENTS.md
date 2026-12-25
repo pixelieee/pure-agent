@@ -77,8 +77,8 @@ code                ← core, ai, tui, mcp
   for screens.
 - **No sleeps and no retries.** A flaky test is a bug: find the cause, or delete the test and say why.
 - **Regression tests cite the issue**: `test("... (#123)", ...)`.
-- New behaviour comes with a scripted test that fails without it, or a real run that shows it, whichever fits the
-  two rules above. A bug fix comes with a test that fails without it.
+- New behaviour, and a bug fix, comes with a scripted test that fails without it, for what the code alone decides. The
+  real run comes on top of that; neither stands in for the other.
 
 ## Git
 

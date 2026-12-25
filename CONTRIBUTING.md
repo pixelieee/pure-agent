@@ -99,9 +99,9 @@ in comparable repos is 4–10 minutes (pi 4.2, hermes 5.4, kimi-code 6.8, MiniMa
 
 - Unit tests never call a model or the network (pi uses a faux provider the same way). They show that the code is
   right, not that a model can use it; [AGENTS.md](AGENTS.md#tests) says which kind a change needs.
-- Live scenarios (`test/live/run.mjs`) cap turns and time, and are judged by the files a run leaves, not by the
+- Live scenarios (`test/live/run.mjs`) cap turns and time (not tokens), and are judged by the files a run leaves, not by the
   model's words. The pull request says which model ran and what came out ([Anthropic postmortem][postmortem]). When
-  the provider is down, a maintainer may merge without it and says so.
+  the provider is down, the maintainer (a person, not the agent that merges) may let it merge without and says so there.
 - CI does not run them: there is no key in CI. If that changes, never for fork PRs ([Goose][goose]).
 - **Flaky tests are not retried.** No sleeps, no retry loops; find the cause or delete the test and write down why
   ([Claude Code team][verify]).

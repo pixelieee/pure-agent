@@ -12,7 +12,9 @@ changes the event log format or the kernel's public API without saying so. Style
 - Tool results and errors are returned to the model, never thrown out of the loop.
 - File edits keep encoding, BOM, line endings and the trailing newline; replacement text is written literally.
 - Paths and shell commands work on Windows (Git Bash and PowerShell) as well as POSIX.
-- New behaviour has a unit test that runs without network or API keys.
+- New behaviour has a unit test that runs without network or API keys, for what the code alone decides.
+- A change to what the model sees or does says which real run showed it working (AGENTS.md, Tests). Without one, that is
+  Important.
 - No API key, token or personal data in code, tests, fixtures or logs.
 
 ## Keep it quiet
