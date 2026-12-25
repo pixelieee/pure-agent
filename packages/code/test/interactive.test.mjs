@@ -217,7 +217,10 @@ describe("cli interactive", () => {
     run.push({ type: "approval", id: "t1", allow: false });
     await t.screen();
     await t.type("y");
-    assert.deepEqual(run.sent.filter((i) => i.id === "t2"), []);
+    assert.deepEqual(
+      run.sent.filter((i) => i.id === "t2"),
+      [],
+    );
     t0.mock.timers.tick(500);
     await t.type("y");
     assert.deepEqual(run.sent.at(-1), { type: "approve", id: "t2", allow: true });
