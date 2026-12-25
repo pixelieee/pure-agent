@@ -96,10 +96,7 @@ function pure(dir, args, task) {
     child.stdout.setEncoding("utf8").on("data", (d) => (out += d));
     child.stderr.setEncoding("utf8").on("data", (d) => (err += d));
     child.on("close", (code) => {
-      const lines = out
-        .split("\n")
-        .filter(Boolean)
-        .map(parse);
+      const lines = out.split("\n").filter(Boolean).map(parse);
       const done = lines.find((l) => l.event?.type === "done" && l.agent === "agent")?.event;
       const error = lines.find((l) => l.type === "error")?.message ?? (done ? undefined : err.trim() || `exit ${code}`);
       const calls = lines.filter((l) => l.event?.type === "tool_call").map((l) => ({ agent: l.agent, name: l.event.name, input: l.event.input }));
