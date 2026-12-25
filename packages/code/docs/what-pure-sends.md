@@ -131,7 +131,7 @@ in the session log as a `notice` event (or as the `hook`, `instructions` or `cat
 
 | `source` | When | Text |
 |---|---|---|
-| `limits` | Start of a one-shot run (`pure "task"`, `pure --json`, a task on stdin) or of a team worker's task | `This task may use up to <n> model turns[ and <time>]. At the limit you get one last turn without tools, to say what was done and what remains.` |
+| `limits` | Start of a one-shot run (`pure "task"`, `pure --json`, a task on stdin) or of a swarm worker's task | `This task may use up to <n> model turns[ and <time>]. At the limit you get one last turn without tools, to say what was done and what remains.` |
 | `limits` | The last allowed turn, or 90% of `--timeout` gone | `This is the last turn: <the turn limit is reached \| the time limit is near>, and tools are unavailable. Reply with what was done and what remains.` |
 | `headless` | Start of a one-shot run without a terminal on both ends, or with `--json` | `Nobody is watching this run: no one can answer a question or approve an action. Where you would ask, pick the most reasonable option, say which, and go on.` |
 | `hook` | A hook returned context, or a Stop hook kept the run going | The hook's text, unchanged; over 10,000 characters it ends with `[hook context cut at 10000 characters]` |
@@ -143,7 +143,7 @@ in the session log as a `notice` event (or as the `hook`, `instructions` or `cat
 | `compaction` | The conversation was compacted | See [Compaction](#compaction) |
 | `output` | With `--json-schema`, the model answered in text instead of calling `structured_output` | ``Return your answer by calling `structured_output`.`` |
 | `btw` | `/btw` (this request only, never saved) | See [/btw](#btw) |
-| `team` | Team mode was turned on, or a worker's task ended | See [Team mode](#team-mode) |
+| `swarm` | Swarm mode was turned on, or a worker's task ended | See [Swarm mode](#swarm-mode) |
 
 The limit notices exist because the model cannot see the turn or time limit. The headless notice exists
 because a one-shot run has no one to answer a question or an approval.
@@ -327,26 +327,26 @@ stops early gives `The sub-agent stopped before it finished (<reason>). Its last
 returned no text.`); one that ends without text gives `(The sub-agent returned no text: <n> tool calls, stop:
 end_turn.)`.
 
-### Team mode
+### Swarm mode
 
-`/team` and `--team` replace the `agent` tool with `agent`, `send` and `stop` (source:
-`packages/code/src/session/team-tools.ts`) and add one `team` notice:
+`/swarm` and `--swarm` replace the `agent` tool with `agent`, `send` and `stop` (source:
+`packages/code/src/session/swarm-tools.ts`) and add one `swarm` notice:
 
 ```text
-The user turned on team mode. The agent tool now starts workers that run beside you: it returns at once, and each worker's final message reaches you later as a notice. Split the task into parts that don't depend on each other and give each to a worker; do small or tightly coupled work yourself. When you have nothing to do until a worker reports, end your turn: its report wakes you. Don't poll, sleep or repeat a worker's work. Workers share this directory, so give workers that edit at the same time different files. Check the result before you say the task is done.
+The user turned on swarm mode. The agent tool now starts workers that run beside you: it returns at once, and each worker's final message reaches you later as a notice. Split the task into parts that don't depend on each other and give each to a worker; do small or tightly coupled work yourself. When you have nothing to do until a worker reports, end your turn: its report wakes you. Don't poll, sleep or repeat a worker's work. Workers share this directory, so give workers that edit at the same time different files. Check the result before you say the task is done.
 ```
 
 A worker is a separate `pure` process. It gets what a new session gets, without `agent` and `ask_user`; the role's
 prompt is added to its system prompt, and its first message is the `task` the lead wrote. `explore` gets no
-instruction files. When a worker's task ends, the lead gets a `team` notice: `Worker <name> finished (<n> turns).
+instruction files. When a worker's task ends, the lead gets a `swarm` notice: `Worker <name> finished (<n> turns).
 Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`
 or `<report` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
 `failed: <error>` or `stopped before it finished (<reason>)`; `It did not read your last message.` is added when so.
 
-When a conversation that had a team goes on without `--team`, the model gets one more `team` notice:
+When a conversation that had a swarm goes on without `--swarm`, the model gets one more `swarm` notice:
 
 ```text
-Team mode is off now. Workers from before can't be reached, and nothing runs beside you: go by the tools and descriptions you have now.
+Swarm mode is off now. Workers from before can't be reached, and nothing runs beside you: go by the tools and descriptions you have now.
 ```
 
 ## /review

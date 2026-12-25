@@ -46,8 +46,8 @@ Options:
       --pass-env <names>     let commands see these environment variables, comma-separated or
                              repeated (default: $PURE_PASS_ENV); keys, tokens and passwords are
                              otherwise removed from what commands inherit
-      --team                 team mode: the agent splits the task among workers that run at the same time,
-                             each its own pure process (see /team)
+      --swarm                swarm mode: the agent splits the task among workers that run at the
+                             same time, each its own pure process (see /swarm)
   -j, --json                 print events as NDJSON
       --rpc                  stdio JSON-lines protocol
       --session <file>       load the log from this .jsonl file and save it back after each task
@@ -109,8 +109,8 @@ const OPTIONS = {
   "pass-env": { type: "string", multiple: true },
   yes: { type: "boolean", short: "y", default: false },
   yolo: { type: "boolean", default: false },
-  team: { type: "boolean", default: false },
-  /** Not in --help: this process is a team's worker (session/worker.ts): no sub-agents, nobody to ask. */
+  swarm: { type: "boolean", default: false },
+  /** Not in --help: this process is a swarm's worker (session/worker.ts): no sub-agents, nobody to ask. */
   worker: { type: "boolean", default: false },
   json: { type: "boolean", short: "j", default: false },
   rpc: { type: "boolean", default: false },
@@ -144,7 +144,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)) {
 
 export type CliOptions = ReturnType<typeof parseArgs>["opt"];
 
-/** Flags a team's workers run with too: what they may see and load. Approvals are the lead's to give, so --allow is not one. */
+/** Flags a swarm's workers run with too: what they may see and load. Approvals are the lead's to give, so --allow is not one. */
 const FOR_WORKERS = [
   "cwd",
   "preset",
@@ -164,7 +164,7 @@ const FOR_WORKERS = [
   "no-compat",
 ] as const satisfies readonly (keyof CliOptions)[];
 
-/** The command line of a team worker: this session's flags, then what is the worker's own. */
+/** The command line of a swarm worker: this session's flags, then what is the worker's own. */
 export function workerArgs(
   opt: CliOptions,
   own: { model: string; effort: string; session: string; tools?: readonly string[]; prompt?: string },
