@@ -165,12 +165,15 @@ describe("team", () => {
 
   test("race starts at most maxConcurrent agents, and none after a winner", async () => {
     const { client, state } = held();
+    const stream = client.beta.messages.stream;
+    let asked = 0;
+    client.beta.messages.stream = (p, o) => (asked++, stream(p, o));
     const a = new Agent({ client, cwd: tmp(), tools: [] });
     const done = race([a, a, a, a, a], "go", { maxConcurrent: 2 });
     await until(() => state.waiting.length === 2);
     state.waiting.shift()();
     assert.equal((await done).winner, 0);
-    assert.equal(state.started.length, 2);
+    assert.deepEqual([state.started.length, asked], [2, 2]);
   });
 
   test("maxConcurrent must be a whole number of at least 1", async () => {

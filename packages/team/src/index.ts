@@ -35,7 +35,8 @@ const MAX_CONCURRENT = 4;
 
 /**
  * Runs jobs in order, at most `max` at once; the rest wait. A waiting job is started even after the
- * runs were stopped: its run is given the aborted signal, and ends before it asks the model anything.
+ * runs were stopped: its run is given the aborted signal, and ends before it asks the model anything. So a job
+ * that decides the outcome stops the others itself, before its slot passes on.
  */
 function pool(max = MAX_CONCURRENT): <T>(job: () => Promise<T>) => Promise<T> {
   if (max !== Infinity && (!Number.isInteger(max) || max < 1))
@@ -70,12 +71,18 @@ export async function parallel(
   const ctrl = new AbortController();
   const detach = follow(ctrl, opts.signal);
   const runs = tasks.map((task, i) =>
-    slot(() => agent.fork().run(task, { onEvent: opts.onEvent, signal: ctrl.signal, path: `${agent.name}#${i + 1}` })),
+    slot(async () => {
+      try {
+        return await agent.fork().run(task, { onEvent: opts.onEvent, signal: ctrl.signal, path: `${agent.name}#${i + 1}` });
+      } catch (err) {
+        ctrl.abort();
+        throw err;
+      }
+    }),
   );
   try {
     return await Promise.all(runs);
   } catch (err) {
-    ctrl.abort();
     await Promise.allSettled(runs);
     throw err;
   } finally {
@@ -122,6 +129,7 @@ export async function race(
     slot(async () => {
       const result = await a.fork().run(task, { signal: ctrl.signal, onEvent: opts.onEvent, path: `${a.name}#${i + 1}` });
       if (result.stopReason !== "end_turn") throw new Error(`agent ${i} stopped: ${result.stopReason}`);
+      ctrl.abort();
       return { winner: i, result };
     }),
   );
