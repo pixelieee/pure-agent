@@ -329,8 +329,8 @@ end_turn.)`.
 
 ### Team mode
 
-`--team` replaces the `agent` tool with `agent`, `send` and `stop` (source:
-`packages/code/src/session/team-tools.ts`) and adds one `team` notice:
+`/team` and `--team` replace the `agent` tool with `agent`, `send` and `stop` (source:
+`packages/code/src/session/team-tools.ts`) and add one `team` notice:
 
 ```text
 The user turned on team mode. The agent tool now starts workers that run beside you: it returns at once, and each worker's final message reaches you later as a notice. Split the task into parts that don't depend on each other and give each to a worker; do small or tightly coupled work yourself. When you have nothing to do until a worker reports, end your turn: its report wakes you. Don't poll, sleep or repeat a worker's work. Workers share this directory, so give workers that edit at the same time different files. Check the result before you say the task is done.

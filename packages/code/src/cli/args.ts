@@ -47,7 +47,7 @@ Options:
                              repeated (default: $PURE_PASS_ENV); keys, tokens and passwords are
                              otherwise removed from what commands inherit
       --team                 team mode: the agent splits the task among workers that run at the same time,
-                             each its own pure process
+                             each its own pure process (see /team)
   -j, --json                 print events as NDJSON
       --rpc                  stdio JSON-lines protocol
       --session <file>       load the log from this .jsonl file and save it back after each task

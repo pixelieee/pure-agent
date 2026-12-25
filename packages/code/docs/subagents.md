@@ -52,8 +52,8 @@ path in `agent`, between `subagent_start` and `subagent_end`.
 
 ## Team mode
 
-In team mode the main agent leads and gives parts of the task to workers that run beside it. You turn it on,
-with `pure --team "<task>"`; the model never does.
+In team mode the main agent leads and gives parts of the task to workers that run beside it. You turn it on, with
+`/team <task>` or `pure --team "<task>"`; the model never does.
 
 ```
 pure --team -y "fix the failing tests, one worker per module"
@@ -90,5 +90,5 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
 | Failures in a row | After 3, a worker is not started again |
 | Depth | Workers can't start sub-agents or ask you questions |
 
-When the task ends, a table lists each worker's turns and tokens. A worker connects to
+When the task ends, a table lists each worker's turns and tokens (`/team` shows it any time). A worker connects to
 your MCP servers itself. Its tools don't include `ask_user`.
