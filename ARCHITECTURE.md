@@ -66,10 +66,11 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 packages/code/src/
 ├─ main.ts            composition root: parse args, build settings and session, pick a mode
 ├─ cli/args.ts        argument parsing and validation, --help text
-├─ common/            terminal-text.ts (colours, control characters made visible), json-lines.ts
+├─ common/            terminal-text.ts (colours, control characters made visible), json-lines.ts,
+│                     replace-file.ts (a file is written whole or not at all)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
 │                     endpoint.ts, providers.ts (picking a provider), hooks.ts, mcp.ts, skills.ts, paths.ts
-├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata),
+├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
 │                     agents.ts (the `agent` tool), ask-user.ts, review.ts (/review), protected-paths.ts and
 │                     repeat-guard.ts (built-in hooks), swarm.ts (swarm mode: workers and limits), worker.ts
 │                     (one worker process), swarm-tools.ts (the lead's tools)

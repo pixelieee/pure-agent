@@ -446,6 +446,48 @@ describe("AgentSession", () => {
     assert.match(notes[0], /rename failed/);
   });
 
+  test("a task is saved at its prompt and after each step, and while a call runs up to the step before", async () => {
+    const seen = [];
+    const { session, api } = make({
+      agent: {
+        cwd: tmp(),
+        tools: [{ name: "look", description: "", permission: "read", inputSchema: { type: "object" }, run: async () => (seen.push(saved()), "x") }],
+      },
+    });
+    const saved = () => session.store.load(session.id).map((e) => e.type);
+    const answer = api.sample;
+    let calls = 0;
+    api.sample = async (req) => {
+      // The events before this request have been read, and what they made due is saved.
+      await new Promise((r) => setImmediate(r));
+      seen.push(saved());
+      const m = await answer(req);
+      return ++calls > 1
+        ? m
+        : { ...m, stop_reason: "tool_use", content: ["a", "b"].map((id) => ({ type: "tool_use", id, name: "look", input: {} })) };
+    };
+    session.newSession();
+    session.rename("mine");
+    for await (const _ of session.stream("go"));
+    assert.deepEqual(seen, [["user"], ["user"], ["user"], ["user", "model_response", "tool_result", "tool_result"]]);
+    assert.deepEqual(
+      session.store.list().map((m) => [m.title, m.turns]),
+      [["mine", 1]],
+    );
+  });
+
+  test("a save that fails during a task is quiet; the one at the end tells", async () => {
+    const { session } = make();
+    session.newSession();
+    const notes = [];
+    session.notify = (text) => notes.push(text);
+    fs.writeFileSync(path.join(session.store.home, "sessions"), "not a folder");
+    for await (const _ of session.stream("go"));
+    assert.deepEqual(notes, []);
+    assert.equal(session.save(), false);
+    assert.match(notes[0], /cannot save the session/);
+  });
+
   test("with --session the conversation lives in that file", async () => {
     const file = path.join(tmp(), "s.jsonl");
     const { session } = make({ file });

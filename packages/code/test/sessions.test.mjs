@@ -6,7 +6,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { after, before, describe, test } from "node:test";
+import { after, afterEach, before, describe, test } from "node:test";
 import { newId, projectDir, replay, SessionStore } from "../dist/session/store.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -36,6 +36,7 @@ describe("session store", () => {
         answer("ok"),
         done,
         user("more"),
+        { ...user("and this"), steer: true },
         done,
       ],
       "openai/x",
@@ -142,12 +143,19 @@ describe("session store", () => {
 // each answer, while the pure under test is mid-task.
 let baseURL;
 let whileAnswering = () => {};
+/** The answer for a request with n messages: { text } or { tool }; undefined leaves it without one. Default: "saw n". */
+let reply = (n) => ({ text: `saw ${n}` });
+let onHang = () => {};
+/** The body of the last request. */
+let sent = "";
 const server = http.createServer((req, res) => {
   let body = "";
   req.on("data", (d) => (body += d));
   req.on("end", () => {
     whileAnswering();
-    const n = JSON.parse(body).messages.length;
+    sent = body;
+    const r = reply(JSON.parse(body).messages.length);
+    if (!r) return onHang();
     const events = [
       {
         type: "message_start",
@@ -161,10 +169,14 @@ const server = http.createServer((req, res) => {
           usage: { input_tokens: 1, output_tokens: 1 },
         },
       },
-      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `saw ${n}` } },
+      { type: "content_block_start", index: 0, content_block: r.tool ? { type: "tool_use", ...r.tool, input: {} } : { type: "text", text: "" } },
+      {
+        type: "content_block_delta",
+        index: 0,
+        delta: r.tool ? { type: "input_json_delta", partial_json: JSON.stringify(r.tool.input) } : { type: "text_delta", text: r.text },
+      },
       { type: "content_block_stop", index: 0 },
-      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+      { type: "message_delta", delta: { stop_reason: r.tool ? "tool_use" : "end_turn" }, usage: { output_tokens: 1 } },
       { type: "message_stop" },
     ];
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -176,8 +188,10 @@ before(() => new Promise((ok) => server.listen(0, "127.0.0.1", () => ((baseURL =
 after(() => server.close());
 
 describe("pure -c", () => {
+  const saw = reply;
+  afterEach(() => void (reply = saw));
   // Async: the fake API runs in this process, so a blocking spawn would never get its answers.
-  const run = (args, home, cwd) =>
+  const run = (args, home, cwd, started = () => {}) =>
     new Promise((resolve) => {
       const child = spawn(process.execPath, [cli, "-C", cwd, ...args], {
         windowsHide: true,
@@ -195,6 +209,7 @@ describe("pure -c", () => {
         },
         stdio: ["ignore", "pipe", "pipe"],
       });
+      started(child);
       let stdout = "";
       let stderr = "";
       child.stdout.on("data", (d) => (stdout += d));
@@ -227,15 +242,59 @@ describe("pure -c", () => {
     assert.match((await run(["--no-session", "--session", "x.jsonl", "hi"], home, cwd)).stderr, /don't go together/);
   });
 
+  test("a killed task is saved up to its last whole step, and -c goes on from there", async () => {
+    const home = tmp();
+    const cwd = tmp();
+    fs.writeFileSync(path.join(cwd, "a.txt"), "found it");
+    reply = (n) => (n === 1 ? { tool: { id: "t1", name: "read", input: { path: "a.txt" } } } : undefined);
+    let child;
+    const waiting = new Promise((ok) => (onHang = ok));
+    const killed = run(["look into it"], home, cwd, (c) => (child = c));
+    await waiting; // the step after the read: the model does not answer
+    const store = new SessionStore(home, cwd);
+    child.kill("SIGKILL");
+    await killed;
+    const [meta] = store.list();
+    assert.equal(meta.title, "look into it");
+    assert.equal(meta.turns, 1);
+    const log = store.load(meta.id);
+    assert.equal(log.at(-1).type, "tool_result");
+    assert.match(log.at(-1).output, /found it/);
+    assert.deepEqual(
+      fs.readdirSync(store.dir).filter((f) => f.endsWith(".tmp")),
+      [],
+    );
+    reply = () => ({ text: "done" });
+    const r = await run(["-c", "go on"], home, cwd);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(sent, /found it[\s\S]*go on/);
+    assert.equal(store.list().length, 1);
+  });
+
+  test("a session whose last line was cut off goes on from the last whole step, and says so", async () => {
+    const home = tmp();
+    const cwd = tmp();
+    const store = new SessionStore(home, cwd);
+    store.save("abc12345", [user("start"), answer("ok"), done, user("next")], "anthropic/x", 1);
+    fs.writeFileSync(store.file("abc12345"), fs.readFileSync(store.file("abc12345"), "utf8").slice(0, -5));
+    const r = await run(["-c", "go on"], home, cwd);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /the end of session abc12345 is damaged/);
+    const prompts = store.load("abc12345").filter((e) => e.type === "user");
+    assert.deepEqual(
+      prompts.map((e) => e.content),
+      ["start", "go on"],
+    );
+  });
+
   test("a session another pure saved meanwhile is kept; this run continues as a new one (#113)", async () => {
     const home = tmp();
     const cwd = tmp();
     const start = [user("start"), answer("ok"), done];
     new SessionStore(home, cwd).save("abc12345", start, "anthropic/x", 1);
-    // The other window loaded the session too, and saves its turn while this run waits for the model.
+    // The other window opens the session while this run waits for the model, and saves its turn first.
     const other = new SessionStore(home, cwd);
-    other.load("abc12345");
-    whileAnswering = () => other.save("abc12345", [...start, user("first window"), answer("ok"), done], "anthropic/x", 1);
+    whileAnswering = () => other.save("abc12345", [...other.load("abc12345"), user("other window"), answer("ok"), done], "anthropic/x", 1);
     let r;
     try {
       r = await run(["--resume", "abc12345", "second window"], home, cwd);
@@ -250,7 +309,7 @@ describe("pure -c", () => {
         .load(id)
         .filter((e) => e.type === "user")
         .map((e) => e.content);
-    assert.deepEqual(texts("abc12345"), ["start", "first window"]);
+    assert.deepEqual(texts("abc12345"), ["start", "second window", "other window"]);
     assert.deepEqual(texts(fork), ["start", "second window"]);
   });
 });

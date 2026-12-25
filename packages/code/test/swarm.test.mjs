@@ -222,16 +222,18 @@ describe("swarm mode", () => {
 
   test("a worker's log that another program holds open does not fail its task", async () => {
     const file = path.join(tmp(), "w.jsonl");
-    fs.mkdirSync(`${file}.tmp`); // no checkpoint can be written, on any system
     api.reply = () => ({ text: "ok" });
     const p = start(["--rpc", "--worker", "-C", tmp(), "--session", file]);
+    // What a save is written to first is taken: none can be made during the task, on any system.
+    fs.mkdirSync(`${file}.${p.child.pid}.tmp`);
     p.child.stdin.write('{"type":"prompt","content":"go"}\n');
     let m;
     do m = await p.next();
     while (m.event?.type !== "done" && m.type !== "error");
     p.child.stdin.end();
     assert.equal(m.event?.result, "ok", JSON.stringify(m));
-    await p.exited;
+    assert.equal(await p.exited, 0, p.stderr());
+    assert.match(fs.readFileSync(file, "utf8"), /"done"/, "the save at the end writes over the file");
   });
 
   test("a worker killed while it waits for approval takes its question back", async () => {
