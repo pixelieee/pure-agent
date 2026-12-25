@@ -108,7 +108,8 @@ pure --json "summarise README.md" | jq -r 'select(.event.type == "done") | .even
 ## --rpc
 
 `pure --rpc` starts, prints a `ready` line, and waits for commands, one JSON object per line. Lines end at `\n` only.
-When the client closes its end of stdout, pure stops the task, saves the session and exits.
+When the client has closed its end of stdout, pure finds out at the next line it writes; it then stops the task, saves
+the session and exits.
 
 ```json
 {"type":"ready","provider":"openai","model":"gpt-6.3-astra","cwd":"/home/me/project","tools":["read","write","edit","shell"]}
