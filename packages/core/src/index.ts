@@ -2,6 +2,7 @@
 // Models are @pure-agent/ai's business; only the types this package's own API uses are re-exported here.
 export { Agent, defaultSystemPrompt, type AgentOptions, type StreamOptions } from "./agent.js";
 export { DEFAULT_MODEL } from "@pure-agent/ai";
+export type { Background, BackgroundReport } from "./background.js";
 export { Channel } from "./channel.js";
 export { commandHook, type CommandHookSpec } from "./command-hook.js";
 export {

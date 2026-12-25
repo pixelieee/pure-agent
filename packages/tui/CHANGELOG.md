@@ -8,12 +8,15 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Added
 
+- `ApprovalPrompt` takes `from`: who asks, shown beside the question. The cards of calls with a `name` and a `task`, or a
+  `to` and a `message`, show the name first.
 - `ModelChoice.group`: the heading over a provider's models in the model picker.
 - `ModelPickerOptions.provider`: the provider to attach to free-text model ids.
 - `PickerOptions.esc`: what the hint row says Esc does.
 
 ### Changed
 
+- `ModelPicker` still filters on multiple words but no longer offers them as a free-text model id (#227).
 - `editHunks` shows an edit call's several replacements together, numbered by the file's lines; the old flat form
   still shows.
 

@@ -3,6 +3,7 @@
 // An approval prompt takes the input's place until it is answered.
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolveModel } from "@pure-agent/ai";
 import type { Content, ContextUsage, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
 import {
   ALT_SCREEN,
@@ -96,6 +97,10 @@ export interface Host {
   /** /btw: a side question on the conversation so far, never saved; and the last one asked. */
   aside?(question: string, opts: { signal: AbortSignal; onText: (text: string) => void }): Promise<SideAnswer>;
   lastAside?(): { question: string; answer: SideAnswer } | undefined;
+  /** /team: turn team mode on, before a task starts. Throws with a message for the user. */
+  startTeam?(): void;
+  /** The team's busy workers, each with what it does now; and whether the lead has nothing to do but wait for them. */
+  team?(): { workers: { name: string; doing: string }[]; waiting: boolean } | undefined;
 }
 
 /** A picker shown in the input's place. */
@@ -134,6 +139,8 @@ export interface InteractiveOptions {
   scheme?: string;
   /** No key for any provider: run the first-run setup, with the pure directory it may save to. */
   firstRun?: { home: string };
+  /** How long, in ms, the keyboard must rest before a question that just came up takes keys. Default 500. */
+  settle?: number;
 }
 
 /** The status row's left while the box is idle, in place of `? for shortcuts`: what a non-default mode does. */
@@ -232,6 +239,11 @@ export class Interactive {
   private busy: { name: string; queued: string[] } | null = null;
   /** Approvals and questions waiting for the user, first come first asked. */
   private prompts: (ApprovalPrompt | QuestionPrompt)[] = [];
+  /** The question that takes keys, and since when the keyboard has rested or a new one has been in front. */
+  private asking: ApprovalPrompt | QuestionPrompt | undefined;
+  private restingSince = 0;
+  private shown: ApprovalPrompt | QuestionPrompt | undefined;
+  private readonly settle: number;
   /**
    * Messages typed while a task runs: steers (already sent to the run, shown until it delivers them)
    * and queued ones (sent together as the next task).
@@ -265,6 +277,7 @@ export class Interactive {
     const env = opts.env ?? process.env;
     const platform = opts.platform ?? process.platform;
     this.onMode = opts.onMode;
+    this.settle = opts.settle ?? 500;
     this.modes = MODES.filter((m) => m !== "yolo" || opts.yolo);
     this.mode = opts.mode ?? "ask";
     this.shell = opts.shell && (/powershell|pwsh/i.test(opts.shell) ? "ps1" : "sh");
@@ -352,6 +365,12 @@ export class Interactive {
     const command = (call.input as { command?: unknown })?.command;
     if (call.name === "shell" && typeof command === "string" && this.rules.some((r) => ruleAllows(r, command))) return true;
     return "ask";
+  }
+
+  /** Lines from outside a command (a team worker ended, the team's table): muted, in the transcript. */
+  inform(lines: string[]): void {
+    this.transcript.print(lines.flatMap((l) => this.commandRows(l)));
+    this.draw();
   }
 
   /** Something the user should know that no command printed (a save that went elsewhere): a warning note. */
@@ -458,8 +477,17 @@ export class Interactive {
     }
     if (e.type === "approval_request") {
       if (this.mode === "plan") this.run?.run.send({ type: "approve", id: e.id, allow: false, reason: PLAN_DENIAL });
-      else this.prompts.push(new ApprovalPrompt(e, this.look, { hunks: this.transcript.hunks(e.id), shell: this.shell }));
+      else
+        this.prompts.push(
+          new ApprovalPrompt(e, this.look, {
+            hunks: this.transcript.hunks(e.id),
+            shell: this.shell,
+            ...(env.agent.includes("/") ? { from: env.agent.slice(env.agent.indexOf("/") + 1) } : {}),
+          }),
+        );
     }
+    // Settled without the user: a sub-agent or worker that asked was stopped.
+    if (e.type === "approval") this.prompts = this.prompts.filter((p) => p.request.id !== e.id);
     // Questions are asked in plan mode too: answering one changes nothing on disk.
     if (e.type === "question_request") this.prompts.push(new QuestionPrompt(e, this.look));
     this.draw();
@@ -502,7 +530,25 @@ export class Interactive {
     view: (arg) => this.view(arg),
     provider: () => this.providerForm(),
     btw: (arg) => this.btw(arg),
+    team: (task) => this.team(task),
   };
+
+  /** /team <task>: the task goes to the agent as typed, with team mode on. */
+  private team(task: string): boolean {
+    if (!this.host.startTeam) return false;
+    if (this.run || this.busy) {
+      this.note("/team waits for the task to finish (esc interrupts it)", "warning");
+      return true;
+    }
+    try {
+      this.host.startTeam();
+    } catch (err) {
+      this.note((err as Error).message, "warning");
+      return true;
+    }
+    this.startTask(task);
+    return true;
+  }
 
   /** /btw: the answer in a panel in the input's place, not in the transcript. False: let the command print. */
   private btw(arg: string): boolean {
@@ -536,20 +582,36 @@ export class Interactive {
     };
   }
 
-  private async command(name: string, arg: string): Promise<void> {
+  /** True when the command ran without throwing or reporting a rejection. The host's boolean only controls exit. */
+  private async command(name: string, arg: string): Promise<boolean> {
     const command = findCommand(name);
-    if (!command) return;
-    if (this.run && !command.whileBusy) return this.note(`/${name} waits for the task to finish (esc interrupts it)`, "warning");
-    if (this.busy && !command.whileBusy) return this.note(`/${name} waits for /${this.busy.name} to finish`, "warning");
-    if (command.open?.(this.commandUI, arg)) return this.draw();
+    if (!command) return false;
+    if (this.run && !command.whileBusy) {
+      this.note(`/${name} waits for the task to finish (esc interrupts it)`, "warning");
+      return false;
+    }
+    if (this.busy && !command.whileBusy) {
+      this.note(`/${name} waits for /${this.busy.name} to finish`, "warning");
+      return false;
+    }
+    if (command.open?.(this.commandUI, arg)) {
+      this.draw();
+      return false;
+    }
     const busy = command.whileBusy ? null : (this.busy = { name, queued: [] });
     // Printed lines go to the transcript indented, together once the command is done; notes go at once.
     const lines: string[] = [];
-    const out: CommandOutput = { print: (...l) => void lines.push(...l.join("\n").split("\n")), note: (text, tone) => this.note(text, tone) };
+    let rejected = false;
+    const out: CommandOutput = {
+      print: (...l) => void lines.push(...l.join("\n").split("\n")),
+      note: (text, tone) => this.note(text, tone),
+      rejected: () => void (rejected = true),
+    };
     let more = true;
     try {
       more = await this.host.command(name, arg, out);
     } catch (err) {
+      rejected = true;
       lines.push(this.host.describeError(err));
     } finally {
       if (busy) this.busy = null;
@@ -557,8 +619,9 @@ export class Interactive {
     if (lines.length) this.transcript.print(lines.flatMap((l) => this.commandRows(l)));
     if (busy?.queued.length) this.startTask(busy.queued.join("\n\n"));
     this.replay();
-    if (!more) return this.exit();
-    this.draw();
+    if (more) this.draw();
+    else this.exit();
+    return more && !rejected;
   }
 
   /** A printed line of a command, indented and word-wrapped with its own indent kept on every row. */
@@ -606,8 +669,15 @@ export class Interactive {
     });
     this.pick(picker, async ({ model, effort }) => {
       const chosen = model.provider || provider;
-      await this.command("model", chosen ? `${chosen}/${model.id}` : model.id);
-      if (effort && this.host.info().effort !== undefined && effort !== this.host.info().effort) await this.command("effort", effort);
+      const spec = chosen ? `${chosen}/${model.id}` : model.id;
+      const accepted = await this.command("model", spec);
+      if (!accepted || !effort || /\s/.test(spec)) return;
+      const active = this.host.info();
+      if (active.effort === undefined || active.effort === effort) return;
+      // A bare id inherits the session's provider. Only Anthropic expands model aliases.
+      const prefix = chosen ? `${chosen}/` : active.model.slice(0, active.model.indexOf("/") + 1);
+      const expected = prefix + (prefix === "anthropic/" ? resolveModel(model.id) : model.id);
+      if (active.model === spec || active.model === expected) await this.command("effort", effort);
     });
     this.draw();
   }
@@ -781,6 +851,19 @@ export class Interactive {
 
   // ---------- keys ----------
 
+  /**
+   * Whether `prompt` came up while the user was typing: a "y" meant for the input box, or for the question before,
+   * must not answer it. It takes keys once the keyboard has rested.
+   */
+  private unsettled(prompt: ApprovalPrompt | QuestionPrompt | undefined): boolean {
+    const now = Date.now();
+    const rested = now - this.restingSince;
+    this.restingSince = now;
+    if (prompt && prompt !== this.asking && rested < this.settle) return true;
+    this.asking = prompt;
+    return false;
+  }
+
   private input(e: InputEvent): void {
     if (e.kind === "reply") return;
     if (this.pager) {
@@ -795,12 +878,13 @@ export class Interactive {
       } else this.overlay.handle(e);
       return this.frames.flush();
     }
+    if (e.kind === "key" && e.ctrl && e.name === "c") return this.ctrlC();
+    if (this.unsettled(prompt)) return;
     if (e.kind === "paste") {
       if (prompt) prompt.paste(e.text);
       else this.completer.handle(e);
       return this.frames.flush();
     }
-    if (e.ctrl && e.name === "c") return this.ctrlC();
     if (prompt instanceof QuestionPrompt) {
       const a = prompt.key(e);
       if (a) this.reply(prompt, a);
@@ -891,8 +975,10 @@ export class Interactive {
     const text = r.mode === "shell" ? `Run this shell command and show me its output: ${r.text}` : r.text;
     if (!this.run || parseLine(text).kind === "command") return this.submit(text);
     if (this.historyFile) appendHistory(this.historyFile, text);
-    this.pending.push({ kind: intent === "steer" ? "steer" : "queue", text });
-    if (intent === "steer") this.run.run.send({ type: "steer", content: text });
+    // While the agent only waits for its workers, a message goes to it at once: queued, it would wait for all of them.
+    const steer = intent === "steer" || this.host.team?.()?.waiting === true;
+    this.pending.push({ kind: steer ? "steer" : "queue", text });
+    if (steer) this.run.run.send({ type: "steer", content: text });
   }
 
   /** True when the terminal cannot tell Ctrl+Enter from Enter (the hints show the fallbacks). */
@@ -904,6 +990,10 @@ export class Interactive {
 
   /** Ask for a frame (see Frames). */
   private draw(): void {
+    if (this.prompts[0] !== this.shown) {
+      this.shown = this.prompts[0];
+      this.restingSince = Date.now();
+    }
     if (!this.ended) this.frames.request();
   }
 
@@ -942,9 +1032,11 @@ export class Interactive {
       ? asking
         ? "Waiting for your answer"
         : "Waiting for approval"
-      : p.verb === "Sending" && now - Math.max(p.since, start) < 300
-        ? ""
-        : p.verb;
+      : this.host.team?.()?.waiting
+        ? "Waiting for workers"
+        : p.verb === "Sending" && now - Math.max(p.since, start) < 300
+          ? ""
+          : p.verb;
     const tokens = this.transcript.outputTokens;
     if (!verb) return phaseLine({ verb: "", ms: now - start, frame: this.frame }, this.look).replace(/ \S*$/, "");
     const paint = this.shimmering ? (v: string) => shimmer(v, now, this.look.theme) : undefined;
@@ -973,7 +1065,10 @@ export class Interactive {
       if (head.length + 10 > this.term.rows) this.commitHeader();
       else rows.unshift("", "", ...head);
     }
-    if (this.run) rows.push(this.phase(this.run.start));
+    if (this.run) {
+      rows.push(this.phase(this.run.start));
+      for (const x of this.host.team?.()?.workers ?? []) rows.push(t.fg("muted", truncate(`  ${g.followUp} ${x.name}: ${x.doing}`, w, g.ellipsis)));
+    }
     for (const p of this.pending) {
       const label =
         p.kind === "steer"
@@ -1024,7 +1119,7 @@ export class Interactive {
           : { context: info.contextWindow && used.context ? (100 * used.context) / info.contextWindow : undefined }),
         tokens: used.total || undefined,
         // An approval prompt has its own keys; the busy ones would not apply to it.
-        keys: this.run ? (this.prompts.length ? [[]] : busyKeys(this.legacyKeys)) : undefined,
+        keys: this.run ? (this.prompts.length ? [[]] : busyKeys(this.legacyKeys, this.host.team?.()?.waiting)) : undefined,
         notice: Date.now() - this.exitArmed < 2000 ? "press ctrl+c again to exit" : undefined,
         hint: this.editor.mode === "shell" ? "shell command · backspace leaves shell mode" : MODE_HINT[this.mode],
       },

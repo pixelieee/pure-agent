@@ -3,7 +3,7 @@
 // connection after a fixed 10 s, and a cold TLS connection through a proxy or VPN can take longer than that.
 import http from "node:http";
 import https from "node:https";
-import { Readable } from "node:stream";
+import { Readable, type Duplex } from "node:stream";
 import tls from "node:tls";
 import type { SampleContext } from "../provider.js";
 import { ProviderError, overflowOf } from "./errors.js";
@@ -68,6 +68,11 @@ export function useEnvProxy(env: NodeJS.ProcessEnv = process.env): boolean {
   return (proxyOn = true);
 }
 
+/** Request options, with a callback that gets the connection opened for the request while it is still being set up. */
+interface RequestOptions extends https.RequestOptions {
+  onConnecting?: (socket: Duplex) => void;
+}
+
 /** Keep-alive agents, one per protocol, so a warm connection serves the next request. */
 const agents = new Map<string, http.Agent>();
 function agentFor(protocol: string): http.Agent {
@@ -76,6 +81,13 @@ function agentFor(protocol: string): http.Agent {
     // proxyEnv: Node's own proxy support for agents (Node 22.21+ and 24.5+); ignored before that.
     const options = { keepAlive: true, ...(proxyOn ? { proxyEnv: process.env } : {}) };
     agent = protocol === "http:" ? new http.Agent(options) : new https.Agent(options);
+    // Through a proxy, Node hands a request its socket only once the tunnel and TLS are up. Pass it on at once.
+    const connect = agent.createConnection.bind(agent);
+    agent.createConnection = (options, callback) => {
+      const socket = connect(options, callback);
+      if (socket) (options as RequestOptions).onConnecting?.(socket);
+      return socket;
+    };
     agents.set(protocol, agent);
   }
   return agent;
@@ -85,6 +97,9 @@ function agentFor(protocol: string): http.Agent {
  * One request, as a fetch Response. The connect timeout covers TCP, a proxy tunnel and TLS. The answer timeout
  * covers the wait for the response headers once the request is sent: a connection that died on the way (often
  * one kept alive through a proxy) would otherwise leave the request waiting for ever.
+ *
+ * An interrupt or a timeout rejects at once. While a proxy tunnel is being set up the request has no socket yet,
+ * and req.destroy() then reports nothing until the tunnel is up, which may be never; so give up on it here.
  */
 function request(
   url: URL,
@@ -94,10 +109,19 @@ function request(
   answerTimeoutMs: number,
 ): Promise<Response> {
   return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
     const lib = url.protocol === "http:" ? http : https;
     let answer: ReturnType<typeof setTimeout> | undefined;
-    const req = lib.request(url, { method: init.method, headers: init.headers, agent: agentFor(url.protocol), signal }, (res) => {
-      clearTimeout(answer);
+    let connecting: Duplex | undefined;
+    const options: RequestOptions = {
+      method: init.method,
+      headers: init.headers,
+      agent: agentFor(url.protocol),
+      signal,
+      onConnecting: (socket) => (connecting = socket),
+    };
+    const req = lib.request(url, options, (res) => {
+      settled();
       const headers = new Headers();
       for (const [k, v] of Object.entries(res.headers)) for (const x of Array.isArray(v) ? v : v === undefined ? [] : [v]) headers.append(k, x);
       const empty = res.statusCode === 204 || res.statusCode === 205 || res.statusCode === 304;
@@ -110,21 +134,32 @@ function request(
         }),
       );
     });
-    const timer = setTimeout(() => req.destroy(Object.assign(new Error("connect timeout"), { code: "CONNECT_TIMEOUT" })), connectTimeoutMs);
+    const giveUp = (err: unknown) => {
+      req.destroy(err as Error);
+      if (req.socket) return; // the request reports the error itself
+      connecting?.destroy();
+      settled();
+      reject(err);
+    };
+    const onAbort = () => giveUp(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => giveUp(Object.assign(new Error("connect timeout"), { code: "CONNECT_TIMEOUT" })), connectTimeoutMs);
+    const settled = () => {
+      clearTimeout(timer);
+      clearTimeout(answer);
+      signal.removeEventListener("abort", onAbort);
+    };
     req.on("socket", (socket) => {
       const ready = socket instanceof tls.TLSSocket ? "secureConnect" : "connect";
       // A reused keep-alive socket is ready already.
       if (!socket.connecting && (ready === "connect" || (socket as tls.TLSSocket).authorized !== undefined)) clearTimeout(timer);
       else socket.once(ready, () => clearTimeout(timer));
     });
-    req.on("error", (err) => (clearTimeout(timer), clearTimeout(answer), reject(err)));
-    req.on("close", () => (clearTimeout(timer), clearTimeout(answer)));
+    req.on("error", (err) => (settled(), reject(err)));
+    req.on("close", settled);
     req.end(init.body);
     const seconds = Math.round(answerTimeoutMs / 1000);
-    answer = setTimeout(
-      () => req.destroy(Object.assign(new Error(`no answer (nothing for ${seconds} s)`), { code: "ANSWER_TIMEOUT" })),
-      answerTimeoutMs,
-    );
+    answer = setTimeout(() => giveUp(Object.assign(new Error(`no answer (nothing for ${seconds} s)`), { code: "ANSWER_TIMEOUT" })), answerTimeoutMs);
   });
 }
 

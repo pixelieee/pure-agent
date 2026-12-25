@@ -79,6 +79,9 @@ The command menu (`/`) and the file list (`@`) open under the input.
 
 ## Approval prompt
 
+A prompt takes keys once the keyboard has rested for half a second, so what you were typing as it came up does not
+answer it. Ctrl+C works at once.
+
 | Key | Effect |
 |---|---|
 | `y`, `1` | Yes |

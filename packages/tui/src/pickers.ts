@@ -152,7 +152,9 @@ export class ModelPicker {
         ["enter", "choose"],
       ],
       empty: "no model matches",
-      freeText: opts.freeText ? (q) => ({ value: { id: q, provider }, label: `Use "${safe(q)}" as model id`, group: "other" }) : undefined,
+      freeText: opts.freeText
+        ? (q) => (/\s/.test(q) ? null : { value: { id: q, provider }, label: `Use "${safe(q)}" as model id`, group: "other" })
+        : undefined,
     });
     this.effort = new EffortRow(this.levels(), opts.effort);
   }

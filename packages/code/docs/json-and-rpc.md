@@ -107,7 +107,9 @@ pure --json "summarise README.md" | jq -r 'select(.event.type == "done") | .even
 
 ## --rpc
 
-`pure --rpc` starts, prints a `ready` line, and waits for commands, one JSON object per line.
+`pure --rpc` starts, prints a `ready` line, and waits for commands, one JSON object per line. Lines end at `\n` only.
+When the client has closed its end of stdout, pure finds out at the next line it writes; it then stops the task, saves
+the session and exits.
 
 ```json
 {"type":"ready","provider":"openai","model":"gpt-6.3-astra","cwd":"/home/me/project","tools":["read","write","edit","shell"]}
@@ -144,7 +146,8 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 
 ### Approvals
 
-Calls not covered by `--allow` become `approval_request` events. The task waits until you answer with the
+Calls not covered by `--allow` become `approval_request` events. A [team](subagents.md#team-mode)
+worker's request has `agent` `agent/<worker>` and an `id` of the form `<worker>:<call id>`. The task waits until you answer with the
 same `id`. A typical sequence:
 
 ```json

@@ -78,6 +78,7 @@ type Step =
 
 const NAME = /^[A-Za-z][\w-]*$/;
 const URL = /^https?:\/\/\S+$/;
+const modelIdError = (id: string) => (!id ? "a model id is required" : /\s/.test(id) ? "a model id has no spaces" : "");
 
 export class ProviderForm {
   private picker: Picker<string>;
@@ -208,10 +209,8 @@ export class ProviderForm {
       if (step.list) {
         const r = step.list.handle(e);
         if (r?.kind === "cancel") return this.go(this.at - 1);
-        if (r?.kind === "select") {
-          this.got.model = r.value.id;
-          this.go(this.at + 1);
-        }
+        if (r?.kind === "handled") this.error = "";
+        if (r?.kind === "select") return this.submitModel(r.value.id);
         return;
       }
       if (step.loading) {
@@ -235,14 +234,21 @@ export class ProviderForm {
     this.error = "";
   }
 
+  private submitModel(id: string): void {
+    this.error = modelIdError(id);
+    if (this.error) return;
+    this.got.model = id;
+    this.go(this.at + 1);
+  }
+
   private submit(step: Extract<Step, { kind: "text" }>): void {
     const v = this.text.trim();
     if (!v && !step.optional) return void (this.error = "this one is needed");
+    if (step.field === "model") return this.submitModel(v);
     if (v && step.field === "name" && !NAME.test(v)) return void (this.error = "letters, digits, - and _, starting with a letter");
     if (v && step.field === "name" && ["anthropic", "openai", "openai-compatible"].includes(v))
       return void (this.error = "that name is taken by a built-in provider");
     if (v && step.field === "baseURL" && !URL.test(v)) return void (this.error = "an http:// or https:// URL");
-    if (v && step.field === "model" && /\s/.test(v)) return void (this.error = "a model id has no spaces");
     if (v) this.got[step.field] = v;
     else delete this.got[step.field];
     this.go(this.at + 1);
@@ -262,7 +268,7 @@ export class ProviderForm {
         note: `${models.length} models · ${this.progress}`,
         items: modelItems(models, this.got.model),
         esc: "back",
-        freeText: (q) => (/\s/.test(q) ? null : { value: { id: q, provider: name! }, label: safe(q), description: "use this id" }),
+        freeText: (q) => (modelIdError(q) ? null : { value: { id: q, provider: name! }, label: safe(q), description: "use this id" }),
       });
     else {
       step.problem = problem ?? "this endpoint lists no models";
@@ -295,7 +301,11 @@ export class ProviderForm {
     const now = this.steps[this.at]!;
     if (now.kind === "choice") return now.picker.render(width);
     const { theme: t } = this.look;
-    if (now.kind === "model" && now.list) return now.list.render(width);
+    if (now.kind === "model" && now.list) {
+      const view = now.list.render(width);
+      if (this.error) view.lines.push("  " + t.fg("warning", this.error));
+      return view;
+    }
     if (now.kind === "model" && now.loading)
       return {
         lines: [

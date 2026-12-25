@@ -40,6 +40,11 @@ export interface PureConfig {
    * By default bash; on Windows, Git for Windows' bash, else Windows PowerShell. User file only.
    */
   shell?: string;
+  /**
+   * Team mode (session/team.ts): how many workers are busy at once (default 4), and the tokens all of them may use
+   * together in a conversation (input not read from the cache, and output; default no limit). User file only.
+   */
+  team?: { workers?: number; tokens?: number };
   /** Compaction: `auto` (default true) compacts before a request past the window less `reserveTokens`. */
   compaction?: { auto?: boolean; reserveTokens?: number };
 }
@@ -62,6 +67,16 @@ const validProviders = (v: unknown): boolean =>
       p.baseURL !== undefined &&
       Object.entries(p).every(([k, x]) => Object.hasOwn(PROVIDER_FIELDS, k) && PROVIDER_FIELDS[k]!(x)),
   );
+
+/** The providers in a JSON text, checked as those in the settings are; undefined if it is anything else. */
+export function parseProviders(json: string): PureConfig["providers"] {
+  try {
+    const v: unknown = JSON.parse(json);
+    return validProviders(v) ? (v as PureConfig["providers"]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
   provider: (v) => typeof v === "string" && /^[\w-]+$/.test(v),
@@ -87,6 +102,15 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
             : (k === "exempt" || k === "resetAfter") && Array.isArray(x) && x.every((n) => typeof n === "string"),
       )),
   shell: (v) => typeof v === "string" && v.trim().length > 0,
+  team: (v) =>
+    isObject(v) &&
+    Object.entries(v).every(([k, x]) =>
+      k === "workers"
+        ? Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 16
+        : k === "tokens"
+          ? Number.isInteger(x) && (x as number) >= 1
+          : false,
+    ),
   compaction: (v) =>
     isObject(v) &&
     Object.entries(v).every(([k, x]) =>
@@ -129,8 +153,8 @@ export function readConfig(file: string, warn: (msg: string) => void = () => {})
 export function loadConfig(home: string, cwd: string, warn: (msg: string) => void = () => {}): PureConfig {
   const project = readConfig(projectConfigFile(cwd), warn);
   // A project's file can't point the user's keys elsewhere, lift the protection of its own config, or pick
-  // the program every command runs through.
-  for (const key of ["providers", "protectedPaths", "shell"] as const)
+  // the program every command runs through, or spend more of the user's tokens at once.
+  for (const key of ["providers", "protectedPaths", "shell", "team"] as const)
     if (project[key]) {
       warn(`${projectConfigFile(cwd)}: "${key}" is only read from ${userConfigFile(home)}, ignored`);
       delete project[key];

@@ -34,6 +34,7 @@ import {
   type CompactionTrigger,
   type ContextUsage,
 } from "./compaction.js";
+import type { Background } from "./background.js";
 import { Channel } from "./channel.js";
 import {
   checkHooks,
@@ -170,6 +171,15 @@ export interface AgentOptions {
   maxConcurrent?: number;
   /** A sub-agent's answer longer than this is cut to its end, with a marker. Default 32,000 characters. */
   maxResultChars?: number;
+  /**
+   * Work that goes on beside this agent's turns (see Background). When the model ends its turn, the run waits for
+   * its next report, or a steer, instead of ending; Stop hooks fire once nothing is going on. A run that ends for
+   * another reason (an interrupt, a limit, a failure, a valid `output`) stops the work first.
+   * Top-level runs only. continueWith() keeps it and fork() does not, so a side agent (a reviewer) never takes the
+   * reports. A replay does not ask it, and ends where the log's run first waited: a further
+   * prompt on it would get the turns that run made after waiting, so replay such a log one run at a time. Default: none.
+   */
+  background?: Background;
   /** Consecutive Stop-hook blocks per run before the run ends anyway. Default 8. */
   stopHookCap?: number;
   /** Stream summarized thinking as `thinking` events. Default true. */
@@ -344,6 +354,8 @@ interface Runtime {
   emit(event: AgentEvent): void;
   forward(env: Envelope): void;
   steers: Content[];
+  /** Ends the wait for background work, when a steer comes in. */
+  wake?: () => void;
   approvals: Map<string, (decision: { allow: boolean; reason?: string }) => void>;
   /** Questions waiting for an `answer` input: how many were asked, and where the answer goes. */
   questions: Map<string, { count: number; resolve: (answer: Answer) => void }>;
@@ -374,6 +386,9 @@ function checkAnswer(a: unknown, count: number): Answer {
 
 /** The result an aside() gives a call of the main run that has none yet. */
 const ASIDE_PENDING = "No result yet: this call is still running or waiting for approval in the main conversation.";
+
+/** How long a run that ends waits for its background work to stop. */
+const BACKGROUND_STOP_MS = 10_000;
 
 /** The tool a run with `output` ends with. */
 function structuredOutputTool(schema: JSONSchema, accept: (value: unknown) => void): Tool {
@@ -708,10 +723,10 @@ export class Agent {
 
   /**
    * The same conversation on a new configuration (another model, effort or set of tools), for the next task: a
-   * fork with this agent's log and output schema that takes over the notices waiting for the next turn.
+   * fork with this agent's log, output schema and background work that takes over the notices waiting for the next turn.
    */
   continueWith(overrides: AgentOptions = {}): Agent {
-    const next = this.fork({ log: this.entries, output: this.options.output, ...overrides });
+    const next = this.fork({ log: this.entries, output: this.options.output, background: this.options.background, ...overrides });
     next.notices.push(...this.notices.splice(0));
     return next;
   }
@@ -729,6 +744,8 @@ export class Agent {
       replay: undefined,
       // A fork answers in text unless it is given its own output schema.
       output: undefined,
+      // The work reports to this conversation, not to a new one.
+      background: undefined,
       ...overrides,
       provider,
     });
@@ -850,8 +867,10 @@ export class Agent {
 
     const send = (input: Input) => {
       if (input.type === "interrupt") ctrl.abort();
-      else if (input.type === "steer") rt.steers.push(input.content);
-      else if (input.type === "notice") this.notices.push(checkNotice(input));
+      else if (input.type === "steer") {
+        rt.steers.push(input.content);
+        rt.wake?.();
+      } else if (input.type === "notice") this.notices.push(checkNotice(input));
       else if (input.type === "answer" && rt.questions.has(input.id)) {
         const q = rt.questions.get(input.id)!;
         q.resolve(checkAnswer(input, q.count));
@@ -871,10 +890,12 @@ export class Agent {
             ctrl.abort();
           }, timeout);
     const result = this.drive(input, rt)
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
+        const { aborted } = ctrl.signal; // as it failed: an interrupt while the background stops changes nothing
+        await this.stopBackground(rt);
         // An interrupt is not a failure; anything else ends the run's part of the log, as done would. A replay
         // reproduces a log and adds nothing to it.
-        if (!ctrl.signal.aborted && !this.options.replay) {
+        if (!aborted && !this.options.replay) {
           const message = err instanceof Error ? err.message : String(err);
           this.record({ type: "failure", message, retryable: (err as { retryable?: boolean }).retryable === true, time: Date.now() }, rt);
         }
@@ -926,8 +947,9 @@ export class Agent {
     /** Automatic compaction paused for this run (refill guard). */
     const refill = { paused: false };
     this.replayCompaction(rt);
-    const finish = (stop: StopReason): RunResult => {
+    const finish = async (stop: StopReason): Promise<RunResult> => {
       const stopReason = stop === "interrupted" && rt.timedOut ? "timeout" : stop;
+      await this.stopBackground(rt);
       const total = { ...usage };
       for (const c of rt.childRuns) for (const k of Object.keys(total) as (keyof Usage)[]) total[k] += c.usage[k];
       const r: RunResult = {
@@ -974,6 +996,8 @@ export class Agent {
     }
     /** The last turn: no tools, then the run ends for this reason. */
     let wrapUp: "max_turns" | "timeout" | undefined;
+    /** When the last turn is due for time: waiting for background work ends then. */
+    const lastTurnAt = limits && timeout !== undefined ? started + 0.9 * timeout : undefined;
     /** The provider refused tool_choice "none" on the last turn: send it without. */
     let noChoice = false;
 
@@ -982,6 +1006,11 @@ export class Agent {
       for (const content of rt.steers.splice(0)) this.record({ type: "user", content, steer: true }, rt);
       if (turns >= (this.options.maxTurns ?? 100)) return finish("max_turns");
       this.loadCatalog(rt);
+      const report = this.background(rt)?.take();
+      if (report) {
+        this.notices.push(checkNotice(report));
+        rt.childRuns.push(...(report.children ?? []));
+      }
       for (const n of this.notices.splice(0)) this.record({ type: "notice", ...n }, rt);
       this.replayCompaction(rt);
       if (compactNext && this.options.compaction !== false && !this.options.replay) {
@@ -992,7 +1021,7 @@ export class Agent {
         if (rt.signal.aborted) return finish("interrupted");
       }
       if (await this.autoCompact(rt, add, refill)) return finish("interrupted");
-      if (limits && !wrapUp && (turns + 1 >= maxTurns || (timeout !== undefined && Date.now() - started >= 0.9 * timeout))) {
+      if (limits && !wrapUp && (turns + 1 >= maxTurns || (lastTurnAt !== undefined && Date.now() >= lastTurnAt))) {
         wrapUp = turns + 1 >= maxTurns ? "max_turns" : "timeout";
         const why = wrapUp === "max_turns" ? "the turn limit is reached" : "the time limit is near";
         const content = `This is the last turn: ${why}, and tools are unavailable. Reply with what was done and what remains.`;
@@ -1072,6 +1101,8 @@ export class Agent {
         invalidOutputs++;
       }
       if (output && calls.length === 0 && !rt.steers.length && message.stop_reason !== "max_tokens") {
+        if (await this.waitForBackground(rt, lastTurnAt)) continue;
+        if (rt.signal.aborted) return finish("interrupted");
         if (nudged) return finish("output_invalid");
         nudged = true;
         this.record({ type: "notice", content: "Return your answer by calling `structured_output`.", source: "output" }, rt);
@@ -1083,6 +1114,8 @@ export class Agent {
       if (calls.length === 0) {
         if (rt.steers.length && !rt.signal.aborted) continue; // the user added something; keep going
         if (cutOff) return finish("max_tokens");
+        if (await this.waitForBackground(rt, lastTurnAt)) continue;
+        if (rt.signal.aborted) return finish("interrupted");
         const stop = await this.fire({ event: "Stop", stopHookActive: stopBlocks > 0, lastMessage: text }, rt, { id: message.id });
         const cap = this.options.stopHookCap ?? HOOK_LIMITS.stopBlocks;
         if (stop.block && stopBlocks >= cap) {
@@ -1109,6 +1142,63 @@ export class Agent {
         invalidOutputs++;
       }
       if (output && invalidOutputs > (output.retries ?? 2)) return finish("output_invalid");
+    }
+  }
+
+  /** The background work this run answers for: the top level's, and none in a replay. */
+  private background(rt: Runtime): Background | undefined {
+    return rt.nested || this.options.replay ? undefined : this.options.background;
+  }
+
+  /** The model ended its turn: wait for a report, a steer, or the time `until`. False: there is nothing to go on with. */
+  private async waitForBackground(rt: Runtime, until?: number): Promise<boolean> {
+    const background = this.background(rt);
+    if (!background) return false;
+    const woken = new AbortController();
+    rt.wake = () => woken.abort();
+    // One more millisecond: a timer may fire just before the clock says so.
+    const timer = until === undefined ? undefined : setTimeout(rt.wake, Math.max(0, until - Date.now()) + 1);
+    const signal = AbortSignal.any([rt.signal, woken.signal]);
+    // An interrupt or a steer goes on at once, also when wait() is slow to notice.
+    const left = new Promise<boolean>((resolve) => {
+      if (signal.aborted) resolve(false);
+      else signal.addEventListener("abort", () => resolve(false), { once: true });
+    });
+    try {
+      const more = await Promise.race([background.wait(signal), left]);
+      return !rt.signal.aborted && (more || woken.signal.aborted);
+    } catch (err) {
+      if (rt.signal.aborted) return false;
+      if (woken.signal.aborted) return true; // it rejected because it was woken, as many APIs do
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      rt.wake = undefined;
+    }
+  }
+
+  /**
+   * The run is ending: stop its background work, count what it reports, and log the report: the model sees it in
+   * the next run, also when that is in a resumed conversation.
+   * The run has its outcome by now, so nothing here may change it: not an error, nor work that does not stop.
+   */
+  private async stopBackground(rt: Runtime): Promise<void> {
+    const background = this.background(rt);
+    if (!background) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, BACKGROUND_STOP_MS);
+    });
+    try {
+      await Promise.race([background.stop(), late]).catch(() => {});
+      const report = background.take();
+      if (!report) return;
+      rt.childRuns.push(...(report.children ?? []));
+      this.record({ type: "notice", ...checkNotice(report) }, rt);
+    } catch {
+      // A report that is no notice (blank, say) has nothing for the model.
+    } finally {
+      clearTimeout(timer);
     }
   }
 

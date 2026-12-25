@@ -38,8 +38,11 @@ const oneLine = (s: string, max = 100) => {
 export function summarizeInput(input: unknown): string {
   if (!input || typeof input !== "object") return "";
   const o = input as Record<string, unknown>;
-  const key = ["command", "path", "pattern", "task"].find((k) => typeof o[k] === "string");
-  return oneLine(key ? String(o[key]) : JSON.stringify(o), 120);
+  // send and stop, to a team's worker; not any tool that has such a field among others.
+  const team = typeof o.to === "string" && Object.keys(o).every((k) => k === "to" || k === "message") ? ["message", "to"] : [];
+  const key = ["command", "path", "pattern", "task", ...team].find((k) => typeof o[k] === "string");
+  const who = key === "task" ? o.name : key === "message" ? o.to : undefined;
+  return oneLine(key ? `${typeof who === "string" ? `${who}: ` : ""}${o[key]}` : JSON.stringify(o), 120);
 }
 
 /**
