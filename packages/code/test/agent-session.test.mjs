@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { stubServer } from "../../../test/helpers.mjs";
+import { runCommand } from "../dist/commands/index.js";
+import { applyProviderSetup } from "../dist/modes/interactive/index.js";
 import { runJson } from "../dist/modes/json.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { SessionStore } from "../dist/session/store.js";
@@ -163,6 +165,86 @@ describe("AgentSession", () => {
     assert.equal(session.providerName, "local");
     assert.equal(session.label, "local/qwen3");
     assert.throws(() => session.switchModel("keyed/x"), /needs NOT_SET_KEY/);
+  });
+
+  test("a session-only provider's models stay in memory until setup is saved (#228)", async () => {
+    const file = path.join(tmp(), "models.json");
+    const api = { ...fakeProvider(), listModels: async () => [{ id: "private-model" }] };
+    const { session } = make({ api, modelCache: file });
+    session.forgetModels("openai", false);
+    assert.deepEqual(
+      (await session.models()).map((m) => m.id),
+      ["private-model"],
+    );
+    assert.equal(fs.existsSync(file), false);
+    session.forgetModels("openai", true);
+    await session.models();
+    assert.ok(fs.existsSync(file));
+  });
+
+  test("/model and /effort stay in memory while a provider is temporary, and save again once it is saved (#228)", async (t) => {
+    const home = tmp();
+    const before = process.env.PURE_HOME;
+    process.env.PURE_HOME = home;
+    t.after(() => {
+      if (before === undefined) delete process.env.PURE_HOME;
+      else process.env.PURE_HOME = before;
+    });
+    const read = () => JSON.parse(fs.readFileSync(path.join(home, "config.json"), "utf8"));
+    const out = { print() {}, note() {} };
+    for (const [name, first, last] of [
+      ["openai", { builtin: true, key: "typed" }, { builtin: true, baseURL: "https://b.example/v1" }],
+      ["local", { api: "chat", baseURL: "http://localhost:1/v1" }, {}], // no key at all
+      ["keyed", { api: "chat", baseURL: "http://localhost:1/v1" }, { key: "typed" }],
+    ]) {
+      fs.writeFileSync(path.join(home, "config.json"), "{}");
+      const env = { OPENAI_API_KEY: "original" };
+      const { session } = make({ env, providers: {} });
+      const deps = {
+        home,
+        env,
+        providers: session.providers,
+        typed: new Set(),
+        forgetModels: (provider, save) => session.forgetModels(provider, save),
+        useProvider: () => ({ lines: [], pick: false }),
+      };
+      applyProviderSetup({ name, builtin: false, ...first, save: false }, deps);
+      await runCommand({ session }, out, "model", "m2");
+      await runCommand({ session }, out, "effort", "low");
+      assert.deepEqual([session.model, session.effort, read()], ["m2", "low", {}], name);
+      applyProviderSetup({ name, builtin: false, ...last, save: true }, deps);
+      await runCommand({ session }, out, "model", "m3");
+      await runCommand({ session }, out, "effort", "high");
+      assert.deepEqual([read().model, read().effort], ["m3", "high"], name);
+    }
+  });
+
+  test("no list is cached while a provider is temporary: another may have used its key (#228)", async (t) => {
+    const stub = await stubServer(() => ({ body: { data: [{ id: "private-model" }] } }));
+    t.after(() => stub.close());
+    const file = path.join(tmp(), "models.json");
+    const relay = { api: "chat", baseURL: stub.url, keyEnv: "OPENAI_API_KEY" };
+    const { session } = make({ env: { OPENAI_API_KEY: "typed", OPENAI_BASE_URL: stub.url }, providers: { relay }, modelCache: file });
+    session.forgetModels("openai", false);
+    assert.ok((await session.models()).some((m) => m.provider === "relay"));
+    assert.equal(fs.existsSync(file), false);
+  });
+
+  test("a late model list cannot replace the refreshed catalog, model info or disk cache (#228)", async () => {
+    const file = path.join(tmp(), "models.json");
+    const { session, api } = make({ modelCache: file });
+    let finish;
+    api.listModels = () => new Promise((resolve) => (finish = resolve));
+    const pending = session.models();
+    session.forgetModels("openai", true);
+    api.listModels = async () => [{ id: "m1", contextWindow: 50000 }];
+    const current = await session.models();
+    const saved = fs.readFileSync(file, "utf8");
+    finish([{ id: "m1", contextWindow: 1000 }]);
+    assert.deepEqual(await pending, current, "whoever asked first gets the new list, not an empty one");
+    assert.equal(session.modelInfo().contextWindow, 50000);
+    assert.deepEqual(await session.models(), current);
+    assert.equal(fs.readFileSync(file, "utf8"), saved);
   });
 
   test("model lists come from the last run's cache at once, and are refreshed in the background", async () => {

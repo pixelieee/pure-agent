@@ -8,9 +8,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
-- Team mode: `/team <task>` and `--team` let the agent split a task among workers that run at the same time, each its
-  own `pure` process with its own saved conversation. Workers' approvals come to you, `/team` lists what each one used,
-  and the `team` setting limits how many are busy and the tokens they may use. See `docs/subagents.md#team-mode`.
+- Swarm mode: `/swarm <task>` and `--swarm` let the agent split a task among workers that run at the same time, each
+  its own `pure` process with its own saved conversation. Workers' approvals come to you, `/swarm` lists what each one
+  used, and the `swarm` setting limits how many are busy and the tokens they may use. See
+  `docs/subagents.md#swarm-mode`.
 - A `shell` setting (user file only) picks the shell the `shell` tool runs in.
 - The first-run setup lists the providers already in the settings, to use one at once, and adds an endpoint on the
   spot, by its API format, next to the official OpenAI and Anthropic keys. Until one is chosen, the start card and the status line say `no model yet`.
@@ -31,6 +32,14 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   an invalid default cannot cause other saved providers to disappear (#227).
 - The model picker leaves the current model's effort unchanged when `/model` rejects a selection (#227).
 - Picking a provider with no default `model` in first-run setup or `/provider` now filters the model picker to that provider (preventing other providers from shadowing same-named ids or clamping effort) and rebuilds the active provider client when editing the current endpoint; `/provider`'s model list picker also rejects free-text ids containing spaces, restores a typed fallback id on Esc, and aborts in-flight model fetches on Ctrl+C (#227).
+- A key typed for a provider that shares its variable with another no longer replaces the other's key: the provider
+  gets a variable of its own. A late model list can no longer overwrite the catalog after provider setup (#228).
+- Saving a provider also saves the key and URL typed for it earlier for this session only. Before, the next start sent
+  an older saved key to the new endpoint, or had none (#228).
+- Choosing "This session only" in `/provider` or the first-run setup no longer writes `~/.pure/config.json`, nor do
+  later model, effort and view changes in that session. Adding an endpoint under an existing provider's name no
+  longer inherits its `keyEnv`, and a new provider's key variable is never `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or
+  another provider's (#228).
 - An approval or a question that comes up while you type no longer takes those keys as its answer: it waits until the
   keyboard has rested for half a second.
 - Quitting in the middle of a task saves the conversation; what the task had done was lost.

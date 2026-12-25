@@ -94,13 +94,15 @@ export interface Host {
   endpointModels?: FormHost["models"];
   /** Switch to a provider that is set up already; `pick`: it has no default model, so one is still to be picked. */
   useProvider?(name: string): Promise<{ lines: string[]; pick: boolean }>;
+  /** Switch model (and optional effort) for this session only, without writing config.json. */
+  setSessionModel?(spec: string, effort?: string): Promise<string[]>;
   /** /btw: a side question on the conversation so far, never saved; and the last one asked. */
   aside?(question: string, opts: { signal: AbortSignal; onText: (text: string) => void }): Promise<SideAnswer>;
   lastAside?(): { question: string; answer: SideAnswer } | undefined;
-  /** /team: turn team mode on, before a task starts. Throws with a message for the user. */
-  startTeam?(): void;
-  /** The team's busy workers, each with what it does now; and whether the lead has nothing to do but wait for them. */
-  team?(): { workers: { name: string; doing: string }[]; waiting: boolean } | undefined;
+  /** /swarm: turn swarm mode on, before a task starts. Throws with a message for the user. */
+  startSwarm?(): void;
+  /** The swarm's busy workers, each with what it does now; and whether the lead has nothing to do but wait for them. */
+  swarm?(): { workers: { name: string; doing: string }[]; waiting: boolean } | undefined;
 }
 
 /** A picker shown in the input's place. */
@@ -367,7 +369,7 @@ export class Interactive {
     return "ask";
   }
 
-  /** Lines from outside a command (a team worker ended, the team's table): muted, in the transcript. */
+  /** Lines from outside a command (a swarm worker ended, the swarm's table): muted, in the transcript. */
   inform(lines: string[]): void {
     this.transcript.print(lines.flatMap((l) => this.commandRows(l)));
     this.draw();
@@ -530,18 +532,18 @@ export class Interactive {
     view: (arg) => this.view(arg),
     provider: () => this.providerForm(),
     btw: (arg) => this.btw(arg),
-    team: (task) => this.team(task),
+    swarm: (task) => this.swarm(task),
   };
 
-  /** /team <task>: the task goes to the agent as typed, with team mode on. */
-  private team(task: string): boolean {
-    if (!this.host.startTeam) return false;
+  /** /swarm <task>: the task goes to the agent as typed, with swarm mode on. */
+  private swarm(task: string): boolean {
+    if (!this.host.startSwarm) return false;
     if (this.run || this.busy) {
-      this.note("/team waits for the task to finish (esc interrupts it)", "warning");
+      this.note("/swarm waits for the task to finish (esc interrupts it)", "warning");
       return true;
     }
     try {
-      this.host.startTeam();
+      this.host.startSwarm();
     } catch (err) {
       this.note((err as Error).message, "warning");
       return true;
@@ -635,8 +637,8 @@ export class Interactive {
     return Math.max(3, Math.min(12, this.term.rows - 12));
   }
 
-  /** /model: the model picker, once the lists are in; choosing runs /model and /effort with the choice. */
-  private async modelPicker(target?: string): Promise<void> {
+  /** /model: the model picker, once the lists are in; choosing runs /model and /effort (or switches in memory when `save` is false). */
+  private async modelPicker(target?: string, save = true): Promise<void> {
     const { theme: t } = this.look;
     const loading: Overlay = {
       handle: (e) => void (e.kind === "key" && e.name === "escape" && (this.overlay = null)),
@@ -671,6 +673,14 @@ export class Interactive {
     this.pick(picker, async ({ model, effort }) => {
       const chosen = model.provider || provider;
       const spec = chosen ? `${chosen}/${model.id}` : model.id;
+      if (!save && this.host.setSessionModel) {
+        try {
+          this.transcript.print((await this.host.setSessionModel(spec, effort)).map((l) => "  " + this.look.theme.fg("muted", l)));
+        } catch (err) {
+          this.note(this.host.describeError(err), "warning");
+        }
+        return this.draw();
+      }
       const accepted = await this.command("model", spec);
       if (!accepted || !effort || /\s/.test(spec)) return;
       const active = this.host.info();
@@ -782,7 +792,7 @@ export class Interactive {
     try {
       const { lines, pick } = await (typeof r === "string" ? this.host.useProvider!(r) : this.host.configureProvider!(r));
       this.transcript.print(lines.map((l) => "  " + this.look.theme.fg("muted", l)));
-      if (pick) await this.modelPicker(typeof r === "string" ? r : r.name);
+      if (pick) await this.modelPicker(typeof r === "string" ? r : r.name, typeof r === "string" ? true : r.save);
     } catch (err) {
       this.note(this.host.describeError(err), "warning");
     }
@@ -815,7 +825,7 @@ export class Interactive {
     } catch (err) {
       return this.note(this.host.describeError(err), "warning");
     }
-    await this.modelPicker(r.provider);
+    await this.modelPicker(r.provider, r.save);
   }
 
   /** Show a picker in the input's place; `done` gets the chosen value. Esc or Ctrl+C closes it. */
@@ -977,7 +987,7 @@ export class Interactive {
     if (!this.run || parseLine(text).kind === "command") return this.submit(text);
     if (this.historyFile) appendHistory(this.historyFile, text);
     // While the agent only waits for its workers, a message goes to it at once: queued, it would wait for all of them.
-    const steer = intent === "steer" || this.host.team?.()?.waiting === true;
+    const steer = intent === "steer" || this.host.swarm?.()?.waiting === true;
     this.pending.push({ kind: steer ? "steer" : "queue", text });
     if (steer) this.run.run.send({ type: "steer", content: text });
   }
@@ -1033,7 +1043,7 @@ export class Interactive {
       ? asking
         ? "Waiting for your answer"
         : "Waiting for approval"
-      : this.host.team?.()?.waiting
+      : this.host.swarm?.()?.waiting
         ? "Waiting for workers"
         : p.verb === "Sending" && now - Math.max(p.since, start) < 300
           ? ""
@@ -1068,7 +1078,7 @@ export class Interactive {
     }
     if (this.run) {
       rows.push(this.phase(this.run.start));
-      for (const x of this.host.team?.()?.workers ?? []) rows.push(t.fg("muted", truncate(`  ${g.followUp} ${x.name}: ${x.doing}`, w, g.ellipsis)));
+      for (const x of this.host.swarm?.()?.workers ?? []) rows.push(t.fg("muted", truncate(`  ${g.followUp} ${x.name}: ${x.doing}`, w, g.ellipsis)));
     }
     for (const p of this.pending) {
       const label =
@@ -1120,7 +1130,7 @@ export class Interactive {
           : { context: info.contextWindow && used.context ? (100 * used.context) / info.contextWindow : undefined }),
         tokens: used.total || undefined,
         // An approval prompt has its own keys; the busy ones would not apply to it.
-        keys: this.run ? (this.prompts.length ? [[]] : busyKeys(this.legacyKeys, this.host.team?.()?.waiting)) : undefined,
+        keys: this.run ? (this.prompts.length ? [[]] : busyKeys(this.legacyKeys, this.host.swarm?.()?.waiting)) : undefined,
         notice: Date.now() - this.exitArmed < 2000 ? "press ctrl+c again to exit" : undefined,
         hint: this.editor.mode === "shell" ? "shell command · backspace leaves shell mode" : MODE_HINT[this.mode],
       },

@@ -29,8 +29,9 @@ export const model: SlashCommand = {
     else if (/\s/.test(arg)) {
       out.print(c.red("a model id has no spaces"));
       out.rejected?.();
-    } else if (switchModel(ctx, out, arg)) remember(out, { provider: session.providerName, model: session.model });
-    else out.rejected?.();
+    } else if (switchModel(ctx, out, arg)) {
+      if (!session.hasTemporaryProvider) remember(out, { provider: session.providerName, model: session.model });
+    } else out.rejected?.();
     row(out, "model", session.label + (arg ? c.gray(" (from the next task)") : ""));
   },
 };

@@ -1,11 +1,11 @@
-// The table of a team's workers: what each did and what it used. Shown when a task ends, and by /team.
+// The table of a swarm's workers: what each did and what it used. Shown when a task ends, and by /swarm.
 import { tokens } from "../config/providers.js";
-import type { WorkerInfo } from "../session/team.js";
+import type { WorkerInfo } from "../session/swarm.js";
 
 const count = (n: number): string => (n < 1000 ? String(n) : tokens(n));
 
 /** The workers as a table: what each did and the tokens it took, then the total. */
-export function teamTable(workers: readonly WorkerInfo[]): string[] {
+export function swarmTable(workers: readonly WorkerInfo[]): string[] {
   const cells = (name: string, role: string, state: string, w: Pick<WorkerInfo, "turns" | "usage">) => [
     name,
     role,

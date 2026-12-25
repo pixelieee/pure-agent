@@ -1,13 +1,13 @@
-// The lead's tools in team mode: `agent` starts a worker, `send` writes to one, `stop` ends its task. They take the
-// place of the in-process `agent` tool (agents.ts) while the team is on.
+// The lead's tools in swarm mode: `agent` starts a worker, `send` writes to one, `stop` ends its task. They take the
+// place of the in-process `agent` tool (agents.ts) while the swarm is on.
 import type { Tool } from "@pure-agent/core";
 import type { AgentDef } from "./agents.js";
-import type { Team } from "./team.js";
+import type { Swarm } from "./swarm.js";
 
 const text = (description: string) => ({ type: "string" as const, description });
 
-/** The tools for a team whose workers can have these roles. */
-export function teamTools(team: Team, roles: readonly AgentDef[]): Tool[] {
+/** The tools for a swarm whose workers can have these roles. */
+export function swarmTools(swarm: Swarm, roles: readonly AgentDef[]): Tool[] {
   const agent: Tool<{ name: string; task: string; role?: string }> = {
     name: "agent",
     description: [
@@ -28,7 +28,7 @@ export function teamTools(team: Team, roles: readonly AgentDef[]): Tool[] {
       },
       required: ["name", "task"],
     },
-    run: async ({ name, task, role }, ctx) => team.start(name, task, role, ctx),
+    run: async ({ name, task, role }, ctx) => swarm.start(name, task, role, ctx),
   };
   const send: Tool<{ to: string; message: string }> = {
     name: "send",
@@ -40,14 +40,14 @@ export function teamTools(team: Team, roles: readonly AgentDef[]): Tool[] {
       properties: { to: text("The worker's name"), message: text("What to tell it") },
       required: ["to", "message"],
     },
-    run: async ({ to, message }, ctx) => team.send(to, message, ctx),
+    run: async ({ to, message }, ctx) => swarm.send(to, message, ctx),
   };
   const stop: Tool<{ to: string }> = {
     name: "stop",
     description: "Stop a worker's task, when it is no longer needed or going wrong. What it changed stays, and send can start it again.",
     permission: "read",
     inputSchema: { type: "object", properties: { to: text("The worker's name") }, required: ["to"] },
-    run: async ({ to }) => team.stopWorker(to),
+    run: async ({ to }) => swarm.stopWorker(to),
   };
   return [agent, send, stop] as Tool[];
 }

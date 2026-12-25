@@ -1,7 +1,7 @@
 // The interactive TUI session, driven through a fake terminal into a headless xterm, with a scripted run.
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
@@ -9,9 +9,10 @@ import { createProvider, resolveModel } from "@pure-agent/ai";
 import xterm from "@xterm/headless";
 import { stubServer } from "../../../test/helpers.mjs";
 import { runCommand } from "../dist/commands/index.js";
+import { credentialsFile } from "../dist/config/credentials.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 import { Interactive } from "../dist/modes/interactive/app.js";
-import { interactiveInfo, useProviderFor } from "../dist/modes/interactive/index.js";
+import { applyProviderSetup, applySessionModel, interactiveInfo, useProviderFor } from "../dist/modes/interactive/index.js";
 import { SessionStore } from "../dist/session/store.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 
@@ -53,7 +54,7 @@ function fakeRun() {
 const open = [];
 afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
 
-function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, sessions, firstRun, header, aside, team, options, hostOver } = {}) {
+function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, sessions, firstRun, header, aside, swarm, options, hostOver } = {}) {
   const setups = [];
   const asked = [];
   const saved = [];
@@ -95,7 +96,7 @@ function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, session
     useProvider: async (name) => (configured.push(name), { lines: [`using ${name}`], pick: false }),
     efforts: () => ["low", "high", "max"],
     ...(aside ? { aside: aside.ask, lastAside: () => aside.last } : {}),
-    ...team,
+    ...swarm,
     ...hostOver,
   };
   const ui = new Interactive(host, {
@@ -186,11 +187,11 @@ describe("cli interactive", () => {
     assert.match(await phase(), /^\S Sending \d+s/, "results on their way back to the model");
   });
 
-  test("/team: the workers under the status, their name on an approval, a message sent at once while the agent waits", async () => {
+  test("/swarm: the workers under the status, their name on an approval, a message sent at once while the agent waits", async () => {
     let started = 0;
     const state = { workers: [{ name: "csv", doing: "read a.js · 2 turns · 1.0k tokens" }], waiting: false };
-    const t = setup({ team: { startTeam: () => void started++, team: () => (started ? state : undefined) } });
-    await t.type("/team fix it\r");
+    const t = setup({ swarm: { startSwarm: () => void started++, swarm: () => (started ? state : undefined) } });
+    await t.type("/swarm fix it\r");
     assert.deepEqual([started, t.tasks], [1, ["fix it"]]);
     const run = t.runs[0];
     const ask = { seq: 0, agent: "agent/csv", time: 0, event: { ...ASK, id: "csv:t1" } };
@@ -202,11 +203,11 @@ describe("cli interactive", () => {
     state.waiting = true;
     await t.type("also the docs\r");
     assert.deepEqual(run.sent, [{ type: "steer", content: "also the docs" }]);
-    assert.match(await t.screen(), /Waiting for workers[\s\S]*enter send now · esc stop the team/);
+    assert.match(await t.screen(), /Waiting for workers[\s\S]*enter send now · esc stop the swarm/);
     t.ui.inform(["worker  turns", "csv         2"]);
     assert.match(await t.screen(), /worker +turns\n.*csv +2/);
-    await t.type("/team more\r");
-    assert.match(await t.screen(), /\/team waits for the task to finish/);
+    await t.type("/swarm more\r");
+    assert.match(await t.screen(), /\/swarm waits for the task to finish/);
     run.end();
   });
 
@@ -1125,6 +1126,136 @@ describe("cli interactive", () => {
     assert.equal(signal.aborted, false);
     await t3.type("\x03");
     assert.equal(signal.aborted, true);
+  });
+
+  test("session-only first-run setup and /provider pass follow-up model and effort picks to setSessionModel (#228)", async () => {
+    const ran = [];
+    const sessionOnly = [];
+    const t1 = setup({
+      rows: 30,
+      firstRun: { home: "/h/.pure" },
+      hostOver: {
+        command: async (name, arg) => (ran.push([name, arg]), true),
+        setSessionModel: async (spec, effort) => (sessionOnly.push([spec, effort]), [`using ${spec} for this session only`]),
+      },
+    });
+    await t1.type("6"); // OpenAI
+    await t1.type("2"); // this session only
+    await t1.type("sk-test123\r");
+    await t1.screen();
+    await t1.type("astra");
+    await t1.type(`${ESC}[C\r`); // raise effort to xhigh and pick
+    await t1.screen();
+    assert.deepEqual(ran, []);
+    assert.deepEqual(sessionOnly, [["openai/gpt-6.2-astra", "xhigh"]]);
+
+    sessionOnly.length = 0;
+    const t2 = setup({
+      rows: 30,
+      hostOver: {
+        info: () => ({ model: "no model yet" }),
+        models: async () => [{ id: "relay-astra", provider: "relay", efforts: ["low", "medium", "high", "xhigh"] }, ...MODELS],
+        command: async (name, arg) => (ran.push([name, arg]), true),
+        configureProvider: async (r) => ({ lines: [`${r.name}: now pick its model`], pick: true }),
+        setSessionModel: async (spec, effort) => (sessionOnly.push([spec, effort]), [`using ${spec} for this session only`]),
+      },
+    });
+    await t2.type("/provider\r");
+    await t2.type("2"); // relay
+    await t2.type("\r\r");
+    await t2.type("2"); // This session only -> pick: true
+    await t2.screen();
+    await t2.type("astra");
+    await t2.type(`${ESC}[C\r`);
+    await t2.screen();
+    assert.deepEqual(ran, []);
+    assert.deepEqual(sessionOnly, [["relay/relay-astra", "xhigh"]]);
+  });
+
+  test("session-only /provider with no default model binds provider, preserves preferred effort, guards rejections, and keeps config off disk (#227, #228)", async (t) => {
+    const corp = await stubServer(() => ({ body: { data: [{ id: "test-model", effort: { supported_levels: ["low"] } }] } }));
+    t.after(() => corp.close());
+    const relay = await stubServer(() => ({ body: { data: [] } }));
+    t.after(() => relay.close());
+    const home = mkdtempSync(join(tmpdir(), "pure-picker-"));
+    const previous = process.env.PURE_HOME;
+    process.env.PURE_HOME = home;
+    t.after(() => {
+      if (previous === undefined) delete process.env.PURE_HOME;
+      else process.env.PURE_HOME = previous;
+      rmSync(home, { recursive: true });
+    });
+    const providers = { corp: { api: "chat", baseURL: corp.url }, relay: { api: "chat", baseURL: relay.url } };
+    saveUserConfig(home, { provider: "corp", model: "test-model", effort: "high", providers });
+    const originalConfig = readFileSync(userConfigFile(home), "utf8");
+    const env = {};
+    const typed = new Set();
+    const session = new AgentSession({
+      agent: { cwd: home, tools: [] },
+      provider: "corp",
+      api: createProvider("corp", env, providers),
+      providerWhy: "test",
+      providers,
+      model: "test-model",
+      effort: "high",
+      compat: false,
+      env,
+      store: new SessionStore(home, home),
+    });
+    await session.models();
+    assert.equal(interactiveInfo(session).effort, "low");
+    assert.equal(interactiveInfo(session).preferredEffort, "high");
+
+    const quiet = { print() {}, note() {} };
+    let extraRelay = [{ id: "bad id", provider: "relay", efforts: ["low"] }];
+    const ui = setup({
+      rows: 30,
+      hostOver: {
+        info: () => interactiveInfo(session),
+        models: async () => [...extraRelay, ...(await session.models())],
+        configureProvider: async (r) =>
+          applyProviderSetup(r, {
+            home,
+            env,
+            providers: session.providers,
+            typed,
+            useProvider: (name, save) => useProviderFor({ session }, quiet, name, save),
+            forgetModels: (name, save) => session.forgetModels(name, save),
+          }),
+        setSessionModel: async (spec, level) => applySessionModel({ session }, spec, level),
+        command: (name, arg, out) => runCommand({ session }, out, name, arg),
+      },
+    });
+
+    // 1. Listed invalid id in session-only follow-up picker is rejected without changing model, effort, or disk.
+    await ui.type("/provider\r");
+    await ui.type("2\r\r2"); // relay, keep endpoint/key, This session only
+    assert.match(await ui.screen(), /Select model[\s\S]*❯ 1\. bad id/);
+    await ui.type("\r");
+    assert.match(await ui.screen(), /a model id has no spaces/);
+    assert.equal(session.label, "corp/test-model");
+    assert.equal(session.effort, "high");
+    assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
+
+    // 2. Empty relay list: typing same-named "test-model" binds to relay (not corp), keeps preferredEffort "high", writes nothing to disk.
+    extraRelay = [];
+    await ui.type("/provider\r");
+    await ui.type("2\r\r2"); // relay, This session only
+    assert.match(await ui.screen(), /no list from relay: type an id/);
+    await ui.type("test-model\r");
+    await ui.screen();
+    assert.equal(session.label, "relay/test-model");
+    assert.equal(session.effort, "high");
+    assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
+    assert.equal(existsSync(credentialsFile(home)), false);
+
+    // 3. Subsequent /model and /effort while session-only provider is active also stay off disk.
+    await ui.type("/model relay/other-model\r");
+    await ui.type("/effort medium\r");
+    await ui.screen();
+    assert.equal(session.label, "relay/other-model");
+    assert.equal(session.effort, "medium");
+    assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
   });
 
   test("a resumed conversation is drawn above a rule", async () => {

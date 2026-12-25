@@ -48,7 +48,8 @@ With an argument:
 - The conversation is kept. The new model answers from the next task.
 - Switching provider needs that provider's key. Otherwise pure says which variable is missing and keeps the
   current model.
-- The choice becomes the default: pure writes the provider and model to `~/.pure/config.json`.
+- The choice becomes the default: pure writes the provider and model to `~/.pure/config.json`,
+  unless a provider has [settings for this session only](providers-and-models.md).
 
 See [Providers and models](providers-and-models.md).
 
@@ -64,7 +65,8 @@ With an argument, one of `minimal`, `low`, `medium`, `high`, `xhigh`, `max`:
 ```
 
 If the model lists the levels it takes and `level` is not one of them, pure uses the highest level below
-it, else the lowest the model takes, and says so. The choice is written to `~/.pure/config.json`.
+it, else the lowest the model takes, and says so. The choice is written to `~/.pure/config.json`,
+unless a provider has [settings for this session only](providers-and-models.md).
 
 With an Anthropic-compatible endpoint in compatible mode, effort is not sent; the picker and `/status` say
 so.
@@ -84,7 +86,10 @@ the session log. The last step asks where to keep it:
 
 - **Save it**: keys and a built-in provider's endpoint go to `~/.pure/credentials.json` (private to you), a
   new provider to `providers` in `~/.pure/config.json` with `keyEnv` set to `<NAME>_API_KEY` (`my-api` gives `MY_API_KEY`).
-- **This session only**: nothing is written to disk.
+  When that variable is taken by a built-in or another provider, or set in your environment, pure picks another:
+  `OpenAI` gives `OPENAI_2_API_KEY`.
+- **This session only**: nothing is written to `config.json` or `credentials.json`, and the default provider and model
+  you saved stay. If you later choose **Save it** for that provider, the key and URL you typed are saved with it.
 
 pure then switches to that provider (its default model, or the model picker when it has none). The
 environment still wins over the saved file. In `--plain` mode, `/provider` says where to set them instead.
@@ -93,7 +98,7 @@ environment still wins over the saved file. In `--plain` mode, `/provider` says 
 
 `/view` opens a picker like the effort row: ↑↓ choose the setting, ←→ its value, Enter applies them all,
 Esc leaves them as they were. Changes apply at once, also while a task runs, and are saved in
-`~/.pure/config.json`.
+`~/.pure/config.json`, unless a provider has [settings for this session only](providers-and-models.md).
 
 | Setting | Values |
 |---|---|
@@ -196,16 +201,16 @@ The new retry loop never ends when the server keeps returning 503.
 The review is added to the conversation as a notice, so the next message can say "fix the P1". It runs on the
 session's model and waits for a running task, like `/compact`.
 
-## /team
+## /swarm
 
-Split a task among workers that run at the same time. See [Team mode](subagents.md#team-mode).
+Split a task among workers that run at the same time. See [Swarm mode](subagents.md#swarm-mode).
 
 ```
-/team fix the failing tests, one worker per package   start the task in team mode
-/team                                                 list the workers: state, turns, tokens
+/swarm fix the failing tests, one worker per package   start the task in swarm mode
+/swarm                                                 list the workers: state, turns, tokens
 ```
 
-Team mode stays on until `/new` or `/resume`.
+Swarm mode stays on until `/new` or `/resume`.
 
 ## /compact
 

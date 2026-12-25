@@ -7,7 +7,7 @@ import { BUILTIN_AGENTS } from "../dist/session/agents.js";
 import { BTW_PROMPT } from "../dist/session/agent-session.js";
 import { HEADLESS_NOTICE } from "../dist/session/ask-user.js";
 import { REVIEW_PROMPT } from "../dist/session/review.js";
-import { TEAM_NOTICE, TEAM_OFF } from "../dist/session/team.js";
+import { SWARM_NOTICE, SWARM_OFF } from "../dist/session/swarm.js";
 
 const doc = fs.readFileSync(new URL("../docs/what-pure-sends.md", import.meta.url), "utf8");
 const quoted = (text, what) => assert.ok(doc.includes(text), `the page quotes ${what} as it is in the code`);
@@ -22,7 +22,7 @@ describe("what-pure-sends.md", () => {
     for (const a of BUILTIN_AGENTS) quoted(a.prompt, `the ${a.name} agent's prompt`);
     quoted(REVIEW_PROMPT, "the /review prompt");
     quoted(BTW_PROMPT, "the /btw prompt");
-    quoted(TEAM_NOTICE, "the team mode notice");
-    quoted(TEAM_OFF, "the notice that team mode is off");
+    quoted(SWARM_NOTICE, "the swarm mode notice");
+    quoted(SWARM_OFF, "the notice that swarm mode is off");
   });
 });

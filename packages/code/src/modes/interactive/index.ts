@@ -3,7 +3,21 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { API_NAMES, apiOf, createProvider, DEFAULT_MODELS, endpointLabel, fitEffort, hasKey, isBuiltin, type CustomProvider } from "@pure-agent/ai";
+import {
+  API_NAMES,
+  apiOf,
+  createProvider,
+  DEFAULT_MODELS,
+  EFFORT_LEVELS,
+  endpointLabel,
+  fitEffort,
+  hasKey,
+  isBuiltin,
+  type CustomProvider,
+  type CustomProviders,
+  type Effort,
+  type Env,
+} from "@pure-agent/ai";
 import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel, tilde } from "../../commands/shared.js";
@@ -17,10 +31,11 @@ import type { ModeContext } from "../context.js";
 import { describeError } from "../errors.js";
 import { printOutput } from "../print.js";
 import { c, safe } from "../render.js";
-import { teamTable } from "../team-table.js";
+import { swarmTable } from "../swarm-table.js";
 import { runTask } from "../task.js";
 import { Interactive, startScheme } from "./app.js";
 import { type CardExtras, printBanner } from "./banner.js";
+import type { ProviderSetup } from "./provider-form.js";
 import { packageVersion } from "../../version.js";
 
 /** How to come back to this conversation, printed on exit. */
@@ -203,8 +218,8 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
     const parsed = parseLine(line);
     if (parsed.kind === "prompt") {
       await runTask(ctx, parsed.text, out);
-      const workers = session.team?.summary() ?? [];
-      if (workers.length) lineOut.print(...teamTable(workers));
+      const workers = session.swarm?.summary() ?? [];
+      if (workers.length) lineOut.print(...swarmTable(workers));
     } else if (parsed.kind === "unknown") {
       const hint = parsed.suggestion ? `did you mean /${parsed.suggestion}?` : "/help lists the commands";
       console.log(`${c.yellow(`unknown command ${safe(parsed.word)}`)} ${c.gray(`— ${hint} · //${safe(parsed.word.slice(1))} sends it as text`)}`);
@@ -225,16 +240,17 @@ export function listProblem(err: unknown): string {
   return "no usable answer from this address; esc goes back to check the base URL, or type an id";
 }
 
-/** Switch to a provider's default model and remember it; without one, rebuild the current client if active and ask to pick a model. */
-export function useProviderFor(ctx: Pick<ModeContext, "session">, out: CommandOutput, name: string): { lines: string[]; pick: boolean } {
+/** Switch to a provider's default model (and remember it when `save` is true); without one, rebuild the current client if active and ask to pick a model. */
+export function useProviderFor(ctx: Pick<ModeContext, "session">, out: CommandOutput, name: string, save = true): { lines: string[]; pick: boolean } {
   const { session } = ctx;
   const model = session.providers[name] ? session.providers[name].model : DEFAULT_MODELS[name as keyof typeof DEFAULT_MODELS];
   if (!model) {
+    // Refresh the active client before listing models when its key or endpoint just changed.
     if (name === session.providerName && !switchModel(ctx, out, `${name}/${session.model}`, true)) throw new Error(`cannot use ${name}`);
     return { lines: [`${name}: now pick its model`], pick: true };
   }
   if (!switchModel(ctx, out, `${name}/${model}`, true)) throw new Error(`cannot use ${name}`);
-  remember(out, { provider: name, model: session.model });
+  if (save) remember(out, { provider: name, model: session.model });
   return { lines: [`using ${session.label}; /model picks another`], pick: false };
 }
 
@@ -250,12 +266,121 @@ export function interactiveInfo(session: ModeContext["session"], unset = false) 
   };
 }
 
+const BUILTIN_KEY_ENVS = new Set<string>(Object.values(KEY_VARS));
+
+/** Environment variable name for a custom provider's key, never colliding (even case-insensitively) with built-in or already-used key variables. */
+export function providerKeyEnv(name: string, used: Iterable<string> = []): string {
+  const taken = new Set([...BUILTIN_KEY_ENVS, ...Array.from(used, (k) => k.toUpperCase())]);
+  const stem = name.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+  const trimmed = stem.replace(/_API$/, "");
+  const format = (base: string) => `${/^[A-Z]/.test(base) ? base : `PROVIDER_${base}`}_API_KEY`;
+  const first = trimmed ? format(trimmed) : format(stem);
+  if (!taken.has(first)) return first;
+  const full = format(stem);
+  if (!taken.has(full)) return full;
+  const numberedBase = /^[A-Z]/.test(stem) ? stem : `PROVIDER_${stem}`;
+  for (let n = 2; ; n++) {
+    const candidate = `${numberedBase}_${n}_API_KEY`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+/** Switch model and optional effort for the current session only, without writing config.json. */
+export function applySessionModel(ctx: Pick<ModeContext, "session">, spec: string, level?: string): string[] {
+  const lines: string[] = [];
+  const out: CommandOutput = { print: (...l) => void lines.push(...l.join("\n").split("\n")), note: () => {} };
+  if (/\s/.test(spec)) {
+    out.print(c.red("a model id has no spaces"));
+    return lines;
+  }
+  if (!switchModel(ctx, out, spec)) return lines;
+  const { session } = ctx;
+  if (level && !session.effortOff && level !== session.effort && EFFORT_LEVELS.includes(level as Effort)) {
+    const levels = session.modelInfo()?.efforts;
+    const used = session.setEffort(level as Effort);
+    if (used !== level && levels) out.print(c.gray(`${session.model} takes ${levels.join(", ")}: using ${used}`));
+  }
+  lines.push(`using ${session.label} (${session.effort}) for this session only`);
+  return lines;
+}
+
+/**
+ * Apply a completed /provider form: update env and providers, persist only when `r.save` is true, and activate the
+ * provider. Saving a provider also saves what was typed for it earlier for this session only.
+ */
+export function applyProviderSetup(
+  r: ProviderSetup,
+  deps: {
+    home: string;
+    env: Env;
+    providers: CustomProviders;
+    /** The variables typed in this session. The environment's own keys are never copied to disk. */
+    typed: Set<string>;
+    useProvider: (name: string, save: boolean) => { lines: string[]; pick: boolean };
+    forgetModels?: (name: string, save: boolean) => void;
+  },
+): { lines: string[]; pick: boolean } {
+  const { home, env, providers, typed, useProvider, forgetModels } = deps;
+  const vars: Record<string, string> = {};
+  let spec: CustomProvider | undefined;
+  /** The variables that are this provider's alone. */
+  let own: string[] = [];
+  // Read for a session-only edit too: a key typed now must not land in a variable that a saved provider uses.
+  const savedProviders = !r.builtin ? readConfig(userConfigFile(home)).providers : undefined;
+  if (r.builtin) {
+    if (r.baseURL) vars.OPENAI_BASE_URL = r.baseURL;
+    if (r.key) vars.OPENAI_API_KEY = r.key;
+    own = ["OPENAI_BASE_URL", KEY_VARS.openai];
+  } else {
+    // Adding a new endpoint by API format starts fresh so an older provider's keyEnv never leaks to the new host.
+    const was = r.api ? undefined : providers[r.name];
+    const used = [...Object.entries(providers), ...Object.entries(savedProviders ?? {})]
+      .filter(([k]) => r.api || k !== r.name)
+      .map(([, p]) => p.keyEnv)
+      .filter((k): k is string => !!k);
+    // A saved provider may deliberately share a variable. Replacing its key must leave the other users alone.
+    const current = was?.keyEnv?.toUpperCase();
+    const shared = current && (BUILTIN_KEY_ENVS.has(current) || used.some((k) => k.toUpperCase() === current));
+    const keyEnv = r.key && (!current || shared) ? providerKeyEnv(r.name, [...used, ...Object.keys(env)]) : was?.keyEnv;
+    spec = {
+      api: r.api ?? was?.api ?? "chat",
+      baseURL: r.baseURL ?? was?.baseURL ?? "",
+      ...(keyEnv ? { keyEnv } : {}),
+      ...((r.model ?? was?.model) ? { model: r.model ?? was?.model } : {}),
+    };
+    if (r.key && keyEnv) vars[keyEnv] = r.key;
+    // A shared variable may hold a key typed for another provider for this session only: that one stays off disk.
+    if (keyEnv && !shared) own = [keyEnv];
+    providers[r.name] = spec;
+  }
+  if (r.save) for (const name of own) if (typed.has(name) && env[name]) vars[name] ??= env[name];
+  Object.assign(env, vars);
+  for (const name of Object.keys(vars)) typed.add(name);
+  const lines: string[] = [];
+  const changed = Object.keys(vars);
+  const endpoint = spec || changed.includes("OPENAI_BASE_URL");
+  const key = changed.some((name) => name !== "OPENAI_BASE_URL");
+  const what = [endpoint ? "endpoint" : "", key ? "key" : ""].filter(Boolean).join(" and ") || "settings";
+  if (r.save) {
+    for (const [name, value] of Object.entries(vars)) saveCredential(home, name, value);
+    if (spec) saveUserConfig(home, { providers: { ...savedProviders, [r.name]: spec } });
+    lines.push(`${r.name}: ${what} saved`);
+    if (changed.length) lines.push(`${changed.join(", ")} in ${tilde(credentialsFile(home))}`);
+    if (spec) lines.push(`the provider in ${tilde(userConfigFile(home))}`);
+  } else lines.push(`${r.name}: ${what} set for this session only; nothing was written to disk`);
+  forgetModels?.(r.name, r.save);
+  const used = useProvider(r.name, r.save);
+  return { lines: [...lines, ...used.lines], pick: used.pick };
+}
+
 /** The interactive session on the TUI (see app.ts). */
 async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[], unset = () => false): Promise<never> {
   const { session, env, opt, config, allowed } = ctx;
   /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
-  const useProvider = (name: string) => useProviderFor(ctx, quiet, name);
+  /** The key and endpoint variables typed in this session (see applyProviderSetup). */
+  const typed = new Set<string>();
+  const useProvider = (name: string, save = true) => useProviderFor(ctx, quiet, name, save);
   const ui = new Interactive(
     {
       start: (content) => {
@@ -264,8 +389,8 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         const save = () => {
           session.save();
           // Under the task's footer, once the UI has drawn its end.
-          const done = session.team?.summary() ?? [];
-          if (done.length) setImmediate(() => ui.inform(teamTable(done)));
+          const done = session.swarm?.summary() ?? [];
+          if (done.length) setImmediate(() => ui.inform(swarmTable(done)));
         };
         run.result.then(save, save).finally(() => ctx.current === run && (ctx.current = null));
         return run;
@@ -280,6 +405,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       setup: async ({ provider: name, key, save: keep }) => {
         const variable = KEY_VARS[name];
         env[variable] = key;
+        typed.add(variable);
         const out = [];
         if (keep) {
           const file = saveCredential(pureHome(), variable, key);
@@ -289,11 +415,18 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
           );
         } else out.push(`${variable} is set for this session only; nothing was written to disk`);
         if (!switchModel(ctx, quiet, `${name}/${DEFAULT_MODELS[name]}`, true)) throw new Error(`cannot use ${variable}`);
-        remember(quiet, { provider: name, model: session.model });
-        session.forgetModels();
-        return [...out, `provider ${name} saved to ${tilde(userConfigFile(pureHome()))}; now pick the default model`];
+        if (keep) remember(quiet, { provider: name, model: session.model });
+        session.forgetModels(name, keep);
+        return [
+          ...out,
+          keep
+            ? `provider ${name} saved to ${tilde(userConfigFile(pureHome()))}; now pick the default model`
+            : `using ${session.label}; now pick a model`,
+        ];
       },
-      saveView: (view) => remember(quiet, view),
+      saveView: (view) => {
+        if (!session.hasTemporaryProvider) remember(quiet, view);
+      },
       providers: () => ({
         list: [
           ...Object.keys(session.providers).map((name) => ({
@@ -319,47 +452,17 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         ],
         credentialsFile: tilde(credentialsFile(pureHome())),
       }),
-      configureProvider: async (r) => {
-        const home = pureHome();
-        const vars: Record<string, string> = {};
-        let spec: CustomProvider | undefined;
-        if (r.builtin) {
-          if (r.baseURL) vars.OPENAI_BASE_URL = r.baseURL;
-          if (r.key) vars.OPENAI_API_KEY = r.key;
-        } else {
-          const was = session.providers[r.name];
-          const keyEnv =
-            was?.keyEnv ??
-            (r.key
-              ? `${r.name
-                  .toUpperCase()
-                  .replace(/[^A-Z0-9]/g, "_")
-                  .replace(/_API$/, "")}_API_KEY`
-              : undefined);
-          spec = {
-            api: r.api ?? was?.api ?? "chat",
-            baseURL: r.baseURL ?? was?.baseURL ?? "",
-            ...(keyEnv ? { keyEnv } : {}),
-            ...((r.model ?? was?.model) ? { model: r.model ?? was?.model } : {}),
-          };
-          if (r.key && keyEnv) vars[keyEnv] = r.key;
-          session.providers[r.name] = spec;
-        }
-        Object.assign(env, vars);
-        const lines: string[] = [];
-        const what = [r.baseURL || spec ? "endpoint" : "", r.key ? "key" : ""].filter(Boolean).join(" and ") || "settings";
-        if (r.save) {
-          for (const [name, value] of Object.entries(vars)) saveCredential(home, name, value);
-          if (spec) saveUserConfig(home, { providers: { ...readConfig(userConfigFile(home)).providers, [r.name]: spec } });
-          lines.push(`${r.name}: ${what} saved`);
-          if (Object.keys(vars).length) lines.push(`${Object.keys(vars).join(", ")} in ${tilde(credentialsFile(home))}`);
-          if (spec) lines.push(`the provider in ${tilde(userConfigFile(home))}`);
-        } else lines.push(`${r.name}: ${what} set for this session only; nothing was written to disk`);
-        session.forgetModels();
-        const used = useProvider(r.name);
-        return { lines: [...lines, ...used.lines], pick: used.pick };
-      },
-      useProvider: async (name) => useProvider(name),
+      configureProvider: async (r) =>
+        applyProviderSetup(r, {
+          home: pureHome(),
+          env,
+          providers: session.providers,
+          typed,
+          useProvider,
+          forgetModels: (name, save) => session.forgetModels(name, save),
+        }),
+      useProvider: async (name) => useProvider(name, !session.hasTemporaryProvider),
+      setSessionModel: async (spec, level) => applySessionModel(ctx, spec, level),
       endpointModels: async ({ name, api, baseURL, key }, signal) => {
         try {
           const spec: CustomProvider = { api, baseURL, ...(key ? { keyEnv: "KEY" } : {}) };
@@ -374,18 +477,18 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       command: (name, arg, out) => runCommand(ctx, out, name, arg),
       aside: (question, opts) => session.aside(question, opts),
       lastAside: () => session.lastAside,
-      startTeam: () => void session.startTeam(),
-      team: () => {
-        const { team } = session;
-        if (!team) return undefined;
-        const workers = team
+      startSwarm: () => void session.startSwarm(),
+      swarm: () => {
+        const { swarm } = session;
+        if (!swarm) return undefined;
+        const workers = swarm
           .list()
           .filter((x) => x.state === "working")
           .map((x) => {
             const used = x.usage.inputTokens + x.usage.cacheWriteTokens + x.usage.outputTokens;
             return { name: x.name, doing: `${safe(x.doing ?? "thinking")} · ${x.turns} turn${x.turns === 1 ? "" : "s"} · ${tokens(used)} tokens` };
           });
-        return { workers, waiting: team.awaited.length > 0 };
+        return { workers, waiting: swarm.awaited.length > 0 };
       },
       sessions: () => ({
         list: session.store.list().map((m) => ({ id: m.id, updated: m.updated, firstPrompt: m.title, turns: m.turns, model: m.model })),
@@ -428,7 +531,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
     },
   );
   ctx.approve = (call, tool, _signal, opts) => ui.gate(tool.permission, call, opts?.ask);
-  ctx.teamNote = (text) => ui.inform([safe(text)]);
+  ctx.swarmNote = (text) => ui.inform([safe(text)]);
   ctx.askUser = () => "client";
   // Save notices go to the transcript while the TUI is up, and back to stderr once it is gone.
   const toStderr = session.notify;

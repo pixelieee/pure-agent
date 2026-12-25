@@ -22,8 +22,8 @@ export interface CommandUI {
   provider?(): void;
   /** Show a side question's answer in a panel (/btw). */
   btw?(arg: string): boolean;
-  /** Start a task in team mode (/team). */
-  team?(task: string): boolean;
+  /** Start a task in swarm mode (/swarm). */
+  swarm?(task: string): boolean;
 }
 
 export interface CommandContext extends ModeContext {
