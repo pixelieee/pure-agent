@@ -6,6 +6,12 @@ All notable changes to `@pure-agent/team` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `parallel` and `race` run at most 4 agents at once (`maxConcurrent` changes it; `Infinity` for no limit).
+  They used to start every task at once, however many there were. In a `race` of more than 4, the rest now wait for one
+  of the first 4 to stop without winning.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added
