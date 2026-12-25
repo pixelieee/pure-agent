@@ -88,6 +88,7 @@ ignored with a warning.
 When you replace the built-in OpenAI key, each custom provider sharing `OPENAI_API_KEY` gets its own
 `keyEnv`. It keeps its previous key or stays unconfigured if it had none. **Save it** updates the saved
 providers and their credentials. **This session only** keeps those changes and their model lists in memory.
+While a provider has temporary settings, later model, effort and view changes also stay in memory.
 
 ## Effort
 

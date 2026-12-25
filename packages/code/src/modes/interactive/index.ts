@@ -319,7 +319,7 @@ function isolateOpenAIKey(home: string, env: Env, providers: CustomProviders, sa
   if (saved) loadCredentials(home, disk, keys);
   const taken = [...keys, ...Object.keys(env), ...Object.keys(disk)];
   const sharedKey = (p?: CustomProvider) => (p?.keyEnv?.toUpperCase() === KEY_VARS.openai ? p.keyEnv : undefined);
-  let changed = false;
+  const updated = new Map<string, string>();
   for (const name of Object.keys({ ...saved, ...providers })) {
     const live = sharedKey(providers[name]);
     const stored = sharedKey(saved?.[name]);
@@ -329,28 +329,30 @@ function isolateOpenAIKey(home: string, env: Env, providers: CustomProviders, sa
     taken.push(keyEnv);
     if (live) {
       const previous = original[live] ?? disk[live];
-      if (previous) {
-        env[keyEnv] = previous;
-        if (!save) {
-          const migrated = migratedKeys.get(env) ?? new Set<string>();
-          migrated.add(keyEnv);
-          migratedKeys.set(env, migrated);
-        }
+      if (previous) env[keyEnv] = previous;
+      if (!save) {
+        const migrated = migratedKeys.get(env) ?? new Set<string>();
+        migrated.add(keyEnv);
+        migratedKeys.set(env, migrated);
       }
       providers[name] = { ...providers[name], keyEnv };
       if (!save) forgetModels?.(name, false);
     }
     if (saved && stored) {
       const previous = disk[stored] ?? original[stored];
-      if (previous) {
-        saveCredential(home, keyEnv, previous);
-        migratedKeys.get(env)?.delete(keyEnv);
-      }
+      if (previous) saveCredential(home, keyEnv, previous);
       saved[name] = { ...saved[name], keyEnv };
-      changed = true;
+      updated.set(name, keyEnv);
     }
   }
-  if (changed) saveUserConfig(home, { providers: saved });
+  if (saved && updated.size) {
+    saveUserConfig(home, { providers: saved });
+    for (const [name, key] of updated) {
+      migratedKeys.get(env)?.delete(key);
+      // Saving the shared key does not save a peer's own temporary endpoint.
+      if (providers[name]?.keyEnv === key && !unsavedFields.get(env)?.has(name)) forgetModels?.(name, true);
+    }
+  }
   if (save) beforeTemporaryOpenAI.delete(env);
 }
 
@@ -385,7 +387,7 @@ export function applyProviderSetup(
     // A saved provider may deliberately share a variable. Replacing its key must leave the other users alone.
     const current = was?.keyEnv?.toUpperCase();
     const shared = current && (BUILTIN_KEY_ENVS.has(current) || used.some((k) => k.toUpperCase() === current));
-    const keyEnv = r.key && (!current || shared) ? providerKeyEnv(r.name, used) : was?.keyEnv;
+    const keyEnv = r.key && (!current || shared) ? providerKeyEnv(r.name, [...used, ...Object.keys(env)]) : was?.keyEnv;
     spec = {
       api: r.api ?? was?.api ?? "chat",
       baseURL: r.baseURL ?? was?.baseURL ?? "",
@@ -485,7 +487,9 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
             : `using ${session.label}; now pick a model`,
         ];
       },
-      saveView: (view) => remember(quiet, view),
+      saveView: (view) => {
+        if (!session.hasTemporaryProvider) remember(quiet, view);
+      },
       providers: () => ({
         list: [
           ...Object.keys(session.providers).map((name) => ({
@@ -519,7 +523,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
           useProvider,
           forgetModels: (name, save) => session.forgetModels(name, save),
         }),
-      useProvider: async (name) => useProvider(name),
+      useProvider: async (name) => useProvider(name, !session.hasTemporaryProvider),
       setSessionModel: async (spec, level) => applySessionModel(ctx, spec, level),
       endpointModels: async ({ name, api, baseURL, key }, signal) => {
         try {

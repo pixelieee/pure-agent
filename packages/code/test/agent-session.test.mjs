@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { stubServer } from "../../../test/helpers.mjs";
+import { runCommand } from "../dist/commands/index.js";
 import { applyProviderSetup } from "../dist/modes/interactive/index.js";
 import { runJson } from "../dist/modes/json.js";
 import { AgentSession } from "../dist/session/agent-session.js";
@@ -181,6 +182,46 @@ describe("AgentSession", () => {
     assert.ok(fs.existsSync(file));
   });
 
+  test("later /model and /effort resume saving after a shared OpenAI key is migrated (#228)", async (t) => {
+    const home = tmp();
+    const before = process.env.PURE_HOME;
+    process.env.PURE_HOME = home;
+    t.after(() => {
+      if (before === undefined) delete process.env.PURE_HOME;
+      else process.env.PURE_HOME = before;
+    });
+    const file = path.join(home, "config.json");
+    const env = { OPENAI_API_KEY: "original" };
+    const providers = { relay: { api: "chat", baseURL: "https://relay.example/v1", keyEnv: "OPENAI_API_KEY" } };
+    const initial = JSON.stringify({ providers });
+    fs.writeFileSync(file, initial);
+    const { session } = make({ env, providers });
+    const out = { print() {}, note() {} };
+    const deps = {
+      home,
+      env,
+      providers: session.providers,
+      forgetModels: (name, save) => session.forgetModels(name, save),
+      useProvider: () => ({ lines: [], pick: false }),
+    };
+    applyProviderSetup({ name: "openai", builtin: true, key: "temporary", save: false }, deps);
+    assert.equal(session.hasTemporaryProvider, true);
+    await runCommand({ session }, out, "model", "m2");
+    await runCommand({ session }, out, "effort", "low");
+    assert.equal(session.model, "m2");
+    assert.equal(session.effort, "low");
+    assert.equal(fs.readFileSync(file, "utf8"), initial);
+    applyProviderSetup({ name: "openai", builtin: true, key: "replacement", save: true }, deps);
+    assert.equal(session.hasTemporaryProvider, false);
+    await runCommand({ session }, out, "model", "m3");
+    await runCommand({ session }, out, "effort", "high");
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.equal(saved.model, "m3");
+    assert.equal(saved.effort, "high");
+    assert.equal(saved.providers.relay.keyEnv, session.providers.relay.keyEnv);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(home, "credentials.json"), "utf8"))[saved.providers.relay.keyEnv], "original");
+  });
+
   for (const previous of ["original", undefined]) {
     test(`temporary OpenAI setup isolates a peer with ${previous ? "an existing" : "no"} key and leaves no model cache (#228)`, async (t) => {
       const stub = await stubServer(() => ({ body: { data: [{ id: "gpt-test" }] } }));
@@ -215,6 +256,15 @@ describe("AgentSession", () => {
       assert.ok(key && key !== "OPENAI_API_KEY");
       assert.equal(env[key], previous);
       assert.deepEqual(fs.readdirSync(home), []);
+
+      const file = path.join(home, "config.json");
+      fs.writeFileSync(file, JSON.stringify({ providers }));
+      if (previous) applyProviderSetup({ name: "relay", baseURL: stub.url + "/private", save: false }, deps);
+      applyProviderSetup({ name: "openai", builtin: true, baseURL: stub.url, key: "replacement", save: true }, deps);
+      assert.equal(session.hasTemporaryProvider, !!previous, "only the separate endpoint edit stays temporary");
+      const saved = JSON.parse(fs.readFileSync(file, "utf8")).providers.relay;
+      assert.equal(saved.keyEnv, key);
+      assert.equal(saved.baseURL, providers.relay.baseURL);
     });
   }
 

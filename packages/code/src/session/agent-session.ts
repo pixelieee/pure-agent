@@ -476,6 +476,11 @@ export class AgentSession {
     return n;
   }
 
+  /** Keep model and effort changes in memory while the session has temporary provider settings. */
+  get hasTemporaryProvider(): boolean {
+    return this.sessionOnly.size > 0;
+  }
+
   /** Refresh after setup. Lists fetched with a session-only key or endpoint stay out of the disk cache. */
   forgetModels(name: string, save: boolean): void {
     if (save) this.sessionOnly.delete(name);

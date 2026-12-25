@@ -229,6 +229,16 @@ describe("custom providers", () => {
         assert.equal(result.code, 0, result.err);
         assert.equal(stub.requests.at(-1).headers.authorization, "Bearer " + expected);
       }
+      applyProviderSetup(
+        { name: "relay", api: "responses", baseURL: stub.url, save: false },
+        { home, env, providers, useProvider: () => ({ lines: [], pick: true }) },
+      );
+      const keyless = await run(["-j", "--worker", "--no-session", "-C", tmp(), "-m", "relay/m", "hi"], {
+        ...env,
+        PURE_WORKER_PROVIDERS: JSON.stringify(providers),
+      });
+      assert.equal(keyless.code, 0, keyless.err);
+      assert.equal(stub.requests.at(-1).headers.authorization, undefined);
       assert.equal(fs.readFileSync(config, "utf8"), saved);
       assert.equal(fs.readFileSync(credentials, "utf8"), keys);
     } finally {
@@ -407,6 +417,17 @@ describe("custom providers", () => {
       assert.ok(!Object.values(keys).includes("temporary"));
     });
   }
+
+  test("a new provider leaves case-insensitive environment names alone (#228)", () => {
+    const env = { relay_api_key: "existing" };
+    const providers = {};
+    applyProviderSetup(
+      { name: "relay", api: "chat", baseURL: "http://localhost", key: "temporary", save: false },
+      { home: tmp(), env, providers, useProvider: () => ({ lines: [], pick: true }) },
+    );
+    assert.equal(providers.relay.keyEnv, "RELAY_2_API_KEY");
+    assert.deepEqual(env, { relay_api_key: "existing", RELAY_2_API_KEY: "temporary" });
+  });
 
   test("providerKeyEnv avoids built-in key collisions and non-letter starts (#228)", async () => {
     const { providerKeyEnv } = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/index.js"));
