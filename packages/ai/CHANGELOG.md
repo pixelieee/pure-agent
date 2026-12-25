@@ -19,6 +19,8 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 
 ### Fixed
 
+- Behind an HTTPS proxy, an interrupt or the connect timeout now ends a request at once while the proxy tunnel is
+  still being set up. Before, neither had any effect until the tunnel opened.
 - `AnthropicProvider` now marks mid-stream connection drops (`APIConnectionError`, with `code: "STREAM_STALLED"` on
   stream read timeouts), empty or cut-off HTTP 200 streams, and transient mid-stream SSE errors (`overloaded_error`,
   `api_error`) as `retryable`, returns the completed message if the socket breaks after `message_stop`, and never

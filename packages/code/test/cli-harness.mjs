@@ -18,7 +18,8 @@ export const cli = path.join(root, "packages/code/dist/main.js");
 
 // A fake Messages API on localhost. `api.reply` decides each response from the request body.
 export const api = { reply: () => ({ text: "hi" }) };
-let baseURL;
+/** Where the fake API listens; set before the tests run. */
+export let baseURL;
 const server = http.createServer((req, res) => {
   let body = "";
   req.on("data", (d) => (body += d));

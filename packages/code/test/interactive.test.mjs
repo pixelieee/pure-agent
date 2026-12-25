@@ -17,7 +17,10 @@ function fakeRun() {
     result: new Promise((r) => (finish = r)),
     send: (input) => sent.push(input),
     push(event) {
-      queue.push({ seq: 0, agent: "agent", time: Date.now(), event });
+      run.pushAs({ seq: 0, agent: "agent", time: Date.now(), event });
+    },
+    pushAs(env) {
+      queue.push(env);
       wake();
     },
     end(stopReason = "end_turn") {
@@ -40,7 +43,7 @@ function fakeRun() {
 const open = [];
 afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
 
-function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, sessions, firstRun, header, aside, options, hostOver } = {}) {
+function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, sessions, firstRun, header, aside, team, options, hostOver } = {}) {
   const setups = [];
   const asked = [];
   const saved = [];
@@ -82,6 +85,7 @@ function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, session
     useProvider: async (name) => (configured.push(name), { lines: [`using ${name}`], pick: false }),
     efforts: () => ["low", "high", "max"],
     ...(aside ? { aside: aside.ask, lastAside: () => aside.last } : {}),
+    ...team,
     ...hostOver,
   };
   const ui = new Interactive(host, {
@@ -89,6 +93,7 @@ function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, session
     platform: "linux",
     terminal: { input, output, process: proc, pasteInterval: 0 },
     ...(firstRun ? { firstRun } : {}),
+    settle: 0, // the tests answer at once
     header,
     ...options,
   });
@@ -169,6 +174,58 @@ describe("cli interactive", () => {
     assert.match((await t.screen()).split("\n").findLast((l) => /^\S$/.test(l)) ?? "", /^\S$/, "the spinner alone at first");
     await new Promise((r) => setTimeout(r, 320));
     assert.match(await phase(), /^\S Sending \d+s/, "results on their way back to the model");
+  });
+
+  test("/team: the workers under the status, their name on an approval, a message sent at once while the agent waits", async () => {
+    let started = 0;
+    const state = { workers: [{ name: "csv", doing: "read a.js · 2 turns · 1.0k tokens" }], waiting: false };
+    const t = setup({ team: { startTeam: () => void started++, team: () => (started ? state : undefined) } });
+    await t.type("/team fix it\r");
+    assert.deepEqual([started, t.tasks], [1, ["fix it"]]);
+    const run = t.runs[0];
+    const ask = { seq: 0, agent: "agent/csv", time: 0, event: { ...ASK, id: "csv:t1" } };
+    run.pushAs(ask);
+    assert.match(await t.screen(), /csv: read a\.js · 2 turns[\s\S]*Run this command\? · csv/);
+    // The worker was stopped: its question goes, unanswered.
+    run.pushAs({ ...ask, event: { type: "approval", id: "csv:t1", allow: false } });
+    assert.doesNotMatch(await t.screen(), /Run this command/);
+    state.waiting = true;
+    await t.type("also the docs\r");
+    assert.deepEqual(run.sent, [{ type: "steer", content: "also the docs" }]);
+    assert.match(await t.screen(), /Waiting for workers[\s\S]*enter send now · esc stop the team/);
+    t.ui.inform(["worker  turns", "csv         2"]);
+    assert.match(await t.screen(), /worker +turns\n.*csv +2/);
+    await t.type("/team more\r");
+    assert.match(await t.screen(), /\/team waits for the task to finish/);
+    run.end();
+  });
+
+  test("keys typed as a question comes up do not answer it, nor does the rest of an answer to one that went away", async (t0) => {
+    const t = setup({ options: { settle: 500 } });
+    t0.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    await t.type("go\r");
+    const run = t.runs[0];
+    const ask = (id) => run.push({ ...ASK, id });
+    ask("t1");
+    await t.screen();
+    await t.type("y");
+    t0.mock.timers.tick(400);
+    await t.type("y");
+    assert.deepEqual(run.sent, [], "still typing");
+    t0.mock.timers.tick(500);
+    ask("t2");
+    await t.type("n"); // the reason for a "no" to t1 is being typed when t1 goes away
+    run.push({ type: "approval", id: "t1", allow: false });
+    await t.screen();
+    await t.type("y");
+    assert.deepEqual(
+      run.sent.filter((i) => i.id === "t2"),
+      [],
+    );
+    t0.mock.timers.tick(500);
+    await t.type("y");
+    assert.deepEqual(run.sent.at(-1), { type: "approve", id: "t2", allow: true });
+    run.end();
   });
 
   test("approval: the prompt replaces the input; a allows the prefix for the session", async () => {

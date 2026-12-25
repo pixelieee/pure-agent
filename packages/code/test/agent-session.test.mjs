@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { stubServer } from "../../../test/helpers.mjs";
+import { applyProviderSetup } from "../dist/modes/interactive/index.js";
 import { runJson } from "../dist/modes/json.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { SessionStore } from "../dist/session/store.js";
@@ -163,6 +164,75 @@ describe("AgentSession", () => {
     assert.equal(session.providerName, "local");
     assert.equal(session.label, "local/qwen3");
     assert.throws(() => session.switchModel("keyed/x"), /needs NOT_SET_KEY/);
+  });
+
+  test("a session-only provider's models stay in memory until setup is saved (#228)", async () => {
+    const file = path.join(tmp(), "models.json");
+    const api = { ...fakeProvider(), listModels: async () => [{ id: "private-model" }] };
+    const { session } = make({ api, modelCache: file });
+    session.forgetModels("openai", false);
+    assert.deepEqual(
+      (await session.models()).map((m) => m.id),
+      ["private-model"],
+    );
+    assert.equal(fs.existsSync(file), false);
+    session.forgetModels("openai", true);
+    await session.models();
+    assert.ok(fs.existsSync(file));
+  });
+
+  for (const previous of ["original", undefined]) {
+    test(`temporary OpenAI setup isolates a peer with ${previous ? "an existing" : "no"} key and leaves no model cache (#228)`, async (t) => {
+      const stub = await stubServer(() => ({ body: { data: [{ id: "gpt-test" }] } }));
+      t.after(() => stub.close());
+      const home = tmp();
+      const env = { OPENAI_API_KEY: previous, OPENAI_BASE_URL: stub.url };
+      const providers = { relay: { api: "responses", baseURL: stub.url + "/relay", keyEnv: "OPENAI_API_KEY" } };
+      const { session } = make({ env, providers, modelCache: path.join(home, "models.json") });
+      const deps = {
+        home,
+        env,
+        providers: session.providers,
+        forgetModels: (name, save) => session.forgetModels(name, save),
+        useProvider: () => {
+          session.switchModel("openai/m1", true);
+          return { lines: [], pick: false };
+        },
+      };
+      if (previous) {
+        applyProviderSetup({ name: "openai", builtin: true, baseURL: stub.url + "/other", save: false }, deps);
+        assert.deepEqual(session.providers, providers);
+      }
+      applyProviderSetup({ name: "openai", builtin: true, key: "temporary", save: false }, deps);
+      const models = await session.models();
+      assert.deepEqual(
+        models.map((m) => m.provider),
+        previous ? ["openai", "relay"] : ["openai"],
+      );
+      assert.equal(stub.requests.find((r) => r.url === (previous ? "/v1/other/models" : "/v1/models")).headers.authorization, "Bearer temporary");
+      assert.equal(stub.requests.find((r) => r.url === "/v1/relay/models")?.headers.authorization, previous && "Bearer original");
+      const key = session.providers.relay.keyEnv;
+      assert.ok(key && key !== "OPENAI_API_KEY");
+      assert.equal(env[key], previous);
+      assert.deepEqual(fs.readdirSync(home), []);
+    });
+  }
+
+  test("a late model list cannot replace the refreshed catalog, model info or disk cache (#228)", async () => {
+    const file = path.join(tmp(), "models.json");
+    const { session, api } = make({ modelCache: file });
+    let finish;
+    api.listModels = () => new Promise((resolve) => (finish = resolve));
+    const pending = session.models();
+    session.forgetModels("openai", true);
+    api.listModels = async () => [{ id: "m1", contextWindow: 50000 }];
+    const current = await session.models();
+    const saved = fs.readFileSync(file, "utf8");
+    finish([{ id: "m1", contextWindow: 1000 }]);
+    await pending;
+    assert.equal(session.modelInfo().contextWindow, 50000);
+    assert.deepEqual(await session.models(), current);
+    assert.equal(fs.readFileSync(file, "utf8"), saved);
   });
 
   test("model lists come from the last run's cache at once, and are refreshed in the background", async () => {

@@ -1,4 +1,5 @@
 // `pure "task"`: one task, human-readable, then exit with how it stopped.
+import { teamTable } from "./team-table.js";
 import type { ModeContext } from "./context.js";
 import { c, safe } from "./render.js";
 import { runTask, type TaskEnd, type TaskOutput } from "./task.js";
@@ -40,6 +41,13 @@ export async function runPrint(ctx: ModeContext, task: string): Promise<never> {
     process.stdout.write(`${JSON.stringify(end.structured)}\n`);
   } else if (split && end.stop !== "error" && end.result && !ctx.opt["json-schema"])
     process.stdout.write(end.result.endsWith("\n") ? end.result : `${end.result}\n`);
+  const workers = ctx.session.team?.summary() ?? [];
+  if (workers.length)
+    process.stderr.write(
+      `${teamTable(workers)
+        .map((r) => c.gray(r))
+        .join("\n")}\n`,
+    );
   ctx.lines.close();
   await ctx.session.end("exit");
   process.exit(exitCode(end, ctx.terminated));

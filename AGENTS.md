@@ -14,6 +14,7 @@ Node 20 or later. Run everything from the repository root.
 | Build and run every test | `npm test` |
 | One test file (after a build) | `node --test packages/core/test/core.test.mjs` |
 | One test by name | `node --test --test-name-pattern="Shift\+Enter" packages/tui/test/editor.test.mjs` |
+| Run pure on a real model (about a minute; uses your provider and key) | `npm run test:live` |
 | Check the dependency rule | `node scripts/check-deps.mjs` |
 | Check action and image pins | `node scripts/check-pins.mjs` |
 | Run Pure Code from source | `node packages/code/dist/main.js` |
@@ -65,11 +66,19 @@ code                ← core, ai, tui, mcp
 
 - `node:test`, one test file per module: `packages/<pkg>/test/<module>.test.mjs`. Tests that span packages
   live in the root `test/`.
-- **Hermetic.** No network, no real model, no API keys, no dependence on the user's home directory. Use fake
-  providers, temporary directories (`PURE_HOME` pointed at one), and `@xterm/headless` for screens.
+- **Two kinds of proof.** A scripted model shows that the code is right; only a real one shows that the feature
+  works. A change to what the model sees or does (prompts, tools, the loop, providers, sub-agents, team mode) needs
+  a real run before it merges: `npm run test:live`, or `pure` on a task that uses the change. Say in the pull
+  request what ran, on which model, and what came out. The one exception: CONTRIBUTING.md, when the provider is down.
+- **Scripted tests are for what a real run can't show on demand**: error paths, races, limits, permissions, parsing,
+  exact output, regressions. Don't script a model's answers to show that a model would give them.
+- **`npm test` is hermetic.** No network, no real model, no API keys, no dependence on the user's home directory: it
+  runs on every push, forks included. Use temporary directories (`PURE_HOME` pointed at one) and `@xterm/headless`
+  for screens.
 - **No sleeps and no retries.** A flaky test is a bug: find the cause, or delete the test and say why.
 - **Regression tests cite the issue**: `test("... (#123)", ...)`.
-- New behaviour comes with a test that fails without it.
+- New behaviour, and a bug fix, comes with a scripted test that fails without it, for what the code alone decides. The
+  real run comes on top of that; neither stands in for the other.
 
 ## Git
 

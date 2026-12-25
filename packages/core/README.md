@@ -211,6 +211,7 @@ an error result; any other exception is a bug.
 | `executor` / `cwd` | A `LocalExecutor` at `cwd` (default `process.cwd()`) |
 | `canUseTool` | Allow every call; `"ask"` or a function to gate `write` and `exec` calls |
 | `hooks`, `stopHookCap` | None; 8 |
+| `background` | None. Work beside the agent's turns (`Background`: `take()`, `wait(signal)`, `stop()`): its reports reach the model as notices, the run waits for them when the model ends its turn, and stops the work when it ends for another reason |
 | `instructions` | None. `agentsMd(opts?)` reads `AGENTS.md` files |
 | `skills`, `skillBudgetTokens` | None; 2,000 |
 | `deferred` | None. Tools reached through `tool_search` and `tool_call` |

@@ -67,7 +67,8 @@ packages/code/src/
 ├─ cli/args.ts        argument parsing and validation, --help text
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
 │                     endpoint.ts, providers.ts (picking a provider), paths.ts
-├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata)
+├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), team.ts (team
+│                     mode: workers and limits), worker.ts (one worker process), team-tools.ts (the lead's tools)
 ├─ commands/          one file per slash command, index.ts (the registry), parse.ts (matching,
 │                     completion, parsing a line), types.ts, shared.ts, format.ts
 └─ modes/
@@ -96,6 +97,6 @@ packages/code/src/
 
 - **ESM, strict TypeScript, Node ≥ 20.** No runtime dependencies beyond `@anthropic-ai/sdk`, `smol-toml` (only in bench) and `@modelcontextprotocol/client` (only in mcp, the official MCP SDK). The SDK is used by ai's Anthropic adapter, by code's credential lookup (`config/endpoint.ts`, which reads the SDK's credential sources) and, optionally, by bench's LLM grader.
 - **Errors.** Expected failures are typed (`ProviderError`, `ToolError`) and carry a message fit to show the user. Anything else is a bug and surfaces with its stack.
-- **Tests.** `node:test`, hermetic: fake providers, temporary directories, `@xterm/headless` for screens. No test calls a real model.
+- **Tests.** `npm test`: `node:test`, hermetic, with scripted models, temporary directories and `@xterm/headless` for screens. `npm run test:live` runs `pure` on a real model (AGENTS.md → Tests).
 - **Lint and format.** Biome, pinned in the root `package.json` and configured in `biome.json`. `npm run check` runs `biome check`, the TypeScript build and `check-deps`, and CI runs it before the tests. `npm run format` formats.
 - **Commits.** Conventional Commits, small PRs (see `CONTRIBUTING.md`).

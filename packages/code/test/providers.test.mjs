@@ -7,6 +7,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
 import { stubServer } from "../../../test/helpers.mjs";
+import { loadCredentials } from "../dist/config/credentials.js";
+import { readConfig, userConfigFile } from "../dist/config/settings.js";
+import { applyProviderSetup, applySessionModel } from "../dist/modes/interactive/index.js";
+import { AgentSession } from "../dist/session/agent-session.js";
+import { SessionStore } from "../dist/session/store.js";
 
 // Children read settings from PURE_HOME: an empty one keeps the user's own config out of the tests.
 process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "pure-home-"));
@@ -193,6 +198,216 @@ describe("custom providers", () => {
     }
   });
 
+  test("editing a shared key isolates the worker's session from the saved provider and its peers (#228)", async () => {
+    const stub = await stubServer(() => ({
+      sse: [{ type: "response.completed", response: { id: "r", status: "completed", model: "m", output: [], usage: {} } }],
+    }));
+    try {
+      const home = tmp();
+      const config = path.join(home, "config.json");
+      const credentials = path.join(home, "credentials.json");
+      const spec = { api: "responses", baseURL: stub.url, keyEnv: "SHARED_KEY", model: "m" };
+      const providers = { relay: spec, other: spec };
+      const saved = JSON.stringify({ providers });
+      const keys = JSON.stringify({ SHARED_KEY: "saved" });
+      fs.writeFileSync(config, saved);
+      fs.writeFileSync(credentials, keys);
+      const env = { PURE_HOME: home, SHARED_KEY: "saved" };
+      applyProviderSetup(
+        { name: "relay", builtin: false, key: "temporary", save: false },
+        { home, env, providers, useProvider: () => ({ lines: [], pick: false }) },
+      );
+      assert.equal(env.SHARED_KEY, "saved");
+      for (const [name, expected] of [
+        ["relay", "temporary"],
+        ["other", "saved"],
+      ]) {
+        const result = await run(["-j", "--worker", "--no-session", "-C", tmp(), "-m", name + "/m", "hi"], {
+          ...env,
+          PURE_WORKER_PROVIDERS: JSON.stringify(providers),
+        });
+        assert.equal(result.code, 0, result.err);
+        assert.equal(stub.requests.at(-1).headers.authorization, "Bearer " + expected);
+      }
+      assert.equal(fs.readFileSync(config, "utf8"), saved);
+      assert.equal(fs.readFileSync(credentials, "utf8"), keys);
+    } finally {
+      await stub.close();
+    }
+  });
+
+  test("saving OpenAI keeps shared peers separate across reload and worker requests (#228)", async (t) => {
+    const stub = await stubServer(() => ({
+      sse: [{ type: "response.completed", response: { id: "r", status: "completed", model: "m", output: [], usage: {} } }],
+    }));
+    t.after(() => stub.close());
+    const home = tmp();
+    const config = userConfigFile(home);
+    const spec = { api: "responses", baseURL: stub.url, keyEnv: "OPENAI_API_KEY", model: "m" };
+    const saved = { "relay-a": spec, relay_a: { ...spec, keyEnv: "openai_api_key" } };
+    fs.writeFileSync(config, JSON.stringify({ providers: saved }));
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ OPENAI_API_KEY: "original" }));
+    const env = { PURE_HOME: home, OPENAI_BASE_URL: stub.url, RELAY_A_API_KEY: "occupied" };
+    loadCredentials(home, env);
+    const providers = { "relay-a": { ...spec, model: "session" }, local: { ...spec, keyEnv: "openai_api_key" } };
+    applyProviderSetup(
+      { name: "openai", builtin: true, key: "replacement", save: true },
+      { home, env, providers, useProvider: () => ({ lines: [], pick: false }) },
+    );
+
+    const reloaded = readConfig(config).providers;
+    const keys = {};
+    loadCredentials(home, keys);
+    assert.deepEqual(Object.keys(reloaded).sort(), ["relay-a", "relay_a"]);
+    assert.equal(reloaded["relay-a"].model, "m");
+    assert.equal(providers["relay-a"].model, "session");
+    assert.equal(reloaded["relay-a"].keyEnv, providers["relay-a"].keyEnv);
+    const names = [reloaded["relay-a"].keyEnv, reloaded.relay_a.keyEnv, providers.local.keyEnv];
+    assert.equal(new Set([...names, "OPENAI_API_KEY", "RELAY_A_API_KEY"]).size, 5);
+    for (const key of [providers.local.keyEnv, reloaded.relay_a.keyEnv]) {
+      assert.equal(env[key], undefined);
+      assert.equal(keys[key], undefined);
+    }
+    assert.equal(env[providers["relay-a"].keyEnv], "original");
+    assert.equal(env.OPENAI_API_KEY, "replacement");
+    assert.equal(keys.OPENAI_API_KEY, "replacement");
+    assert.equal(keys[reloaded["relay-a"].keyEnv], "original");
+    for (const name of ["openai", "relay-a", "local"]) {
+      const count = stub.requests.length;
+      const result = await run(["-j", "--worker", "--no-session", "-C", tmp(), "-m", name + "/m", "hi"], {
+        [providers.local.keyEnv]: undefined,
+        ...env,
+        PURE_WORKER_PROVIDERS: JSON.stringify(providers),
+      });
+      if (name === "local") {
+        assert.notEqual(result.code, 0);
+        assert.ok(result.err.includes(providers.local.keyEnv));
+        assert.equal(stub.requests.length, count);
+        continue;
+      }
+      assert.equal(result.code, 0, result.err);
+      assert.equal(stub.requests.at(-1).headers.authorization, name === "openai" ? "Bearer replacement" : "Bearer original");
+    }
+  });
+
+  for (const lower of [undefined, "lower-secret"]) {
+    test(`temporary then saved OpenAI edits respect an ${lower ? "explicit" : "unset"} lowercase key (#228)`, () => {
+      const home = tmp();
+      const config = userConfigFile(home);
+      const upper = { api: "chat", baseURL: "https://relay.example/v1", keyEnv: "OPENAI_API_KEY" };
+      const providers = { upper, lower: { ...upper, keyEnv: "openai_api_key" } };
+      fs.writeFileSync(config, JSON.stringify({ providers }));
+      fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ openai_api_key: lower }));
+      const env = { OPENAI_API_KEY: "original" };
+      loadCredentials(home, env, ["openai_api_key"]);
+      const deps = { home, env, providers, useProvider: () => ({ lines: [], pick: false }) };
+      applyProviderSetup({ name: "openai", builtin: true, key: "temporary", save: false }, deps);
+      assert.equal(env[providers.upper.keyEnv], "original");
+      assert.equal(env[providers.lower.keyEnv], lower);
+      applyProviderSetup({ name: "openai", builtin: true, key: "replacement", save: true }, deps);
+      const saved = readConfig(config).providers;
+      const keys = {};
+      loadCredentials(home, keys);
+      assert.equal(keys[saved.upper.keyEnv], "original");
+      assert.equal(keys[saved.lower.keyEnv], lower);
+    });
+  }
+
+  test("saving only the OpenAI endpoint keeps a temporary key's model list off disk (#228)", async (t) => {
+    const stub = await stubServer(() => ({ body: { data: [{ id: "gpt-private" }] } }));
+    t.after(() => stub.close());
+    const home = tmp();
+    const modelCache = path.join(home, "models.json");
+    const env = { OPENAI_BASE_URL: stub.url, OPENAI_API_KEY: "original" };
+    const session = new AgentSession({
+      agent: { cwd: home, tools: [] },
+      provider: "openai",
+      api: createProvider("openai", env),
+      providerWhy: "test",
+      model: "m",
+      effort: "high",
+      compat: false,
+      env,
+      store: new SessionStore(home, home),
+      modelCache,
+    });
+    const flags = [];
+    const setup = (fields) =>
+      applyProviderSetup(
+        { name: "openai", builtin: true, ...fields },
+        {
+          home,
+          env,
+          providers: session.providers,
+          forgetModels(name, save) {
+            flags.push(save);
+            session.forgetModels(name, save);
+          },
+          useProvider() {
+            session.switchModel("openai/m", true);
+            return { lines: [], pick: false };
+          },
+        },
+      );
+    setup({ key: "temporary", save: false });
+    setup({ baseURL: stub.url + "/other", save: true });
+    assert.deepEqual(
+      (await session.models()).map((m) => m.id),
+      ["gpt-private"],
+    );
+    assert.equal(stub.requests[0].headers.authorization, "Bearer temporary");
+    assert.equal(fs.existsSync(modelCache), false);
+    assert.deepEqual(flags, [false, false]);
+    setup({ key: "replacement", save: true });
+    await session.models();
+    assert.equal(flags.at(-1), true);
+    assert.ok(fs.existsSync(modelCache));
+  });
+
+  test("saving a migrated peer's endpoint preserves its original key on reload (#228)", () => {
+    const home = tmp();
+    const config = userConfigFile(home);
+    const providers = { relay: { api: "chat", baseURL: "https://relay.example/v1", keyEnv: "OPENAI_API_KEY" } };
+    fs.writeFileSync(config, JSON.stringify({ providers }));
+    const env = { OPENAI_API_KEY: "original" };
+    const deps = { home, env, providers, useProvider: () => ({ lines: [], pick: false }) };
+    applyProviderSetup({ name: "openai", builtin: true, key: "temporary", save: false }, deps);
+    const { keyEnv } = providers.relay;
+    assert.notEqual(keyEnv, "OPENAI_API_KEY");
+    assert.equal(env[keyEnv], "original");
+    const baseURL = "https://new.example/v1";
+    applyProviderSetup({ name: "relay", builtin: false, baseURL, save: true }, deps);
+    assert.deepEqual(readConfig(config).providers.relay, { api: "chat", baseURL, keyEnv });
+    const keys = {};
+    loadCredentials(home, keys);
+    assert.deepEqual(keys, { [keyEnv]: "original" });
+  });
+
+  for (const source of ["disk", "environment", "unset"]) {
+    test(`saving OpenAI after a temporary edit preserves shared keys from ${source} (#228)`, () => {
+      const home = tmp();
+      const spec = { api: "chat", baseURL: "https://relay.example/v1", keyEnv: "OPENAI_API_KEY" };
+      const config = userConfigFile(home);
+      const initial = JSON.stringify({ providers: { relay: spec, other: spec } });
+      fs.writeFileSync(config, initial);
+      const credentials = path.join(home, "credentials.json");
+      const previous = source === "unset" ? undefined : "original";
+      if (source === "disk") fs.writeFileSync(credentials, JSON.stringify({ OPENAI_API_KEY: previous }));
+      const env = { OPENAI_API_KEY: previous };
+      const providers = { relay: spec };
+      const deps = { home, env, providers, useProvider: () => ({ lines: [], pick: false }) };
+      applyProviderSetup({ name: "openai", builtin: true, key: "temporary", save: false }, deps);
+      assert.equal(fs.readFileSync(config, "utf8"), initial);
+      assert.equal(fs.existsSync(credentials), source === "disk");
+      applyProviderSetup({ name: "openai", builtin: true, key: "replacement", save: true }, deps);
+      const keys = {};
+      loadCredentials(home, keys);
+      for (const peer of Object.values(readConfig(config).providers)) assert.equal(keys[peer.keyEnv], previous);
+      assert.equal(env[providers.relay.keyEnv], previous);
+      assert.ok(!Object.values(keys).includes("temporary"));
+    });
+  }
+
   test("providerKeyEnv avoids built-in key collisions and non-letter starts (#228)", async () => {
     const { providerKeyEnv } = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/index.js"));
     assert.equal(providerKeyEnv("my-api"), "MY_API_KEY");
@@ -209,7 +424,6 @@ describe("custom providers", () => {
   });
 
   test("applyProviderSetup honors session-only without touching disk and isolates re-added providers (#228)", async () => {
-    const { applyProviderSetup, applySessionModel } = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/index.js"));
     const home = tmp();
     const configPath = path.join(home, "config.json");
     const credPath = path.join(home, "credentials.json");

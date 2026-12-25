@@ -8,6 +8,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- Team mode: `/team <task>` and `--team` let the agent split a task among workers that run at the same time, each its
+  own `pure` process with its own saved conversation. Workers' approvals come to you, `/team` lists what each one used,
+  and the `team` setting limits how many are busy and the tokens they may use. See `docs/subagents.md#team-mode`.
 - A `shell` setting (user file only) picks the shell the `shell` tool runs in.
 - The first-run setup lists the providers already in the settings, to use one at once, and adds an endpoint on the
   spot, by its API format, next to the official OpenAI and Anthropic keys. Until one is chosen, the start card and the status line say `no model yet`.
@@ -24,7 +27,19 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Replacing the OpenAI key keeps custom providers on their previous credentials, including in team workers.
+  A late model list can no longer overwrite the catalog after provider setup (#228).
 - Choosing "This session only" in `/provider` or first-run setup (including the follow-up model/effort picker) no longer writes `~/.pure/config.json`, re-adding an endpoint by an existing provider's name no longer inherits its `keyEnv`, derived key names never overwrite `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or another provider's key variable, and saved keys for custom `keyEnv` names declared in `~/.pure/config.json` (such as `RELAY_KEY`) now load on restart (#228).
+- An approval or a question that comes up while you type no longer takes those keys as its answer: it waits until the
+  keyboard has rested for half a second.
+- Quitting in the middle of a task saves the conversation; what the task had done was lost.
+- The plain prompt's slash menu shows every command again; it had cut `/exit` off.
+- `--rpc` ends an input line at `\n` only, and `--json` and `--rpc` escape U+2028 and U+2029 in their output. Before,
+  one of those characters in a message broke its line in two, and the message was lost.
+- `--rpc` stops the task and saves the session when it finds, writing its next line, that the client is gone. It crashed
+  instead, and a running command went on.
+- Esc, `interrupt` and the 30 s connect timeout now work while a request waits for an HTTPS proxy that does not
+  answer.
 - The first-run setup no longer opens on every start when a provider of your own is saved and `OPENAI_API_KEY` is not set.
 - `/model <provider>/<id>` to another provider, and the rebuild after `/provider` or first-run setup, lost the
   notices waiting for the next turn (`/review` findings, a changed skill set), as a same-provider switch did
