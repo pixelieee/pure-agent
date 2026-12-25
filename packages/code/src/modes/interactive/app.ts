@@ -71,7 +71,7 @@ export interface Host {
   /** Start a task on the current agent. */
   start(content: Content): Run;
   /** For the status line: `provider/model`, effort, and the model's context window when known. */
-  info(): { model: string; effort?: string; contextWindow?: number; usage?: ContextUsage };
+  info(): { model: string; effort?: string; preferredEffort?: string; contextWindow?: number; usage?: ContextUsage };
   /** Run a slash command from the registry, printing to `out`. False quits. */
   command(name: string, arg: string, out: CommandOutput): Promise<boolean>;
   describeError(err: unknown): string;
@@ -650,7 +650,8 @@ export class Interactive {
     const slash = info.model.indexOf("/");
     const currentProvider = slash > 0 ? info.model.slice(0, slash) : undefined;
     const provider = target ?? currentProvider;
-    const id = slash < 0 || (target && target !== currentProvider) ? undefined : info.model.slice(slash + 1);
+    const switching = target !== undefined && target !== currentProvider;
+    const id = slash < 0 || switching ? undefined : info.model.slice(slash + 1);
     // When picking a model for a specific provider (/provider or first-run setup), list only that provider's models
     // so another provider's same-named model cannot shadow it or clamp its effort levels.
     const list = target
@@ -662,7 +663,7 @@ export class Interactive {
       models: list,
       current: id,
       ...(provider ? { provider } : {}),
-      effort: info.effort,
+      effort: switching ? info.preferredEffort : info.effort,
       rows: this.pickerRows,
       freeText: true,
       note: list.length ? `${list.length} models` : target ? `no list from ${target}: type an id` : "no list from the providers: type an id",

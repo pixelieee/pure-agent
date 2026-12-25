@@ -5,11 +5,14 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
-import { resolveModel } from "@pure-agent/ai";
+import { createProvider, resolveModel } from "@pure-agent/ai";
 import xterm from "@xterm/headless";
+import { stubServer } from "../../../test/helpers.mjs";
 import { runCommand } from "../dist/commands/index.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 import { Interactive } from "../dist/modes/interactive/app.js";
+import { interactiveInfo, useProviderFor } from "../dist/modes/interactive/index.js";
+import { SessionStore } from "../dist/session/store.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 
 /** A run whose events the test pushes; inputs sent to it are recorded. */
@@ -907,6 +910,83 @@ describe("cli interactive", () => {
     await mid.type("test-model\r");
     await mid.screen();
     assert.deepEqual(ran, [["model", "relay/test-model"]]);
+  });
+
+  test("/provider: switching providers uses the requested effort and the new model limits (#227)", async (t) => {
+    const corp = await stubServer(() => ({ body: { data: [{ id: "test-model", effort: { supported_levels: ["low"] } }] } }));
+    t.after(() => corp.close());
+    let listed = [];
+    const relay = await stubServer(() => ({ body: { data: listed } }));
+    t.after(() => relay.close());
+    const providers = { corp: { api: "chat", baseURL: corp.url }, relay: { api: "chat", baseURL: relay.url } };
+    const home = mkdtempSync(join(tmpdir(), "pure-picker-"));
+    const previous = process.env.PURE_HOME;
+    process.env.PURE_HOME = home;
+    t.after(() => {
+      if (previous === undefined) delete process.env.PURE_HOME;
+      else process.env.PURE_HOME = previous;
+      rmSync(home, { recursive: true });
+    });
+    for (const [effort, levels, keys, expected] of [
+      ["high", null, "", "high"],
+      ["medium", null, "\x1b[C", "high"],
+      ["high", ["medium", "max"], "\x1b[C", "max"],
+    ]) {
+      listed = levels ? [{ id: "test-model", effort: { supported_levels: levels } }] : [];
+      const session = new AgentSession({
+        agent: { cwd: home, tools: [] },
+        provider: "corp",
+        api: createProvider("corp", {}, providers),
+        providerWhy: "test",
+        providers,
+        model: "test-model",
+        effort,
+        compat: false,
+        env: {},
+        store: new SessionStore(home, home),
+      });
+      saveUserConfig(home, { effort });
+      await session.models();
+      assert.equal(interactiveInfo(session).effort, "low");
+      const ran = [];
+      const ui = setup({
+        rows: 30,
+        hostOver: {
+          info: () => interactiveInfo(session),
+          models: () => session.models(),
+          configureProvider: async (r) => useProviderFor({ session }, { print() {}, note() {} }, r.name),
+          command: (name, arg, out) => {
+            ran.push([name, arg]);
+            return runCommand({ session }, out, name, arg);
+          },
+        },
+      });
+      await ui.type("/provider\r");
+      await ui.type("2\r\r1");
+      await ui.screen();
+      await ui.type("test-model" + keys + "\r");
+      await ui.screen();
+      assert.deepEqual(ran, [["model", "relay/test-model"], ...(keys ? [["effort", expected]] : [])]);
+      assert.equal(session.label, "relay/test-model");
+      assert.deepEqual(readConfig(userConfigFile(home)), { provider: "relay", model: "test-model", effort: expected });
+    }
+    assert.equal(corp.requests[0].url, "/v1/models");
+    assert.equal(relay.requests[0].url, "/v1/models");
+  });
+
+  test("/provider: Esc from Keep it restores a free-text ID alongside listed models (#227)", async () => {
+    const t = setup({ rows: 30, listed: { models: [{ id: "m0", provider: "mine" }] } });
+    await t.type("/provider\r");
+    await t.type("4mine\rhttps://relay.example.com/v1\r\r");
+    await t.screen();
+    await t.type("vendor/custom:1.2\r");
+    assert.match(await t.screen(), /Keep it/);
+    await t.type("\x1b[27u");
+    assert.match(await t.screen(), /Filter: vendor\/custom:1\.2/);
+    await t.type("\r1");
+    await t.screen();
+    assert.equal(t.configured[0]?.model, "vendor/custom:1.2");
+    assert.equal(t.asked.length, 1);
   });
 
   test("/provider: a rejected listed model cannot change the previous model's effort (#227)", async (ctx) => {

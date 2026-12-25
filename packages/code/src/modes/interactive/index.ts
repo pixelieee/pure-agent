@@ -238,6 +238,18 @@ export function useProviderFor(ctx: Pick<ModeContext, "session">, out: CommandOu
   return { lines: [`using ${session.label}; /model picks another`], pick: false };
 }
 
+/** The status shows what the active model supports. Keep the requested effort for a switch to a different provider. */
+export function interactiveInfo(session: ModeContext["session"], unset = false) {
+  const model = session.modelInfo();
+  return {
+    model: unset ? "no model yet" : session.label,
+    effort: session.effortOff || unset ? undefined : fitEffort(session.effort, model?.efforts),
+    preferredEffort: session.effort,
+    contextWindow: model?.contextWindow,
+    usage: session.agent.contextUsage(),
+  };
+}
+
 /** The interactive session on the TUI (see app.ts). */
 async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[], unset = () => false): Promise<never> {
   const { session, env, opt, config, allowed } = ctx;
@@ -258,12 +270,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         run.result.then(save, save).finally(() => ctx.current === run && (ctx.current = null));
         return run;
       },
-      info: () => ({
-        model: unset() ? "no model yet" : session.label,
-        effort: session.effortOff || unset() ? undefined : fitEffort(session.effort, session.modelInfo()?.efforts),
-        contextWindow: session.modelInfo()?.contextWindow,
-        usage: session.agent.contextUsage(),
-      }),
+      info: () => interactiveInfo(session, unset()),
       // Each provider's heading says which API format it speaks, and a built-in one's where its requests go.
       models: async () =>
         (await session.models()).map((m) => {

@@ -270,10 +270,7 @@ export class ProviderForm {
         esc: "back",
         freeText: (q) => (modelIdError(q) ? null : { value: { id: q, provider: name! }, label: safe(q), description: "use this id" }),
       });
-    else {
-      step.problem = problem ?? "this endpoint lists no models";
-      this.text = this.got.model ?? "";
-    }
+    else step.problem = problem ?? "this endpoint lists no models";
     this.host.redraw();
   }
 
@@ -293,7 +290,11 @@ export class ProviderForm {
     const step = this.steps[i]!;
     // Back at an earlier field, what was typed is there to correct.
     if (step.kind === "text") this.text = this.got[step.field] ?? "";
-    if (step.kind === "model") void this.load(step);
+    if (step.kind === "model") {
+      this.text = this.got.model ?? "";
+      // Back from "Keep it": the endpoint is unchanged. Keep the filter and highlighted row.
+      if (left?.kind !== "choice") void this.load(step);
+    }
   }
 
   render(width: number): { lines: string[]; cursor?: { row: number; col: number } } {
