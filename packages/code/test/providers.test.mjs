@@ -537,6 +537,23 @@ describe("custom providers", () => {
 });
 
 describe("cli with other providers", () => {
+  test("a saved key whose name the shell filter does not hide is not loaded at start (#228)", async () => {
+    const stub = await stubServer(() => ({ status: 401, body: {} }));
+    const home = tmp();
+    const relay = { api: "chat", baseURL: stub.url, model: "m" };
+    const providers = { hidden: { ...relay, keyEnv: "RELAY_API_KEY" }, seen: { ...relay, keyEnv: "RELAY_KEY" } };
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ providers }));
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ RELAY_API_KEY: "hidden-test", RELAY_KEY: "seen-test" }));
+    try {
+      const start = (name) => run(["-j", "-C", tmp(), "-P", name, "hi"], { PURE_HOME: home, RELAY_KEY: "" });
+      const [seen] = await Promise.all([start("seen"), start("hidden")]);
+      assert.match(seen.err, /the seen provider needs RELAY_KEY/);
+      assert.deepEqual([...new Set(stub.requests.map((r) => r.headers.authorization))], ["Bearer hidden-test"]);
+    } finally {
+      await stub.close();
+    }
+  });
+
   test("-m openai-compatible/<id> sends a Chat Completions request to OPENAI_BASE_URL with OPENAI_API_KEY", async () => {
     const chunk = (d, extra = {}) => ({
       id: "c",

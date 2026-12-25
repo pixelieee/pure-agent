@@ -30,7 +30,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 - Replacing the OpenAI key keeps custom providers on their previous credentials, including in team workers.
   A late model list can no longer overwrite the catalog after provider setup (#228).
-- Choosing "This session only" in `/provider` or first-run setup (including later model, effort and view changes) no longer writes `~/.pure/config.json`, re-adding an endpoint by an existing provider's name no longer inherits its `keyEnv`, derived key names never overwrite `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or another provider's key variable, and saved keys for custom `keyEnv` names declared in `~/.pure/config.json` (such as `RELAY_KEY`) now load on restart (#228).
+- Choosing "This session only" in `/provider` or the first-run setup no longer writes `~/.pure/config.json`, nor do
+  later model, effort and view changes in that session. Adding an endpoint under an existing provider's name no
+  longer inherits its `keyEnv`, and a new provider's key variable is never `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or
+  another provider's (#228).
 - An approval or a question that comes up while you type no longer takes those keys as its answer: it waits until the
   keyboard has rested for half a second.
 - Quitting in the middle of a task saves the conversation; what the task had done was lost.

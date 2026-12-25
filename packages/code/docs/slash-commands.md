@@ -82,7 +82,10 @@ the session log. The last step asks where to keep it:
 
 - **Save it**: keys and a built-in provider's endpoint go to `~/.pure/credentials.json` (private to you), a
   new provider to `providers` in `~/.pure/config.json` with `keyEnv` set to `<NAME>_API_KEY` (`my-api` gives `MY_API_KEY`).
-- **This session only**: nothing is written to disk.
+  When that variable is taken by a built-in or another provider, or set in your environment, pure picks another:
+  `OpenAI` gives `OPENAI_2_API_KEY`.
+- **This session only**: nothing is written to `config.json` or `credentials.json`, and the default provider and model
+  you saved stay.
 
 pure then switches to that provider (its default model, or the model picker when it has none). The
 environment still wins over the saved file. In `--plain` mode, `/provider` says where to set them instead.

@@ -91,12 +91,10 @@ if (opt.banner) await printPortrait().then(() => process.exit(0));
 
 const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "pretty";
 // Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
+// Keys saved by the first-run setup or /provider (only when the user chose to); the environment wins. Only the names
+// that shell commands never see (*_API_KEY): any other keyEnv would show the saved key to a model that runs `env`.
+loadCredentials(pureHome(), process.env);
 const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), (msg) => process.stderr.write(`pure: ${msg}\n`));
-// Only user settings can authorize extra saved key names. Workers inherit session keys from the lead.
-const providerKeys = Object.values(config.providers ?? {})
-  .map((p) => p.keyEnv)
-  .filter((k): k is string => !!k);
-loadCredentials(pureHome(), process.env, providerKeys);
 // A worker's lead may use a provider that no settings file has, or has otherwise: one set for that session only.
 if (opt.worker) config.providers = { ...config.providers, ...parseProviders(process.env[WORKER_PROVIDERS] ?? "{}") };
 delete process.env[WORKER_PROVIDERS];

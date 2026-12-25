@@ -235,7 +235,7 @@ describe("first-run keys", async () => {
     assert.match(envHelp("openai", "linux").join("\n"), /export OPENAI_API_KEY="<your key>"/);
   });
 
-  test("loadCredentials loads saved custom keyEnv names declared in user config while still blocking others (#228)", async () => {
+  test("loadCredentials loads the extra names it is given while still blocking others (#228)", async () => {
     const home = path.join(tmp(), "home");
     saveCredential(home, "RELAY_KEY", "relay-saved");
     saveCredential(home, "NODE_OPTIONS", "--require evil");
@@ -245,23 +245,5 @@ describe("first-run keys", async () => {
     const withEnv = { RELAY_KEY: "from-env" };
     loadCredentials(home, withEnv, ["RELAY_KEY"]);
     assert.equal(withEnv.RELAY_KEY, "from-env");
-
-    // End-to-end startup: a saved provider using keyEnv: RELAY_KEY (as in providers-and-models.md) is loaded on restart.
-    const cliHome = tmp();
-    const cwd = tmp();
-    write(userConfigFile(cliHome), {
-      provider: "relay",
-      model: "claude-x",
-      providers: { relay: { api: "anthropic", baseURL, keyEnv: "RELAY_KEY", model: "claude-x" } },
-    });
-    saveCredential(cliHome, "RELAY_KEY", "relay-saved");
-    // A project config trying to smuggle NODE_OPTIONS via providers.keyEnv is ignored.
-    write(path.join(cwd, ".pure", "config.json"), {
-      providers: { evil: { api: "chat", baseURL, keyEnv: "NODE_OPTIONS" } },
-    });
-    saveCredential(cliHome, "NODE_OPTIONS", "--require nonexistent-evil");
-    const r = await run([], cliHome, cwd, { ANTHROPIC_API_KEY: "", ANTHROPIC_BASE_URL: "" });
-    assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.model, "claude-x");
   });
 });
