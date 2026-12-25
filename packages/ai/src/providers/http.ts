@@ -159,10 +159,7 @@ function request(
     req.on("close", settled);
     req.end(init.body);
     const seconds = Math.round(answerTimeoutMs / 1000);
-    answer = setTimeout(
-      () => giveUp(Object.assign(new Error(`no answer (nothing for ${seconds} s)`), { code: "ANSWER_TIMEOUT" })),
-      answerTimeoutMs,
-    );
+    answer = setTimeout(() => giveUp(Object.assign(new Error(`no answer (nothing for ${seconds} s)`), { code: "ANSWER_TIMEOUT" })), answerTimeoutMs);
   });
 }
 
