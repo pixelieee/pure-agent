@@ -63,6 +63,58 @@ describe("background work", () => {
     assert.deepEqual(stops, ["got true"]);
   });
 
+  test("stop() that fails, or a blank last report, changes neither a result nor an error", async () => {
+    const child = { path: "agent/a", usage, stopReason: "interrupted" };
+    for (const [stop, take] of [
+      [async () => Promise.reject(new Error("stop broke")), () => undefined],
+      [async () => {}, () => ({ content: " ", children: [child] })],
+    ]) {
+      // take() is also asked before each turn: only the last report is the odd one.
+      let stopping = 0;
+      const background = () => ({ stop: () => (stopping++, stop()), take: () => (stopping ? take() : undefined), wait: async () => false });
+      const ok = new Agent({ client: fakeClient(() => ({ content: [text("answer")] })), tools: [], background: background() });
+      assert.equal((await ok.run("go")).result, "answer");
+      assert.deepEqual([ok.log.at(-1).type, stopping], ["done", 1]);
+      const client = fakeClient(() => {
+        throw new Error("bad key");
+      });
+      stopping = 0;
+      const bad = new Agent({ client, tools: [], background: background() });
+      await assert.rejects(bad.run("go"), /bad key/);
+      assert.match(bad.log.at(-1).message, /bad key/);
+    }
+  });
+
+  test("an error is logged as one, also when the run is interrupted while its background stops", async () => {
+    const ctrl = new AbortController();
+    const background = { stop: async () => ctrl.abort(), take: () => undefined, wait: async () => false };
+    const client = fakeClient(() => {
+      throw new Error("bad key");
+    });
+    const a = new Agent({ client, tools: [], background });
+    await assert.rejects(a.run("go", { signal: ctrl.signal }), /bad key/);
+    assert.equal(a.log.at(-1).type, "failure");
+  });
+
+  test("background work that ignores its signal, or never stops, does not hold the run for ever", async (t) => {
+    const ctrl = new AbortController();
+    let waiting;
+    const isWaiting = new Promise((r) => (waiting = r));
+    let stopping;
+    const isStopping = new Promise((r) => (stopping = r));
+    const never = new Promise(() => {});
+    const background = { stop: () => (stopping(), never), take: () => undefined, wait: () => (waiting(), never) };
+    const a = new Agent({ client: fakeClient(() => ({ content: [text("answer")] })), tools: [], background });
+    const done = a.run("go", { signal: ctrl.signal });
+    await isWaiting;
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    ctrl.abort();
+    await isStopping;
+    t.mock.timers.tick(10_000);
+    const r = await done;
+    assert.deepEqual([r.result, r.stopReason], ["answer", "interrupted"]);
+  });
+
   test("a report that comes in mid-run goes with the next turn", async () => {
     const bg = work();
     bg.end();

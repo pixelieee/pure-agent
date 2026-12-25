@@ -176,7 +176,8 @@ export interface AgentOptions {
    * its next report, or a steer, instead of ending; Stop hooks fire once nothing is going on. A run that ends for
    * another reason (an interrupt, a limit, a failure, a valid `output`) stops the work first.
    * Top-level runs only. continueWith() keeps it and fork() does not, so a side agent (a reviewer) never takes the
-   * reports. A replay does not ask it, and ends where the log's run first waited. Default: none.
+   * reports. A replay does not ask it, and ends where the log's run first waited: a further
+   * prompt on it would get the turns that run made after waiting, so replay such a log one run at a time. Default: none.
    */
   background?: Background;
   /** Consecutive Stop-hook blocks per run before the run ends anyway. Default 8. */
@@ -385,6 +386,9 @@ function checkAnswer(a: unknown, count: number): Answer {
 
 /** The result an aside() gives a call of the main run that has none yet. */
 const ASIDE_PENDING = "No result yet: this call is still running or waiting for approval in the main conversation.";
+
+/** How long a run that ends waits for its background work to stop. */
+const BACKGROUND_STOP_MS = 10_000;
 
 /** The tool a run with `output` ends with. */
 function structuredOutputTool(schema: JSONSchema, accept: (value: unknown) => void): Tool {
@@ -887,10 +891,11 @@ export class Agent {
           }, timeout);
     const result = this.drive(input, rt)
       .catch(async (err: unknown) => {
+        const { aborted } = ctrl.signal; // as it failed: an interrupt while the background stops changes nothing
         await this.stopBackground(rt);
         // An interrupt is not a failure; anything else ends the run's part of the log, as done would. A replay
         // reproduces a log and adds nothing to it.
-        if (!ctrl.signal.aborted && !this.options.replay) {
+        if (!aborted && !this.options.replay) {
           const message = err instanceof Error ? err.message : String(err);
           this.record({ type: "failure", message, retryable: (err as { retryable?: boolean }).retryable === true, time: Date.now() }, rt);
         }
@@ -1153,8 +1158,14 @@ export class Agent {
     rt.wake = () => woken.abort();
     // One more millisecond: a timer may fire just before the clock says so.
     const timer = until === undefined ? undefined : setTimeout(rt.wake, Math.max(0, until - Date.now()) + 1);
+    const signal = AbortSignal.any([rt.signal, woken.signal]);
+    // An interrupt or a steer goes on at once, also when wait() is slow to notice.
+    const left = new Promise<boolean>((resolve) => {
+      if (signal.aborted) resolve(false);
+      else signal.addEventListener("abort", () => resolve(false), { once: true });
+    });
     try {
-      const more = await background.wait(AbortSignal.any([rt.signal, woken.signal]));
+      const more = await Promise.race([background.wait(signal), left]);
       return !rt.signal.aborted && (more || woken.signal.aborted);
     } catch (err) {
       if (rt.signal.aborted) return false;
@@ -1166,15 +1177,28 @@ export class Agent {
     }
   }
 
-  /** The run is ending: stop its background work, count what it reports, and keep the reports for the next run's model. */
+  /**
+   * The run is ending: stop its background work, count what it reports, and keep the reports for the next run's model.
+   * The run has its outcome by now, so nothing here may change it: not an error, nor work that does not stop.
+   */
   private async stopBackground(rt: Runtime): Promise<void> {
     const background = this.background(rt);
     if (!background) return;
-    await background.stop();
-    const report = background.take();
-    if (!report) return;
-    this.notices.push(checkNotice(report));
-    rt.childRuns.push(...(report.children ?? []));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, BACKGROUND_STOP_MS);
+    });
+    try {
+      await Promise.race([background.stop(), late]).catch(() => {});
+      const report = background.take();
+      if (!report) return;
+      rt.childRuns.push(...(report.children ?? []));
+      this.notices.push(checkNotice(report));
+    } catch {
+      // A report that is no notice (blank, say) has nothing for the model.
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** One model turn: from the replay log if there is one, otherwise streamed from the API. */
