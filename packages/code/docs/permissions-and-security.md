@@ -181,6 +181,10 @@ and your shell profile.
   first-run setup or in `/provider` (`~/.pure/credentials.json`, mode 0600). That file is read only for
   `*_API_KEY` and `*_BASE_URL` variables, and never over ones already set. A key typed in `/provider` is
   hidden and kept out of the prompt history, the transcript and the session log.
+- A saved endpoint and its key (`OPENAI_BASE_URL` and `OPENAI_API_KEY`, say) are used together or not at all. If
+  the environment sets either of them to something else, pure uses neither saved value and says so on stderr, so a
+  key is never sent to an endpoint it was not saved with. A key saved without an endpoint goes to the default one,
+  or to the one your environment sets.
 - When `credentials.json` is there but can't be read or is not valid JSON, pure uses no saved key, says so on
   stderr, and saves nothing until you fix or move the file. The message names the file, never what is in it.
 - The start screen and `/status` never print a key or the value of `OPENAI_BASE_URL` or a custom provider's URL;

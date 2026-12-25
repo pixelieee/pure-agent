@@ -76,7 +76,7 @@ Start `pure` with no key set and it opens a short setup instead of the prompt:
 3. Pick the default model. pure saves the provider and model to `~/.pure/config.json`, unless the key is for this
    session only.
 
-A variable in the environment always wins over a saved key.
+A variable in the environment always wins over a saved key. A key saved together with an endpoint is used only with it.
 
 ## First session
 

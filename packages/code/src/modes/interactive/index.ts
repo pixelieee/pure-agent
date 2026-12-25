@@ -266,9 +266,9 @@ export function applyProviderSetup(
     forgetModels?: (name: string, save: boolean) => void;
   },
 ): { lines: string[]; pick: boolean } {
-  const lines = configureProvider(r, deps);
-  deps.forgetModels?.(r.name, r.save);
-  const used = deps.useProvider(r.name, r.save);
+  const { lines, saved } = configureProvider(r, deps);
+  deps.forgetModels?.(r.name, saved);
+  const used = deps.useProvider(r.name, saved);
   return { lines: [...lines, ...used.lines], pick: used.pick };
 }
 

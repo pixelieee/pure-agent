@@ -228,6 +228,31 @@ describe("first-run keys", async () => {
     assert.deepEqual(none, {}, "no file, no keys");
   });
 
+  test("a saved URL and its key are used as a pair or not at all", () => {
+    const load = (saved, env = {}) => {
+      const home = tmp();
+      write(credentialsFile(home), saved);
+      const warnings = [];
+      loadCredentials(home, env, (msg) => warnings.push(msg));
+      assert.doesNotMatch(warnings.join("\n"), /relay|official/, "a warning names variables, never values");
+      return [env, warnings.length];
+    };
+    const pair = { OPENAI_BASE_URL: "https://relay.test", OPENAI_API_KEY: "relay-key" };
+    assert.deepEqual(load(pair), [pair, 0]);
+    // The official key from the environment never goes to the saved relay, nor the relay's key to another URL.
+    assert.deepEqual(load(pair, { OPENAI_API_KEY: "official" }), [{ OPENAI_API_KEY: "official" }, 1]);
+    assert.deepEqual(load(pair, { OPENAI_BASE_URL: "https://official.test" }), [{ OPENAI_BASE_URL: "https://official.test" }, 1]);
+    assert.deepEqual(load({ OPENAI_BASE_URL: "https://relay.test" }, { OPENAI_API_KEY: "official" }), [{ OPENAI_API_KEY: "official" }, 1]);
+    const claude = { ANTHROPIC_BASE_URL: "https://relay.test", ANTHROPIC_API_KEY: "relay-key" };
+    assert.deepEqual(load(claude, { ANTHROPIC_AUTH_TOKEN: "official" }), [{ ANTHROPIC_AUTH_TOKEN: "official" }, 1]);
+    // The same key in both places is still the pair; an environment that sets both leaves nothing to say.
+    assert.deepEqual(load(pair, { OPENAI_API_KEY: "relay-key" }), [pair, 0]);
+    const both = { OPENAI_BASE_URL: "https://official.test", OPENAI_API_KEY: "official" };
+    assert.deepEqual(load(pair, { ...both }), [both, 0]);
+    // One provider's mismatch leaves the others' keys alone.
+    assert.deepEqual(load({ ...pair, LOCAL_API_KEY: "l" }, { OPENAI_API_KEY: "official" })[0], { OPENAI_API_KEY: "official", LOCAL_API_KEY: "l" });
+  });
+
   test("a file that is there but can't be read is never overwritten, and its contents are never shown", () => {
     for (const content of ['{ "OPENAI_API_KEY": "sk-secret" ', "sk-secret", '["sk-secret"]', '"sk-secret"', "null", ""]) {
       const home = tmp();

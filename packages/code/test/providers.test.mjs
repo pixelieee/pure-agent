@@ -463,6 +463,25 @@ describe("cli with other providers", () => {
     }
   });
 
+  test("a key from the environment is never sent to a saved relay URL", async () => {
+    const stub = await stubServer(() => ({ status: 401, body: {} }));
+    const home = tmp();
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ OPENAI_BASE_URL: stub.url, OPENAI_API_KEY: "relay-test" }));
+    try {
+      const args = ["-j", "-C", tmp(), "-m", "openai-compatible/m", "hi"];
+      const r = await run(args, { PURE_HOME: home, OPENAI_API_KEY: "official-test" });
+      assert.deepEqual(stub.requests, []);
+      assert.notEqual(r.code, 0);
+      assert.match(r.err, /saved OPENAI_BASE_URL and OPENAI_API_KEY are not used: OPENAI_API_KEY is set in the environment/);
+      assert.doesNotMatch(r.err, /relay-test|official-test|127\.0\.0\.1|localhost/);
+      // Without it, the saved pair is used together.
+      await run(args, { PURE_HOME: home });
+      assert.equal(stub.requests[0].headers.authorization, "Bearer relay-test");
+    } finally {
+      await stub.close();
+    }
+  });
+
   test("-m openai-compatible/<id> sends a Chat Completions request to OPENAI_BASE_URL with OPENAI_API_KEY", async () => {
     const chunk = (d, extra = {}) => ({
       id: "c",

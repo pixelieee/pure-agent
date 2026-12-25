@@ -5,6 +5,7 @@ import path from "node:path";
 
 export const KEY_VARS = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY" } as const;
 export type SetupProvider = keyof typeof KEY_VARS;
+type Vars = Record<string, string | undefined>;
 
 /** What to do to set the variable on this platform, as lines for the transcript. */
 export function envHelp(provider: SetupProvider, platform: string): string[] {
@@ -46,22 +47,47 @@ export function readCredentials(home: string): Record<string, unknown> {
   return saved as Record<string, unknown>;
 }
 
-/** Put saved keys (and endpoints) into `env` where it has none; the environment always wins. `warn` hears why the file is not used. */
-export function loadCredentials(home: string, env: Record<string, string | undefined>, warn: (msg: string) => void = () => {}): void {
+/**
+ * Why a saved endpoint and its key (`<prefix>_BASE_URL` and `<prefix>_API_KEY`) can't be used with this environment;
+ * undefined when they can. Only together: a key must never go to a URL it was not saved with. A key saved without a
+ * URL has no pair, and is used like any other.
+ */
+function unpaired(prefix: string, saved: Record<string, unknown>, env: Vars): string | undefined {
+  const [url, key, token] = [`${prefix}_BASE_URL`, `${prefix}_API_KEY`, `${prefix}_AUTH_TOKEN`];
+  if (!saved[url]) return undefined;
+  if (!saved[key]) return `the saved ${url} is not used: no ${key} is saved with it`;
+  const other = [url, key, token].find((name) => env[name] && env[name] !== saved[name]);
+  return other && `the saved ${url} and ${key} are not used: ${other} is set in the environment`;
+}
+
+/**
+ * Put saved keys (and endpoints) into `env` where it has none; the environment always wins. An endpoint and its key
+ * are used together or not at all. `warn` hears why saved ones are not used.
+ */
+export function loadCredentials(home: string, env: Vars, warn: (msg: string) => void = () => {}): void {
   let saved: Record<string, unknown>;
   try {
     saved = readCredentials(home);
   } catch (err) {
     return warn(`${(err as Error).message}; saved keys are not used`);
   }
-  for (const [name, v] of Object.entries(saved)) if (SAVED.test(name) && typeof v === "string" && v && !env[name]) env[name] = v;
+  const apart = new Set<string>();
+  for (const url of Object.keys(saved).filter((name) => name.endsWith("_BASE_URL"))) {
+    const key = url.replace(/BASE_URL$/, "API_KEY");
+    const why = unpaired(url.replace(/_BASE_URL$/, ""), saved, env);
+    if (!why) continue;
+    apart.add(url).add(key);
+    if (!env[url] || !env[key]) warn(why); // else the environment replaces both, as it should
+  }
+  for (const [name, v] of Object.entries(saved))
+    if (SAVED.test(name) && !apart.has(name) && typeof v === "string" && v && !env[name]) env[name] = v;
 }
 
 /**
  * Save keys (and endpoints) by variable, readable only by the user (0600; on Windows the file sits in the user's
- * profile). Throws, and writes nothing, when there is a file that can't be read: the keys in it would be lost.
+ * profile); undefined removes one. Throws, and writes nothing, when there is a file that can't be read: the keys in it would be lost.
  */
-export function saveCredentials(home: string, vars: Record<string, string>): string {
+export function saveCredentials(home: string, vars: Vars): string {
   const file = credentialsFile(home);
   let saved: Record<string, unknown>;
   try {
