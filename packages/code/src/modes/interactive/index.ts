@@ -28,7 +28,7 @@ import { userConfigFile } from "../../config/settings.js";
 import type { ModeContext } from "../context.js";
 import { describeError } from "../errors.js";
 import { printOutput } from "../print.js";
-import { c, safe } from "../render.js";
+import { c, safe } from "../../common/terminal-text.js";
 import { swarmTable } from "../swarm-table.js";
 import { runTask } from "../task.js";
 import { Interactive, startScheme } from "./app.js";

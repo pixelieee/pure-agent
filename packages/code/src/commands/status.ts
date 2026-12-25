@@ -1,7 +1,7 @@
 import { API_NAMES, apiOf, endpointLabel } from "@pure-agent/ai";
 import { baseURL } from "../config/endpoint.js";
 import { tokens } from "../config/providers.js";
-import { c, safe } from "../modes/render.js";
+import { c, safe } from "../common/terminal-text.js";
 import { approvals, COMPAT_NOTE, row } from "./shared.js";
 import type { SlashCommand } from "./types.js";
 

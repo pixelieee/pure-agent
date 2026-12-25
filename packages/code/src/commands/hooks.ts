@@ -1,5 +1,5 @@
 import type { HookDef, HookStatus } from "../config/hooks.js";
-import { c, safe } from "../modes/render.js";
+import { c, safe } from "../common/terminal-text.js";
 import { tilde } from "./shared.js";
 import type { SlashCommand } from "./types.js";
 

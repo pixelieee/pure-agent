@@ -1,5 +1,5 @@
 // /mcp: the MCP servers and their state; approving the project's; reconnecting one.
-import { c, safe } from "../modes/render.js";
+import { c, safe } from "../common/terminal-text.js";
 import { tilde } from "./shared.js";
 import type { CommandContext, SlashCommand } from "./types.js";
 

@@ -6,7 +6,7 @@ import type { CliOptions } from "../cli/args.js";
 import type { PureConfig } from "../config/settings.js";
 import type { AgentSession } from "../session/agent-session.js";
 import type { LineInput } from "./interactive/lines.js";
-import { jsonLine } from "./json-lines.js";
+import { jsonLine } from "../common/json-lines.js";
 import type { PrettyRenderer } from "./render.js";
 import type { McpHub } from "@pure-agent/mcp";
 import type { HookSet } from "../config/hooks.js";
