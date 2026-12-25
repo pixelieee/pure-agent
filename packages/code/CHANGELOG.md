@@ -8,9 +8,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
-- Team mode: `/team <task>` and `--team` let the agent split a task among workers that run at the same time, each its
-  own `pure` process with its own saved conversation. Workers' approvals come to you, `/team` lists what each one used,
-  and the `team` setting limits how many are busy and the tokens they may use. See `docs/subagents.md#team-mode`.
+- Team mode: `--team` lets the agent split a task among workers that run at the same time, each its own `pure` process
+  with its own saved conversation. Workers' approvals come to you, a table lists what each one used, and the `team`
+  setting limits how many are busy and the tokens they may use. See `docs/subagents.md#team-mode`.
 - A `shell` setting (user file only) picks the shell the `shell` tool runs in.
 - The first-run setup lists the providers already in the settings, to use one at once, and adds an endpoint on the
   spot, by its API format, next to the official OpenAI and Anthropic keys. Until one is chosen, the start card and the status line say `no model yet`.
@@ -27,7 +27,6 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
-- The plain prompt's slash menu shows every command again; it had cut `/exit` off.
 - `--rpc` ends an input line at `\n` only, and `--json` and `--rpc` escape U+2028 and U+2029 in their output. Before,
   one of those characters in a message broke its line in two, and the message was lost.
 - `--rpc` stops the task and saves the session when the client goes away. It crashed on the closed output instead, and

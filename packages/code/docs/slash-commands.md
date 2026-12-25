@@ -194,17 +194,6 @@ The new retry loop never ends when the server keeps returning 503.
 The review is added to the conversation as a notice, so the next message can say "fix the P1". It runs on the
 session's model and waits for a running task, like `/compact`.
 
-## /team
-
-Split a task among workers that run at the same time. See [Team mode](subagents.md#team-mode).
-
-```
-/team fix the failing tests, one worker per package   start the task in team mode
-/team                                                 list the workers: state, turns, tokens
-```
-
-Team mode stays on until `/new` or `/resume`.
-
 ## /compact
 
 Summarize the conversation and go on from the summary. What the model sees afterwards: the summary, your

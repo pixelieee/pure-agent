@@ -16,7 +16,6 @@ import { provider } from "./provider.js";
 import { resume } from "./resume.js";
 import { review } from "./review.js";
 import { status } from "./status.js";
-import { team } from "./team.js";
 import { tools } from "./tools.js";
 import type { CommandOutput, SlashCommand } from "./types.js";
 import { view } from "./view.js";
@@ -35,7 +34,6 @@ export const COMMANDS: readonly SlashCommand[] = [
   mcp,
   hooks,
   review,
-  team,
   compact,
   btw,
   newSession,
