@@ -22,7 +22,7 @@ status line (the TUI). This page walks through it. [Key bindings](keybindings.md
   redrawn. Scroll and select text with your terminal as usual.
 - **Live region.** Text still streaming, thinking, and tool calls that have not finished.
 - **Phase row.** While a task runs: a spinner, what pure is doing (`Sending`, `Thinking`, `Writing`,
-  `Running <tool>`, `Waiting for approval`, `Waiting for your answer`), the time since the task started, and output tokens so far.
+  `Running <tool>`, `Waiting for approval`, `Waiting for your answer`, `Waiting for workers`), the time since the task started, and output tokens so far.
 - **Input box.** Between two plain rules. It grows to 10 rows, then scrolls.
 - **Status line.** Left: a key hint (`? for shortcuts`, what a non-default permission mode does, or the
   busy keys while a task runs). Right: the
