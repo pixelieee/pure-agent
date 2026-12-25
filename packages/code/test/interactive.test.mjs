@@ -92,6 +92,7 @@ function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, session
     platform: "linux",
     terminal: { input, output, process: proc, pasteInterval: 0 },
     ...(firstRun ? { firstRun } : {}),
+    settle: 0, // the tests answer at once
     header,
     ...options,
   });
@@ -195,6 +196,31 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /worker +turns\n.*csv +2/);
     await t.type("/team more\r");
     assert.match(await t.screen(), /\/team waits for the task to finish/);
+    run.end();
+  });
+
+  test("keys typed as a question comes up do not answer it, nor does the rest of an answer to one that went away", async (t0) => {
+    const t = setup({ options: { settle: 500 } });
+    t0.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    await t.type("go\r");
+    const run = t.runs[0];
+    const ask = (id) => run.push({ ...ASK, id });
+    ask("t1");
+    await t.screen();
+    await t.type("y");
+    t0.mock.timers.tick(400);
+    await t.type("y");
+    assert.deepEqual(run.sent, [], "still typing");
+    t0.mock.timers.tick(500);
+    ask("t2");
+    await t.type("n"); // the reason for a "no" to t1 is being typed when t1 goes away
+    run.push({ type: "approval", id: "t1", allow: false });
+    await t.screen();
+    await t.type("y");
+    assert.deepEqual(run.sent.filter((i) => i.id === "t2"), []);
+    t0.mock.timers.tick(500);
+    await t.type("y");
+    assert.deepEqual(run.sent.at(-1), { type: "approve", id: "t2", allow: true });
     run.end();
   });
 

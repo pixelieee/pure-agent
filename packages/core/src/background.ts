@@ -23,8 +23,9 @@ export interface Background {
   wait(signal: AbortSignal): Promise<boolean>;
   /**
    * The run is ending, for whatever reason: stop what is still going, since nothing would take it in, and settle once
-   * it has stopped. The run's result waits for this and counts the reports that are left; the model gets them in the
-   * next run.
+   * it has stopped. The run's result waits for this, up to 10 seconds, and counts the reports that are left; the model
+   * gets them in the next run. The run has its outcome by then, so an error thrown here is dropped: say what the user
+   * must know in a report.
    */
   stop(): Promise<void>;
 }

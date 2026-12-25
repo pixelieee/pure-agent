@@ -277,8 +277,12 @@ export class AgentSession {
       if (e.type === "model_response") open = e.message.content.filter((b) => b.type === "tool_use").length;
       else if (e.type === "tool_result") open--;
     if (open > 0) return;
-    fs.writeFileSync(`${this.file}.tmp`, toJSONL(log), { mode: 0o600 });
-    fs.renameSync(`${this.file}.tmp`, this.file);
+    try {
+      fs.writeFileSync(`${this.file}.tmp`, toJSONL(log), { mode: 0o600 });
+      fs.renameSync(`${this.file}.tmp`, this.file);
+    } catch {
+      // On Windows a reader of the file (an editor, a scanner) is in the way: the next one, or save() at the end, does it.
+    }
   }
 
   /** Start a task on the current agent. */

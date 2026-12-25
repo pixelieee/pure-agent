@@ -423,6 +423,9 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
   void session.models();
   await ui.start();
   session.notify = toStderr;
+  // Quit in the middle of a task: it was interrupted, and is saved when it ends. Not for ever: a tool may ignore it.
+  const ending = ctx.current?.result.catch(() => {});
+  if (ending) await Promise.race([ending, new Promise((r) => setTimeout(r, 15_000))]);
   await session.end("exit");
   farewell(ctx);
   process.exit(0);
