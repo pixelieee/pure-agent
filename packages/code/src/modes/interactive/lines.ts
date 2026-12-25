@@ -4,7 +4,8 @@ import readline from "node:readline/promises";
 import type { Answer, AskUser } from "@pure-agent/core";
 import { complete } from "../../commands/parse.js";
 import type { Approve, ModeContext } from "../context.js";
-import { c, previewCall } from "../render.js";
+import { c } from "../../common/terminal-text.js";
+import { previewCall } from "../render.js";
 import { attachMenu, type Menu } from "./menu.js";
 
 export class LineInput {

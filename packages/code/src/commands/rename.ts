@@ -1,4 +1,4 @@
-import { c, safe } from "../modes/render.js";
+import { c, safe } from "../common/terminal-text.js";
 import type { SlashCommand } from "./types.js";
 
 export const rename: SlashCommand = {

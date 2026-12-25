@@ -4,7 +4,7 @@ import path from "node:path";
 import { pureHome } from "../config/paths.js";
 import { saveUserConfig, userConfigFile, type PureConfig } from "../config/settings.js";
 import type { ModeContext } from "../modes/context.js";
-import { c } from "../modes/render.js";
+import { c } from "../common/terminal-text.js";
 import type { CommandOutput } from "./types.js";
 
 export const COMPAT_NOTE = "compatible mode: no thinking, effort or caching";

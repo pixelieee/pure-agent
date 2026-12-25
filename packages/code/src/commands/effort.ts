@@ -1,5 +1,5 @@
 import { EFFORT_LEVELS, type Effort } from "@pure-agent/ai";
-import { c } from "../modes/render.js";
+import { c } from "../common/terminal-text.js";
 import { remember, row } from "./shared.js";
 import type { SlashCommand } from "./types.js";
 

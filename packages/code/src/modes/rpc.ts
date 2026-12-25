@@ -7,7 +7,7 @@
 //     {"type":"interrupt"}  {"type":"reset"}
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, and {"type":"error","message"}.
 import { emit, type ModeContext } from "./context.js";
-import { readLines } from "./json-lines.js";
+import { readLines } from "../common/json-lines.js";
 import { jsonOutput } from "./json.js";
 import { runTask } from "./task.js";
 
