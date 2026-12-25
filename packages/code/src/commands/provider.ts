@@ -1,4 +1,4 @@
-import { c } from "../modes/render.js";
+import { c } from "../common/terminal-text.js";
 import type { SlashCommand } from "./types.js";
 
 export const provider: SlashCommand = {

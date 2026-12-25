@@ -1,7 +1,7 @@
 // `pure "task"`: one task, human-readable, then exit with how it stopped.
 import { swarmTable } from "./swarm-table.js";
 import type { ModeContext } from "./context.js";
-import { c, safe } from "./render.js";
+import { c, safe } from "../common/terminal-text.js";
 import { runTask, type TaskEnd, type TaskOutput } from "./task.js";
 
 /** A task's events as readable lines (also the plain interactive prompt's output); an error goes to stderr. */

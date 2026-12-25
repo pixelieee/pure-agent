@@ -628,6 +628,35 @@ describe("cli interactive", () => {
     assert.deepEqual({ ...t.configured[0] }, { name: "openai", builtin: true, api: undefined, save: true });
   });
 
+  test("/provider: a new endpoint can't take a name in use, in any case", async () => {
+    const t = setup();
+    await t.type("/provider\r");
+    await t.type("4");
+    for (const [name, says] of [
+      ["relay", /"relay" exists: pick it in the list to change it/],
+      ["Corp", /"corp" exists: pick it in the list to change it/],
+      ["OpenAI", /taken by a built-in provider/],
+    ]) {
+      await t.type(`\x15${name}\r`);
+      const s = await t.screen();
+      assert.match(s, says);
+      assert.match(s, /name +step 1 of 5/);
+    }
+    await t.type("\x15relay-2\r");
+    assert.match(await t.screen(), /Base URL +step 2 of 5/);
+  });
+
+  test("/provider: after a new URL, the key step says that Enter sends the current key there", async () => {
+    const t = setup();
+    await t.type("/provider\r");
+    await t.type("2"); // relay, whose key is set
+    await t.type("\r");
+    assert.match(await t.screen(), /enter keeps the current key/);
+    await t.type("\x1b[27u");
+    await t.type("https://new.example/v1\r");
+    assert.match(await t.screen(), /enter sends the current key to the new URL/);
+  });
+
   test("the start card is live until the first output: it follows the window, then goes into the scrollback", async () => {
     const t = setup({ header: (cols) => [`[card ${cols}]`] });
     assert.match(await t.screen(), /^\n\n\[card 100\]\n/);
@@ -1216,6 +1245,7 @@ describe("cli interactive", () => {
         configureProvider: async (r) =>
           applyProviderSetup(r, {
             home,
+            shell: { ...env },
             env,
             providers: session.providers,
             typed,
@@ -1298,6 +1328,7 @@ describe("cli interactive", () => {
         configureProvider: async (r) =>
           applyProviderSetup(r, {
             home,
+            shell: { ...env },
             env,
             providers: session.providers,
             typed,

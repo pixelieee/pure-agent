@@ -1,7 +1,7 @@
 import { providerNames } from "@pure-agent/ai";
 import { modelLines } from "../config/providers.js";
 import { describeError } from "../modes/errors.js";
-import { c, safe } from "../modes/render.js";
+import { c, safe } from "../common/terminal-text.js";
 import { remember, row, switchModel } from "./shared.js";
 import type { CommandContext, SlashCommand } from "./types.js";
 

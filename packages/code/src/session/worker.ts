@@ -3,7 +3,7 @@
 // same log. Everything read from the child is checked here.
 import { spawn } from "node:child_process";
 import type { ChildStop, Envelope, Usage } from "@pure-agent/core";
-import { jsonLine, readLines } from "../modes/json-lines.js";
+import { jsonLine, readLines } from "../common/json-lines.js";
 
 /** How a worker's task ended. */
 export interface WorkerEnd {

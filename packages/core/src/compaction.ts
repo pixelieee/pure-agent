@@ -1,7 +1,7 @@
 // Compaction: when a conversation no longer fits, its older part is summarized and a new epoch starts from the
 // summary, the user's own words and the recent part kept verbatim. This file holds the pure parts: the limits,
-// the cut point, the prompts, what a new epoch opens with and the checks on a summary. agent.ts runs them: it
-// owns the model calls, the hooks and the log.
+// the cut point, the prompts, what a new epoch opens with and the checks on a summary. compactor.ts runs them
+// and makes the model calls.
 import { estimateTokens, noticeBlock, type Content, type ContentBlock, type ModelMessage, type TextBlock, type Usage } from "@pure-agent/ai";
 import type { LogEvent } from "./types.js";
 

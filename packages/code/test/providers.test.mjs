@@ -9,9 +9,8 @@ import { describe, test } from "node:test";
 import { stubServer } from "../../../test/helpers.mjs";
 import { loadCredentials } from "../dist/config/credentials.js";
 import { readConfig, userConfigFile } from "../dist/config/settings.js";
+import { providerKeyEnv } from "../dist/modes/interactive/configure-provider.js";
 import { applyProviderSetup, applySessionModel } from "../dist/modes/interactive/index.js";
-import { AgentSession } from "../dist/session/agent-session.js";
-import { SessionStore } from "../dist/session/store.js";
 
 // Children read settings from PURE_HOME: an empty one keeps the user's own config out of the tests.
 process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "pure-home-"));
@@ -216,7 +215,7 @@ describe("custom providers", () => {
       const typed = new Set();
       applyProviderSetup(
         { name: "relay", builtin: false, key: "temporary", save: false },
-        { home, env, providers, typed, useProvider: () => ({ lines: [], pick: false }) },
+        { home, shell: {}, env, providers, typed, useProvider: () => ({ lines: [], pick: false }) },
       );
       assert.equal(env.SHARED_KEY, "saved");
       for (const [name, expected] of [
@@ -231,10 +230,10 @@ describe("custom providers", () => {
         assert.equal(stub.requests.at(-1).headers.authorization, "Bearer " + expected);
       }
       applyProviderSetup(
-        { name: "relay", api: "responses", baseURL: stub.url, save: false },
-        { home, env, providers, typed, useProvider: () => ({ lines: [], pick: true }) },
+        { name: "keyless", api: "responses", baseURL: stub.url, save: false },
+        { home, shell: {}, env, providers, typed, useProvider: () => ({ lines: [], pick: true }) },
       );
-      const keyless = await run(["-j", "--worker", "--no-session", "-C", tmp(), "-m", "relay/m", "hi"], {
+      const keyless = await run(["-j", "--worker", "--no-session", "-C", tmp(), "-m", "keyless/m", "hi"], {
         ...env,
         PURE_WORKER_PROVIDERS: JSON.stringify(providers),
       });
@@ -252,7 +251,8 @@ describe("custom providers", () => {
     const home = tmp();
     if (saved) fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify(saved));
     fs.writeFileSync(userConfigFile(home), JSON.stringify({ providers }));
-    const deps = { home, env, providers: structuredClone(providers), typed: new Set(), useProvider: () => ({ lines: [], pick: false }) };
+    const session = { home, shell: { ...env }, env, providers: structuredClone(providers), typed: new Set() };
+    const deps = { ...session, useProvider: () => ({ lines: [], pick: false }) };
     loadCredentials(home, env);
     const keys = () => {
       const file = path.join(home, "credentials.json");
@@ -331,14 +331,13 @@ describe("custom providers", () => {
     const providers = {};
     applyProviderSetup(
       { name: "relay", api: "chat", baseURL: "http://localhost", key: "temporary", save: false },
-      { home: tmp(), env, providers, typed: new Set(), useProvider: () => ({ lines: [], pick: true }) },
+      { home: tmp(), shell: { ...env }, env, providers, typed: new Set(), useProvider: () => ({ lines: [], pick: true }) },
     );
     assert.equal(providers.relay.keyEnv, "RELAY_2_API_KEY");
     assert.deepEqual(env, { relay_api_key: "existing", RELAY_2_API_KEY: "temporary" });
   });
 
-  test("providerKeyEnv avoids built-in key collisions and non-letter starts (#228)", async () => {
-    const { providerKeyEnv } = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/index.js"));
+  test("providerKeyEnv avoids built-in key collisions and non-letter starts (#228)", () => {
     assert.equal(providerKeyEnv("my-api"), "MY_API_KEY");
     assert.equal(providerKeyEnv("deepseek"), "DEEPSEEK_API_KEY");
     assert.equal(providerKeyEnv("OpenAI"), "OPENAI_2_API_KEY");
@@ -352,7 +351,7 @@ describe("custom providers", () => {
     assert.equal(providerKeyEnv("123"), "PROVIDER_123_API_KEY");
   });
 
-  test("applyProviderSetup honors session-only without touching disk and isolates re-added providers (#228)", async () => {
+  test("applyProviderSetup honors session-only without touching disk and gives each provider its own key (#228)", async () => {
     const home = tmp();
     const configPath = path.join(home, "config.json");
     const credPath = path.join(home, "credentials.json");
@@ -379,7 +378,7 @@ describe("custom providers", () => {
     // Session-only new provider: writes neither config.json nor credentials.json, and does not overwrite saved default.
     const r1 = applyProviderSetup(
       { name: "local", builtin: false, api: "chat", baseURL: "http://127.0.0.1:11434/v1", key: "sk-temp", model: "qwen3", save: false },
-      { home, env, providers: sessionProviders, typed, useProvider },
+      { home, shell: { ...env }, env, providers: sessionProviders, typed, useProvider },
     );
     assert.equal(r1.pick, false);
     assert.deepEqual(switched.at(-1), ["local", false]);
@@ -387,36 +386,23 @@ describe("custom providers", () => {
     assert.deepEqual(JSON.parse(fs.readFileSync(configPath, "utf8")), initial);
     assert.equal(fs.existsSync(credPath), false);
 
-    // Re-adding an existing provider name via API format without a key must not inherit the old keyEnv.
-    applyProviderSetup(
-      { name: "deepseek", builtin: false, api: "chat", baseURL: "http://127.0.0.1:11434/v1", model: "qwen3", save: false },
-      { home, env, providers: sessionProviders, typed, useProvider },
-    );
-    assert.equal(sessionProviders.deepseek.keyEnv, undefined);
-
-    // Adding OpenAI, openai-api, and openai-api-api must never overwrite OPENAI_API_KEY or each other's keys.
-    applyProviderSetup(
-      { name: "OpenAI", builtin: false, api: "responses", baseURL: "https://o1.example/v1", key: "sk-o1", model: "gpt-x", save: true },
-      { home, env, providers: sessionProviders, typed, useProvider },
-    );
+    // Adding openai-api and openai-api-api must never overwrite OPENAI_API_KEY or each other's keys.
     applyProviderSetup(
       { name: "openai-api", builtin: false, api: "responses", baseURL: "https://o2.example/v1", key: "sk-o2", model: "gpt-x", save: true },
-      { home, env, providers: sessionProviders, typed, useProvider },
+      { home, shell: { ...env }, env, providers: sessionProviders, typed, useProvider },
     );
     applyProviderSetup(
       { name: "openai-api-api", builtin: false, api: "responses", baseURL: "https://o3.example/v1", key: "sk-o3", model: "gpt-x", save: true },
-      { home, env, providers: sessionProviders, typed, useProvider },
+      { home, shell: { ...env }, env, providers: sessionProviders, typed, useProvider },
     );
     assert.equal(env.OPENAI_API_KEY, "real-openai");
-    assert.equal(sessionProviders.OpenAI.keyEnv, "OPENAI_2_API_KEY");
     assert.equal(sessionProviders["openai-api"].keyEnv, "OPENAI_API_API_KEY");
     assert.equal(sessionProviders["openai-api-api"].keyEnv, "OPENAI_API_API_API_KEY");
     const savedCreds = JSON.parse(fs.readFileSync(credPath, "utf8"));
     assert.equal(savedCreds.OPENAI_API_KEY, undefined);
-    assert.equal(savedCreds.OPENAI_2_API_KEY, "sk-o1");
     assert.equal(savedCreds.OPENAI_API_API_KEY, "sk-o2");
     assert.equal(savedCreds.OPENAI_API_API_API_KEY, "sk-o3");
-    assert.deepEqual(remembered, ["OpenAI", "openai-api", "openai-api-api"]);
+    assert.deepEqual(remembered, ["openai-api", "openai-api-api"]);
 
     // applySessionModel switches model first, then applies effort even when effort was previously unset (first run), without touching config.json.
     const before = fs.readFileSync(configPath, "utf8");
@@ -458,6 +444,25 @@ describe("cli with other providers", () => {
       const [seen] = await Promise.all([start("seen"), start("hidden")]);
       assert.match(seen.err, /the seen provider needs RELAY_KEY/);
       assert.deepEqual([...new Set(stub.requests.map((r) => r.headers.authorization))], ["Bearer hidden-test"]);
+    } finally {
+      await stub.close();
+    }
+  });
+
+  test("a key from the environment is never sent to a saved relay URL", async () => {
+    const stub = await stubServer(() => ({ status: 401, body: {} }));
+    const home = tmp();
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ OPENAI_BASE_URL: stub.url, OPENAI_API_KEY: "relay-test" }));
+    try {
+      const args = ["-j", "-C", tmp(), "-m", "openai-compatible/m", "hi"];
+      const r = await run(args, { PURE_HOME: home, OPENAI_API_KEY: "official-test" });
+      assert.deepEqual(stub.requests, []);
+      assert.notEqual(r.code, 0);
+      assert.match(r.err, /saved OPENAI_BASE_URL and OPENAI_API_KEY are not used: OPENAI_API_KEY is set in the environment/);
+      assert.doesNotMatch(r.err, /relay-test|official-test|127\.0\.0\.1|localhost/);
+      // Without it, the saved pair is used together.
+      await run(args, { PURE_HOME: home });
+      assert.equal(stub.requests[0].headers.authorization, "Bearer relay-test");
     } finally {
       await stub.close();
     }

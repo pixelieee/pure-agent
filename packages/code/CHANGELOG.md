@@ -32,14 +32,24 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   an invalid default cannot cause other saved providers to disappear (#227).
 - The model picker leaves the current model's effort unchanged when `/model` rejects a selection (#227).
 - Picking a provider with no default `model` in first-run setup or `/provider` now filters the model picker to that provider (preventing other providers from shadowing same-named ids or clamping effort) and rebuilds the active provider client when editing the current endpoint; `/provider`'s model list picker also rejects free-text ids containing spaces, restores a typed fallback id on Esc, and aborts in-flight model fetches on Ctrl+C (#227).
+- Saving a key no longer overwrites a `credentials.json` that is there but can't be read or is not valid JSON, which
+  lost every saved key: it stops with a message that names the file, and a start warns that the file is not used.
+- A saved `OPENAI_BASE_URL` is no longer combined with an `OPENAI_API_KEY` from the environment, which sent that key
+  to the saved endpoint: a saved endpoint and its key (`*_BASE_URL` and `*_API_KEY`) are used together or not at all,
+  with a line on stderr when they are not. `/provider` and the first-run setup save them together, so a key saved for
+  the default endpoint removes an old saved URL. An endpoint saved without its key by an earlier version is not used.
 - A key typed for a provider that shares its variable with another no longer replaces the other's key: the provider
   gets a variable of its own. A late model list can no longer overwrite the catalog after provider setup (#228).
 - Saving a provider also saves the key and URL typed for it earlier for this session only. Before, the next start sent
   an older saved key to the new endpoint, or had none (#228).
 - Choosing "This session only" in `/provider` or the first-run setup no longer writes `~/.pure/config.json`, nor do
-  later model, effort and view changes in that session. Adding an endpoint under an existing provider's name no
-  longer inherits its `keyEnv`, and a new provider's key variable is never `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or
-  another provider's (#228).
+  later model, effort and view changes in that session. A new provider's key variable is never `OPENAI_API_KEY`,
+  `ANTHROPIC_API_KEY` or another provider's (#228).
+- `/provider` no longer replaces a provider when a new one is added under its name, which sent the stored key to the
+  new host. Names of existing and built-in providers are refused in any case (`OpenAI`).
+- A key typed in `/provider` for a provider whose `keyEnv` does not end in `_API_KEY` (`RELAY_KEY`), or is set in
+  the environment, was not used at the next start. It now gets a variable of its own, and `keyEnv` changes with it.
+  Where the environment still wins (`OPENAI_API_KEY`), `/provider` says so.
 - An approval or a question that comes up while you type no longer takes those keys as its answer: it waits until the
   keyboard has rested for half a second.
 - Quitting in the middle of a task saves the conversation; what the task had done was lost.

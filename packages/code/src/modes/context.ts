@@ -6,7 +6,7 @@ import type { CliOptions } from "../cli/args.js";
 import type { PureConfig } from "../config/settings.js";
 import type { AgentSession } from "../session/agent-session.js";
 import type { LineInput } from "./interactive/lines.js";
-import { jsonLine } from "./json-lines.js";
+import { jsonLine } from "../common/json-lines.js";
 import type { PrettyRenderer } from "./render.js";
 import type { McpHub } from "@pure-agent/mcp";
 import type { HookSet } from "../config/hooks.js";
@@ -27,6 +27,8 @@ export interface ModeContext {
   mode: ModeName;
   opt: CliOptions;
   env: Env;
+  /** What the shell set in `env`, before the saved keys were added (see shellEnv). */
+  shell: Env;
   config: PureConfig;
   session: AgentSession;
   /** Permissions that run without asking; the plain prompt's "always" adds to it. */

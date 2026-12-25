@@ -79,7 +79,9 @@ pick an API format (OpenAI Chat Completions, OpenAI Responses or Anthropic Messa
 speaks it. Enter a name, base URL and key, then pick a default model or type its id. If the endpoint lists
 no models, pure says why. If a listed id is empty or contains whitespace, pure shows an error and keeps
 the picker open so you can choose or type another id.
-One field at a time; Enter on an empty field keeps what is there, Esc goes back a step.
+One field at a time; Enter on an empty field keeps what is there, Esc goes back a step. A new provider can't take
+the name of one you have or of a built-in one, in any case: pick the existing one in the list to change it. When you
+give an existing provider a new base URL and keep its key, that key goes to the new URL; the key step says so.
 
 The key is typed or pasted hidden: it is never drawn, never goes into the prompt history, the transcript or
 the session log. The last step asks where to keep it:
@@ -87,12 +89,17 @@ the session log. The last step asks where to keep it:
 - **Save it**: keys and a built-in provider's endpoint go to `~/.pure/credentials.json` (private to you), a
   new provider to `providers` in `~/.pure/config.json` with `keyEnv` set to `<NAME>_API_KEY` (`my-api` gives `MY_API_KEY`).
   When that variable is taken by a built-in or another provider, or set in your environment, pure picks another:
-  `OpenAI` gives `OPENAI_2_API_KEY`.
+  `openai-api` gives `OPENAI_API_API_KEY`. A key typed for a provider whose own `keyEnv` is shared, does not end in
+  `_API_KEY`, or is set in your environment moves to such a variable too, and `keyEnv` changes with it.
+  Your environment still wins over what you save for `openai`; pure says so when that is the case.
+  `openai`'s endpoint and key are saved together. If you change only the endpoint and the key comes from your
+  environment, the endpoint is set for this session only: pure does not copy your key to disk unasked.
 - **This session only**: nothing is written to `config.json` or `credentials.json`, and the default provider and model
   you saved stay. If you later choose **Save it** for that provider, the key and URL you typed are saved with it.
 
 pure then switches to that provider (its default model, or the model picker when it has none). The
-environment still wins over the saved file. In `--plain` mode, `/provider` says where to set them instead.
+environment still wins over the saved file, and a saved endpoint is used only with the key it was saved with (see
+[Keys and logs](permissions-and-security.md#keys-and-logs)). In `--plain` mode, `/provider` says where to set them instead.
 
 ## /view
 
