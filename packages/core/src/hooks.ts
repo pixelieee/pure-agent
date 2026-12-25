@@ -1,6 +1,6 @@
 // Lifecycle hooks: code that runs at fixed points of a run and may refuse, rewrite, ask or add context.
-// Hooks only ever tighten: none can approve a call. The dispatcher here is pure; agent.ts decides where each
-// event fires and records the effects in the log, so a replay applies them without running anything.
+// Hooks only ever tighten: none can approve a call. The dispatcher here is pure; agent.ts (compactor.ts for a
+// compaction) decides where each event fires and records the effects in the log, so a replay applies them without running anything.
 import type { Content, Permission, ToolCall } from "./types.js";
 
 export type HookEvent =

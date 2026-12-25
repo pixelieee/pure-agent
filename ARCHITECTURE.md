@@ -51,6 +51,7 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 | `createProvider(name, env)` | ai `registry.ts` | Factory | The one place that turns a provider name and environment variables into a `Provider`. |
 | `Agent` / `Run` | core `agent.ts` | Event stream | A run is an `AsyncIterable` of envelopes: thinking, text, tool calls, approvals, results. Front ends only consume events. |
 | Log | core `log.ts` | Event sourcing | The conversation is an append-only list of events. `fold` rebuilds messages from it. Resume, fork and replay are all folds. |
+| `Compactor`, `Replay` | core `compactor.ts`, `replay.ts` | Collaborators of `Agent` | The loop stays in `agent.ts`. `Compactor` summarizes a conversation that no longer fits (its rules are in `compaction.ts`, sizes in `context-meter.ts`); `Replay` hands out what a recorded log holds. Both are internal. |
 | `Executor` | core `types.ts`, `local.ts` | Port and adapter | Tools touch files and processes only through this interface, so the same agent runs on the local machine or in a Docker container (bench). |
 | `Tool` | core `tools/` | Command object | A name, a JSON schema, a permission level and `run(input, ctx)`. Tools are data, so a front end can list, filter or wrap them. |
 | Permission gates | core `agent.ts` | Chain of responsibility | Every `canUseTool` gate from the agent and the agents above it (a sub-agent run as a tool) is asked in turn, outermost first; one deny stops the call. |

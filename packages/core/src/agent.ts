@@ -5,8 +5,6 @@ import {
   AnthropicProvider,
   ContextOverflowError,
   DEFAULT_MODEL,
-  estimateMessages,
-  estimateTokens,
   isContextOverflow,
   type AnthropicProviderOptions,
   type JSONSchema,
@@ -15,27 +13,11 @@ import {
   type Provider,
   type ToolUseBlock,
 } from "@pure-agent/ai";
-import {
-  checkSummary,
-  cutPoint,
-  epochContent,
-  eventTokens,
-  FALLBACK_SYSTEM,
-  keepFor,
-  lastEpoch,
-  outputCap,
-  quotePrompts,
-  reserveFor,
-  skillBodies,
-  summaryPrompt,
-  transcript,
-  type CompactionOptions,
-  type CompactionRecord,
-  type CompactionTrigger,
-  type ContextUsage,
-} from "./compaction.js";
+import { outputCap, type CompactionOptions, type CompactionRecord, type ContextUsage } from "./compaction.js";
 import type { Background } from "./background.js";
 import { Channel } from "./channel.js";
+import { Compactor, type CompactionRun, type InstructionSource } from "./compactor.js";
+import { ContextMeter, type Size } from "./context-meter.js";
 import {
   checkHooks,
   dispatch,
@@ -403,9 +385,6 @@ function tooLong(err: ContextOverflowError, why: string): ContextOverflowError {
   return new ContextOverflowError(err.provider, `${said} (${why})`, { status: err.status, code: err.code, tokens: err.tokens, limit: err.limit });
 }
 
-/** A request's size in tokens, and the part of it that is an estimate (all of it when not given). */
-type Size = { tokens: number; estimated?: number };
-
 export class Agent {
   readonly name: string;
   readonly model: string;
@@ -444,15 +423,8 @@ export class Agent {
   private callerHooks: readonly Hook[] = [];
   /** Set by asTool() on the worker: its depth, and the limits of the tree it runs in. */
   private parentScope?: { depth: number; maxDepth: number; limiter: Limiter };
-  /** Estimated tokens of the tool definitions (they never change). */
-  private toolTokens?: number;
-  /** contextUsage() for a log length (it is asked for at every frame of a TUI). */
-  private usageMemo?: { key: string; value: ContextUsage; estimated: number };
-  /** Automatic compactions that failed in a row; at 3 they stop until a manual or overflow one succeeds. */
-  private autoFailures = 0;
-  /** Model turns at the last automatic compaction, and how many in a row came within 3 turns of the one before. */
-  private lastAuto?: number;
-  private rapidAutos = 0;
+  private readonly meter: ContextMeter;
+  private readonly compactor: Compactor;
   /** Whether SessionStart has fired (and SessionEnd is due), and whether the log came from an earlier session. */
   private started = false;
   private resumed: boolean;
@@ -499,6 +471,20 @@ export class Agent {
     this.system = this.composeSystem();
     this.messages = fold(this.entries);
     if (options.replay) this.replay = new Replay(options.replay);
+    const conversation = { log: this.entries, messages: this.messages, system: () => this.system };
+    // Read when used, like every other option.
+    const settings = () => (this.options.compaction === false ? undefined : (this.options.compaction ?? {}));
+    this.meter = new ContextMeter(conversation, this.tools, settings);
+    this.compactor = new Compactor({
+      conversation,
+      meter: this.meter,
+      provider: this.provider,
+      settings,
+      maxTokens: () => this.options.maxTokens ?? 64000,
+      request: (messages) => this.request(messages),
+      skills: () => formatSkills(this.skillSet, this.skillBudget).text,
+      epochSystem: (skills) => [this.baseSystem, this.instructionsTail, skills, this.catalogTail].filter(Boolean).join("\n\n"),
+    });
   }
 
   /** The append-only log of everything that happened (JSON-serializable). */
@@ -884,8 +870,7 @@ export class Agent {
     let overflowed = false;
     /** The last response hit the context window: compact before the next request. */
     let compactNext = false;
-    /** Automatic compaction paused for this run (refill guard). */
-    const refill = { paused: false };
+    const compacting = this.compactionRun(rt);
     this.replayCompaction(rt);
     const finish = async (stop: StopReason): Promise<RunResult> => {
       const stopReason = stop === "interrupted" && rt.timedOut ? "timeout" : stop;
@@ -956,11 +941,11 @@ export class Agent {
       if (compactNext && this.options.compaction !== false && !this.replay) {
         compactNext = false;
         // Fail open: if this does not help, the next request overflows and recovery tries once more.
-        const out = await this.compactNow("overflow", rt);
+        const out = await this.compactor.compact("overflow", compacting);
         if (typeof out !== "string" && out.usage) add(out.usage);
         if (rt.signal.aborted) return finish("interrupted");
       }
-      if (await this.autoCompact(rt, add, refill)) return finish("interrupted");
+      if (await this.compactor.auto(compacting, add)) return finish("interrupted");
       if (limits && !wrapUp && (turns + 1 >= maxTurns || (lastTurnAt !== undefined && Date.now() >= lastTurnAt))) {
         wrapUp = turns + 1 >= maxTurns ? "max_turns" : "timeout";
         const why = wrapUp === "max_turns" ? "the turn limit is reached" : "the time limit is near";
@@ -986,7 +971,7 @@ export class Agent {
         if (isContextOverflow(err) && this.options.compaction !== false && !this.replay) {
           if (overflowed) throw tooLong(err, "it still did not fit after compacting the conversation");
           overflowed = true;
-          const out = await this.compactNow("overflow", rt, { overflow: err });
+          const out = await this.compactor.compact("overflow", compacting, { overflow: err });
           if (typeof out !== "string" && out.usage) add(out.usage);
           if (rt.signal.aborted) return finish("interrupted");
           if (typeof out === "string") throw tooLong(err, `a PreCompact hook refused to compact: ${out}`);
@@ -1149,7 +1134,7 @@ export class Agent {
       for (const b of replayed.content) if (b.type === "text") rt.emit({ type: "text", delta: b.text });
       return replayed;
     }
-    const req = this.request(this.messages, this.size());
+    const req = this.request(this.messages, this.meter.size());
     // The provider's own retries go into the log too: they say why a turn took long.
     const emit = (e: ModelEvent) => (e.type === "retry" ? this.record({ type: "retry", reason: e.reason, time: Date.now() }, rt) : rt.emit(e));
     return this.provider.sample(toolChoice ? { ...req, toolChoice } : req, { signal: rt.signal, emit });
@@ -1182,7 +1167,7 @@ export class Agent {
    */
   private request(messages: Message[], size?: Size): ModelRequest {
     const maxTokens = this.options.maxTokens ?? 64000;
-    const window = this.window();
+    const window = this.meter.window();
     const cap = (s: Size) => outputCap(maxTokens, window!, s.tokens, s.estimated);
     return {
       model: this.model,
@@ -1192,32 +1177,12 @@ export class Agent {
       tools: this.tools,
       // With a known window, the output cap leaves room for the input, so a long conversation is not refused for it.
       // Given the size contextUsage() counts, the reserve that compaction keeps is left for the reply.
-      maxTokens: window ? cap(size ?? { tokens: this.estimate(this.system, messages) }) : maxTokens,
+      maxTokens: window ? cap(size ?? { tokens: this.meter.estimate(this.system, messages) }) : maxTokens,
       effort: this.options.effort ?? ("high" as Effort),
       cacheKey: this.options.cacheKey,
       showThinking: this.options.showThinking !== false,
       fallbacks: this.options.fallbacks !== false,
     };
-  }
-
-  /** The compaction settings, unless compaction is off. */
-  private compaction(): CompactionOptions | undefined {
-    const c = this.options.compaction;
-    return c === false ? undefined : (c ?? {});
-  }
-
-  /** The model's input window, when known. */
-  private window(): number | undefined {
-    const w = this.compaction()?.contextWindow;
-    return typeof w === "function" ? w() : w;
-  }
-
-  /** Estimated tokens of a request with this system prompt and these messages, tools included. */
-  private estimate(system: string, messages: readonly Message[]): number {
-    this.toolTokens ??= estimateTokens(
-      JSON.stringify(this.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }))),
-    );
-    return estimateTokens(system) + estimateMessages(messages) + this.toolTokens;
   }
 
   /**
@@ -1226,75 +1191,7 @@ export class Agent {
    * whole request. Output tokens are not counted: they hold reasoning that is never sent again.
    */
   contextUsage(): ContextUsage {
-    return { ...this.measure().value };
-  }
-
-  /** The next request's size as contextUsage() counts it, and how much of that is an estimate. */
-  private size(): Required<Size> {
-    const m = this.measure();
-    return { tokens: m.value.tokens, estimated: m.estimated };
-  }
-
-  private measure(): { value: ContextUsage; estimated: number } {
-    const window = this.window();
-    const key = `${this.entries.length}:${this.system.length}:${window}`;
-    if (this.usageMemo?.key === key) return this.usageMemo;
-    const log = this.entries;
-    const from = lastEpoch(log) + 1;
-    let last = -1;
-    for (let i = log.length - 1; i >= from && last < 0; i--) {
-      const e = log[i]!;
-      if (e.type === "model_response" && e.message.stop_reason !== "refusal") last = i;
-    }
-    let tokens: number;
-    let estimated: number;
-    if (last < 0) tokens = estimated = this.estimate(this.system, this.messages);
-    else {
-      const u = (log[last] as Extract<LogEvent, { type: "model_response" }>).message.usage;
-      estimated = 0;
-      for (let i = last; i < log.length; i++) estimated += eventTokens(log[i]!);
-      tokens = u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + estimated;
-    }
-    const reserve = window ? (this.compaction()?.reserveTokens ?? reserveFor(window)) : undefined;
-    const value: ContextUsage = {
-      tokens,
-      estimated: last < 0,
-      ...(window ? { window, threshold: Math.max(0, window - reserve!) } : {}),
-    };
-    this.usageMemo = { key, value, estimated };
-    return this.usageMemo;
-  }
-
-  /**
-   * Before a request: compact when the conversation is past the threshold. Fails open (the request goes as it
-   * is); three failures in a row stop it until a manual or overflow compaction succeeds, and three compactions
-   * within three model turns of each other stop it for the run. True when the run was interrupted meanwhile.
-   */
-  private async autoCompact(rt: Runtime, add: (u: Usage) => void, refill: { paused: boolean }): Promise<boolean> {
-    const c = this.compaction();
-    if (!c || c.auto === false || this.replay || refill.paused || this.autoFailures >= 3) return false;
-    const log = this.entries;
-    // Not twice without a response in between: the new epoch has not been measured yet.
-    const epoch = lastEpoch(log);
-    if (epoch >= 0 && !log.slice(epoch + 1).some((e) => e.type === "model_response")) return false;
-    const usage = this.contextUsage();
-    if (usage.threshold === undefined || usage.tokens <= usage.threshold) return false;
-    const out = await this.compactNow("auto", rt, { landing: Math.floor(0.8 * usage.threshold) });
-    if (typeof out !== "string" && out.usage) add(out.usage);
-    if (rt.signal.aborted) return true;
-    if (typeof out === "string" || !out.ok) {
-      if (++this.autoFailures === 3) rt.emit({ type: "compaction_paused", reason: "breaker" });
-      return false;
-    }
-    const turns = log.filter((e) => e.type === "model_response").length;
-    this.rapidAutos = this.lastAuto !== undefined && turns - this.lastAuto < 3 ? this.rapidAutos + 1 : 0;
-    this.lastAuto = turns;
-    if (this.rapidAutos >= 3) {
-      this.rapidAutos = 0;
-      refill.paused = true;
-      rt.emit({ type: "compaction_paused", reason: "refill" });
-    }
-    return false;
+    return this.meter.usage();
   }
 
   /** In a replay, apply a compaction recorded at this point, with the events around it. */
@@ -1331,8 +1228,8 @@ export class Agent {
           apply(messages, { type: "tool_result", id: b.id, name: b.name, output: ASIDE_PENDING, isError: false });
     }
     messages.push({ role: "user", content });
-    const added = this.estimate(this.system, messages) - this.estimate(this.system, this.messages);
-    const now = this.size();
+    const added = this.meter.estimate(this.system, messages) - this.meter.estimate(this.system, this.messages);
+    const now = this.meter.size();
     const size = { tokens: now.tokens + added, estimated: now.estimated + added };
     const m = await this.provider.sample(this.request(messages, size), {
       signal: opts.signal ?? new AbortController().signal,
@@ -1384,7 +1281,7 @@ export class Agent {
         if (!rec.ok) throw new Error(`Compaction failed: ${rec.error}`);
         return rec;
       }
-      const out = await this.compactNow("manual", rt, { focus: opts.instructions });
+      const out = await this.compactor.compact("manual", this.compactionRun(rt), { focus: opts.instructions });
       if (typeof out === "string") throw new Error(`A PreCompact hook refused to compact: ${out}`);
       if (!out.ok) throw new Error(`Compaction failed: ${out.error}`);
       return out;
@@ -1393,127 +1290,29 @@ export class Agent {
     }
   }
 
-  /**
-   * Summarize the conversation before a cut point and start a new epoch (see compaction.ts): the summary request
-   * first shares the last request's prefix, so its cache holds; if that fails, a text-only fallback with long
-   * outputs clipped and the oldest exchanges dropped. Returns the logged record, or a PreCompact hook's refusal.
-   */
-  private async compactNow(
-    trigger: CompactionTrigger,
-    rt: Runtime,
-    opts: { focus?: string; overflow?: ContextOverflowError; landing?: number } = {},
-  ): Promise<CompactionRecord | string> {
-    const log = this.entries;
-    const n = log.length;
-    const prev = lastEpoch(log);
-    const prevRec = log[prev];
-    const earlier = prevRec?.type === "compaction" && prevRec.ok ? prevRec : undefined;
-    const tokensBefore = this.estimate(this.system, this.messages);
-    // Unknown window: what the API reported, or a little less than what it refused.
-    const overflow = opts.overflow;
-    const window = this.window() ?? overflow?.limit ?? (overflow ? Math.floor(0.85 * (overflow.tokens ?? tokensBefore)) : undefined);
-    const keep = this.compaction()?.keepTokens ?? keepFor(window);
-    const usage = emptyUsage();
-    const fail = (error: string): CompactionRecord => {
-      const rec: CompactionRecord = { type: "compaction", trigger, ok: false, error, tokensBefore, ...(usage.inputTokens ? { usage } : {}) };
-      this.record(rec, rt);
-      return rec;
+  /** What the compactor needs of a run. A replay compacts only where its log did, so its automatic compaction is off. */
+  private compactionRun(rt: Runtime): CompactionRun {
+    return {
+      signal: rt.signal,
+      nested: rt.nested,
+      paused: this.replay !== undefined,
+      emit: rt.emit,
+      record: (e) => this.record(e, rt),
+      fire: (input, id) => this.fire(input, rt, { id }),
+      openEpoch: () => this.openEpoch(rt),
     };
-    const cut = cutPoint(log, prev + 1, earlier?.firstKept ?? 0, keep);
-    if (cut === undefined) return fail("there is nothing earlier to summarize");
-    rt.emit({ type: "compaction_start", trigger, tokens: tokensBefore });
+  }
 
-    const hookTrigger = trigger === "manual" ? "manual" : "auto";
-    const pre = await this.fire({ event: "PreCompact", trigger: hookTrigger, ...(opts.focus ? { customInstructions: opts.focus } : {}) }, rt, {
-      id: `compact:${n}`,
-    });
-    for (const r of pre.records) this.record(r, rt);
-    if (pre.block) return pre.block;
-    if (rt.signal.aborted) return fail("interrupted");
-    const hook = pre.records.flatMap((r) => (r.context ? [r.context] : [])).join("\n\n");
-    const instruction = summaryPrompt({ update: earlier !== undefined, focus: opts.focus, hook, custom: this.compaction()?.prompt });
-
-    // A summary that fails its checks, or a request that does not fit, may work as the fallback; other API errors won't.
-    const ask = async (req: ModelRequest): Promise<{ text: string } | { error: string; retry: boolean }> => {
-      try {
-        const m = await this.provider.sample(req, { signal: rt.signal, emit: () => {} });
-        usage.inputTokens += m.usage.input_tokens;
-        usage.outputTokens += m.usage.output_tokens;
-        usage.cacheReadTokens += m.usage.cache_read_input_tokens ?? 0;
-        usage.cacheWriteTokens += m.usage.cache_creation_input_tokens ?? 0;
-        const checked = checkSummary(m, this.compaction()?.prompt === undefined);
-        return checked.ok ? { text: checked.text } : { error: checked.error, retry: true };
-      } catch (err) {
-        return { error: err instanceof Error ? err.message : String(err), retry: isContextOverflow(err) };
-      }
-    };
-
-    // Level 1: the conversation before the cut, as last sent, then the instruction as a message of its own. Not a
-    // notice in the last message: that one may hold a question the model would answer instead.
-    const before = fold(log.slice(0, cut));
-    before.push({ role: "user", content: [{ type: "text", text: instruction }] });
-    let summary = await ask(this.request(before));
-    let fallback = false;
-    if ("error" in summary && summary.retry && !rt.signal.aborted) {
-      // Level 2: no tools, the conversation as text, long outputs clipped, the oldest exchanges dropped to fit.
-      fallback = true;
-      const budget = window ? window - reserveFor(window) : Number.POSITIVE_INFINITY;
-      const text = transcript(log, earlier?.firstKept ?? 0, cut, earlier?.content ?? [], budget - estimateTokens(instruction) - 1_000);
-      const fallbackMessages: Message[] = [{ role: "user", content: `${text}\n\n${instruction}` }];
-      const cap = Math.min(this.options.maxTokens ?? 64000, 32_000);
-      summary = await ask({
-        ...this.request(fallbackMessages),
-        system: FALLBACK_SYSTEM,
-        tools: [],
-        maxTokens: window ? outputCap(cap, window, estimateTokens(FALLBACK_SYSTEM) + estimateMessages(fallbackMessages)) : cap,
-      });
-    }
-    if (rt.signal.aborted) return fail("interrupted");
-    if ("error" in summary) return fail(summary.error);
-
-    const skills = formatSkills(this.skillSet, this.skillBudget).text;
-    const rec: CompactionRecord = {
-      type: "compaction",
-      trigger,
-      ok: true,
-      firstKept: cut,
-      content: epochContent(summary.text, quotePrompts(log, cut, keep), skillBodies(log, cut)),
-      skills,
-      tokensBefore,
-      tokensAfter: 0,
-      usage,
-      ...(opts.focus?.trim() ? { instructions: opts.focus.trim() } : {}),
-      ...(fallback ? { fallback: true as const } : {}),
-    };
-    const system = [this.baseSystem, this.instructionsTail, skills, this.catalogTail].filter(Boolean).join("\n\n");
-    rec.tokensAfter = this.estimate(system, fold([...log, rec]));
-    if (rec.tokensAfter >= tokensBefore)
-      return fail(`the summary did not make the conversation smaller (${rec.tokensAfter} of ${tokensBefore} tokens)`);
-    // An automatic compaction must land well below the threshold, or the next request would compact again.
-    if (opts.landing !== undefined && rec.tokensAfter > opts.landing)
-      return fail(`the conversation stayed too large (${rec.tokensAfter} tokens; at most ${opts.landing} would last)`);
-
-    this.record(rec, rt);
-    this.autoFailures = 0;
+  /** See CompactionRun. */
+  private openEpoch(rt: Runtime): InstructionSource | undefined {
     // The new epoch carries the current skills; changes waiting to be announced are in its listing.
     for (let i = this.notices.length - 1; i >= 0; i--) if (this.notices[i]!.source === "skills") this.notices.splice(i, 1);
     const loader = this.options.instructions;
-    if (loader) {
-      let now: Awaited<ReturnType<InstructionLoader>>;
-      try {
-        now = await loader(this.executor, rt.signal);
-      } catch {
-        now = { files: [...this.instructionFiles.values()], skipped: [] };
-      }
-      this.record({ type: "instructions", reason: "compact", files: now.files, skipped: now.skipped }, rt);
-    }
-    if (!rt.nested) {
-      const start = await this.fire({ event: "SessionStart", source: "compact" }, rt, { id: `compact:${n}` });
-      for (const r of start.records) this.record(r, rt);
-    }
-    const post = await this.fire({ event: "PostCompact", trigger: hookTrigger, summary: summary.text }, rt, { id: `compact:${n}` });
-    for (const r of post.records) this.record(r, rt);
-    return rec;
+    if (!loader) return undefined;
+    return {
+      load: () => loader(this.executor, rt.signal),
+      current: () => ({ files: [...this.instructionFiles.values()], skipped: [] }),
+    };
   }
 
   /** This agent's hooks: its callers' (outermost first), then its own that no caller already has. */
