@@ -200,7 +200,11 @@ describe("team mode", () => {
     const settings = JSON.stringify({ providers: { mine: { api: "anthropic", baseURL, keyEnv: "MINE_API_KEY" } } });
     fs.writeFileSync(config, settings);
     api.reply = (b) => (b.tools.some((t) => t.name === "stop") && b.messages.length < 3 ? { tool: LEAD } : { text: "ok" });
-    const p = start(["--rpc", "--team", "-m", "mine/m1", "-C", tmp()], { PURE_HOME: home, MINE_API_KEY: "k", ANTHROPIC_BASE_URL: "http://127.0.0.1:1" });
+    const p = start(["--rpc", "--team", "-m", "mine/m1", "-C", tmp()], {
+      PURE_HOME: home,
+      MINE_API_KEY: "k",
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
+    });
     await p.next();
     // As after /provider "for this session only": the settings know nothing of it.
     fs.writeFileSync(config, "{}");
@@ -209,7 +213,10 @@ describe("team mode", () => {
     do m = await p.next();
     while (!(m.event?.type === "done" && m.agent === "agent"));
     p.child.stdin.end();
-    assert.deepEqual(m.event.children.map((c) => [c.path, c.stopReason]), [["agent/a", "end_turn"]]);
+    assert.deepEqual(
+      m.event.children.map((c) => [c.path, c.stopReason]),
+      [["agent/a", "end_turn"]],
+    );
     await p.exited;
   });
 
