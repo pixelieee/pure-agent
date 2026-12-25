@@ -54,7 +54,13 @@ describe("background work", () => {
   test("a report that comes in mid-run goes with the next turn", async () => {
     const bg = work();
     bg.end();
-    const tool = { name: "t", description: "", permission: "read", inputSchema: { type: "object" }, run: async () => (bg.report({ content: "early" }), "ok") };
+    const tool = {
+      name: "t",
+      description: "",
+      permission: "read",
+      inputSchema: { type: "object" },
+      run: async () => (bg.report({ content: "early" }), "ok"),
+    };
     const client = fakeClient((n, p) => (n === 1 ? { stop_reason: "tool_use", content: [toolUse("a", "t", {})] } : { content: [text(last(p))] }));
     const r = await new Agent({ client, tools: [tool], background: bg }).run("go");
     assert.match(r.result, /early/);
@@ -92,7 +98,9 @@ describe("background work", () => {
 
   test("a sub-agent does not wait for its caller's background work", async () => {
     const bg = work();
-    const client = fakeClient((n) => (n === 1 ? { stop_reason: "tool_use", content: [toolUse("a", "sub", { task: "x" })] } : { content: [text("ok")] }));
+    const client = fakeClient((n) =>
+      n === 1 ? { stop_reason: "tool_use", content: [toolUse("a", "sub", { task: "x" })] } : { content: [text("ok")] },
+    );
     const child = new Agent({ client, tools: [], background: bg });
     const run = new Agent({ client, background: bg, tools: [child.asTool({ name: "sub", description: "" })] }).stream("go");
     await bg.isWaiting;

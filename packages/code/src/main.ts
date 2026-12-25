@@ -21,7 +21,18 @@ import {
   type ProviderName,
 } from "@pure-agent/ai";
 import { agentsMd, checkSchema, defaultSystemPrompt, fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
-import { allowsProtected, HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parsePreset, parseTimeout, parseTools, workerArgs } from "./cli/args.js";
+import {
+  allowsProtected,
+  HELP,
+  parseAllow,
+  parseArgs,
+  parseMaxTurns,
+  parsePassEnv,
+  parsePreset,
+  parseTimeout,
+  parseTools,
+  workerArgs,
+} from "./cli/args.js";
 import { loadCredentials } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
 import { McpHub } from "@pure-agent/mcp";

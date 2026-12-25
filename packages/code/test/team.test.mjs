@@ -109,7 +109,8 @@ describe("team mode", () => {
   test("workers get the session's flags but not its --allow; a project can't set the team's limits", () => {
     const { opt } = parseArgs(["-y", "--allow", "exec", "--no-mcp", "--mcp-config", "a.json", "--pass-env", "X", "-t", "read,shell", "go"]);
     const args = workerArgs(opt, { model: "p/m", effort: "low", session: "s.jsonl" });
-    for (const a of ["--worker", "--model=p/m", "--no-mcp", "--mcp-config=a.json", "--pass-env=X", "--tools=read,shell"]) assert.ok(args.includes(a), a);
+    for (const a of ["--worker", "--model=p/m", "--no-mcp", "--mcp-config=a.json", "--pass-env=X", "--tools=read,shell"])
+      assert.ok(args.includes(a), a);
     assert.ok(!args.some((a) => /allow|yes/.test(a)));
     assert.ok(workerArgs(opt, { model: "m", effort: "low", session: "s", tools: ["read"] }).includes("--tools=read"));
 

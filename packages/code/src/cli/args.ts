@@ -165,7 +165,10 @@ const FOR_WORKERS = [
 ] as const satisfies readonly (keyof CliOptions)[];
 
 /** The command line of a team worker: this session's flags, then what is the worker's own. */
-export function workerArgs(opt: CliOptions, own: { model: string; effort: string; session: string; tools?: readonly string[]; prompt?: string }): string[] {
+export function workerArgs(
+  opt: CliOptions,
+  own: { model: string; effort: string; session: string; tools?: readonly string[]; prompt?: string },
+): string[] {
   const args = ["--rpc", "--worker", `--model=${own.model}`, `--effort=${own.effort}`, `--session=${own.session}`];
   for (const name of FOR_WORKERS) {
     if (name === "tools" && own.tools) continue;
