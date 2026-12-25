@@ -1,42 +1,8 @@
 // /team <task>: the agent leads workers that run at the same time (session/team.ts). Bare /team lists them.
-import { tokens } from "../config/providers.js";
 import { printOutput } from "../modes/print.js";
 import { runTask } from "../modes/task.js";
-import type { WorkerInfo } from "../session/team.js";
+import { teamTable } from "../modes/team-table.js";
 import type { SlashCommand } from "./types.js";
-
-const count = (n: number): string => (n < 1000 ? String(n) : tokens(n));
-
-/** The workers as a table: what each did and the tokens it took, then the total. */
-export function teamTable(workers: readonly WorkerInfo[]): string[] {
-  const cells = (name: string, role: string, state: string, w: Pick<WorkerInfo, "turns" | "usage">) => [
-    name,
-    role,
-    state,
-    String(w.turns),
-    count(w.usage.inputTokens + w.usage.cacheWriteTokens),
-    count(w.usage.cacheReadTokens),
-    count(w.usage.outputTokens),
-  ];
-  const total = { turns: 0, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } };
-  for (const w of workers) {
-    total.turns += w.turns;
-    for (const k of Object.keys(total.usage) as (keyof typeof total.usage)[]) total.usage[k] += w.usage[k];
-  }
-  const rows = [
-    ["worker", "role", "state", "turns", "new input", "cached", "output"],
-    ...workers.map((w) => cells(w.name, w.role, w.state, w)),
-    ...(workers.length > 1 ? [cells("total", "", "", total)] : []),
-  ];
-  const widths = rows[0]!.map((_, i) => Math.max(...rows.map((r) => r[i]!.length)));
-  // Words to the left, numbers to the right.
-  return rows.map((r) =>
-    r
-      .map((cell, i) => (i < 3 ? cell.padEnd(widths[i]!) : cell.padStart(widths[i]!)))
-      .join("  ")
-      .trimEnd(),
-  );
-}
 
 export const team: SlashCommand = {
   name: "team",

@@ -1,5 +1,5 @@
 // `pure "task"`: one task, human-readable, then exit with how it stopped.
-import { teamTable } from "../commands/team.js";
+import { teamTable } from "./team-table.js";
 import type { ModeContext } from "./context.js";
 import { c, safe } from "./render.js";
 import { runTask, type TaskEnd, type TaskOutput } from "./task.js";
