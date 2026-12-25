@@ -20,11 +20,13 @@ export interface ProviderContext {
 export function configureKey(provider: SetupProvider, key: string, save: boolean, ctx: Omit<ProviderContext, "providers">): string[] {
   const { home, env, typed } = ctx;
   const variable = KEY_VARS[provider];
+  // Saved first: when that fails, nothing has changed.
+  const file = save && saveCredentials(home, { [variable]: key });
   env[variable] = key;
   typed.add(variable);
-  if (!save) return [`${variable} is set for this session only; nothing was written to disk`];
+  if (!file) return [`${variable} is set for this session only; nothing was written to disk`];
   const how = process.platform === "win32" ? " (in your user profile)" : " with permissions 0600, so only you can read it";
-  return [`saved ${variable} to ${tilde(saveCredentials(home, { [variable]: key }))}${how}`];
+  return [`saved ${variable} to ${tilde(file)}${how}`];
 }
 
 const BUILTIN_KEY_ENVS = new Set<string>(Object.values(KEY_VARS));
@@ -78,19 +80,22 @@ export function configureProvider(r: ProviderSetup, { home, env, providers, type
     if (r.key && keyEnv) vars[keyEnv] = r.key;
     // A shared variable may hold a key typed for another provider for this session only: that one stays off disk.
     if (keyEnv && !shared) own = [keyEnv];
-    providers[r.name] = spec;
   }
   if (r.save) for (const name of own) if (typed.has(name) && env[name]) vars[name] ??= env[name];
-  Object.assign(env, vars);
-  for (const name of Object.keys(vars)) typed.add(name);
-  const lines: string[] = [];
   const changed = Object.keys(vars);
+  // Saved first: when that fails, nothing has changed.
+  if (r.save) {
+    if (changed.length) saveCredentials(home, vars);
+    if (spec) saveUserConfig(home, { providers: { ...savedProviders, [r.name]: spec } });
+  }
+  if (spec) providers[r.name] = spec;
+  Object.assign(env, vars);
+  for (const name of changed) typed.add(name);
+  const lines: string[] = [];
   const endpoint = spec || changed.includes("OPENAI_BASE_URL");
   const key = changed.some((name) => name !== "OPENAI_BASE_URL");
   const what = [endpoint ? "endpoint" : "", key ? "key" : ""].filter(Boolean).join(" and ") || "settings";
   if (r.save) {
-    if (changed.length) saveCredentials(home, vars);
-    if (spec) saveUserConfig(home, { providers: { ...savedProviders, [r.name]: spec } });
     lines.push(`${r.name}: ${what} saved`);
     if (changed.length) lines.push(`${changed.join(", ")} in ${tilde(credentialsFile(home))}`);
     if (spec) lines.push(`the provider in ${tilde(userConfigFile(home))}`);

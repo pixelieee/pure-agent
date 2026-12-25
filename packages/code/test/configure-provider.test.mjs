@@ -49,3 +49,12 @@ describe("a name that is taken", () => {
     assert.deepEqual(t.file(), { RELAY_API_KEY: "k-2" });
   });
 });
+
+test("when the credentials file can't be read, nothing is changed anywhere", () => {
+  const t = setup({ env: { OPENAI_API_KEY: "official" } });
+  fs.writeFileSync(credentialsFile(t.home), '{ "OPENAI_API_KEY": "sk-half');
+  for (const change of [() => t.add("relay", { key: "k" }), () => t.edit("openai", { key: "k" }), () => t.key("openai", "k")])
+    assert.throws(change, (err) => err.message.includes("credentials.json") && !/sk-half/.test(err.message));
+  assert.deepEqual([t.env, t.providers, t.config()], [{ OPENAI_API_KEY: "official" }, {}, undefined]);
+  assert.equal(fs.readFileSync(credentialsFile(t.home), "utf8"), '{ "OPENAI_API_KEY": "sk-half');
+});

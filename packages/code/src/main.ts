@@ -92,8 +92,9 @@ if (opt.banner) await printPortrait().then(() => process.exit(0));
 const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "pretty";
 // Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
 // Keys saved by the first-run setup (only when the user chose to); the environment wins.
-loadCredentials(pureHome(), process.env);
-const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), (msg) => process.stderr.write(`pure: ${msg}\n`));
+const warn = (msg: string) => void process.stderr.write(`pure: ${msg}\n`);
+loadCredentials(pureHome(), process.env, warn);
+const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), warn);
 // A worker's lead may use a provider that no settings file has, or has otherwise: one set for that session only.
 if (opt.worker) config.providers = { ...config.providers, ...parseProviders(process.env[WORKER_PROVIDERS] ?? "{}") };
 delete process.env[WORKER_PROVIDERS];
@@ -260,7 +261,6 @@ process.on("SIGTERM", () => {
 // Hooks: the user's run; the project's once approved (/hooks), or with --trust-hooks for this run. None inside a
 // hook's own pure (PURE_HOOK_DEPTH), so a hook that runs pure can't loop.
 const projectDir = path.resolve(opt.cwd ?? ".");
-const warn = (msg: string) => process.stderr.write(`pure: ${msg}\n`);
 const hookDefs = opt["no-hooks"] || process.env.PURE_HOOK_DEPTH ? [] : loadHooks(pureHome(), projectDir, warn);
 const hooks = hookSet(hookDefs, {
   home: pureHome(),

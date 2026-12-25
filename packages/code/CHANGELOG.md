@@ -28,6 +28,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Saving a key no longer overwrites a `credentials.json` that is there but can't be read or is not valid JSON, which
+  lost every saved key: it stops with a message that names the file, and a start warns that the file is not used.
 - A key typed for a provider that shares its variable with another no longer replaces the other's key: the provider
   gets a variable of its own. A late model list can no longer overwrite the catalog after provider setup (#228).
 - Saving a provider also saves the key and URL typed for it earlier for this session only. Before, the next start sent

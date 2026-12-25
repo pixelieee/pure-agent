@@ -228,6 +228,28 @@ describe("first-run keys", async () => {
     assert.deepEqual(none, {}, "no file, no keys");
   });
 
+  test("a file that is there but can't be read is never overwritten, and its contents are never shown", () => {
+    for (const content of ['{ "OPENAI_API_KEY": "sk-secret" ', "sk-secret", '["sk-secret"]', '"sk-secret"', "null", ""]) {
+      const home = tmp();
+      const file = credentialsFile(home);
+      write(file, content);
+      const named = (msg) => msg.includes(file) && !msg.includes("sk-");
+      assert.throws(
+        () => saveCredentials(home, { LOCAL_API_KEY: "l-1" }),
+        (err) => named(err.message) && !err.cause,
+        content,
+      );
+      assert.equal(fs.readFileSync(file, "utf8"), content);
+      const warnings = [];
+      loadCredentials(home, {}, (msg) => warnings.push(msg));
+      assert.ok(warnings.length === 1 && named(warnings[0]), "a start says that the saved keys are not used");
+    }
+    // Not a file at all: another reason than "missing".
+    const home = tmp();
+    fs.mkdirSync(credentialsFile(home));
+    assert.throws(() => saveCredentials(home, { LOCAL_API_KEY: "l-1" }), /cannot read .*credentials\.json/);
+  });
+
   test("directions name the variable and never a value", () => {
     assert.match(envHelp("anthropic", "win32").join("\n"), /setx ANTHROPIC_API_KEY "<your key>"[\s\S]*Then run pure again\./);
     assert.match(envHelp("openai", "linux").join("\n"), /export OPENAI_API_KEY="<your key>"/);
