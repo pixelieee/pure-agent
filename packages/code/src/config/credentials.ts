@@ -34,8 +34,8 @@ export function loadCredentials(home: string, env: Record<string, string | undef
   for (const [name, v] of Object.entries(saved)) if (SAVED.test(name) && typeof v === "string" && v && !env[name]) env[name] = v;
 }
 
-/** Save one key, readable only by the user (0600; on Windows the file sits in the user's profile). */
-export function saveCredential(home: string, name: string, key: string): string {
+/** Save keys (and endpoints) by variable, readable only by the user (0600; on Windows the file sits in the user's profile). */
+export function saveCredentials(home: string, vars: Record<string, string>): string {
   const file = credentialsFile(home);
   let saved: Record<string, string> = {};
   try {
@@ -44,7 +44,7 @@ export function saveCredential(home: string, name: string, key: string): string 
     // A new file.
   }
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(file, JSON.stringify({ ...saved, [name]: key }, null, 2) + "\n", { mode: 0o600 });
+  fs.writeFileSync(file, JSON.stringify({ ...saved, ...vars }, null, 2) + "\n", { mode: 0o600 });
   fs.chmodSync(file, 0o600);
   return file;
 }

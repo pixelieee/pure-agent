@@ -207,21 +207,19 @@ describe("presets", () => {
 });
 
 describe("first-run keys", async () => {
-  const { credentialsFile, envHelp, loadCredentials, saveCredential } = await import("../dist/config/credentials.js");
+  const { credentialsFile, envHelp, loadCredentials, saveCredentials } = await import("../dist/config/credentials.js");
 
   test("a saved key is private, merged, and loses to the environment", () => {
     const home = path.join(tmp(), "home");
-    const file = saveCredential(home, "ANTHROPIC_API_KEY", "an-1");
-    saveCredential(home, "OPENAI_API_KEY", "oa-1");
+    const file = saveCredentials(home, { ANTHROPIC_API_KEY: "an-1" });
+    saveCredentials(home, { OPENAI_API_KEY: "oa-1" });
     assert.equal(file, credentialsFile(home));
     if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     const env = { OPENAI_API_KEY: "from-env" };
     loadCredentials(home, env);
     assert.deepEqual(env, { OPENAI_API_KEY: "from-env", ANTHROPIC_API_KEY: "an-1" });
     // /provider saves endpoints and other providers' keys too; nothing else is read from the file.
-    saveCredential(home, "OPENAI_BASE_URL", "https://gateway.test/v3");
-    saveCredential(home, "LOCAL_API_KEY", "l-1");
-    saveCredential(home, "NODE_OPTIONS", "--require evil");
+    saveCredentials(home, { OPENAI_BASE_URL: "https://gateway.test/v3", LOCAL_API_KEY: "l-1", NODE_OPTIONS: "--require evil" });
     const more = {};
     loadCredentials(home, more);
     assert.deepEqual(Object.keys(more).sort(), ["ANTHROPIC_API_KEY", "LOCAL_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"]);

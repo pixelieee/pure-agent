@@ -9,6 +9,7 @@ import { describe, test } from "node:test";
 import { stubServer } from "../../../test/helpers.mjs";
 import { loadCredentials } from "../dist/config/credentials.js";
 import { readConfig, userConfigFile } from "../dist/config/settings.js";
+import { providerKeyEnv } from "../dist/modes/interactive/configure-provider.js";
 import { applyProviderSetup, applySessionModel } from "../dist/modes/interactive/index.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { SessionStore } from "../dist/session/store.js";
@@ -337,8 +338,7 @@ describe("custom providers", () => {
     assert.deepEqual(env, { relay_api_key: "existing", RELAY_2_API_KEY: "temporary" });
   });
 
-  test("providerKeyEnv avoids built-in key collisions and non-letter starts (#228)", async () => {
-    const { providerKeyEnv } = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/index.js"));
+  test("providerKeyEnv avoids built-in key collisions and non-letter starts (#228)", () => {
     assert.equal(providerKeyEnv("my-api"), "MY_API_KEY");
     assert.equal(providerKeyEnv("deepseek"), "DEEPSEEK_API_KEY");
     assert.equal(providerKeyEnv("OpenAI"), "OPENAI_2_API_KEY");
