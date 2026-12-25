@@ -292,6 +292,20 @@ describe("custom providers", () => {
     assert.deepEqual(added.restart("mine"), [B, "typed"]);
   });
 
+  test("a session-only key is not put in a variable that a saved provider uses, so a later save keeps it (#228)", () => {
+    const [a, b] = ["relay", "other"].map((name) => ({ ...relay, baseURL: `https://${name}.example/v1`, keyEnv: "SHARED_API_KEY" }));
+    const t = provider({ providers: { relay: a, other: b }, saved: { SHARED_API_KEY: "old" } });
+    t.set("relay", { key: "first", save: false });
+    t.set("other", { baseURL: B, key: "second", save: false });
+    assert.deepEqual(t.keys(), { SHARED_API_KEY: "old" });
+    assert.match(t.set("other", { save: true }), /endpoint and key saved/);
+    assert.deepEqual(t.restart("other"), [B, "second"]);
+    assert.deepEqual(t.restart("relay"), [a.baseURL, "old"], "relay is not saved yet");
+    t.set("relay", { save: true });
+    assert.deepEqual(t.restart("relay"), [a.baseURL, "first"]);
+    assert.deepEqual(t.restart("other"), [B, "second"]);
+  });
+
   test("replacing the OpenAI key writes that key only, and leaves providers that share it as they are (#228)", () => {
     const t = provider({ env: { OPENAI_API_KEY: "shell" }, providers: { relay: shares }, saved: { OPENAI_API_KEY: "stale" } });
     t.set("openai", { key: "typed", save: false });

@@ -88,7 +88,8 @@ ignored with a warning.
 Providers may share a `keyEnv`, also `OPENAI_API_KEY`: they then use the same key, so replacing the OpenAI key in
 `/provider` replaces it for all of them. Type a key for one of them there, and it gets a variable of its own.
 While a provider has settings for **This session only**, later model, effort and view changes, and the model lists
-fetched meanwhile, stay in memory too. **Save it** for that provider ends this.
+fetched meanwhile, stay in memory too. **Save it** for that provider ends this. `/provider` does not list
+Anthropic: after **This session only** for it in the first-run setup, saving resumes at the next start.
 
 ## Effort
 

@@ -299,7 +299,8 @@ export function applyProviderSetup(
   let spec: CustomProvider | undefined;
   /** The variables that are this provider's alone. */
   let own: string[] = [];
-  const savedProviders = !r.builtin && r.save ? readConfig(userConfigFile(home)).providers : undefined;
+  // Read for a session-only edit too: a key typed now must not land in a variable that a saved provider uses.
+  const savedProviders = !r.builtin ? readConfig(userConfigFile(home)).providers : undefined;
   if (r.builtin) {
     if (r.baseURL) vars.OPENAI_BASE_URL = r.baseURL;
     if (r.key) vars.OPENAI_API_KEY = r.key;
@@ -330,12 +331,15 @@ export function applyProviderSetup(
   Object.assign(env, vars);
   for (const name of Object.keys(vars)) typed.add(name);
   const lines: string[] = [];
-  const what = [r.baseURL || spec ? "endpoint" : "", r.key ? "key" : ""].filter(Boolean).join(" and ") || "settings";
+  const changed = Object.keys(vars);
+  const endpoint = spec || changed.includes("OPENAI_BASE_URL");
+  const key = changed.some((name) => name !== "OPENAI_BASE_URL");
+  const what = [endpoint ? "endpoint" : "", key ? "key" : ""].filter(Boolean).join(" and ") || "settings";
   if (r.save) {
     for (const [name, value] of Object.entries(vars)) saveCredential(home, name, value);
     if (spec) saveUserConfig(home, { providers: { ...savedProviders, [r.name]: spec } });
     lines.push(`${r.name}: ${what} saved`);
-    if (Object.keys(vars).length) lines.push(`${Object.keys(vars).join(", ")} in ${tilde(credentialsFile(home))}`);
+    if (changed.length) lines.push(`${changed.join(", ")} in ${tilde(credentialsFile(home))}`);
     if (spec) lines.push(`the provider in ${tilde(userConfigFile(home))}`);
   } else lines.push(`${r.name}: ${what} set for this session only; nothing was written to disk`);
   forgetModels?.(r.name, r.save);

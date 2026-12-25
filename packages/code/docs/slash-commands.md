@@ -47,7 +47,8 @@ With an argument:
 - The conversation is kept. The new model answers from the next task.
 - Switching provider needs that provider's key. Otherwise pure says which variable is missing and keeps the
   current model.
-- The choice becomes the default: pure writes the provider and model to `~/.pure/config.json`.
+- The choice becomes the default: pure writes the provider and model to `~/.pure/config.json`,
+  unless a provider has [settings for this session only](providers-and-models.md).
 
 See [Providers and models](providers-and-models.md).
 
@@ -63,7 +64,8 @@ With an argument, one of `minimal`, `low`, `medium`, `high`, `xhigh`, `max`:
 ```
 
 If the model lists the levels it takes and `level` is not one of them, pure uses the highest level below
-it, else the lowest the model takes, and says so. The choice is written to `~/.pure/config.json`.
+it, else the lowest the model takes, and says so. The choice is written to `~/.pure/config.json`,
+unless a provider has [settings for this session only](providers-and-models.md).
 
 With an Anthropic-compatible endpoint in compatible mode, effort is not sent; the picker and `/status` say
 so.
@@ -94,7 +96,7 @@ environment still wins over the saved file. In `--plain` mode, `/provider` says 
 
 `/view` opens a picker like the effort row: ↑↓ choose the setting, ←→ its value, Enter applies them all,
 Esc leaves them as they were. Changes apply at once, also while a task runs, and are saved in
-`~/.pure/config.json`.
+`~/.pure/config.json`, unless a provider has [settings for this session only](providers-and-models.md).
 
 | Setting | Values |
 |---|---|
