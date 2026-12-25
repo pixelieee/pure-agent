@@ -73,8 +73,19 @@ const PLAIN_ENV = Object.fromEntries(KEPT.flatMap((k) => (process.env[k] ? [[k, 
 
 /** Whether the project's tests pass now, as they were written. */
 function fixed(dir, names) {
+  fs.rmSync(path.join(dir, "test"), { recursive: true, force: true, maxRetries: 3 });
+  fs.mkdirSync(path.join(dir, "test"));
   for (const n of names) fs.writeFileSync(path.join(dir, "test", `${n}.test.js`), testFile(n));
   return spawnSync(process.execPath, ["--test"], { cwd: dir, env: PLAIN_ENV, timeout: 20_000, killSignal: "SIGKILL" }).status === 0;
+}
+
+/** Remove what a scenario left; a program that still has it open is no failure of the scenario. */
+function remove(file) {
+  try {
+    fs.rmSync(file, { recursive: true, force: true, maxRetries: 3 });
+  } catch (err) {
+    console.log(`       left behind: ${file} (${err.code})`);
+  }
 }
 
 /** A line of --json; one that is not JSON becomes the run's error. */
@@ -98,7 +109,8 @@ function pure(dir, args, task) {
     child.on("close", (code) => {
       const lines = out.split("\n").filter(Boolean).map(parse);
       const done = lines.find((l) => l.event?.type === "done" && l.agent === "agent")?.event;
-      const error = lines.find((l) => l.type === "error")?.message ?? (done ? undefined : err.trim() || `exit ${code}`);
+      const failed = lines.find((l) => l.type === "error")?.message ?? (done ? undefined : err.trim() || `exit ${code}`);
+      const error = failed ?? (done.stopReason === "end_turn" ? undefined : `stopped before it finished: ${done.stopReason}`);
       const calls = lines.filter((l) => l.event?.type === "tool_call").map((l) => ({ agent: l.agent, name: l.event.name, input: l.event.input }));
       resolve({ done, error, calls, workers: [...new Set(done?.children?.map((c) => c.path) ?? [])] });
     });
@@ -162,7 +174,8 @@ const results = await Promise.all(
     const start = Date.now();
     const problems = [];
     const dirs = [];
-    const runs = await run((ok, why) => void (ok || problems.push(why)), dirs);
+    // One that breaks must not take the other's result with it.
+    const runs = await run((ok, why) => void (ok || problems.push(why)), dirs).catch((err) => (problems.push(String(err)), []));
     const sum = (k) => runs.reduce((n, r) => n + (r.done?.usage[k] ?? 0), 0);
     const time = `${Math.round((Date.now() - start) / 1000)}s`;
     const input = sum("inputTokens") + sum("cacheWriteTokens");
@@ -170,7 +183,7 @@ const results = await Promise.all(
     console.log(`${problems.length ? "FAIL" : "ok  "} ${name} · ${time} · ${tokens}`);
     for (const p of problems) console.log(`       ${p}`);
     if (problems.length) console.log(`       kept: ${dirs.join(", ")} (and .jsonl beside it)`);
-    else for (const d of dirs) for (const f of [d, `${d}.jsonl`, `${d}.jsonl.team`]) fs.rmSync(f, { recursive: true, force: true, maxRetries: 3 });
+    else for (const d of dirs) for (const f of [d, `${d}.jsonl`, `${d}.jsonl.team`]) remove(f);
     return !problems.length;
   }),
 );

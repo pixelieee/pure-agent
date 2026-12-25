@@ -14,7 +14,7 @@ changes the event log format or the kernel's public API without saying so. Style
 - Paths and shell commands work on Windows (Git Bash and PowerShell) as well as POSIX.
 - New behaviour has a unit test that runs without network or API keys, for what the code alone decides.
 - A change to what the model sees or does says which real run showed it working (AGENTS.md, Tests). Without one, that is
-  Important.
+  Important, unless the maintainer let it pass there because the provider is down.
 - No API key, token or personal data in code, tests, fixtures or logs.
 
 ## Keep it quiet

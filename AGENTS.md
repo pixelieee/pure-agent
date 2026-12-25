@@ -69,7 +69,7 @@ code                ← core, ai, tui, mcp
 - **Two kinds of proof.** A scripted model shows that the code is right; only a real one shows that the feature
   works. A change to what the model sees or does (prompts, tools, the loop, providers, sub-agents, team mode) needs
   a real run before it merges: `npm run test:live`, or `pure` on a task that uses the change. Say in the pull
-  request what ran, on which model, and what came out.
+  request what ran, on which model, and what came out. The one exception: CONTRIBUTING.md, when the provider is down.
 - **Scripted tests are for what a real run can't show on demand**: error paths, races, limits, permissions, parsing,
   exact output, regressions. Don't script a model's answers to show that a model would give them.
 - **`npm test` is hermetic.** No network, no real model, no API keys, no dependence on the user's home directory: it
