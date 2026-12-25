@@ -1,5 +1,5 @@
-// A team: the session's agent leads, and workers do parts of its task side by side, each in a process of its own
-// with its own saved conversation. The user turns it on (/team, --team). The lead starts workers and goes on; a
+// A swarm: the session's agent leads, and workers do parts of its task side by side, each in a process of its own
+// with its own saved conversation. The user turns it on (/swarm, --swarm). The lead starts workers and goes on; a
 // worker's last message comes back as a notice, and the lead's run stays open while any worker is busy.
 // Limits are enforced here: how many work at once, tokens for all of them, failures in a row.
 import fs from "node:fs";
@@ -17,37 +17,37 @@ import {
 import type { AgentDef } from "./agents.js";
 import { CHILD_ROOT, startWorker, type WorkerEnd, type WorkerProcess, type WorkerStart } from "./worker.js";
 
-export const TEAM_DEFAULTS = { workers: 4 } as const;
+export const SWARM_DEFAULTS = { workers: 4 } as const;
 /** A worker that failed this many times in a row is not started again. */
 const MAX_FAILURES = 3;
 /** Characters of a worker's last message that reach the lead. */
 const MAX_REPORT = 32_000;
 const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
-/** How the notice that turns team mode on begins, in this and earlier versions: a log that has it had a team. */
-export const TEAM_ON = "The user turned on team mode.";
-/** What the model is told when a conversation that had a team goes on without one. */
-export const TEAM_OFF =
-  "Team mode is off now. Workers from before can't be reached, and nothing runs beside you: go by the tools and descriptions you have now.";
-/** What the lead is told when the user turns the team on. */
-export const TEAM_NOTICE = `${TEAM_ON} The agent tool now starts workers that run beside you: it returns at once, and each worker's final message reaches you later as a notice. Split the task into parts that don't depend on each other and give each to a worker; do small or tightly coupled work yourself. When you have nothing to do until a worker reports, end your turn: its report wakes you. Don't poll, sleep or repeat a worker's work. Workers share this directory, so give workers that edit at the same time different files. Check the result before you say the task is done.`;
+/** How the notice that turns swarm mode on begins, in this and earlier versions: a log that has it had a swarm. */
+export const SWARM_ON = "The user turned on swarm mode.";
+/** What the model is told when a conversation that had a swarm goes on without one. */
+export const SWARM_OFF =
+  "Swarm mode is off now. Workers from before can't be reached, and nothing runs beside you: go by the tools and descriptions you have now.";
+/** What the lead is told when the user turns the swarm on. */
+export const SWARM_NOTICE = `${SWARM_ON} The agent tool now starts workers that run beside you: it returns at once, and each worker's final message reaches you later as a notice. Split the task into parts that don't depend on each other and give each to a worker; do small or tightly coupled work yourself. When you have nothing to do until a worker reports, end your turn: its report wakes you. Don't poll, sleep or repeat a worker's work. Workers share this directory, so give workers that edit at the same time different files. Check the result before you say the task is done.`;
 
 /** Decides a worker's write or command, as the session's own calls are decided; "ask" puts it to the user. */
-export type TeamGate = (
+export type SwarmGate = (
   call: ToolCall,
   tool: Pick<Tool, "name" | "permission">,
   signal: AbortSignal,
   opts: { ask?: string; from: string },
 ) => boolean | "ask" | { deny: string } | Promise<boolean | "ask" | { deny: string }>;
 
-export interface TeamOptions {
+export interface SwarmOptions {
   /** Where the workers' logs are kept; made when the first worker starts. */
   dir: string;
   /** What a worker can be; the first is the default. */
   roles: readonly AgentDef[];
   /** The process for a worker's task: `file` is its session log, `prompt` a file with its role's text. */
   launch(role: AgentDef, file: string, prompt?: string): Omit<WorkerStart, "task" | "onEvent">;
-  gate: TeamGate;
+  gate: SwarmGate;
   /** Workers busy at once; a start past it is refused. Default 4. */
   workers?: number;
   /** Tokens for all workers together (input not read from the cache, and output). Default: no limit. */
@@ -56,7 +56,7 @@ export interface TeamOptions {
   note?(text: string): void;
 }
 
-/** A worker as /team lists it. */
+/** A worker as /swarm lists it. */
 export interface WorkerInfo {
   name: string;
   role: string;
@@ -95,7 +95,7 @@ const cut = (s: string) => (s.length <= MAX_REPORT ? s : `[cut: the last ${MAX_R
 /** A worker's words, for the lead: they can't end the notice they stand in, nor start one of their own. */
 const quoted = (s: string) => s.replace(/<(\/?)(notice|report)\b/gi, "&lt;$1$2");
 
-export class Team implements Background {
+export class Swarm implements Background {
   private readonly workers = new Map<string, Worker>();
   private readonly reports: { text: string; child?: NonNullable<BackgroundReport["children"]>[number] }[] = [];
   /** The lead's run, from the last tool call: where events go and approvals come from. */
@@ -105,7 +105,7 @@ export class Team implements Background {
   private closed = false;
   private reported = true;
 
-  constructor(private readonly o: TeamOptions) {
+  constructor(private readonly o: SwarmOptions) {
     this.load();
   }
 
@@ -139,7 +139,7 @@ export class Team implements Background {
   take(): BackgroundReport | undefined {
     const got = this.reports.splice(0);
     if (!got.length) return undefined;
-    return { content: got.map((r) => r.text).join("\n\n"), source: "team", children: got.flatMap((r) => (r.child ? [r.child] : [])) };
+    return { content: got.map((r) => r.text).join("\n\n"), source: "swarm", children: got.flatMap((r) => (r.child ? [r.child] : [])) };
   }
 
   async wait(signal: AbortSignal): Promise<boolean> {
@@ -267,9 +267,9 @@ export class Team implements Background {
 
   /** Refuse a start past a limit. Not queued: the lead decides what to do instead. */
   private checkRoom(): void {
-    if (this.closed) throw new ToolError("The team is closed.");
-    if (this.overBudget) throw new ToolError(`The team's budget of ${this.o.tokens} tokens is used up. Finish with what you have.`);
-    const max = this.o.workers ?? TEAM_DEFAULTS.workers;
+    if (this.closed) throw new ToolError("The swarm is closed.");
+    if (this.overBudget) throw new ToolError(`The swarm's budget of ${this.o.tokens} tokens is used up. Finish with what you have.`);
+    const max = this.o.workers ?? SWARM_DEFAULTS.workers;
     const busy = [...this.workers.values()].filter((w) => w.process);
     if (busy.length >= max) {
       const who = `${plural(max, "worker")} ${max === 1 ? "is" : "are"} busy (${busy.map((w) => w.name).join(", ")})`;
@@ -344,7 +344,7 @@ export class Team implements Background {
     const process = w.process;
     // A question on screen goes when the worker does: its answer would allow nothing, or something else.
     const signal = AbortSignal.any([this.lead!.signal, w.gone!.signal]);
-    let answer: Awaited<ReturnType<TeamGate>>;
+    let answer: Awaited<ReturnType<SwarmGate>>;
     try {
       const tool = { name: e.name, permission: e.permission };
       const opts = { ...(e.reason ? { ask: e.reason } : {}), from: w.name };
@@ -384,7 +384,7 @@ export class Team implements Background {
     });
     const how = stopped
       ? this.overBudget
-        ? "was stopped: the team's token budget is used up"
+        ? "was stopped: the swarm's token budget is used up"
         : "was stopped"
       : end.stop === "error"
         ? `failed: ${quoted(end.error ?? "")}`

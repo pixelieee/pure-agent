@@ -41,7 +41,7 @@ describe("command registry", () => {
         "mcp",
         "hooks",
         "review",
-        "team",
+        "swarm",
         "compact",
         "btw",
         "new",
@@ -53,7 +53,7 @@ describe("command registry", () => {
     for (const c of COMMANDS) assert.ok(c.summary && typeof c.run === "function", c.name);
     assert.deepEqual(
       COMMANDS.filter((c) => c.whileBusy).map((c) => c.name),
-      ["help", "view", "status", "tools", "skills", "mcp", "hooks", "team", "btw", "rename", "exit"],
+      ["help", "view", "status", "tools", "skills", "mcp", "hooks", "swarm", "btw", "rename", "exit"],
     );
   });
 

@@ -1,5 +1,5 @@
-// One task of a team worker: a `pure --rpc --worker` child process that loads the worker's session log, does the
-// task, saves the log and exits. The team (team.ts) starts one per task, so a follow-up is a new process on the
+// One task of a swarm worker: a `pure --rpc --worker` child process that loads the worker's session log, does the
+// task, saves the log and exits. The swarm (swarm.ts) starts one per task, so a follow-up is a new process on the
 // same log. Everything read from the child is checked here.
 import { spawn } from "node:child_process";
 import type { ChildStop, Envelope, Usage } from "@pure-agent/core";

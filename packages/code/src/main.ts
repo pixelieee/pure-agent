@@ -56,12 +56,12 @@ import { PrettyRenderer } from "./modes/render.js";
 import { runRpc } from "./modes/rpc.js";
 import { AgentSession } from "./session/agent-session.js";
 import { SessionStore } from "./session/store.js";
-import { Team } from "./session/team.js";
-import { teamTools } from "./session/team-tools.js";
+import { Swarm } from "./session/swarm.js";
+import { swarmTools } from "./session/swarm-tools.js";
 import { packageVersion } from "./version.js";
 
 const EFFORTS = EFFORT_LEVELS;
-/** The variable that takes the session's own providers, as in the settings, to a team's workers. */
+/** The variable that takes the session's own providers, as in the settings, to a swarm's workers. */
 const WORKER_PROVIDERS = "PURE_WORKER_PROVIDERS";
 
 function fail(msg: string): never {
@@ -328,14 +328,14 @@ process.on("exit", () => void hub.close());
 const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
 
 let session: AgentSession;
-/** The team for /team and --team. Its workers are this same program (session/worker.ts), on the session's model. */
-const makeTeam = (dir: string): { team: Team; tools: Tool[] } => {
+/** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model. */
+const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
   // Workers do whole tasks: `general` first, so it is the default.
   const roles = [...BUILTIN_AGENTS.filter((a) => a.name === "general"), ...BUILTIN_AGENTS.filter((a) => a.name !== "general"), ...agentFiles.agents];
-  const team = new Team({
+  const swarm = new Swarm({
     dir,
     roles,
-    ...config.team,
+    ...config.swarm,
     launch: (role, file, prompt) => ({
       command: process.execPath,
       args: [
@@ -351,9 +351,9 @@ const makeTeam = (dir: string): { team: Team; tools: Tool[] } => {
       const ask = o.ask && protectedDenial(o.ask) && (bypass.on || allowsProtected(opt.allow)) ? undefined : o.ask;
       return !ask && allowed.has(tool.permission) ? true : context!.approve(call, tool, signal, { ask, from: o.from });
     },
-    note: (text) => context!.teamNote(text),
+    note: (text) => context!.swarmNote(text),
   });
-  return { team, tools: teamTools(team, roles) };
+  return { swarm, tools: swarmTools(swarm, roles) };
 };
 // The repeat guard: built in (not a configured hook, so --no-hooks keeps it); `repeatGuard: false` turns it off.
 const guard = config.repeatGuard === false ? [] : check(() => repeatGuard(config.repeatGuard || undefined));
@@ -374,7 +374,7 @@ try {
       tools: periphery
         ? [
             ...tools,
-            // A team's workers do their part themselves.
+            // A swarm's workers do their part themselves.
             ...(opt.worker
               ? []
               : [
@@ -413,7 +413,7 @@ try {
     modelCache: path.join(pureHome(), "models.json"),
     providers: config.providers,
     file: opt.session,
-    ...(opt.worker ? { worker: true } : { team: makeTeam }),
+    ...(opt.worker ? { worker: true } : { swarm: makeSwarm }),
     // --no-session with -c or --resume: continue that conversation without saving over it.
     resume: log && { log, ...(opt["no-session"] ? {} : resumed), draw: !!resumed },
     // MCP servers with exposure "direct": their tools are declared to the model if connected by the first task.
@@ -438,7 +438,7 @@ const ctx: ModeContext = (context = {
   // RPC and the TUI set their own.
   approve: (_call, _tool, _signal, opts) => ({ deny: (opts?.ask && protectedDenial(opts.ask)) || HEADLESS_DENIAL }),
   askUser: () => ({ dismissed: true, reason: "Nobody can answer questions in this run." }),
-  teamNote: () => {}, // the plain output shows a worker's end already
+  swarmNote: () => {}, // the plain output shows a worker's end already
   renderer: new PrettyRenderer("agent"),
   lines: new LineInput(onInterrupt),
   hooks,
@@ -455,7 +455,7 @@ if (interactiveTTY) {
 // Without a person at the prompt, the first request waits for every server to connect or fail.
 if (mode === "rpc") {
   await mcpStarted;
-  if (opt.team) session.startTeam();
+  if (opt.swarm) session.startSwarm();
   await runRpc(ctx);
 }
 let task = positionals.join(" ").trim();
@@ -473,9 +473,9 @@ if (task) await mcpStarted;
 if (task && headless) session.agent.notice(HEADLESS_NOTICE, "headless");
 // A one-shot run is saved like an interactive one, so `pure -c` can go on after it; --no-session opts out.
 if (task && !session.file && !session.id && !opt["no-session"]) session.newSession();
-if (opt.team) {
+if (opt.swarm) {
   if (!session.file && !session.id && !opt["no-session"]) session.newSession();
-  session.startTeam();
+  session.startSwarm();
 }
 if (task) await (mode === "json" ? runJson(ctx, task) : runPrint(ctx, task));
 if (mode === "json") fail("--json needs a task (as an argument or on stdin)");

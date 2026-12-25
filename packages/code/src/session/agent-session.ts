@@ -36,7 +36,7 @@ import {
   type Tool,
 } from "@pure-agent/core";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
-import { TEAM_NOTICE, TEAM_OFF, TEAM_ON, type Team } from "./team.js";
+import { SWARM_NOTICE, SWARM_OFF, SWARM_ON, type Swarm } from "./swarm.js";
 
 /** What the model is told with a side question. */
 export const BTW_PROMPT =
@@ -106,9 +106,9 @@ export interface AgentSessionOptions {
    * `exposure: "direct"` that are connected by then (McpHub.directTools). Later ones stay deferred.
    */
   direct?: () => Tool[];
-  /** Makes the team for /team and --team, its workers' logs in `dir`, and the tools the lead gets for it. */
-  team?: (dir: string) => { team: Team; tools: Tool[] };
-  /** The prompts come from another agent, not a person (a team's worker): "/skill:name" in one is plain text. */
+  /** Makes the swarm for /swarm and --swarm, its workers' logs in `dir`, and the tools the lead gets for it. */
+  swarm?: (dir: string) => { swarm: Swarm; tools: Tool[] };
+  /** The prompts come from another agent, not a person (a swarm's worker): "/skill:name" in one is plain text. */
   worker?: boolean;
 }
 
@@ -128,11 +128,11 @@ export class AgentSession {
    * stderr by default; the TUI shows it as a note.
    */
   notify: (text: string) => void = (text) => void process.stderr.write(`pure: ${text}\n`);
-  /** The team while team mode is on; it lasts until the conversation ends. */
-  team?: Team;
-  private readonly makeTeam?: AgentSessionOptions["team"];
-  /** The folder of a team whose conversation is not saved: removed with the conversation. */
-  private teamTemp?: string;
+  /** The swarm while swarm mode is on; it lasts until the conversation ends. */
+  swarm?: Swarm;
+  private readonly makeSwarm?: AgentSessionOptions["swarm"];
+  /** The folder of a swarm whose conversation is not saved: removed with the conversation. */
+  private swarmTemp?: string;
   private readonly worker: boolean;
   private readonly base: AgentSessionOptions["agent"];
   private readonly env: Env;
@@ -162,7 +162,7 @@ export class AgentSession {
     };
     this.env = o.env;
     this.direct = o.direct;
-    this.makeTeam = o.team;
+    this.makeSwarm = o.swarm;
     this.worker = o.worker === true;
     this.modelCache = o.modelCache;
     this.providers = { ...o.providers };
@@ -206,9 +206,9 @@ export class AgentSession {
 
   /** Run SessionEnd hooks (at most 1.5 s). Return the save result, or undefined if they added nothing. */
   async end(reason: string): Promise<boolean | undefined> {
-    await this.team?.close();
-    if (this.teamTemp) fs.rmSync(this.teamTemp, { recursive: true, force: true, maxRetries: 3 });
-    this.teamTemp = undefined;
+    await this.swarm?.close();
+    if (this.swarmTemp) fs.rmSync(this.swarmTemp, { recursive: true, force: true, maxRetries: 3 });
+    this.swarmTemp = undefined;
     const before = this.agent.log.length;
     await this.agent.end(reason);
     return this.agent.log.length > before ? this.save() : undefined;
@@ -233,37 +233,37 @@ export class AgentSession {
   }
 
   /**
-   * Turn team mode on for this conversation: the lead's tools replace the `agent` tool, and the model is told.
-   * Not while a task runs. Later calls return the same team.
+   * Turn swarm mode on for this conversation: the lead's tools replace the `agent` tool, and the model is told.
+   * Not while a task runs. Later calls return the same swarm.
    */
-  startTeam(): Team {
-    if (this.team) return this.team;
-    if (!this.makeTeam) throw new Error("this session has no team mode");
+  startSwarm(): Swarm {
+    if (this.swarm) return this.swarm;
+    if (!this.makeSwarm) throw new Error("this session has no swarm mode");
     this.declareDirect(); // or it would put the plain tools back later
     const dir = this.file
-      ? `${path.resolve(this.file)}.team`
+      ? `${path.resolve(this.file)}.swarm`
       : this.id
-        ? path.join(this.store.dir, `${this.id}.team`)
-        : (this.teamTemp = fs.mkdtempSync(path.join(os.tmpdir(), "pure-team-")));
-    const { team, tools } = this.makeTeam(dir);
+        ? path.join(this.store.dir, `${this.id}.swarm`)
+        : (this.swarmTemp = fs.mkdtempSync(path.join(os.tmpdir(), "pure-swarm-")));
+    const { swarm, tools } = this.makeSwarm(dir);
     const own = (this.base.tools ?? coreTools).filter((t) => !tools.some((x) => x.name === t.name));
-    this.agent = this.agent.continueWith({ tools: [...own, ...tools], background: team });
-    this.agent.notice(TEAM_NOTICE, "team");
-    return (this.team = team);
+    this.agent = this.agent.continueWith({ tools: [...own, ...tools], background: swarm });
+    this.agent.notice(SWARM_NOTICE, "swarm");
+    return (this.swarm = swarm);
   }
 
-  /** What the next conversation's agent is made with: without the team, when there was one. */
-  private withoutTeam(): Partial<AgentOptions> {
-    if (!this.team) return {};
-    this.team = undefined;
+  /** What the next conversation's agent is made with: without the swarm, when there was one. */
+  private withoutSwarm(): Partial<AgentOptions> {
+    if (!this.swarm) return {};
+    this.swarm = undefined;
     return { tools: this.base.tools ?? coreTools };
   }
 
-  /** Whether the model still believes in a team: the conversation had one, and nothing has said it is off. */
-  private hadTeam(): boolean {
+  /** Whether the model still believes in a swarm: the conversation had one, and nothing has said it is off. */
+  private hadSwarm(): boolean {
     let had = false;
     for (const e of this.agent.log)
-      if (e.type === "notice" && e.source === "team") had = e.content.startsWith(TEAM_ON) || (had && e.content !== TEAM_OFF);
+      if (e.type === "notice" && e.source === "swarm") had = e.content.startsWith(SWARM_ON) || (had && e.content !== SWARM_OFF);
     return had;
   }
 
@@ -290,7 +290,7 @@ export class AgentSession {
   /** Start a task on the current agent. */
   stream(content: Content): Run {
     this.declareDirect();
-    if (!this.team && this.hadTeam()) this.agent.notice(TEAM_OFF, "team");
+    if (!this.swarm && this.hadSwarm()) this.agent.notice(SWARM_OFF, "swarm");
     const run = this.agent.stream(this.worker ? content : this.invokeSkill(content));
     this.startedBy ??= this.agent; // The first turn counts even if no SessionStart hook matched.
     return run;
@@ -405,7 +405,7 @@ export class AgentSession {
   /** End the conversation and start a new one, kept as a new saved session. */
   async reset(): Promise<void> {
     await this.end("clear");
-    this.agent = this.agent.fork(this.withoutTeam()); // a fresh agent: the skills listing and tool follow the current set
+    this.agent = this.agent.fork(this.withoutSwarm()); // a fresh agent: the skills listing and tool follow the current set
     this.startedBy = undefined;
     // A saved conversation stays as it was and the new one gets its own id; one that wasn't saved still isn't.
     if (this.id) this.newSession();
@@ -416,7 +416,7 @@ export class AgentSession {
     const log = this.store.load(meta.id);
     await this.end("resume");
     this.save();
-    this.agent = this.agent.fork({ ...this.withoutTeam(), log: (this.pendingReplay = log) });
+    this.agent = this.agent.fork({ ...this.withoutSwarm(), log: (this.pendingReplay = log) });
     this.startedBy = undefined;
     [this.id, this.created] = [meta.id, meta.created];
   }

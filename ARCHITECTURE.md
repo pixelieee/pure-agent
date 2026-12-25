@@ -67,8 +67,8 @@ packages/code/src/
 ├─ cli/args.ts        argument parsing and validation, --help text
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
 │                     endpoint.ts, providers.ts (picking a provider), paths.ts
-├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), team.ts (team
-│                     mode: workers and limits), worker.ts (one worker process), team-tools.ts (the lead's tools)
+├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), swarm.ts (swarm
+│                     mode: workers and limits), worker.ts (one worker process), swarm-tools.ts (the lead's tools)
 ├─ commands/          one file per slash command, index.ts (the registry), parse.ts (matching,
 │                     completion, parsing a line), types.ts, shared.ts, format.ts
 └─ modes/

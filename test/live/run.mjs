@@ -1,7 +1,7 @@
 // `npm run test:live`: pure on a real model, for what a scripted model can't show: whether a model understands the
 // tools, splits work and finishes. It uses the provider and key pure is set up with; arguments go to every run:
 //   npm run test:live                      all scenarios, side by side
-//   npm run test:live -- team -m p/model   the scenarios whose name has "team", on another model
+//   npm run test:live -- swarm -m p/model  the scenarios whose name has "swarm", on another model
 // Each scenario works in a temporary folder and is judged by what is there afterwards, not by the model's words.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -125,12 +125,12 @@ const SCENARIOS = {
     check(fixed(dir, ["duration"]), "the tests still fail");
     return [r];
   },
-  async "team: fix three modules, then a follow-up in a later session"(check, dirs) {
+  async "swarm: fix three modules, then a follow-up in a later session"(check, dirs) {
     const names = Object.keys(MODULES);
     const dir = project(names, dirs);
     const first = await pure(
       dir,
-      ["--team"],
+      ["--swarm"],
       "The tests in test/ fail: src/ has three independent modules with a bug each (duration, csv, lru). Fix the source, " +
         "not the tests, with one worker per module named after it, then run all the tests yourself.",
     );
@@ -140,7 +140,7 @@ const SCENARIOS = {
     if (first.error) return [first];
     const next = await pure(
       dir,
-      ["--team"],
+      ["--swarm"],
       "Send the existing worker csv a follow-up; start no new worker and read no files. Ask it to create notes.txt " +
         "holding only the name of the function it fixed, from what it remembers.",
     );
@@ -149,9 +149,9 @@ const SCENARIOS = {
       next.calls.some((c) => c.agent === "agent" && c.name === "send"),
       "the lead did not use send",
     );
-    // From memory: the worker wrote it, and looked nothing up.
+    // From memory: the worker wrote it before it looked at anything. Reading the file back afterwards is fine.
     const its = next.calls.filter((c) => c.agent === "agent/csv");
-    check(its.length > 0 && its.every((c) => c.name === "write"), `the worker did more than write: ${its.map((c) => c.name).join(", ")}`);
+    check(its[0]?.name === "write", `the worker did not write first: ${its.map((c) => c.name).join(", ") || "no calls"}`);
     check(!next.calls.some((c) => c.agent === "agent" && c.name === "write"), "the lead wrote the file itself");
     const notes = path.join(dir, "notes.txt");
     check(fs.existsSync(notes) && /parseLine/.test(fs.readFileSync(notes, "utf8")), "the worker did not write what it fixed");
@@ -183,7 +183,7 @@ const results = await Promise.all(
     console.log(`${problems.length ? "FAIL" : "ok  "} ${name} · ${time} · ${tokens}`);
     for (const p of problems) console.log(`       ${p}`);
     if (problems.length) console.log(`       kept: ${dirs.join(", ")} (and .jsonl beside it)`);
-    else for (const d of dirs) for (const f of [d, `${d}.jsonl`, `${d}.jsonl.team`]) remove(f);
+    else for (const d of dirs) for (const f of [d, `${d}.jsonl`, `${d}.jsonl.swarm`]) remove(f);
     return !problems.length;
   }),
 );
