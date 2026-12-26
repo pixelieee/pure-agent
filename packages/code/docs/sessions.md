@@ -56,7 +56,8 @@ pure: session 3fa91c07 was changed by another pure; this conversation continues 
 
 From then on this process saves to the new session, and an interactive session's `resume with:` line on
 exit names it. Each window keeps
-its own turns, one session each; pure does not merge them.
+its own turns, one session each; pure does not merge them. To go on from what the other window saved, resume the
+session again, also in the window where it is open.
 
 ## Where sessions live
 

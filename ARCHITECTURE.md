@@ -110,5 +110,5 @@ Folders import downward only: `modes/interactive/` → `commands/` → the files
 - **ESM, strict TypeScript, Node ≥ 20.** No runtime dependencies beyond `@anthropic-ai/sdk`, `smol-toml` (only in bench) and `@modelcontextprotocol/client` (only in mcp, the official MCP SDK). The SDK is used by ai's Anthropic adapter, by code's credential lookup (`config/endpoint.ts`, which reads the SDK's credential sources) and, optionally, by bench's LLM grader.
 - **Errors.** Expected failures are typed (`ProviderError`, `ToolError`) and carry a message fit to show the user. Anything else is a bug and surfaces with its stack.
 - **Tests.** `npm test`: `node:test`, hermetic, with scripted models, temporary directories and `@xterm/headless` for screens. `npm run test:live` runs `pure` on a real model (AGENTS.md → Tests).
-- **Lint and format.** Biome, pinned in the root `package.json` and configured in `biome.json`. `npm run check` runs `biome check`, the TypeScript build and `check-deps`, and CI runs it before the tests. `npm run format` formats.
+- **Lint and format.** Biome, pinned in the root `package.json` and configured in `biome.json`. `npm run check` runs `biome check`, the TypeScript build, `check-deps` and `check-leftovers`, and CI runs it before the tests. `npm run format` formats.
 - **Commits.** Conventional Commits, small PRs (see `CONTRIBUTING.md`).

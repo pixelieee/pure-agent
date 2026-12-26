@@ -3,7 +3,7 @@
 // The lines that drive a task (prompt, steer, approve, answer, interrupt) are in rpc.ts. A client writes these lines, so
 // every field is checked here.
 import path from "node:path";
-import { API_NAMES, EFFORT_LEVELS, fitEffort, hasKey, type CustomProvider, type Effort } from "@pure-agent/ai";
+import { API_NAMES, EFFORT_LEVELS, hasKey, splitModel, type CustomProvider, type Effort } from "@pure-agent/ai";
 import { BASE_URL, configureKey, PROVIDER_NAME, type ProviderSetup } from "../config/configure-provider.js";
 import { pureHome } from "../config/paths.js";
 import type { ModelEntry } from "../session/agent-session.js";
@@ -53,7 +53,7 @@ function stateOf(ctx: ModeContext) {
     type: "state",
     provider: none ? null : session.providerName,
     model: none ? null : session.model,
-    effort: fitEffort(session.effort, model?.efforts),
+    effort: session.effortUsed,
     mode: ctx.permissionMode,
     session: session.id,
     title: session.title,
@@ -74,14 +74,14 @@ const listed = (m: ModelEntry) => ({
 });
 
 /**
- * Every provider's models. The lists at hand may lack one that was just set up: that one is waited for, or the client
+ * Every provider's models. The lists at hand may lack one that was just set up or switched to: that one is waited for, or the client
  * could not offer its models.
  */
 async function allModels({ session }: ModeContext): Promise<ModelEntry[]> {
   const models = await session.models();
   const names = new Set([session.providerName, "openai", ...Object.keys(session.providers)]);
   const missing = [...names].filter((name) => !models.some((m) => m.provider === name));
-  return [...models, ...(await Promise.all(missing.map((name) => session.modelsOf(name)))).flat()];
+  return [...models, ...(await Promise.all(missing.map((name) => session.modelsOf(name, models)))).flat()];
 }
 
 /** Whether Anthropic can be used: with a key, or what was found at startup (a token, an `ant` profile). */
@@ -133,6 +133,7 @@ const REQUESTS: Record<string, RpcRequest> = {
       if (model === undefined && effort === undefined && wanted === undefined) throw new Error('set needs "model", "effort" or "mode"');
       // All checked before anything changes; switchModel throws before it does.
       if (effort !== undefined && !EFFORT_LEVELS.includes(effort as Effort)) throw new Error(`effort is one of ${EFFORT_LEVELS.join(", ")}`);
+      if (model !== undefined && !splitModel(model, ctx.session.providers).model) throw new Error(`"model" needs an id after "${model}"`);
       const mode = SAFE_MODES.find((m) => m === wanted);
       if (wanted !== undefined && !mode) throw new Error(`mode is one of ${SAFE_MODES.join(", ")}`);
       if (model !== undefined || effort !== undefined) idle(ctx);

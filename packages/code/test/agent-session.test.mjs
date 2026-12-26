@@ -364,6 +364,47 @@ describe("AgentSession", () => {
     assert.equal(session.providerName, "openai");
   });
 
+  test("the effort sent is the nearest the model takes, also when the lists come after the switch (#257)", async () => {
+    const { session, api } = make({ effort: "max" });
+    let answer;
+    api.listModels = () => new Promise((resolve) => (answer = resolve));
+    const lists = session.models();
+    session.switchModel("small");
+    await session.stream("before the lists").result;
+    assert.deepEqual([session.effortUsed, api.requests.at(-1).effort], ["max", "max"], "nothing says that it is not taken");
+    answer([{ id: "small", efforts: ["low", "high"] }, { id: "large" }]);
+    await lists;
+    await session.stream("after them").result;
+    assert.deepEqual([session.effortUsed, api.requests.at(-1).effort], ["high", "high"]);
+    session.switchModel("large");
+    await session.stream("another model").result;
+    assert.deepEqual([session.effortUsed, api.requests.at(-1).effort], ["max", "max"], "the level asked for comes back");
+    session.switchModel("small");
+    await session.aside("a side question before the next task");
+    assert.equal(api.requests.at(-1).effort, "high");
+  });
+
+  test("models() asks again when the current provider failed to answer, or was not asked (#257)", async (t) => {
+    const stub = await stubServer(() => ({ body: { data: [{ id: "qwen" }] } }));
+    t.after(() => stub.close());
+    const { session, api } = make({ providers: { keyed: { api: "chat", baseURL: stub.url, keyEnv: "KEYED" } } });
+    const ids = async () => (await session.models()).map((m) => `${m.provider}/${m.id}`);
+    let calls = 0;
+    api.listModels = async () => {
+      if (++calls === 1) throw new Error("offline");
+      return [{ id: "m1" }];
+    };
+    assert.deepEqual(await ids(), []);
+    assert.deepEqual(await ids(), ["openai/m1"]);
+    assert.deepEqual(await ids(), ["openai/m1"]);
+    assert.equal(calls, 2, "an answer is kept");
+    session.env.KEYED = "k"; // set after the lists were asked for
+    session.switchModel("keyed/qwen");
+    assert.deepEqual(await ids(), ["keyed/qwen"]);
+    await ids();
+    assert.equal(stub.requests.length, 1);
+  });
+
   test("switching provider, or to a fresh one, keeps the notices waiting for the next turn (#202)", async () => {
     const chunk = (d, extra = {}) => ({ id: "c", object: "chat.completion.chunk", model: "m", choices: [{ index: 0, delta: d, ...extra }] });
     const stub = await stubServer(() => ({ sse: [chunk({ content: "ok" }), chunk({}, { finish_reason: "stop" }), "[DONE]"] }));
@@ -402,6 +443,37 @@ describe("AgentSession", () => {
     assert.equal(session.agent.log[0].content, "remember me");
     assert.ok(session.replay().length > 0);
     assert.equal(session.replay(), undefined);
+  });
+
+  test("resuming the session that is open keeps what another pure saved to it (#257)", async () => {
+    const [home, dir] = [tmp(), tmp()];
+    const text = (id) => fs.readFileSync(new SessionStore(home, dir).file(id), "utf8");
+    const { session } = make({ store: new SessionStore(home, dir) });
+    const notes = [];
+    session.notify = (note) => notes.push(note);
+    session.newSession();
+    const { id } = session;
+    await session.agent.run("t1");
+    session.save();
+    const other = (content) => {
+      const store = new SessionStore(home, dir);
+      store.save(id, [...store.load(id), { type: "user", content }], "x", 1);
+    };
+    other("from other");
+    await session.resume(session.store.find(id));
+    assert.match(text(id), /t1[\s\S]*from other/);
+    assert.match(JSON.stringify(session.agent.log), /from other/, "it goes on from there");
+    assert.deepEqual([session.id, notes, session.store.list().length], [id, [], 1], "nothing of its own to keep: no copy");
+    // With turns of its own that are not in the file: those move to a new session.
+    await session.agent.run("mine");
+    other("other again");
+    await session.resume(session.store.find(id));
+    assert.match(text(id), /other again/);
+    assert.doesNotMatch(text(id), /mine/);
+    const [fork, ...rest] = session.store.list().filter((m) => m.id !== id);
+    assert.deepEqual([rest, session.id], [[], id]);
+    assert.match(text(fork.id), /mine/);
+    assert.deepEqual(notes, [`session ${id} was changed by another pure; this conversation continues as session ${fork.id}`]);
   });
 
   test("two sessions resumed at once: the later save moves to a new session and says so once (#113)", async () => {

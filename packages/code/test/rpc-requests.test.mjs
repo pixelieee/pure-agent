@@ -3,20 +3,30 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { SessionStore } from "../dist/session/store.js";
 import { stubServer } from "../../../test/helpers.mjs";
+import { SessionStore } from "../dist/session/store.js";
 import { api, baseURL, start, tmp, toolThenDone } from "./cli-harness.mjs";
 
-/** `pure --rpc` with its `ready` line read. `ask` sends a line with a `req` and returns the line that answers it. */
+/**
+ * `pure --rpc` with its `ready` line read. `ask` sends a line with a `req` and returns the line that answers it.
+ * The process is killed after 30 s, so a reply that never comes fails the test that waits for it.
+ */
 async function client(args = [], env = {}) {
   const p = start(["--rpc", ...args], env);
-  const ready = await p.next();
+  const limit = setTimeout(() => p.child.kill(), 30_000);
+  void p.exited.then(() => clearTimeout(limit));
+  const next = async () => {
+    const { value } = await p.lines.next();
+    assert.ok(value, `pure ended before the line that the test waits for. stderr: ${p.stderr()}`);
+    return JSON.parse(value);
+  };
+  const ready = await next();
   const send = (msg) => p.child.stdin.write(`${JSON.stringify(msg)}\n`);
   let n = 0;
   const seen = [];
   const until = async (match) => {
     for (;;) {
-      const line = await p.next();
+      const line = await next();
       seen.push(line);
       if (match(line)) return line;
     }
@@ -105,6 +115,7 @@ describe("--rpc requests", () => {
       [{}, /set needs "model", "effort" or "mode"/],
       [{ model: "" }, /non-empty string "model"/],
       [{ model: "a b" }, /no spaces/],
+      [{ model: "openai/" }, /^"model" needs an id after "openai\/"$/],
       [{ model: "claude-c", effort: "huge" }, /effort is one of/],
       [{ model: "openai/gpt-x", effort: "high" }, /OPENAI_API_KEY/],
     ])
@@ -134,6 +145,54 @@ describe("--rpc requests", () => {
     assert.equal((await c.ask({ type: "state" })).contextWindow, 200_000);
     assert.equal((await c.ask({ type: "set", effort: "medium" })).effort, "low", "the nearest level the model takes");
     await c.close();
+  });
+
+  test("set with a model alone: the effort in the reply is the one that is sent (#257)", async () => {
+    api.models = [{ id: "small", capabilities: { effort: { supported: true, low: { supported: true }, high: { supported: true } } } }];
+    const bodies = [];
+    api.reply = (body) => (bodies.push(body), { text: "ok" });
+    const c = await client(["-C", tmp(), "-m", "large", "-e", "max"], { PURE_HOME: tmp() });
+    await c.ask({ type: "models" });
+    assert.equal((await c.ask({ type: "state" })).effort, "max");
+    assert.equal((await c.ask({ type: "set", model: "small" })).effort, "high");
+    await c.run("go");
+    assert.equal(bodies.at(-1).output_config.effort, "high");
+    await c.close();
+  });
+
+  test("models: asked again after a failure, and for a provider that set switched to (#257)", async (t) => {
+    let up = false;
+    const stub = await stubServer(() => (up ? { body: { data: [{ id: "gpt-x" }] } } : { status: 401, body: { error: { message: "no" } } }));
+    t.after(() => stub.close());
+    api.models = [{ id: "claude-a" }];
+    const c = await client(["-C", tmp(), "-P", "openai", "-m", "gpt-x"], { PURE_HOME: tmp(), OPENAI_API_KEY: "k", OPENAI_BASE_URL: stub.url });
+    const ids = async () => (await c.ask({ type: "models" })).models.map((m) => `${m.provider}/${m.id}`);
+    assert.deepEqual(await ids(), []);
+    up = true;
+    assert.deepEqual(await ids(), ["openai/gpt-x"]);
+    await c.ask({ type: "set", model: "anthropic/claude-a" });
+    assert.deepEqual(await ids(), ["openai/gpt-x", "anthropic/claude-a"]);
+    await c.close();
+  });
+
+  test("a model endpoint that never answers does not hold up SessionEnd or the exit (#257)", async (t) => {
+    let asked;
+    const request = new Promise((resolve) => (asked = resolve));
+    const stub = await stubServer((req) => (req.method === "GET" ? (asked(), new Promise(() => {})) : { status: 400 }));
+    t.after(() => stub.close());
+    const home = tmp();
+    const mark = path.join(home, "ended");
+    const command = [process.execPath, "-e", "fs.writeFileSync(process.argv[1], '')", mark];
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ hooks: { SessionEnd: [{ hooks: [{ type: "command", command }] }] } }));
+    const c = await client(["-C", tmp()], { PURE_HOME: home, PURE_HOOK_DEPTH: "", ANTHROPIC_BASE_URL: stub.url });
+    c.send({ type: "prompt", content: "go" }); // SessionEnd is for a conversation that began
+    await c.event("failure");
+    c.send({ type: "models" });
+    await request;
+    const closed = Date.now();
+    await c.close();
+    assert.ok(Date.now() - closed < 12_000, "less than the 15 s that a model list may take");
+    assert.ok(fs.existsSync(mark));
   });
 
   test("sessions: this directory's, or another's; no other session is opened by that", async () => {
@@ -186,6 +245,20 @@ describe("--rpc requests", () => {
     await c.close();
     const [meta] = new SessionStore(process.env.PURE_HOME, cwd).list();
     assert.deepEqual([meta.id, meta.turns], ["aaaaaaaa", 14]);
+  });
+
+  test("open: the session that is open, after another pure went on with it (#257)", async () => {
+    const cwd = tmp();
+    saved(cwd, "aaaaaaaa", [user("t1"), says("one"), done]);
+    const c = await client(["-C", cwd, "--resume", "aaaaaaaa"]);
+    const store = new SessionStore(process.env.PURE_HOME, cwd);
+    store.save("aaaaaaaa", [...store.load("aaaaaaaa"), user("from other")], "x", 1);
+    const { state, events } = await c.ask({ type: "open", id: "aaaaaaaa" });
+    assert.equal(state.session, "aaaaaaaa");
+    assert.deepEqual(events.at(-1), user("from other"));
+    await c.close();
+    assert.deepEqual(store.load("aaaaaaaa").at(-1), user("from other"));
+    assert.equal(store.list().length, 1);
   });
 
   test("open: an id is taken whole, and an unknown or unreadable session changes nothing", async () => {
