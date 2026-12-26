@@ -2,6 +2,7 @@
 // Hooks only ever tighten: none can approve a call. The dispatcher here is pure; loop.ts (tool-runner.ts for a
 // call, compactor.ts for a compaction) decides where each event fires and records the effects in the log, so a replay applies them
 // without running anything.
+import { startOf } from "./cut.js";
 import type { Content, Permission, ToolCall } from "./types.js";
 
 export type HookEvent =
@@ -140,7 +141,7 @@ export const HOOK_LIMITS = {
 };
 
 const cap = (text: string, max: number, what: string): string =>
-  text.length <= max ? text : `${text.slice(0, max)}\n[${what} cut at ${max} characters]`;
+  text.length <= max ? text : `${startOf(text, max)}\n[${what} cut at ${max} characters]`;
 
 const matchers = new WeakMap<Hook, (name: string) => boolean>();
 

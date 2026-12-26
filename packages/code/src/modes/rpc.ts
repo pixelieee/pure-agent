@@ -29,10 +29,9 @@ import { runTask } from "./task.js";
 const CLOSED = "The client closed its input.";
 /** How long the replies that wait for the network may still take once the input is closed (and the session has ended). */
 const LATE_REPLIES_MS = 3000;
-/** How long after the start the first task still waits for the MCP servers. The tools of a later one are announced to the model. */
-const MCP_WAIT_MS = 10_000;
 
-export async function runRpc(ctx: ModeContext): Promise<never> {
+/** `mcpWait`: how many ms after the start the first task still waits for the MCP servers. The tools of a later one are announced to the model. */
+export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> {
   const { approvals, session } = ctx;
   /** Questions (ask_user) still waiting for an answer. */
   const pendingQuestions = new Set<string>();
@@ -69,7 +68,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     },
   };
 
-  const servers = ctx.mcp.hub.ready(MCP_WAIT_MS);
+  const servers = ctx.mcp.hub.ready(mcpWait);
   const none = needsSetup(ctx);
   emit({
     type: "ready",
@@ -95,7 +94,11 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   let running: Promise<void> | null = null;
   const begin = (task: Content): void => {
     stopping = false;
-    const mine = runTask(ctx, task, out, () => runAfter(servers, () => session.stream(task))).then((end) => {
+    const start = () => {
+      session.withSkill(task); // one that is not there is said now, not after the wait
+      return runAfter(servers, () => session.stream(task));
+    };
+    const mine = runTask(ctx, task, out, start).then((end) => {
       approvals.clear();
       if (running === mine) running = null;
       const rest = unread.flat();

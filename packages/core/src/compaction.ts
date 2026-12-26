@@ -12,6 +12,7 @@ import {
   type TextBlock,
   type Usage,
 } from "@pure-agent/ai";
+import { startOf } from "./cut.js";
 import type { LogEvent } from "./types.js";
 
 /** How an agent compacts. Overflow recovery runs whenever compaction is not `false`. */
@@ -167,7 +168,7 @@ function fit(text: string, tokens: number): string {
     if (estimateTokens(text.slice(0, mid)) <= tokens) lo = mid;
     else hi = mid - 1;
   }
-  return text.slice(0, lo);
+  return startOf(text, lo);
 }
 
 const escapeTag = (s: string, tag: string) => s.replaceAll(`</${tag}>`, `<\\/${tag}>`);
@@ -280,7 +281,7 @@ export function summaryPrompt(opts: { update: boolean; focus?: string; hook?: st
   const hook = opts.hook?.trim();
   if (hook) {
     const max = COMPACTION_LIMITS.hookInstructions;
-    const text = hook.length <= max ? hook : `${hook.slice(0, max)}\n[hook instructions cut at ${max.toLocaleString("en-US")} characters]`;
+    const text = hook.length <= max ? hook : `${startOf(hook, max)}\n[hook instructions cut at ${max.toLocaleString("en-US")} characters]`;
     parts.push(`More instructions, from the user's PreCompact hooks:\n${text}`);
   }
   return parts.join("\n\n");
@@ -290,7 +291,7 @@ export function summaryPrompt(opts: { update: boolean; focus?: string; hook?: st
 export const FALLBACK_SYSTEM =
   "You summarize a conversation between a user and a coding agent. The conversation is given as text, with long tool outputs clipped. Follow the instructions after it.";
 
-const clip = (s: string, max = COMPACTION_LIMITS.clip) => (s.length <= max ? s : `${s.slice(0, max)} [... ${s.length - max} more characters]`);
+const clip = (s: string, max = COMPACTION_LIMITS.clip) => (s.length <= max ? s : `${startOf(s, max)} [... ${s.length - max} more characters]`);
 
 /**
  * The fallback summarizer's input: the conversation from `from` to `cut` as text, the earlier summary first.
