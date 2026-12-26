@@ -8,6 +8,11 @@ import { changeFile, textOf, versionOf } from "../common/change-file.js";
 /** Far more than the model is given of it. */
 const MAX_BYTES = 1024 * 1024;
 
+/** Throws for a text that could not be read again. */
+function checkSize(text: string): void {
+  if (Buffer.byteLength(text) > MAX_BYTES) throw new Error("not saved: the text is over 1 MiB");
+}
+
 const tooLong = (file: string): boolean => (fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) > MAX_BYTES;
 
 export interface UserInstructions {
@@ -41,10 +46,11 @@ export function readUserInstructions(home: string, userHome = os.homedir()): Use
 
 /** Put `text` in its place, when it still is what `version` names. Throws as readUserInstructions and changeFile do. */
 export function saveUserInstructions(home: string, text: string, version: string | null, userHome = os.homedir()): UserInstructions {
-  if (Buffer.byteLength(text) > MAX_BYTES) throw new Error("not saved: the text is over 1 MiB");
+  checkSize(text);
   const { file } = readUserInstructions(home, userHome);
   // The byte order mark that some editors look for is no part of the text; it stays.
   const mark = fs.existsSync(file) && fs.readFileSync(file, "utf8").startsWith("\ufeff") ? "\ufeff" : "";
+  checkSize(mark + text);
   changeFile(file, () => mark + text, version);
   return readUserInstructions(home, userHome);
 }

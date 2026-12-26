@@ -388,14 +388,21 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
       if (o.none) return;
       const before = defs.filter((d) => d.source === "user");
       const fresh: HookDef[] = [];
-      // One that is still there stays the same object: the agent of a running task has it.
-      const own = readHooks(userConfigFile(o.home), "user", () => {}).map((now) => {
-        const i = before.findIndex((d) => ownId(d) === ownId(now));
-        if (i < 0) {
+      const now = readHooks(userConfigFile(o.home), "user", () => {});
+      /** The one from before that a hook is: the same object, as the agent of a running task has it. */
+      const was = new Map<HookDef, HookDef>();
+      // Of two equal hooks, one on and one off, each stays as it is where it can: a pass for those that did not change comes first.
+      for (const same of [(a: HookDef, b: HookDef) => (a.enabled === false) === (b.enabled === false), () => true])
+        for (const def of now) {
+          const i = was.has(def) ? -1 : before.findIndex((d) => ownId(d) === ownId(def) && same(d, def));
+          if (i >= 0) was.set(def, before.splice(i, 1)[0]!);
+        }
+      const own = now.map((now) => {
+        const def = was.get(now);
+        if (!def) {
           fresh.push(now);
           return now;
         }
-        const [def] = before.splice(i, 1) as [HookDef];
         if (now.enabled === false) def.enabled = false;
         else delete def.enabled;
         return def;
