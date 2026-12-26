@@ -196,7 +196,6 @@ export const ownId = ({ event, matcher, command, shell, timeout, onFailure, name
     .update(JSON.stringify({ source: "user", event, matcher, command, shell, timeout, onFailure, name }))
     .digest("hex");
 
-
 /**
  * Approvals of a project's hooks ($PURE_HOME/hook-approvals.json) or MCP servers (mcp-approvals.json): hashes by
  * project directory, in a file private to the user.

@@ -384,7 +384,8 @@ same `req`. The events of a task, and its failure, do not.
     `onFailure`, `name`, `enabled`. One that is off stays off when `enabled` is not given.
   - A changed hook has another `id`: go by the reply. When the file no longer has the `id`, it is an `error`, and so it is for a
     hook that could not be used, or that is there already. Nothing is saved then.
-- **`remove_hook`.** Take a hook of your own out of the file. It does not run any more, at once.
+- **`remove_hook`.** Take a hook of your own out of the file. It does not run any more, at once. Two entries in the file that are the same
+  hook have one `id`: `remove_hook` and `enable_hook` count for both, `save_hook` changes the first.
 - **`approve_hooks`.** Approve the project's hooks with these ids, as `/hooks approve` does for all of them: they run from now on,
   and at later starts. **An approval lets a repository's program run as you**, so show the user the whole hook, and send only the
   ids of what was shown. All are refused when one of the hooks or its scripts has changed since. After a change of a script, ask for

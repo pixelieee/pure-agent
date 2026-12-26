@@ -44,6 +44,19 @@ describe("the user's hooks in config.json", () => {
     assert.deepEqual(h.read().hooks.Stop[0].hooks, [entry("b")]);
   });
 
+  test("sent back as it was listed it stays in its place, with the matcher as the file has it", () => {
+    const raw = { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [entry("a"), entry("b")] }] } };
+    const h = home(raw);
+    saveHook(h.dir, { event: "PreToolUse", matcher: "shell", command: "a" }, h.ids()[0]);
+    assert.deepEqual(h.read(), raw);
+  });
+
+  test("of two entries that are the same hook, one is changed", () => {
+    const h = home({ hooks: { Stop: [{ hooks: [entry("a"), entry("a", { enabled: false })] }] } });
+    saveHook(h.dir, { event: "Stop", command: "b" }, h.ids()[0]);
+    assert.deepEqual(h.read().hooks.Stop[0].hooks, [entry("b"), entry("a", { enabled: false })]);
+  });
+
   test("the same hook twice, or in a file that is not as it should be, is refused", () => {
     const h = home({ hooks: { Stop: [{ hooks: [entry("a"), entry("b")] }] } });
     const before = h.read();
