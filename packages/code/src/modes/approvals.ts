@@ -123,6 +123,17 @@ export class Approvals {
     for (const request of [...this.waiting.values()]) this.decideAgain(request);
   }
 
+  /**
+   * The tools whose names start with `prefix` are gone, and others may come under these names: an "always" for them no longer
+   * counts, and the calls of them that wait are refused.
+   */
+  forgetTools(prefix: string): void {
+    for (const name of [...this.tools]) if (name.startsWith(prefix)) this.tools.delete(name);
+    for (const { id, name } of [...this.waiting.values()])
+      if (name.startsWith(prefix))
+        this.answer(id, { allow: false, reason: "The server of this tool was closed or changed. The user did not decide about the call." });
+  }
+
   /** Refuse every waiting call. */
   denyAll(reason: string): void {
     for (const id of [...this.waiting.keys()]) this.reply(id, { allow: false, reason });
