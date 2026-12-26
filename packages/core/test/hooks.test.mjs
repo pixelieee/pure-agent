@@ -434,7 +434,12 @@ describe("an interrupted run", () => {
     const log = [];
     const ctrl = new AbortController();
     const stopped = tool("look", "read", async () => (ctrl.abort(), "seen"));
-    const agent = new Agent({ client: oneTurn(toolUse("t1", "look", { path: "a" })), tools: [stopped], hooks: [ran("PostToolUse", log)], system: "s" });
+    const agent = new Agent({
+      client: oneTurn(toolUse("t1", "look", { path: "a" })),
+      tools: [stopped],
+      hooks: [ran("PostToolUse", log)],
+      system: "s",
+    });
     assert.equal((await agent.run("go", { signal: ctrl.signal })).stopReason, "interrupted");
     assert.deepEqual(log, []);
   });
