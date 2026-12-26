@@ -142,7 +142,9 @@ export class Completer {
       const highlight = best.alias ? [] : best.positions.map((p) => p + 1);
       scored.push({ item: { row: { label, description, highlight }, insert: `/${c.name}` }, score: best.score, i });
     });
-    if (query) scored.sort((a, b) => b.score - a.score || a.i - b.i);
+    // A name that is typed in full comes first, also before one that differs in capitals only.
+    const typed = (s: { item: Item }) => Number(s.item.insert === `/${query}`);
+    if (query) scored.sort((a, b) => typed(b) - typed(a) || b.score - a.score || a.i - b.i);
     return scored.map((s) => s.item);
   }
 

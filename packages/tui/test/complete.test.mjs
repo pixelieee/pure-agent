@@ -121,6 +121,7 @@ describe("tui slash menu", () => {
   test("a name may have a colon: the part after it narrows too, and a path opens no menu", () => {
     const commands = [
       { name: "skills", description: "list them" },
+      { name: "skill:Deploy", description: "Not this one" },
       { name: "skill:deploy", description: "Ship it" },
       { name: "skill:großes.ding", description: "Other" },
     ];
@@ -143,9 +144,9 @@ describe("tui slash menu", () => {
             )
         : null;
     };
-    assert.deepEqual(type("/sk").sort(), ["/skill:deploy", "/skill:großes.ding", "/skills"]);
-    assert.deepEqual(type("/skill:").sort(), ["/skill:deploy", "/skill:großes.ding"]);
-    assert.deepEqual(type("/skill:dep"), ["/skill:deploy"]);
+    assert.deepEqual(type("/sk").sort(), ["/skill:Deploy", "/skill:deploy", "/skill:großes.ding", "/skills"]);
+    assert.deepEqual(type("/skill:").sort(), ["/skill:Deploy", "/skill:deploy", "/skill:großes.ding"]);
+    assert.deepEqual(type("/skill:deploy"), ["/skill:deploy", "/skill:Deploy"]);
     menu.handle({ kind: "key", name: "tab", ctrl: false, alt: false, shift: false });
     assert.equal(editor.text, "/skill:deploy ");
     assert.deepEqual([type("/src/a"), type("/skill:a/b"), type("/skill:deploy now")], [null, null, null]);
