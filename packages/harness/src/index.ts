@@ -4,7 +4,19 @@
 
 // The agent, and what a run takes and gives.
 export { Agent } from "@pure-agent/core";
-export type { AgentEvent, AgentOptions, Envelope, Input, LiveEvent, LogEvent, Run, RunResult, StopReason, StreamOptions } from "@pure-agent/core";
+export type {
+  AgentEvent,
+  AgentOptions,
+  AsideResult,
+  Envelope,
+  Input,
+  LiveEvent,
+  LogEvent,
+  Run,
+  RunResult,
+  StopReason,
+  StreamOptions,
+} from "@pure-agent/core";
 
 // Models.
 export {
@@ -16,8 +28,21 @@ export {
   ProviderError,
   ResponsesProvider,
 } from "@pure-agent/ai";
-export type { Provider, ProviderName, ModelEvent, ModelInfo, ModelMessage, ModelRequest, SampleContext } from "@pure-agent/ai";
-export type { Content, ContentBlock, Effort, ImageBlock, JSONSchema, Message, TextBlock, Usage } from "@pure-agent/ai";
+export type {
+  AnthropicProviderOptions,
+  BuiltinProvider,
+  ChatProviderOptions,
+  CustomProviders,
+  ModelEvent,
+  ModelInfo,
+  ModelMessage,
+  ModelRequest,
+  Provider,
+  ProviderName,
+  ResponsesProviderOptions,
+  SampleContext,
+} from "@pure-agent/ai";
+export type { Content, ContentBlock, Effort, ImageBlock, JSONSchema, Message, TextBlock, ToolDefinition, Usage } from "@pure-agent/ai";
 
 // Tools: the built-in ones, sets of them, and what your own needs.
 export { allTools, coreTools, edit, glob, grep, ls, outputText, read, readOnlyTools, shell, ToolError, write } from "@pure-agent/core";
@@ -38,9 +63,13 @@ export type {
   Background,
   BackgroundReport,
   CompactionOptions,
+  CompactionRecord,
+  ContextUsage,
   DeferredEntry,
   DeferredTools,
+  InstructionFile,
   InstructionLoader,
+  Instructions,
   Skill,
 } from "@pure-agent/core";
 

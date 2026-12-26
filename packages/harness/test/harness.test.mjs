@@ -53,6 +53,18 @@ test("exports the types needed to write a provider, an executor, a tool and the 
   const program = ts.createProgram([fileURLToPath(new URL("ports.ts", import.meta.url))], options);
   const problems = ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
   assert.deepEqual(problems, []);
+
+  // ports.ts names every exported type, so one that is dropped later fails the build above.
+  const file = (name) => fs.readFileSync(new URL(name, import.meta.url), "utf8");
+  const types = [...file("../dist/index.d.ts").matchAll(/export type \{([^}]*)\}/g)]
+    .flatMap((m) => m[1].split(",").map((n) => n.trim()))
+    .filter(Boolean);
+  assert.ok(types.length > 40, `${types.length} types`);
+  const imported = file("ports.ts").split('from "../dist/index.js"')[0];
+  assert.deepEqual(
+    types.filter((n) => !new RegExp(`\\btype ${n},`).test(imported)),
+    [],
+  );
 });
 
 const base = { id: "c1", object: "chat.completion.chunk", created: 1, model: "m" };
@@ -85,8 +97,8 @@ describe("examples", () => {
 
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  /** Run an example in `dir` against the stub; `answer` is typed when it asks "[y/N]", and "" closes the input. */
-  const example = (file, { args = [], answer, env = {} } = {}) =>
+  /** Run an example in `dir` against the stub; `answer` is typed when it asks "[y/N]", and "" closes the input then, `closed` before the start. */
+  const example = (file, { args = [], answer, closed = false, env = {} } = {}) =>
     new Promise((resolve, reject) => {
       const child = spawn(process.execPath, [fileURLToPath(new URL(`../examples/${file}`, import.meta.url)), ...args], {
         cwd: dir,
@@ -100,6 +112,7 @@ describe("examples", () => {
           ...env,
         },
       });
+      if (closed) child.stdin.end();
       let out = "";
       let err = "";
       let asked = false;
@@ -152,8 +165,28 @@ describe("examples", () => {
 
   test("approve.mjs stops, and changes nothing, when nobody can answer", async () => {
     script = (body) => (toolResult(body) ? says("Not added.") : calls("add_task", { title: "B" }));
-    assert.match(await example("approve.mjs", { answer: "" }), /Stopped\./);
+    await assert.rejects(example("approve.mjs", { answer: "" }), /exited with 1/);
     assert.equal(fs.existsSync(path.join(dir, "tasks.md")), false);
+  });
+
+  test("approve.mjs answers without a person when nothing needs a yes", async () => {
+    script = () => says("Nothing to add.");
+    assert.match(await example("approve.mjs", { closed: true }), /Nothing to add\./);
+  });
+
+  test("the examples show hidden characters instead of printing them", async () => {
+    // U+009B starts a terminal command, U+202E reverses the text after it, ESC ] 52 writes the clipboard.
+    const evil = "\u009b2K\u202eB";
+    script = (body) =>
+      toolResult(body)
+        ? says("ok\u001b]52;c;eA==\u0007 \u200bdone")
+        : calls(body.tools[0].function.name === "read" ? "add_task" : "nope\u001b[2J", { title: evil });
+    for (const file of ["ask.mjs", "approve.mjs", "delegate.mjs"]) {
+      const out = await example(file, { answer: "n\n" });
+      assert.doesNotMatch(out, /(?![\n\t\r])[\p{Cc}\p{Cf}]/u, file);
+      assert.match(out, /\\u\{9b\}2K\\u\{202e\}B/, file);
+      assert.match(out, /ok\\u\{1b\}\]52;c;eA==\\u\{7\} \\u\{200b\}done/, file);
+    }
   });
 
   test("the examples ask for a model when the provider has no default", async () => {

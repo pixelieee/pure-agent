@@ -19,6 +19,9 @@ const addTask = {
   },
 };
 
+/** Text from the model with its hidden characters shown, so it can't redraw the screen or hide part of itself. */
+const visible = (text) => text.replace(/(?![\n\t])[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
+
 const name = process.env.PROVIDER ?? "anthropic"; // or openai, openai-compatible
 const model = process.env.MODEL ?? DEFAULT_MODELS[name];
 if (!model) throw new Error(`set MODEL: ${name} has no default model`);
@@ -33,15 +36,23 @@ const agent = new Agent({
 
 const run = agent.stream(process.argv[2] ?? "Add a task to water the plants.");
 const terminal = createInterface({ input: process.stdin, output: process.stdout });
-// Ctrl+C, Ctrl+D or the end of piped input: nobody can answer any more, so the answer is no and the run stops.
-const closed = new Promise((resolve) => terminal.once("close", () => resolve("")));
-closed.then(() => run.send({ type: "interrupt" }));
+const stop = () => run.send({ type: "interrupt" });
+terminal.on("SIGINT", () => {
+  terminal.close();
+  stop();
+});
+// Ctrl+C, Ctrl+D or the end of piped input: nobody can answer any more, so a change that needs a yes stops the run.
+const closed = new Promise((resolve) => terminal.once("close", resolve));
 for await (const { event } of run) {
   if (event.type !== "approval_request") continue;
-  const typed = terminal.question(`Allow ${event.name} ${JSON.stringify(event.input)}? [y/N] `).catch(() => "");
+  const typed = terminal.question(visible(`Allow ${event.name} ${JSON.stringify(event.input)}? [y/N] `)).catch(() => undefined);
   const answer = await Promise.race([typed, closed]);
-  run.send({ type: "approve", id: event.id, allow: answer.trim().toLowerCase() === "y" });
+  if (answer === undefined) stop();
+  else run.send({ type: "approve", id: event.id, allow: /^y(es)?$/i.test(answer.trim()) });
 }
 const { result, stopReason } = await run.result;
-console.log(stopReason === "interrupted" ? "\nStopped." : result);
 terminal.close();
+if (stopReason === "interrupted") {
+  console.log("\nStopped.");
+  process.exitCode = 1;
+} else console.log(visible(result));

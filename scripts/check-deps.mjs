@@ -63,10 +63,11 @@ export function checkDeps(root) {
         const at = `${rel}:${line}`;
         if (spec.startsWith(SCOPE)) {
           const [target, ...deep] = spec.slice(SCOPE.length).split("/");
-          if (deep.length) problems.push(`${at}: "${spec}" reaches inside ${SCOPE}${target}; import "${SCOPE}${target}"`);
-          else if (target === pkg) problems.push(`${at}: "${spec}" imports its own package; use a relative path`);
+          const name = written === spec ? `${SCOPE}${target}` : "pure-harness";
+          if (deep.length) problems.push(`${at}: "${written}" reaches inside ${name}; import "${name}"`);
+          else if (target === pkg) problems.push(`${at}: "${written}" imports its own package; use a relative path`);
           else if (!allowed[pkg].includes(target))
-            problems.push(`${at}: ${pkg} may not import ${SCOPE}${target} (allowed: ${allowed[pkg].join(", ") || "nothing of ours"})`);
+            problems.push(`${at}: ${pkg} may not import ${name} (allowed: ${allowed[pkg].join(", ") || "nothing of ours"})`);
         } else if (spec.startsWith(".")) {
           const inside = path.relative(path.join(packagesDir, pkg), path.resolve(path.dirname(file), spec));
           if (inside.startsWith("..") || path.isAbsolute(inside))

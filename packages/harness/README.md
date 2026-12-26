@@ -7,7 +7,7 @@ Anthropic, OpenAI and any endpoint that speaks one of their APIs. The code under
 
 ## Install
 
-Not on npm yet. Build the repository (see the [root README](../../README.md#install)), then import `pure-harness` from
+Not on npm yet: until this line is gone, a package of that name there is not a release of this one. Build the repository (see the [root README](../../README.md#install)), then import `pure-harness` from
 inside the workspace. Node.js 20 or later.
 
 ## Example
@@ -76,6 +76,8 @@ const again = new Agent({ provider, model, tools: readOnlyTools, log });
   your own list to give it less.
 - **To approve calls, set `canUseTool`:** `"ask"`, or a function that decides. It is asked for every tool that writes
   or runs something.
+- **What a model says is untrusted text.** It can hold hidden characters that redraw a terminal and make an approval
+  show something other than what will run. The examples make them visible (`visible()`); do the same in your own.
 - **`LocalExecutor` is not a sandbox.** It keeps the file tools inside the working directory, but a shell command can
   reach anything you can. For isolation, implement `Executor` over a container.
 
@@ -96,6 +98,9 @@ This package exports the supported interface and nothing else, and a test holds 
 The types you need to write against them (`AgentOptions`, `Tool`, `Provider`, `Executor`, `Hook`, `RunResult` and so
 on) are exported too. A provider of your own throws `ContextOverflowError` when a request is too long, and the agent
 then compacts the conversation and tries again. The options, events and hooks are described in the [`@pure-agent/core` README](../core#api).
+
+Two things are reachable but not part of the promise: `body()` on the provider classes, and the `Anthropic` client type,
+which follows `@anthropic-ai/sdk`.
 
 Before 1.0 a minor version may change this interface; the [changelog](CHANGELOG.md) says what to do. The packages
 underneath, `@pure-agent/core` and `@pure-agent/ai`, export more, and those extras may change in any release.

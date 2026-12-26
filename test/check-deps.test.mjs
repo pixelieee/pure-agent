@@ -101,9 +101,11 @@ describe("check-deps", () => {
   });
 
   test("knows pure-harness, which has no scope", () => {
-    const root = repo({ "packages/team/src/a.ts": 'import { Agent } from "pure-harness";\n' });
+    const root = repo({ "packages/team/src/a.ts": 'import { Agent } from "pure-harness";\nimport "pure-harness/dist/index.js";\n' });
     try {
-      assert.match(checkDeps(root).join("\n"), /^packages\/team\/src\/a\.ts:1: team may not import @pure-agent\/harness/);
+      const problems = checkDeps(root);
+      assert.match(problems[0], /^packages\/team\/src\/a\.ts:1: team may not import pure-harness /);
+      assert.match(problems[1], /:2: "pure-harness\/dist\/index\.js" reaches inside pure-harness; import "pure-harness"/);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

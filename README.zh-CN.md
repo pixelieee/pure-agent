@@ -49,7 +49,7 @@ pure "explain what src/index.ts exports"
 
 ## 包
 
-`pure` 构建在 `@pure-agent/core` 和 `@pure-agent/ai` 之上。要构建自己的 agent，请用 `pure-harness`：一次导入，两者都有。
+`pure` 构建在 `@pure-agent/core` 和 `@pure-agent/ai` 之上。要构建自己的 agent，请用 `pure-harness`（还没有发布到 npm）：一次导入，两者都有。
 
 | 包 | 说明 |
 |---|---|

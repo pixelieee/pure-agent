@@ -143,7 +143,7 @@ export function checkTag(tag) {
 export function notes(version) {
   const parts = [
     // How to install comes from the workflow: the release asset always, npm only when it publishes there.
-    `Every package is at ${version}. The \`pure\` command is \`@pure-agent/code\`; agents are built with \`pure-harness\`.`,
+    `Every package is at ${version}. The \`pure\` command is \`@pure-agent/code\`; agents are built with \`pure-harness\`, in \`packages/harness\`.`,
   ];
   for (const short of NOTES_ORDER) {
     const p = packages.find((q) => q.dir === `packages/${short}`);
@@ -171,6 +171,23 @@ function published(name, version) {
   return true;
 }
 
+/** The npm accounts that can publish `name`. */
+function maintainers(name) {
+  const out = execFileSync("npm", ["view", name, "maintainers", "--json"], { encoding: "utf8", stdio: "pipe", shell: process.platform === "win32" });
+  return [JSON.parse(out)].flat().map((m) => (typeof m === "string" ? m.split(" ")[0] : m.name));
+}
+
+/**
+ * Stop unless the package on npm called `name` is ours. Only we can publish in the @pure-agent scope; a name outside
+ * it could be someone else's, and skipping their version as "already published" would release theirs as ours.
+ */
+function checkOwner(name) {
+  if (name.startsWith("@pure-agent/")) return;
+  const ours = maintainers("@pure-agent/ai");
+  const theirs = maintainers(name).filter((m) => !ours.includes(m));
+  if (theirs.length) die(`${name} on npm belongs to ${theirs.join(", ")}, who can't publish @pure-agent/ai: not publishing`);
+}
+
 function publish(dryRun) {
   const version = packages[0].pkg.version;
   const problems = checkTag(`v${version}`);
@@ -178,6 +195,7 @@ function publish(dryRun) {
   const tag = version.includes("-") ? "next" : "latest";
   for (const p of publishOrder()) {
     if (!dryRun && published(p.pkg.name, version)) {
+      checkOwner(p.pkg.name);
       console.log(`${p.pkg.name}@${version} is already published`);
       continue;
     }

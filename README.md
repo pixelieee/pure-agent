@@ -54,7 +54,7 @@ The [quickstart](packages/code/docs/quickstart.md) has the details.
 
 ## Packages
 
-`pure` is built on `@pure-agent/core` and `@pure-agent/ai`. To build your own agent, use `pure-harness`, which
+`pure` is built on `@pure-agent/core` and `@pure-agent/ai`. To build your own agent, use `pure-harness` (not on npm yet), which
 gives you both in one import.
 
 | Package | Description |

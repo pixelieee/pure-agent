@@ -49,15 +49,14 @@ and Windows on every pull request.
 
 ## One-time setup
 
-npm is optional. To publish there as well:
+npm is optional. To publish there as well, signed in to npm with two-factor authentication:
 
-- An npm organization `pure-agent`, which owns the `@pure-agent` scope.
-- The name `pure-harness`, which is outside the scope: check that it is free, or owned by the same account, before
-  the first release. A name or token npm refuses stops the release halfway, after `ai` and `core`; run it again
-  once that is fixed.
-- A GitHub environment `release` with a secret `NPM_TOKEN`: a granular npm token that can publish to
-  `@pure-agent` and create `pure-harness`, with a short expiry. Limit the environment to tags `v*`.
-- After the first release, set up [trusted publishing](https://docs.npmjs.com/trusted-publishers) for each
-  package (repository `pixelieee/pure-agent`, workflow `release.yml`, environment `release`), then delete the
-  token.
+- Create the organization `pure-agent`, which owns the `@pure-agent` scope.
+- Take every package name by publishing a placeholder version by hand. Do `pure-harness` first: it is outside the
+  scope, so until then anyone can take it. A release stops if the package on npm belongs to someone else.
+- Set up [trusted publishing](https://docs.npmjs.com/trusted-publishers) on each package: repository
+  `pixelieee/pure-agent`, workflow `release.yml`, environment `release`. The workflow then needs no npm token. Don't make
+  one: npm [ends direct publishing](https://github.blog/changelog/2026-07-08-npm-install-time-security-and-gat-bypass2fa-deprecation/)
+  with tokens that skip two-factor authentication in early 2027.
+- Create the GitHub environment `release` and limit it to tags `v*`.
 - Set the repository variable `NPM_PUBLISH` to `true`.
