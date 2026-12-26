@@ -117,10 +117,10 @@ export class McpHub implements DeferredTools {
     );
   }
 
-  /** Servers whose tools are not listed: still connecting, or failed. One that dropped keeps its last list. */
+  /** Servers whose tools are not listed: connecting for the first time, or failed. One that dropped keeps its last list. */
   unavailable(): readonly { source: string; reason: string }[] {
     return [...this.servers.values()].flatMap((s) =>
-      s.state === "connecting"
+      s.state === "connecting" && !listed(s)
         ? [{ source: `mcp:${s.name}`, reason: "still connecting; its tools will be announced" }]
         : s.state === "failed"
           ? [

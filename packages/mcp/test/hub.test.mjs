@@ -115,6 +115,7 @@ describe("McpHub over HTTP", () => {
       ["mcp__web__add"],
     );
     assert.ok(hub.get("mcp__web__add"));
+    assert.deepEqual(hub.unavailable(), []);
     user.abort();
     await assert.rejects(call, /Cancelled: the user interrupted/);
     assert.deepEqual(web.calls, []);
