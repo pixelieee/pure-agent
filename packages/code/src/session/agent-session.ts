@@ -2,7 +2,6 @@
 // effort) and where the conversation is kept (a saved session under ~/.pure, or a --session file), so switching
 // models, resuming and saving work the same in the TUI, the plain REPL, print, JSON and RPC modes.
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import {
   AnthropicProvider,
@@ -38,7 +37,8 @@ import { cacheKey, readModelCache, writeModelCache, type ModelEntry } from "./mo
 import { cutNotice, settled } from "./saved-log.js";
 import { SideQuestions } from "./side-questions.js";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
-import { SWARM_NOTICE, SWARM_OFF, SWARM_ON, type Swarm } from "./swarm.js";
+import type { Swarm } from "./swarm.js";
+import { type MakeSwarm, SwarmMode } from "./swarm-mode.js";
 
 /** A provider's answer about its models: its list, or the cached one when it gave none. */
 type Answer = { list: ModelEntry[]; failed?: boolean };
@@ -72,8 +72,8 @@ export interface AgentSessionOptions {
    * `exposure: "direct"` that are connected by then (McpHub.directTools). Later ones stay deferred.
    */
   direct?: () => Tool[];
-  /** Makes the swarm for /swarm and --swarm, its workers' logs in `dir`, and the tools the lead gets for it. */
-  swarm?: (dir: string) => { swarm: Swarm; tools: Tool[] };
+  /** Makes the swarm for /swarm, --swarm and --rpc. Absent: the session has no swarm mode. */
+  swarm?: MakeSwarm;
   /** The prompts come from another agent, not a person (a swarm's worker): "/skill:name" in one is plain text. */
   worker?: boolean;
 }
@@ -95,11 +95,7 @@ export class AgentSession {
    * stderr by default; the TUI shows it as a note.
    */
   notify: (text: string) => void = (text) => void process.stderr.write(`pure: ${text}\n`);
-  /** The swarm while swarm mode is on; it lasts until the conversation ends. */
-  swarm?: Swarm;
-  private readonly makeSwarm?: AgentSessionOptions["swarm"];
-  /** The folder of a swarm whose conversation is not saved: removed with the conversation. */
-  private swarmTemp?: string;
+  private readonly swarmMode?: SwarmMode;
   private readonly worker: boolean;
   private readonly base: AgentSessionOptions["agent"];
   private readonly env: Env;
@@ -133,7 +129,7 @@ export class AgentSession {
     };
     this.env = o.env;
     this.direct = o.direct;
-    this.makeSwarm = o.swarm;
+    if (o.swarm) this.swarmMode = new SwarmMode(o.swarm, (text) => this.notify(text));
     this.worker = o.worker === true;
     this.modelCache = o.modelCache;
     this.providers = { ...o.providers };
@@ -174,9 +170,7 @@ export class AgentSession {
 
   /** The same without the save. Returns whether the hooks added something. */
   private async close(reason: string): Promise<boolean> {
-    await this.swarm?.close();
-    if (this.swarmTemp) fs.rmSync(this.swarmTemp, { recursive: true, force: true, maxRetries: 3 });
-    this.swarmTemp = undefined;
+    await this.swarmMode?.close();
     const before = this.agent.log.length;
     await this.agent.end(reason);
     return this.agent.log.length > before;
@@ -206,33 +200,39 @@ export class AgentSession {
    */
   startSwarm(): Swarm {
     if (this.swarm) return this.swarm;
-    if (!this.makeSwarm) throw new Error("this session has no swarm mode");
+    if (!this.swarmMode) throw new Error("this session has no swarm mode");
     this.declareDirect(); // or it would put the plain tools back later
-    const dir = this.file
-      ? `${path.resolve(this.file)}.swarm`
-      : this.id
-        ? path.join(this.store.dir, `${this.id}.swarm`)
-        : (this.swarmTemp = fs.mkdtempSync(path.join(os.tmpdir(), "pure-swarm-")));
-    const { swarm, tools } = this.makeSwarm(dir);
+    const { file, id, store } = this;
+    const { swarm, tools } = this.swarmMode.start(file ? `${path.resolve(file)}.swarm` : id ? path.join(store.dir, `${id}.swarm`) : undefined);
     const own = (this.base.tools ?? coreTools).filter((t) => !tools.some((x) => x.name === t.name));
     this.agent = this.agent.continueWith({ tools: [...own, ...tools], background: swarm });
-    this.agent.notice(SWARM_NOTICE, "swarm");
-    return (this.swarm = swarm);
+    return swarm;
+  }
+
+  /** The swarm while swarm mode is on; it lasts until the conversation ends, or stopSwarm(). */
+  get swarm(): Swarm | undefined {
+    return this.swarmMode?.swarm;
+  }
+
+  /** Whether swarm mode can be turned on: not in a swarm's worker. */
+  get canSwarm(): boolean {
+    return this.swarmMode !== undefined;
+  }
+
+  /**
+   * Turn swarm mode off: the agent gets its own tools back, and the next task tells the model. Not while a task runs.
+   * In a saved conversation the workers keep theirs, for the next startSwarm().
+   */
+  async stopSwarm(): Promise<void> {
+    if (!this.swarmMode?.swarm) return;
+    await this.swarmMode.close();
+    this.swarmMode.off();
+    this.agent = this.agent.continueWith({ tools: this.base.tools ?? coreTools, background: undefined });
   }
 
   /** What the next conversation's agent is made with: without the swarm, when there was one. */
   private withoutSwarm(): Partial<AgentOptions> {
-    if (!this.swarm) return {};
-    this.swarm = undefined;
-    return { tools: this.base.tools ?? coreTools };
-  }
-
-  /** Whether the model still believes in a swarm: the conversation had one, and nothing has said it is off. */
-  private hadSwarm(): boolean {
-    let had = false;
-    for (const e of this.agent.log)
-      if (e.type === "notice" && e.source === "swarm") had = e.content.startsWith(SWARM_ON) || (had && e.content !== SWARM_OFF);
-    return had;
+    return this.swarmMode?.leave() ? { tools: this.base.tools ?? coreTools } : {};
   }
 
   /**
@@ -262,7 +262,8 @@ export class AgentSession {
   stream(content: Content): Run {
     this.declareDirect();
     this.fitAgent();
-    if (!this.swarm && this.hadSwarm()) this.agent.notice(SWARM_OFF, "swarm");
+    const news = this.swarmMode?.notice(this.agent.log);
+    if (news) this.agent.notice(news, "swarm");
     const run = this.agent.stream(this.worker ? content : this.invokeSkill(content));
     this.busy++;
     const over = () => void this.busy--;

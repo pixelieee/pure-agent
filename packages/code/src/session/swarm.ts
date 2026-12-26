@@ -16,7 +16,7 @@ import {
 } from "@pure-agent/core";
 import { quoted } from "../common/quoted.js";
 import type { AgentDef } from "./agents.js";
-import { CHILD_ROOT, startWorker, type WorkerEnd, type WorkerProcess, type WorkerStart } from "./worker.js";
+import { CHILD_ROOT, startWorker, type WorkerEnd, type WorkerMessage, type WorkerProcess, type WorkerStart } from "./worker.js";
 
 export const SWARM_DEFAULTS = { workers: 4 } as const;
 /** A worker that failed this many times in a row is not started again. */
@@ -81,6 +81,8 @@ interface Worker extends WorkerInfo {
   asked: Set<string>;
   /** It was told to stop; it reports once its process has exited. */
   stopping?: boolean;
+  /** The user told it to stop, not the lead. */
+  byUser?: boolean;
   /** Aborts when its process has exited: nobody needs an answer to its questions any more. */
   gone?: AbortController;
 }
@@ -92,6 +94,12 @@ const add = (to: Usage, u: Usage) => {
 const cost = (u: Usage): number => u.inputTokens + u.cacheWriteTokens + u.outputTokens;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const cut = (s: string) => (s.length <= MAX_REPORT ? s : `[cut: the last ${MAX_REPORT} of ${s.length} characters]\n${s.slice(-MAX_REPORT)}`);
+
+/** Whose messages a worker left unread, in the words for the lead. */
+function lastOf(unread: readonly WorkerMessage[]): string {
+  const [user, lead] = [unread.some((m) => m.byUser), unread.some((m) => !m.byUser)];
+  return [...(lead ? ["your last message"] : []), ...(user ? ["the user's last message to it"] : [])].join(" and ");
+}
 
 export class Swarm implements Background {
   private readonly workers = new Map<string, Worker>();
@@ -217,8 +225,7 @@ export class Swarm implements Background {
     if (!message.trim()) throw new ToolError("The message is empty.");
     this.bind(ctx);
     if (w.process) {
-      if (w.stopping) throw new ToolError(`${name} is being stopped. Send this again once its notice has come.`);
-      w.process.steer(message);
+      this.steer(w, { text: message, byUser: false });
       return `Sent. ${name} reads it at its next step.`;
     }
     if (w.failures >= MAX_FAILURES)
@@ -232,10 +239,23 @@ export class Swarm implements Background {
     return `Sent. ${name} goes on from its earlier work; its final message will reach you as a notice.`;
   }
 
-  /** Stop a worker's task. Its conversation is kept. */
-  async stopWorker(name: string): Promise<string> {
+  private steer(w: Worker, message: WorkerMessage): void {
+    if (w.stopping) throw new ToolError(`${w.name} is being stopped. Send this again once its notice has come.`);
+    w.process!.steer(message);
+  }
+
+  /** A message from the user to a worker at work. Only the lead gives new tasks: it has to be there for their reports. */
+  tell(name: string, message: string): void {
+    const w = this.find(name);
+    if (!w.process) throw new ToolError(`${name} is not working. Ask the agent to go on with it.`);
+    this.steer(w, { text: message, byUser: true });
+  }
+
+  /** Stop a worker's task. Its conversation is kept. `byUser`: the lead's report says so, or it might start it again. */
+  async stopWorker(name: string, byUser = false): Promise<string> {
     const w = this.find(name);
     if (!w.process) return `${name} was not working.`;
+    w.byUser ||= byUser;
     const { ended } = w.process;
     this.halt([w]);
     await ended;
@@ -307,12 +327,13 @@ export class Swarm implements Background {
     w.process = process;
     w.state = "working";
     w.stopping = false;
+    w.byUser = false;
     w.gone = new AbortController();
     w.doing = undefined;
     w.tasks++;
     w.now = { turns: 0, usage: zero() };
     this.save(w);
-    this.emit(w, { type: "subagent_start", path: `${this.lead?.agent}/${w.name}`, depth: 1 });
+    this.emit(w, { type: "subagent_start", path: `${this.lead?.agent}/${w.name}`, depth: 1, role: w.role });
     void process.ended.then((end) => this.ended(w, end));
   }
 
@@ -383,7 +404,9 @@ export class Swarm implements Background {
     const how = stopped
       ? this.overBudget
         ? "was stopped: the swarm's token budget is used up"
-        : "was stopped"
+        : w.byUser
+          ? "was stopped by the user"
+          : "was stopped"
       : end.stop === "error"
         ? `failed: ${quoted(end.error ?? "")}`
         : end.stop === "end_turn"
@@ -392,7 +415,7 @@ export class Swarm implements Background {
     const head = `Worker ${w.name} ${how} (${plural(end.turns, "turn")}).`;
     // A message that came as it was finishing: go on with it from the saved conversation.
     const goOn = end.unread.length > 0 && end.stop === "end_turn" && !w.stopping && !this.lead?.signal.aborted && !this.closed && !this.overBudget;
-    const missed = end.unread.length && !goOn ? " It did not read your last message." : "";
+    const missed = end.unread.length && !goOn ? ` It did not read ${lastOf(end.unread)}.` : "";
     const said = end.text ? ` Its last message:\n<report from="${w.name}">\n${quoted(cut(end.text))}\n</report>` : "";
     this.reports.push({
       text: head + missed + said,
@@ -406,9 +429,9 @@ export class Swarm implements Background {
     this.o.note?.(head);
     if (goOn)
       try {
-        this.run(w, end.unread.join("\n\n"));
+        this.run(w, end.unread.map((m) => m.text).join("\n\n"));
       } catch (err) {
-        this.reports.push({ text: `Worker ${w.name} could not go on with your last message: ${(err as Error).message}` });
+        this.reports.push({ text: `Worker ${w.name} could not go on with ${lastOf(end.unread)}: ${(err as Error).message}` });
         w.state = "failed";
       }
     for (const go of [...this.waiters]) go();

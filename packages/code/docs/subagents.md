@@ -53,7 +53,8 @@ path in `agent`, between `subagent_start` and `subagent_end`.
 ## Swarm mode
 
 In swarm mode the main agent leads and gives parts of the task to workers that run beside it. You turn it on, with
-`/swarm <task>` or `pure --swarm "<task>"`; the model never does.
+`/swarm <task>` or `pure --swarm "<task>"`, or as a client of `--rpc` with
+[`set`](json-and-rpc.md#requests); the model never does.
 
 ```
 pure --swarm -y "fix the failing tests, one worker per module"
@@ -70,7 +71,8 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
 - **Workers are processes.** Each is a `pure` of its own, on the session's model and effort, with its own saved
   conversation in `<session>.swarm/` beside the session's log. In a later session on the same conversation
   (`pure -c --swarm`), the lead can still write to them; without `--swarm` it is told that swarm mode is off. With
-  `--no-session` the workers' conversations are in a temporary folder, removed at the end.
+  `--no-session`, or `--rpc` without `--save`, the workers' conversations are in a temporary folder, removed at the end;
+  when pure is killed, the folder stays.
 - **Results come to the lead.** A worker's last message reaches it as a notice. The lead's task stays open while a
   worker is busy. A message you send while the lead only waits reaches it at once.
 - **Approvals come to you**, marked with the worker's name, under the same mode, `--allow` and "always" answers as

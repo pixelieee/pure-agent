@@ -723,7 +723,7 @@ export class Agent {
           worker.parentScope = { depth, maxDepth, limiter };
           const run = worker.stream(task, { signal: ctx.signal, path });
           detach = ctx.attach((input) => run.send(input));
-          event({ type: "subagent_start", path, depth });
+          event({ type: "subagent_start", path, depth, role: opts.name });
           // What the run has used so far, its own sub-agents' included: what a failed run still cost.
           const spent = emptyUsage();
           let r: RunResult;
