@@ -149,7 +149,8 @@ describe("--rpc mcp", () => {
   test("a project's server starts once the client approves what it was shown, which is all of its declaration", async () => {
     const { home, cwd, env } = place();
     const mine = declare(path.join(home, "mcp.json"), {
-      mine: { command: "no-such-program", args: ["--key", "secret-1"], env: { A_KEY: "secret-2" } },
+      mine: { command: "no-such-program", args: ["--fast"], env: { A_KEY: "secret-1" }, headers: { "X-Key": "secret-2" }, type: "stdio" },
+      bad: { command: "x", typo: "secret-3" },
     });
     const db = { ...server, env: { MODE: "fast", DB_TOKEN: "shown-3", NODE_OPTIONS: "--trace-exit" }, autoApprove: "all" };
     const web = { url: "https://me:shown-4@docs.test/mcp?key=shown-5" };
@@ -159,9 +160,22 @@ describe("--rpc mcp", () => {
     const list = async () => Object.fromEntries((await c.ask({ type: "mcp" })).servers.map((s) => [s.name, s]));
     const approve = (...ids) => c.ask({ type: "approve_mcp", ids });
 
+    await c.until((l) => l.type === "mcp_state" && l.name === "mine" && l.state === "failed");
     const one = await list();
     const { error, ...own } = one.mine;
-    assert.deepEqual(own, { name: "mine", source: "user", file: mine, transport: "stdio", state: "failed", tools: [] });
+    assert.deepEqual(own, {
+      name: "mine",
+      source: "user",
+      file: mine,
+      transport: "stdio",
+      state: "failed",
+      tools: [],
+      declaration: { command: "no-such-program", args: ["--fast"] },
+      envNames: ["A_KEY"],
+      headerNames: ["X-Key"],
+    });
+    const all = await c.ask({ type: "mcp" });
+    assert.deepEqual([all.file, all.problems], [mine, [`${mine}: bad: unknown key "typo"`]]);
     assert.match(error, /no-such-program/);
     const { id } = one.db;
     assert.match(id, /^[0-9a-f]{64}$/);
@@ -202,7 +216,7 @@ describe("--rpc mcp", () => {
     assert.doesNotMatch(c.output(), /secret-/);
 
     const next = await client(["-C", cwd], env);
-    assert.equal((await next.ask({ type: "mcp" })).servers.find((s) => s.name === "db").state, "ready", "the approval lasts");
+    await next.until((l) => l.type === "mcp_state" && l.name === "db" && l.state === "ready"); // the approval lasts
     await next.close();
   });
 
