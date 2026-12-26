@@ -16,6 +16,7 @@ Node 20 or later. Run everything from the repository root.
 | One test by name | `node --test --test-name-pattern="Shift\+Enter" packages/tui/test/editor.test.mjs` |
 | Run pure on a real model (about a minute; uses your provider and key) | `npm run test:live` |
 | Check the dependency rule | `node scripts/check-deps.mjs` |
+| Check for leftovers | `node scripts/check-leftovers.mjs` |
 | Check action and image pins | `node scripts/check-pins.mjs` |
 | Run Pure Code from source | `node packages/code/dist/main.js` |
 
@@ -37,6 +38,15 @@ code                ← core, ai, tui, mcp
   which provider a user picked. `tui` knows nothing about agents or models.
 - Only `code` reads `process.argv`, the user's settings files or the terminal.
 - `scripts/check-deps.mjs` enforces this in CI, reading the table in ARCHITECTURE.md.
+
+## Nothing left behind
+
+- **A replacement deletes what it replaces**, in the same pull request: code, options, tests, docs. Git keeps the old version.
+- **No compatibility code for what never shipped.** Until a release has it, change the format and delete the old one.
+- **Docs describe what is, not what was.** Rewrite the page; no second version beside it. History goes in the changelog.
+- **Look before you add.** Search the package for a helper that already does it.
+- `scripts/check-leftovers.mjs` enforces part of this in CI: unreached files, unused exports, files over 600 lines, dead links
+  and names in the docs. `agent.ts` and `app.ts` were longer when the limit came; they may only shrink.
 
 ## Code style
 
