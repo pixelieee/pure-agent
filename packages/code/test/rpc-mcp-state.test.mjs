@@ -6,11 +6,11 @@ import { test } from "node:test";
 import { api, client, root, tmp } from "./cli-harness.mjs";
 
 const fixture = path.join(root, "packages/mcp/test/fixtures/server.mjs");
-/** A home whose mcp.json declares these servers, and an empty directory to work in. */
+/** A home whose mcp.json declares these servers, and an empty directory to work in. Tasks wait for them as long as it takes. */
 function place(mcpServers) {
   const [home, cwd] = [tmp(), tmp()];
   fs.writeFileSync(path.join(home, "mcp.json"), JSON.stringify({ mcpServers }));
-  return { cwd, env: { PURE_HOME: home } };
+  return { cwd, env: { PURE_HOME: home, PURE_MCP_WAIT: "3600" } };
 }
 /** A server that answers nothing until there is a file `gate` in `cwd`. */
 function gated(cwd) {
@@ -58,12 +58,13 @@ test("`ready` comes before the servers answer, a line tells each change, and the
   assert.doesNotMatch(c.output(), /secret-1/);
 });
 
-test("a task that waits for a server can be interrupted, and takes messages", async () => {
+test("a task that waits for a server can be interrupted, and takes messages; the next one still gets the direct tools", async () => {
   const { cwd, env } = place({});
   const slow = gated(cwd);
-  fs.writeFileSync(path.join(env.PURE_HOME, "mcp.json"), JSON.stringify({ mcpServers: { slow: slow.server } }));
+  fs.writeFileSync(path.join(env.PURE_HOME, "mcp.json"), JSON.stringify({ mcpServers: { slow: { ...slow.server, exposure: "direct" } } }));
   const asked = [];
-  api.reply = (body) => (asked.push(JSON.stringify(body.messages)), { text: "ok" });
+  const tools = [];
+  api.reply = (body) => (asked.push(JSON.stringify(body.messages)), tools.push(body.tools.map((t) => t.name)), { text: "ok" });
   const c = await client(["-C", cwd], env);
   c.send({ type: "prompt", content: "one" });
   c.send({ type: "interrupt" });
@@ -75,5 +76,39 @@ test("a task that waits for a server can be interrupted, and takes messages", as
   slow.open();
   await c.event("done");
   assert.match(asked[0], /two.*three/);
+  assert.ok(tools[0].includes("mcp__slow__echo"));
+  await c.close();
+});
+
+test("a task goes on without a server that takes longer than PURE_MCP_WAIT; its tools are announced later", async () => {
+  const { cwd, env } = place({});
+  const slow = gated(cwd);
+  fs.writeFileSync(path.join(env.PURE_HOME, "mcp.json"), JSON.stringify({ mcpServers: { slow: { ...slow.server, exposure: "direct" } } }));
+  const asked = [];
+  api.reply = (body) => (asked.push(JSON.stringify(body)), { text: "ok" });
+  const c = await client(["-C", cwd], { ...env, PURE_MCP_WAIT: "0" });
+  await c.run("one");
+  assert.deepEqual(states(c, "slow"), ["connecting"]);
+  assert.doesNotMatch(asked[0], /mcp__slow__echo/);
+  slow.open();
+  await c.until((l) => l.type === "mcp_state" && l.state === "ready");
+  await c.run("two");
+  const { tools, messages } = JSON.parse(asked[1]);
+  assert.match(JSON.stringify(messages), /mcp__slow__echo/);
+  assert.equal(
+    tools.some((t) => t.name === "mcp__slow__echo"),
+    false,
+    "deferred: the model has answered without it",
+  );
+  await c.close();
+});
+
+test("an unknown skill is said at once, not after the wait", async () => {
+  const { cwd, env } = place({});
+  fs.writeFileSync(path.join(env.PURE_HOME, "mcp.json"), JSON.stringify({ mcpServers: { slow: gated(cwd).server } }));
+  const c = await client(["-C", cwd], env);
+  c.send({ type: "prompt", content: "/skill:nope" });
+  assert.match((await c.until((l) => l.type === "error")).message, /no skill named nope/);
+  assert.deepEqual(states(c, "slow"), ["connecting"]);
   await c.close();
 });

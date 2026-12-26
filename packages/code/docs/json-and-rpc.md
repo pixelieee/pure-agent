@@ -37,7 +37,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `text` | Live | `delta` | A piece of the model's answer |
 | `model_response` | Durable | `message` | The whole model turn, in the Anthropic Messages format (`content`, `stop_reason`, `usage`) |
 | `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
-| `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. Its `tool_result` still holds what the model gets |
+| `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. They stop, and say so, after 1,000,000 characters of one call. Its `tool_result` still holds what the model gets |
 | `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?`, `always?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it; `always`: [what a lasting yes covers](#approvals) |
 | `question_request` | Live | `id`, `questions` | `ask_user` waits for an `answer` (`--rpc` only); `id` is the call's |
 | `hook` | Durable | `event`, `name`, `id`, `block?`, `ask?`, `input?`, `context?`, `failed?` | What a hook did: refused, asked, rewrote the input, added context, or failed |
@@ -119,7 +119,9 @@ or `aside` reply still on its way then has 3 seconds.
 `ready` comes at once: it does not wait for the [MCP servers](mcp.md). How each of them is follows in lines of its own
 ([`mcp_state`](#output)). The first task waits until all have connected or failed, at most until 10 seconds after the start;
 it counts as running meanwhile, so `steer` and `interrupt` work. The tools of a server that connects later are announced to the
-model before its next turn.
+model before its next turn. `PURE_MCP_WAIT` sets another number of seconds.
+A prompt that is interrupted during the wait is not in the conversation: send it again if it still counts. `tools` lacks those of
+servers with `"exposure": "direct"`, which are declared when the first task starts.
 
 `session` is the id of the saved session in use, or `null`. Start with `pure --rpc --save` to have conversations saved
 as the TUI saves them: from the first task on, at each step, and listed by `sessions`. Without `--save`, `--rpc` saves only
@@ -318,8 +320,8 @@ same `req`. The events of a task, and its failure, do not.
     pure would stop, such as a model whose provider has no key. Keys and base URLs are never in the
     reply; `providers` says which are set.
   - `mode` is where the TUI starts. `--rpc` starts in `ask` all the same, so that no file makes it run more unasked: a client
-    that wants your default sends it with `set`. With `"source":"project"` it comes with the repository, which may say `auto`:
-    show it before you use it, or use `user`.
+    that wants your default sends it with `set`. With `"source":"project"` it comes with the repository, and is
+    as strict as yours or stricter.
 - **`save_settings`.** Change fields of `~/.pure/config.json`, by the names above; the reply is `settings` after it. All other
   fields stay, also those that pure does not know. Values are checked as in the file, and when one is refused, none is saved.
   - `null` removes a field, which puts its default back. `"repeatGuard":false` turns the guard off, `null` on again.

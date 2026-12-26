@@ -1,4 +1,5 @@
 import path from "node:path";
+import { endOf, startOf } from "../cut.js";
 import type { DirEntry, Executor } from "../types.js";
 
 /** Path functions matching the executor's platform. */
@@ -10,10 +11,14 @@ export const relPath = (exec: Executor, abs: string) => pathOf(exec).relative(ex
 /** "1 file", "3 files". */
 export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** Keep output within a size the model can use: head and tail, middle omitted. */
-export function truncate(text: string, max = 30_000): string {
+/**
+ * Keep output within a size the model can use: head and tail, middle omitted. `length`: how long the output was, when
+ * `text` is already without a part of its middle.
+ */
+export function truncate(text: string, max = 30_000, length = text.length): string {
   if (text.length <= max) return text;
-  return `${text.slice(0, max * 0.6)}\n\n... [${count(text.length - max, "character")} omitted] ...\n\n${text.slice(-max * 0.4)}`;
+  const [start, end] = [startOf(text, max * 0.6), endOf(text, max * 0.4)];
+  return `${start}\n\n... [${count(length - start.length - end.length, "character")} omitted] ...\n\n${end}`;
 }
 
 export const IGNORED_DIRS = new Set([
