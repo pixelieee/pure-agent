@@ -64,6 +64,15 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
 
   hooks: { run: hooksOf },
 
+  enable_hook: {
+    run(ctx, msg) {
+      const id = required(msg, "id");
+      if (typeof msg.enabled !== "boolean") throw new Error('enable_hook needs "enabled", true or false');
+      ctx.hooks.enable(id, msg.enabled);
+      return hooksOf(ctx);
+    },
+  },
+
   approve_hooks: {
     run(ctx, msg) {
       ctx.hooks.approve(idsOf(msg));

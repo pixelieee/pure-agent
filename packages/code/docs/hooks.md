@@ -51,6 +51,7 @@ Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pu
 | `timeout` | Seconds, 1 to 600. Default 60 |
 | `onFailure` | `continue` (default) ignores a hook that fails; `block` treats a failure as a refusal |
 | `name` | Shown when the hook fails or refuses |
+| `enabled` | `false` turns the hook off; `/hooks` still lists it |
 
 Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` set to it. Programs are looked up on
 PATH only, also by `cmd` and in npm scripts on Windows: write `./tool` (`.\tool` in `cmd`) for one in the project directory.

@@ -15,11 +15,11 @@ export function reloadSkills({ skills, session }: Pick<ModeContext, "session" | 
   session.setSkills(enabledSkills(skills));
 }
 
-/** A hook with all that an approval covers, to show it: `id` and `scripts` are there for a project's, but for one with too much to check. */
+/** A hook, to show it: a project's with the `scripts` that an approval covers, and without an `id` when it names too much to check. */
 export function hookRow({ hooks, session }: Pick<ModeContext, "hooks" | "session">, def: HookDef) {
   const id = hooks.id(def);
-  const scripts = id && hooks.covers(def).map((file) => path.resolve(session.agent.executor.cwd, file));
-  return { ...def, ...(id ? { id, scripts } : {}), status: hooks.status(def) };
+  const scripts = id && def.source === "project" && hooks.covers(def).map((file) => path.resolve(session.agent.executor.cwd, file));
+  return { ...def, ...(id ? { id } : {}), ...(scripts ? { scripts } : {}), status: hooks.status(def) };
 }
 
 /** Where an address leads: written, a host may look like another one (`https://good.example@evil.example`, or its letters). */
