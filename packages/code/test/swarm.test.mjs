@@ -390,7 +390,8 @@ describe("swarm mode", () => {
       { type: "model_response", message: null },
       { type: "model_response", message: { role: "assistant", content: null, usage: {} } },
       { type: "approval_request", id: 42, name: "shell", input: {}, permission: "exec" },
-      { type: "done", stopReason: "end_turn", turns: 1, result: "ok", denied: {} },
+      { type: "done", stopReason: "end_turn", turns: 1, result: "ok", usage: {}, denied: {} },
+      { type: "done", stopReason: "end_turn", turns: 1, result: "ok" },
     ];
     const { swarm, ctx } = setup(`${CHILD} on((m) => {
       if (m.type === "prompt") say(${JSON.stringify(bad)}[Number(m.content)]);

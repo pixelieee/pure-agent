@@ -55,7 +55,10 @@ const zero = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0
 
 /** Whether an event of the child has the ids and the usage that are read from it. A line without an event passes. */
 function complete(event: unknown): boolean {
-  const e = event as { type?: unknown; id?: unknown; message?: { content?: unknown; usage?: unknown } | null; denied?: unknown } | null | undefined;
+  const e = event as
+    | { type?: unknown; id?: unknown; message?: { content?: unknown; usage?: unknown } | null; usage?: unknown; denied?: unknown }
+    | null
+    | undefined;
   const named = (list: unknown, every: (item: { type?: unknown }) => boolean) =>
     Array.isArray(list) && list.every((i) => i && typeof i === "object" && (!every(i) || typeof i.id === "string"));
   switch (e?.type) {
@@ -69,7 +72,7 @@ function complete(event: unknown): boolean {
     case "model_response":
       return !!e.message?.usage && typeof e.message.usage === "object" && named(e.message.content, (b) => b.type === "tool_use");
     case "done":
-      return e.denied === undefined || named(e.denied, () => true);
+      return !!e.usage && typeof e.usage === "object" && (e.denied === undefined || named(e.denied, () => true));
     default:
       return true;
   }
