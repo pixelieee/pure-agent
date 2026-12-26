@@ -118,6 +118,7 @@ export class AgentSession {
   agent: Agent;
   providerName: ProviderName;
   readonly providerWhy: string;
+  /** The level asked for; `effortUsed` is what the current model gets. */
   effort: Effort;
   readonly compat: boolean;
   readonly store: SessionStore;
@@ -149,6 +150,10 @@ export class AgentSession {
   private known: ModelEntry[] = [];
   /** Each provider's own answer to the last models() call: its list, or the cached one when it gave none. */
   private asked = new Map<string, Promise<ModelEntry[]>>();
+  /** The providers that failed to answer it. */
+  private failed = new Set<string>();
+  /** The effort the agent was made with. */
+  private sentEffort: Effort;
   /** AgentSessionOptions.direct, until the first task takes it. */
   private direct?: () => Tool[];
 
@@ -166,7 +171,7 @@ export class AgentSession {
     this.providers = { ...o.providers };
     this.providerName = o.provider;
     this.providerWhy = o.providerWhy;
-    this.effort = o.effort;
+    this.effort = this.sentEffort = o.effort;
     this.compat = o.compat;
     this.store = o.store;
     this.file = o.file;
@@ -187,6 +192,11 @@ export class AgentSession {
   /** True when the provider is Anthropic in compatible mode, where effort is not sent. */
   get effortOff(): boolean {
     return this.compat && this.providerName === "anthropic";
+  }
+
+  /** The effort sent: the level asked for, or the nearest one that the lists say the current model takes. */
+  get effortUsed(): Effort {
+    return fitEffort(this.effort, this.modelInfo()?.efforts);
   }
 
   /** Run SessionEnd hooks (at most 1.5 s). Return the save result, or undefined if they added nothing. */
@@ -278,6 +288,7 @@ export class AgentSession {
   /** Start a task on the current agent. The conversation is saved as far as the returned run's events are read. */
   stream(content: Content): Run {
     this.declareDirect();
+    this.fitAgent();
     if (!this.swarm && this.hadSwarm()) this.agent.notice(SWARM_OFF, "swarm");
     const run = this.agent.stream(this.worker ? content : this.invokeSkill(content));
     const { agent } = this;
@@ -310,6 +321,7 @@ export class AgentSession {
 
   async compact(focus?: string): Promise<CompactionRecord> {
     if (!this.agent.log.some((e) => e.type === "model_response")) throw new Error("nothing to compact yet");
+    this.fitAgent();
     const rec = await this.agent.compact(focus?.trim() ? { instructions: focus.trim() } : {});
     this.save();
     return rec;
@@ -414,11 +426,13 @@ export class AgentSession {
     if (this.id) this.newSession();
   }
 
-  /** End and save this conversation, then continue a saved one. Throws when its log cannot be read. */
+  /** End and save this conversation, then continue a saved one. Throws, with nothing changed, when its log cannot be read. */
   async resume(meta: SessionMeta): Promise<void> {
-    const log = this.store.load(meta.id, () => this.notify(cutNotice(`session ${meta.id}`)));
+    this.store.check(meta.id);
     await this.end("resume");
     this.save();
+    // Loaded after the save: loading marks what another pure wrote as seen, and saving this same session would drop it.
+    const log = this.store.load(meta.id, () => this.notify(cutNotice(`session ${meta.id}`)));
     this.agent = this.agent.fork({ ...this.withoutSwarm(), log: (this.pendingReplay = log) });
     [this.id, this.created] = [meta.id, meta.created];
     this.pendingName = null; // it was for the conversation before
@@ -432,8 +446,16 @@ export class AgentSession {
   }
 
   /** The same conversation on another agent, from the next task. */
-  private reconfigure(o: { model?: string; effort?: Effort }): void {
+  private reconfigure(o: { model?: string; provider?: Provider }): void {
     this.agent = this.agent.continueWith(o);
+    this.fitAgent();
+  }
+
+  /** Give the agent the effort to send. Also before a task: the lists may have come since the model was picked. */
+  private fitAgent(): void {
+    if (this.sentEffort === this.effortUsed) return;
+    this.sentEffort = this.effortUsed;
+    this.agent = this.agent.continueWith({ effort: this.sentEffort });
   }
 
   /**
@@ -447,14 +469,14 @@ export class AgentSession {
     if (!fresh && name === this.providerName) return this.reconfigure({ model: this.providerName === "anthropic" ? resolveModel(id) : id });
     // createProvider gives undefined for anthropic: build the Agent's default here, or the fork keeps the old provider.
     const provider = createProvider(name, this.env, this.providers) ?? new AnthropicProvider({ compat: this.compat });
-    this.agent = this.agent.continueWith({ model: name === "anthropic" ? resolveModel(id) : id, provider });
     this.providerName = name;
+    this.reconfigure({ model: name === "anthropic" ? resolveModel(id) : id, provider });
   }
 
   /** Set the effort; a level the model doesn't take becomes the nearest one it does. Returns the level used. */
   setEffort(level: Effort): Effort {
     this.effort = fitEffort(level, this.modelInfo()?.efforts);
-    this.reconfigure({ effort: this.effort });
+    this.fitAgent();
     return this.effort;
   }
 
@@ -496,10 +518,12 @@ export class AgentSession {
    * The models of the current provider, and of OpenAI and the user's own providers when their keys are set, for the model picker and
    * the status line's context share. The lists from the last run come back at once when there are any (a cold
    * list call takes seconds); the providers are asked again in the background either way, once per run, and a
-   * provider that fails to answer keeps its cached list.
+   * provider that fails to answer keeps its cached list. All are asked again when the current provider failed to
+   * answer, or was not among them (after a switch).
    */
   models(): Promise<ModelEntry[]> {
-    if (this.catalog) return this.catalog;
+    if (this.catalog && this.asked.has(this.providerName) && !this.failed.has(this.providerName)) return this.catalog;
+    if (this.catalog) this.catalogGeneration++; // an answer still on its way is for the lists before
     const gen = this.catalogGeneration;
     const temporary = this.hasTemporaryProvider;
     const custom = Object.keys(this.providers ?? {}).filter((n) => hasKey(n, this.env, this.providers));
@@ -509,6 +533,8 @@ export class AgentSession {
     // Each list goes into the cache as it comes. With nothing cached, the picker waits for the current provider's
     // list and then up to 3 s for the others; a slow one still lands in the cache for next time.
     const lists: ModelEntry[][] = names.map((name) => cache[cacheKey(name, this.env, this.providers)] ?? []);
+    const failed = new Set<string>();
+    this.failed = new Set();
     const each = names.map(async (name, i) => {
       const key = cacheKey(name, this.env, this.providers);
       try {
@@ -520,7 +546,7 @@ export class AgentSession {
         cache[key] = list;
         writeModelCache(this.modelCache, cache);
       } catch {
-        // Not answering: its cached list (if any) stays.
+        failed.add(name); // its cached list (if any) stays
       }
     });
     this.asked = new Map(names.map((name, i) => [name, each[i]!.then(() => lists[i]!)]));
@@ -528,6 +554,7 @@ export class AgentSession {
       // Setup finished meanwhile: whoever still waits gets the new lists.
       if (gen !== this.catalogGeneration) return complete ? this.known : this.models();
       this.known = lists.flat();
+      this.failed = failed;
       if (complete) this.catalog = Promise.resolve(this.known);
       return this.known;
     };
@@ -540,10 +567,11 @@ export class AgentSession {
 
   /**
    * One provider's models. Unlike models(), it waits for that provider when the lists at hand have none of its models,
-   * as after its setup, when only other providers' lists are cached. Empty when it gives no list.
+   * as after its setup, when only other providers' lists are cached. Empty when it gives no list. `from`: the lists at
+   * hand, for a caller that has just got them.
    */
-  async modelsOf(provider: string): Promise<ModelEntry[]> {
-    const listed = (await this.models()).filter((m) => m.provider === provider);
+  async modelsOf(provider: string, from?: ModelEntry[]): Promise<ModelEntry[]> {
+    const listed = (from ?? (await this.models())).filter((m) => m.provider === provider);
     const answer = this.asked.get(provider);
     if (listed.length || !answer) return listed;
     const gen = this.catalogGeneration;

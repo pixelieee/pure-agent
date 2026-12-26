@@ -77,15 +77,16 @@ export class SessionStore {
 
   /**
    * Write the log and its sidecar. Files are private to the user (0600 on POSIX). Returns false, and writes
-   * nothing, when the log on disk is not the one this store last read or wrote: someone else saved it since.
+   * nothing, when the log on disk is not the one this store last read or wrote: someone else saved it since. True, and
+   * nothing written, when `log` has nothing new since then: there is nothing to lose.
    * `midTask`: another save follows, so throw rather than write over a file that can't be replaced now, and leave the
    * sidecar as it is once it has this task.
    */
   save(id: string, log: readonly LogEvent[], model: string, created: number, midTask = false): boolean {
     if (!log.length) return true;
-    if (this.changed(id)) return false;
-    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const bytes = Buffer.from(toJSONL(log), "utf8");
+    if (this.changed(id)) return this.seen.get(id)?.hash === fingerprint(bytes).hash;
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     replaceFile(this.file(id), bytes, { mode: 0o600, orInPlace: !midTask });
     this.seen.set(id, fingerprint(bytes));
     if (!this.swept) sweepTemporary(this.dir);
@@ -168,6 +169,11 @@ export class SessionStore {
     if (/^\d{1,3}$/.test(ref)) return all[Number(ref) - 1];
     const hits = all.filter((m) => m.id.startsWith(ref));
     return hits.length === 1 ? hits[0] : all.find((m) => m.id === ref);
+  }
+
+  /** Throws when a session's log cannot be read. Unlike load(), it does not count as reading it. */
+  check(id: string): void {
+    readLog(fs.readFileSync(this.file(id), "utf8"));
   }
 
   /**
