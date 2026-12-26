@@ -260,6 +260,23 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /enter queue for after/, "the box is back, busy");
   });
 
+  test("approval: always answers the other calls that wait and are covered; the rest are still asked", async () => {
+    const t = setup();
+    await t.type("check\r");
+    const run = t.runs[0];
+    run.push(ASK);
+    run.push({ ...ASK, id: "t2", input: { command: "git diff HEAD" } });
+    run.push({ ...ASK, id: "t3", input: { command: "git push" } });
+    await t.screen();
+    await t.type("a");
+    assert.deepEqual(run.sent, [
+      { type: "approve", id: "t1", allow: true },
+      { type: "approve", id: "t2", allow: true },
+    ]);
+    assert.match(await t.screen(), /Run this command\?\n {2}\$ git push/);
+    run.end();
+  });
+
   test("ask_user: the questions replace the input, in plan mode too; a digit answers, esc dismisses", async () => {
     const t = setup();
     await t.type(`${ESC}m`);

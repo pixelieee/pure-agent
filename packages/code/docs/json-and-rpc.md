@@ -38,7 +38,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `model_response` | Durable | `message` | The whole model turn, in the Anthropic Messages format (`content`, `stop_reason`, `usage`) |
 | `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
 | `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. Its `tool_result` still holds what the model gets |
-| `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it |
+| `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?`, `always?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it; `always`: [what a lasting yes covers](#approvals) |
 | `question_request` | Live | `id`, `questions` | `ask_user` waits for an `answer` (`--rpc` only); `id` is the call's |
 | `hook` | Durable | `event`, `name`, `id`, `block?`, `ask?`, `input?`, `context?`, `failed?` | What a hook did: refused, asked, rewrote the input, added context, or failed |
 | `approval` | Durable | `id`, `allow`, `reason?` | The answer, from `--allow`, the mode, or the client |
@@ -132,12 +132,12 @@ its key. Any provider but `anthropic` that is named with `-P`, `-m` or
 |---|---|
 | `{"type":"prompt","content":"..."}` | Start a task. While a task runs, the same as `steer` |
 | `{"type":"steer","content":"..."}` | Add a message to the running task at its next step |
-| `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`. Optional `"reason"` is shown to the model on a denial |
+| `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`. Optional `"reason"` is shown to the model on a denial. With `"always":true` it is a [lasting yes](#approvals), and the reply is `state` |
 | `{"type":"answer","id":"<id>","answers":[["<label>"]]}` | Answer a `question_request`: per question, the chosen labels or typed text (`[]` skips it). Without `answers` the questions are dismissed; optional `"reason"` tells the model why |
 | `{"type":"interrupt"}` | Stop the running task. Queued tools are cancelled, and permission checks that finish after the interrupt do not request approval |
 | A [request](#requests) | Ask about the session or change it: one reply each |
 
-Only the literal `true` approves; any other `allow` value denies. `content` must be a non-empty string.
+Only the literal `true` approves; any other `allow` value denies. `always` counts only as the literal `true`, with `"allow":true`. `content` must be a non-empty string.
 
 `prompt`, `steer` and `aside` may carry pictures: `"images":[{"media_type":"image/png","data":"<base64>"}]`, at most 20,
 each a PNG, JPEG, GIF or WebP of at most 5 MB in base64. `content` may then be missing or empty. The model gets them before the text, and the `user` event has them
@@ -179,9 +179,11 @@ same `req`. The events of a task, and its failure, do not.
     task; a level the model does not take becomes the nearest one it does, as far as the lists read for `models` say what
     it takes. The level you gave comes back with a model that takes it.
   - `mode` is a [permission mode](permissions-and-security.md#permission-modes): `ask`, `accept-edits`, `plan` or `auto`. It
-    counts at once, also for a task that runs. The calls of one model turn are checked together, before the first of them
-    runs: those already let through still run (`interrupt` stops them), and those that have asked still wait for their
-    answer. The mode stays after `open` and `reset`. `--rpc` starts in `ask`, whatever the `mode` setting says. `yolo`
+    counts at once, also for a task that runs. The calls that wait for an answer are decided again, a sub-agent's and a
+    worker's too: what the new mode runs is approved, `plan` refuses all of them, and the rest go on waiting, as do those
+    that a hook or a protected path asks about. An `approval` event says what became of each. The calls of one model
+    turn are checked together, before the first of them runs: those already let through still run (`interrupt` stops
+    them). The mode stays after `open` and `reset`. `--rpc` starts in `ask`, whatever the `mode` setting says. `yolo`
     cannot be set; after `--yolo`, setting any mode puts the protected paths back. What `--allow` covers runs in every mode.
     In `plan` mode the `content` of a task's `user` event is a list of text blocks, with a note about the mode as the last.
   - `swarm` turns [swarm mode](subagents.md#swarm-mode) on, as `/swarm` does, or off, from the next task; the agent is told.
@@ -269,7 +271,7 @@ same `id`. A typical sequence:
 
 ```json
 {"seq":2,"agent":"agent","time":1796974550863,"event":{"type":"tool_call","id":"call_1_0","name":"shell","input":{"command":"echo hi"}}}
-{"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"approval_request","id":"call_1_0","name":"shell","input":{"command":"echo hi"},"permission":"exec"}}
+{"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"approval_request","id":"call_1_0","name":"shell","input":{"command":"echo hi"},"permission":"exec","always":{"kind":"prefix","text":"echo hi"}}}
 ```
 
 ```json
@@ -280,6 +282,25 @@ same `id`. A typical sequence:
 {"seq":4,"agent":"agent","time":1796974550864,"event":{"type":"approval","id":"call_1_0","allow":true}}
 {"seq":5,"agent":"agent","time":1796974551265,"event":{"type":"tool_result","id":"call_1_0","name":"shell","output":"Exit code: 0\n\nstdout:\nhi\r\n","isError":false}}
 ```
+
+**Always.** `"always":true` in the answer approves this call and those like it, as "Yes, always" in the TUI does. The
+`always` of the request says which: `text` is short enough for a button, and `kind` lets you use your own words.
+
+| `kind` | `text` | What is not asked again |
+|---|---|---|
+| `prefix` | `git diff` | Commands that start with `text`, unless they chain or redirect |
+| `exact` | `this exact command` | This command as written. It chains, redirects or starts an interpreter |
+| `edits` | `all edits` | Edits and writes: the mode becomes `accept-edits` |
+| `tool` | `mcp__web__fetch` | Calls of this tool |
+
+```json
+{"type":"approve","id":"call_1_0","allow":true,"always":true,"req":7}
+```
+
+The reply is a `state` line, as the `mode` may have changed. Other calls that wait and are covered, a sub-agent's or a
+worker's too, are approved at once. What was allowed holds until the process ends, also after `open` and `reset`; it is
+not saved, and `plan` mode refuses such calls all the same. A request without `always` has a `reason`: a hook or a
+protected path asks each time. `"always":true` then approves this one call.
 
 ### Questions
 

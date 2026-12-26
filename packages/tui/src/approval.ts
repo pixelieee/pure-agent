@@ -51,6 +51,27 @@ export function ruleAllows(rule: { prefix: string; exact: boolean }, command: st
   return c === rule.prefix || c.startsWith(rule.prefix + " ");
 }
 
+/** What "always" covers for a call. `text` is short enough for a button and reads after "always allow". */
+export type Always =
+  /** Shell commands that start with `text` (see commandPrefix). */
+  | { kind: "prefix"; text: string }
+  /** This shell command, only as written. */
+  | { kind: "exact"; text: string }
+  /** Every edit and write: the accept-edits mode. */
+  | { kind: "edits"; text: string }
+  /** Every call of the tool `text`. */
+  | { kind: "tool"; text: string };
+
+/** What "always" covers for a call that asks; undefined when only a one-time yes is possible, as a hook asks. */
+export function alwaysOf({ name, input, permission, reason }: Omit<ApprovalRequest, "id">): Always | undefined {
+  if (reason) return undefined;
+  if (name === "shell") {
+    const { prefix, exact } = commandPrefix(field(input, "command"));
+    return exact ? { kind: "exact", text: "this exact command" } : { kind: "prefix", text: prefix };
+  }
+  return permission === "write" ? { kind: "edits", text: "all edits" } : { kind: "tool", text: name };
+}
+
 const field = (input: unknown, k: string) => {
   const v = (input as Record<string, unknown> | null)?.[k];
   return typeof v === "string" ? v : "";
@@ -73,13 +94,11 @@ export class ApprovalPrompt {
 
   /** What option 2 allows: `'git diff' this session`, or all edits. */
   get alwaysLabel(): string {
-    const { name, input } = this.request;
-    if (name === "shell") {
-      const r = commandPrefix(field(input, "command"));
-      return r.exact ? "Yes, always for this exact command this session" : `Yes, always for '${safe(r.prefix)}' this session`;
-    }
-    if (this.request.permission === "write") return "Yes, allow all edits this session";
-    return `Yes, always for ${safe(name)} this session`;
+    const always = alwaysOf(this.request);
+    if (!always) return "";
+    const text = safe(always.text);
+    if (always.kind === "edits") return `Yes, allow ${text} this session`;
+    return `Yes, always for ${always.kind === "prefix" ? `'${text}'` : text} this session`;
   }
 
   /** The options, in order: no "always" when a hook asks. */

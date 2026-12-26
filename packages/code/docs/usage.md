@@ -130,6 +130,8 @@ What "always" covers:
 - **An edit or write in `ask` mode:** switches the session to `accept-edits` mode.
 - **Any other tool:** that tool, for the session.
 
+Other calls that wait and are covered run at once, those of sub-agents and workers too.
+
 These rules last until you quit. They are not saved.
 
 ## Questions

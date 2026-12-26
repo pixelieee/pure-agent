@@ -374,7 +374,7 @@ describe("--rpc requests", () => {
     await c.close();
   });
 
-  test("modes: a change during a task counts from its next call; yolo is not offered", async () => {
+  test("modes: a change during a task counts for the call that waits and those after it; yolo is not offered", async () => {
     const cwd = tmp();
     const write = (id) => ({ tool: { id, name: "write", input: { path: `${id}.txt`, content: id } } });
     let n = 0;
@@ -386,11 +386,107 @@ describe("--rpc requests", () => {
     assert.equal((await c.ask({ type: "set", mode: "auto", effort: "low" })).message, "busy");
     assert.equal((await c.ask({ type: "state" })).mode, "ask", "a refused set changes nothing");
     assert.equal((await c.ask({ type: "set", mode: "accept-edits" })).running, true);
-    c.send({ type: "approve", id: "t1", allow: false }); // it had asked already
     await c.event("done");
     assert.equal(c.seen.filter((l) => l.event?.type === "approval_request").length, 1);
-    assert.deepEqual([fs.existsSync(path.join(cwd, "t1.txt")), fs.existsSync(path.join(cwd, "t2.txt"))], [false, true]);
+    assert.deepEqual([fs.existsSync(path.join(cwd, "t1.txt")), fs.existsSync(path.join(cwd, "t2.txt"))], [true, true]);
     await c.close();
+  });
+
+  test("modes: a call that waits is run, refused, or still asked by the mode that is set, a sub-agent's too", async () => {
+    const cwd = tmp();
+    const c = await client(["-C", cwd]);
+    /** A task whose call asks in `ask` mode; then the mode is set. */
+    const wait = async (mode, tool, sub) => {
+      await c.ask({ type: "set", mode: "ask" });
+      const replies = [
+        ...(sub ? [{ tool: { id: "s1", name: "agent", input: { agent: "general", task: "x" } } }] : []),
+        { tool: { id: "t1", ...tool } },
+      ];
+      api.reply = () => replies.shift() ?? { text: "ok" };
+      c.send({ type: "prompt", content: "go" });
+      await c.event("approval_request");
+      await c.ask({ type: "set", mode });
+    };
+    const ended = () => c.until((l) => l.agent === "agent" && l.event?.type === "done");
+    const result = () => c.seen.findLast((l) => l.event?.type === "tool_result" && l.event.id === "t1").event;
+    const write = (file) => ({ name: "write", input: { path: file, content: "x" } });
+
+    await wait("accept-edits", write("sub.txt"), true);
+    await ended();
+    assert.equal(fs.existsSync(path.join(cwd, "sub.txt")), true);
+    await wait("plan", write("no.txt"));
+    await ended();
+    assert.deepEqual([result().isError, result().output], [true, "plan mode: propose the change instead"]);
+    // Both still ask: only this answer ends the task.
+    for (const [mode, tool] of [
+      ["accept-edits", { name: "shell", input: { command: "echo hi" } }],
+      ["auto", write(".git/hooks/pre-commit")],
+    ]) {
+      await wait(mode, tool);
+      c.send({ type: "approve", id: "t1", allow: false, reason: `no in ${mode}` });
+      await ended();
+      assert.equal(result().output, `no in ${mode}`);
+    }
+    await c.close();
+  });
+
+  test("approve always: the request says what it covers, and what it covers is not asked again in this process", async () => {
+    const c = await client(["-C", tmp()]);
+    /** A task that makes this call: what its approval_request offers, and the mode after `answer`; undefined if it did not ask. */
+    const call = async (tool, answer = { allow: false }) => {
+      const replies = [{ tool: { id: "t1", ...tool } }];
+      api.reply = () => replies.shift() ?? { text: "ok" };
+      c.send({ type: "prompt", content: "go" });
+      const { type, always } = await c.event("approval_request", "tool_result");
+      if (type === "approval_request") c.send({ type: "approve", id: "t1", ...answer });
+      const reply = answer.always ? await c.until((l) => l.type === "state") : undefined;
+      await c.event("done");
+      return type === "approval_request" ? { always, mode: reply?.mode } : undefined;
+    };
+    const shell = (command) => ({ name: "shell", input: { command } });
+    const write = (file) => ({ name: "write", input: { path: file, content: "x" } });
+    const always = { allow: true, always: true };
+
+    assert.deepEqual(await call(shell("echo hi"), always), { always: { kind: "prefix", text: "echo hi" }, mode: "ask" });
+    assert.equal(await call(shell("echo hi there")), undefined);
+    assert.deepEqual((await call(shell("echo hi; echo x"))).always, { kind: "exact", text: "this exact command" });
+    // A hook's ask offers no "always", and one sent all the same makes no rule.
+    assert.deepEqual(await call(write(".git/one"), always), { always: undefined, mode: "ask" });
+    assert.deepEqual(await call(write("a.txt"), always), { always: { kind: "edits", text: "all edits" }, mode: "accept-edits" });
+    assert.equal(await call(write("b.txt")), undefined);
+    assert.notEqual(await call(write(".git/two")), undefined);
+    await c.close();
+  });
+
+  test("approve always, and a mode that is set, count for swarm workers that wait", async () => {
+    const cwd = tmp();
+    const isLead = (b) => b.tools.some((t) => t.name === "stop");
+    let command;
+    api.reply = (b) => {
+      const said = JSON.stringify(b.messages);
+      if (!isLead(b)) return b.messages.length === 1 ? { tool: { id: "same", name: "shell", input: { command } } } : { text: "ok" };
+      const next = ["a", "b"].find((name) => !said.includes(`Started ${name}`));
+      return next ? { tool: { id: next, name: "agent", input: { name: next, task: "look" } } } : { text: "ok" };
+    };
+    for (const last of ["always", "mode"]) {
+      command = `echo ${last}`;
+      const c = await client(["-C", cwd, "--swarm"]);
+      c.send({ type: "prompt", content: "go" });
+      const asked = [await c.event("approval_request"), await c.event("approval_request")];
+      assert.deepEqual(asked.map((e) => [e.id, e.always.text]).sort(), [
+        ["a:same", command],
+        ["b:same", command],
+      ]);
+      // One message, and neither waits any more.
+      c.send(last === "always" ? { type: "approve", id: asked[1].id, allow: true, always: true } : { type: "set", mode: "auto" });
+      await c.until((l) => l.agent === "agent" && l.event?.type === "done");
+      const ran = c.seen.filter((l) => l.event?.type === "tool_result" && l.event.id.endsWith(":same"));
+      assert.deepEqual(
+        ran.map((l) => l.event.isError),
+        [false, false],
+      );
+      await c.close();
+    }
   });
 
   test("--save: a conversation started over --rpc is saved at each step, listed, and opened by the next process", async () => {

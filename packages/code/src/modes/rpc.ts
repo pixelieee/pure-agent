@@ -2,7 +2,7 @@
 //   In (one JSON object per line):
 //     {"type":"prompt","content":"..."}   start a task (while busy: same as steer)
 //     {"type":"steer","content":"..."}    add a message at the next turn boundary
-//     {"type":"approve","id":"toolu_…","allow":true}
+//     {"type":"approve","id":"toolu_…","allow":true}   ("always":true remembers it, and has the state as its reply)
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}
 //     state, set, models, sessions, open, rename, reset, providers, setup, aside: requests with one reply each (rpc-requests.ts)
@@ -10,14 +10,15 @@
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, and {"type":"error","message"}.
 import type { ContentBlock } from "@pure-agent/ai";
 import type { Content } from "@pure-agent/core";
+import { alwaysOf } from "@pure-agent/tui";
 import { blocksOf } from "../common/blocks.js";
 import { emit, type ModeContext, needsSetup } from "./context.js";
 import { readLines } from "../common/json-lines.js";
 import { jsonOutput } from "./json.js";
 import { LateMessages } from "./late-messages.js";
-import { decide, taskIn } from "./permission-mode.js";
+import { taskIn } from "./permission-mode.js";
 import { contentOf } from "./rpc-content.js";
-import { requestOf, type RpcMessage } from "./rpc-requests.js";
+import { requestOf, type RpcMessage, stateOf } from "./rpc-requests.js";
 import { runTask } from "./task.js";
 
 const CLOSED = "The client closed its input.";
@@ -25,15 +26,14 @@ const CLOSED = "The client closed its input.";
 const LATE_REPLIES_MS = 3000;
 
 export async function runRpc(ctx: ModeContext): Promise<never> {
-  const { session } = ctx;
-  /** Approval requests still waiting for an answer, and whether the client closed its input. */
-  const pendingApprovals = new Set<string>();
+  const { approvals, session } = ctx;
   /** Questions (ask_user) still waiting for an answer. */
   const pendingQuestions = new Set<string>();
+  /** The client closed its input. */
   let inputClosed = false;
   ctx.askUser = () => (inputClosed ? { dismissed: true, reason: CLOSED } : "client");
-  ctx.approve = (_call, tool, _signal, opts) => {
-    const decision = decide(ctx.permissionMode, tool.permission, opts?.ask);
+  ctx.approve = (call, tool, _signal, opts) => {
+    const decision = approvals.gate(tool.permission, call, opts?.ask);
     if (decision !== "ask" || !inputClosed) return decision;
     // Nobody can approve any more: deny, and end the run instead of letting the model retry.
     ctx.current?.send({ type: "interrupt" });
@@ -43,9 +43,15 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   const out = {
     ...json,
     event: (env: Parameters<typeof json.event>[0]) => {
+      const e = env.event;
+      if (e.type === "approval_request") {
+        const always = alwaysOf(e);
+        emit({ ...env, event: { ...e, ...(always ? { always } : {}) } });
+        return approvals.ask(e);
+      }
       json.event(env);
-      if (env.event.type === "approval_request") pendingApprovals.add(env.event.id);
-      if (env.event.type === "question_request") pendingQuestions.add(env.event.id);
+      if (e.type === "approval") approvals.drop(e.id);
+      if (e.type === "question_request") pendingQuestions.add(e.id);
     },
   };
 
@@ -67,12 +73,16 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     process.stdin.destroy();
   });
   let running: Promise<unknown> | null = null;
-  const begin = (task: Content) => (running = runTask(ctx, task, out).finally(() => (running = null)));
+  const begin = (task: Content) =>
+    (running = runTask(ctx, task, out).finally(() => {
+      approvals.clear();
+      running = null;
+    }));
   /** Give a message to the task, or start one with it when the task has ended meanwhile. */
   const late = new LateMessages((message: ContentBlock[]) => {
     if (ctx.current) ctx.current.send({ type: "steer", content: message });
     else if (inputClosed) return false;
-    else void begin(taskIn(ctx.permissionMode, message));
+    else void begin(taskIn(approvals.mode, message));
     return true;
   });
   /** The requests whose reply waits for the network. */
@@ -120,15 +130,17 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
       }
       if (current) current.send({ type: "steer", content });
       else if (msg.type === "prompt" && needsSetup(ctx)) error("no provider is set up");
-      else if (msg.type === "prompt") void begin(taskIn(ctx.permissionMode, content));
+      else if (msg.type === "prompt") void begin(taskIn(approvals.mode, content));
       else error("nothing is running");
     } else if (msg.type === "approve") {
       if (typeof msg.id !== "string") error('approve needs a string "id"');
       else if (!current) error("nothing is running");
       // Build the input field by field: only a literal true approves.
       else {
-        pendingApprovals.delete(msg.id);
-        current.send({ type: "approve", id: msg.id, allow: msg.allow === true, ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}) });
+        const allow = msg.allow === true;
+        const always = allow && msg.always === true;
+        approvals.answer(msg.id, { allow, always, ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}) });
+        if (always) reply(stateOf(ctx)); // the mode may have changed: "always" for an edit is accept-edits
       }
     } else if (msg.type === "answer") {
       if (typeof msg.id !== "string") error('answer needs a string "id"');
@@ -156,9 +168,8 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   inputClosed = true;
   // A swarm's worker works for its lead: with the lead gone, or done with it, it stops.
   if (ctx.opt.worker) ctx.current?.send({ type: "interrupt" });
-  for (const id of pendingApprovals) ctx.current?.send({ type: "approve", id, allow: false, reason: CLOSED });
+  approvals.denyAll(CLOSED);
   for (const id of pendingQuestions) ctx.current?.send({ type: "answer", id, reason: CLOSED });
-  pendingApprovals.clear();
   pendingQuestions.clear();
   await running;
   await ctx.session.end("exit");

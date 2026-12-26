@@ -53,7 +53,7 @@ function idle(ctx: ModeContext): void {
 }
 
 /** The `state` line: what a client shows around the conversation. */
-function stateOf(ctx: ModeContext) {
+export function stateOf(ctx: ModeContext) {
   const { session } = ctx;
   const model = session.modelInfo();
   const none = needsSetup(ctx);
@@ -62,7 +62,7 @@ function stateOf(ctx: ModeContext) {
     provider: none ? null : session.providerName,
     model: none ? null : session.model,
     effort: session.effortUsed,
-    mode: ctx.permissionMode,
+    mode: ctx.approvals.mode,
     session: session.id,
     title: session.title,
     cwd: session.agent.executor.cwd,
@@ -150,8 +150,8 @@ const workerLine = (swarm: Swarm, name: string) => ({ type: "worker", ...swarm.l
 const REQUESTS: Record<string, RpcRequest> = {
   state: { run: stateOf },
 
-  // For this process only: the user's settings keep their defaults. A mode decides about each call that is checked
-  // after it; core checks the calls of a model turn together, so those let through before still run.
+  // For this process only: the user's settings keep their defaults. A mode decides about the calls that wait for an answer
+  // and those checked after it; core checks the calls of a model turn together, so those let through before still run.
   set: {
     async run(ctx, msg) {
       const model = modelId(msg);
@@ -171,8 +171,9 @@ const REQUESTS: Record<string, RpcRequest> = {
       if (model !== undefined) ctx.session.switchModel(model);
       if (effort !== undefined) ctx.session.setEffort(effort as Effort);
       if (mode) {
-        ctx.permissionMode = mode;
+        ctx.approvals.mode = mode;
         ctx.bypass.on = false; // no mode of --rpc is yolo: after --yolo, protected paths are protected again
+        ctx.approvals.settle();
       }
       if (swarm) ctx.session.startSwarm();
       else if (swarm === false) await ctx.session.stopSwarm();

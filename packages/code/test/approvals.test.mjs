@@ -1,0 +1,106 @@
+// The approvals of a front end (modes/approvals.ts): the gate, the "always" rules, and what they do to calls that wait.
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { Approvals } from "../dist/modes/approvals.js";
+
+const shell = (id, command, more) => ({ type: "approval_request", id, name: "shell", input: { command }, permission: "exec", ...more });
+const write = (id, more) => ({ type: "approval_request", id, name: "write", input: { path: "a", content: "" }, permission: "write", ...more });
+const fetch = (id) => ({ type: "approval_request", id, name: "mcp__web__fetch", input: { url: "x" }, permission: "exec" });
+const yes = (id) => ({ type: "approve", id, allow: true });
+
+/** Approvals with these calls waiting; `sent` has the answers. */
+function setup(requests = [], mode = "ask") {
+  const sent = [];
+  const modes = [];
+  const a = new Approvals(
+    (answer) => sent.push(answer),
+    mode,
+    (m) => modes.push(m),
+  );
+  for (const r of requests) a.ask(r);
+  return { a, sent, modes };
+}
+const gate = (a, r) => a.gate(r.permission, r, r.reason);
+
+describe("approvals", () => {
+  test("a new mode answers the waiting calls once they are settled: runs, still asks, or refuses", () => {
+    const calls = [shell("s", "ls"), write("w"), write("p", { reason: "a protected path" })];
+    const after = (mode) => {
+      const { a, sent } = setup(calls);
+      a.mode = mode;
+      assert.deepEqual(sent, [], "a mode alone answers nothing: Shift+Tab passes through plan mode");
+      a.settle();
+      return [sent, ["s", "w", "p"].filter((id) => a.waits(id))];
+    };
+    assert.deepEqual(after("ask"), [[], ["s", "w", "p"]]);
+    assert.deepEqual(after("accept-edits"), [[yes("w")], ["s", "p"]]);
+    assert.deepEqual(after("auto"), [[yes("s"), yes("w")], ["p"]]);
+    const deny = (id) => ({ type: "approve", id, allow: false, reason: "plan mode: propose the change instead" });
+    assert.deepEqual(after("plan"), [[deny("s"), deny("w"), deny("p")], []]);
+  });
+
+  test("always, a command: its prefix from then on, for the calls that wait too, whoever made them", () => {
+    const { a, sent } = setup([
+      shell("1", "git diff --stat"),
+      shell("w:1", "git diff HEAD"),
+      shell("2", "git push"),
+      shell("3", "git diff; rm -rf x"),
+    ]);
+    a.answer("1", { allow: true, always: true });
+    assert.deepEqual(sent, [yes("1"), yes("w:1")]);
+    assert.deepEqual([a.waits("2"), a.waits("3")], [true, true]);
+    assert.equal(gate(a, shell("4", "git diff a b")), true);
+    assert.equal(gate(a, shell("4", "git diff a > b")), "ask");
+    assert.equal(gate(a, shell("4", "git diff .git/config", { reason: "a hook" })), "ask");
+    a.mode = "plan";
+    assert.equal(typeof gate(a, shell("4", "git diff a b")), "object", "plan mode refuses what a rule covers");
+  });
+
+  test("always, an edit: accept-edits mode; another tool: that tool; a hook's ask: nothing", () => {
+    const edits = setup([write("1"), write("2"), shell("3", "ls")]);
+    edits.a.answer("1", { allow: true, always: true });
+    assert.deepEqual([edits.sent, edits.a.mode, edits.modes], [[yes("1"), yes("2")], "accept-edits", ["accept-edits"]]);
+
+    const tool = setup([fetch("1"), fetch("2"), shell("3", "ls")]);
+    tool.a.answer("1", { allow: true, always: true });
+    assert.deepEqual([tool.sent, tool.a.mode], [[yes("1"), yes("2")], "ask"]);
+    assert.equal(gate(tool.a, fetch("4")), true);
+
+    const hook = setup([write("1", { reason: "a protected path" }), write("2")]);
+    hook.a.answer("1", { allow: true, always: true });
+    assert.deepEqual([hook.sent, hook.a.mode, hook.a.waits("2")], [[yes("1")], "ask", true]);
+  });
+
+  test("a denial, and an answer to a call that does not wait, make no rule", () => {
+    const { a, sent } = setup([shell("1", "ls"), shell("2", "ls")]);
+    a.answer("1", { allow: false, always: true, reason: "no" });
+    a.answer("x", { allow: true, always: true });
+    assert.deepEqual(sent, [{ type: "approve", id: "1", allow: false, reason: "no" }, yes("x")]);
+    assert.equal(gate(a, shell("3", "ls")), "ask");
+  });
+
+  test("a call that asked just before the mode or a rule changed is decided by the new one", () => {
+    const { a, sent } = setup([shell("1", "ls")]);
+    a.answer("1", { allow: true, always: true });
+    a.ask(shell("2", "ls -la"));
+    assert.deepEqual([sent.at(-1), a.waits("2")], [yes("2"), false]);
+  });
+
+  test("what was dropped or belongs to a task that is over gets no answer", () => {
+    const { a, sent } = setup([shell("1", "ls"), shell("2", "ls"), shell("3", "ls")]);
+    a.drop("1");
+    a.denyAll("closed");
+    assert.deepEqual(
+      sent.map((s) => [s.id, s.allow, s.reason]),
+      [
+        ["2", false, "closed"],
+        ["3", false, "closed"],
+      ],
+    );
+    a.ask(shell("4", "ls"));
+    a.clear();
+    a.mode = "auto";
+    a.settle();
+    assert.equal(sent.length, 2);
+  });
+});

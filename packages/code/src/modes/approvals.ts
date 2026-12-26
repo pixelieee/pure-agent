@@ -1,0 +1,108 @@
+// The approvals of one front end: its permission mode, the "always" rules the user has given it, and the calls that wait
+// for an answer. The TUI and --rpc both decide by this, for the agent's own calls, its sub-agents' and its workers'.
+import type { Envelope, Input, Permission, ToolCall } from "@pure-agent/core";
+import { alwaysOf, type ApprovalAnswer, commandPrefix, type Mode, ruleAllows } from "@pure-agent/tui";
+import { decide } from "./permission-mode.js";
+
+/** A call that waits for the user. */
+type Waiting = Extract<Envelope["event"], { type: "approval_request" }>;
+
+/** The command of a shell call; undefined for any other call. */
+const commandOf = (call: Pick<ToolCall, "name" | "input">): string | undefined => {
+  const command = (call.input as { command?: unknown } | null)?.command;
+  return call.name === "shell" && typeof command === "string" ? command : undefined;
+};
+
+/** Mode, rules and waiting calls. The rules hold as long as this object: they are never saved. */
+export class Approvals {
+  #mode: Mode;
+  private readonly rules: ReturnType<typeof commandPrefix>[] = [];
+  private readonly tools = new Set<string>();
+  private readonly waiting = new Map<string, Waiting>();
+
+  /** `send` gives an answer to the running task. `onMode` is called with each new mode, "always" for edits included. */
+  constructor(
+    private readonly send: (answer: Extract<Input, { type: "approve" }>) => void,
+    mode: Mode = "ask",
+    private readonly onMode?: (mode: Mode) => void,
+  ) {
+    this.#mode = mode;
+  }
+
+  get mode(): Mode {
+    return this.#mode;
+  }
+
+  /** The mode for the calls checked from now on. Those that wait stay as they are until `settle`. */
+  set mode(mode: Mode) {
+    this.#mode = mode;
+    this.onMode?.(mode);
+  }
+
+  /**
+   * The gate, for the agent's canUseTool: what the mode says (see decide), but a call that an "always" rule covers runs
+   * where the mode would ask. No rule covers a call that a hook asks about (`hookAsk`).
+   */
+  gate(permission: Permission, call: Pick<ToolCall, "name" | "input">, hookAsk?: string): ReturnType<typeof decide> {
+    const decision = decide(this.#mode, permission, hookAsk);
+    if (decision !== "ask" || hookAsk) return decision;
+    if (this.tools.has(call.name)) return true;
+    const command = commandOf(call);
+    return command !== undefined && this.rules.some((r) => ruleAllows(r, command)) ? true : "ask";
+  }
+
+  /** A call asks. Answered at once when the mode or a rule changed since the gate said "ask"; else it waits. */
+  ask(request: Waiting): void {
+    this.waiting.set(request.id, request);
+    this.decideAgain(request);
+  }
+
+  /** Whether a call still waits for the user. */
+  waits(id: string): boolean {
+    return this.waiting.has(id);
+  }
+
+  /** A call was answered without the user: the agent that asked was stopped. */
+  drop(id: string): void {
+    this.waiting.delete(id);
+  }
+
+  /** The task is over, and nothing of it waits any more. */
+  clear(): void {
+    this.waiting.clear();
+  }
+
+  /** The user's answer to a call. "always" remembers a rule, and answers the other waiting calls that it covers. */
+  answer(id: string, { allow, always, reason }: ApprovalAnswer): void {
+    const request = this.waiting.get(id);
+    this.waiting.delete(id);
+    const remembered = allow && always && request !== undefined && this.remember(request);
+    this.send({ type: "approve", id, allow, ...(reason ? { reason } : {}) });
+    if (remembered) this.settle();
+  }
+
+  /** Decide the waiting calls again, after a change of the mode: what still has to be asked goes on waiting. */
+  settle(): void {
+    for (const request of [...this.waiting.values()]) this.decideAgain(request);
+  }
+
+  /** Refuse every waiting call. */
+  denyAll(reason: string): void {
+    for (const id of [...this.waiting.keys()]) this.answer(id, { allow: false, reason });
+  }
+
+  private decideAgain({ id, name, input, permission, reason }: Waiting): void {
+    const now = this.gate(permission, { name, input }, reason);
+    if (now !== "ask") this.answer(id, now === true ? { allow: true } : { allow: false, reason: now.deny });
+  }
+
+  /** Add the rule that "always" stands for; false when there is none for this call (a hook asked). */
+  private remember(request: Waiting): boolean {
+    const always = alwaysOf(request);
+    if (!always) return false;
+    if (always.kind === "prefix" || always.kind === "exact") this.rules.push(commandPrefix(commandOf(request) ?? ""));
+    else if (always.kind === "edits" && this.#mode === "ask") this.mode = "accept-edits";
+    else this.tools.add(request.name);
+    return true;
+  }
+}
