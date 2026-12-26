@@ -5,7 +5,7 @@ import { EFFORT_LEVELS, fitEffort, type Effort, type ImageBlock, type ModelMessa
 import { contextWindowOf, effortsOf, familyOf, reasoningModel } from "../models/index.js";
 import { imageLead, ownThinking, resultImages, resultTextWithImages, toMessage, type Draft } from "./common.js";
 import { overflowOf, ProviderError } from "./errors.js";
-import { events, json, promptCacheKey, send, warm, type HttpOptions } from "./http.js";
+import { events, forList, json, promptCacheKey, send, warm, type HttpOptions } from "./http.js";
 
 export interface ResponsesProviderOptions extends Omit<HttpOptions, "provider" | "baseURL"> {
   /** Default "openai". */
@@ -231,7 +231,7 @@ export class ResponsesProvider implements Provider {
 
   /** Models from /models, newest first. Only the built-in OpenAI provider filters for text models. */
   async listModels(signal: AbortSignal = new AbortController().signal): Promise<ModelInfo[]> {
-    const res = await send(this.http, "/models", { method: "GET" }, { signal, emit: () => {} });
+    const res = await send(forList(this.http), "/models", { method: "GET" }, { signal, emit: () => {} });
     const body = (await res.json()) as { data?: { id: string; created?: number }[] };
     const other = /audio|realtime|transcribe|tts|image|embedding|moderation|whisper|dall-e|davinci|babbage|search|sora|healthcare|live/;
     const openai = this.name === "openai";

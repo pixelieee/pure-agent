@@ -33,6 +33,9 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Fixed
 
+- A lasting failure is no longer retried by the provider and by the agent loop on top: the provider's retries
+  (`ProviderError.retries`, `timeouts`) count towards the loop's ten. A connection that keeps dropping takes 11 requests instead of
+  44, and an endpoint that never answers 3 instead of 12, each of which waits a minute or two.
 - `edit` in a file that mixes CRLF and LF: a snippet matches whichever ending its lines have, each replaced line keeps
   its own, and an added line ends as the one before it. Before, a snippet from an LF part was not found, or came back
   with CRLF. `edit` no longer changes line endings: new text sent with CRLF gets the file's, and an edit that would

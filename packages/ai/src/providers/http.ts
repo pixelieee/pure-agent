@@ -14,7 +14,10 @@ export interface HttpOptions {
   baseURL: string;
   apiKey?: string;
   headers?: Record<string, string>;
-  /** Retries after a failed connect, 408, 409, 429 or 5xx, before anything streamed. Default 3. */
+  /**
+   * Retries of one request, before anything streamed. Default 10 after a dropped connection, 3 after a 408, 409, 429
+   * or 5xx or a failed connect, 10 in all. After no answer it is 2 at most.
+   */
   maxRetries?: number;
   /** First backoff step; doubles each retry, capped at 8 s, with jitter. Default 500 ms. */
   retryBaseMs?: number;
@@ -163,6 +166,9 @@ function request(
   });
 }
 
+/** The options for a model list. Someone is waiting for it, so a dropped connection is not retried for as long as a turn's. */
+export const forList = (opts: HttpOptions): HttpOptions => ({ ...opts, maxRetries: opts.maxRetries ?? RETRIES.other });
+
 /** Warm-ups in flight, by origin: a request waits for one rather than opening a second cold connection. */
 const warming = new Map<string, Promise<void>>();
 
@@ -272,17 +278,21 @@ async function errorOf(opts: HttpOptions, res: Response, signal: AbortSignal): P
   );
 }
 
-function connectError(opts: HttpOptions, err: unknown): ProviderError {
+function connectError(opts: HttpOptions, err: unknown, before: Before): ProviderError {
   // Sent, then nothing came back: the request was not answered, so sending it again is safe.
   if ((err as { code?: string }).code === "ANSWER_TIMEOUT")
-    return new ProviderError(opts.provider, (err as Error).message, { code: "ANSWER_TIMEOUT", retryable: true });
+    return new ProviderError(opts.provider, (err as Error).message, { code: "ANSWER_TIMEOUT", retryable: true, ...before });
   const cause = (err as { cause?: { code?: string; message?: string } }).cause ?? (err as { code?: string; message?: string });
   const why = cause?.code ?? cause?.message ?? (err instanceof Error ? err.message : String(err));
   const hint =
     !proxyOn && PROXY_VARS.some((v) => process.env[v])
       ? " — a proxy is set (HTTPS_PROXY) but this Node ignores it; run with NODE_USE_ENV_PROXY=1"
       : "";
-  return new ProviderError(opts.provider, `cannot connect (${why})${hint}`, { code: cause?.code, retryable: TRANSIENT.has(cause?.code ?? "") });
+  return new ProviderError(opts.provider, `cannot connect (${why})${hint}`, {
+    code: cause?.code,
+    retryable: TRANSIENT.has(cause?.code ?? ""),
+    ...before,
+  });
 }
 
 /** Connection failures that a busy endpoint or network causes and that clear; not a wrong host or a refused port. */
@@ -291,10 +301,22 @@ const TRANSIENT = new Set(["ECONNRESET", "ETIMEDOUT", "EPIPE", "EAI_AGAIN", "UND
 const retryableStatus = (s: number) => s === 408 || s === 409 || s === 429 || s >= 500;
 
 /**
- * Send a request and return the response once it is OK. Connection failures and retryable statuses are
- * retried with capped, jittered backoff (honouring retry-after up to a minute), and each retry is announced
- * with a `retry` event. Nothing is retried here once a response is accepted. A transient connection failure
- * that outlasts the budget is thrown `retryable`, so the agent loop sends the turn again.
+ * Default retries of one request, by failure. `dropped` (TRANSIENT) rides out about 40 s of a bad network. After a
+ * `timeout` the request has already waited a minute or two. `other`: an error status, or a host that can't be reached.
+ */
+const RETRIES = { dropped: 10, timeout: 2, other: 3 };
+
+/** The retries of a request so far, and how many of them followed no answer: the fields of ProviderError. */
+type Before = { retries: number; timeouts: number };
+/** What it took to get a response, for the errors of its stream. */
+const resent = new WeakMap<Response, Before>();
+
+/**
+ * Send a request and return the response once it is OK. This is the layer that retries a request until a response
+ * is accepted: connection failures and retryable statuses, with capped, jittered backoff (honouring retry-after up to
+ * a minute), each announced with a `retry` event. After that the agent loop is (packages/core/src/retry.ts): it sends
+ * the turn again when the stream breaks off. A `retryable` error says how many retries were made here (`retries`,
+ * `timeouts`), and the loop counts them as its own, so it does not start them over.
  */
 export async function send(
   opts: HttpOptions,
@@ -302,7 +324,8 @@ export async function send(
   init: { method?: string; body?: unknown; warmUp?: boolean },
   ctx: Pick<SampleContext, "signal" | "emit">,
 ): Promise<Response> {
-  const attempts = 1 + (opts.maxRetries ?? 3);
+  const total = opts.maxRetries ?? RETRIES.dropped;
+  const failures = { dropped: 0, timeout: 0, other: 0 };
   const url = new URL(opts.baseURL.replace(/\/+$/, "") + path);
   const headers: Record<string, string> = { accept: "application/json, text/event-stream", ...opts.headers };
   if (opts.apiKey) headers.authorization = `Bearer ${opts.apiKey}`;
@@ -320,25 +343,32 @@ export async function send(
     let res: Response | undefined;
     let failure: ProviderError;
     let wait: number | undefined;
+    const before = { retries: attempt - 1, timeouts: failures.timeout };
     try {
       const body = init.body === undefined ? undefined : JSON.stringify(init.body);
       res = await request(url, { method: init.method ?? "POST", headers, body }, ctx.signal, opts.connectTimeoutMs ?? 30_000, idleTimeout(opts));
     } catch (err) {
       if (ctx.signal.aborted) throw err;
-      failure = connectError(opts, err);
+      failure = connectError(opts, err, before);
     }
     if (res) {
-      if (res.ok) return res;
+      if (res.ok) {
+        resent.set(res, before);
+        return res;
+      }
       failure = await errorOf(opts, res, ctx.signal);
       // A spent quota or a long cool-down won't clear within a retry budget.
       if (!retryableStatus(res.status) || failure.code === "insufficient_quota") throw failure;
       wait = retryAfter(res);
       if (wait !== undefined && wait > 60_000) throw failure;
     }
-    if (attempt >= attempts) throw failure!;
+    const kind = failure!.code === "ANSWER_TIMEOUT" ? "timeout" : failure!.retryable ? "dropped" : "other";
+    const limit = kind === "timeout" ? Math.min(RETRIES.timeout, total) : (opts.maxRetries ?? RETRIES[kind]);
+    const left = Math.min(limit - failures[kind]++, total - (attempt - 1));
+    if (left <= 0) throw failure!;
     const base = Math.min(8000, (opts.retryBaseMs ?? 500) * 2 ** (attempt - 1));
     const delay = wait ?? base * (0.5 + Math.random() / 2);
-    ctx.emit({ type: "retry", reason: `retrying (${attempt + 1}/${attempts}) after ${failure!.message.replace(`${opts.provider}: `, "")}` });
+    ctx.emit({ type: "retry", reason: `retrying (${attempt + 1}/${attempt + left}) after ${failure!.message.replace(`${opts.provider}: `, "")}` });
     await sleep(delay, ctx.signal);
   }
 }
@@ -361,9 +391,11 @@ export async function* events(
   signal: AbortSignal,
   complete?: (done: boolean) => boolean,
 ): AsyncGenerator<SSEEvent> {
+  const before = resent.get(res);
   const end = (done: boolean) => {
     if (signal.aborted) throw signal.reason;
-    if (complete && !complete(done)) throw new ProviderError(opts.provider, "the stream ended before the response was complete", { retryable: true });
+    if (complete && !complete(done))
+      throw new ProviderError(opts.provider, "the stream ended before the response was complete", { retryable: true, ...before });
   };
   if (signal.aborted) {
     res.body?.cancel().catch(() => {});
@@ -388,6 +420,7 @@ export async function* events(
               new ProviderError(opts.provider, `the stream stalled (nothing for ${Math.round(idle / 1000)} s)`, {
                 code: "STREAM_STALLED",
                 retryable: true,
+                ...before,
               }),
             ),
           idle,
@@ -401,7 +434,7 @@ export async function* events(
         if (complete?.(false)) return;
         if (err instanceof ProviderError) throw err;
         const cause = (err as { cause?: { code?: string } }).cause?.code ?? (err instanceof Error ? err.message : String(err));
-        throw new ProviderError(opts.provider, `the stream broke off (${cause})`, { retryable: true });
+        throw new ProviderError(opts.provider, `the stream broke off (${cause})`, { retryable: true, ...before });
       } finally {
         clearTimeout(timer);
       }

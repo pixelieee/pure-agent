@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
 import { describe, test } from "node:test";
-import { ContextOverflowError, ProviderError } from "@pure-agent/ai";
+import { ChatProvider, ContextOverflowError, ProviderError, ResponsesProvider } from "@pure-agent/ai";
 import { events, idleTimeout, send, warm } from "../dist/providers/http.js";
 import { stubServer } from "../../../test/helpers.mjs";
 
@@ -105,6 +105,79 @@ describe("http transport", () => {
       });
     } finally {
       server.close();
+    }
+  });
+
+  test("default retries: ten after dropped connections, two after no answer, and the error says how many", async () => {
+    let n = 0;
+    const drop = net.createServer((socket) => socket.on("error", () => {}).on("data", () => (n++, socket.resetAndDestroy())));
+    const silent = http.createServer(() => n++);
+    for (const [server, retries, o] of [
+      [drop, 10, {}],
+      [silent, 2, { idleTimeoutMs: 50 }],
+      [silent, 1, { idleTimeoutMs: 50, maxRetries: 1 }],
+      [silent, 2, { idleTimeoutMs: 50, maxRetries: 5 }],
+    ]) {
+      n = 0;
+      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const log = [];
+      try {
+        const err = await send(opts(`http://127.0.0.1:${server.address().port}/v1`, o), "/x", { body: {} }, ctx(log)).catch((e) => e);
+        assert.ok(err instanceof ProviderError && err.retryable, String(err));
+        assert.deepEqual([n, log.length, err.retries, err.timeouts], [retries + 1, retries, retries, server === silent ? retries : undefined]);
+        assert.ok(log[0].reason.startsWith(`retrying (2/${retries + 1}) after `), log[0].reason);
+      } finally {
+        server.closeAllConnections?.();
+        await new Promise((resolve) => server.close(resolve));
+      }
+    }
+  });
+
+  test("each kind of failure has its own retries, up to the total; a stream's error says how many it took", async () => {
+    // The connection drops `drops` times, then come `busy` 429s, then a stream that is cut.
+    const run = async (drops, busy) => {
+      let n = 0;
+      const server = http.createServer((req, res) => {
+        n++;
+        if (n <= drops) return req.socket.resetAndDestroy();
+        if (n <= drops + busy) return res.writeHead(429, { "retry-after": "0" }).end("slow");
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write("data: {}\n\n", () => res.destroy());
+      });
+      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const log = [];
+      try {
+        const o = opts(`http://127.0.0.1:${server.address().port}/v1`);
+        const read = async () => collect(o, await send(o, "/x", { body: {} }, ctx(log)));
+        const err = await read().catch((e) => e);
+        return { n, err, log: log.map((e) => /\((.*?)\)/.exec(e.reason)[1]) };
+      } finally {
+        server.closeAllConnections();
+        server.close();
+      }
+    };
+    const ok = await run(5, 3);
+    assert.match(ok.err.message, /the stream broke off/);
+    assert.deepEqual([ok.n, ok.err.retries], [9, 8]);
+    assert.deepEqual(ok.log, ["2/11", "3/11", "4/11", "5/11", "6/11", "7/9", "8/9", "9/9"]);
+    const busy = await run(1, 4);
+    assert.deepEqual([busy.n, busy.err.status, busy.err.retryable], [5, 429, undefined]);
+    const all = await run(9, 3);
+    assert.deepEqual([all.n, all.err.status], [11, 429]);
+  });
+
+  test("a model list is not retried for as long as a turn: three times after a dropped connection", async () => {
+    for (const Provider of [ChatProvider, ResponsesProvider]) {
+      let n = 0;
+      const server = http.createServer((req) => (n++, req.socket.resetAndDestroy()));
+      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+      try {
+        const baseURL = `http://127.0.0.1:${server.address().port}/v1`;
+        await assert.rejects(new Provider({ name: "compat", baseURL, apiKey: "k", retryBaseMs: 1 }).listModels(), /cannot connect \(ECONNRESET\)/);
+        assert.equal(n, 4);
+      } finally {
+        server.close();
+      }
     }
   });
 
@@ -250,7 +323,7 @@ describe("http transport", () => {
       const o = opts(`http://127.0.0.1:${server.address().port}/v1`, { idleTimeoutMs: 300 });
       const res = await send(o, "/x", { body: {} }, ctx(log));
       assert.deepEqual(await res.json(), { ok: true });
-      assert.deepEqual(log, [{ type: "retry", reason: "retrying (2/4) after no answer (nothing for 0 s)" }]);
+      assert.deepEqual(log, [{ type: "retry", reason: "retrying (2/3) after no answer (nothing for 0 s)" }]);
       assert.ok(Date.now() - start < 5000);
       // With no retries left the error says what happened, and the agent loop may send the turn again.
       n = 0;
