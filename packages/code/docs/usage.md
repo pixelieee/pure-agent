@@ -124,11 +124,14 @@ Run this command?
 What "always" covers:
 
 - **A shell command:** commands that start with the same program and subcommand. `git diff --stat`
-  allows `git diff ...`; `ls -la` allows `ls ...`. A command that chains or redirects (`;`, `&&`, `|`,
-  `>`, `$`, backticks and similar) or starts an interpreter (`bash`, `python`, `node`, `npx`, `sudo`,
-  `env` and others) is allowed only exactly as written.
+  allows `git diff ...`; `ls ../x` allows `ls ...`. A command with an option right after the program
+  (`git -C dir status`, `ls -la`), or one that chains or redirects (`;`, `&&`, `|`, `>`, `$`, backticks
+  and similar) or starts an interpreter (`bash`, `python`, `node`, `npx`, `sudo`, `env` and others) is
+  allowed only exactly as written.
 - **An edit or write in `ask` mode:** switches the session to `accept-edits` mode.
 - **Any other tool:** that tool, for the session.
+
+Other calls that wait and are covered run at once, those of sub-agents and workers too.
 
 These rules last until you quit. They are not saved.
 

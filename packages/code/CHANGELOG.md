@@ -15,6 +15,11 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `--rpc` clients can list the hooks and the MCP servers with their tools (`hooks`, `mcp`), approve a project's (`approve_hooks`,
   `approve_mcp`) and connect a server again (`reconnect_mcp`). An approval names what was shown by its hash, and is refused when
   that has changed.
+- `--rpc` clients can approve a call for good, as "Yes, always" in the TUI does: `approve` takes `always`, and
+  `approval_request` says what it would cover.
+- `--rpc`: a mode that is `set` also decides about the calls that wait for an answer.
+- "Yes, always" also answers the other calls that wait and are covered, such as those of a swarm's workers. For a
+  command with an option right after the program (`git -C dir status`) it allows only that command, no longer every `git`.
 - `--rpc` clients can have the model give a conversation a short name, in place of its first prompt: `name`. It is asked only
   then, and never replaces a name that was given.
 - `--rpc` clients can write to a swarm's worker or stop it: `steer_worker`, `stop_worker`.
@@ -44,6 +49,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- In `--json`, `--rpc` and hooks the tool calls of a sub-agent have ids of their own (`#2#call_1_0`). Those of a swarm's
+  worker have them in `--json` and `--rpc` (`docs#1#call_1_0`); take the worker's name from `agent`.
 - `/provider`, the `/model` picker and `/status` say which API format each provider speaks (OpenAI Chat Completions,
   OpenAI Responses, Anthropic Messages). `/provider` adds an endpoint by picking its format first, asks it
   for its models to pick the default one from (it had to be typed), and lists `openai`
@@ -51,11 +58,16 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - On Windows, the `shell` tool runs Git Bash when it is installed, and Windows PowerShell only without it.
 - The `edit` tool takes several replacements in one call (see `@pure-agent/core`); the approval preview shows each
   one, clipped on its own. Hook scripts see `tool_input.edits` in place of `old_text` and `new_text`.
+- The approval prompt shows the whole command, or the whole change of an edit: long lines wrap, and a command that is too long
+  for the window shows its start, its end and how many lines are hidden. The question names the file that a path with `..`
+  comes to. Characters that show nothing are written out (`\u3164`).
 
 ### Fixed
 
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
+- An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
+  it waits.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
 - The effort sent is the one shown: after a switch to a model that does not take the current level, its nearest level was
   shown but the old one was sent. Swarm workers get it too.
