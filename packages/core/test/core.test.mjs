@@ -124,13 +124,10 @@ describe("tools", () => {
   test("a background process left holding the output doesn't hang the call", async () => {
     // The shell exits at once; the process it left behind keeps stdout open.
     const command = ps ? "cmd /c start /b ping -n 15 127.0.0.1" : "(sleep 15 &)";
-    const started = Date.now();
     // Run it outside the test directory: on Windows the survivor would keep that directory locked.
-    const r = await exec.exec(command, { timeoutMs: 10_000, cwd: os.tmpdir() });
-    // Room for a slow start of the shell, and still well before the process ends by itself.
-    assert.ok(Date.now() - started < 12_000, `took ${Date.now() - started} ms`);
+    const r = await exec.exec(command, { cwd: os.tmpdir() });
     assert.equal(r.killed, undefined, "nothing was killed");
-    assert.match(r.stderr, /stopped waiting/);
+    assert.match(r.stderr, /a background process that the command started is still running/);
   });
   test("an already-interrupted call doesn't start the command", async () => {
     const ctrl = new AbortController();

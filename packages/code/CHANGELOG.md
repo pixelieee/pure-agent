@@ -20,6 +20,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `mcp` of `--rpc` has what your own servers run, with only the names of their `env` and `headers`, and what is wrong in the
   files.
 - `--rpc` tells how each MCP server is, at the start and at every change, in `mcp_state` lines.
+- Your own agents (`~/.pure/agents/*.md`) can have a `model`, with its provider, and an `effort`, for sub-agents and for a
+  swarm's workers. In a project's agent files both are ignored with a warning; before, such a file was skipped.
+- The `agents` setting (user file only) gives a built-in agent, or one of your own, a `model` and an `effort` by name.
 - `--rpc` clients can compact the conversation, as `/compact` does: `compact`, with an optional `focus`.
 - `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own
   beside it, and `save_settings` changes single fields of `~/.pure/config.json`. It takes only values that pure starts with.
@@ -44,7 +47,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   opened again. A worker has a `title`, a few words of the lead on its task, also in `subagent_start`.
 - `--rpc` clients can write to a swarm's worker or stop it: `steer_worker`, `stop_worker`.
 - `--rpc` clients can turn swarm mode on and off with `set` (`swarm`), and `state` says whether it is on.
-- `user` events of a swarm's worker say who wrote a message to it: `by` is `user` or `lead`.
+- `user` events with a message to a swarm's worker at work (`steer`) say who wrote it: `by` is `user` or `lead`.
 - `subagent_start` events have the `role` of the sub-agent or worker.
 - `--rpc`: `prompt`, `steer` and `aside` take pictures (`images`).
 - `--rpc --checklist` gives the model a `checklist` tool, so that a client can show the steps of a task and how far each is.
@@ -123,6 +126,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- An agent's file that can't be read is skipped with a warning.
 - Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.
 - A saved provider that can't be used, as its key is not set or its name is unknown, is said so at the start. `/status` says
   `settings` when the saved provider was chosen, not `PURE_PROVIDER`.
@@ -137,6 +141,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A command that prints without end (`yes`) no longer crashes pure after a few seconds. The live output of a command, also in
   `--json` and `--rpc`, stops after a million characters.
 - The error of an MCP server has marks such as `<args[1]>` in place of the values that its declaration gives.
+- `server &` in a command no longer holds the task up until the timeout, two minutes by default. The server
+  keeps running while pure does; once pure has ended, it ends at the next line that it prints, unless its output goes to a file.
 - A server that is busy or fails for a moment no longer ends the task on OpenAI-style endpoints: pure sends the turn again also when the error comes inside the stream, and up to 10 times instead of 3 (about 40 seconds).
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
@@ -148,7 +154,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - When a swarm's worker fails or is stopped, the lead is told which files it had changed and what it said last. Before, a
   failed one left only its error.
 - What the user tells a swarm's worker (`steer_worker`) reaches the lead with the worker's report. Before, the lead did not
-  learn of it, and could undo what the worker had done.
+  learn of it, and could undo what the worker had done. When a worker finishes and goes on with a message that it had not
+  read, its report says so.
 - A swarm worker that ends with an error after its last message, as when it can't save its conversation, counts as failed;
   the lead still gets that message. The ids of its calls are the same in every event of `--json` and `--rpc`.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.

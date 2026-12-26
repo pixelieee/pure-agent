@@ -17,7 +17,7 @@ import { quoted } from "../common/quoted.js";
 import type { AgentDef } from "./agents.js";
 import { earlierWorkers } from "./swarm-earlier.js";
 import { WORKER_NAME, WorkerFiles, type WorkerInfo } from "./swarm-files.js";
-import { ChangedFiles, lastOf, workerReport } from "./swarm-report.js";
+import { ChangedFiles, cantGoOn, workerReport } from "./swarm-report.js";
 import { Activity } from "./worker-activity.js";
 import { CHILD_ROOT, startWorker, type WorkerEnd, type WorkerMessage, type WorkerProcess, type WorkerStart } from "./worker.js";
 
@@ -455,8 +455,10 @@ export class Swarm implements Background {
     const head = `Worker ${w.name} ${how} (${plural(end.turns, "turn")}).`;
     // A message that came as it was finishing: go on with it from the saved conversation.
     const goOn = end.unread.length > 0 && end.stop === "end_turn" && !w.stopping && !this.lead?.signal.aborted && !this.closed && !this.overBudget;
+    // What the user wrote and it goes on with stays in `told`, for the report of that task.
+    const later = goOn ? end.unread.filter((m) => m.byUser).length : 0;
     this.reports.push({
-      text: workerReport(w.name, head, end, w.changed, w.told.splice(0), goOn ? [] : end.unread),
+      text: workerReport(w.name, head, end, w.changed, w.told.splice(0, w.told.length - later), goOn),
       child: {
         path: `${this.lead?.agent}/${w.name}`,
         usage: end.usage,
@@ -469,7 +471,7 @@ export class Swarm implements Background {
       try {
         this.run(w, end.unread.map((m) => m.text).join("\n\n"));
       } catch (err) {
-        this.reports.push({ text: `Worker ${w.name} could not go on with ${lastOf(end.unread)}: ${(err as Error).message}` });
+        this.reports.push({ text: cantGoOn(w.name, end.unread, w.told.splice(0), (err as Error).message) });
         w.state = "failed";
       }
     this.wake();
