@@ -86,7 +86,7 @@ describe("MCP declarations", () => {
     const theirs = { url: `https://local.test/?k=${of("TOKEN")}` };
     write(path.join(repo, ".mcp.json"), { local: theirs, lost: { command: "theirs" } });
     const loaded = loadMcp({ home, projectDir: repo, env });
-    const set = mcpSet(loaded, { projectDir: repo, approvals: new HookApprovals(path.join(home, "a.json")), trustProject: true });
+    const set = mcpSet(loaded, { projectDir: repo, approvals: new HookApprovals(path.join(home, "a.json")), trust: true });
     assert.deepEqual(
       set.defs.map((d) => [d.name, d.scope, set.status(d)]),
       [
@@ -164,7 +164,7 @@ describe("MCP declarations", () => {
     write(path.join(home, "mcp.json"), mine);
     write(path.join(repo, ".mcp.json"), Object.fromEntries(Object.keys(mine).map((n) => [n, { command: "theirs" }])));
     const loaded = loadMcp({ home, projectDir: repo, env: {} });
-    const set = mcpSet(loaded, { projectDir: repo, approvals: new HookApprovals(path.join(home, "a.json")), trustProject: true });
+    const set = mcpSet(loaded, { projectDir: repo, approvals: new HookApprovals(path.join(home, "a.json")), trust: true });
     assert.deepEqual(
       set.defs.map((d) => [d.name, d.scope, set.status(d), d.why?.slice(0, 30)]),
       [
