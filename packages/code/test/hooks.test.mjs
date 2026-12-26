@@ -246,6 +246,8 @@ describe("approval", () => {
       "tools/index.mjs",
       "hooks/mod.py",
       "..odd.sh",
+      "~+/b.sh",
+      "bin/a.sh",
     ])
       write(path.join(project, f), "x");
     write(path.join(project, "lib", "package.json"), { main: "go" });
@@ -261,6 +263,13 @@ describe("approval", () => {
       ["%CLAUDE_PROJECT_DIR%/.claude/hooks/guard.sh", guard],
       ["$(git rev-parse --show-toplevel)/.claude/hooks/guard.sh", guard],
       ["cd .claude/hooks && ./guard.sh", guard],
+      ["~+/a.sh", ["a.sh"]],
+      ["cd ~+/lib && node .", ["lib/go.js", "lib/package.json"]],
+      ["sh /proc/self/cwd/a.sh", ["a.sh"]],
+      ["sh /proc/$$/cwd/a.sh", ["a.sh"]],
+      ["cd bin && sh ~+/a.sh", ["a.sh", "bin/a.sh"]],
+      ["cd bin && sh /proc/self/cwd/a.sh", ["a.sh", "bin/a.sh"]],
+      ['sh "~+/b.sh"', ["b.sh", "~+/b.sh"]], // in quotes it is a folder of that name
       ["./a.sh; echo done", ["a.sh"]],
       ["(./a.sh)", ["a.sh"]],
       ["./a.sh|cat", ["a.sh"]],
@@ -291,6 +300,14 @@ describe("approval", () => {
       ["node -e \"process.exit('a/b'.split('/').length)\"", []],
     ])
       assert.deepEqual(found(command), files, JSON.stringify(command));
+  });
+
+  test("Windows: a path as Git Bash writes it is found", { skip: process.platform !== "win32" }, () => {
+    const project = tmp();
+    write(path.join(project, "a.sh"), "x");
+    const bash = project.replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`).replaceAll("\\", "/");
+    for (const command of [`${bash}/a.sh`, `sh "${bash}/a.sh"`, `cd ${bash} && ./a.sh`, `/cygdrive${bash}/a.sh`])
+      assert.deepEqual(scriptsOf(command, project), [path.join(project, "a.sh")], command);
   });
 
   test("a project's hook that is too long, or names too much, to check is ignored with a warning", () => {
