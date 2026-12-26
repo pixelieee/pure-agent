@@ -162,6 +162,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"sessions"}` | `sessions` | Yes |
 | `{"type":"open","id":"3fa91c07"}` | `opened` | `busy` |
 | `{"type":"rename","title":"..."}` | `state` | Yes |
+| `{"type":"name"}` | `name` | Yes |
 | `{"type":"aside","content":"..."}` | `aside` | Yes; with `steer` only then |
 | `{"type":"steer_worker","name":"parser","content":"..."}` | `worker` | Yes |
 | `{"type":"stop_worker","name":"parser"}` | `worker` | Yes |
@@ -211,6 +212,18 @@ same `req`. The events of a task, and its failure, do not.
   opened again, to read what another pure added to it; turns that only this process has then move to a new session, with a
   line on stderr. Not with `--session` or `--no-session`.
 - **`rename`.** Name the session, as [`/rename`](slash-commands.md#rename) does.
+- **`name`.** Ask the model for a short name for the session and save it as `rename` does. The reply is
+  `{"type":"name","session":"3fa91c07","title":"Retry for the upload client"}`. pure never asks for one by itself.
+  - The model gets the first message with text, and the answer to it once that task is done
+    ([what it is sent](what-pure-sends.md#names)): ask after the first `user` event, or after the first `done` for a name
+    that knows the answer. The name is in the language of the message.
+  - A session that has a name keeps it: the reply gives that name, and the model is not asked. A `rename` that comes while
+    the model is asked counts too. In `sessions`, `named` says which have one.
+  - The request is one of its own, at the lowest effort: the conversation, its log and its prompt cache do not change.
+    Other messages are read meanwhile, and after an `open` or a `reset` the name still goes to the session it was
+    asked for (`session` in the reply).
+  - The reply is an `error`, and the title stays, when the model gives no name or takes longer than 30 seconds, when there is
+    no text to name, and in a conversation that is not saved (`session` is `null`).
 - **`aside`.** `{"type":"aside","text":"...","tools":[]}`: the answer to a side question, as [`/btw`](slash-commands.md#btw)
   gives it: from the conversation so far, nothing is kept, and `tools` names the tools it tried, which did not run. Other
   messages are read meanwhile.

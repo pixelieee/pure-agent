@@ -328,6 +328,13 @@ export class AgentSession {
     return true;
   }
 
+  /** The name that a conversation of this directory was given; undefined while it goes by its first prompt. */
+  nameOf(id: string): string | undefined {
+    if (id === this.id && this.pendingName !== null) return this.pendingName;
+    const meta = this.store.meta(id);
+    return meta?.named ? meta.title : undefined;
+  }
+
   /** What the saved-session list calls this conversation: its name, or its first prompt. "" until it has either. */
   get title(): string {
     return this.pendingName ?? (this.id ? this.store.meta(this.id)?.title : undefined) ?? "";
@@ -557,6 +564,11 @@ export class AgentSession {
     if (gen !== this.catalogGeneration) return this.modelsOf(provider);
     this.known = [...this.known.filter((m) => m.provider !== provider), ...list];
     return list;
+  }
+
+  /** The current provider for a request of another kind: what it learns there about a model does not change the agent's. */
+  providerBeside(): Provider {
+    return createProvider(this.providerName, this.env, this.providers) ?? this.agent.provider;
   }
 
   /** What the lists say about the current model, once they are in. */

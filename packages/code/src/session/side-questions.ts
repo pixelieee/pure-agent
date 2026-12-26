@@ -1,6 +1,6 @@
 // Side questions: answered from the conversation so far, on the warm cache and without tools, also while a task runs.
 import { type ContentBlock, type ImageBlock, noticeBlock, type TextBlock } from "@pure-agent/ai";
-import type { Agent, AsideResult } from "@pure-agent/core";
+import type { Agent, AsideResult, Usage } from "@pure-agent/core";
 import { blocksOf } from "../common/blocks.js";
 import { quoted } from "../common/quoted.js";
 
@@ -59,11 +59,16 @@ export class SideQuestions {
 
   private async send(note: TextBlock, text: string, { images = [], ...opts }: AskOptions): Promise<AsideResult> {
     const r = await this.agent().aside([note, ...blocksOf(text, images)], opts);
+    this.count(r.usage);
+    return r;
+  }
+
+  /** Count a request that was made beside the conversation. */
+  count(usage: Usage): void {
     const { stats } = this;
     stats.count++;
-    stats.input += r.usage.inputTokens + r.usage.cacheReadTokens + r.usage.cacheWriteTokens;
-    stats.output += r.usage.outputTokens;
-    stats.cacheRead += r.usage.cacheReadTokens;
-    return r;
+    stats.input += usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
+    stats.output += usage.outputTokens;
+    stats.cacheRead += usage.cacheReadTokens;
   }
 }

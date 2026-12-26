@@ -5,6 +5,7 @@ import { describe, test } from "node:test";
 import { defaultSystemPrompt } from "@pure-agent/core";
 import { BUILTIN_AGENTS } from "../dist/session/agents.js";
 import { BTW_PROMPT, repliedNote, REPLY_PROMPT } from "../dist/session/side-questions.js";
+import { NAME_PROMPT } from "../dist/session/naming.js";
 import { HEADLESS_NOTICE } from "../dist/session/ask-user.js";
 import { REVIEW_PROMPT } from "../dist/session/review.js";
 import { SWARM_NOTICE, SWARM_OFF } from "../dist/session/swarm.js";
@@ -24,6 +25,7 @@ describe("what-pure-sends.md", () => {
     quoted(BTW_PROMPT, "the /btw prompt");
     quoted(REPLY_PROMPT, "the prompt for an answer while a task runs");
     quoted(repliedNote("<the answer>"), "the notice that a message was answered");
+    quoted(NAME_PROMPT, "the prompt for a name");
     quoted(SWARM_NOTICE, "the swarm mode notice");
     quoted(SWARM_OFF, "the notice that swarm mode is off");
   });
