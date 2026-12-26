@@ -43,7 +43,7 @@ async function client(args = [], env = {}) {
       send({ ...msg, req });
       return until((l) => l.req === req);
     },
-    run: async (content) => (send({ type: "prompt", content }), event("done")),
+    run: async (content, more) => (send({ type: "prompt", content, ...more }), event("done")),
     close: async () => (p.child.stdin.end(), assert.equal(await p.exited, 0, p.stderr())),
     /** Everything it has written, on both streams. */
     output: () => JSON.stringify([ready, ...seen]) + p.stderr(),
@@ -486,6 +486,28 @@ describe("--rpc requests", () => {
       assert.equal(sent.includes("You already replied") && sent.includes("On it."), !fail);
       await c.close();
     }
+  });
+
+  test("pictures go to the model before the text, and bad ones are refused", async () => {
+    const bodies = [];
+    api.reply = (body) => {
+      bodies.push(body);
+      return { text: "seen" };
+    };
+    const c = await client(["-C", tmp()]);
+    const data = Buffer.from("a picture").toString("base64");
+    await c.run("what is it?", { images: [{ media_type: "image/png", data }] });
+    const picture = { type: "image", source: { type: "base64", media_type: "image/png", data } };
+    assert.deepEqual(c.seen.find((l) => l.event?.type === "user").event.content, [picture, { type: "text", text: "what is it?" }]);
+    assert.ok(JSON.stringify(bodies[0]).includes(data));
+    for (const images of ["x", [{}], [{ media_type: "image/svg+xml", data }], [{ media_type: "image/png", data: "no base64!" }]]) {
+      const r = await c.ask({ type: "prompt", content: "again", images });
+      assert.equal(r.type, "error");
+    }
+    assert.equal(bodies.length, 1);
+    await c.run("", { images: [{ media_type: "image/png", data }] });
+    assert.deepEqual(c.seen.findLast((l) => l.event?.type === "user").event.content, [picture]);
+    await c.close();
   });
 
   test("--checklist: the model gets the tool, no approval is asked, and sub-agents and other modes do without", async () => {

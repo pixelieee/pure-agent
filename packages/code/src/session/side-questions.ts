@@ -1,6 +1,7 @@
 // Side questions: answered from the conversation so far, on the warm cache and without tools, also while a task runs.
-import { type ContentBlock, noticeBlock, type TextBlock } from "@pure-agent/ai";
+import { type ContentBlock, type ImageBlock, noticeBlock, type TextBlock } from "@pure-agent/ai";
 import type { Agent, AsideResult } from "@pure-agent/core";
+import { blocksOf } from "../common/blocks.js";
 
 /** What the model is told with a side question. */
 export const BTW_PROMPT =
@@ -19,6 +20,8 @@ ${answer}
 Treat it as said. Do what the message asks for, and answer what the reply left open; then go on with the task. Don't repeat the reply, and don't mention this notice.`;
 
 interface AskOptions {
+  /** Pictures that came with the message. */
+  images?: ImageBlock[];
   signal?: AbortSignal;
   onText?: (text: string) => void;
 }
@@ -50,11 +53,11 @@ export class SideQuestions {
   async reply(message: string, opts: AskOptions = {}): Promise<{ answer: AsideResult; message: ContentBlock[] }> {
     const answer = await this.send(noticeBlock(REPLY_PROMPT, "reply"), message, opts);
     const said = answer.text.trim();
-    return { answer, message: [...(said ? [noticeBlock(repliedNote(said), "reply")] : []), { type: "text", text: message }] };
+    return { answer, message: [...(said ? [noticeBlock(repliedNote(said), "reply")] : []), ...blocksOf(message, opts.images ?? [])] };
   }
 
-  private async send(note: TextBlock, text: string, opts: AskOptions): Promise<AsideResult> {
-    const r = await this.agent().aside([note, { type: "text", text }], opts);
+  private async send(note: TextBlock, text: string, { images = [], ...opts }: AskOptions): Promise<AsideResult> {
+    const r = await this.agent().aside([note, ...blocksOf(text, images)], opts);
     const { stats } = this;
     stats.count++;
     stats.input += r.usage.inputTokens + r.usage.cacheReadTokens + r.usage.cacheWriteTokens;

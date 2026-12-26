@@ -139,6 +139,10 @@ its key. Any provider but `anthropic` that is named with `-P`, `-m` or
 
 Only the literal `true` approves; any other `allow` value denies. `content` must be a non-empty string.
 
+`prompt`, `steer` and `aside` may carry pictures: `"images":[{"media_type":"image/png","data":"<base64>"}]`, at most 20,
+each a PNG, JPEG, GIF or WebP of at most 5 MB in base64. `content` may then be missing or empty. The model gets them before the text, and the `user` event has them
+as image blocks. A model that takes no pictures fails with its provider's error.
+
 Any message may carry `req`, a string or a number of your choice. Its reply, or the `error` line it causes, carries the
 same `req`. The events of a task, and its failure, do not.
 
