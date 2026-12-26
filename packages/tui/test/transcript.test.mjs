@@ -246,16 +246,6 @@ describe("tui approval prompt", () => {
     assert.deepEqual(p.key(key("enter")), { allow: false, reason: "use npm" });
   });
 
-  test("an edit shows its diff, capped to the rows there are", () => {
-    const old = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
-    const p = new ApprovalPrompt({ id: "2", name: "edit", input: { path: "a.ts", old_text: old, new_text: "x" }, permission: "write" }, look);
-    const { rows } = p.rows(60, 20);
-    assert.ok(rows.length <= 20);
-    assert.equal(stripAnsi(rows[1]), "Edit a.ts?");
-    assert.match(stripAnsi(rows[2]), /^ {3}1 {4}− line 0 *$/);
-    assert.match(rows.map(stripAnsi).join("\n"), /… \d+ more lines\n\n❯ 1\. Yes\n {2}2\. Yes, allow all edits this session/);
-  });
-
   const shown = (request, width, height) => new ApprovalPrompt({ ...shell, ...request }, look).rows(width, height).rows.map(stripAnsi);
 
   test("a long command wraps, so that all of it shows", () => {
@@ -314,6 +304,16 @@ describe("tui approval prompt", () => {
         .join(""),
       JSON.stringify({ sql: `SELECT ${"a, ".repeat(60)}END` }),
     );
+  });
+
+  test("an edit shows its diff, capped to the rows there are", () => {
+    const old = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
+    const p = new ApprovalPrompt({ id: "2", name: "edit", input: { path: "a.ts", old_text: old, new_text: "x" }, permission: "write" }, look);
+    const { rows } = p.rows(60, 20);
+    assert.ok(rows.length <= 20);
+    assert.equal(stripAnsi(rows[1]), "Edit a.ts?");
+    assert.match(stripAnsi(rows[2]), /^ {3}1 {4}− line 0 *$/);
+    assert.match(rows.map(stripAnsi).join("\n"), /… \d+ more lines\n\n❯ 1\. Yes\n {2}2\. Yes, allow all edits this session/);
   });
 
   test("command rules: prefixes, and exact matches for chained or interpreted commands", () => {
