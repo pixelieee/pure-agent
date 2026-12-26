@@ -462,6 +462,7 @@ describe("McpHub.replace", () => {
     const steps = [];
     let end;
     const mayEnd = new Promise((resolve) => (end = resolve));
+    t.after(() => end()); // also when it fails
     const { start, close } = StdioClientTransport.prototype;
     t.mock.method(StdioClientTransport.prototype, "start", async function () {
       steps.push("start");
