@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { runCommand } from "../dist/commands/index.js";
+import { enableHook } from "../dist/config/hook-file.js";
 import { aliasMatcher, HookApprovals, hookHash, hookSet, loadHooks, parseHooks, scriptsOf } from "../dist/config/hooks.js";
 import { loadConfig } from "../dist/config/settings.js";
 import { AgentSession } from "../dist/session/agent-session.js";
@@ -138,7 +139,7 @@ describe("approval", () => {
     const set = hookSet([on, off], { home: tmp(), projectDir: project, approvals: new HookApprovals(path.join(tmp(), "a.json")) });
     assert.deepEqual([set.status(on), set.status(off)], ["pending", "off"]);
     assert.notEqual(set.id(on), set.id(off));
-    assert.throws(() => set.enable(set.id(on), false), /this hook is not, or no longer, in/, "only the user's own are written");
+    assert.throws(() => enableHook(tmp(), set.id(on), false), /this hook is not, or no longer, in/, "only the user's own are written");
   });
 
   test("the same hook in the user's file and in the project's has two ids", () => {
