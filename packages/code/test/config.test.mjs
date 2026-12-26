@@ -49,6 +49,32 @@ describe("config files", () => {
     );
   });
 
+  test("a project's mode counts when it is at least as strict as the user's", () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const modes = ["plan", "ask", "accept-edits", "auto"];
+    for (const user of [undefined, ...modes])
+      for (const project of modes) {
+        write(userConfigFile(home), { mode: user });
+        write(path.join(cwd, ".pure", "config.json"), { mode: project });
+        const warnings = [];
+        const { mode } = loadConfig(home, cwd, (w) => warnings.push(w));
+        const mine = user ?? "ask";
+        const counts = modes.indexOf(project) <= modes.indexOf(mine);
+        assert.equal(mode, counts ? project : user, `${user} ${project}`);
+        if (counts) assert.deepEqual(warnings, []);
+        else assert.ok(warnings.length === 1 && warnings[0].endsWith(`"mode" can only be stricter than yours (${mine}), ignored`), warnings[0]);
+      }
+  });
+
+  test("a project's skill directories are added to the user's, before them", () => {
+    const [home, cwd] = [tmp(), tmp()];
+    write(userConfigFile(home), { skills: { paths: ["~/mine", "both"] } });
+    write(path.join(cwd, ".pure", "config.json"), { skills: { paths: ["theirs", "both"] } });
+    assert.deepEqual(loadConfig(home, cwd).skills, { paths: ["theirs", "both", "~/mine"] });
+    write(path.join(cwd, ".pure", "config.json"), { skills: {} });
+    assert.deepEqual(loadConfig(home, cwd).skills, { paths: ["~/mine", "both"] });
+  });
+
   test("the shell is read from the user file only", () => {
     const home = tmp();
     const cwd = tmp();

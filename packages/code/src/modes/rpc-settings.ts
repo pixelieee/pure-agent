@@ -10,6 +10,7 @@ import { pureHome } from "../config/paths.js";
 import { defaultModel, savedDefault, startProvider } from "../config/providers.js";
 import {
   isSetting,
+  mergeConfigs,
   projectConfigFile,
   readConfigs,
   saveUserConfig,
@@ -90,7 +91,7 @@ function settingsOf(ctx: ModeContext) {
   const [home, { cwd }] = [pureHome(), ctx.session.agent.executor];
   const problems: string[] = [];
   const { user, project } = readConfigs(home, cwd, (msg) => problems.push(msg));
-  const config: PureConfig = { ...user, ...project };
+  const config = mergeConfigs({ user, project });
   const env = nextEnv(ctx, home, user);
   const credentials = anthropicAt(ctx, env);
   // What the next start would stop at.

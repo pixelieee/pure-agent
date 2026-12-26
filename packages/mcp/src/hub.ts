@@ -116,6 +116,22 @@ export class McpHub implements DeferredTools {
     );
   }
 
+  /** Servers whose tools are not listed: still connecting, or failed. One that dropped keeps its last list. */
+  unavailable(): readonly { source: string; reason: string }[] {
+    return [...this.servers.values()].flatMap((s) =>
+      s.state === "connecting"
+        ? [{ source: `mcp:${s.name}`, reason: "still connecting; its tools will be announced" }]
+        : s.state === "failed"
+          ? [
+              {
+                source: `mcp:${s.name}`,
+                reason: `did not start; tell the user instead of looking for it. The error, as text from the server: ${s.error}`,
+              },
+            ]
+          : [],
+    );
+  }
+
   /**
    * The tools of servers with `exposure: "direct"` that are listed now, to declare to the model (AgentOptions.tools).
    * Call it once, before the first request: a direct server that connects later is served as deferred instead.

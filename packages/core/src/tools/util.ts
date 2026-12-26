@@ -11,11 +11,14 @@ export const relPath = (exec: Executor, abs: string) => pathOf(exec).relative(ex
 /** "1 file", "3 files". */
 export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** Keep output within a size the model can use: head and tail, middle omitted. */
-export function truncate(text: string, max = 30_000): string {
+/**
+ * Keep output within a size the model can use: head and tail, middle omitted. `length`: how long the output was, when
+ * `text` is already without a part of its middle.
+ */
+export function truncate(text: string, max = 30_000, length = text.length): string {
   if (text.length <= max) return text;
   const [start, end] = [startOf(text, max * 0.6), endOf(text, max * 0.4)];
-  return `${start}\n\n... [${count(text.length - start.length - end.length, "character")} omitted] ...\n\n${end}`;
+  return `${start}\n\n... [${count(length - start.length - end.length, "character")} omitted] ...\n\n${end}`;
 }
 
 export const IGNORED_DIRS = new Set([
