@@ -122,8 +122,6 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
-- `save_settings` over `--rpc` takes a `shell` only when it is there: a name on PATH, or a path, on Windows also without `.exe`.
-- `/hooks approve` says so when the only hooks that wait name too much to check.
 - An agent's file that can't be read is skipped with a warning.
 - An agent's file with its `tools` as a YAML list is skipped with a warning; before, the agent had no tools.
 - Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.
@@ -200,6 +198,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   its place. A log whose end is missing can be continued; it could not be read, or was sent with a call left open.
 - Quitting in the middle of a task saves the conversation; what the task had done was lost.
 - The plain prompt's slash menu shows every command again; it had cut `/exit` off.
+- `save_settings` over `--rpc` takes a `shell` only when it is there: a name on PATH, or a path, on Windows also without `.exe`.
+- `/hooks approve` says so when the only hooks that wait name too much to check.
 - `--rpc` ends an input line at `\n` only, and `--json` and `--rpc` escape U+2028 and U+2029 in their output. Before,
   one of those characters in a message broke its line in two, and the message was lost.
 - `--rpc` stops the task and saves the session when it finds, writing its next line, that the client is gone. It crashed
