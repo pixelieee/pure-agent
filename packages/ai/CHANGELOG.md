@@ -13,8 +13,8 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   often.
 - `API_NAMES` and `apiOf(name, providers)`: the API format a provider speaks, for display.
 - `ChatProvider` works with tool calls of Gemini through Google's Chat Completions endpoint: the `extra_content` of a call
-  (Gemini's thought signature) is kept as `ToolUseBlock.signature` and goes back with the call, to the host that gave it. Its model ids are shown and
-  sent without `models/`.
+  (Gemini's thought signature) is kept as `ToolUseBlock.signature` and goes back with the call, to the host that gave it, unless the model refuses it. Its model ids
+  are shown and sent without `models/`. This follows recorded answers; it has not been tried with Google's own endpoint.
 
 ### Changed
 
@@ -30,6 +30,7 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 
 ### Fixed
 
+- A provider of your own with `api: "anthropic"` is sent its own key and headers only, not those of `ANTHROPIC_CUSTOM_HEADERS`.
 - An endpoint's error text no longer brings the API key into an error, a `retry` event or a log: `[API key]` stands in
   its place, for every provider, also for a key that the endpoint shortened (`sk-abc***wxyz`), and in what the Anthropic SDK prints on stderr.
 - A request never holds half a surrogate pair, such as an emoji that was cut in two: U+FFFD stands in its place. Hosts refuse

@@ -71,6 +71,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- The approval of a project's hook also covers scripts written as `/c/project/x.sh`, `~+/x.sh` or `/proc/self/cwd/x.sh`.
 - When you refuse a call with a reason, the model is also told that you refused it and that it did not run. The same for
   `approve` with a `reason` over `--rpc`.
 - A project's `skills.paths` can only name directories of its repository, and they are searched after yours.
@@ -124,9 +125,11 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Coloured lines of `/tools`, `/mcp`, `/hooks` and the like wrap between words and keep their indent in a narrow window.
 - An agent's file that can't be read is skipped with a warning.
 - An agent's file with its `tools` as a YAML list is skipped with a warning; before, the agent had no tools.
 - Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.
+- `ANTHROPIC_CUSTOM_HEADERS` applies to Anthropic only, not to a provider of your own with `"api": "anthropic"`.
 - A saved provider that can't be used, as its key is not set or its name is unknown, is said so at the start. `/status` says
   `settings` when the saved provider was chosen, not `PURE_PROVIDER`.
 - One bad entry in `providers` no longer takes the others with it, and the warning says what is wrong with it. pure does not
@@ -151,6 +154,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `write` keeps the CRLF line endings of the file it replaces.
 - A swarm worker that ends with an error after its last message, as when it can't save its conversation, counts as failed;
   the lead still gets that message. The ids of its calls are the same in every event of `--json` and `--rpc`.
+- What a worker or a side question says always stays inside its notice, as text.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
 - A save looks once more, right before it replaces the log, whether another `pure` saved the session meanwhile, and then
   goes on under a new id. Before, two saves at the same moment could cost the turns of one of them.
@@ -203,6 +207,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   its place. A log whose end is missing can be continued; it could not be read, or was sent with a call left open.
 - Quitting in the middle of a task saves the conversation; what the task had done was lost.
 - The plain prompt's slash menu shows every command again; it had cut `/exit` off.
+- `save_settings` over `--rpc` takes a `shell` only when it is there: a name on PATH, or a path, on Windows also without `.exe`.
+- `/hooks approve` says so when the only hooks that wait name too much to check.
 - `--rpc` ends an input line at `\n` only, and `--json` and `--rpc` escape U+2028 and U+2029 in their output. Before,
   one of those characters in a message broke its line in two, and the message was lost.
 - `--rpc` stops the task and saves the session when it finds, writing its next line, that the client is gone. It crashed
@@ -217,6 +223,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   `/etc` (`/private/etc`), a usr-merged Linux's `/bin`, `/sbin` and `/lib`, and a home or Windows folder reached
   through a symlink, junction or 8.3 short name. On Windows, `SystemRoot` and `windir` are read in any case, and
   an empty one is skipped (#203).
+- The token counts in `/status` and in the `stats` of `--rpc` include compactions and sub-agents, which cost tokens as well.
 
 ## [0.1.0] - 2026-12-17
 

@@ -6,7 +6,7 @@ import type { ImageBlock, ModelMessage } from "../types.js";
 import { familyOf } from "../models/index.js";
 import { wellFormed } from "../well-formed.js";
 import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, turnStart, type Draft } from "./common.js";
-import { ProviderError } from "./errors.js";
+import { isContextOverflow, ProviderError } from "./errors.js";
 import { events, forList, hostOf, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
 
 /** A model as `GET /models` lists it; providers add fields beyond OpenAI's `id`. */
@@ -78,8 +78,12 @@ function hostMark(baseURL: string): string {
   return createHash("sha256").update(host).digest("hex").slice(0, 12);
 }
 
-/** Whether a refusal is about the effort: it has the field's name, or in Gemini's words the level or the budget it stands for. */
-const refusesEffort = (said: string): boolean => /reasoning_effort|thinking[ _](?:level|budget)/i.test(said) && !/max_(?:\w+_)?tokens/i.test(said);
+/**
+ * Whether a refusal is about the effort: it has the field's name, or in Gemini's words the level or the budget it stands for.
+ * Those words with `max_tokens` are about that instead.
+ */
+const refusesEffort = (said: string): boolean =>
+  /reasoning_effort/i.test(said) || (/thinking[ _](?:level|budget)/i.test(said) && !/max_(?:\w+_)?tokens/i.test(said));
 /** Whether a refusal is about thinking that was sent back. Some hosts ask for what is missing: less of it would not help. */
 const refusesThinking = (said: string): boolean => /reasoning_content/.test(said) && !/passed back|missing|required/i.test(said);
 
@@ -150,6 +154,10 @@ export function toChatMessages(req: ModelRequest, { thinking = "all", host }: Se
 
 type Optional = SentBack & { effort?: ModelRequest["effort"] };
 
+/** Whether a call in a request has `extra_content`. */
+const hasExtra = (body: { messages: ChatMessage[] }): boolean =>
+  body.messages.some((m) => (m.tool_calls as { extra_content?: unknown }[] | undefined)?.some((call) => call.extra_content));
+
 export class ChatProvider implements Provider {
   readonly name: string;
   private readonly http: HttpOptions;
@@ -186,14 +194,26 @@ export class ChatProvider implements Provider {
     };
   }
 
-  /** Send the request; one that is refused for a field that can go is sent again without it. */
+  /**
+   * Send the request; one that is refused for a field that can go is sent again without it. A refusal that names none may be
+   * about `extra_content` too: then it is tried once without that, and the model gets no more of it if that is taken.
+   */
   private async ask(req: ModelRequest, ctx: SampleContext): Promise<Response> {
+    let unnamed: ProviderError | undefined;
     for (;;) {
       const sent = this.optional(req);
+      if (unnamed) sent.host = undefined;
+      const body = this.body(req, sent);
+      if (!hasExtra(body)) sent.host = undefined;
       try {
-        return await send(this.http, "/chat/completions", { body: this.body(req, sent) }, ctx);
+        const res = await send(this.http, "/chat/completions", { body }, ctx);
+        if (unnamed) this.refused.add(`${req.model} extra_content`);
+        return res;
       } catch (err) {
-        if (!(err instanceof ProviderError && err.status === 400 && this.leaveOut(req, sent, err.message))) throw err;
+        if (!(err instanceof ProviderError && (err.status === 400 || err.status === 422))) throw err;
+        if (this.leaveOut(req, sent, err.message)) continue;
+        if (unnamed || isContextOverflow(err) || !sent.host) throw unnamed ?? err;
+        unnamed = err;
       }
     }
   }
@@ -213,11 +233,12 @@ export class ChatProvider implements Provider {
    * one may have learnt the same meanwhile: this one is sent again all the same.)
    */
   private leaveOut({ model }: ModelRequest, sent: Optional, refusal: string): boolean {
+    // `extra_content` first: a host that lists the fields it takes names the others too.
     const field =
-      sent.effort && refusesEffort(refusal)
-        ? sent.effort
-        : sent.host && /extra_content/.test(refusal)
-          ? "extra_content"
+      sent.host && /extra_content/.test(refusal)
+        ? "extra_content"
+        : sent.effort && refusesEffort(refusal)
+          ? sent.effort
           : sent.thinking === "all" && refusesThinking(refusal)
             ? "reasoning_content"
             : undefined;

@@ -35,7 +35,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `user` | Durable | `content`, `steer?` | The task, or a steer delivered at a step boundary |
 | `thinking` | Live | `delta` | A piece of the model's thinking |
 | `text` | Live | `delta` | A piece of the model's answer |
-| `model_response` | Durable | `message` | The whole model turn, in the Anthropic Messages format (`content`, `stop_reason`, `usage`) |
+| `model_response` | Durable | `message` | The whole model turn, in the Anthropic Messages format (`content`, `stop_reason`, `usage`). A `tool_use` block may have a `signature`: what the provider wants back with the call |
 | `partial_response` | Durable | `text` | An interrupt or the time limit cut the model's answer off: its text so far, in place of `model_response`. The model sees it with the next prompt, with a `notice` that says so |
 | `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
 | `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. They stop, and say so, after 1,000,000 characters of one call. Its `tool_result` still holds what the model gets |
@@ -198,7 +198,7 @@ same `req`. The events of a task, and its failure, do not.
 ```
 
 - **`state`.** `title` is the session's name or its first prompt, and `""` before there is one. `stats` counts the
-  conversation: tasks, model turns, tokens (`input` includes cache reads and writes), and `context`, the size of the last
+  conversation: tasks, model turns, tokens (`input` includes cache reads and writes; the summaries of a compaction and the sub-agents of finished tasks count too), and `context`, the size of the last
   request and its answer. `contextWindow` is `null` while it is not known: it comes from the model lists, which are read
   for `models`. `effort` is the level the next task sends; in Anthropic-compatible mode (`--compat`) it is kept but not
   sent.
@@ -323,7 +323,7 @@ same `req`. The events of a task, and its failure, do not.
   - `null` removes a field, which puts its default back. `"repeatGuard":false` turns the guard off, `null` on again.
   - Another `provider` needs its `model` in the same message, or `"model":null` for the provider's default.
   - What the next pure would stop at is refused, such as a `provider` without its endpoint, or an unknown `effort`.
-  - `shell` is the full path of a file that exists, or a name that is looked for on `PATH`.
+  - `shell` is the full path of a program, on Windows also without its `.exe`, or the name of one on `PATH`. It has to be there.
   - A file that does not hold a JSON object is left as it is, and the reply is an `error`.
 - **`instructions`.** The [instruction files](instructions.md) as the next task will have them, in the order in which the model
   reads them:
