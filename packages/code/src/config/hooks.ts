@@ -170,9 +170,11 @@ export function hookHash(def: HookDef, projectDir: string): string {
   return sha256(files.length ? JSON.stringify([hook, files]) : hook);
 }
 
-/** Names a hook of the user's own by what it is, on or off; two that are the same have one name. */
+/** Names a hook of the user's own by what it is, on or off; two that are the same have one name, but not one of a project. */
 const ownId = ({ event, matcher, command, shell, timeout, onFailure, name }: HookDef): string =>
-  createHash("sha256").update(JSON.stringify({ event, matcher, command, shell, timeout, onFailure, name })).digest("hex");
+  createHash("sha256")
+    .update(JSON.stringify({ source: "user", event, matcher, command, shell, timeout, onFailure, name }))
+    .digest("hex");
 
 /** Write `"enabled": false` to the user's hook with this id, or take it out. Throws when the file has no such hook, or as saveUserConfig does. */
 function saveEnabled(home: string, id: string, enabled: boolean): void {
