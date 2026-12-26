@@ -53,4 +53,5 @@ listing itself stays as it was until `/new`, so the provider's prompt cache keep
 
 ## Running one yourself
 
-`/skill:name what for` sends your message with the skill's instructions attached. `/skills` lists them all.
+`/skill:name what for` sends your message with the skill's instructions attached. The menu that opens at `/` offers the skills
+you can run, by any part of their name. `/skills` lists them all.
