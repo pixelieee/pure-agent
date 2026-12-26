@@ -151,7 +151,6 @@ function runCommand(
       if (done) return;
       done = true;
       signal.removeEventListener("abort", onAbort);
-      if (pid !== undefined) running.delete(pid);
       child.stdout.destroy();
       child.stderr.destroy();
       stdout = keep(stdout, outText.end());
@@ -160,10 +159,13 @@ function runCommand(
       else resolve({ code, stdout, stderr });
     };
     const onAbort = () => {
-      if (pid !== undefined) killTree(pid, () => child.kill("SIGKILL"));
-      else child.kill("SIGKILL");
+      // Only while it runs: once it has exited, its pid may be another process's.
+      if (pid !== undefined && running.has(pid)) killTree(pid, () => child.kill("SIGKILL"));
       finish(new Error("stopped"));
     };
+    // Tracked until it is gone, not until the abort: on Windows taskkill takes a moment, and is itself ended if this
+    // process exits meanwhile. The exit handler then kills the tree.
+    child.on("exit", () => pid !== undefined && running.delete(pid));
     signal.addEventListener("abort", onAbort, { once: true });
     child.on("error", (err) => finish(new Error(`could not start: ${err.message}`)));
     child.on("close", (code) => finish(null, code));

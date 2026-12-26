@@ -31,6 +31,14 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   both forms. Measured on seven real fixes with the same model, pure took 49 turns that only continued the previous
   turn's single edit of the same file; pi, whose edit takes several replacements, took 1.
 
+### Fixed
+
+- Once a run is interrupted, no hook starts any more. Before, a hook after a tool call (`PostToolUse`,
+  `PostToolUseFailure`) or a compaction still started, was not told of the interrupt, and held the run up until it
+  ended or timed out.
+- A command hook that is still running when a run is interrupted is stopped with everything it started also when the
+  process exits right after. On Windows the programs it had started could stay behind.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

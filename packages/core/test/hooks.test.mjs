@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
-import { describe, test } from "node:test";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, describe, test } from "node:test";
 import { noticeBlock } from "@pure-agent/ai";
 import { Agent, commandHook } from "@pure-agent/core";
+import { dispatch } from "../dist/hooks.js";
 import { fakeClient, sleep, text, toolUse } from "../../../test/helpers.mjs";
 
 const tool = (name, permission = "read", run = async (input) => `${name} ran with ${JSON.stringify(input)}`) => ({
@@ -398,5 +403,93 @@ describe("commandHook", () => {
     ctrl.abort();
     await assert.rejects(p, /stopped/);
     assert.ok(Date.now() - t0 < 3000);
+  });
+});
+
+describe("an interrupted run", () => {
+  const ran = (event, log) => ({ event, run: () => void log.push(event) });
+  const input = (event) => ({ event, agent: "agent", cwd: process.cwd(), call: { id: "t1", name: "look", input: {} } });
+
+  test("starts no hook once it was aborted: not a gate, not an observer", async () => {
+    const log = [];
+    const ctrl = new AbortController();
+    ctrl.abort();
+    for (const event of ["PreToolUse", "PostToolUse", "PostToolUseFailure"])
+      assert.deepEqual(await dispatch([ran(event, log)], input(event), ctrl.signal, { id: "t1" }), { records: [] });
+    assert.deepEqual(log, []);
+  });
+
+  test("starts no hook when the abort comes in the same tick", async () => {
+    const log = [];
+    for (const event of ["PreToolUse", "PostToolUse"]) {
+      const ctrl = new AbortController();
+      const out = dispatch([ran(event, log)], input(event), ctrl.signal, { id: "t1" });
+      ctrl.abort();
+      assert.deepEqual(await out, { records: [] });
+    }
+    assert.deepEqual(log, []);
+  });
+
+  test("interrupted during a tool, ends without that tool's PostToolUse hook", async () => {
+    const log = [];
+    const ctrl = new AbortController();
+    const stopped = tool("look", "read", async () => (ctrl.abort(), "seen"));
+    const agent = new Agent({ client: oneTurn(toolUse("t1", "look", { path: "a" })), tools: [stopped], hooks: [ran("PostToolUse", log)], system: "s" });
+    assert.equal((await agent.run("go", { signal: ctrl.signal })).stopReason, "interrupted");
+    assert.deepEqual(log, []);
+  });
+
+  // A hook in the shell, whose child writes its pid to a file and stays.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pure-hooks-"));
+  after(() => {
+    // What a failed test left running.
+    for (const pid of ["aborted", "exited"].map((f) => pidIn(path.join(dir, f)))) if (alive(pid)) process.kill(pid);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const child = path.join(dir, "child.cjs");
+  fs.writeFileSync(child, `require("fs").writeFileSync(process.argv[2], String(process.pid)); setInterval(() => {}, 1000);`);
+  const command = (file) => `${process.platform === "win32" ? "& " : ""}'${process.execPath}' '${child}' '${file}'; echo done`;
+  const until = async (what, check) => {
+    for (const end = Date.now() + 20_000; !check(); await sleep(20)) assert.ok(Date.now() < end, `timed out: ${what}`);
+  };
+  const pidIn = (file) => fs.existsSync(file) && Number(fs.readFileSync(file, "utf8"));
+  const alive = (pid) => {
+    try {
+      return pid > 0 && process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+
+  test("stops a running command hook with the processes it started", async () => {
+    const file = path.join(dir, "aborted");
+    const ctrl = new AbortController();
+    const hook = { event: "PostToolUse", run: commandHook({ command: command(file) }) };
+    const out = dispatch([hook], input("PostToolUse"), ctrl.signal, { id: "t1" });
+    await until("the hook's child starts", () => pidIn(file));
+    ctrl.abort();
+    assert.deepEqual(await out, { records: [] });
+    await until("the hook's child is gone", () => !alive(pidIn(file)));
+  });
+
+  test("stops them too when pure exits right after the interrupt", async () => {
+    const file = path.join(dir, "exited");
+    const script = `
+      import fs from "node:fs";
+      import { commandHook } from ${JSON.stringify(import.meta.resolve("@pure-agent/core"))};
+      const [file, command] = process.argv.slice(1);
+      const ctrl = new AbortController();
+      const run = commandHook({ command });
+      const timer = setInterval(() => {
+        if (!fs.existsSync(file) || !fs.readFileSync(file, "utf8")) return;
+        clearInterval(timer);
+        ctrl.abort();
+      }, 20);
+      await run({ event: "PostToolUse", agent: "agent", cwd: process.cwd() }, ctrl.signal).catch(() => clearInterval(timer));
+      process.exit(0);`;
+    const pure = spawn(process.execPath, ["--input-type=module", "-e", script, file, command(file)], { stdio: ["ignore", "ignore", "inherit"] });
+    assert.equal(await new Promise((resolve) => pure.on("exit", resolve)), 0);
+    assert.ok(pidIn(file), "the hook's child had started");
+    await until("the hook's child is gone", () => !alive(pidIn(file)));
   });
 });
