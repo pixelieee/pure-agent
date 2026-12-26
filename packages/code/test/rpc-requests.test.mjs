@@ -508,6 +508,22 @@ describe("--rpc requests", () => {
     await worker.close();
   });
 
+  test("set swarm: off is said also when the word that it is on still waited (#266)", async () => {
+    let last;
+    api.reply = (body) => ((last = JSON.stringify(body.messages)), { text: "ok" });
+    // No folder is made before a worker needs one, so a missing temporary directory does not stop `set` halfway.
+    const none = path.join(tmp(), "none");
+    const c = await client(["-C", tmp()], { TMPDIR: none, TEMP: none, TMP: none });
+    const { swarm, mode } = await c.ask({ type: "set", swarm: true, mode: "plan" });
+    assert.deepEqual([swarm, mode], [true, "plan"]);
+    c.send({ type: "prompt", content: "/skill:none" });
+    await c.until((l) => l.type === "error" && /no skill named none/.test(l.message));
+    assert.equal((await c.ask({ type: "set", swarm: false })).swarm, false);
+    await c.run("go");
+    assert.ok(last.indexOf("The user turned on swarm mode.") < last.indexOf("Swarm mode is off now"), last);
+    await c.close();
+  });
+
   test("steer_worker and stop_worker: the user steps in with one worker, and the lead is told who stopped it", async () => {
     const seen = [];
     const isLead = (b) => b.tools.some((t) => t.name === "stop");

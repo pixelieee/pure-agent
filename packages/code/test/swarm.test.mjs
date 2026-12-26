@@ -103,6 +103,11 @@ describe("swarm mode", () => {
     swarm.send("a", "limit", ctx);
     await swarm.wait(never);
     assert.match(swarm.take().content, /Worker a stopped before it finished \(max_turns\).*It did not read your last message\./);
+    // The user's own message is not the lead's (#266).
+    swarm.start("c", "go", undefined, ctx);
+    swarm.tell("c", "limit");
+    await swarm.wait(never);
+    assert.match(swarm.take().content, /Worker c stopped.*It did not read the user's last message to it\./);
     swarm.start("b", "go", undefined, ctx);
     swarm.send("b", "more", ctx);
     const stopped = swarm.stop();
@@ -112,6 +117,7 @@ describe("swarm mode", () => {
     assert.deepEqual(
       swarm.list().map((w) => [w.state, w.tasks]),
       [
+        ["done", 1],
         ["done", 1],
         ["done", 1],
       ],

@@ -5,6 +5,12 @@ import { spawn } from "node:child_process";
 import type { ChildStop, Envelope, Usage } from "@pure-agent/core";
 import { jsonLine, readLines } from "../common/json-lines.js";
 
+/** A message to a worker at work, from the lead or from the user. */
+export interface WorkerMessage {
+  text: string;
+  byUser: boolean;
+}
+
 /** How a worker's task ended. */
 export interface WorkerEnd {
   stop: ChildStop;
@@ -15,12 +21,12 @@ export interface WorkerEnd {
   /** With stop "error": why. */
   error?: string;
   /** Messages sent while it worked that it ended without reading. */
-  unread: string[];
+  unread: WorkerMessage[];
 }
 
 export interface WorkerProcess {
   /** Add a message at the worker's next turn. */
-  steer(text: string): void;
+  steer(message: WorkerMessage): void;
   /** Answer one of its approval requests. */
   approve(id: string, allow: boolean, reason?: string): void;
   /** Stop its task; the process saves its log and exits, or is killed after 8 seconds. */
@@ -53,7 +59,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
   // its input close, stops the command it runs, and saves.
   const child = spawn(o.command, o.args, { detached: true, windowsHide: true, env: o.env, stdio: ["pipe", "pipe", "pipe"] });
   /** Messages sent and not yet seen in the child's log, oldest first. */
-  const unread: string[] = [];
+  const unread: WorkerMessage[] = [];
   let started = false;
   let done: Pick<WorkerEnd, "stop" | "text" | "turns" | "usage"> | undefined;
   let error: string | undefined;
@@ -137,10 +143,10 @@ export function startWorker(o: WorkerStart): WorkerProcess {
 
   return {
     ended,
-    steer(text) {
-      unread.push(text);
+    steer(message) {
+      unread.push(message);
       // Not "prompt": one that arrives after the end must not start a task; it is left in `unread` instead.
-      write({ type: "steer", content: text });
+      write({ type: "steer", content: message.text });
     },
     approve: (id, allow, reason) => write({ type: "approve", id, allow, ...(reason ? { reason } : {}) }),
     stop,
