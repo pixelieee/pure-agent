@@ -162,7 +162,9 @@ describe("--rpc settings", () => {
       [{ "swarm.workers": 3 }, /^"swarm" in .*config\.json has a bad value besides "workers"/],
       [{ protectedPaths: ["a/b"] }, /^bad value for "protectedPaths"$/],
       [{ shell: " " }, /^bad value for "shell"$/],
-      [{ effort: "huge" }, /^effort is one of/],
+      [{ effort: "huge" }, /^effort in the config file must be one of/],
+      [{ shell: path.join("tools", "bash") }, /^"shell" is a full path/],
+      [{ shell: path.join(tmp(), "bash") }, /^"shell": there is no file/],
       [{ repeatGuard: { notices: [5, 3] } }, /ascending order/],
       [{ hooks: {} }, /^no setting "hooks" to save here/],
       [{ providers: {} }, /^no setting "providers" to save here/],
@@ -182,6 +184,85 @@ describe("--rpc settings", () => {
     assert.equal("model" in read(), false);
     await c.close();
     assert.doesNotMatch(c.output(), /private/, "no base URL is shown");
+  });
+
+  test("save_settings refuses what the next start would stop at; what it takes starts", async () => {
+    const cases = [
+      [{ provider: "openai-compatible", model: "m" }, { OPENAI_API_KEY: "sk-test" }, /needs OPENAI_BASE_URL/],
+      [{ model: "openai/gpt-x" }, {}, /needs OPENAI_API_KEY/],
+      [{ model: "openai/gpt-x" }, { PURE_PROVIDER: "anthropic", PURE_MODEL: "claude-e" }, /needs OPENAI_API_KEY/],
+      [{ provider: "openai", model: "gpt-x" }, { OPENAI_API_KEY: "sk-test" }],
+      [{ provider: "openai", model: "gpt-x" }, {}],
+      [{ model: "openai/gpt-x" }, { OPENAI_API_KEY: "sk-test" }],
+      [
+        { provider: "openai-compatible", model: "m" },
+        { OPENAI_API_KEY: "sk-test", OPENAI_BASE_URL: "http://localhost:1" },
+      ],
+      [{ effort: "max", repeatGuard: { notices: [2, 4], stopAt: 5 }, shell: process.execPath }, {}],
+    ];
+    await Promise.all(
+      cases.map(async ([settings, env, why]) => {
+        const { c, home, file, save } = await open({ env });
+        const reply = await save(settings);
+        await c.close();
+        if (why) {
+          assert.match(reply.message, why);
+          return assert.equal(fs.existsSync(file), false);
+        }
+        assert.deepEqual([reply.type, reply.problems], ["settings", []], JSON.stringify(settings));
+        const again = await client([], { PURE_HOME: home, PURE_EFFORT: "", ...env });
+        assert.equal(again.ready.type, "ready");
+        await again.close();
+      }),
+    );
+  });
+
+  test("a project's model that stops pure here already does not keep the user's from being saved", async () => {
+    const { c, save, read } = await open({ project: { model: "openai/gpt-x" }, args: ["--provider", "anthropic"] });
+    const reply = await save({ model: "claude-v" });
+    assert.match(reply.problems.join(), /needs OPENAI_API_KEY/);
+    assert.equal(read().model, "claude-v");
+    await c.close();
+  });
+
+  test("settings says at which values the next start would stop", async () => {
+    for (const [user, why, args] of [
+      [{ effort: "huge" }, /^effort in the config file must be one of/, ["-e", "low"]],
+      [{ model: "openai/gpt-x" }, /^the openai provider needs OPENAI_API_KEY$/, ["--provider", "anthropic"]],
+    ]) {
+      const { c } = await open({ user, args });
+      const { problems } = await c.ask({ type: "settings" });
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], why);
+      await c.close();
+    }
+    const { c, file } = await open();
+    fs.writeFileSync(file, JSON.stringify({ repeatGuard: { notices: [5, 3] } }));
+    assert.match((await c.ask({ type: "settings" })).problems.join(), /ascending order/);
+    await c.close();
+  });
+
+  test("a provider that the model names has the model's source, and its variable any case on Windows", async () => {
+    const keyEnv = process.platform === "win32" ? "my_loc_key" : "MY_LOC_KEY";
+    const loc = { api: "chat", baseURL: "http://localhost:1/private", keyEnv, model: "m" };
+    for (const [user, source] of [
+      [{ model: "loc/u" }, "user"],
+      [{ provider: "loc", model: "u" }, "user"],
+    ]) {
+      const { c, get } = await open({ user: { ...user, providers: { loc } }, env: { MY_LOC_KEY: "k" } });
+      const { provider, model } = await get();
+      assert.deepEqual([provider.value, provider.source, model.value, model.source], ["loc", source, "u", "user"]);
+      assert.equal((await c.ask({ type: "state" })).provider, "loc");
+      await c.close();
+    }
+  });
+
+  test("a file with a byte order mark is read and saved like any other", async () => {
+    const { c, get, save, read } = await open({ user: `\ufeff${JSON.stringify({ mode: "plan" })}` });
+    assert.equal((await get()).mode.value, "plan");
+    await save({ effort: "low" });
+    assert.deepEqual(read(), { mode: "plan", effort: "low" });
+    await c.close();
   });
 
   test("a damaged file is reported, and never written over", async () => {
