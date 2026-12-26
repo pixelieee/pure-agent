@@ -176,8 +176,8 @@ export type CanUseTool = (
 // ---------------------------------------------------------------------------
 
 export type Input =
-  /** Add a user message at the next turn boundary. */
-  | { type: "steer"; content: Content }
+  /** Add a user message at the next turn boundary. `by` goes into its log event: who wrote it, where several may. */
+  | { type: "steer"; content: Content; by?: string }
   /**
    * Add context for the model before its next turn, as a notice (see `Agent.notice`). Unlike a steer it does
    * not keep a finishing run going: a notice still pending when a run ends goes with the next run's first turn.
@@ -227,7 +227,7 @@ export interface RunResult {
  * (`fold(log)`), so a run can be saved, resumed and replayed exactly.
  */
 export type LogEvent =
-  | { type: "user"; content: Content; steer?: boolean }
+  | { type: "user"; content: Content; steer?: boolean; by?: string }
   | { type: "model_response"; message: ModelMessage }
   /** The text of an answer that an interrupt or the run's timeout cut off, as far as it had come; no `model_response` follows. */
   | { type: "partial_response"; text: string }

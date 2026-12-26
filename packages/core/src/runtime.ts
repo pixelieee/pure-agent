@@ -31,7 +31,7 @@ interface RunSetup extends Nesting {
 
 /** The state of a run. */
 export interface Runtime extends RunSetup {
-  steers: Content[];
+  steers: { content: Content; by?: string }[];
   /** Ends the wait for background work, when a steer comes in. */
   wake?: () => void;
   approvals: Map<string, (decision: { allow: boolean; reason?: string }) => void>;
@@ -56,7 +56,7 @@ export function newRuntime(setup: RunSetup): Runtime {
 /** Hand an input to what waits for it: the next turn, a question, an approval, or else the sub-agents. */
 export function deliver(input: Input, rt: Runtime): void {
   if (input.type === "steer") {
-    rt.steers.push(input.content);
+    rt.steers.push({ content: input.content, ...(input.by === undefined ? {} : { by: input.by }) });
     rt.wake?.();
   } else if (input.type === "answer" && rt.questions.has(input.id)) {
     const q = rt.questions.get(input.id)!;
