@@ -163,6 +163,32 @@ describe("Gemini over Chat Completions", () => {
     }
   });
 
+  test("the retry without the field: a conversation that is too long is said, and a signature that is missed comes back", async () => {
+    const vague = refusal("Input should be a valid message");
+    let refuse = () => undefined;
+    const stub = await stubServer((r, n) => refuse(r) ?? { sse: n === 1 ? twoCalls : answer("done") });
+    try {
+      const p = provider(stub.url);
+      const first = new Agent({ provider: p, executor: exec, model: "m" });
+      await first.run("read both");
+      const next = () => new Agent({ provider: p, executor: exec, model: "m", log: first.log, compaction: false }).run("and now?");
+      const has = (r) => sent(r).some(Boolean);
+      refuse = (r) => (has(r) ? vague : refusal("This model's maximum context length is 1000 tokens"));
+      await assert.rejects(next(), { name: "ContextOverflowError" });
+      // One vague refusal takes the field from the model; the host asks for it later.
+      refuse = (r) => (has(r) ? vague : undefined);
+      assert.equal((await next()).result, "done");
+      refuse = (r) => (has(r) ? undefined : refusal("Function call is missing a thought_signature in functionCall parts."));
+      const before = stub.requests.length;
+      assert.equal((await next()).result, "done");
+      assert.deepEqual(stub.requests.slice(before).map(has), [false, true]);
+      refuse = () => refusal("Function call is missing a thought_signature in functionCall parts.");
+      await assert.rejects(next(), /missing a thought_signature/);
+    } finally {
+      await stub.close();
+    }
+  });
+
   test("a refused effort level is left out for that model and level only", async () => {
     for (const message of [
       "Thinking level XHIGH is not supported for this model. Please retry with other thinking level",

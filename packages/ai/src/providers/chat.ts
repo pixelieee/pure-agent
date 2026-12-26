@@ -185,10 +185,12 @@ export class ChatProvider implements Provider {
 
   /**
    * Send the request; one that is refused for a field that can go is sent again without it. A refusal that names none may be
-   * about `extra_content` too: then it is tried once without that, and the model gets no more of it if that is taken.
+   * about `extra_content` too: then it is tried once without that, and the model gets no more of it if that is taken, until
+   * a refusal says that the signature in it is missing.
    */
   private async ask(req: ModelRequest, ctx: SampleContext): Promise<Response> {
     let unnamed: ProviderError | undefined;
+    let missed = false;
     for (;;) {
       const body = unnamed ? this.body(req, false) : this.body(req);
       try {
@@ -197,8 +199,13 @@ export class ChatProvider implements Provider {
         return res;
       } catch (err) {
         if (!(err instanceof ProviderError && (err.status === 400 || err.status === 422))) throw err;
+        if (isContextOverflow(err)) throw err; // the agent compacts then
         if (this.leaveOut(req, body, err.message)) continue;
-        if (unnamed || isContextOverflow(err) || !hasExtra(body)) throw unnamed ?? err;
+        if (!missed && /thought_signature/.test(err.message) && this.plain.delete(req.model)) {
+          missed = true;
+          continue;
+        }
+        if (unnamed || !hasExtra(body)) throw unnamed ?? err;
         unnamed = err;
       }
     }
