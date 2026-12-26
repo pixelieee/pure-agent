@@ -1,10 +1,12 @@
 // What the user and the project give the agent besides its tools, over --rpc: the instruction files, the skills and the hooks;
 // the MCP servers are in rpc-mcp.ts. Approving a project's hooks lets its programs run, so an approval names what the client
 // was shown by its hash, and is refused when that has changed.
+import { pureHome } from "../config/paths.js";
+import { enableSkill } from "../config/skills.js";
 import type { ModeContext } from "./context.js";
 import { canLoadSkills, hookRow, reloadSkills } from "./extensions.js";
 import { MCP_REQUESTS } from "./rpc-mcp.js";
-import { idsOf, type RpcRequest } from "./rpc-message.js";
+import { idsOf, required, type RpcRequest } from "./rpc-message.js";
 
 /** The `instructions` line: the files as the next task will have them, without their text. */
 async function instructionsOf({ session }: ModeContext) {
@@ -27,6 +29,7 @@ const skillsOf = (ctx: ModeContext) => ({
     path: s.dir,
     modelInvocable: s.modelInvocable !== false,
     userInvocable: s.userInvocable,
+    enabled: s.enabled,
   })),
   loadable: canLoadSkills(ctx),
   problems: ctx.skills.diagnostics,
@@ -44,6 +47,17 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
     run(ctx, msg) {
       if (msg.reload !== undefined && typeof msg.reload !== "boolean") throw new Error('"reload" is true or false');
       if (msg.reload) reloadSkills(ctx);
+      return skillsOf(ctx);
+    },
+  },
+
+  enable_skill: {
+    run(ctx, msg) {
+      const name = required(msg, "name");
+      if (typeof msg.enabled !== "boolean") throw new Error('enable_skill needs "enabled", true or false');
+      if (!ctx.skills.skills.some((s) => s.name === name)) throw new Error(`no skill named "${name}"`);
+      enableSkill(pureHome(), name, msg.enabled);
+      reloadSkills(ctx);
       return skillsOf(ctx);
     },
   },

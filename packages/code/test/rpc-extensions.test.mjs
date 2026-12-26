@@ -50,9 +50,9 @@ describe("--rpc instructions", () => {
   });
 });
 
-describe("--rpc skills", () => {
-  const skill = (root, name, text) => path.dirname(write(path.join(root, "skills", name, "SKILL.md"), `---\nname: ${name}\n${text}\n---\nDo it.\n`));
+const skill = (root, name, text) => path.dirname(write(path.join(root, "skills", name, "SKILL.md"), `---\nname: ${name}\n${text}\n---\nDo it.\n`));
 
+describe("--rpc skills", () => {
   test("where each is from, who may use it, and what was skipped; reload finds new ones and tells the model", async () => {
     const { home, cwd, env } = place();
     const extra = tmp();
@@ -71,6 +71,7 @@ describe("--rpc skills", () => {
       path: dir,
       modelInvocable,
       userInvocable,
+      enabled: true,
     });
     assert.deepEqual(one.skills, [
       row("deploy", "Ship it", "project", deploy, false, true),
@@ -90,6 +91,50 @@ describe("--rpc skills", () => {
     await c.run("go");
     assert.match(bodies[0], /Came later/);
     assert.equal((await c.ask({ type: "skills", reload: "yes" })).message, '"reload" is true or false');
+    await c.close();
+  });
+});
+
+describe("--rpc enable_skill", () => {
+  test("a skill that is turned off is listed, but neither the model nor the user has it, here and at the next start", async () => {
+    const { home, cwd, env } = place();
+    const file = write(path.join(home, "config.json"), JSON.stringify({ effort: "low", unknown: 1, skills: { paths: [] } }));
+    skill(path.join(cwd, ".agents"), "deploy", "description: Ship it");
+    skill(home, "notes", "description: Take notes");
+    const bodies = [];
+    api.reply = (body) => (bodies.push(JSON.stringify(body)), { text: "ok" });
+    const enabled = (line) => Object.fromEntries(line.skills.map((s) => [s.name, s.enabled]));
+    const enable = (c, name, on) => c.ask({ type: "enable_skill", name, enabled: on });
+
+    let c = await client(["-C", cwd], env);
+    assert.deepEqual(enabled(await enable(c, "deploy", false)), { deploy: false, notes: true });
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { effort: "low", unknown: 1, skills: { paths: [], disabled: ["deploy"] } });
+    c.send({ type: "prompt", content: "/skill:deploy now" });
+    assert.match((await c.until((l) => l.type === "error")).message, /no skill named deploy/);
+    assert.match((await enable(c, "nope", false)).message, /no skill named "nope"/);
+    assert.match((await enable(c, "notes", "no")).message, /needs "enabled", true or false/);
+    await c.close();
+
+    c = await client(["-C", cwd], env);
+    assert.deepEqual(enabled(await c.ask({ type: "skills" })), { deploy: false, notes: true });
+    await c.run("go");
+    assert.match(bodies.at(-1), /Take notes/);
+    assert.doesNotMatch(bodies.at(-1), /Ship it/);
+    await enable(c, "deploy", true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).skills, { paths: [] });
+    await c.run("again");
+    assert.match(bodies.at(-1), /Ship it/, "the model hears of it");
+    await c.close();
+  });
+
+  test("a project can't turn a skill of the user's off", async () => {
+    const { home, cwd, env } = place();
+    const extra = tmp();
+    write(path.join(home, "config.json"), JSON.stringify({ skills: { paths: [extra] } }));
+    write(path.join(cwd, ".pure", "config.json"), JSON.stringify({ skills: { disabled: ["notes"] } }));
+    skill(extra, "notes", "description: Take notes");
+    const c = await client(["-C", cwd], env);
+    assert.equal((await c.ask({ type: "skills" })).skills[0].enabled, true);
     await c.close();
   });
 });

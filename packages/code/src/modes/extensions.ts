@@ -3,6 +3,7 @@ import path from "node:path";
 import { type McpState, serverEnv, toolPrefix } from "@pure-agent/mcp";
 import type { HookDef } from "../config/hooks.js";
 import { hubServers, type McpDef, type McpStatus } from "../config/mcp.js";
+import { enabledSkills } from "../config/skills.js";
 import type { ModeContext } from "./context.js";
 
 /** Whether the model can load skills now: a conversation that began without any has no tool for it. */
@@ -11,7 +12,7 @@ export const canLoadSkills = ({ session }: Pick<ModeContext, "session">): boolea
 /** Look for the skills again. The model hears of changes before its next turn. */
 export function reloadSkills({ skills, session }: Pick<ModeContext, "session" | "skills">): void {
   Object.assign(skills, skills.reload());
-  session.setSkills(skills.skills);
+  session.setSkills(enabledSkills(skills));
 }
 
 /** A hook with all that an approval covers, to show it: `id` and `scripts` are there for a project's, but for one with too much to check. */
