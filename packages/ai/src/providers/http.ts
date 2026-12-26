@@ -108,7 +108,7 @@ function agentFor(protocol: string): http.Agent {
  */
 function request(
   url: URL,
-  init: { method: string; headers: Record<string, string>; body?: string },
+  init: { method: string; headers: Record<string, string>; body?: string | Uint8Array },
   signal: AbortSignal,
   connectTimeoutMs: number,
   answerTimeoutMs: number,
@@ -168,7 +168,7 @@ function request(
   });
 }
 
-/** The options for a model list. Someone is waiting for it, so a dropped connection is not retried for as long as a turn's. */
+/** The options for a model list or a transcript. Someone is waiting for it, so a dropped connection is not retried for as long as a turn's. */
 export const forList = (opts: HttpOptions): HttpOptions => ({ ...opts, maxRetries: opts.maxRetries ?? RETRIES.unreachable });
 
 /** Warm-ups in flight, by origin: a request waits for one rather than opening a second cold connection. */
@@ -349,7 +349,7 @@ type Before = { retries: number; timeouts: number };
 const resent = new WeakMap<Response, Before>();
 
 /**
- * Send a request and return the response once it is OK. This is the layer that retries a request until a response
+ * Send a request, with `body` as JSON or `form` as multipart, and return the response once it is OK. This is the layer that retries a request until a response
  * is accepted: connection failures and retryable statuses, with capped, jittered backoff (honouring retry-after up to
  * a minute), each announced with a `retry` event. After that the agent loop is (packages/core/src/retry.ts): it sends
  * the turn again when the stream breaks off. A `retryable` error says how many retries were made here (`retries`,
@@ -358,7 +358,7 @@ const resent = new WeakMap<Response, Before>();
 export async function send(
   opts: HttpOptions,
   path: string,
-  init: { method?: string; body?: unknown; warmUp?: boolean },
+  init: { method?: string; body?: unknown; form?: FormData; warmUp?: boolean },
   ctx: Pick<SampleContext, "signal" | "emit">,
 ): Promise<Response> {
   const total = opts.maxRetries ?? RETRIES.dropped;
@@ -367,6 +367,10 @@ export async function send(
   const headers: Record<string, string> = { accept: "application/json, text/event-stream", ...opts.headers };
   if (opts.apiKey) headers.authorization = `Bearer ${opts.apiKey}`;
   if (init.body !== undefined) headers["content-type"] = "application/json";
+  // The form as bytes: a retry sends the same ones, and their count is known.
+  const form = init.form && new Response(init.form);
+  if (form) headers["content-type"] = form.headers.get("content-type")!;
+  const bytes = form && new Uint8Array(await form.arrayBuffer());
   // A warm-up in flight: its connection, once open, serves this request. An interrupt still stops the wait.
   const warmUp = init.warmUp ? undefined : warming.get(url.origin);
   if (warmUp)
@@ -382,7 +386,7 @@ export async function send(
     let wait: number | undefined;
     const before = { retries: attempt - 1, timeouts: failures.timeout };
     try {
-      const body = init.body === undefined ? undefined : JSON.stringify(wellFormed(init.body));
+      const body = init.body === undefined ? bytes : JSON.stringify(wellFormed(init.body));
       res = await request(url, { method: init.method ?? "POST", headers, body }, ctx.signal, opts.connectTimeoutMs ?? 30_000, idleTimeout(opts));
     } catch (err) {
       if (ctx.signal.aborted) throw err;
