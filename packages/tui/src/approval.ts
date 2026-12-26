@@ -2,7 +2,7 @@
 // question, the command or the diff, then `❯ 1. Yes` / `2. Yes, always …` / `3. No, tell pure why`,
 // answered with y, a, n, the digits, or ↑↓ and Enter. "No" opens a one-line field for the reason. A call a hook
 // sends through approval (a protected path, say) is asked every time: it shows the reason and has no "always".
-import { normalize } from "node:path";
+import { normalize, sep } from "node:path";
 import { editHunks, safe, type Look } from "./blocks.js";
 import { diffView, type DiffRow } from "./diff.js";
 import { highlight } from "./highlight.js";
@@ -58,8 +58,11 @@ const field = (input: unknown, k: string) => {
   return typeof v === "string" ? v : "";
 };
 
-/** Characters that `safe` leaves and that show nothing, or a blank; an emoji's own selector (U+FE0F) stays with it. */
-const BLANK = /(?<!\p{Emoji})\ufe0f|(?!\ufe0f)[\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]/gu;
+/**
+ * Characters that `safe` leaves and that show nothing, or a blank that a shell does not take for a space. An emoji's own
+ * selector (U+FE0F) stays with it, and so does the wide space of Chinese and Japanese text.
+ */
+const BLANK = /(?<!\p{Emoji})\ufe0f|(?![\ufe0f \u3000])[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Zs}\u2800]/gu;
 
 /** Text that the user decides about, with every character in sight: what shows nothing by itself is an escape. */
 const exact = (s: string): string =>
@@ -75,12 +78,12 @@ const inline = (s: string): string => exact(s).replaceAll("\n", "^J");
 function namedFile(path: string): string {
   if (!/(^|[\\/])\.\.?([\\/]|$)/.test(path)) return path;
   const file = normalize(path);
-  return path.includes("/") ? file.replaceAll("\\", "/") : file;
+  return path.includes("/") ? file.replaceAll(sep, "/") : file;
 }
 
 /** At most `max` cells of a string: its start and its end, with an ellipsis between them. */
 function middle(s: string, max: number, ellipsis: string): string {
-  if (stringWidth(s, true) <= max) return s;
+  if (!s || stringWidth(s, true) <= max) return s;
   const parts = tokens(s, true);
   const side = Math.max(1, Math.floor((max - stringWidth(ellipsis)) / 2));
   const take = (from: typeof parts) => {
@@ -164,13 +167,18 @@ export class ApprovalPrompt {
     if (this.reason !== null) this.reason += text.replace(/\s+/g, " ");
   }
 
+  /** A line in rows of at most `width` cells: `lead` before the first, and a mark on each that goes on from the one above. */
+  private wrapped(line: string, lead: string, width: number): string[] {
+    const goesOn = this.look.theme.fg("muted", `  ${this.look.glyphs.followUp}`.padEnd(4));
+    return wrap(line, Math.max(1, width - 4), true).map((r, i) => (i ? goesOn : lead) + r);
+  }
+
   /** The command, the change or the input: all of it, in rows of at most `width` cells. A mark leads a row that goes on from the one above. */
   private preview(width: number): string[] {
     if (this.drawn?.width === width) return this.drawn.rows;
-    const { theme: t, glyphs: g } = this.look;
+    const { theme: t } = this.look;
     const { name, input } = this.request;
-    const goesOn = t.fg("muted", `  ${g.followUp}`.padEnd(4));
-    const wrapped = (line: string, lead: string) => wrap(line, Math.max(1, width - 4), true).map((r, i) => (i ? goesOn : lead) + r);
+    const wrapped = (line: string, lead: string) => this.wrapped(line, lead, width);
     let rows: string[];
     if (name === "shell") {
       const lines = highlight(exact(field(input, "command")).split("\n"), this.opts.shell, t, { plainComments: true });
@@ -218,7 +226,7 @@ export class ApprovalPrompt {
 
     // The question and a hook's reason wrap, over a third and a quarter of the rows beside the options.
     const beside = maxRows - options.length - 1;
-    const cells = (share: number) => Math.max(1, Math.floor(beside / share)) * (width - 1);
+    const cells = (share: number) => Math.max(1, Math.floor(beside / share)) * Math.max(1, width - 5);
     const from = this.opts.from ? ` ${g.separator} ${inline(this.opts.from)}` : "";
     const [verb, target] =
       name === "shell"
@@ -227,9 +235,9 @@ export class ApprovalPrompt {
           ? [name === "edit" ? "Edit " : "Write ", inline(namedFile(field(input, "path")))]
           : ["Allow ", inline(name)];
     const asked = middle(target, cells(3) - stringWidth(`${verb}?${from}`, true), g.ellipsis);
-    const question = wrap(t.bold(`${verb}${asked}?`) + (from && t.fg("muted", from)), width, true);
+    const question = this.wrapped(t.bold(`${verb}${asked}?`) + (from && t.fg("muted", from)), "", width);
     const reason = exact(this.request.reason ?? "").replace(/\s*\n\s*/g, " ");
-    const why = reason ? wrap(t.fg("warning", middle(reason, cells(4), g.ellipsis)), width, true) : [];
+    const why = reason ? this.wrapped(t.fg("warning", middle(reason, cells(4), g.ellipsis)), "", width) : [];
     // On a very low screen the rule and the blank rows make place for the preview.
     const left = beside - question.length - why.length;
     const tight = left - 3 < Math.min(3, preview.length);
