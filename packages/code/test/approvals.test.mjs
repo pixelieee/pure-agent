@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { Agent } from "@pure-agent/core";
 import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
-import { Approvals } from "../dist/modes/approvals.js";
+import { Approvals, isBash } from "../dist/modes/approvals.js";
 
 const shell = (id, command, more) => ({ type: "approval_request", id, name: "shell", input: { command }, permission: "exec", ...more });
 const write = (id, more) => ({ type: "approval_request", id, name: "write", input: { path: "a", content: "" }, permission: "write", ...more });
@@ -11,11 +11,12 @@ const fetch = (id) => ({ type: "approval_request", id, name: "mcp__web__fetch", 
 const yes = (id) => ({ type: "approve", id, allow: true });
 
 /** Approvals with these calls waiting; `sent` has the answers. */
-function setup(requests = [], mode = "ask") {
+function setup(requests = [], { mode = "ask", bash = true } = {}) {
   const sent = [];
   const modes = [];
   const a = new Approvals(
     (answer) => sent.push(answer),
+    bash,
     mode,
     (m) => modes.push(m),
   );
@@ -58,6 +59,31 @@ describe("approvals", () => {
     assert.equal(typeof gate(a, shell("4", "git diff a b")), "object", "plan mode refuses what a rule covers");
   });
 
+  test("always, a chain: a rule for each command, and the chains that wait and are covered run; only in bash", () => {
+    const chain = "git diff && echo a && node --version";
+    const { a, sent } = setup([shell("1", chain), shell("w:1", "echo b; git diff c"), shell("2", "git diff; git push")]);
+    assert.equal(a.always(shell("1", chain)).text, "git diff …, echo …, node --version");
+    a.answer("1", { allow: true, always: true });
+    assert.deepEqual([sent, a.waits("2")], [[yes("1"), yes("w:1")], true]);
+    assert.equal(gate(a, shell("3", "echo a | sh")), "ask");
+
+    const other = setup([shell("1", chain)], { bash: false });
+    assert.equal(other.a.always(shell("1", chain)).text, chain);
+    other.a.answer("1", { allow: true, always: true });
+    assert.deepEqual(
+      [chain, "echo a", "git diff"].map((c) => gate(other.a, shell("2", c))),
+      [true, "ask", "ask"],
+    );
+  });
+
+  test("bash is bash: not PowerShell, and not another shell that the settings name", () => {
+    assert.deepEqual([isBash("bash"), isBash("bash", "C:\\Git\\bin\\bash.exe"), isBash("bash", "bash")], [true, true, true]);
+    assert.deepEqual(
+      [isBash("PowerShell"), isBash("bash", "/usr/bin/fish"), isBash("bash", "/bin/zsh"), isBash("bash", "/x/notbash")],
+      [false, false, false, false],
+    );
+  });
+
   test("always, a command with an option before its subcommand: only that command", () => {
     const { a, sent } = setup([shell("1", "git -C dir status"), shell("2", "git push"), shell("3", "git -C dir push")]);
     a.answer("1", { allow: true, always: true });
@@ -96,7 +122,7 @@ describe("approvals", () => {
     const worker = new Agent({ client, tools: [run] }).asTool({ name: "worker", description: "d" });
     const commands = ["git status", "npm publish"];
     const starts = commands.map((task, i) => toolUse(`call_1_${i}`, "worker", { task }));
-    const a = new Approvals((answer) => task.send(answer));
+    const a = new Approvals((answer) => task.send(answer), true);
     const lead = new Agent({
       client: fakeClient((n) => (n === 1 ? { stop_reason: "tool_use", content: starts } : { content: [text("done")] })),
       // As the `agent` tool: starting one asks nothing, so both run at once.

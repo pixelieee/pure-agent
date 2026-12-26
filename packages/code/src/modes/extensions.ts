@@ -1,0 +1,58 @@
+// What a conversation is given besides its tools, as the slash commands and --rpc both change it.
+import path from "node:path";
+import { serverEnv, type McpState } from "@pure-agent/mcp";
+import type { HookDef } from "../config/hooks.js";
+import type { McpDef, McpStatus } from "../config/mcp.js";
+import type { ModeContext } from "./context.js";
+
+/** Whether the model can load skills now: a conversation that began without any has no tool for it. */
+export const canLoadSkills = ({ session }: Pick<ModeContext, "session">): boolean => session.agent.tools.some((t) => t.name === "skill");
+
+/** Look for the skills again. The model hears of changes before its next turn. */
+export function reloadSkills({ skills, session }: Pick<ModeContext, "session" | "skills">): void {
+  Object.assign(skills, skills.reload());
+  session.setSkills(skills.skills);
+}
+
+/** A hook with all that an approval covers, to show it: `id` and `scripts` are there for a project's, but for one with too much to check. */
+export function hookRow({ hooks, session }: Pick<ModeContext, "hooks" | "session">, def: HookDef) {
+  const id = hooks.id(def);
+  const scripts = id && hooks.covers(def).map((file) => path.resolve(session.agent.executor.cwd, file));
+  return { ...def, ...(id ? { id, scripts } : {}), status: hooks.status(def) };
+}
+
+/** Where an address leads: written, a host may look like another one (`https://good.example@evil.example`, or its letters). */
+const hostOf = (url: string | undefined): { host?: string } => (url && URL.canParse(url) ? { host: new URL(url).host } : {});
+
+/**
+ * An MCP server, to show it. `id` and `declaration` are there for a project's, which came with the repository: every value
+ * counts for what runs. What one of the user's own runs may hold keys, and needs no approval.
+ */
+export function serverRow(mcp: ModeContext["mcp"], def: McpDef) {
+  const state = mcpState(mcp, def);
+  const error = state === "ready" ? undefined : mcp.hub.status().find((s) => s.name === def.name)?.error;
+  const { dropped } = serverEnv(def.config.env, def.scope, {});
+  return {
+    name: def.name,
+    source: def.scope,
+    file: def.file,
+    transport: def.config.url ? "http" : "stdio",
+    state,
+    tools: mcp.hub.toolNames(def.name),
+    ...(error ? { error } : {}),
+    ...(dropped.length ? { droppedEnv: dropped } : {}),
+    ...(def.scope === "project" ? { id: def.hash, declaration: def.config, ...hostOf(def.config.url) } : {}),
+  };
+}
+
+/** Why a server that does not start can't be connected again either. */
+export const notStarted = (name: string, status: Exclude<McpStatus, "starts">): string =>
+  status === "off" ? `the MCP server ${name} is turned off` : `the MCP server ${name} waits for approval`;
+
+/** How a declared MCP server is: `pending` waits for the user's approval, and `off` is not started. */
+export function mcpState({ set, hub }: ModeContext["mcp"], def: McpDef): Exclude<McpState, "disabled"> | "pending" | "off" {
+  const status = set.status(def);
+  if (status !== "starts") return status;
+  const state = hub.status().find((s) => s.name === def.name)?.state ?? "disabled";
+  return state === "disabled" ? "off" : state; // approved by another pure after this one started
+}

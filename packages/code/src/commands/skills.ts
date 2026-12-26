@@ -1,5 +1,6 @@
 import { c, safe } from "../common/terminal-text.js";
 import { tilde } from "../config/paths.js";
+import { canLoadSkills, reloadSkills } from "../modes/extensions.js";
 import type { SlashCommand } from "./types.js";
 
 const SCOPE = { project: "project", user: "yours", path: "skills.paths" } as const;
@@ -10,16 +11,14 @@ export const skills: SlashCommand = {
   summary: "list the skills, or look for them again",
   whileBusy: true,
   run(ctx, arg) {
-    const { out, session } = ctx;
+    const { out } = ctx;
     if (arg && arg !== "reload") return out.print(c.red(`unknown argument "${safe(arg)}" · /skills lists them, /skills reload looks again`));
     if (arg === "reload") {
-      const found = ctx.skills.reload();
-      Object.assign(ctx.skills, found);
-      session.setSkills(found.skills);
-      const canLoad = session.agent.tools.some((t) => t.name === "skill");
+      reloadSkills(ctx);
+      const n = ctx.skills.skills.length;
       out.note(
-        `${found.skills.length} skill${found.skills.length === 1 ? "" : "s"}` +
-          (found.skills.length && !canLoad
+        `${n} skill${n === 1 ? "" : "s"}` +
+          (n && !canLoadSkills(ctx)
             ? " · the model can load them from the next conversation (/new)"
             : " · the model hears of changes before its next turn"),
       );
