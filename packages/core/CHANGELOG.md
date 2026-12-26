@@ -33,6 +33,10 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Fixed
 
+- `edit` in a file that mixes CRLF and LF: a snippet matches whichever ending its lines have, each replaced line keeps
+  its own, and an added line ends as the one before it. Before, a snippet from an LF part was not found, or came back
+  with CRLF. `edit` no longer changes line endings: new text sent with CRLF gets the file's, and an edit that would
+  change nothing else is an error.
 - Once a run is interrupted, no hook starts any more. Before, a hook after a tool call (`PostToolUse`,
   `PostToolUseFailure`) or a compaction still started, was not told of the interrupt, and held the run up until it
   ended or timed out.

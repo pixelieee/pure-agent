@@ -176,4 +176,94 @@ describe("edit", () => {
     );
     assert.equal(fs.readFileSync(at("multi.txt"), "utf8"), "uno\r\ndos\r\ntres\r\nquatro\r\n");
   });
+
+  // Each row: the file, old_text, new_text, the file after the edit.
+  const endings = [
+    ["a snippet from the LF part", "a\r\nb\r\nc\nd\n", "c\nd", "C\nD", "a\r\nb\r\nC\nD\n"],
+    ["a snippet from the CRLF part", "a\r\nb\r\nc\nd\n", "a\nb", "A\nB", "A\r\nB\r\nc\nd\n"],
+    ["a snippet sent with CRLF", "a\r\nb\nc\n", "b\r\nc", "B\r\nC", "a\r\nB\nC\n"],
+    ["a snippet across both", "a\r\nb\nc\r\n", "a\nb\nc", "A\nB\nC", "A\r\nB\nC\r\n"],
+    ["a line added to an LF line", "a\r\nb\nc\r\n", "b", "b\nb2", "a\r\nb\nb2\nc\r\n"],
+    ["a line added to a CRLF line", "a\nb\r\nc\n", "b", "b\nb2", "a\nb\r\nb2\r\nc\n"],
+    ["a line added on top: the others keep theirs", "a\r\nb\nc\r\n", "a\nb\n", "new\na\nb\n", "new\r\na\r\nb\nc\r\n"],
+    ["a line taken out: the others keep theirs", "a\r\nb\nc\r\nd\n", "a\nb\nc\n", "a\nc\n", "a\r\nc\r\nd\n"],
+    ["a line added and a later one changed", "a\nb\r\nc\nd\n", "a\nb\nc\nd", "a\nX\nb\nc\nD", "a\nX\nb\r\nc\nD\n"],
+    ["a line added on top and a later one changed", "a\r\nb\nc\n", "a\nb\nc", "new\na\nb\nC", "new\r\na\r\nb\nC\n"],
+    ["the first line taken out and a later one changed", "a\r\nb\nc\nd\n", "a\nb\nc\nd", "b\nc\nD", "b\nc\nD\n"],
+    ["a blank line added, LF after the snippet", "a\r\nx = 1\r\ny\n", "a\nx = 1\n", "a\n\nx = 2\n", "a\r\n\r\nx = 2\r\ny\n"],
+    ["a blank line added, CRLF after the snippet", "a\nb\nc\r\n", "a\nb\n", "a\n\nB\n", "a\n\nB\nc\r\n"],
+    ["a blank line added, and the last one joined on", "a\r\nb\nc\n", "a\n", "a\n\n>", "a\r\n\r\n>b\nc\n"],
+    ["a snippet deleted", "a\r\nb\nc\r\n", "b\n", "", "a\r\nc\r\n"],
+    ["a BOM and a CR before a CRLF stay", "\uFEFFa\r\r\nb\n", "b", "b\nc", "\uFEFFa\r\r\nb\nc\n"],
+    ["a snippet that starts at a line's end", "a\r\nb\nc", "\nb", "\nB", "a\r\nB\nc"],
+    ["the last line, which has no ending", "a\r\nb\nc", "c", "c\nd", "a\r\nb\nc\nd"],
+    ["CRLF text put into an LF file", "a\nb\n", "b", "b\r\nc", "a\nb\nc\n"],
+    ["a file with no line ending takes the text as given", "a", "a", "a\r\nb", "a\r\nb"],
+    ["a lone CR is not a line ending", "a\rb\r\nc\n", "a\rb", "a\rB", "a\rB\r\nc\n"],
+  ];
+  for (const [name, before, old_text, new_text, after] of endings) {
+    test(`mixed line endings: ${name}`, async () => {
+      fs.writeFileSync(at("mixed.txt"), before);
+      await edit.run({ path: "mixed.txt", edits: [{ old_text, new_text }] }, ctx);
+      assert.equal(fs.readFileSync(at("mixed.txt"), "utf8"), after);
+    });
+  }
+
+  test("mixed line endings: several edits, two of them side by side", async () => {
+    fs.writeFileSync(at("mixed.txt"), "a\r\nb\nc\r\nd\n");
+    const edits = [
+      { old_text: "d", new_text: "d\ne" },
+      { old_text: "b\n", new_text: "b\nB\n" },
+      { old_text: "a\n", new_text: "a\nA\n" },
+    ];
+    await edit.run({ path: "mixed.txt", edits }, ctx);
+    assert.equal(fs.readFileSync(at("mixed.txt"), "utf8"), "a\r\nA\r\nb\nB\nc\r\nd\ne\n");
+  });
+
+  test("an edit that would only change line endings says so instead of reporting a replacement", async () => {
+    fs.writeFileSync(at("lf.txt"), "a\nb\n");
+    const edits = [{ old_text: "\n", new_text: "\r\n", replace_all: true }];
+    await assert.rejects(edit.run({ path: "lf.txt", edits }, ctx), /Nothing would change in lf\.txt: edit keeps each line's ending/);
+    await edit.run({ path: "lf.txt", edits: [{ old_text: "a", new_text: "a" }] }, ctx);
+  });
+
+  test("replace_all in one very long line takes time in proportion to it", { timeout: 20_000 }, async () => {
+    for (const end of ["", "\r\n"]) {
+      fs.writeFileSync(at("min.js"), "a\n" + "var foo=1;".repeat(200_000) + end);
+      await edit.run({ path: "min.js", edits: [{ old_text: "foo", new_text: "f\no", replace_all: true }] }, ctx);
+      const eol = end || "\n";
+      assert.equal(fs.readFileSync(at("min.js"), "utf8"), "a\n" + `var f${eol}o=1;`.repeat(200_000) + end);
+    }
+  });
+
+  test("mixed line endings: a snippet too large to compare line by line goes by position", async () => {
+    const lines = (word, end = () => "") => Array.from({ length: 20_000 }, (_, i) => `${word} ${i}${end(i)}`);
+    const mixed = (word) => lines(word, (i) => (i % 3 ? "\n" : "\r\n")).join("");
+    fs.writeFileSync(at("big.txt"), `top\r\n${mixed("old")}end\n`);
+    const edits = [{ old_text: `top\n${lines("old").join("\n")}\nend`, new_text: `top\n${lines("new").join("\n")}\nend` }];
+    // The size of the table it compares lines with: 400 million cells without the limit.
+    const Real = globalThis.Uint32Array;
+    let cells = 0;
+    globalThis.Uint32Array = class extends Real {
+      constructor(n) {
+        super(n);
+        cells = Math.max(cells, n);
+      }
+    };
+    try {
+      await edit.run({ path: "big.txt", edits }, ctx);
+    } finally {
+      globalThis.Uint32Array = Real;
+    }
+    assert.ok(cells > 0 && cells <= 4_100_000, String(cells));
+    assert.equal(fs.readFileSync(at("big.txt"), "utf8"), `top\r\n${mixed("new")}end\n`);
+  });
+
+  test("mixed line endings: replace_all finds both, and each place keeps its own", async () => {
+    fs.writeFileSync(at("mixed.txt"), "x\r\ny\r\nx\ny\n");
+    const run = (o) => edit.run({ path: "mixed.txt", edits: [{ old_text: "x\ny", new_text: "1\n2\n3", ...o }] }, ctx);
+    await assert.rejects(run({}), /occurs 2 times/);
+    assert.equal(await run({ replace_all: true }), "Edited mixed.txt (2 replacements).");
+    assert.equal(fs.readFileSync(at("mixed.txt"), "utf8"), "1\r\n2\r\n3\r\n1\n2\n3\n");
+  });
 });
