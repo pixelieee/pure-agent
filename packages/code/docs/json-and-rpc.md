@@ -110,7 +110,7 @@ pure --json "summarise README.md" | jq -r 'select(.event.type == "done") | .even
 `pure --rpc` starts, prints a `ready` line, and waits for commands, one JSON object per line. Lines end at `\n` only.
 When the client has closed its end of stdout, pure finds out at the next line it writes; it then stops the task, saves
 the session and exits. When the client closes stdin, the running task ends first and `SessionEnd` hooks run; a `models`
-reply still on its way then has 3 seconds.
+or `aside` reply still on its way then has 3 seconds.
 
 ```json
 {"type":"ready","provider":"openai","model":"gpt-6.3-astra","effort":"high","session":null,"cwd":"/home/me/project","tools":["read","write","edit","shell"]}
@@ -204,10 +204,15 @@ same `req`. The events of a task, and its failure, do not.
   gives it: from the conversation so far, nothing is kept, and `tools` names the tools it tried, which did not run. Other
   messages are read meanwhile.
   - With `"steer":true` the message is answered at once **and** goes to the running task, as `steer` does, with a
-    [notice](what-pure-sends.md#answers-while-a-task-runs) of what was answered. When the task has ended by then, the
-    message starts a new one. If there is no answer, the reply is an `error`, and the task gets the message all the same.
-    Several such messages reach the task in the order in which you sent them. After an `interrupt`, `open` or `reset`,
-    what was sent before goes to no task: the reply still comes, with `"steered":false` instead of `true`.
+    [notice](what-pure-sends.md#answers-while-a-task-runs) of what was answered. When the task has ended by then, or
+    ends before it takes the message, the message starts a new one. Several such messages reach the task in the order in
+    which you sent them.
+  - The reply has `"steered":true` when the message went on this way. If there is no answer, or none within 30 seconds, the
+    reply is an `error` that has `steered` too: the message goes on all the same, without a notice.
+  - `"steered":false`: the message goes to no task. So it is with what was sent before an `interrupt`, before the task was
+    stopped in another way (Ctrl+C), or before `open` or `reset` changed the conversation, and with an answer that comes
+    when stdin is closed and the task has ended. A message with `true` that the task had not taken yet, which shows as a
+    `user` event, is dropped in these cases as well.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
 - **`providers`.** `{"type":"providers","providers":[{"name","configured","baseURLSet"}]}`: `openai`, `anthropic` and your own
@@ -244,7 +249,7 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `answer needs a string "id"` | Missing `id` |
 | `"req" must be a string or a number` | Any other `req`; the message is not carried out |
 | `no provider is set up` | `prompt` with no provider to use (see `needsSetup` above) |
-| `nothing is running` | `steer`, `approve`, `answer` or `interrupt` with no task running |
+| `nothing is running` | `steer`, `approve`, `answer`, `interrupt`, or `aside` with `steer`, with no task running |
 | `busy` | `set` with `model` or `effort`, `open`, `reset` or `setup` while a task runs |
 | `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |
 | `unknown type: <type>` | Anything else |
@@ -298,14 +303,17 @@ when several may be picked. The task waits for the answer:
 Start with `--checklist` to give the model a tool for the steps of its work, so that the client can show them. The model
 is told to call it when a task changes files or takes more than two commands, along with its other calls; how often it
 does depends on the model. No approval is asked, and there is no event of its
-own: the list is the input of the latest `checklist` call, always the whole of it.
+own: the list is the input of the latest `checklist` call whose `tool_result` has `"isError":false`, always the whole of
+it. A call that does not fit the tool, such as one with no steps or with more than 20, changes nothing.
 
 ```json
 {"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"tool_call","id":"call_1_0","name":"checklist","input":{"steps":[{"text":"Find where the config is read","status":"done"},{"text":"Handle a damaged file","status":"active"},{"text":"Run the tests","status":"pending"}]}}}
 ```
 
 `status` is `pending`, `active` or `done`. The model is told to leave a step that it did not finish as it is, so a list
-can end with steps that are not done. Sub-agents don't get the tool.
+can end with steps that are not done. Sub-agents don't get the tool. With the `core` preset or `--tools` the flag has no
+effect: `tools` in the `ready` line says whether the tool is there. After a [compaction](slash-commands.md#compact) the model may
+not see its last list any more, and starts another.
 
 ### Ending
 

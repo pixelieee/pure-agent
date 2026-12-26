@@ -5,50 +5,7 @@ import path from "node:path";
 import { describe, test } from "node:test";
 import { stubServer } from "../../../test/helpers.mjs";
 import { SessionStore } from "../dist/session/store.js";
-import { api, baseURL, start, tmp, toolThenDone } from "./cli-harness.mjs";
-
-/**
- * `pure --rpc` with its `ready` line read. `ask` sends a line with a `req` and returns the line that answers it.
- * The process is killed after 30 s, so a reply that never comes fails the test that waits for it.
- */
-async function client(args = [], env = {}) {
-  const p = start(["--rpc", ...args], env);
-  const limit = setTimeout(() => p.child.kill(), 30_000);
-  void p.exited.then(() => clearTimeout(limit));
-  const next = async () => {
-    const { value } = await p.lines.next();
-    assert.ok(value, `pure ended before the line that the test waits for. stderr: ${p.stderr()}`);
-    return JSON.parse(value);
-  };
-  const ready = await next();
-  const send = (msg) => p.child.stdin.write(`${JSON.stringify(msg)}\n`);
-  let n = 0;
-  const seen = [];
-  const until = async (match) => {
-    for (;;) {
-      const line = await next();
-      seen.push(line);
-      if (match(line)) return line;
-    }
-  };
-  const event = (...types) => until((l) => types.includes(l.event?.type)).then((l) => l.event);
-  return {
-    ready,
-    send,
-    seen,
-    event,
-    until,
-    ask: (msg) => {
-      const req = ++n;
-      send({ ...msg, req });
-      return until((l) => l.req === req);
-    },
-    run: async (content, more) => (send({ type: "prompt", content, ...more }), event("done")),
-    close: async () => (p.child.stdin.end(), assert.equal(await p.exited, 0, p.stderr())),
-    /** Everything it has written, on both streams. */
-    output: () => JSON.stringify([ready, ...seen]) + p.stderr(),
-  };
-}
+import { api, baseURL, client, start, tmp, toolThenDone } from "./cli-harness.mjs";
 
 const user = (content) => ({ type: "user", content });
 const usage = { input_tokens: 5, output_tokens: 2 };
@@ -510,7 +467,7 @@ describe("--rpc requests", () => {
     await c.close();
   });
 
-  test("--checklist: the model gets the tool, no approval is asked, and sub-agents and other modes do without", async () => {
+  test("--checklist: the model gets the tool, no approval is asked, and other modes do without", async () => {
     const steps = [
       { text: "look", status: "done" },
       { text: "fix", status: "active" },
@@ -533,6 +490,21 @@ describe("--rpc requests", () => {
     const p = start(["--checklist", "go"]);
     assert.equal(await p.exited, 2);
     assert.match(p.stderr(), /--checklist needs --rpc/);
+  });
+
+  test("--checklist: a sub-agent does not get the tool (#263)", async () => {
+    const bodies = [];
+    api.reply = (body) => {
+      bodies.push(body);
+      const input = { agent: "general", task: "look around" }; // it takes the tools of its caller
+      return bodies.length === 1 ? { tool: { id: "t1", name: "agent", input } } : { text: "done" };
+    };
+    const c = await client(["-C", tmp(), "--checklist"]);
+    await c.run("go");
+    const [lead, sub] = bodies.map((b) => b.tools.map((t) => t.name));
+    assert.ok(lead.includes("checklist") && lead.includes("agent"));
+    assert.ok(sub.includes("read") && !sub.includes("agent") && !sub.includes("checklist"));
+    await c.close();
   });
 
   test("aside with steer: an answer that comes late starts a task, but not after a stop or in another conversation (#262)", async () => {
