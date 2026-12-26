@@ -46,11 +46,16 @@ export interface RedactedThinkingBlock {
   data: string;
 }
 
+/**
+ * A tool call. `signature` is what a non-Anthropic API wants back with the call (Gemini's thought signature), kept as in
+ * `ThinkingBlock`: `pure:<protocol>:<opaque state>`, and only that protocol sends it back.
+ */
 export interface ToolUseBlock {
   type: "tool_use";
   id: string;
   name: string;
   input: unknown;
+  signature?: string;
 }
 
 export interface ToolResultBlock {

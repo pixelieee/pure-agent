@@ -1,12 +1,12 @@
 // OpenAI Chat Completions over fetch: for OpenAI-compatible hosts (DeepSeek, Kimi, GLM, Qwen,
-// vLLM, Ollama, ...). Thinking arrives as `reasoning_content` (or `reasoning`) and goes back the same way.
+// Gemini, vLLM, Ollama, ...). Thinking arrives as `reasoning_content` (or `reasoning`) and goes back the same way.
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
 import type { ImageBlock, ModelMessage } from "../types.js";
 import { familyOf } from "../models/index.js";
 import { wellFormed } from "../well-formed.js";
-import { imageLead, ownThinking, resultImages, resultTextWithImages, toMessage, turnStart, type Draft } from "./common.js";
+import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, turnStart, type Draft } from "./common.js";
 import { ProviderError } from "./errors.js";
-import { endpointError, events, forList, json, promptCacheKey, send, warm, type HttpOptions } from "./http.js";
+import { endpointError, events, forList, hostOf, json, promptCacheKey, send, warm, type HttpOptions } from "./http.js";
 
 /** A model as `GET /models` lists it; providers add fields beyond OpenAI's `id`. */
 interface ListedModel {
@@ -22,8 +22,8 @@ export interface ChatProviderOptions extends Omit<HttpOptions, "provider"> {
   /** Name shown in errors and status. Default "openai-compatible". */
   name?: string;
   /**
-   * Send the effort as `reasoning_effort`. Default true. A host that rejects it (a 400 naming the field) is
-   * asked again without it, and it is left out from then on.
+   * Send the effort as `reasoning_effort`. Default true. When a host rejects it (a 400 about the field or the level), the
+   * request goes again without it, and that level is left out for that model from then on.
    */
   reasoningEffort?: boolean;
 }
@@ -37,7 +37,7 @@ interface Chunk {
       content?: string | null;
       reasoning_content?: string | null;
       reasoning?: string | null;
-      tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
+      tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string }; extra_content?: unknown }[];
     };
     finish_reason?: string | null;
   }[];
@@ -48,8 +48,28 @@ interface Chunk {
 
 const PROTOCOL = "chat";
 
-/** pure's conversation as Chat Completions messages. */
-export function toChatMessages(req: ModelRequest): ChatMessage[] {
+/** Google's Gemini API lists its models as `models/<id>`, and its Chat Completions endpoint takes the plain id. */
+const GEMINI_HOST = "generativelanguage.googleapis.com";
+const plainId = (http: HttpOptions, id: string): string => (hostOf(http) === GEMINI_HOST ? id.replace(/^models\//, "") : id);
+
+/** A call's `extra_content` is kept up to this many characters of JSON; Gemini's signatures are a few hundred to some thousands. */
+const MAX_EXTRA = 256 * 1024;
+
+/**
+ * A call's `extra_content` as state for the log. Gemini puts a thought signature there and refuses the next request when it
+ * does not come back unchanged. What is in it is the host's matter, so all of it is kept.
+ */
+function extraState(extra: unknown): string | undefined {
+  if (!extra || typeof extra !== "object") return undefined;
+  const state = JSON.stringify(extra);
+  return state.length <= MAX_EXTRA ? state : undefined;
+}
+
+/** What a refusal of the effort says: the field's name, or in Gemini's words the level or the budget it stands for. */
+const EFFORT_REFUSED = /reasoning_effort|thinking[ _](?:level|budget)/i;
+
+/** pure's conversation as Chat Completions messages. `extra`: with the `extra_content` that calls came with. */
+export function toChatMessages(req: ModelRequest, extra = true): ChatMessage[] {
   const out: ChatMessage[] = [{ role: "system", content: req.system }];
   const start = turnStart(req.messages);
   req.messages.forEach((m, i) => {
@@ -82,9 +102,16 @@ export function toChatMessages(req: ModelRequest): ChatMessage[] {
     for (const b of m.content) {
       if (b.type === "text") text += b.text;
       // Reasoning goes back within the turn that produced it (models like DeepSeek expect it during tool use).
-      else if (b.type === "thinking" && i > start && ownThinking(b, PROTOCOL) !== undefined) reasoning += b.thinking;
-      else if (b.type === "tool_use")
-        calls.push({ id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(wellFormed(b.input ?? {})) } });
+      else if (b.type === "thinking" && i > start && ownState(b, PROTOCOL) !== undefined) reasoning += b.thinking;
+      else if (b.type === "tool_use") {
+        const state = extra && ownState(b, PROTOCOL);
+        calls.push({
+          id: b.id,
+          type: "function",
+          function: { name: b.name, arguments: JSON.stringify(wellFormed(b.input ?? {})) },
+          ...(state ? { extra_content: JSON.parse(state) } : {}),
+        });
+      }
     }
     out.push({
       role: "assistant",
@@ -99,7 +126,11 @@ export function toChatMessages(req: ModelRequest): ChatMessage[] {
 export class ChatProvider implements Provider {
   readonly name: string;
   private readonly http: HttpOptions;
-  private effort: boolean;
+  private readonly effort: boolean;
+  /** The models and levels whose `reasoning_effort` was refused. */
+  private readonly refused = new Set<string>();
+  /** Whether `extra_content` goes back: until a host, not the one it came from, refuses the field. */
+  private extra = true;
 
   constructor(options: ChatProviderOptions) {
     this.name = options.name ?? "openai-compatible";
@@ -109,8 +140,8 @@ export class ChatProvider implements Provider {
 
   body(req: ModelRequest) {
     return {
-      model: req.model,
-      messages: toChatMessages(req),
+      model: plainId(this.http, req.model),
+      messages: toChatMessages(req, this.extra),
       ...(req.tools.length
         ? {
             tools: req.tools.map((t) => ({
@@ -121,22 +152,37 @@ export class ChatProvider implements Provider {
           }
         : {}),
       max_tokens: req.maxTokens,
-      ...(this.effort ? { reasoning_effort: req.effort } : {}),
+      ...(this.sendsEffort(req) ? { reasoning_effort: req.effort } : {}),
       ...promptCacheKey(this.http, req.cacheKey),
       stream: true,
       stream_options: { include_usage: true },
     };
   }
 
+  private sendsEffort(req: ModelRequest): boolean {
+    return this.effort && !this.refused.has(`${req.model} ${req.effort}`);
+  }
+
+  /** Send the request; one that is refused for a field that can go is sent again without it. */
+  private async ask(req: ModelRequest, ctx: SampleContext): Promise<Response> {
+    for (;;)
+      try {
+        return await send(this.http, "/chat/completions", { body: this.body(req) }, ctx);
+      } catch (err) {
+        if (!(err instanceof ProviderError && err.status === 400 && this.leaveOut(req, err.message))) throw err;
+      }
+  }
+
+  /** Stop sending the field that a refusal is about. False when it is about none that is sent and can go. */
+  private leaveOut(req: ModelRequest, refusal: string): boolean {
+    if (this.sendsEffort(req) && EFFORT_REFUSED.test(refusal)) this.refused.add(`${req.model} ${req.effort}`);
+    else if (this.extra && /extra_content/.test(refusal)) this.extra = false;
+    else return false;
+    return true;
+  }
+
   async sample(req: ModelRequest, ctx: SampleContext): Promise<ModelMessage> {
-    let res: Response;
-    try {
-      res = await send(this.http, "/chat/completions", { body: this.body(req) }, ctx);
-    } catch (err) {
-      if (!(this.effort && err instanceof ProviderError && err.status === 400 && /reasoning_effort/.test(err.message))) throw err;
-      this.effort = false;
-      res = await send(this.http, "/chat/completions", { body: this.body(req) }, ctx);
-    }
+    const res = await this.ask(req, ctx);
     const d: Draft = { model: req.model, thinking: "", text: "", calls: [], stop: "end_turn", usage: { input: 0, output: 0, cached: 0 } };
     // Calls by index, and by id within an index: some hosts start every call at index 0, each with its own id.
     const calls: { index: number; id?: string; call: Draft["calls"][number] }[] = [];
@@ -180,6 +226,7 @@ export class ChatProvider implements Provider {
         const call = entry.call;
         if (tc.function?.name) call.name += tc.function.name;
         if (tc.function?.arguments) call.args += tc.function.arguments;
+        call.state ??= extraState(tc.extra_content);
       }
       if (choice?.finish_reason) finished = true;
       if (choice?.finish_reason === "length") d.stop = "max_tokens";
@@ -197,7 +244,7 @@ export class ChatProvider implements Provider {
     const res = await send(forList(this.http), "/models", { method: "GET" }, { signal, emit: () => {} });
     const body = json<{ data?: ListedModel[] }>(this.http, await res.text(), "model list");
     return (body.data ?? []).map((m) => ({
-      id: String(m.id),
+      id: plainId(this.http, String(m.id)),
       provider: this.name,
       family: familyOf(String(m.id)),
       ...(typeof m.name === "string" ? { name: m.name } : {}),

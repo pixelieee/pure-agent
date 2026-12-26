@@ -12,6 +12,9 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   `api.openai.com` (only there, at most 64 characters), so requests of one conversation find their cached prefix more
   often.
 - `API_NAMES` and `apiOf(name, providers)`: the API format a provider speaks, for display.
+- `ChatProvider` works with tool calls of Gemini through Google's Chat Completions endpoint: the `extra_content` of a call
+  (Gemini's thought signature) is kept as `ToolUseBlock.signature` and goes back with the call. Its model ids are shown and
+  sent without `models/`.
 
 ### Changed
 
@@ -22,6 +25,8 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   the most.
 - `ProviderError.retries`, on a `retryable` error: how often the provider had already sent the request again, and
   `timeouts`, how many of those followed no answer. `@pure-agent/core` counts them towards its own limits.
+- `ChatProvider` leaves out a refused `reasoning_effort` for that model and level only, and recognizes a refusal in Gemini's
+  words ("Thinking level MEDIUM is not supported"). It left the field out of every later request before.
 
 ### Fixed
 
@@ -40,6 +45,7 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 - Reading a non-OK HTTP error response body in `send()` now times out at `idleTimeoutMs` (cancelling the stalled
   body so retryable 408/409/429/5xx responses retry instead of hanging forever) and honours `signal` aborts
   immediately (#220).
+- An error body that is an array around the error, as Gemini sends it, shows its message instead of the JSON.
 
 ## [0.1.0] - 2026-12-17
 

@@ -65,6 +65,7 @@ and the environment variable that holds its key:
 {
   "providers": {
     "deepseek": { "api": "chat", "baseURL": "https://api.deepseek.com/v1", "keyEnv": "DEEPSEEK_API_KEY", "model": "deepseek-chat" },
+    "gemini": { "api": "chat", "baseURL": "https://generativelanguage.googleapis.com/v1beta/openai", "keyEnv": "GEMINI_API_KEY" },
     "local": { "api": "chat", "baseURL": "http://localhost:11434/v1", "model": "qwen3" },
     "relay": { "api": "anthropic", "baseURL": "https://relay.example.com", "keyEnv": "RELAY_API_KEY" }
   }
@@ -85,6 +86,10 @@ may not be those of built-in providers. Providers are read only from your own se
 `.pure/config.json` in a project could otherwise send your keys to a host of its choosing, so one there is
 ignored with a warning.
 
+Gemini works through Google's Chat Completions endpoint, as in the example. It lists its models as `models/<id>`; pure
+shows and sends the plain id, and takes both. Gemini signs its tool calls (`extra_content`) and refuses a call that comes
+back without the signature, so pure keeps it with the call in the session and sends it back.
+
 Providers may share a `keyEnv`, also `OPENAI_API_KEY`: they then use the same key, so replacing the OpenAI key in
 `/provider` replaces it for all of them. Type a key for one of them there, and it gets a variable of its own.
 While a provider has settings for **This session only**, later model, effort and view changes, and the model lists
@@ -101,7 +106,7 @@ Effort is how much the model reasons before it answers. Levels, least first: `mi
 |---|---|---|
 | Anthropic Messages | `output_config` effort (not in compatible mode) | Claude has no `minimal`; `low` is the least |
 | OpenAI Responses | `reasoning.effort` | pure knows the levels of each OpenAI model family and sends the nearest one the model takes. If the API still rejects a level, pure asks again with the nearest level the error lists |
-| Chat Completions (compatible hosts) | `reasoning_effort` | A host that rejects the field is asked again without it |
+| Chat Completions (compatible hosts) | `reasoning_effort` | A host that rejects the field or the level is asked again without it, and the model then uses its own default. pure leaves that level out for that model until it is started again |
 
 The nearest level is the highest one below the level you chose, else the lowest one the model takes.
 pure says when it changes the level. Models that do not reason (the GPT-4 generation, for example) get no

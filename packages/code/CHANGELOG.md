@@ -49,6 +49,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A `shell` setting (user file only) picks the shell the `shell` tool runs in.
 - The first-run setup lists the providers already in the settings, to use one at once, and adds an endpoint on the
   spot, by its API format, next to the official OpenAI and Anthropic keys. Until one is chosen, the start card and the status line say `no model yet`.
+- Gemini works as a provider of your own through Google's Chat Completions endpoint, tool calls included; see
+  [Your own providers](docs/providers-and-models.md#your-own-providers).
 
 ### Changed
 
