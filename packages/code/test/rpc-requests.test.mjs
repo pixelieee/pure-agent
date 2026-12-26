@@ -1,4 +1,4 @@
-// The requests of `pure --rpc` (modes/rpc-requests.ts): state, set, models, sessions, open, rename, reset, providers, setup, and `req`.
+// The requests of `pure --rpc` (modes/rpc-requests.ts): state, set, models, sessions, open, rename, reset, providers, setup, aside, and `req`.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -409,6 +409,51 @@ describe("--rpc requests", () => {
     await c.run("hi");
     assert.deepEqual((await c.ask({ type: "sessions" })).sessions, []);
     await c.close();
+  });
+
+  test("aside: answered while the task goes on, and nothing of it is kept", async () => {
+    const bodies = [];
+    api.reply = (body) => {
+      bodies.push(body);
+      const last = JSON.stringify(body.messages.at(-1));
+      return last.includes("side question")
+        ? { text: "in a.ts" }
+        : toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } })(body);
+    };
+    const c = await client(["-C", tmp()]);
+    assert.equal((await c.ask({ type: "aside" })).message, 'aside needs a non-empty string "content"');
+    c.send({ type: "prompt", content: "go" });
+    await c.event("approval_request");
+    assert.deepEqual(await c.ask({ type: "aside", content: "where is it?" }), { type: "aside", text: "in a.ts", tools: [], req: 2 });
+    c.send({ type: "approve", id: "t1", allow: false });
+    await c.event("done");
+    assert.ok(!JSON.stringify(bodies.at(-1).messages).includes("where is it?"));
+    assert.equal((await c.ask({ type: "aside", content: "and now?", steer: true })).message, "nothing is running");
+    await c.close();
+  });
+
+  test("aside with steer: answered at once, then the task gets the message with what was said, also after a failed answer", async () => {
+    let fail = false;
+    const bodies = [];
+    api.reply = (body) => {
+      bodies.push(body);
+      const last = JSON.stringify(body.messages.at(-1));
+      if (last.includes("quick first reply")) return fail ? { status: 400, error: "no" } : { text: "On it." };
+      return toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } })(body);
+    };
+    for (fail of [false, true]) {
+      const c = await client(["-C", tmp()]);
+      c.send({ type: "prompt", content: "go" });
+      await c.event("approval_request");
+      const reply = await c.ask({ type: "aside", content: "rename it too", steer: true });
+      assert.equal(reply.type, fail ? "error" : "aside");
+      c.send({ type: "approve", id: "t1", allow: false });
+      await c.event("done");
+      const sent = JSON.stringify(bodies.at(-1).messages);
+      assert.ok(sent.includes("rename it too"));
+      assert.equal(sent.includes("You already replied") && sent.includes("On it."), !fail);
+      await c.close();
+    }
   });
 
   test("rename: names the saved session; one that is not saved has no title", async () => {

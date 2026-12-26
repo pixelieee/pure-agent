@@ -5,13 +5,15 @@
 //     {"type":"approve","id":"toolu_…","allow":true}
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}
-//     state, set, models, sessions, open, rename, reset, providers, setup: requests with one reply each (rpc-requests.ts)
+//     state, set, models, sessions, open, rename, reset, providers, setup, aside: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, and {"type":"error","message"}.
+import type { ContentBlock } from "@pure-agent/ai";
+import type { Content } from "@pure-agent/core";
 import { emit, type ModeContext, needsSetup } from "./context.js";
 import { readLines } from "../common/json-lines.js";
 import { jsonOutput } from "./json.js";
-import { decide, taskIn } from "./permission-mode.js";
+import { decide, PLAN_NOTE, taskIn } from "./permission-mode.js";
 import { requestOf, type RpcMessage } from "./rpc-requests.js";
 import { runTask } from "./task.js";
 
@@ -62,6 +64,12 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     process.stdin.destroy();
   });
   let running: Promise<unknown> | null = null;
+  const begin = (task: Content) => (running = runTask(ctx, task, out).finally(() => (running = null)));
+  /** Give a message to the task, or start one with it when the task has ended meanwhile. */
+  const tell = (message: ContentBlock[]) => {
+    if (ctx.current) ctx.current.send({ type: "steer", content: message });
+    else if (!inputClosed) void begin(ctx.permissionMode === "plan" ? [...message, { type: "text", text: PLAN_NOTE }] : message);
+  };
   /** The requests whose reply waits for the network. */
   let slow: Promise<unknown> = Promise.resolve();
   for await (const line of readLines(process.stdin)) {
@@ -86,7 +94,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     const error = (message: string) => reply({ type: "error", message });
     const request = requestOf(msg.type);
     if (request) {
-      const answered = (async () => request.run(ctx, msg))().then(
+      const answered = (async () => request.run(ctx, msg, tell))().then(
         (line) => line && reply(line),
         (err: Error) => error(err.message),
       );
@@ -103,7 +111,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
       const content = msg.content;
       if (current) current.send({ type: "steer", content });
       else if (msg.type === "prompt" && needsSetup(ctx)) error("no provider is set up");
-      else if (msg.type === "prompt") running = runTask(ctx, taskIn(ctx.permissionMode, content), out).finally(() => (running = null));
+      else if (msg.type === "prompt") void begin(taskIn(ctx.permissionMode, content));
       else error("nothing is running");
     } else if (msg.type === "approve") {
       if (typeof msg.id !== "string") error('approve needs a string "id"');

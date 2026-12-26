@@ -11,9 +11,9 @@ export const btw: SlashCommand = {
   open: (ui, arg) => ui.btw?.(arg) ?? false,
   async run({ session, out }, arg) {
     const question = arg.trim();
-    const shown = question ? undefined : session.lastAside;
+    const shown = question ? undefined : session.side.last;
     if (!question && !shown) return out.note("/btw <question>: ask about the conversation without adding to it", "muted");
-    const { answer } = shown ?? { answer: await session.aside(question) };
+    const { answer } = shown ?? { answer: await session.side.ask(question) };
     if (shown) out.print(c.gray(`btw · ${shown.question}`));
     if (answer.text.trim()) out.print(answer.text.trim());
     const tried = triedTools(answer.tools);

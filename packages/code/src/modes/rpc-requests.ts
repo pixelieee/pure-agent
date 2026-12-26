@@ -1,9 +1,10 @@
-// The requests of `pure --rpc` that ask about the session or change it: its state, models, saved sessions, provider. Each
-// gets one reply.
+// The requests of `pure --rpc` that ask about the session or change it: its state, models, saved sessions, provider,
+// and side questions. Each gets one reply.
 // The lines that drive a task (prompt, steer, approve, answer, interrupt) are in rpc.ts. A client writes these lines, so
 // every field is checked here.
 import path from "node:path";
-import { API_NAMES, EFFORT_LEVELS, hasKey, splitModel, type CustomProvider, type Effort } from "@pure-agent/ai";
+import { API_NAMES, EFFORT_LEVELS, hasKey, splitModel, type ContentBlock, type CustomProvider, type Effort } from "@pure-agent/ai";
+import type { AsideResult } from "@pure-agent/core";
 import { BASE_URL, configureKey, PROVIDER_NAME, type ProviderSetup } from "../config/configure-provider.js";
 import { pureHome } from "../config/paths.js";
 import type { ModelEntry } from "../session/agent-session.js";
@@ -18,8 +19,8 @@ export type RpcMessage = Record<string, unknown>;
 interface RpcRequest {
   /** The reply waits for the network: the lines after it are read meanwhile. */
   slow?: boolean;
-  /** The reply; undefined for none. Throws an error with a message for the client. */
-  run(ctx: ModeContext, msg: RpcMessage): object | undefined | Promise<object | undefined>;
+  /** The reply; undefined for none. Throws an error with a message for the client. `tell` gives a message to the task. */
+  run(ctx: ModeContext, msg: RpcMessage, tell: (message: ContentBlock[]) => void): object | undefined | Promise<object | undefined>;
 }
 
 /** A string field that must be there. Throws when it is not, or is blank. */
@@ -205,6 +206,26 @@ const REQUESTS: Record<string, RpcRequest> = {
         throw new Error(`session ${id} cannot be read`);
       }
       return { type: "opened", state: stateOf(ctx), events: replay(session.agent.log, Infinity, true) };
+    },
+  },
+
+  // A side question; with "steer", an answer at once to a message that the running task then gets as well.
+  aside: {
+    slow: true,
+    async run(ctx, msg, tell) {
+      const content = required(msg, "content");
+      if (needsSetup(ctx)) throw new Error("no provider is set up");
+      const line = ({ text, tools }: AsideResult) => ({ type: "aside", text: text.trim(), tools });
+      if (msg.steer !== true) return line(await ctx.session.side.ask(content));
+      if (!ctx.current) throw new Error("nothing is running");
+      try {
+        const { answer, message } = await ctx.session.side.reply(content);
+        tell(message);
+        return line(answer);
+      } catch (err) {
+        tell([{ type: "text", text: content }]); // the task gets it all the same
+        throw err;
+      }
     },
   },
 
