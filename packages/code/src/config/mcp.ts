@@ -13,7 +13,10 @@ import { fillIn, variablesIn } from "./mcp-variables.js";
 
 export interface McpDef {
   name: string;
+  /** What counts here: a project may turn off a server of the user's, or make it deferred. */
   config: McpServerConfig;
+  /** The declaration as its file has it, with the names of variables and not their values. */
+  declared: McpServerConfig;
   scope: McpScope;
   file: string;
   /** For a project server: what its approval is bound to. */
@@ -26,6 +29,9 @@ export interface McpDefs {
   defs: McpDef[];
   diagnostics: string[];
 }
+
+/** The user's own servers. */
+export const userMcpFile = (home: string): string => path.join(home, "mcp.json");
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -40,14 +46,12 @@ export function repoRoot(dir: string): string {
 }
 
 /** A server of the user's that is not started, for these problems. It keeps its name, so that no project's server takes it. */
-function refused(name: string, declared: unknown, file: string, problems: string[]): McpDef[] {
+function refused(name: string, entry: unknown, file: string, problems: string[]): McpDef[] {
   if (checkServer(name, { command: "x" }).length) return []; // no name that a server can have
-  const { command, url } = isObject(declared) ? declared : {};
-  const config: McpServerConfig = {
-    ...(typeof url === "string" ? { url } : { command: typeof command === "string" ? command : "" }),
-    enabled: false,
-  };
-  return [{ name, config, scope: "user", file, hash: serverHash(name, config), why: problems.join("; ") }];
+  const { command, url } = isObject(entry) ? entry : {};
+  const declared: McpServerConfig = typeof url === "string" ? { url } : { command: typeof command === "string" ? command : "" };
+  const config = { ...declared, enabled: false };
+  return [{ name, config, declared, scope: "user", file, hash: serverHash(name, config), why: problems.join("; ") }];
 }
 
 /** The `mcpServers` of one file; a missing file is none, a broken one is a diagnostic. */
@@ -73,9 +77,9 @@ function readFile(file: string, scope: McpScope, diagnostics: string[], env: Env
     return [];
   }
   const out: McpDef[] = [];
-  for (const [name, declared] of Object.entries(servers)) {
+  for (const [name, entry] of Object.entries(servers)) {
     const say = (problem: string) => void diagnostics.push(`${file}: ${name}: ${problem}`);
-    const { config: cfg, problems } = inOurWords(declared, say);
+    const { config: cfg, problems } = inOurWords(entry, say);
     const filled = scope === "user" && isObject(cfg) ? fillIn(cfg, env) : { config: cfg, problems: [] };
     if (isObject(cfg) && cfg.enabled !== false) problems.push(...filled.problems);
     // An address that could not be filled in is not looked at any closer.
@@ -85,7 +89,7 @@ function readFile(file: string, scope: McpScope, diagnostics: string[], env: Env
     problems.push(...checkServer(name, read).map((p) => (p.startsWith(`${name}: `) ? p.slice(name.length + 2) : p)));
     if (problems.length) {
       say(`not started: ${problems.join("; ")}`);
-      if (scope === "user") out.push(...refused(name, declared, file, problems));
+      if (scope === "user") out.push(...refused(name, entry, file, problems));
       continue;
     }
     let config = { ...(cfg as McpServerConfig) };
@@ -102,9 +106,10 @@ function readFile(file: string, scope: McpScope, diagnostics: string[], env: Env
       if (names.length) say(`${names.map((n) => `\${${n}}`).join(", ")} stays as it is written: a project's .mcp.json gets no values of yours`);
     }
     const hash = serverHash(name, config);
+    const declared = config;
     // The declaration is the repository's, so its paths start from there, wherever in it pure was started.
-    if (scope === "project" && config.command) config.cwd = path.resolve(path.dirname(file), config.cwd ?? "");
-    out.push({ name, config, scope, file, hash });
+    if (scope === "project" && config.command) config = { ...config, cwd: path.resolve(path.dirname(file), config.cwd ?? "") };
+    out.push({ name, config, declared, scope, file, hash });
   }
   return out;
 }
@@ -119,7 +124,7 @@ const projectServers = (projectDir: string, diagnostics: string[]): McpDef[] =>
  */
 export function loadMcp(o: { home: string; projectDir: string; files?: string[]; env?: Env }): McpDefs {
   const diagnostics: string[] = [];
-  const user = [path.join(o.home, "mcp.json"), ...(o.files ?? []).map((f) => path.resolve(f))].flatMap((f) =>
+  const user = [userMcpFile(o.home), ...(o.files ?? []).map((f) => path.resolve(f))].flatMap((f) =>
     readFile(f, "user", diagnostics, o.env ?? process.env),
   );
   for (const f of o.files ?? []) if (!fs.existsSync(f)) diagnostics.push(`${f}: no such file (--mcp-config)`);

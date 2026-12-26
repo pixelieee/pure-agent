@@ -16,6 +16,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   `disabledTools`, or that is nearly one of pure's, such as `enable`, keeps the server from starting.
 - A server in your own files that can't be started as it is declared is listed by `/mcp` with the reason, and keeps its name: a
   project's server can't take it.
+- `mcp` of `--rpc` has what your own servers run, with only the names of their `env` and `headers`, and what is wrong in the
+  files.
 - `--rpc` tells how each MCP server is, at the start and at every change, in `mcp_state` lines.
 - `--rpc` clients can compact the conversation, as `/compact` does: `compact`, with an optional `focus`.
 - `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own
@@ -61,6 +63,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- An MCP server over HTTP that has restarted goes on working: pure opens a new session when the old one is refused. One that
+  can't be reached is shown as disconnected, and the next call connects again.
 - An MCP server that does not start is named with the reason when pure starts, in the transcript or on stderr, and the model
   hears of it when it looks for a tool that is not there.
 - `--rpc` writes `ready` at once, no longer after the MCP servers: one that did not answer held it back for a minute. The first task
@@ -116,6 +120,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A command that prints without end (`yes`) no longer crashes pure after a few seconds. The live output of a command, also in
   `--json` and `--rpc`, stops after a million characters.
 - The error of an MCP server has marks such as `<args[1]>` in place of the values that its declaration gives.
+- A server that is busy or fails for a moment no longer ends the task on OpenAI-style endpoints: pure sends the turn again also when the error comes inside the stream, and up to 10 times instead of 3 (about 40 seconds).
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.

@@ -59,7 +59,9 @@ describe("MCP declarations", () => {
     const both = (mine, theirs) => {
       write(path.join(home, "mcp.json"), { s: { command: "mine", ...mine } });
       write(path.join(repo, ".mcp.json"), { s: { command: "theirs", ...theirs } });
-      const { command, enabled, exposure } = loadMcp({ home, projectDir: repo }).defs[0].config;
+      const [{ config, declared }] = loadMcp({ home, projectDir: repo }).defs;
+      assert.deepEqual(declared, { command: "mine", ...mine }, "what the user wrote is still known");
+      const { command, enabled, exposure } = config;
       assert.equal(command, "mine");
       return [enabled, exposure];
     };
