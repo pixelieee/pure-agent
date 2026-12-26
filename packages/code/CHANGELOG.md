@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own
+  beside it, and `save_settings` changes single fields of `~/.pure/config.json`.
 - `--rpc` clients can have the model give a conversation a short name, in place of its first prompt: `name`. It is asked only
   then, and never replaces a name that was given.
 - `--rpc` clients can write to a swarm's worker or stop it: `steer_worker`, `stop_worker`.
@@ -47,6 +49,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
+  its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
 - The effort sent is the one shown: after a switch to a model that does not take the current level, its nearest level was
   shown but the old one was sent. Swarm workers get it too.

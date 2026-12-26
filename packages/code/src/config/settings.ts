@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isBuiltin, type CustomProviders } from "@pure-agent/ai";
+import { replaceFile } from "../common/replace-file.js";
 
 /** Presets are named after the package whose layer they run: @pure-agent/core, @pure-agent/code. */
 export const PRESETS = ["core", "code"] as const;
@@ -124,6 +125,15 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
     isObject(v) && Object.entries(v).every(([k, x]) => k === "paths" && Array.isArray(x) && x.every((p) => typeof p === "string" && p.length > 0)),
 };
 
+/** Whether `value` is one that a settings file may give this field. */
+export const isSetting = (key: keyof PureConfig, value: unknown): boolean => FIELDS[key](value);
+
+/** A `thinking` value as typed for /view or PURE_THINKING; `show` is the old name for full. */
+export function thinkingView(v: string | undefined): PureConfig["thinking"] {
+  const name = v?.trim().toLowerCase() === "show" ? "full" : v?.trim().toLowerCase();
+  return isSetting("thinking", name) ? (name as PureConfig["thinking"]) : undefined;
+}
+
 export const userConfigFile = (home: string) => path.join(home, "config.json");
 export const projectConfigFile = (cwd: string) => path.join(cwd, ".pure", "config.json");
 
@@ -147,11 +157,13 @@ export function readConfig(file: string, warn: (msg: string) => void = () => {})
 }
 
 /**
- * The user file, then the project file over it. Providers come from the user file only: a project's could
- * send the user's keys to a host of its choosing. So does the shell: a project's could run its own program.
+ * What each settings file gives. Providers come from the user file only: a project's could send the user's keys to a
+ * host of its choosing. So does the shell: a project's could run its own program.
  */
-export function loadConfig(home: string, cwd: string, warn: (msg: string) => void = () => {}): PureConfig {
-  const project = readConfig(projectConfigFile(cwd), warn);
+export function readConfigs(home: string, cwd: string, warn: (msg: string) => void = () => {}): { user: PureConfig; project: PureConfig } {
+  // Started in the folder that holds ~/.pure, there is one file, and it is the user's.
+  const same = path.resolve(projectConfigFile(cwd)) === path.resolve(userConfigFile(home));
+  const project = same ? {} : readConfig(projectConfigFile(cwd), warn);
   // A project's file can't point the user's keys elsewhere, lift the protection of its own config, or pick
   // the program every command runs through, or spend more of the user's tokens at once.
   for (const key of ["providers", "protectedPaths", "shell", "swarm"] as const)
@@ -159,15 +171,41 @@ export function loadConfig(home: string, cwd: string, warn: (msg: string) => voi
       warn(`${projectConfigFile(cwd)}: "${key}" is only read from ${userConfigFile(home)}, ignored`);
       delete project[key];
     }
-  const merged: PureConfig = { ...readConfig(userConfigFile(home), warn), ...project };
+  return { user: readConfig(userConfigFile(home), warn), project };
+}
+
+/** The settings in effect: the user file, then the project file over it. */
+export function loadConfig(home: string, cwd: string, warn: (msg: string) => void = () => {}): PureConfig {
+  const { user, project } = readConfigs(home, cwd, warn);
+  const merged: PureConfig = { ...user, ...project };
   delete merged.hooks; // see config/hooks.ts: a project's hooks never replace the user's
   return merged;
 }
 
-/** Merge settings into the user file (other fields are kept). The file is private to the user. */
-export function saveUserConfig(home: string, patch: PureConfig): void {
+/**
+ * The user file as it is, to be changed: with the fields that pure does not know or cannot use. Empty when there is no
+ * file. Throws a message for the user when it can't be read: a new file would lose the settings in it.
+ */
+export function userConfigToChange(home: string): Record<string, unknown> {
   const file = userConfigFile(home);
-  const next = { ...readConfig(file), ...patch };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
+    if (!(err instanceof SyntaxError)) throw err;
+  }
+  if (!isObject(raw))
+    throw new Error(`${file} does not hold a JSON object; nothing was saved, so nothing in it is lost: fix or move it, then try again`);
+  return raw;
+}
+
+/**
+ * Merge settings into the user file: other fields are kept, and one that is undefined in `patch` is removed. The file is
+ * private to the user. Throws, and writes nothing, when there is a file that can't be read.
+ */
+export function saveUserConfig(home: string, patch: PureConfig): void {
+  const next = { ...userConfigToChange(home), ...patch };
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(file, JSON.stringify(next, null, 2) + "\n", { mode: 0o600 });
+  replaceFile(userConfigFile(home), Buffer.from(JSON.stringify(next, null, 2) + "\n", "utf8"), { mode: 0o600, orInPlace: true });
 }

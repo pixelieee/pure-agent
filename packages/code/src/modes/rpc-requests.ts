@@ -1,5 +1,5 @@
 // The requests of `pure --rpc` that ask about the session or change it: its state, models, saved sessions, provider,
-// and side questions. Each gets one reply.
+// and side questions. Each gets one reply. The requests about the settings are in rpc-settings.ts.
 // The lines that drive a task (prompt, steer, approve, answer, interrupt) are in rpc.ts. A client writes these lines, so
 // every field is checked here.
 import path from "node:path";
@@ -15,29 +15,10 @@ import { nameConversation } from "../session/naming.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
 import type { Swarm } from "../session/swarm.js";
 import { type ModeContext, needsSetup } from "./context.js";
-import type { LateMessages } from "./late-messages.js";
 import { SAFE_MODES } from "./permission-mode.js";
 import { contentOf } from "./rpc-content.js";
-
-/** A line from the client: a JSON object, its fields not checked yet. */
-export type RpcMessage = Record<string, unknown>;
-
-interface RpcRequest {
-  /** The reply waits for the network: the lines after it are read meanwhile. */
-  slow?: boolean;
-  /** The reply; undefined for none. Throws an error with a message for the client. `late` takes messages to the task. */
-  run(ctx: ModeContext, msg: RpcMessage, late: LateMessages): object | undefined | Promise<object | undefined>;
-}
-
-/** A string field that must be there. Throws when it is not, or is blank. */
-function required(msg: RpcMessage, field: string): string {
-  const v = msg[field];
-  if (typeof v !== "string" || !v.trim()) throw new Error(`${String(msg.type)} needs a non-empty string "${field}"`);
-  return v;
-}
-
-/** The same for a field that may be left out. */
-const optional = (msg: RpcMessage, field: string): string | undefined => (msg[field] === undefined ? undefined : required(msg, field));
+import { optional, required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
+import { SETTINGS_REQUESTS } from "./rpc-settings.js";
 
 /** The "model" of a line, if it has one. */
 function modelId(msg: RpcMessage): string | undefined {
@@ -147,6 +128,7 @@ function swarmOf({ session }: ModeContext): Swarm {
 const workerLine = (swarm: Swarm, name: string) => ({ type: "worker", ...swarm.list().find((w) => w.name === name)! });
 
 const REQUESTS: Record<string, RpcRequest> = {
+  ...SETTINGS_REQUESTS,
   state: { run: stateOf },
 
   // For this process only: the user's settings keep their defaults. A mode decides about each call that is checked

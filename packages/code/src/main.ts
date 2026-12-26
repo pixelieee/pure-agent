@@ -11,8 +11,6 @@ import { fileURLToPath } from "node:url";
 import {
   createProvider,
   EFFORT_LEVELS,
-  hasKey,
-  isProvider,
   resolveModel,
   useEnvProxy,
   type Effort,
@@ -43,7 +41,7 @@ import { agentTool, BUILTIN_AGENTS, loadAgents } from "./session/agents.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistTool } from "./session/checklist.js";
 import { pureHome } from "./config/paths.js";
-import { selectProvider } from "./config/providers.js";
+import { startProvider } from "./config/providers.js";
 import { loadConfig, parseProviders } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
 import { repeatGuard } from "./session/repeat-guard.js";
@@ -196,25 +194,11 @@ let provider: Provider | undefined;
 let model: string;
 let providerWhy: string;
 try {
-  // The config's provider and model rank below PURE_PROVIDER and PURE_MODEL, and count only while the
-  // provider's key is there (a key given for one session in the setup is gone next time).
-  const providers = config.providers;
-  if (config.provider && (!isProvider(config.provider, providers) || !hasKey(config.provider, env, providers)))
-    delete config.provider, delete config.model;
-  const saved = {
-    PURE_PROVIDER: config.provider,
-    PURE_MODEL: config.model && (config.provider ? `${config.provider}/${config.model}` : config.model),
-  };
-  const sel = selectProvider(
-    { provider: opt.provider, model: opt.model },
-    { ...env, PURE_PROVIDER: env.PURE_PROVIDER || saved.PURE_PROVIDER, PURE_MODEL: env.PURE_MODEL || saved.PURE_MODEL },
-    credentials !== null,
-    providers,
-  );
+  const sel = startProvider({ provider: opt.provider, model: opt.model }, env, config, credentials !== null);
   if (!sel.model) fail(`the ${sel.provider} provider needs a model: -m <id>`);
   [providerName, providerWhy] = [sel.provider, sel.why];
   model = sel.provider === "anthropic" ? resolveModel(sel.model) : sel.model;
-  provider = createProvider(sel.provider, env, providers);
+  provider = createProvider(sel.provider, env, config.providers);
 } catch (err) {
   fail((err as Error).message);
 }

@@ -92,7 +92,8 @@ packages/code/src/
    ├─ print.ts        `pure "task"`: human-readable output, no TUI
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
-                     reply; late-messages.ts: messages answered before the task gets them
+                     reply (rpc-settings.ts: those about the settings), rpc-message.ts: what they share;
+                     late-messages.ts: messages answered before the task gets them
 ```
 
 Folders import downward only: `modes/interactive/` → `commands/` → the files directly in `modes/` → `session/` → `config/` → `common/`. `cli/` and `main.ts` sit on top. The one exception is types: `modes/context.ts` names types from `cli/` and `modes/interactive/`. `check-deps` checks packages, not these folders.
