@@ -139,7 +139,7 @@ in the session log as a `notice` event (or as the `hook`, `instructions` or `cat
 | `hook` | The repeat guard counted identical calls | See [Repeat guard](#repeat-guard) |
 | `instructions` | An instruction file changed, appeared or disappeared since the last task | See below |
 | `skills` | `/skills reload` changed the skills the model may load | See below |
-| `interrupt` | You interrupted the model's answer, or the time limit did, after it had said something | `The user interrupted your answer here.` or `The time limit cut your answer off here.` What it had said stands before it |
+| `interrupt` | The model's answer was interrupted, by you or a swarm's lead, or the time limit cut it off, after it had said something | `Your answer was interrupted here.` or `The time limit cut your answer off here.` What it had said stands before it |
 | `tools` | The set of MCP tools changed | See below |
 | `review` | `/review` finished | The review as shown to you; see [/review](#review) |
 | `compaction` | The conversation was compacted | See [Compaction](#compaction) |

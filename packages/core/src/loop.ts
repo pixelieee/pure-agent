@@ -107,7 +107,7 @@ export class Loop {
       const text = rt.saying.trimEnd();
       if (text) {
         rt.record({ type: "partial_response", text });
-        const content = rt.timedOut ? "The time limit cut your answer off here." : "The user interrupted your answer here.";
+        const content = rt.timedOut ? "The time limit cut your answer off here." : "Your answer was interrupted here.";
         rt.record({ type: "notice", content, source: "interrupt" });
       }
       return finish("interrupted");
@@ -202,7 +202,7 @@ export class Loop {
           rt.record({ type: "retry", reason: err instanceof Error ? err.message : String(err), time: Date.now() });
           turns--;
           await pause(wait, rt.signal);
-          if (rt.signal.aborted) return stopMidAnswer();
+          if (rt.signal.aborted) return finish("interrupted"); // that answer is given up already
           continue;
         }
         throw err;

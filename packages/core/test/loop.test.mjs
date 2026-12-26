@@ -43,14 +43,14 @@ describe("an answer that is cut off", () => {
       [
         { type: "user", content: "pick a port" },
         { type: "partial_response", text: "I decided to use port 4711." },
-        { type: "notice", content: "The user interrupted your answer here.", source: "interrupt" },
+        { type: "notice", content: "Your answer was interrupted here.", source: "interrupt" },
       ],
     );
     await agent.run("use the port you just said");
     assert.deepEqual(words(api.requests[1]), [
       ["user", "pick a port"],
       ["assistant", "I decided to use port 4711."],
-      ["user", '<notice source="interrupt">\nThe user interrupted your answer here.\n</notice>'],
+      ["user", '<notice source="interrupt">\nYour answer was interrupted here.\n</notice>'],
       ["user", "use the port you just said"],
     ]);
     // A session that is loaded again sends the same.
