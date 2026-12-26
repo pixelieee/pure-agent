@@ -121,6 +121,7 @@ test("--rpc search: the hit's `event` is its place in what `open` gives; another
   for (const [line, error] of [
     [{}, /needs a non-empty string "text"/],
     [{ text: "x", cwds: ["relative"] }, /absolute paths as "cwds"/],
+    [{ text: "x", cwds: Array(1001).fill(cwd) }, /at most 1000 directories/],
     [{ text: "x", limit: 0 }, /"limit" is a number from 1 to 200/],
   ])
     assert.match((await c.ask({ type: "search", ...line })).message, error);

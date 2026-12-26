@@ -241,7 +241,7 @@ same `req`. The events of a task, and its failure, do not.
   {"type":"search","text":"json parser","hits":[{"id":"3fa91c07","cwd":"/home/me/project","title":"Fix the import","updated":1790000000000,"role":"assistant","event":14,"line":"the JSON parser stops at the first comma","marks":[[4,8],[9,15]]}],"more":false,"cut":0}
   ```
 
-  - `cwds` are the directories whose conversations are searched, as absolute paths; without it, this one's. `limit` is 1 to 200,
+  - `cwds` are the directories whose conversations are searched, as absolute paths, at most 1000; without it, this one's. `limit` is 1 to 200,
     default 40; `more` says that it was reached before all were read.
   - Every word of `text` has to be in one message, a prompt or an answer, or in the title. Upper and lower case are the same, and
     a word is also found inside a longer one. What tools were given and gave is not searched.

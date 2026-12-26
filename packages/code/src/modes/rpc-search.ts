@@ -5,11 +5,15 @@ import { SessionStore } from "../session/store.js";
 import type { ModeContext } from "./context.js";
 import { required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
 
+/** The most directories of one search: each has a folder to list. */
+const MAX_CWDS = 1000;
+
 /** The stores of the directories in `cwds`; this directory's when there are none given. */
 function storesOf({ session }: ModeContext, { cwds }: RpcMessage): SessionStore[] {
   if (cwds === undefined) return [session.store];
   if (!Array.isArray(cwds) || !cwds.every((c) => typeof c === "string" && path.isAbsolute(c)))
     throw new Error('search needs a list of absolute paths as "cwds"');
+  if (cwds.length > MAX_CWDS) throw new Error(`"cwds" has at most ${MAX_CWDS} directories`);
   return cwds.map((cwd: string) => new SessionStore(session.store.home, path.resolve(cwd)));
 }
 
