@@ -4,14 +4,19 @@
 //     {"type":"steer","content":"..."}    add a message at the next turn boundary
 //     {"type":"approve","id":"toolu_…","allow":true}
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
-//     {"type":"interrupt"}  {"type":"reset"}
-//   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, and {"type":"error","message"}.
+//     {"type":"interrupt"}
+//     state, set, models, sessions, open, rename, reset: requests with one reply each (rpc-requests.ts)
+//   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
+//   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, and {"type":"error","message"}.
 import { emit, type ModeContext } from "./context.js";
 import { readLines } from "../common/json-lines.js";
 import { jsonOutput } from "./json.js";
+import { requestOf, type RpcMessage } from "./rpc-requests.js";
 import { runTask } from "./task.js";
 
 const CLOSED = "The client closed its input.";
+/** How long the replies that wait for the network may still take once the input is closed and the session has ended. */
+const LATE_REPLIES_MS = 3000;
 
 export async function runRpc(ctx: ModeContext): Promise<never> {
   const { session } = ctx;
@@ -42,6 +47,8 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     type: "ready",
     provider: session.providerName,
     model: session.model,
+    effort: session.effortUsed,
+    session: session.id,
     cwd: session.agent.executor.cwd,
     tools: session.agent.tools.map((t) => t.name),
   });
@@ -51,9 +58,11 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     process.stdin.destroy();
   });
   let running: Promise<unknown> | null = null;
+  /** The requests whose reply waits for the network. */
+  let slow: Promise<unknown> = Promise.resolve();
   for await (const line of readLines(process.stdin)) {
     if (!line.trim()) continue;
-    let msg: { type?: unknown; content?: unknown; id?: unknown; allow?: unknown; reason?: unknown; answers?: unknown };
+    let msg: RpcMessage;
     try {
       msg = JSON.parse(line);
     } catch {
@@ -64,27 +73,44 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
       emit({ type: "error", message: "expected a JSON object" });
       continue;
     }
+    const { req } = msg;
+    if (req !== undefined && typeof req !== "string" && typeof req !== "number") {
+      emit({ type: "error", message: '"req" must be a string or a number' });
+      continue;
+    }
+    const reply = (line: object) => emit(req === undefined ? line : { ...line, req });
+    const error = (message: string) => reply({ type: "error", message });
+    const request = requestOf(msg.type);
+    if (request) {
+      const answered = (async () => request.run(ctx, msg))().then(
+        (line) => line && reply(line),
+        (err: Error) => error(err.message),
+      );
+      if (request.slow) slow = Promise.all([slow, answered]);
+      else await answered;
+      continue;
+    }
     const current = ctx.current;
     if (msg.type === "prompt" || msg.type === "steer") {
       if (typeof msg.content !== "string" || !msg.content.trim()) {
-        emit({ type: "error", message: `${msg.type} needs a non-empty string "content"` });
+        error(`${msg.type} needs a non-empty string "content"`);
         continue;
       }
       const content = msg.content;
       if (current) current.send({ type: "steer", content });
       else if (msg.type === "prompt") running = runTask(ctx, content, out).finally(() => (running = null));
-      else emit({ type: "error", message: "nothing is running" });
+      else error("nothing is running");
     } else if (msg.type === "approve") {
-      if (typeof msg.id !== "string") emit({ type: "error", message: 'approve needs a string "id"' });
-      else if (!current) emit({ type: "error", message: "nothing is running" });
+      if (typeof msg.id !== "string") error('approve needs a string "id"');
+      else if (!current) error("nothing is running");
       // Build the input field by field: only a literal true approves.
       else {
         pendingApprovals.delete(msg.id);
         current.send({ type: "approve", id: msg.id, allow: msg.allow === true, ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}) });
       }
     } else if (msg.type === "answer") {
-      if (typeof msg.id !== "string") emit({ type: "error", message: 'answer needs a string "id"' });
-      else if (!current) emit({ type: "error", message: "nothing is running" });
+      if (typeof msg.id !== "string") error('answer needs a string "id"');
+      else if (!current) error("nothing is running");
       // The core checks the answers' shape: anything but one list of strings per question is a dismissal.
       else {
         pendingQuestions.delete(msg.id);
@@ -97,13 +123,9 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
       }
     } else if (msg.type === "interrupt") {
       if (current) current.send({ type: "interrupt" });
-      else emit({ type: "error", message: "nothing is running" });
-    } else if (msg.type === "reset") {
-      if (current) emit({ type: "error", message: "busy" });
-      // A new conversation in a new saved session: SessionEnd runs, and the one before stays as it was.
-      else await session.reset();
+      else error("nothing is running");
     } else {
-      emit({ type: "error", message: `unknown type: ${String(msg.type)}` });
+      error(`unknown type: ${String(msg.type)}`);
     }
   }
   // Input closed. Approvals can no longer come: deny the pending ones and any later ones, so the
@@ -117,5 +139,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   pendingQuestions.clear();
   await running;
   await ctx.session.end("exit");
+  // A one-shot client (`echo ... | pure --rpc`) still reads; a model endpoint that never answers must not hold the exit.
+  await Promise.race([slow, new Promise((done) => setTimeout(done, LATE_REPLIES_MS))]);
   process.exit(0);
 }

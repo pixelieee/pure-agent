@@ -17,10 +17,15 @@ export const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpd
 export const cli = path.join(root, "packages/code/dist/main.js");
 
 // A fake Messages API on localhost. `api.reply` decides each response from the request body.
-export const api = { reply: () => ({ text: "hi" }) };
+// `api.models` is its model list.
+export const api = { reply: () => ({ text: "hi" }), models: [] };
 /** Where the fake API listens; set before the tests run. */
 export let baseURL;
 const server = http.createServer((req, res) => {
+  if (req.method === "GET") {
+    res.writeHead(200, { "content-type": "application/json" });
+    return res.end(JSON.stringify({ data: api.models, has_more: false }));
+  }
   let body = "";
   req.on("data", (d) => (body += d));
   req.on("end", () => {

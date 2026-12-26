@@ -40,12 +40,15 @@ export function projectDir(home: string, cwd: string): string {
 /** A new session id: 8 random hex digits (`3fa91c07`); the sidecar keeps the times. */
 export const newId = (): string => randomBytes(4).toString("hex");
 
+/** A text as a session's title: on one line, at most 200 characters. */
+export const sessionTitle = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, 200);
+
 const firstPrompt = (log: readonly LogEvent[]): string => {
   const u = log.find((e) => e.type === "user");
   if (u?.type !== "user") return "";
   const c = u.content;
   const text = typeof c === "string" ? c : ((c.find((b) => b.type === "text") as { text?: string } | undefined)?.text ?? "");
-  return text.replace(/\s+/g, " ").trim().slice(0, 200);
+  return sessionTitle(text);
 };
 
 /** A log's bytes, as far as telling a change apart goes: their length and a SHA-256 of them. */
@@ -74,15 +77,16 @@ export class SessionStore {
 
   /**
    * Write the log and its sidecar. Files are private to the user (0600 on POSIX). Returns false, and writes
-   * nothing, when the log on disk is not the one this store last read or wrote: someone else saved it since.
+   * nothing, when the log on disk is not the one this store last read or wrote: someone else saved it since. True, and
+   * nothing written, when `log` has nothing new since then and that log goes on from it: there is nothing to lose.
    * `midTask`: another save follows, so throw rather than write over a file that can't be replaced now, and leave the
    * sidecar as it is once it has this task.
    */
   save(id: string, log: readonly LogEvent[], model: string, created: number, midTask = false): boolean {
     if (!log.length) return true;
-    if (this.changed(id)) return false;
-    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const bytes = Buffer.from(toJSONL(log), "utf8");
+    if (this.changed(id)) return this.seen.get(id)?.hash === fingerprint(bytes).hash && this.holds(id, bytes);
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     replaceFile(this.file(id), bytes, { mode: 0o600, orInPlace: !midTask });
     this.seen.set(id, fingerprint(bytes));
     if (!this.swept) sweepTemporary(this.dir);
@@ -119,6 +123,21 @@ export class SessionStore {
     const seen = this.seen.get(id);
     if (seen?.size !== size) return true;
     return fingerprint(fs.readFileSync(this.file(id))).hash !== seen.hash;
+  }
+
+  /** Whether the log on disk starts with `bytes`. */
+  private holds(id: string, bytes: Buffer): boolean {
+    return fs.readFileSync(this.file(id)).subarray(0, bytes.length).equals(bytes);
+  }
+
+  /** Whether the log on disk goes on from the whole of `log`: another pure added to it. */
+  wentOn(id: string, log: readonly LogEvent[]): boolean {
+    const bytes = Buffer.from(toJSONL(log), "utf8");
+    try {
+      return fs.statSync(this.file(id)).size > bytes.length && this.holds(id, bytes);
+    } catch {
+      return false;
+    }
   }
 
   /** A session's sidecar, if it has been saved. */
@@ -167,6 +186,11 @@ export class SessionStore {
     return hits.length === 1 ? hits[0] : all.find((m) => m.id === ref);
   }
 
+  /** Throws when a session's log cannot be read. Unlike load(), it does not count as reading it. */
+  check(id: string): void {
+    readLog(fs.readFileSync(this.file(id), "utf8"));
+  }
+
   /**
    * A saved session's log; later saves of it check against what was read here. `onCut` is called when its end was
    * damaged and is left out (see readLog). Throws when it cannot be read.
@@ -181,9 +205,9 @@ export class SessionStore {
 
 /**
  * The log as events the transcript draws, for showing a resumed conversation: the last `turns` tasks,
- * with each model turn split back into its text and tool calls.
+ * with each model turn split back into its text and tool calls. `ends`: also how each task ended (done, failure).
  */
-export function replay(log: readonly LogEvent[], turns = 10): { type: string; [k: string]: unknown }[] {
+export function replay(log: readonly LogEvent[], turns = 10, ends = false): { type: string; [k: string]: unknown }[] {
   const starts = log.flatMap((e, i) => (e.type === "user" && !e.steer ? [i] : []));
   const from = starts.length > turns ? starts[starts.length - turns] : 0;
   const out: { type: string; [k: string]: unknown }[] = [];
@@ -194,7 +218,7 @@ export function replay(log: readonly LogEvent[], turns = 10): { type: string; [k
         else if (b.type === "tool_use") out.push({ type: "tool_call", id: b.id, name: b.name, input: b.input });
       }
       out.push(e);
-    } else if (e.type !== "done" && e.type !== "retry" && e.type !== "failure") out.push(e);
+    } else if (e.type === "done" || e.type === "failure" ? ends : e.type !== "retry") out.push({ ...e });
   }
   return out;
 }

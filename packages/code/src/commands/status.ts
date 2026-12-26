@@ -16,7 +16,7 @@ export const status: SlashCommand = {
     const { session, out, compat } = ctx;
     const anthropic = session.providerName === "anthropic";
     const where = anthropic ? (baseURL() ? safe(baseURL()!) : "api.anthropic.com") : endpointLabel(session.providerName, ctx.env, session.providers)!;
-    row(out, "model", `${session.label} ${c.gray("·")} ${session.effort}${compat ? c.gray(" (effort not sent)") : ""}`);
+    row(out, "model", `${session.label} ${c.gray("·")} ${session.effortUsed}${compat ? c.gray(" (effort not sent)") : ""}`);
     row(out, "via", `${API_NAMES[apiOf(session.providerName, session.providers)]} · ${where} ${c.gray(`· ${session.providerWhy}`)}`);
     if (anthropic && compat) row(out, "request", COMPAT_NOTE);
     if (anthropic && !ctx.credentials) row(out, "credentials", c.yellow("none found"));

@@ -8,7 +8,7 @@ pure saves every interactive conversation, so you can quit and continue later.
 |---|---|
 | `pure` (TUI or `--plain`) | Yes, under `~/.pure/sessions/` |
 | `pure "task"`, `pure --json "task"` | Yes, as a new session (or the one `-c`/`--resume` continues). `--json` gives its id as `sessionId` on `done` |
-| `pure --rpc` | Only with `--session <file>`, `-c` or `--resume` |
+| `pure --rpc` | Only with `--session <file>`, `-c` or `--resume`, or after an [`open`](json-and-rpc.md#requests) |
 | Any mode with `--session <file>` | Yes, to that file |
 | Any mode with `--no-session` | No. With `-c` or `--resume` it continues that session without saving over it |
 
@@ -55,7 +55,8 @@ pure: session 3fa91c07 was changed by another pure; this conversation continues 
 
 From then on this process saves to the new session, and an interactive session's `resume with:` line on
 exit names it. Each window keeps
-its own turns, one session each; pure does not merge them.
+its own turns, one session each; pure does not merge them. To go on from what the other window saved, resume the
+session again, also in the window where it is open.
 
 ## Where sessions live
 

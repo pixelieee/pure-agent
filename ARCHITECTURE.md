@@ -70,7 +70,7 @@ packages/code/src/
 │                     replace-file.ts (a file is written whole or not at all)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
 │                     endpoint.ts, providers.ts (picking a provider), hooks.ts, mcp.ts, skills.ts, paths.ts
-├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
+├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts, model-cache.ts,
 │                     agents.ts (the `agent` tool), ask-user.ts, review.ts (/review), protected-paths.ts and
 │                     repeat-guard.ts (built-in hooks), swarm.ts (swarm mode: workers and limits), worker.ts
 │                     (one worker process), swarm-tools.ts (the lead's tools)
@@ -86,7 +86,7 @@ packages/code/src/
    │                  lines.ts and menu.ts (the readline prompt and its slash menu)
    ├─ print.ts        `pure "task"`: human-readable output, no TUI
    ├─ json.ts         `pure --json`: one event per line
-   └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out
+   └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one reply
 ```
 
 Folders import downward only: `modes/interactive/` → `commands/` → the files directly in `modes/` → `session/` → `config/` → `common/`. `cli/` and `main.ts` sit on top. The one exception is types: `modes/context.ts` names types from `cli/` and `modes/interactive/`. `check-deps` checks packages, not these folders.

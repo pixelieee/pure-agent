@@ -109,11 +109,15 @@ pure --json "summarise README.md" | jq -r 'select(.event.type == "done") | .even
 
 `pure --rpc` starts, prints a `ready` line, and waits for commands, one JSON object per line. Lines end at `\n` only.
 When the client has closed its end of stdout, pure finds out at the next line it writes; it then stops the task, saves
-the session and exits.
+the session and exits. When the client closes stdin, the running task ends first and `SessionEnd` hooks run; a `models`
+reply still on its way then has 3 seconds.
 
 ```json
-{"type":"ready","provider":"openai","model":"gpt-6.3-astra","cwd":"/home/me/project","tools":["read","write","edit","shell"]}
+{"type":"ready","provider":"openai","model":"gpt-6.3-astra","effort":"high","session":null,"cwd":"/home/me/project","tools":["read","write","edit","shell"]}
 ```
+
+`session` is the id of the saved session in use, or `null`: `--rpc` saves a conversation only with `-c`, `--resume` or
+`--session <file>` (a file has no id), and after an `open` ([Sessions](sessions.md#what-is-saved)).
 
 ### Input
 
@@ -124,9 +128,57 @@ the session and exits.
 | `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`. Optional `"reason"` is shown to the model on a denial |
 | `{"type":"answer","id":"<id>","answers":[["<label>"]]}` | Answer a `question_request`: per question, the chosen labels or typed text (`[]` skips it). Without `answers` the questions are dismissed; optional `"reason"` tells the model why |
 | `{"type":"interrupt"}` | Stop the running task. Queued tools are cancelled, and permission checks that finish after the interrupt do not request approval |
-| `{"type":"reset"}` | Clear the conversation (not while a task runs) |
+| A [request](#requests) | Ask about the session or change it: one reply each |
 
 Only the literal `true` approves; any other `allow` value denies. `content` must be a non-empty string.
+
+Any message may carry `req`, a string or a number of your choice. Its reply, or the `error` line it causes, carries the
+same `req`. The events of a task, and its failure, do not.
+
+### Requests
+
+| Message | Reply | While a task runs |
+|---|---|---|
+| `{"type":"state"}` | `state` | Yes |
+| `{"type":"set","model":"openai/gpt-6.3-astra","effort":"low"}` | `state` | `busy` |
+| `{"type":"models"}` | `models` | Yes |
+| `{"type":"sessions"}` | `sessions` | Yes |
+| `{"type":"open","id":"3fa91c07"}` | `opened` | `busy` |
+| `{"type":"rename","title":"..."}` | `state` | Yes |
+| `{"type":"reset"}` | `state`; none without a `req` | `busy` |
+
+```json
+{"type":"state","req":1}
+{"type":"state","provider":"openai","model":"gpt-6.3-astra","effort":"high","mode":"ask","session":"3fa91c07","title":"add a retry","cwd":"/home/me/project","running":false,"stats":{"tasks":1,"turns":4,"input":18240,"output":911,"cacheRead":12800,"context":5120},"contextWindow":400000,"req":1}
+```
+
+- **`state`.** `title` is the session's name or its first prompt, and `""` before there is one. `stats` counts the
+  conversation: tasks, model turns, tokens (`input` includes cache reads and writes), and `context`, the size of the last
+  request and its answer. `contextWindow` is `null` while it is not known: it comes from the model lists, which are read
+  for `models`. `effort` is the level the next task sends; in Anthropic-compatible mode (`--compat`) it is kept but not
+  sent. `mode` is `ask`: calls that `--allow` does not cover ask.
+- **`set`.** Give `model`, `effort` or both. `model` is `<provider>/<id>`, or an id of the current provider. It holds from
+  the next task, for this process only: your settings keep their default. An effort the model does not take becomes the
+  nearest one it does, as far as the lists read for `models` say what it takes; the level you gave comes back with a
+  model that takes it. When either is refused, neither changes.
+- **`models`.** `{"type":"models","models":[{"provider","id","name","contextWindow","efforts"}]}`: the models of the current
+  provider, of OpenAI, and of your own providers whose keys are set. `name`, `contextWindow` and `efforts` are left out
+  when the provider does not give them; `efforts` is `[]` for a model without an effort setting. The lists of the last run
+  are used at once and refreshed for the next `models`; without them the reply can take some seconds. A provider that
+  fails to answer (offline, a wrong key) has no models in the reply, or those of the last run; the next `models` asks the
+  current provider again. Other messages are read meanwhile, so its reply may come after theirs.
+- **`sessions`.** `{"type":"sessions","cwd","sessions":[...]}`: the saved sessions of this directory, newest first, as in
+  their [summary files](sessions.md#where-sessions-live). An absolute `"cwd"` lists another directory's; they can only be
+  opened by a pure started there.
+- **`open`.** End this conversation and continue a saved one of this directory, by its whole id. The reply is
+  `{"type":"opened","state":{...},"events":[...]}`: the `state` line, and the conversation so far as [events](#events)
+  without envelopes, from its first task on. Each model turn comes as `text` and `tool_call` events and then its
+  `model_response`; each task ends with its `done` or `failure`. `retry` events are left out. The model and effort stay as
+  they are. A conversation that is not saved (`session` is `null`) is dropped. The session that is already open can be
+  opened again, to read what another pure added to it; turns that only this process has then move to a new session, with a
+  line on stderr. Not with `--session` or `--no-session`.
+- **`rename`.** Name the session, as [`/rename`](slash-commands.md#rename) does.
+- **`reset`.** Start a new conversation. After a saved one, it is a new saved session, and the old one stays.
 
 ### Output
 
@@ -140,8 +192,10 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `prompt needs a non-empty string "content"` | Missing or empty `content` (also for `steer`) |
 | `approve needs a string "id"` | Missing `id` |
 | `answer needs a string "id"` | Missing `id` |
-| `nothing is running` | `steer`, `approve` or `interrupt` with no task running |
-| `busy` | `reset` while a task runs |
+| `"req" must be a string or a number` | Any other `req`; the message is not carried out |
+| `nothing is running` | `steer`, `approve`, `answer` or `interrupt` with no task running |
+| `busy` | `set`, `open` or `reset` while a task runs |
+| `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |
 | `unknown type: <type>` | Anything else |
 
 ### Approvals
@@ -193,8 +247,7 @@ Close stdin to end the session. pure denies pending approvals (reason "The clien
 lets the running task finish, denies any approval it asks for after that and stops it, saves the session
 if there is one, and exits with status 0.
 
-Slash commands do not exist in RPC mode. To change model or provider, start a new process; use
-`--session <file>` or `--resume` to keep the conversation.
+Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do.
 
 ### A minimal client
 
