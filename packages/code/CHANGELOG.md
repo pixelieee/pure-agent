@@ -42,6 +42,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- In `--json`, `--rpc` and hooks the tool calls of a sub-agent have ids of their own (`#2#call_1_0`). Those of a swarm's
+  worker have them in `--json` and `--rpc` (`docs#1#call_1_0`); take the worker's name from `agent`.
 - `/provider`, the `/model` picker and `/status` say which API format each provider speaks (OpenAI Chat Completions,
   OpenAI Responses, Anthropic Messages). `/provider` adds an endpoint by picking its format first, asks it
   for its models to pick the default one from (it had to be typed), and lists `openai`
