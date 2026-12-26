@@ -147,6 +147,8 @@ export class AgentSession {
   private catalog: Promise<ModelEntry[]> | null = null;
   private catalogGeneration = 0;
   private known: ModelEntry[] = [];
+  /** Each provider's own answer to the last models() call: its list, or the cached one when it gave none. */
+  private asked = new Map<string, Promise<ModelEntry[]>>();
   /** AgentSessionOptions.direct, until the first task takes it. */
   private direct?: () => Tool[];
 
@@ -515,6 +517,7 @@ export class AgentSession {
         // Not answering: its cached list (if any) stays.
       }
     });
+    this.asked = new Map(names.map((name, i) => [name, each[i]!.then(() => lists[i]!)]));
     const publish = (complete: boolean) => {
       // Setup finished meanwhile: whoever still waits gets the new lists.
       if (gen !== this.catalogGeneration) return complete ? this.known : this.models();
@@ -527,6 +530,22 @@ export class AgentSession {
     if (cached.length) this.known = cached;
     this.catalog = cached.length ? Promise.resolve(cached) : fresh;
     return this.catalog;
+  }
+
+  /**
+   * One provider's models. Unlike models(), it waits for that provider when the lists at hand have none of its models,
+   * as after its setup, when only other providers' lists are cached. Empty when it gives no list.
+   */
+  async modelsOf(provider: string): Promise<ModelEntry[]> {
+    const listed = (await this.models()).filter((m) => m.provider === provider);
+    const answer = this.asked.get(provider);
+    if (listed.length || !answer) return listed;
+    const gen = this.catalogGeneration;
+    const list = await answer;
+    // Set up again meanwhile: the answer may be another endpoint's.
+    if (gen !== this.catalogGeneration) return this.modelsOf(provider);
+    this.known = [...this.known.filter((m) => m.provider !== provider), ...list];
+    return list;
   }
 
   /** What the lists say about the current model, once they are in. */

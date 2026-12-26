@@ -33,8 +33,9 @@ A command that waits says so ("/model waits for the task to finish"); press Esc 
 
 With no argument, the TUI opens the model picker. It lists the models of the current provider, of your own
 providers and of `openai` when their keys are set, grouped by provider and family, with the context window and
-effort levels of each. A provider's heading says which API format it speaks. The current model is selected. Left and Right set the effort for the chosen model. You
-can also type an id that is not listed. In `--plain` mode, `/model` prints the same list.
+effort levels of each. A provider's heading says which API format it speaks. The current model is selected.
+Left and Right set the effort for the chosen model. If the switch fails, the current model keeps its effort.
+You can also type an id that is not listed. In `--plain` mode, `/model` prints the same list.
 
 With an argument:
 
@@ -75,8 +76,9 @@ so.
 Lists your providers, each with the API format it speaks and whether its key is set (never the URL or the
 key); `openai` is among them while `OPENAI_API_KEY` is set. Pick one to set its base URL and key. Below them,
 pick an API format (OpenAI Chat Completions, OpenAI Responses or Anthropic Messages) to add an endpoint that
-speaks it: a name of your choice, a base URL, a key, and a default model picked from the list the endpoint
-gives (typed only when it gives none; pure then says why).
+speaks it. Enter a name, base URL and key, then pick a default model or type its id. If the endpoint lists
+no models, pure says why. If a listed id is empty or contains whitespace, pure shows an error and keeps
+the picker open so you can choose or type another id.
 One field at a time; Enter on an empty field keeps what is there, Esc goes back a step. A new provider can't take
 the name of one you have or of a built-in one, in any case: pick the existing one in the list to change it. When you
 give an existing provider a new base URL and keep its key, that key goes to the new URL; the key step says so.

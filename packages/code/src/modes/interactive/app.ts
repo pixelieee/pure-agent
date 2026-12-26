@@ -3,6 +3,7 @@
 // An approval prompt takes the input's place until it is answered.
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolveModel } from "@pure-agent/ai";
 import type { Content, ContextUsage, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
 import {
   ALT_SCREEN,
@@ -70,7 +71,7 @@ export interface Host {
   /** Start a task on the current agent. */
   start(content: Content): Run;
   /** For the status line: `provider/model`, effort, and the model's context window when known. */
-  info(): { model: string; effort?: string; contextWindow?: number; usage?: ContextUsage };
+  info(): { model: string; effort?: string; preferredEffort?: string; contextWindow?: number; usage?: ContextUsage };
   /** Run a slash command from the registry, printing to `out`. False quits. */
   command(name: string, arg: string, out: CommandOutput): Promise<boolean>;
   describeError(err: unknown): string;
@@ -78,8 +79,8 @@ export interface Host {
   replay?(): { type: string }[] | undefined;
   /** Saved sessions of this directory for /resume, and the one in use. */
   sessions?(): { list: SessionChoice[]; current?: string };
-  /** Models to offer in /model (every provider with a key). */
-  models?(): Promise<ModelChoice[]>;
+  /** Models to offer in /model: every provider's with a key, or those of `only`, waiting for its list when none is at hand. */
+  models?(only?: string): Promise<ModelChoice[]>;
   /** Effort levels of the current model when known; undefined when effort is not sent. */
   efforts?(): string[] | undefined;
   /** Keep the /view choices for the next start. */
@@ -583,20 +584,36 @@ export class Interactive {
     };
   }
 
-  private async command(name: string, arg: string): Promise<void> {
+  /** True when the command ran without throwing or reporting a rejection. The host's boolean only controls exit. */
+  private async command(name: string, arg: string): Promise<boolean> {
     const command = findCommand(name);
-    if (!command) return;
-    if (this.run && !command.whileBusy) return this.note(`/${name} waits for the task to finish (esc interrupts it)`, "warning");
-    if (this.busy && !command.whileBusy) return this.note(`/${name} waits for /${this.busy.name} to finish`, "warning");
-    if (command.open?.(this.commandUI, arg)) return this.draw();
+    if (!command) return false;
+    if (this.run && !command.whileBusy) {
+      this.note(`/${name} waits for the task to finish (esc interrupts it)`, "warning");
+      return false;
+    }
+    if (this.busy && !command.whileBusy) {
+      this.note(`/${name} waits for /${this.busy.name} to finish`, "warning");
+      return false;
+    }
+    if (command.open?.(this.commandUI, arg)) {
+      this.draw();
+      return false;
+    }
     const busy = command.whileBusy ? null : (this.busy = { name, queued: [] });
     // Printed lines go to the transcript indented, together once the command is done; notes go at once.
     const lines: string[] = [];
-    const out: CommandOutput = { print: (...l) => void lines.push(...l.join("\n").split("\n")), note: (text, tone) => this.note(text, tone) };
+    let rejected = false;
+    const out: CommandOutput = {
+      print: (...l) => void lines.push(...l.join("\n").split("\n")),
+      note: (text, tone) => this.note(text, tone),
+      rejected: () => void (rejected = true),
+    };
     let more = true;
     try {
       more = await this.host.command(name, arg, out);
     } catch (err) {
+      rejected = true;
       lines.push(this.host.describeError(err));
     } finally {
       if (busy) this.busy = null;
@@ -604,8 +621,9 @@ export class Interactive {
     if (lines.length) this.transcript.print(lines.flatMap((l) => this.commandRows(l)));
     if (busy?.queued.length) this.startTask(busy.queued.join("\n\n"));
     this.replay();
-    if (!more) return this.exit();
-    this.draw();
+    if (more) this.draw();
+    else this.exit();
+    return more && !rejected;
   }
 
   /** A printed line of a command, indented and word-wrapped with its own indent kept on every row. */
@@ -620,7 +638,7 @@ export class Interactive {
   }
 
   /** /model: the model picker, once the lists are in; choosing runs /model and /effort (or switches in memory when `save` is false). */
-  private async modelPicker(save = true): Promise<void> {
+  private async modelPicker(target?: string, save = true): Promise<void> {
     const { theme: t } = this.look;
     const loading: Overlay = {
       handle: (e) => void (e.kind === "key" && e.name === "escape" && (this.overlay = null)),
@@ -628,22 +646,33 @@ export class Interactive {
     };
     this.overlay = loading;
     this.draw();
-    const models = await this.host.models!();
+    const models = await this.host.models!(target);
     if (this.overlay !== loading) return;
     const info = this.host.info();
-    const [provider, id] = [info.model.split("/")[0], info.model.slice(info.model.indexOf("/") + 1)];
-    // The current model first, so it is selected even when another provider lists the same id.
-    const list = [...models.filter((m) => m.provider === provider), ...models.filter((m) => m.provider !== provider)];
+    const slash = info.model.indexOf("/");
+    const currentProvider = slash > 0 ? info.model.slice(0, slash) : undefined;
+    const provider = target ?? currentProvider;
+    const switching = target !== undefined && target !== currentProvider;
+    const id = slash < 0 || switching ? undefined : info.model.slice(slash + 1);
+    // When picking a model for a specific provider (/provider or first-run setup), list only that provider's models
+    // so another provider's same-named model cannot shadow it or clamp its effort levels.
+    const list = target
+      ? models.filter((m) => m.provider === target)
+      : provider
+        ? [...models.filter((m) => m.provider === provider), ...models.filter((m) => m.provider !== provider)]
+        : models;
     const picker = new ModelPicker(this.look, {
       models: list,
       current: id,
-      effort: info.effort,
+      ...(provider ? { provider } : {}),
+      effort: switching ? (info.preferredEffort ?? info.effort) : info.effort,
       rows: this.pickerRows,
       freeText: true,
-      note: models.length ? `${models.length} models` : "no list from the providers: type an id",
+      note: list.length ? `${list.length} models` : target ? `no list from ${target}: type an id` : "no list from the providers: type an id",
     });
     this.pick(picker, async ({ model, effort }) => {
-      const spec = `${model.provider || provider}/${model.id}`;
+      const chosen = model.provider || provider;
+      const spec = chosen ? `${chosen}/${model.id}` : model.id;
       if (!save && this.host.setSessionModel) {
         try {
           this.transcript.print((await this.host.setSessionModel(spec, effort)).map((l) => "  " + this.look.theme.fg("muted", l)));
@@ -652,8 +681,14 @@ export class Interactive {
         }
         return this.draw();
       }
-      await this.command("model", spec);
-      if (effort && this.host.info().effort !== undefined && effort !== this.host.info().effort) await this.command("effort", effort);
+      const accepted = await this.command("model", spec);
+      if (!accepted || !effort || /\s/.test(spec)) return;
+      const active = this.host.info();
+      if (active.effort === undefined || active.effort === effort) return;
+      // A bare id inherits the session's provider. Only Anthropic expands model aliases.
+      const prefix = chosen ? `${chosen}/` : active.model.slice(0, active.model.indexOf("/") + 1);
+      const expected = prefix + (prefix === "anthropic/" ? resolveModel(model.id) : model.id);
+      if (active.model === spec || active.model === expected) await this.command("effort", effort);
     });
     this.draw();
   }
@@ -757,7 +792,7 @@ export class Interactive {
     try {
       const { lines, pick } = await (typeof r === "string" ? this.host.useProvider!(r) : this.host.configureProvider!(r));
       this.transcript.print(lines.map((l) => "  " + this.look.theme.fg("muted", l)));
-      if (pick) await this.modelPicker(typeof r === "string" ? true : r.save);
+      if (pick) await this.modelPicker(typeof r === "string" ? r : r.name, typeof r === "string" ? true : r.save);
     } catch (err) {
       this.note(this.host.describeError(err), "warning");
     }
@@ -790,7 +825,7 @@ export class Interactive {
     } catch (err) {
       return this.note(this.host.describeError(err), "warning");
     }
-    await this.modelPicker(r.save);
+    await this.modelPicker(r.provider, r.save);
   }
 
   /** Show a picker in the input's place; `done` gets the chosen value. Esc or Ctrl+C closes it. */

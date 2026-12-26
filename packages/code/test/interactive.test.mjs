@@ -1,9 +1,20 @@
 // The interactive TUI session, driven through a fake terminal into a headless xterm, with a scripted run.
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
+import { createProvider, resolveModel } from "@pure-agent/ai";
 import xterm from "@xterm/headless";
+import { stubServer } from "../../../test/helpers.mjs";
+import { runCommand } from "../dist/commands/index.js";
+import { credentialsFile } from "../dist/config/credentials.js";
+import { readConfig, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 import { Interactive } from "../dist/modes/interactive/app.js";
+import { applyProviderSetup, applySessionModel, interactiveInfo, useProviderFor } from "../dist/modes/interactive/index.js";
+import { SessionStore } from "../dist/session/store.js";
+import { AgentSession } from "../dist/session/agent-session.js";
 
 /** A run whose events the test pushes; inputs sent to it are recorded. */
 function fakeRun() {
@@ -733,7 +744,18 @@ describe("cli interactive", () => {
   });
 
   test("/model opens the model picker; the choice runs /model and /effort", async () => {
-    const t = setup({ rows: 30 });
+    const active = { model: "corp/test-model", effort: "high" };
+    const t = setup({
+      rows: 30,
+      hostOver: {
+        info: () => ({ ...active }),
+        command: async (name, arg, out) => {
+          active[name] = arg;
+          out.print(`ran /${name} ${arg}`);
+          return true;
+        },
+      },
+    });
     await t.type("/model\r");
     let s = await t.screen();
     assert.match(
@@ -747,6 +769,40 @@ describe("cli interactive", () => {
     s = await t.screen();
     assert.match(s, / {2}ran \/model openai\/gpt-6\.2-astra[\s\S]* {2}ran \/effort xhigh/);
     assert.match(s, /❯ *\n─+\n\? for shortcuts/);
+    assert.deepEqual(active, { model: "openai/gpt-6.2-astra", effort: "xhigh" });
+
+    await t.type("/model\r");
+    await t.type(`${ESC}[D\r`); // same model, lower effort
+    assert.deepEqual(active, { model: "openai/gpt-6.2-astra", effort: "high" });
+  });
+
+  test("/model applies effort only to the selected provider and id, including aliases and bare ids (#227)", async () => {
+    for (const [provider, id, label, matches] of [
+      ["anthropic", "opus", `anthropic/${resolveModel("opus")}`, true],
+      ["openai-compatible", "vendor/model", "openai-compatible/vendor/model", true],
+      ["", "bare", "corp/bare", true],
+      ["", "bare", "bare", true],
+      ["relay", "test-model", "corp/test-model", false],
+    ]) {
+      let model = "no model yet";
+      const ran = [];
+      const t = setup({
+        hostOver: {
+          info: () => ({ model, effort: "high" }),
+          models: async () => [{ provider, id, efforts: ["low"] }],
+          command: async (name, arg) => {
+            ran.push([name, arg]);
+            if (name === "model") model = label;
+            return true;
+          },
+        },
+      });
+      await t.type("/model\r");
+      await t.type("\r");
+      const expected = [["model", provider ? `${provider}/${id}` : id]];
+      if (matches) expected.push(["effort", "low"]);
+      assert.deepEqual(ran, expected, label);
+    }
   });
 
   test("/effort and alt+e open the effort scale", async () => {
@@ -844,6 +900,282 @@ describe("cli interactive", () => {
     assert.deepEqual(t.setups, []);
   });
 
+  test("model picker targets the chosen provider when it has no default model, on first run and mid-session (#227)", async () => {
+    const ran = [];
+    const first = setup({
+      rows: 30,
+      firstRun: { home: "/h/.pure" },
+      hostOver: {
+        info: () => ({ model: "no model yet" }),
+        models: async () => [],
+        useProvider: async (name) => ({ lines: [`${name}: now pick its model`], pick: true }),
+        command: async (name, arg, out) => (ran.push([name, arg]), out.print(`ran /${name} ${arg}`), true),
+      },
+    });
+    await first.type("2"); // relay (keySet: true) -> pick: true
+    await first.screen();
+    await first.type("qwen3\r");
+    await first.screen();
+    assert.deepEqual(ran, [["model", "relay/qwen3"]]);
+
+    ran.length = 0;
+    const mid = setup({
+      rows: 30,
+      hostOver: {
+        info: () => ({ model: "corp/test-model", effort: "high" }),
+        models: async () => [{ id: "test-model", provider: "corp", efforts: ["low"] }, ...MODELS.slice(1)],
+        configureProvider: async (r) => ({ lines: [`${r.name}: now pick its model`], pick: true }),
+        command: async (name, arg, out) => (ran.push([name, arg]), out.print(`ran /${name} ${arg}`), true),
+      },
+    });
+    await mid.type("/provider\r");
+    await mid.type("2"); // relay
+    await mid.type("\r\r");
+    await mid.type("1"); // save -> pick: true
+    await mid.screen();
+    await mid.type("bad id\x1b[D\r");
+    assert.deepEqual(ran, [], "an invalid id must not switch the model or change the previous provider's effort");
+    await mid.type("\x15\x1b[C");
+    // Even when another provider lists the exact same id (and restricts effort to low), free-text binds to relay without clamping effort.
+    await mid.type("test-model\r");
+    await mid.screen();
+    assert.deepEqual(ran, [["model", "relay/test-model"]]);
+  });
+
+  test("the picker after /provider asks for the chosen provider's own list (#227)", async () => {
+    const asked = [];
+    const t = setup({
+      rows: 30,
+      hostOver: {
+        models: async (only) => (asked.push(only), only === "relay" ? [{ id: "qwen", provider: "relay" }] : MODELS),
+        configureProvider: async (r) => ({ lines: [`${r.name}: now pick its model`], pick: true }),
+      },
+    });
+    await t.type("/provider\r");
+    await t.type("2"); // relay
+    await t.type("\r\r");
+    await t.type("1"); // save -> pick: true
+    const s = await t.screen();
+    assert.match(s, /qwen/);
+    assert.doesNotMatch(s, /no list from relay/);
+    assert.equal(asked.at(-1), "relay");
+  });
+
+  test("/provider: switching providers uses the requested effort and the new model limits (#227)", async (t) => {
+    const corp = await stubServer(() => ({ body: { data: [{ id: "test-model", effort: { supported_levels: ["low"] } }] } }));
+    t.after(() => corp.close());
+    let listed = [];
+    const relay = await stubServer(() => ({ body: { data: listed } }));
+    t.after(() => relay.close());
+    const providers = { corp: { api: "chat", baseURL: corp.url }, relay: { api: "chat", baseURL: relay.url } };
+    const home = mkdtempSync(join(tmpdir(), "pure-picker-"));
+    const previous = process.env.PURE_HOME;
+    process.env.PURE_HOME = home;
+    t.after(() => {
+      if (previous === undefined) delete process.env.PURE_HOME;
+      else process.env.PURE_HOME = previous;
+      rmSync(home, { recursive: true });
+    });
+    for (const [effort, levels, keys, expected] of [
+      ["high", null, "", "high"],
+      ["medium", null, "\x1b[C", "high"],
+      ["high", ["medium", "max"], "\x1b[C", "max"],
+    ]) {
+      listed = levels ? [{ id: "test-model", effort: { supported_levels: levels } }] : [];
+      const session = new AgentSession({
+        agent: { cwd: home, tools: [] },
+        provider: "corp",
+        api: createProvider("corp", {}, providers),
+        providerWhy: "test",
+        providers,
+        model: "test-model",
+        effort,
+        compat: false,
+        env: {},
+        store: new SessionStore(home, home),
+      });
+      saveUserConfig(home, { effort });
+      await session.models();
+      assert.equal(interactiveInfo(session).effort, "low");
+      const ran = [];
+      const ui = setup({
+        rows: 30,
+        hostOver: {
+          info: () => interactiveInfo(session),
+          models: () => session.models(),
+          configureProvider: async (r) => useProviderFor({ session }, { print() {}, note() {} }, r.name),
+          command: (name, arg, out) => {
+            ran.push([name, arg]);
+            return runCommand({ session }, out, name, arg);
+          },
+        },
+      });
+      await ui.type("/provider\r");
+      await ui.type("2\r\r1");
+      await ui.screen();
+      await ui.type("test-model" + keys + "\r");
+      await ui.screen();
+      assert.deepEqual(ran, [["model", "relay/test-model"], ...(keys ? [["effort", expected]] : [])]);
+      assert.equal(session.label, "relay/test-model");
+      assert.deepEqual(readConfig(userConfigFile(home)), { provider: "relay", model: "test-model", effort: expected });
+    }
+    assert.equal(corp.requests[0].url, "/v1/models");
+    assert.equal(relay.requests[0].url, "/v1/models");
+  });
+
+  test("/provider: Esc from Keep it restores a free-text ID alongside listed models (#227)", async () => {
+    const t = setup({ rows: 30, listed: { models: [{ id: "m0", provider: "mine" }] } });
+    await t.type("/provider\r");
+    await t.type("4mine\rhttps://relay.example.com/v1\r\r");
+    await t.screen();
+    await t.type("vendor/custom:1.2\r");
+    assert.match(await t.screen(), /Keep it/);
+    await t.type("\x1b[27u");
+    assert.match(await t.screen(), /Filter: vendor\/custom:1\.2/);
+    await t.type("\r1");
+    await t.screen();
+    assert.equal(t.configured[0]?.model, "vendor/custom:1.2");
+    assert.equal(t.asked.length, 1);
+  });
+
+  test("/provider: a rejected listed model cannot change the previous model's effort (#227)", async (ctx) => {
+    const home = mkdtempSync(join(tmpdir(), "pure-picker-"));
+    const previous = process.env.PURE_HOME;
+    process.env.PURE_HOME = home;
+    ctx.after(() => {
+      if (previous === undefined) delete process.env.PURE_HOME;
+      else process.env.PURE_HOME = previous;
+      rmSync(home, { recursive: true });
+    });
+    const session = new AgentSession({
+      agent: { cwd: home, tools: [] },
+      api: { name: "corp" },
+      provider: "corp",
+      providers: { corp: { api: "chat" }, relay: { api: "chat", keyEnv: "RELAY_KEY" } },
+      env: {},
+      model: "test-model",
+      effort: "high",
+    });
+    const ran = [];
+    const t = setup({
+      hostOver: {
+        info: () => ({ model: session.label, effort: session.effort }),
+        configureProvider: async ({ name }) => ({ lines: [`${name}: now pick its model`], pick: true }),
+        models: async () => [
+          { id: "bad id", provider: "relay", efforts: ["low"] },
+          { id: "test-model", provider: "relay", efforts: ["low"] },
+          MODELS[0],
+        ],
+        command: (name, arg, out) => {
+          ran.push([name, arg]);
+          return runCommand({ session }, out, name, arg);
+        },
+      },
+    });
+    await t.type("/provider\r");
+    await t.type("2\r\r2"); // relay, keep the endpoint and key, this session only
+    assert.match(await t.screen(), /Select model[\s\S]*❯ 1\. bad id/);
+    await t.type("\r");
+    assert.match(await t.screen(), /a model id has no spaces/);
+    assert.equal(session.label, "corp/test-model");
+    assert.equal(session.effort, "high");
+    assert.deepEqual(ran, [["model", "relay/bad id"]]);
+
+    await t.type("/model\r");
+    await t.type("relay\x1b[B\r"); // same id, different provider, missing key
+    assert.match(await t.screen(), /the relay provider needs RELAY_KEY/);
+    assert.equal(session.label, "corp/test-model");
+    assert.equal(session.effort, "high");
+    assert.deepEqual(ran.at(-1), ["model", "relay/test-model"]);
+
+    // The active label alone cannot distinguish a failed re-selection from a successful one.
+    ctx.mock.method(session, "switchModel", () => {
+      throw new Error("cannot reconfigure this session");
+    });
+    await t.type("/model\r");
+    await t.type(`${ESC}[D\r`); // same model, lower effort
+    assert.match(await t.screen(), /cannot reconfigure this session/);
+    assert.equal(session.effort, "high");
+    assert.deepEqual(ran.at(-1), ["model", "corp/test-model"]);
+  });
+
+  test("/provider: reject invalid listed ids before Keep it and preserve saved providers (#227)", async (ctx) => {
+    const home = mkdtempSync(join(tmpdir(), "pure-picker-"));
+    ctx.after(() => rmSync(home, { recursive: true }));
+    const file = userConfigFile(home);
+    const corp = { api: "anthropic", baseURL: "https://corp.example.com", model: "test-model" };
+    saveUserConfig(home, { providers: { corp } });
+    const original = readFileSync(file, "utf8");
+    const t = setup({
+      listed: { models: ["bad id", "", "valid-id"].map((id) => ({ id, provider: "mine" })) },
+      hostOver: {
+        configureProvider: async ({ name, api, baseURL, model, save }) => {
+          if (save) saveUserConfig(home, { providers: { ...readConfig(file).providers, [name]: { api, baseURL, model } } });
+          return { lines: [], pick: false };
+        },
+      },
+    });
+    await t.type("/provider\r");
+    await t.type("4mine\rhttps://relay.example.com/v1\r\r");
+    assert.match(await t.screen(), /Default model[\s\S]*❯ 1\. bad id/);
+    await t.type("\r");
+    const rejected = await t.screen();
+    assert.doesNotMatch(rejected, /Keep it/);
+    assert.match(rejected, /Default model[\s\S]*a model id has no spaces/);
+    await t.type("\r"); // A second Enter would save the invalid default if the form had advanced.
+    assert.equal(readFileSync(file, "utf8"), original);
+    await t.type("\x1b[B\r");
+    assert.match(await t.screen(), /Default model[\s\S]*a model id is required/);
+    await t.type("\x1b[B");
+    assert.doesNotMatch(await t.screen(), /a model id is required/);
+    await t.type("\r");
+    assert.match(await t.screen(), /Keep it/);
+    await t.type("1");
+    assert.deepEqual(readConfig(file).providers, { corp, mine: { api: "chat", baseURL: "https://relay.example.com/v1", model: "valid-id" } });
+  });
+
+  test("/provider: model list picker rejects spaces in free-text ids, esc keeps typed id, ctrl+c aborts fetch (#227)", async () => {
+    const listed = { models: [{ id: "m0", provider: "mine" }] };
+    const t = setup({ rows: 30, listed });
+    await t.type("/provider\r");
+    await t.type("4");
+    await t.type("mine\rhttps://relay.example.com/v1\rsk-1\r");
+    await t.screen();
+    await t.type("my model\r");
+    assert.match(await t.screen(), /nothing matches/, "a query with spaces is not offered as a model id");
+    await t.type("\x15custom-id\r");
+    await t.type("1");
+    await t.screen();
+    assert.equal(t.configured[0]?.model, "custom-id");
+
+    // Fallback typed model: Esc from "Keep it" restores the typed model id.
+    const t2 = setup({ rows: 30, listed: { models: [] } });
+    await t2.type("/provider\r");
+    await t2.type("4");
+    await t2.type("local\rhttp://localhost:11434/v1\r\r");
+    await t2.screen();
+    await t2.type("qwen3\r");
+    assert.match(await t2.screen(), /Keep it/);
+    await t2.type("\x1b[27u");
+    assert.match(await t2.screen(), /Default model[\s\S]*❯ qwen3/);
+
+    // Ctrl+C while loading models aborts the in-flight request.
+    let signal;
+    const t3 = setup({
+      rows: 30,
+      hostOver: {
+        endpointModels: (_r, s) => ((signal = s), new Promise(() => {})),
+      },
+    });
+    await t3.type("/provider\r");
+    await t3.type("4");
+    await t3.type("slow\rhttps://slow.example/v1\r\r");
+    await t3.screen();
+    assert.equal(signal.aborted, false);
+    await t3.type("\x03");
+    assert.equal(signal.aborted, true);
+  });
+
   test("session-only first-run setup and /provider pass follow-up model and effort picks to setSessionModel (#228)", async () => {
     const ran = [];
     const sessionOnly = [];
@@ -870,6 +1202,7 @@ describe("cli interactive", () => {
       rows: 30,
       hostOver: {
         info: () => ({ model: "no model yet" }),
+        models: async () => [{ id: "relay-astra", provider: "relay", efforts: ["low", "medium", "high", "xhigh"] }, ...MODELS],
         command: async (name, arg) => (ran.push([name, arg]), true),
         configureProvider: async (r) => ({ lines: [`${r.name}: now pick its model`], pick: true }),
         setSessionModel: async (spec, effort) => (sessionOnly.push([spec, effort]), [`using ${spec} for this session only`]),
@@ -884,7 +1217,171 @@ describe("cli interactive", () => {
     await t2.type(`${ESC}[C\r`);
     await t2.screen();
     assert.deepEqual(ran, []);
-    assert.deepEqual(sessionOnly, [["openai/gpt-6.2-astra", "xhigh"]]);
+    assert.deepEqual(sessionOnly, [["relay/relay-astra", "xhigh"]]);
+  });
+
+  test("session-only /provider with no default model binds provider, preserves preferred effort, guards rejections, and keeps config off disk (#227, #228)", async (t) => {
+    const corp = await stubServer(() => ({ body: { data: [{ id: "test-model", effort: { supported_levels: ["low"] } }] } }));
+    t.after(() => corp.close());
+    const relay = await stubServer(() => ({ body: { data: [] } }));
+    t.after(() => relay.close());
+    const home = mkdtempSync(join(tmpdir(), "pure-picker-"));
+    const previous = process.env.PURE_HOME;
+    process.env.PURE_HOME = home;
+    t.after(() => {
+      if (previous === undefined) delete process.env.PURE_HOME;
+      else process.env.PURE_HOME = previous;
+      rmSync(home, { recursive: true });
+    });
+    const providers = { corp: { api: "chat", baseURL: corp.url }, relay: { api: "chat", baseURL: relay.url } };
+    saveUserConfig(home, { provider: "corp", model: "test-model", effort: "high", providers });
+    const originalConfig = readFileSync(userConfigFile(home), "utf8");
+    const env = {};
+    const typed = new Set();
+    const session = new AgentSession({
+      agent: { cwd: home, tools: [] },
+      provider: "corp",
+      api: createProvider("corp", env, providers),
+      providerWhy: "test",
+      providers,
+      model: "test-model",
+      effort: "high",
+      compat: false,
+      env,
+      store: new SessionStore(home, home),
+    });
+    await session.models();
+    assert.equal(interactiveInfo(session).effort, "low");
+    assert.equal(interactiveInfo(session).preferredEffort, "high");
+
+    const quiet = { print() {}, note() {} };
+    let extraRelay = [{ id: "bad id", provider: "relay", efforts: ["low"] }];
+    const ui = setup({
+      rows: 30,
+      hostOver: {
+        info: () => interactiveInfo(session),
+        models: async () => [...extraRelay, ...(await session.models())],
+        configureProvider: async (r) =>
+          applyProviderSetup(r, {
+            home,
+            shell: { ...env },
+            env,
+            providers: session.providers,
+            typed,
+            useProvider: (name, save) => useProviderFor({ session }, quiet, name, save),
+            forgetModels: (name, save) => session.forgetModels(name, save),
+          }),
+        setSessionModel: async (spec, level) => applySessionModel({ session }, spec, level),
+        command: (name, arg, out) => runCommand({ session }, out, name, arg),
+      },
+    });
+
+    // 1. Listed invalid id in session-only follow-up picker is rejected without changing model, effort, or disk.
+    await ui.type("/provider\r");
+    await ui.type("2\r\r2"); // relay, keep endpoint/key, This session only
+    assert.match(await ui.screen(), /Select model[\s\S]*❯ 1\. bad id/);
+    await ui.type("\r");
+    assert.match(await ui.screen(), /a model id has no spaces/);
+    assert.equal(session.label, "corp/test-model");
+    assert.equal(session.effort, "high");
+    assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
+
+    // 2. Empty relay list: typing same-named "test-model" binds to relay (not corp), keeps preferredEffort "high", writes nothing to disk.
+    extraRelay = [];
+    await ui.type("/provider\r");
+    await ui.type("2\r\r2"); // relay, This session only
+    assert.match(await ui.screen(), /no list from relay: type an id/);
+    await ui.type("test-model\r");
+    await ui.screen();
+    assert.equal(session.label, "relay/test-model");
+    assert.equal(session.effort, "high");
+    assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
+    assert.equal(existsSync(credentialsFile(home)), false);
+
+    // 3. Subsequent /model and /effort while session-only provider is active also stay off disk.
+    await ui.type("/model relay/other-model\r");
+    await ui.type("/effort medium\r");
+    await ui.screen();
+    assert.equal(session.label, "relay/other-model");
+    assert.equal(session.effort, "medium");
+    assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
+  });
+
+  test("session-only /provider preserves preferredEffort when target model clamps it, while explicit changes update in memory (#227, #228)", async (t) => {
+    const corp = await stubServer(() => ({ body: { data: [{ id: "test-model", effort: { supported_levels: ["low"] } }] } }));
+    t.after(() => corp.close());
+    const relay = await stubServer(() => ({ body: { data: [{ id: "limited", effort: { supported_levels: ["medium", "max"] } }] } }));
+    t.after(() => relay.close());
+    const home = mkdtempSync(join(tmpdir(), "pure-picker-"));
+    const previous = process.env.PURE_HOME;
+    process.env.PURE_HOME = home;
+    t.after(() => {
+      if (previous === undefined) delete process.env.PURE_HOME;
+      else process.env.PURE_HOME = previous;
+      rmSync(home, { recursive: true });
+    });
+    const providers = { corp: { api: "chat", baseURL: corp.url }, relay: { api: "chat", baseURL: relay.url } };
+    saveUserConfig(home, { provider: "corp", model: "test-model", effort: "high", providers });
+    const originalConfig = readFileSync(userConfigFile(home), "utf8");
+    const env = {};
+    const typed = new Set();
+    const session = new AgentSession({
+      agent: { cwd: home, tools: [] },
+      provider: "corp",
+      api: createProvider("corp", env, providers),
+      providerWhy: "test",
+      providers,
+      model: "test-model",
+      effort: "high",
+      compat: false,
+      env,
+      store: new SessionStore(home, home),
+    });
+    await session.models();
+    const quiet = { print() {}, note() {} };
+    const ui = setup({
+      rows: 30,
+      hostOver: {
+        info: () => interactiveInfo(session),
+        models: () => session.models(),
+        configureProvider: async (r) =>
+          applyProviderSetup(r, {
+            home,
+            shell: { ...env },
+            env,
+            providers: session.providers,
+            typed,
+            useProvider: (name, save) => useProviderFor({ session }, quiet, name, save),
+            forgetModels: (name, save) => session.forgetModels(name, save),
+          }),
+        setSessionModel: async (spec, level) => applySessionModel({ session }, spec, level),
+        command: (name, arg, out) => runCommand({ session }, out, name, arg),
+      },
+    });
+
+    // Accepting without moving effort preserves preferredEffort ("high") while displaying fitted "medium" and writing nothing to disk.
+    await ui.type("/provider\r");
+    await ui.type("2\r\r2"); // relay, keep endpoint/key, This session only
+    assert.match(await ui.screen(), /Select model[\s\S]*❯ 1\. limited/);
+    await ui.type("\r");
+    assert.match(await ui.screen(), /using relay\/limited \(medium\) for this session only/);
+    assert.equal(session.label, "relay/limited");
+    assert.equal(session.effort, "high");
+    assert.equal(interactiveInfo(session).effort, "medium");
+    assert.equal(interactiveInfo(session).preferredEffort, "high");
+    assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
+    assert.equal(existsSync(credentialsFile(home)), false);
+
+    // Explicitly moving effort to "max" updates session.effort in memory without writing to disk.
+    await ui.type("/provider\r");
+    await ui.type("2\r\r2");
+    await ui.screen();
+    await ui.type(`${ESC}[C\r`);
+    assert.match(await ui.screen(), /using relay\/limited \(max\) for this session only/);
+    assert.equal(session.label, "relay/limited");
+    assert.equal(session.effort, "max");
+    assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
+    assert.equal(existsSync(credentialsFile(home)), false);
   });
 
   test("a resumed conversation is drawn above a rule", async () => {

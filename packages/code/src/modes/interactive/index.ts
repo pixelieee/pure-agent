@@ -239,6 +239,32 @@ export function listProblem(err: unknown): string {
   return "no usable answer from this address; esc goes back to check the base URL, or type an id";
 }
 
+/** Switch to a provider's default model (and remember it when `save` is true); without one, rebuild the current client if active and ask to pick a model. */
+export function useProviderFor(ctx: Pick<ModeContext, "session">, out: CommandOutput, name: string, save = true): { lines: string[]; pick: boolean } {
+  const { session } = ctx;
+  const model = session.providers[name] ? session.providers[name].model : DEFAULT_MODELS[name as keyof typeof DEFAULT_MODELS];
+  if (!model) {
+    // Refresh the active client before listing models when its key or endpoint just changed.
+    if (name === session.providerName && !switchModel(ctx, out, `${name}/${session.model}`, true)) throw new Error(`cannot use ${name}`);
+    return { lines: [`${name}: now pick its model`], pick: true };
+  }
+  if (!switchModel(ctx, out, `${name}/${model}`, true)) throw new Error(`cannot use ${name}`);
+  if (save) remember(out, { provider: name, model: session.model });
+  return { lines: [`using ${session.label}; /model picks another`], pick: false };
+}
+
+/** The status shows what the active model supports. Keep the requested effort for a switch to a different provider. */
+export function interactiveInfo(session: ModeContext["session"], unset = false) {
+  const model = session.modelInfo();
+  return {
+    model: unset ? "no model yet" : session.label,
+    effort: session.effortOff || unset ? undefined : fitEffort(session.effort, model?.efforts),
+    preferredEffort: session.effort,
+    contextWindow: model?.contextWindow,
+    usage: session.agent.contextUsage(),
+  };
+}
+
 /** Switch model and optional effort for the current session only, without writing config.json. */
 export function applySessionModel(ctx: Pick<ModeContext, "session">, spec: string, level?: string): string[] {
   const lines: string[] = [];
@@ -249,12 +275,13 @@ export function applySessionModel(ctx: Pick<ModeContext, "session">, spec: strin
   }
   if (!switchModel(ctx, out, spec)) return lines;
   const { session } = ctx;
-  if (level && !session.effortOff && level !== session.effort && EFFORT_LEVELS.includes(level as Effort)) {
-    const levels = session.modelInfo()?.efforts;
+  const levels = session.modelInfo()?.efforts;
+  const current = fitEffort(session.effort, levels);
+  if (level && !session.effortOff && level !== current && EFFORT_LEVELS.includes(level as Effort)) {
     const used = session.setEffort(level as Effort);
     if (used !== level && levels) out.print(c.gray(`${session.model} takes ${levels.join(", ")}: using ${used}`));
   }
-  lines.push(`using ${session.label} (${session.effort}) for this session only`);
+  lines.push(`using ${session.label} (${fitEffort(session.effort, levels)}) for this session only`);
   return lines;
 }
 
@@ -279,18 +306,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
   /** The key and endpoint variables typed in this session (see ProviderContext). */
   const typed = new Set<string>();
-  /** Switch to a provider's default model (and save the choice when `save` is true); without one, the model is still to be picked. */
-  const useProvider = (name: string, save = true) => {
-    const model = session.providers[name] ? session.providers[name].model : DEFAULT_MODELS[name as keyof typeof DEFAULT_MODELS];
-    if (!model) {
-      // Refresh the active client before listing models when its key or endpoint just changed.
-      if (name === session.providerName) session.switchModel(session.label, true);
-      return { lines: [`${name}: now pick its model`], pick: true };
-    }
-    if (!switchModel(ctx, quiet, `${name}/${model}`, true)) throw new Error(`cannot use ${name}`);
-    if (save) remember(quiet, { provider: name, model: session.model });
-    return { lines: [`using ${session.label}; /model picks another`], pick: false };
-  };
+  const useProvider = (name: string, save = true) => useProviderFor(ctx, quiet, name, save);
   const ui = new Interactive(
     {
       start: (content) => {
@@ -305,15 +321,10 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         run.result.then(save, save).finally(() => ctx.current === run && (ctx.current = null));
         return run;
       },
-      info: () => ({
-        model: unset() ? "no model yet" : session.label,
-        effort: session.effortOff || unset() ? undefined : fitEffort(session.effort, session.modelInfo()?.efforts),
-        contextWindow: session.modelInfo()?.contextWindow,
-        usage: session.agent.contextUsage(),
-      }),
+      info: () => interactiveInfo(session, unset()),
       // Each provider's heading says which API format it speaks, and a built-in one's where its requests go.
-      models: async () =>
-        (await session.models()).map((m) => {
+      models: async (only) =>
+        (await (only ? session.modelsOf(only) : session.models())).map((m) => {
           const where = isBuiltin(m.provider) ? (endpointLabel(m.provider, env) ?? apiHost(env)) : undefined;
           return { ...m, group: [m.provider, API_NAMES[apiOf(m.provider, session.providers)], where].filter(Boolean).join(" · ") };
         }),

@@ -28,6 +28,14 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- `/provider` rejects empty model ids and ids containing whitespace from an endpoint's list before saving, so
+  an invalid default cannot cause other saved providers to disappear (#227).
+- The model picker leaves the current model's effort unchanged when `/model` rejects a selection (#227).
+- After first-run setup, or `/provider` for a provider with no default `model`, the model picker shows that provider's
+  models only, and waits for its list when just other providers' lists are cached. A typed id goes to that provider;
+  before, another provider with a model of the same name could get it (#227).
+- In `/provider`, the model list no longer takes a typed id with spaces, Esc brings back an id you typed, and Ctrl+C
+  stops a model list that is still loading (#227).
 - `SessionStart` hooks run again with the next prompt when an interrupt stopped them during the first one, also after a
   change of model or effort. Before, the conversation went on without their context.
 - Saving a key no longer overwrites a `credentials.json` that is there but can't be read or is not valid JSON, which

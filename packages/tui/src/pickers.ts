@@ -121,6 +121,8 @@ export class EffortRow {
 export interface ModelPickerOptions {
   models: ModelChoice[];
   current?: string;
+  /** Provider for free-text ids; default: the current model's provider, else the first listed model's. */
+  provider?: string;
   effort?: string;
   /** Where the list came from, e.g. `from api.anthropic.com`. */
   note?: string;
@@ -138,7 +140,7 @@ export class ModelPicker {
     private readonly look: Look,
     opts: ModelPickerOptions,
   ) {
-    const provider = opts.models.find((m) => m.id === opts.current)?.provider ?? opts.models[0]?.provider ?? "";
+    const provider = opts.provider ?? opts.models.find((m) => m.id === opts.current)?.provider ?? opts.models[0]?.provider ?? "";
     this.picker = new Picker(look, {
       title: "Select model",
       note: opts.note,
@@ -150,7 +152,9 @@ export class ModelPicker {
         ["enter", "choose"],
       ],
       empty: "no model matches",
-      freeText: opts.freeText ? (q) => ({ value: { id: q, provider }, label: `Use "${safe(q)}" as model id`, group: "other" }) : undefined,
+      freeText: opts.freeText
+        ? (q) => (/\s/.test(q) ? null : { value: { id: q, provider }, label: `Use "${safe(q)}" as model id`, group: "other" })
+        : undefined,
     });
     this.effort = new EffortRow(this.levels(), opts.effort);
   }

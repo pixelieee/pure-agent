@@ -249,6 +249,42 @@ describe("AgentSession", () => {
     assert.equal(fs.readFileSync(file, "utf8"), saved);
   });
 
+  test("modelsOf waits for a provider that the cached lists do not have, also when it is set up again meanwhile (#227)", async (t) => {
+    let answer;
+    let asked;
+    const stub = await stubServer(() => (asked(), new Promise((resolve) => (answer = (id) => resolve({ body: { data: [{ id }] } })))));
+    t.after(() => stub.close());
+    const nextRequest = () => new Promise((resolve) => (asked = resolve));
+    const file = path.join(tmp(), "models.json");
+    const api = fakeProvider();
+    api.listModels = async () => [{ id: "m1" }];
+    await make({ api, modelCache: file }).session.models(); // an earlier run: only openai's list is cached
+
+    const providers = { relay: { api: "chat", baseURL: stub.url } };
+    const { session } = make({ api, modelCache: file, providers });
+    let request = nextRequest();
+    const first = session.modelsOf("relay");
+    await request;
+    assert.deepEqual(
+      (await session.models()).map((m) => m.id),
+      ["m1"],
+      "the cached list is there at once",
+    );
+    const late = answer;
+    request = nextRequest();
+    session.forgetModels("relay", true);
+    const second = session.modelsOf("relay");
+    await request;
+    late("old");
+    answer("qwen");
+    for (const list of [await first, await second])
+      assert.deepEqual(
+        list.map((m) => `${m.provider}/${m.id}`),
+        ["relay/qwen"],
+      );
+    assert.deepEqual(await session.modelsOf("nobody"), []);
+  });
+
   test("model lists come from the last run's cache at once, and are refreshed in the background", async () => {
     const file = path.join(tmp(), "models.json");
     const listing = (ids, ms = 0) => {
@@ -520,5 +556,36 @@ describe("AgentSession", () => {
     assert.equal(session.save(), true);
     assert.match(fs.readFileSync(file, "utf8"), /in a file/);
     assert.deepEqual(session.store.list(), []);
+  });
+
+  test("updating the current provider with no default model rebuilds its client before /model switches (#227)", async () => {
+    const { createProvider } = await import("@pure-agent/ai");
+    const { useProviderFor } = await import("../dist/modes/interactive/index.js");
+    const chunk = (d, extra = {}) => ({ id: "c", object: "chat.completion.chunk", model: "m2", choices: [{ index: 0, delta: d, ...extra }] });
+    const oldStub = await stubServer(() => ({ sse: [chunk({ content: "from old" }), chunk({}, { finish_reason: "stop" }), "[DONE]"] }));
+    const newStub = await stubServer(() => ({ sse: [chunk({ content: "from new" }), chunk({}, { finish_reason: "stop" }), "[DONE]"] }));
+    try {
+      const providers = { relay: { api: "chat", baseURL: oldStub.url } };
+      const { session } = make({
+        provider: "relay",
+        api: createProvider("relay", {}, providers),
+        model: "m1",
+        providers,
+      });
+      session.providers.relay = { api: "chat", baseURL: newStub.url };
+      const out = { print: () => {}, note: () => {} };
+      const res = useProviderFor({ session }, out, "relay");
+      assert.equal(res.pick, true);
+      // Subsequent non-fresh /model relay/m2 must hit the new baseURL, not reuse the old client.
+      session.switchModel("relay/m2");
+      const r = await session.stream("hi").result;
+      assert.equal(r.result, "from new");
+      assert.equal(oldStub.requests.length, 0);
+      assert.equal(newStub.requests.length, 1);
+      assert.equal(newStub.requests[0].body.model, "m2");
+    } finally {
+      await oldStub.close();
+      await newStub.close();
+    }
   });
 });

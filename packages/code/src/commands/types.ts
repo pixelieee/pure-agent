@@ -5,6 +5,8 @@ import type { ModeContext } from "../modes/context.js";
 export interface CommandOutput {
   print(...lines: string[]): void;
   note(text: string, tone?: "muted" | "warning"): void;
+  /** Stop a follow-up command when the requested change was rejected. */
+  rejected?(): void;
 }
 
 /**
