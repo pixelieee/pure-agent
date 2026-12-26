@@ -7,6 +7,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const SCOPE = "@pure-agent/";
+/** The one package outside the scope: `pure-harness` is packages/harness. */
+const UNSCOPED = /^pure-harness(?=\/|$)/;
 
 /** The table's rows as { package: [packages it may import] }. Throws when the table is missing. */
 export function parseRule(markdown) {
@@ -56,14 +58,16 @@ export function checkDeps(root) {
     }
     for (const file of walk(src)) {
       const rel = path.relative(root, file).split(path.sep).join("/");
-      for (const { spec, line } of importsOf(fs.readFileSync(file, "utf8"))) {
+      for (const { spec: written, line } of importsOf(fs.readFileSync(file, "utf8"))) {
+        const spec = written.replace(UNSCOPED, `${SCOPE}harness`);
         const at = `${rel}:${line}`;
         if (spec.startsWith(SCOPE)) {
           const [target, ...deep] = spec.slice(SCOPE.length).split("/");
-          if (deep.length) problems.push(`${at}: "${spec}" reaches inside ${SCOPE}${target}; import "${SCOPE}${target}"`);
-          else if (target === pkg) problems.push(`${at}: "${spec}" imports its own package; use a relative path`);
+          const name = written === spec ? `${SCOPE}${target}` : "pure-harness";
+          if (deep.length) problems.push(`${at}: "${written}" reaches inside ${name}; import "${name}"`);
+          else if (target === pkg) problems.push(`${at}: "${written}" imports its own package; use a relative path`);
           else if (!allowed[pkg].includes(target))
-            problems.push(`${at}: ${pkg} may not import ${SCOPE}${target} (allowed: ${allowed[pkg].join(", ") || "nothing of ours"})`);
+            problems.push(`${at}: ${pkg} may not import ${name} (allowed: ${allowed[pkg].join(", ") || "nothing of ours"})`);
         } else if (spec.startsWith(".")) {
           const inside = path.relative(path.join(packagesDir, pkg), path.resolve(path.dirname(file), spec));
           if (inside.startsWith("..") || path.isAbsolute(inside))

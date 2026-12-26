@@ -54,10 +54,12 @@ The [quickstart](packages/code/docs/quickstart.md) has the details.
 
 ## Packages
 
-`pure` is built on `@pure-agent/core` and `@pure-agent/ai`, which you can use to build your own agent.
+`pure` is built on `@pure-agent/core` and `@pure-agent/ai`. To build your own agent, use `pure-harness` (not on npm yet), which
+gives you both in one import.
 
 | Package | Description |
 |---|---|
+| [`pure-harness`](packages/harness) | Build your own agent: the supported interface of `core` and `ai`, with examples |
 | [`@pure-agent/ai`](packages/ai) | Talking to models: message types, the `Provider` interface, Anthropic, OpenAI Responses and Chat Completions adapters, the model catalog |
 | [`@pure-agent/core`](packages/core) | The agent: the loop, the append-only log, tools, permission gates, the `Executor` port and its local adapter |
 | [`@pure-agent/tui`](packages/tui) | A terminal UI kit with no dependencies: key decoding, text width, themes, a differential renderer, the editor, Markdown, pickers |

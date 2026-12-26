@@ -8,6 +8,9 @@ where tools act.
 It knows nothing about terminals, settings files or which provider a user picked. Models come from
 [`@pure-agent/ai`](../ai); Pure Code ([`@pure-agent/code`](../code)) is one front end on top.
 
+To build an agent of your own, start with [`pure-harness`](../harness): the supported names of this package and
+of `ai`, from one import. This package exports more, for Pure Code, and those extras may change in any release.
+
 ## Install
 
 Not on npm yet. Build the repository (see the [root README](../../README.md#install)), then import

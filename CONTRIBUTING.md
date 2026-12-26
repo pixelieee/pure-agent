@@ -27,7 +27,7 @@ opencode, kimi-code and hermes 20, pi 19, gemini-cli 18, goose 16; cline 8 and c
 
 - **type**: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`, `chore`, `revert`; it matches
   the branch prefix. `!` after the scope marks a breaking change.
-- **scope**: the package or area, lower case: `ai`, `core`, `tui`, `code`, `team`, `bench`; several are comma-separated.
+- **scope**: the package or area, lower case: `ai`, `core`, `harness`, `tui`, `code`, `team`, `bench`; several are comma-separated.
   Leave it out for repo-wide changes (`ci: …`).
 - **summary**: imperative ("stop …", not "Stops …"), starting in lower case; names and acronyms keep their case
   (`UTF-8`, `YAML`, `CI`). No full stop; the whole title is at most 72 characters.
@@ -76,7 +76,8 @@ reviews; risk does (next section), as at Anthropic, whose size-based router flag
   approval these PRs get a second, separate review at high effort plus a security review, and the PR description
   says which high-risk path it touches and why:
   - `.github/**`, `REVIEW.md`, `CONTRIBUTING.md`, `scripts/check-pr-size.mjs`, `scripts/check-pins.mjs`, `scripts/check-pr-title.mjs` (the rules that judge changes);
-  - the kernel's public API and event format: `packages/core/src/index.ts`, `types.ts`, `log.ts`;
+  - the kernel's public API and event format: `packages/core/src/index.ts`, `types.ts`, `log.ts`, and
+    `packages/harness/src/index.ts`;
   - permissions, credentials or sandbox code, and anything that publishes a release;
   - anything that weakens CI ([GitHub][gh-agents]).
   A change that weakens CI or a security finding that can't be fixed goes to the maintainer instead of being merged.

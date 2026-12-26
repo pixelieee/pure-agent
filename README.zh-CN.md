@@ -49,10 +49,11 @@ pure "explain what src/index.ts exports"
 
 ## 包
 
-`pure` 构建在 `@pure-agent/core` 和 `@pure-agent/ai` 之上，你也可以用它们构建自己的 agent。
+`pure` 构建在 `@pure-agent/core` 和 `@pure-agent/ai` 之上。要构建自己的 agent，请用 `pure-harness`（还没有发布到 npm）：一次导入，两者都有。
 
 | 包 | 说明 |
 |---|---|
+| [`pure-harness`](packages/harness) | 构建你自己的 agent：`core` 和 `ai` 对外承诺的接口，附示例 |
 | [`@pure-agent/ai`](packages/ai) | 和模型对话：消息类型、`Provider` 接口、Anthropic 与 OpenAI Responses / Chat Completions 适配器、模型目录 |
 | [`@pure-agent/core`](packages/core) | agent 本身：循环、只追加的日志、工具、权限关卡、`Executor` 端口及其本地适配器 |
 | [`@pure-agent/tui`](packages/tui) | 无依赖的终端 UI 工具包：按键解码、文本宽度、主题、差量渲染、编辑器、Markdown、选择器 |

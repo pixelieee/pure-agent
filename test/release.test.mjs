@@ -208,3 +208,27 @@ test("publish proceeds only when npm view confirms the version is missing", (t) 
     assert.deepEqual(calls(), ["view"]);
   }
 });
+
+test("publish does not take someone else's pure-harness for ours", (t) => {
+  const { dir, write, run, next } = workspace(t);
+  write("package.json", JSON.stringify({ workspaces: ["packages/ai", "packages/harness"] }));
+  const version = next("-rc.1");
+  run("version", version);
+  const publish = (owner) => {
+    // An npm that has every package at this version, @pure-agent/ai owned by "us" and pure-harness by `owner`.
+    write(
+      "fake.cjs",
+      `const [, name, field] = process.argv.slice(2);
+       console.log(field === "maintainers" ? JSON.stringify(name === "pure-harness" ? ["${owner} <a@example.com>"] : ["us <b@example.com>"]) : "${version}");`,
+    );
+    if (process.platform === "win32") write("npm.cmd", `@"${process.execPath}" "%~dp0fake.cjs" %*\r\n`);
+    else {
+      write("npm", `#!/bin/sh\nexec "${process.execPath}" "${dir}/fake.cjs" "$@"\n`);
+      fs.chmodSync(path.join(dir, "npm"), 0o755);
+    }
+    const env = { PATH: dir, SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec };
+    return execFileSync(process.execPath, ["scripts/release.mjs", "publish"], { cwd: dir, env, encoding: "utf8", stdio: "pipe" });
+  };
+  assert.match(publish("us"), /pure-harness@\S+ is already published/);
+  assert.throws(() => publish("someone"), /pure-harness on npm belongs to someone/);
+});

@@ -2,7 +2,7 @@
 
 Pure Agent is a monorepo with two products:
 
-- **Pure Agent Core**: a TypeScript SDK for building agents. It is made of `@pure-agent/ai`, which talks to models, and `@pure-agent/core`, which runs the agent loop.
+- **Pure Harness**: a TypeScript SDK for building agents, the package `pure-harness`. It is the supported interface of Pure Agent Core: `@pure-agent/ai`, which talks to models, and `@pure-agent/core`, which runs the agent loop.
 - **Pure Code**: a coding agent for the terminal, `@pure-agent/code`, whose command is `pure`. It is built on Pure Agent Core.
 
 This file is the map: what lives where, which way dependencies point, and the few abstractions everything else hangs on. Read it before you move code between packages.
@@ -15,6 +15,7 @@ packages/
 │                               Chat Completions adapters, HTTP and streaming, the model catalog
 ├─ core/    @pure-agent/core   the agent: loop, append-only log, tools, permission gates, the Executor port
 │                               and its local adapter
+├─ harness/ pure-harness       the SDK's entry point: the names of core and ai that are supported, no code of its own
 ├─ tui/     @pure-agent/tui    terminal UI kit: keys, width, theme, screen, editor, markdown, transcript, pickers
 ├─ code/    @pure-agent/code   Pure Code, the `pure` command: settings, sessions, slash commands, the permission modes
 ├─ team/    @pure-agent/team   several agents working together, on top of core
@@ -31,13 +32,14 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 | `ai` | nothing of ours |
 | `tui` | nothing of ours |
 | `core` | `ai` |
-| `team`, `bench`, `mcp` | `core`, `ai` |
+| `harness`, `team`, `bench`, `mcp` | `core`, `ai` |
 | `code` | `core`, `ai`, `tui`, `mcp` |
 
 - Nothing imports upward, and nothing skips a package's public entry point (`@pure-agent/x`, never `@pure-agent/x/src/...` or a relative path into another package).
 - `ai` knows nothing about agents, tools or files.
 - `core` knows nothing about terminals, settings files or which provider a user picked.
 - `tui` knows nothing about agents or models. It renders data handed to it.
+- `harness` only re-exports, name by name. Our own packages import `core` and `ai`, not `harness`.
 - Only `code` reads `process.argv`, the user's settings files, or the terminal.
 - `scripts/check-deps.mjs` enforces this rule. It reads the table above, so the table is the rule. CI runs it as part of `npm run check`.
 
