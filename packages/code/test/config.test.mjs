@@ -242,7 +242,6 @@ describe("first-run keys", async () => {
     // The official key from the environment never goes to the saved relay, nor the relay's key to another URL.
     assert.deepEqual(load(pair, { OPENAI_API_KEY: "official" }), [{ OPENAI_API_KEY: "official" }, 1]);
     assert.deepEqual(load(pair, { OPENAI_BASE_URL: "https://official.test" }), [{ OPENAI_BASE_URL: "https://official.test" }, 1]);
-    assert.deepEqual(load({ OPENAI_BASE_URL: "https://relay.test" }, { OPENAI_API_KEY: "official" }), [{ OPENAI_API_KEY: "official" }, 1]);
     const claude = { ANTHROPIC_BASE_URL: "https://relay.test", ANTHROPIC_API_KEY: "relay-key" };
     assert.deepEqual(load(claude, { ANTHROPIC_AUTH_TOKEN: "official" }), [{ ANTHROPIC_AUTH_TOKEN: "official" }, 1]);
     const token = { ANTHROPIC_BASE_URL: "https://official.test", ANTHROPIC_AUTH_TOKEN: "official" };
@@ -255,6 +254,33 @@ describe("first-run keys", async () => {
     assert.deepEqual(load({ "\u001b[31m_BASE_URL": "x" }), [{}, 0]);
     // One provider's mismatch leaves the others' keys alone.
     assert.deepEqual(load({ ...pair, LOCAL_API_KEY: "l" }, { OPENAI_API_KEY: "official" })[0], { OPENAI_API_KEY: "official", LOCAL_API_KEY: "l" });
+  });
+
+  test("a key from the environment is not used beside a URL saved without a key: it may be for either endpoint", () => {
+    const load = (saved, env, settled) => {
+      const home = tmp();
+      write(credentialsFile(home), saved);
+      const warnings = [];
+      loadCredentials(home, env, (msg) => warnings.push(msg.replace(credentialsFile(home), "FILE")), settled);
+      assert.doesNotMatch(warnings.join("\n"), /relay|k-1|t-1/, "a warning names variables, never values");
+      return [env, ...warnings];
+    };
+    const openai = { OPENAI_BASE_URL: "https://relay.test" };
+    const [env, ...said] = load(openai, { OPENAI_API_KEY: "k-1", ANTHROPIC_API_KEY: "a" });
+    assert.deepEqual(env, { ANTHROPIC_API_KEY: "a" });
+    assert.equal(said.length, 1);
+    assert.match(said[0], /^OPENAI_API_KEY in the environment is not used.*Set OPENAI_BASE_URL in the environment too.*remove it from FILE$/);
+    const both = load({ ANTHROPIC_BASE_URL: "https://relay.test" }, { ANTHROPIC_API_KEY: "k-1", ANTHROPIC_AUTH_TOKEN: "t-1" });
+    assert.deepEqual([both[0], both.length], [{}, 2]);
+    assert.match(both[1], /^ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN in the environment are not used/);
+    // Either way out that the message names.
+    const set = { OPENAI_API_KEY: "k-1", OPENAI_BASE_URL: "https://relay.test" };
+    assert.deepEqual(load(openai, { ...set }), [set]);
+    assert.deepEqual(load({}, { OPENAI_API_KEY: "k-1" }), [{ OPENAI_API_KEY: "k-1" }]);
+    // A swarm worker gets the key its lead uses, which may be one typed for the session.
+    assert.deepEqual(load(openai, { OPENAI_API_KEY: "k-1" }, true)[0], { OPENAI_API_KEY: "k-1" });
+    // The endpoint of a provider of the user's own is in config.json: a saved URL says nothing about its key.
+    assert.deepEqual(load({ LOCAL_BASE_URL: "x" }, { LOCAL_API_KEY: "k-1" })[0], { LOCAL_API_KEY: "k-1" });
   });
 
   test("a file that is there but can't be read is never overwritten, and its contents are never shown", () => {

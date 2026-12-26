@@ -5,6 +5,11 @@ import path from "node:path";
 
 export const KEY_VARS = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY" } as const;
 export type SetupProvider = keyof typeof KEY_VARS;
+/** Every variable that a built-in provider reads a key or token from. */
+export const SECRET_VARS: Record<SetupProvider, readonly string[]> = {
+  openai: [KEY_VARS.openai],
+  anthropic: [KEY_VARS.anthropic, "ANTHROPIC_AUTH_TOKEN"],
+};
 type Vars = Record<string, string | undefined>;
 
 /** What to do to set the variable on this platform, as lines for the transcript. */
@@ -61,6 +66,31 @@ function unpaired(prefix: string, saved: Record<string, unknown>, env: Vars): st
 }
 
 /**
+ * Take a built-in provider's key and token out of `env` when nobody can tell where they belong: the environment sets
+ * them without an endpoint, and an endpoint is saved without a key. An earlier version saved it so when the key came
+ * from the environment, and sent that key there. The default endpoint may be wrong as well, so they go nowhere until
+ * the user says which. A provider of the user's own that reads the same variable has no key then either. Returns the
+ * endpoints' variables.
+ */
+function withhold(saved: Record<string, unknown>, env: Vars, file: string, warn: (msg: string) => void): Set<string> {
+  const urls = new Set<string>();
+  for (const provider of Object.keys(KEY_VARS) as SetupProvider[]) {
+    const key = KEY_VARS[provider];
+    const url = key.replace(/API_KEY$/, "BASE_URL");
+    const held = SECRET_VARS[provider].filter((name) => env[name]);
+    if (!saved[url] || saved[key] || env[url] || !held.length) continue;
+    for (const name of held) delete env[name];
+    urls.add(url);
+    const [are, they] = held.length > 1 ? ["are", "they are"] : ["is", "it is"];
+    warn(
+      `${held.join(" and ")} in the environment ${are} not used: ${url} is saved without a key, so pure can't tell which endpoint ${they} for. ` +
+        `Set ${url} in the environment too, or, for the default endpoint, remove it from ${file}`,
+    );
+  }
+  return urls;
+}
+
+/**
  * A copy of the environment as the shell set it, to take before loadCredentials adds the saved keys: the next start gets
  * these again. Names are in upper case on Windows, where case does not matter.
  */
@@ -70,21 +100,25 @@ export function shellEnv(env: Vars): Vars {
 
 /**
  * Put saved keys (and endpoints) into `env` where it has none; the environment always wins. An endpoint and its key
- * are used together or not at all. `warn` hears why saved ones are not used.
+ * are used together or not at all, and a key that may belong to a saved endpoint is taken out of `env` (see
+ * withhold), unless the environment is `settled`: a swarm worker's, whose lead has done all this. `warn` hears why
+ * keys and endpoints are not used.
  */
-export function loadCredentials(home: string, env: Vars, warn: (msg: string) => void = () => {}): void {
+export function loadCredentials(home: string, env: Vars, warn: (msg: string) => void = () => {}, settled = false): void {
   let saved: Record<string, unknown>;
   try {
     saved = readCredentials(home);
   } catch (err) {
     return warn(`${(err as Error).message}; saved keys are not used`);
   }
+  const withheld = settled ? new Set<string>() : withhold(saved, env, credentialsFile(home), warn);
   const apart = new Set<string>();
   for (const url of Object.keys(saved).filter((name) => SAVED.test(name) && name.endsWith("_BASE_URL"))) {
     const key = url.replace(/BASE_URL$/, "API_KEY");
     const why = unpaired(url.replace(/_BASE_URL$/, ""), saved, env);
     if (!why) continue;
     apart.add(url).add(key);
+    if (withheld.has(url)) continue; // said already
     if (!env[url] || !(env[key] || env[key.replace(/API_KEY$/, "AUTH_TOKEN")])) warn(why); // else the environment replaces both, as it should
   }
   for (const [name, v] of Object.entries(saved)) if (SAVED.test(name) && !apart.has(name) && typeof v === "string" && v && !env[name]) env[name] = v;

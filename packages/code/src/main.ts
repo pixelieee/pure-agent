@@ -95,7 +95,7 @@ const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "p
 // Keys saved by the first-run setup (only when the user chose to); the environment wins.
 const warn = (msg: string) => void process.stderr.write(`pure: ${msg}\n`);
 const shell = shellEnv(process.env);
-loadCredentials(pureHome(), process.env, warn);
+loadCredentials(pureHome(), process.env, warn, opt.worker);
 const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), warn);
 // A worker's lead may use a provider that no settings file has, or has otherwise: one set for that session only.
 if (opt.worker) config.providers = { ...config.providers, ...parseProviders(process.env[WORKER_PROVIDERS] ?? "{}") };

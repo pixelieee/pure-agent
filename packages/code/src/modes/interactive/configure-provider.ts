@@ -9,6 +9,7 @@ import {
   loadCredentials,
   SAVED,
   saveCredentials,
+  SECRET_VARS,
   type SetupProvider,
 } from "../../config/credentials.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../../config/settings.js";
@@ -40,7 +41,7 @@ function pair(provider: SetupProvider, typed: Env, { home, env }: Pick<ProviderC
 
 /** Take an official API's key from the first-run setup, for this session or saved. */
 export function configureKey(provider: SetupProvider, key: string, save: boolean, ctx: Omit<ProviderContext, "providers">): string[] {
-  const { home, env, typed } = ctx;
+  const { home, shell, env, typed } = ctx;
   const variable = KEY_VARS[provider];
   const kept = pair(provider, { [variable]: key }, ctx)!;
   // Saved first: when that fails, nothing has changed.
@@ -50,7 +51,15 @@ export function configureKey(provider: SetupProvider, key: string, save: boolean
   if (!file) return [`${variable} is set for this session only; nothing was written to disk`];
   const how = process.platform === "win32" ? " (in your user profile)" : " with permissions 0600, so only you can read it";
   const names = Object.keys(kept).filter((name) => kept[name]);
-  return [`saved ${names.join(" and ")} to ${tilde(file)}${how}`];
+  const lines = [`saved ${names.join(" and ")} to ${tilde(file)}${how}`];
+  // The setup shows up beside a key of the shell's when loadCredentials withheld that one. With an endpoint settled now, it no longer does.
+  const over = SECRET_VARS[provider].filter((name) => shell[name] && shell[name] !== key);
+  if (over.length)
+    lines.push(
+      `${over.join(" and ")} ${over.length > 1 ? "are" : "is"} also set in your environment: the next start sends that to the same endpoint`,
+      `if it is for another one, unset it there`,
+    );
+  return lines;
 }
 
 const BUILTIN_KEY_ENVS = new Set<string>(Object.values(KEY_VARS));

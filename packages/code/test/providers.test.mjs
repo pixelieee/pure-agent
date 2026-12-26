@@ -468,6 +468,27 @@ describe("cli with other providers", () => {
     }
   });
 
+  test("a key from the environment goes nowhere when a URL is saved without one, until the environment names the endpoint", async () => {
+    const stub = await stubServer(() => ({ status: 401, body: {} }));
+    const home = tmp();
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ OPENAI_BASE_URL: stub.url }));
+    try {
+      const start = (extra) => run(["-j", "-C", tmp(), "-m", "openai/m", "hi"], { PURE_HOME: home, OPENAI_API_KEY: "gateway-test", ...extra });
+      const [held, set] = await Promise.all([start(), start({ OPENAI_BASE_URL: stub.url })]);
+      // It stops before any request: neither the saved endpoint nor api.openai.com gets the key.
+      assert.equal(held.code, 2);
+      assert.match(held.err, /OPENAI_API_KEY in the environment is not used[\s\S]*the openai provider needs OPENAI_API_KEY/);
+      assert.doesNotMatch(held.err, /gateway-test|127\.0\.0\.1|localhost/);
+      assert.deepEqual([...new Set(stub.requests.map((r) => r.headers.authorization))], ["Bearer gateway-test"]);
+      assert.doesNotMatch(set.err, /not used/);
+      // A swarm worker takes the key its lead gave it. With nothing to do, it ends without a request.
+      const worker = await run(["--rpc", "--worker", "-C", tmp(), "-m", "openai/m"], { PURE_HOME: home, OPENAI_API_KEY: "typed-test" });
+      assert.deepEqual([worker.code, /in the environment is not used/.test(worker.err)], [0, false]);
+    } finally {
+      await stub.close();
+    }
+  });
+
   test("-m openai-compatible/<id> sends a Chat Completions request to OPENAI_BASE_URL with OPENAI_API_KEY", async () => {
     const chunk = (d, extra = {}) => ({
       id: "c",
