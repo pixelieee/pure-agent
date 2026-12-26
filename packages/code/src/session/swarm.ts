@@ -14,6 +14,7 @@ import {
   type ToolContext,
   type Usage,
 } from "@pure-agent/core";
+import { quoted } from "../common/quoted.js";
 import type { AgentDef } from "./agents.js";
 import { CHILD_ROOT, startWorker, type WorkerEnd, type WorkerProcess, type WorkerStart } from "./worker.js";
 
@@ -93,9 +94,6 @@ const add = (to: Usage, u: Usage) => {
 const cost = (u: Usage): number => u.inputTokens + u.cacheWriteTokens + u.outputTokens;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const cut = (s: string) => (s.length <= MAX_REPORT ? s : `[cut: the last ${MAX_REPORT} of ${s.length} characters]\n${s.slice(-MAX_REPORT)}`);
-
-/** A worker's words, for the lead: they can't end the notice they stand in, nor start one of their own. */
-const quoted = (s: string) => s.replace(/<(\/?)(notice|report)\b/gi, "&lt;$1$2");
 
 export class Swarm implements Background {
   private readonly workers = new Map<string, Worker>();

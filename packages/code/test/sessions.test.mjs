@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, afterEach, before, describe, test } from "node:test";
+import { taskIn } from "../dist/modes/permission-mode.js";
 import { newId, projectDir, replay, SessionStore } from "../dist/session/store.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -21,6 +22,18 @@ const answer = (text) => ({
 const done = { type: "done", stopReason: "end_turn", turns: 1, result: "", usage: {} };
 
 describe("session store", () => {
+  test("a title is the first text of the user's own, or [image] while there is none (#265)", () => {
+    const store = new SessionStore(tmp(), tmp());
+    const picture = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } };
+    const note = { type: "text", text: '<notice source="reply">\nYou already replied\n</notice>' };
+    const log = [user([picture, ...[taskIn("plan", [])].flat()]), answer("a cat")];
+    store.save("aaaaaaaa", log, "m", 1);
+    assert.equal(store.meta("aaaaaaaa").title, "[image]");
+    log.push(user([note, picture, { type: "text", text: "whose  cat?" }]), answer("yours"));
+    store.save("aaaaaaaa", log, "m", 1);
+    assert.equal(store.meta("aaaaaaaa").title, "whose cat?");
+  });
+
   test("save, list newest first, find by number or prefix, load", async () => {
     const home = tmp();
     const store = new SessionStore(home, home);
