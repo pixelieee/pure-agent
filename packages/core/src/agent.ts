@@ -404,7 +404,12 @@ export class Agent {
     }
     const req = this.request(this.messages, this.meter.size());
     // The provider's own retries go into the log too: they say why a turn took long.
-    const emit = (e: ModelEvent) => (e.type === "retry" ? this.record({ type: "retry", reason: e.reason, time: Date.now() }, rt) : rt.emit(e));
+    rt.saying = "";
+    const emit = (e: ModelEvent) => {
+      if (e.type === "retry") return this.record({ type: "retry", reason: e.reason, time: Date.now() }, rt);
+      if (e.type === "text") rt.saying += e.delta;
+      rt.emit(e);
+    };
     const message = await this.provider.sample(toolChoice ? { ...req, toolChoice } : req, { signal: rt.signal, emit });
     return { ...message, content: rt.usedIds.name(message.content, this.nextTurn()) };
   }
