@@ -33,9 +33,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A saved `OPENAI_BASE_URL` is no longer combined with an `OPENAI_API_KEY` from the environment, which sent that key
   to the saved endpoint: a saved endpoint and its key (`*_BASE_URL` and `*_API_KEY`) are used together or not at all,
   with a line on stderr when they are not. `/provider` and the first-run setup save them together, so a key saved for
-  the default endpoint removes an old saved URL. An endpoint saved without its key by an earlier version is not used,
-  and a key or token that the environment sets without an endpoint is then not sent anywhere, not to the default endpoint
-  either: pure can't tell which one it is for, and says how to settle it.
+  the default endpoint removes an old saved URL. An endpoint saved without its key by an earlier version is not used.
+  When the environment sets that provider's key but no endpoint, pure can't tell which endpoint the key is for: it does
+  not start, and says how to settle it.
 - A key typed for a provider that shares its variable with another no longer replaces the other's key: the provider
   gets a variable of its own. A late model list can no longer overwrite the catalog after provider setup (#228).
 - Saving a provider also saves the key and URL typed for it earlier for this session only. Before, the next start sent

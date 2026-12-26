@@ -252,16 +252,6 @@ test("the first-run setup names the endpoint too when it saves the one in use", 
   assert.match(setup().key("anthropic", "k").join("\n"), /^saved ANTHROPIC_API_KEY to /);
 });
 
-test("the first-run setup says that a key it saves is beside another one in the shell", () => {
-  const t = setup({ env: { OPENAI_API_KEY: "from-shell" }, saved: { OPENAI_BASE_URL: RELAY } });
-  assert.deepEqual(t.env, {}, "withheld: it may be for the saved endpoint");
-  const lines = t.key("openai", "typed").join("\n");
-  assert.match(lines, /OPENAI_API_KEY is also set in your environment[\s\S]*unset it there/);
-  assert.doesNotMatch(lines, /relay\.test|from-shell|typed/);
-  assert.deepEqual(t.file(), { OPENAI_API_KEY: "typed" });
-  assert.equal(setup({ env: { OPENAI_API_KEY: "k" }, saved: { OPENAI_BASE_URL: RELAY } }).key("openai", "k").length, 1, "the same key");
-});
-
 describe("saving a provider whose key was typed for the session only", () => {
   test("saves that key too, so an older saved one never goes to the new host", () => {
     const relay = { api: "chat", baseURL: RELAY, keyEnv: "RELAY_API_KEY" };

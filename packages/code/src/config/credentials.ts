@@ -5,11 +5,6 @@ import path from "node:path";
 
 export const KEY_VARS = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY" } as const;
 export type SetupProvider = keyof typeof KEY_VARS;
-/** Every variable that a built-in provider reads a key or token from. */
-export const SECRET_VARS: Record<SetupProvider, readonly string[]> = {
-  openai: [KEY_VARS.openai],
-  anthropic: [KEY_VARS.anthropic, "ANTHROPIC_AUTH_TOKEN"],
-};
 type Vars = Record<string, string | undefined>;
 
 /** What to do to set the variable on this platform, as lines for the transcript. */
@@ -65,29 +60,36 @@ function unpaired(prefix: string, saved: Record<string, unknown>, env: Vars): st
   return other && `the saved ${url} and ${key} are not used: ${other} is set in the environment`;
 }
 
+/** The variables a built-in provider reads its endpoint from, and its key or token. */
+const BUILTIN: [url: string, ...secrets: string[]][] = [
+  ["OPENAI_BASE_URL", KEY_VARS.openai],
+  ["ANTHROPIC_BASE_URL", KEY_VARS.anthropic, "ANTHROPIC_AUTH_TOKEN"],
+];
+
 /**
- * Take a built-in provider's key and token out of `env` when nobody can tell where they belong: the environment sets
- * them without an endpoint, and an endpoint is saved without a key. An earlier version saved it so when the key came
- * from the environment, and sent that key there. The default endpoint may be wrong as well, so they go nowhere until
- * the user says which. A provider of the user's own that reads the same variable has no key then either. Returns the
- * endpoints' variables.
+ * Why pure must not start: an endpoint is saved without a key, and the environment sets that provider's key without an
+ * endpoint. An earlier version saved it so when the key came from the environment, and sent the key there. Now the key
+ * would go to the default endpoint, and nobody can tell which of the two it is for. Undefined when there is no such key.
+ * To ask before loadCredentials; not in a swarm worker, whose key is the one its lead uses.
  */
-function withhold(saved: Record<string, unknown>, env: Vars, file: string, warn: (msg: string) => void): Set<string> {
-  const urls = new Set<string>();
-  for (const provider of Object.keys(KEY_VARS) as SetupProvider[]) {
-    const key = KEY_VARS[provider];
-    const url = key.replace(/API_KEY$/, "BASE_URL");
-    const held = SECRET_VARS[provider].filter((name) => env[name]);
-    if (!saved[url] || saved[key] || env[url] || !held.length) continue;
-    for (const name of held) delete env[name];
-    urls.add(url);
-    const [are, they] = held.length > 1 ? ["are", "they are"] : ["is", "it is"];
-    warn(
-      `${held.join(" and ")} in the environment ${are} not used: ${url} is saved without a key, so pure can't tell which endpoint ${they} for. ` +
-        `Set ${url} in the environment too, or, for the default endpoint, remove it from ${file}`,
-    );
+export function undecidedKey(home: string, env: Vars): string | undefined {
+  let saved: Record<string, unknown>;
+  try {
+    saved = readCredentials(home);
+  } catch {
+    return undefined; // loadCredentials says so
   }
-  return urls;
+  for (const [url, ...secrets] of BUILTIN) {
+    const set = secrets.filter((name) => env[name]);
+    if (!saved[url] || saved[secrets[0]!] || env[url] || !set.length) continue;
+    const file = credentialsFile(home);
+    return [
+      `${set.join(" and ")} could go to the wrong endpoint, so pure did not start: ${url} is saved in ${file} without a key`,
+      `  if the key is for that endpoint, set ${url} in your environment too, to the value in that file`,
+      `  if it is for the provider's own API, remove ${url} from that file`,
+    ].join("\n");
+  }
+  return undefined;
 }
 
 /**
@@ -100,25 +102,21 @@ export function shellEnv(env: Vars): Vars {
 
 /**
  * Put saved keys (and endpoints) into `env` where it has none; the environment always wins. An endpoint and its key
- * are used together or not at all, and a key that may belong to a saved endpoint is taken out of `env` (see
- * withhold), unless the environment is `settled`: a swarm worker's, whose lead has done all this. `warn` hears why
- * keys and endpoints are not used.
+ * are used together or not at all. `warn` hears why saved ones are not used.
  */
-export function loadCredentials(home: string, env: Vars, warn: (msg: string) => void = () => {}, settled = false): void {
+export function loadCredentials(home: string, env: Vars, warn: (msg: string) => void = () => {}): void {
   let saved: Record<string, unknown>;
   try {
     saved = readCredentials(home);
   } catch (err) {
     return warn(`${(err as Error).message}; saved keys are not used`);
   }
-  const withheld = settled ? new Set<string>() : withhold(saved, env, credentialsFile(home), warn);
   const apart = new Set<string>();
   for (const url of Object.keys(saved).filter((name) => SAVED.test(name) && name.endsWith("_BASE_URL"))) {
     const key = url.replace(/BASE_URL$/, "API_KEY");
     const why = unpaired(url.replace(/_BASE_URL$/, ""), saved, env);
     if (!why) continue;
     apart.add(url).add(key);
-    if (withheld.has(url)) continue; // said already
     if (!env[url] || !(env[key] || env[key.replace(/API_KEY$/, "AUTH_TOKEN")])) warn(why); // else the environment replaces both, as it should
   }
   for (const [name, v] of Object.entries(saved)) if (SAVED.test(name) && !apart.has(name) && typeof v === "string" && v && !env[name]) env[name] = v;
