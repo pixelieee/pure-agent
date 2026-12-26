@@ -4,6 +4,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { envVar, findProgram, findPrograms, isFile, resolveProgram } from "./programs.js";
 import { ToolError, type DirEntry, type ExecOptions, type ExecResult, type Executor } from "./types.js";
 
 const IS_WINDOWS = process.platform === "win32";
@@ -23,8 +24,9 @@ function treeOf(pid: number): number[] {
 
 /** [pid, ppid] for every process: from `ps`, or from /proc where `ps` isn't installed (slim images). */
 function parentPairs(): [number, number][] {
-  const ps = spawnSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], { encoding: "utf8" });
-  if (ps.status === 0 && ps.stdout) {
+  const program = findProgram("ps");
+  const ps = program && spawnSync(program, ["-A", "-o", "pid=", "-o", "ppid="], { encoding: "utf8" });
+  if (ps && ps.status === 0 && ps.stdout) {
     return ps.stdout
       .split("\n")
       .map((line) => line.trim().split(/\s+/).map(Number) as [number, number])
@@ -55,11 +57,13 @@ function parentPairs(): [number, number][] {
 export function killTree(pid: number, fallback: () => void, sync = false): void {
   if (IS_WINDOWS) {
     const args = ["/pid", String(pid), "/T", "/F"];
+    const taskkill = findProgram("taskkill");
+    if (!taskkill) return fallback();
     if (sync) {
-      spawnSync("taskkill", args, { stdio: "ignore", windowsHide: true });
+      spawnSync(taskkill, args, { stdio: "ignore", windowsHide: true });
       return;
     }
-    spawn("taskkill", args, { stdio: "ignore", windowsHide: true })
+    spawn(taskkill, args, { stdio: "ignore", windowsHide: true })
       .on("error", fallback)
       .on("exit", (code) => code !== 0 && fallback());
     return;
@@ -139,30 +143,38 @@ export interface Shell {
 const isPowerShell = (p: string) => /^(pwsh|powershell)(\.exe)?$/i.test(path.win32.basename(p));
 const shellAt = (p: string): Shell => ({ path: p, name: isPowerShell(p) ? "PowerShell" : "bash" });
 
-/** The first match of `where <exe>` that exists (Windows), as pi looks a program up. */
-function onPath(exe: string): string | undefined {
-  const r = spawnSync("where", [exe], { encoding: "utf8", timeout: 5000, windowsHide: true });
-  return r.status === 0 ? r.stdout.split(/\r?\n/).find((p) => p && fs.existsSync(p)) : undefined;
-}
-
 /**
  * The shell for this machine, found as pi finds it. POSIX: /bin/bash. Windows: Git for Windows' bash in
  * Program Files, then a bash.exe on PATH (MSYS2, Cygwin), then Windows PowerShell. The WSL launcher
- * (System32\bash.exe) is skipped: it runs Linux, where the working directory has another path.
+ * (System32\bash.exe, or WindowsApps\bash.exe from the Microsoft Store) is skipped: it runs Linux, where the working
+ * directory has another path.
  */
 export function findShell(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
-  lookup = onPath,
-  exists = fs.existsSync,
+  lookup?: (exe: string) => string | readonly string[] | undefined,
+  exists: (p: string) => boolean = isFile,
 ): Shell {
   if (platform !== "win32") return { path: "/bin/bash", name: "bash" };
-  const installed = [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, "Programs")]
+  const pf = envVar(env, "ProgramFiles");
+  const pf86 = envVar(env, "ProgramFiles(x86)");
+  const local = envVar(env, "LOCALAPPDATA");
+  const installed = [pf, pf86, local && path.win32.join(local, "Programs")]
     .filter((d): d is string => !!d)
     .map((d) => path.win32.join(d, "Git", "bin", "bash.exe"));
-  const wsl = (p: string) => /\\windows\\(system32|sysnative)\\bash\.exe$/i.test(p);
-  const bash = installed.find((p) => exists(p)) ?? [lookup("bash.exe")].find((p): p is string => !!p && !wsl(p));
-  return bash ? { path: bash, name: "bash" } : { path: "powershell.exe", name: "PowerShell" };
+  const rawWinRoot = envVar(env, "SystemRoot") ?? envVar(env, "windir");
+  const winRoot = rawWinRoot && path.win32.normalize(rawWinRoot).replace(/\\+$/, "").toLowerCase();
+  const wsl = (p: string) => {
+    const norm = path.win32.normalize(p).toLowerCase();
+    if (/\\(windows\\(system32|sysnative)|microsoft\\windowsapps)\\bash\.exe$/.test(norm)) return true;
+    return !!winRoot && (norm === `${winRoot}\\system32\\bash.exe` || norm === `${winRoot}\\sysnative\\bash.exe`);
+  };
+  const foundInstalled = installed.find((p) => exists(p));
+  if (foundInstalled) return { path: foundInstalled, name: "bash" };
+  const raw = lookup ? lookup("bash.exe") : findPrograms("bash.exe", { env, platform, exists });
+  const candidates = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const onEnvPath = candidates.find((p) => !!p && !wsl(p));
+  return onEnvPath ? { path: onEnvPath, name: "bash" } : { path: "powershell.exe", name: "PowerShell" };
 }
 
 let machineShell: Shell | undefined;
@@ -211,7 +223,8 @@ export class LocalExecutor implements Executor {
    */
   constructor(cwd: string = process.cwd(), options: LocalExecutorOptions = {}) {
     this.passSecrets = options.passSecrets ?? false;
-    const shell = options.shell ? shellAt(options.shell) : (machineShell ??= findShell());
+    const explicit = options.shell?.trim();
+    const shell = explicit ? shellAt(explicit) : (machineShell ??= findShell());
     this.shell = shell.name;
     this.shellPath = shell.path;
     // The native realpath, like fsp.realpath in resolve(): on Windows the JS one keeps 8.3 short
@@ -362,14 +375,18 @@ export class LocalExecutor implements Executor {
   }
 
   exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
-    const [cmd, args] =
-      this.shell === "PowerShell"
-        ? [this.shellPath, ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT]]
-        : [this.shellPath, ["-c", command]];
+    const args = this.shell === "PowerShell" ? ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT] : ["-c", command];
     if (opts.signal?.aborted) return Promise.resolve({ stdout: "", stderr: "", exitCode: null, killed: "interrupted" });
+    const cwd = opts.cwd ?? this.cwd;
+    let cmd: string;
+    try {
+      cmd = resolveProgram(this.shellPath, { cwd });
+    } catch (err) {
+      return Promise.resolve({ stdout: "", stderr: `could not start the shell: ${(err as Error).message}`, exitCode: null });
+    }
     return new Promise((resolve) => {
       const child = spawn(cmd, args, {
-        cwd: opts.cwd ?? this.cwd,
+        cwd,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
         env: childEnv(this.passSecrets),

@@ -3,6 +3,7 @@
 import {
   DEFAULT_MODELS,
   isBuiltin,
+  hasKey,
   isProvider,
   providerNames,
   splitModel,
@@ -11,6 +12,7 @@ import {
   type ModelInfo,
   type ProviderName,
 } from "@pure-agent/ai";
+import type { PureConfig } from "./settings.js";
 
 export interface Selection {
   provider: ProviderName;
@@ -18,6 +20,8 @@ export interface Selection {
   model?: string;
   /** Why this provider: "--provider", "-m openai/…", "PURE_PROVIDER", "OPENAI_API_KEY", ... */
   why: string;
+  /** The variable that gave the model; absent when a flag did, or nothing. */
+  modelFrom?: "PURE_MODEL" | "ANTHROPIC_MODEL";
 }
 
 /**
@@ -58,9 +62,30 @@ export function selectProvider(
 
   // A model from the environment applies to the provider it names, or, unprefixed, to the one the environment picks.
   const envModel = (fromEnv.provider ?? detected[0]) === provider ? fromEnv.model : undefined;
-  const model =
-    fromFlag.model ?? envModel ?? (provider === "anthropic" ? env.ANTHROPIC_MODEL || undefined : undefined) ?? defaultModel(provider, providers);
-  return { provider, model, why };
+  if (fromFlag.model) return { provider, model: fromFlag.model, why };
+  if (envModel) return { provider, model: envModel, why, modelFrom: "PURE_MODEL" };
+  if (provider === "anthropic" && env.ANTHROPIC_MODEL) return { provider, model: env.ANTHROPIC_MODEL, why, modelFrom: "ANTHROPIC_MODEL" };
+  return { provider, model: defaultModel(provider, providers), why };
+}
+
+/**
+ * The provider and model of the settings, as far as they count: only while the provider's key is there (a key given for
+ * one session in the setup is gone next time).
+ */
+export function savedDefault({ provider, model, providers }: PureConfig, env: Env): Pick<PureConfig, "provider" | "model"> {
+  return provider && (!isProvider(provider, providers) || !hasKey(provider, env, providers)) ? {} : { provider, model };
+}
+
+/** What pure starts with: selectProvider with the settings below PURE_PROVIDER and PURE_MODEL, which they rank as. */
+export function startProvider(flags: { provider?: string; model?: string }, env: Env, config: PureConfig, anthropicCredentials: boolean): Selection {
+  const { provider, model } = savedDefault(config, env);
+  const saved = { PURE_PROVIDER: provider, PURE_MODEL: model && (provider ? `${provider}/${model}` : model) };
+  return selectProvider(
+    flags,
+    { ...env, PURE_PROVIDER: env.PURE_PROVIDER || saved.PURE_PROVIDER, PURE_MODEL: env.PURE_MODEL || saved.PURE_MODEL },
+    anthropicCredentials,
+    config.providers,
+  );
 }
 
 /** A provider's model when none is given: the built-in default, or the one its settings name. */

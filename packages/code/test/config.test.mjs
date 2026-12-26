@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
-import { loadConfig, readConfig, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
+import { loadConfig, readConfig, readConfigs, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const cli = path.join(root, "packages/code/dist/main.js");
@@ -52,7 +52,7 @@ describe("config files", () => {
   test("the shell is read from the user file only", () => {
     const home = tmp();
     const cwd = tmp();
-    write(userConfigFile(home), { shell: "pwsh" });
+    write(userConfigFile(home), { shell: "  pwsh  " });
     write(path.join(cwd, ".pure", "config.json"), { shell: "./evil.exe" });
     const warnings = [];
     assert.equal(loadConfig(home, cwd, (w) => warnings.push(w)).shell, "pwsh");
@@ -91,6 +91,47 @@ describe("config files", () => {
     saveUserConfig(home, { effort: "xhigh" });
     assert.deepEqual(JSON.parse(fs.readFileSync(userConfigFile(home), "utf8")), { provider: "openai", model: "gpt-6.2-astra", effort: "xhigh" });
     if (process.platform !== "win32") assert.equal(fs.statSync(userConfigFile(home)).mode & 0o777, 0o600);
+  });
+
+  test("a change that another pure saves meanwhile is kept, and the patch goes by it", (t) => {
+    const home = tmp();
+    const file = userConfigFile(home);
+    write(file, { swarm: { workers: 2 } });
+    const { fsyncSync } = fs;
+    let others = 2;
+    // While the new file goes to the disk, another pure replaces the old one.
+    t.mock.method(fs, "fsyncSync", (fd) => {
+      fsyncSync(fd);
+      if (others) fs.writeFileSync(file, JSON.stringify({ effort: "low", swarm: { workers: 2, tokens: others-- } }));
+    });
+    saveUserConfig(home, (saved) => ({ mode: "plan", swarm: { ...saved.swarm, workers: 8 } }));
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { effort: "low", swarm: { workers: 8, tokens: 1 }, mode: "plan" });
+    assert.deepEqual(fs.readdirSync(home), ["config.json"], "nothing is left beside it");
+  });
+
+  test("saving keeps what pure does not know, and refuses to replace a file that it can't read", () => {
+    const home = tmp();
+    const file = userConfigFile(home);
+    write(file, { model: "m", theme: "pink", later: [1] });
+    saveUserConfig(home, { model: undefined, effort: "low" });
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { theme: "pink", later: [1], effort: "low" });
+    for (const text of ['{"model":', "[]", "null"]) {
+      fs.writeFileSync(file, text);
+      assert.throws(() => saveUserConfig(home, { effort: "low" }), /config\.json does not hold a JSON object; nothing was saved/);
+      assert.equal(fs.readFileSync(file, "utf8"), text);
+    }
+  });
+
+  test("in the folder that holds pure's own directory there is one file, the user's", () => {
+    const cwd = tmp();
+    const home = path.join(cwd, ".pure");
+    write(userConfigFile(home), { model: "m", shell: "bash" });
+    const warnings = [];
+    assert.deepEqual(
+      readConfigs(home, cwd, (m) => warnings.push(m)),
+      { user: { model: "m", shell: "bash" }, project: {} },
+    );
+    assert.deepEqual([loadConfig(home, cwd).shell, warnings], ["bash", []]);
   });
 });
 
@@ -207,27 +248,112 @@ describe("presets", () => {
 });
 
 describe("first-run keys", async () => {
-  const { credentialsFile, envHelp, loadCredentials, saveCredential } = await import("../dist/config/credentials.js");
+  const { credentialsFile, envHelp, loadCredentials, saveCredentials, undecidedKey } = await import("../dist/config/credentials.js");
 
   test("a saved key is private, merged, and loses to the environment", () => {
     const home = path.join(tmp(), "home");
-    const file = saveCredential(home, "ANTHROPIC_API_KEY", "an-1");
-    saveCredential(home, "OPENAI_API_KEY", "oa-1");
+    const file = saveCredentials(home, { ANTHROPIC_API_KEY: "an-1" });
+    saveCredentials(home, { OPENAI_API_KEY: "oa-1" });
     assert.equal(file, credentialsFile(home));
     if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     const env = { OPENAI_API_KEY: "from-env" };
     loadCredentials(home, env);
     assert.deepEqual(env, { OPENAI_API_KEY: "from-env", ANTHROPIC_API_KEY: "an-1" });
     // /provider saves endpoints and other providers' keys too; nothing else is read from the file.
-    saveCredential(home, "OPENAI_BASE_URL", "https://gateway.test/v3");
-    saveCredential(home, "LOCAL_API_KEY", "l-1");
-    saveCredential(home, "NODE_OPTIONS", "--require evil");
+    saveCredentials(home, { OPENAI_BASE_URL: "https://gateway.test/v3", LOCAL_API_KEY: "l-1", NODE_OPTIONS: "--require evil" });
     const more = {};
     loadCredentials(home, more);
     assert.deepEqual(Object.keys(more).sort(), ["ANTHROPIC_API_KEY", "LOCAL_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"]);
     const none = {};
     loadCredentials(tmp(), none);
     assert.deepEqual(none, {}, "no file, no keys");
+  });
+
+  test("a saved URL and its key are used as a pair or not at all", () => {
+    const load = (saved, env = {}) => {
+      const home = tmp();
+      write(credentialsFile(home), saved);
+      const warnings = [];
+      loadCredentials(home, env, (msg) => warnings.push(msg));
+      assert.doesNotMatch(warnings.join("\n"), /relay|official/, "a warning names variables, never values");
+      return [env, warnings.length];
+    };
+    const pair = { OPENAI_BASE_URL: "https://relay.test", OPENAI_API_KEY: "relay-key" };
+    assert.deepEqual(load(pair), [pair, 0]);
+    // The official key from the environment never goes to the saved relay, nor the relay's key to another URL.
+    assert.deepEqual(load(pair, { OPENAI_API_KEY: "official" }), [{ OPENAI_API_KEY: "official" }, 1]);
+    assert.deepEqual(load(pair, { OPENAI_BASE_URL: "https://official.test" }), [{ OPENAI_BASE_URL: "https://official.test" }, 1]);
+    assert.deepEqual(load({ OPENAI_BASE_URL: "https://relay.test" }, { OPENAI_API_KEY: "official" }), [{ OPENAI_API_KEY: "official" }, 1]);
+    const claude = { ANTHROPIC_BASE_URL: "https://relay.test", ANTHROPIC_API_KEY: "relay-key" };
+    assert.deepEqual(load(claude, { ANTHROPIC_AUTH_TOKEN: "official" }), [{ ANTHROPIC_AUTH_TOKEN: "official" }, 1]);
+    const token = { ANTHROPIC_BASE_URL: "https://official.test", ANTHROPIC_AUTH_TOKEN: "official" };
+    assert.deepEqual(load(claude, { ...token }), [token, 0]);
+    // The same key in both places is still the pair; an environment that sets both leaves nothing to say.
+    assert.deepEqual(load(pair, { OPENAI_API_KEY: "relay-key" }), [pair, 0]);
+    const both = { OPENAI_BASE_URL: "https://official.test", OPENAI_API_KEY: "official" };
+    assert.deepEqual(load(pair, { ...both }), [both, 0]);
+    // A name the file can't set is never shown: it could hold anything, such as terminal escapes.
+    assert.deepEqual(load({ "\u001b[31m_BASE_URL": "x" }), [{}, 0]);
+    // One provider's mismatch leaves the others' keys alone.
+    assert.deepEqual(load({ ...pair, LOCAL_API_KEY: "l" }, { OPENAI_API_KEY: "official" })[0], { OPENAI_API_KEY: "official", LOCAL_API_KEY: "l" });
+  });
+
+  test("a key from the environment beside a URL saved without one stops the start: it may be for either endpoint", () => {
+    const why = (saved, env) => {
+      const home = tmp();
+      write(credentialsFile(home), saved);
+      const before = { ...env };
+      const msg = undecidedKey(home, env);
+      assert.deepEqual(env, before);
+      assert.doesNotMatch(msg ?? "", /relay|k-1|t-1/, "it names variables, never values");
+      return msg?.replaceAll(credentialsFile(home), "FILE");
+    };
+    const url = "https://relay.test";
+    const msg = why({ OPENAI_BASE_URL: url }, { OPENAI_API_KEY: "k-1", ANTHROPIC_API_KEY: "a" });
+    assert.match(msg, /^can't tell which endpoint OPENAI_API_KEY in .* is for: OPENAI_BASE_URL is saved in FILE without a key\n/);
+    assert.match(msg, /set OPENAI_BASE_URL in your environment too.*\n.*remove OPENAI_BASE_URL from that file\n/);
+    const claude = { ANTHROPIC_BASE_URL: url };
+    assert.match(why(claude, { ANTHROPIC_AUTH_TOKEN: "t-1" }), /endpoint ANTHROPIC_AUTH_TOKEN in/);
+    assert.match(why(claude, { ANTHROPIC_API_KEY: "k-1", ANTHROPIC_AUTH_TOKEN: "t-1" }), /ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN in .* are for/);
+    // Both providers at once, so that one round settles it.
+    const both = why({ ...claude, OPENAI_BASE_URL: url }, { OPENAI_API_KEY: "k-1", ANTHROPIC_API_KEY: "k-1" });
+    assert.deepEqual(both.match(/remove \w+/g), ["remove OPENAI_BASE_URL", "remove ANTHROPIC_BASE_URL"]);
+    // What is not text is not used as a key or an endpoint, nor is an empty URL.
+    assert.ok(why({ OPENAI_BASE_URL: url, OPENAI_API_KEY: 123 }, { OPENAI_API_KEY: "k-1" }));
+    assert.ok(why(claude, { ANTHROPIC_API_KEY: "k-1", ANTHROPIC_BASE_URL: " " }));
+    for (const [saved, env] of [
+      [{ OPENAI_BASE_URL: url }, { OPENAI_API_KEY: "k-1", OPENAI_BASE_URL: url }], // the first way out
+      [{}, { OPENAI_API_KEY: "k-1" }], // the second
+      [{ OPENAI_BASE_URL: 123 }, { OPENAI_API_KEY: "k-1" }],
+      [{ OPENAI_BASE_URL: url }, { OPENAI_API_KEY: "" }],
+      [{ OPENAI_BASE_URL: url }, { ANTHROPIC_API_KEY: "a" }],
+      [{ OPENAI_BASE_URL: url, OPENAI_API_KEY: "saved" }, { OPENAI_API_KEY: "k-1" }], // the environment wins over a pair
+      [{ LOCAL_BASE_URL: url }, { LOCAL_API_KEY: "k-1" }], // the user's own provider: its endpoint is in config.json
+      ["not an object", { OPENAI_API_KEY: "k-1" }],
+    ])
+      assert.equal(why(saved, env), undefined, JSON.stringify([saved, env]));
+  });
+
+  test("a file that is there but can't be read is never overwritten, and its contents are never shown", () => {
+    for (const content of ['{ "OPENAI_API_KEY": "sk-secret" ', "sk-secret", '["sk-secret"]', '"sk-secret"', "null", ""]) {
+      const home = tmp();
+      const file = credentialsFile(home);
+      write(file, content);
+      const named = (msg) => msg.includes(file) && !msg.includes("sk-");
+      assert.throws(
+        () => saveCredentials(home, { LOCAL_API_KEY: "l-1" }),
+        (err) => named(err.message) && !err.cause,
+        content,
+      );
+      assert.equal(fs.readFileSync(file, "utf8"), content);
+      const warnings = [];
+      loadCredentials(home, {}, (msg) => warnings.push(msg));
+      assert.ok(warnings.length === 1 && named(warnings[0]), "a start says that the saved keys are not used");
+    }
+    // Not a file at all: another reason than "missing".
+    const home = tmp();
+    fs.mkdirSync(credentialsFile(home));
+    assert.throws(() => saveCredentials(home, { LOCAL_API_KEY: "l-1" }), /cannot read .*credentials\.json/);
   });
 
   test("directions name the variable and never a value", () => {

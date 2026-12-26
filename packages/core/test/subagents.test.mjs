@@ -112,12 +112,12 @@ describe("sub-agents", () => {
     const parent = new Agent({ client: parentClient("child", ["fail", "ok"]), tools: [child], maxConcurrent: 1 });
     const events = [];
     const r = await parent.run("go", {
-      onEvent: (e) => e.event.type.startsWith("subagent_") && events.push([e.event.path, e.event.type, e.event.stopReason]),
+      onEvent: (e) => e.event.type.startsWith("subagent_") && events.push([e.event.path, e.event.type, e.event.stopReason ?? e.event.role]),
     });
     assert.deepEqual(events, [
-      ["agent/child#1", "subagent_start", undefined],
+      ["agent/child#1", "subagent_start", "child"],
       ["agent/child#1", "subagent_end", "error"],
-      ["agent/child#2", "subagent_start", undefined],
+      ["agent/child#2", "subagent_start", "child"],
       ["agent/child#2", "subagent_end", "end_turn"],
     ]);
     assert.deepEqual(

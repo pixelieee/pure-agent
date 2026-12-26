@@ -19,15 +19,16 @@ Both are JSON objects with these optional fields:
 | `effort` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | `high` |
 | `preset` | `core`, `code` ([presets](#presets)) | `code` |
 | `theme` | `dark`, `light` | From `COLORFGBG`, else `dark` |
-| `mode` | `ask`, `accept-edits`, `plan`, `auto` | `ask` |
+| `mode` | `ask`, `accept-edits`, `plan`, `auto`; for the TUI, `--rpc` ignores it | `ask` |
 | `thinking` | `full`, `brief`, `hide` (what `/view` saves) | `full` |
 | `scheme` | a colour scheme: `pure`, `classic`, `one-dark`, `dracula`, `tokyo-night`, `catppuccin`, `github`, `nord`, `gruvbox`, `rose-pine`, `monokai` (what `/view` saves; `PURE_SCHEME` wins) | `pure` |
 | `toolOutput` | `brief`, `full` (what `/view` saves) | `brief` |
 | `skills` | `{ "paths": [...] }`: more directories to find [skills](skills.md) in | none |
-| `repeatGuard` | `false` turns off the guard against a tool that keeps returning the same result for the same input; `{ "notices": [3, 5, 8, 12], "stopAt": 13, "exempt": [], "resetAfter": [] }` changes it (`stopAt: false` never stops) | on, with those numbers |
+| `repeatGuard` | `false` turns off the guard against a tool that keeps returning the same result for the same input; `{ "notices": [3, 5, 8, 12], "stopAt": 13, "exempt": [], "resetAfter": [] }` changes it (`stopAt: false` never stops; `checklist` is always exempt) | on, with those numbers |
 | `compaction` | `{ "auto": false }` turns automatic compaction off; `{ "reserveTokens": n }` (1,024 to 1,000,000) is how much of the window to keep free: compaction starts past the window less this ([/compact](slash-commands.md#compact)) | on; max(16,384, 15% of the window) |
-| `shell` | The shell the `shell` tool runs in: a path to bash or PowerShell, or a name on PATH (`pwsh`). User file only | bash; on Windows Git Bash, else Windows PowerShell ([Windows](windows-and-terminals.md#shell-commands)) |
+| `shell` | The shell the `shell` tool runs in: a path to bash or PowerShell, or a name, looked up on PATH only (`pwsh`). User file only | bash; on Windows Git Bash, else Windows PowerShell ([Windows](windows-and-terminals.md#shell-commands)) |
 | `protectedPaths` | More names whose writes always ask ([protected paths](permissions-and-security.md#protected-paths)), at any depth. They add to the built-in list. User file only | none |
+| `swarm` | [Swarm mode](subagents.md#swarm-mode): `{ "workers": 4, "tokens": 500000 }`: how many workers are busy at once (1 to 16), and the tokens all of them may use in a conversation. User file only | 4 workers, no token limit |
 | `providers` | Your own providers: name → `api`, `baseURL`, `keyEnv`, `model` ([details](providers-and-models.md#your-own-providers)). User file only | none |
 
 ```json
@@ -47,8 +48,10 @@ pure: /home/me/proj/.pure/config.json: unknown setting "foo", ignored
 ```
 
 Settings files never hold keys. `/model`, `/effort` and the first-run setup write the user file (mode 0600,
-in a directory with mode 0700 on Linux and macOS); they keep the fields they do not change. pure never
-writes the project file.
+in a directory with mode 0700 on Linux and macOS), as does `save_settings` of
+[`--rpc`](json-and-rpc.md#requests); they keep the fields they do not change. A user file that does not hold a
+JSON object is never written over: pure says so and saves nothing until you fix or move it. pure never writes
+the project file.
 
 A saved `provider` of `openai` or `openai-compatible` counts only while that provider's key is
 set, so a key given for one session in the setup does not leave a broken default behind.
@@ -100,7 +103,9 @@ Choose one with `--preset core`, or `"preset": "core"` in a settings file.
 | `--pass-env <names>` | Let shell commands see these variables; comma-separated or repeated |
 | `-j, --json` | Print events as JSON lines |
 | `--rpc` | stdio JSON-lines protocol |
-| `--session <file>` | Load the conversation from this `.jsonl` file and save it back after each task |
+| `--session <file>` | Load the conversation from this `.jsonl` file and save it back at each step |
+| `--save` | With `--rpc`: save the conversation as a [session](sessions.md#what-is-saved). The other modes do so anyway. Not with `--no-session` or `--session` |
+| `--checklist` | With `--rpc`: give the model the [`checklist`](json-and-rpc.md#checklist) tool. No effect with the `core` preset or `--tools` |
 | `-c, --continue` | Continue the latest saved session of this directory |
 | `--resume <id>` | Continue a saved session: id, id prefix, or number from `/resume` |
 | `--max-turns <n>` | Max model turns per task (default 100) |

@@ -30,7 +30,7 @@ For each `write` or `exec` call, in this order:
 | TUI | The permission mode and the session's "always" rules decide; otherwise the approval prompt asks |
 | `--plain`, or `pure "task"` in a terminal | `Allow? [y/N/a=always]`; `a` allows every call of that permission for the session |
 | `pure "task"` without a terminal, `--json` | Denied |
-| `--rpc` | An `approval_request` event; the client answers. After the client closes stdin, pending requests are denied, and a later request is denied and stops the task |
+| `--rpc` | The permission mode the client has set (`ask` to begin with) and its ["always" answers](json-and-rpc.md#approvals) decide, by the TUI's rules; where they ask, an `approval_request` event, which the client answers. After the client closes stdin, pending requests are denied, and a later request is denied and stops the task |
 
 A denial goes back to the model as the tool's result, with your reason if you gave one, so the model can
 change course.
@@ -62,7 +62,8 @@ Shell commands are not checked: a command allowed to run can write anywhere in t
 
 ## Permission modes
 
-The TUI has four modes, and a fifth after `--yolo`. Shift+Tab or Alt+M cycles them during a session.
+The TUI has four modes, and a fifth after `--yolo`. Shift+Tab or Alt+M cycles them during a session. An `--rpc` client
+sets one of the first four with [`set`](json-and-rpc.md#requests).
 
 | Mode | Edits and writes | Shell commands |
 |---|---|---|
@@ -76,7 +77,7 @@ In `plan` mode pure adds a note to each prompt asking the model to investigate a
 denies edits and commands with the reason "plan mode: propose the change instead". `--allow` still
 applies in plan mode, because it is checked first.
 
-The starting mode is:
+The TUI's starting mode is:
 
 1. `yolo` with `--yolo`;
 2. `auto` with `--yes`, or with `--allow` covering both `write` and `exec`;
@@ -88,15 +89,23 @@ The starting mode is:
 Leaving it puts protected paths back. It is how other agents' "skip all approvals" modes behave (Claude Code's
 `bypassPermissions`, Codex's and Gemini CLI's yolo): use it in a container or a checkout you can throw away.
 
-"Yes, always" in the approval prompt adds a rule for the rest of the session: a command prefix such as
-`git diff`, all edits (by switching to `accept-edits`), or one tool. Commands that chain, redirect or
-start an interpreter are only ever allowed exactly as written. See [Using the TUI](usage.md#approvals).
+"Yes, always" in the approval prompt adds a rule for the rest of the session: a command such as `git diff` with other
+arguments, all edits (by switching to `accept-edits`), or one tool. Only the commands of a
+[short list](usage.md#approvals), with their usual options, are allowed with other arguments; every other command
+is allowed only exactly as written. A bash command that chains others gets a rule for each of them, if pure understands all
+of it. Calls that already wait and are covered run too, those of sub-agents and workers included. The rules save questions;
+they are no sandbox: see [what they do not limit](usage.md#approvals). An `--rpc` client can give the same answer with
+[`"always": true`](json-and-rpc.md#approvals).
+
+When an `--rpc` client sets another mode, the calls that wait for an answer are decided again by that mode. In the TUI
+the mode cannot change while a call waits: every key goes to the approval prompt until it is answered.
 
 ### Settings from a repository
 
 `.pure/config.json` in the working directory is read like your own settings, and it comes with the
 repository. It can set `mode`, including `auto`. Before you run pure in a repository you do not trust,
-check that file, and check the mode on the status line when the session starts. A project file cannot set
+check that file, and check the mode on the status line when the session starts. An `--rpc` client learns from
+[`settings`](json-and-rpc.md#requests) whether the mode is yours or the repository's. A project file cannot set
 `--allow`, `--pass-env` or keys. Its hooks run only after you approve them; see [Hooks](hooks.md).
 
 ## What is confined
@@ -181,6 +190,22 @@ and your shell profile.
   first-run setup or in `/provider` (`~/.pure/credentials.json`, mode 0600). That file is read only for
   `*_API_KEY` and `*_BASE_URL` variables, and never over ones already set. A key typed in `/provider` is
   hidden and kept out of the prompt history, the transcript and the session log.
+- When an endpoint quotes the key it was sent in its error text, pure shows and saves `[API key]` in its place: for the
+  whole key, its first and last characters around a mask (`sk-abc***wxyz`), and any 12 or more of its characters in a
+  row. A few characters without a mask ("ends in wxyz") stay. A key under 8 characters is replaced only where it stands
+  alone; for a placeholder such as `ollama`, that is also the ordinary word.
+- A saved endpoint and its key (`OPENAI_BASE_URL` and `OPENAI_API_KEY`, say) are used together or not at all. If
+  the environment sets either of them to something else, or sets the provider's `*_AUTH_TOKEN`, pure uses neither saved
+  value and says so on stderr (unless the environment sets both an endpoint and a key or token), so a
+  key is never sent to an endpoint it was not saved with. A key saved without an endpoint goes to the default one,
+  or to the one your environment sets.
+- An endpoint saved without its key is not used. An earlier version saved it so when the key came from the environment.
+  If the environment still sets a key or token for that provider (`openai` or `anthropic`) but no endpoint, pure can't
+  tell which endpoint it is for, and does not start (exit code 2). If the key is for the saved endpoint, set
+  `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL` in the environment too; if it is for anything else, such as the provider's
+  own API, remove that variable from `credentials.json`. pure stops whichever provider it would use.
+- When `credentials.json` is there but can't be read or is not valid JSON, pure uses no saved key, says so on
+  stderr, and saves nothing until you fix or move the file. The message names the file, never what is in it.
 - The start screen and `/status` never print a key or the value of `OPENAI_BASE_URL` or a custom provider's URL;
   `/status` prints the variable's name. `ANTHROPIC_BASE_URL` is shown without user info, query or fragment.
 - Session logs hold the whole conversation, including file contents and command output the model saw.

@@ -5,13 +5,14 @@ import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import type { Hook, HookInput, HookResult } from "./hooks.js";
 import { killTree, running, track } from "./local.js";
+import { pathOnlyEnv, resolveProgram } from "./programs.js";
 
 const IS_WINDOWS = process.platform === "win32";
 /** Bytes kept of stdout and of stderr each. */
 const CAPTURE = 1024 * 1024;
 
 export interface CommandHookSpec {
-  /** A string runs in `shell`; an array runs the program directly, without a shell. */
+  /** A string runs in `shell`; an array runs the program directly, without a shell: a path, or a name on PATH. */
   command: string | string[];
   /** Default: the hook input's cwd. */
   cwd?: string;
@@ -128,9 +129,16 @@ function runCommand(
   const [cmd, args] = argv(spec);
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(new Error("interrupted"));
-    const child = spawn(cmd, args, {
+    const env = pathOnlyEnv({ ...process.env, ...spec.env });
+    let program: string;
+    try {
+      program = resolveProgram(cmd, { env, cwd });
+    } catch (err) {
+      return reject(new Error(`could not start: ${(err as Error).message}`));
+    }
+    const child = spawn(program, args, {
       cwd,
-      env: spec.env ? { ...process.env, ...spec.env } : process.env,
+      env,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -151,7 +159,6 @@ function runCommand(
       if (done) return;
       done = true;
       signal.removeEventListener("abort", onAbort);
-      if (pid !== undefined) running.delete(pid);
       child.stdout.destroy();
       child.stderr.destroy();
       stdout = keep(stdout, outText.end());
@@ -160,10 +167,13 @@ function runCommand(
       else resolve({ code, stdout, stderr });
     };
     const onAbort = () => {
-      if (pid !== undefined) killTree(pid, () => child.kill("SIGKILL"));
-      else child.kill("SIGKILL");
+      // Only while it runs: once it has exited, its pid may be another process's.
+      if (pid !== undefined && running.has(pid)) killTree(pid, () => child.kill("SIGKILL"));
       finish(new Error("stopped"));
     };
+    // Tracked until it is gone, not until the abort: on Windows taskkill takes a moment, and is itself ended if this
+    // process exits meanwhile. The exit handler then kills the tree.
+    child.on("exit", () => pid !== undefined && running.delete(pid));
     signal.addEventListener("abort", onAbort, { once: true });
     child.on("error", (err) => finish(new Error(`could not start: ${err.message}`)));
     child.on("close", (code) => finish(null, code));

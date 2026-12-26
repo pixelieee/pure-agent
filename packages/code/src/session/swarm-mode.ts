@@ -1,0 +1,82 @@
+// A session's swarm mode: the swarm while it is on, the folder of one that is not saved, and what the model was told.
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { LogEvent, Tool } from "@pure-agent/core";
+import { SWARM_NOTICE, SWARM_OFF, SWARM_ON, type Swarm } from "./swarm.js";
+
+/** Makes a swarm, its workers' logs in `dir`, and the tools the lead gets for it. */
+export type MakeSwarm = (dir: string) => { swarm: Swarm; tools: Tool[] };
+
+/** Swarm mode of one conversation after the other. */
+export class SwarmMode {
+  /** The swarm while the mode is on. */
+  swarm?: Swarm;
+  /** It was turned on, and the model has not been told yet. */
+  private news = false;
+  /** What the model was told last in this process, on or off. The notice may still wait to be logged. */
+  private said?: boolean;
+  /** The folder of a swarm whose conversation is not saved: made with its first worker. */
+  private temp?: string;
+  private readonly make: MakeSwarm;
+  private readonly warn: (text: string) => void;
+
+  /** `warn` tells the user about a folder that stays behind. */
+  constructor(make: MakeSwarm, warn: (text: string) => void) {
+    this.make = make;
+    this.warn = warn;
+  }
+
+  /** Turn it on; `dir` keeps the workers' logs, else a temporary folder does. */
+  start(dir?: string): { swarm: Swarm; tools: Tool[] } {
+    const made = this.make(dir ?? (this.temp = path.join(os.tmpdir(), `pure-swarm-${randomBytes(8).toString("hex")}`)));
+    this.swarm = made.swarm;
+    this.news = true;
+    return made;
+  }
+
+  /** What the model must be told before its next task, if anything: that it is on, or off after it believed it on. */
+  notice(log: readonly LogEvent[]): string | undefined {
+    const tell = this.swarm ? this.news : (this.said ?? had(log));
+    this.news = false;
+    if (!tell) return undefined;
+    this.said = this.swarm !== undefined;
+    return this.said ? SWARM_NOTICE : SWARM_OFF;
+  }
+
+  /** Stop the workers and remove a temporary folder; one that can't be removed stays. Then off() or leave(). */
+  async close(): Promise<void> {
+    const { temp } = this;
+    this.temp = undefined;
+    await this.swarm?.close();
+    if (!temp) return;
+    try {
+      fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
+    } catch (err) {
+      // On Windows, when a program holds a file in it.
+      this.warn(`the workers' conversations could not be removed (${(err as NodeJS.ErrnoException).code}): ${temp}`);
+    }
+  }
+
+  /** The mode is off from here on. Returns whether it was on. */
+  off(): boolean {
+    const was = this.swarm !== undefined;
+    this.swarm = undefined;
+    this.news = false;
+    return was;
+  }
+
+  /** The conversation ends: off, and the next one's model was told nothing. Returns whether it was on. */
+  leave(): boolean {
+    this.said = undefined;
+    return this.off();
+  }
+}
+
+/** Whether the model of a saved conversation still believes in a swarm: it had one, and nothing has said it is off. */
+function had(log: readonly LogEvent[]): boolean {
+  let on = false;
+  for (const e of log) if (e.type === "notice" && e.source === "swarm") on = e.content.startsWith(SWARM_ON) || (on && e.content !== SWARM_OFF);
+  return on;
+}

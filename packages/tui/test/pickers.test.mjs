@@ -137,6 +137,15 @@ describe("tui model picker", () => {
     assert.deepEqual(r, { kind: "select", value: { model: { id: "my-model", provider: "anthropic" }, effort: "high" } });
   });
 
+  test("explicit provider option binds free-text ids even when other providers are listed (#227)", () => {
+    const p = new ModelPicker(look, { models: MODELS, provider: "relay", freeText: true });
+    drive(p, "custom-id");
+    assert.deepEqual(drive(p, "\r"), { kind: "select", value: { model: { id: "custom-id", provider: "relay" }, effort: "high" } });
+    const empty = new ModelPicker(look, { models: [], provider: "relay", freeText: true });
+    drive(empty, "qwen3");
+    assert.deepEqual(drive(empty, "\r"), { kind: "select", value: { model: { id: "qwen3", provider: "relay" }, effort: "high" } });
+  });
+
   test("narrow terminals cut the name, then the id, but keep the context and effort columns", () => {
     const long = [
       {

@@ -46,10 +46,14 @@ Options:
       --pass-env <names>     let commands see these environment variables, comma-separated or
                              repeated (default: $PURE_PASS_ENV); keys, tokens and passwords are
                              otherwise removed from what commands inherit
+      --swarm                swarm mode: the agent splits the task among workers that run at the
+                             same time, each its own pure process (see /swarm)
   -j, --json                 print events as NDJSON
       --rpc                  stdio JSON-lines protocol
-      --session <file>       load the log from this .jsonl file and save it back after each task
-      --no-session           don't save the session (every mode saves by default)
+      --session <file>       load the log from this .jsonl file and save it back at each step
+      --save                 with --rpc: save the conversation as a session, as the other modes do by default
+      --checklist            with --rpc: give the model a tool for a list of its steps, for the client to show
+      --no-session           don't save the session
   -c, --continue             continue the latest saved session of this directory
       --resume <id>          continue a saved session (id, id prefix, or number from /resume)
       --max-turns <n>        max model turns per task (default: 100)
@@ -81,7 +85,7 @@ To send text that starts with /, double it: //text sends /text. "/ " and paths l
 Ctrl+C interrupts the task.
 Without a terminal (or with --json), write/exec calls not covered by --allow are denied.
 Exit status for one task: 0 finished, 1 error or stopped early (max turns, refusal, max tokens), 130 interrupted.
-With --rpc they are sent as approval_request events.
+With --rpc they are sent as approval_request events, unless the mode the client set decides.
 
 Providers and credentials (without --provider, the first one whose credentials are set is used):
   anthropic          ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or a profile from \`ant auth login\`;
@@ -107,9 +111,14 @@ const OPTIONS = {
   "pass-env": { type: "string", multiple: true },
   yes: { type: "boolean", short: "y", default: false },
   yolo: { type: "boolean", default: false },
+  swarm: { type: "boolean", default: false },
+  /** Not in --help: this process is a swarm's worker (session/worker.ts): no sub-agents, nobody to ask. */
+  worker: { type: "boolean", default: false },
   json: { type: "boolean", short: "j", default: false },
   rpc: { type: "boolean", default: false },
   session: { type: "string" },
+  save: { type: "boolean", default: false },
+  checklist: { type: "boolean", default: false },
   "no-session": { type: "boolean", default: false },
   continue: { type: "boolean", short: "c", default: false },
   resume: { type: "string" },
@@ -138,6 +147,48 @@ export function parseArgs(argv: string[] = process.argv.slice(2)) {
 }
 
 export type CliOptions = ReturnType<typeof parseArgs>["opt"];
+
+/** Flags a swarm's workers run with too: what they may see and load. Approvals are the lead's to give, so --allow is not one. */
+const FOR_WORKERS = [
+  "cwd",
+  "preset",
+  "tools",
+  "system-prompt",
+  "system",
+  "pass-env",
+  "max-turns",
+  "no-thinking",
+  "no-hooks",
+  "trust-hooks",
+  "no-context-files",
+  "mcp-config",
+  "no-mcp",
+  "trust-project-mcp",
+  "compat",
+  "no-compat",
+] as const satisfies readonly (keyof CliOptions)[];
+
+/** The command line of a swarm worker: this session's flags, then what is the worker's own. */
+export function workerArgs(
+  opt: CliOptions,
+  own: { model: string; effort: string; session: string; tools?: readonly string[]; prompt?: string },
+): string[] {
+  const args = ["--rpc", "--worker", `--model=${own.model}`, `--effort=${own.effort}`, `--session=${own.session}`];
+  for (const name of FOR_WORKERS) {
+    if (name === "tools" && own.tools) continue;
+    const v = opt[name];
+    if (v === true) args.push(`--${name}`);
+    else if (Array.isArray(v)) args.push(...v.map((x) => `--${name}=${x}`));
+    else if (typeof v === "string") args.push(`--${name}=${v}`);
+  }
+  if (own.tools) {
+    // A role narrows the session's tools; it doesn't add to them.
+    const mine = opt.tools === undefined ? own.tools : own.tools.filter((t) => parseTools(opt.tools).some((x) => x.name === t));
+    args.push(`--tools=${mine.join(",") || "none"}`);
+  }
+  if (own.prompt) args.push(`--append-system-prompt=@${own.prompt}`);
+  return args;
+}
 
 /** --preset, else the config file's preset, else code. */
 export function parsePreset(flag: string | undefined, configured: Preset | undefined): Preset {

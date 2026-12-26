@@ -2,20 +2,30 @@
 
 /**
  * A failed model call. `status` is the HTTP status, absent when nothing came back. `retryable`: the failure is
- * transient, and the agent loop may send the turn again.
+ * transient, and the agent loop may send the turn again. Then `retries` says how often the provider has already sent
+ * the request again itself, and `timeouts` how many of those followed a request that got no answer. The agent loop
+ * counts both against its own limits, so the two do not multiply.
  */
 export class ProviderError extends Error {
   readonly provider: string;
   readonly status?: number;
   readonly code?: string;
   readonly retryable?: boolean;
-  constructor(provider: string, message: string, info: { status?: number; code?: string; retryable?: boolean } = {}) {
+  readonly retries?: number;
+  readonly timeouts?: number;
+  constructor(
+    provider: string,
+    message: string,
+    info: { status?: number; code?: string; retryable?: boolean; retries?: number; timeouts?: number } = {},
+  ) {
     super(`${provider}: ${message}`);
     this.name = "ProviderError";
     this.provider = provider;
     this.status = info.status;
     this.code = info.code;
     if (info.retryable) this.retryable = true;
+    if (info.retries) this.retries = info.retries;
+    if (info.timeouts) this.timeouts = info.timeouts;
   }
 }
 

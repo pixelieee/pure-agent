@@ -29,6 +29,18 @@ describe("turn retries", () => {
     assert.equal(waits(failure({ code: "STREAM_STALLED" }), failure()).length, 4);
   });
 
+  test("the provider's own retries come off the ten, so the two layers do not multiply", () => {
+    assert.equal(waits(failure({ retries: 10 })).length, 0);
+    assert.equal(waits(failure({ retries: 3 })).length, 2); // 3 + 1, 3 + 1, 3: eleven
+    assert.equal(waits(failure({ code: "ANSWER_TIMEOUT", retries: 2, timeouts: 2 })).length, 0);
+    assert.equal(waits(failure({ code: "ANSWER_TIMEOUT", retries: 1, timeouts: 1 })).length, 1);
+    // A stream that stalled after two dropped connections is sent again; after two waits for an answer it is not.
+    assert.equal(waits(failure({ code: "STREAM_STALLED", retries: 2 })).length, 2);
+    assert.equal(waits(failure({ code: "STREAM_STALLED", retries: 2, timeouts: 2 })).length, 0);
+    // The provider's waits count whatever the turn fails with in the end: one more try, not three.
+    assert.equal(waits(failure({ retries: 2, timeouts: 2 })).length, 1);
+  });
+
   test("none for a failure that is not transient", () => {
     assert.deepEqual(waits(new Error("bad key")), []);
     assert.deepEqual(waits(undefined), []);

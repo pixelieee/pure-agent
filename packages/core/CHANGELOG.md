@@ -8,6 +8,13 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Added
 
+- `findProgram` and `resolveProgram`: the program that a name stands for on PATH. `pathOnlyEnv`: an environment in which
+  Windows looks names up on PATH only.
+- `subagent_start` events have a `role`: the name of the tool that `asTool()` made.
+- `AgentOptions.background`: work that goes on beside the agent's turns, such as workers in other processes. Its
+  reports reach the model as notices, and a run whose model has ended its turn waits for the next one, or for a
+  steer, while any of it is going. A run that ends for another reason stops the work; its result
+  counts the work's usage. A run that ends with an error has no usage, as before.
 - `LocalExecutor` options take `shell`, a path to bash or PowerShell; `findShell()` and `executor.shellPath`
   say which one runs.
 - `AgentOptions.cacheKey`, put on every request: by default a random key per agent, kept by `fork()`,
@@ -15,6 +22,16 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
+- Programs are looked up on PATH only, in its absolute entries: the program of a `commandHook()` list, the shells, and what
+  `LocalExecutor` uses to stop a command. One in the working directory needs its path (`./tool`). On Windows, a `cmd.exe`
+  that a hook starts looks names up the same way.
+- Every tool call has an id that no other call of its conversation had, also before a reset or a compaction. An id that a
+  model API sends again, or that is not made of letters, digits, `_` and `-`, is replaced (`call_3_0`) before the response
+  goes into the log.
+- The tool calls of each sub-agent, and of any run with a `path`, have ids of their own in events, `canUseTool`, hooks and
+  the result's `denied` (`#2#call_1_0`): some model APIs number the calls of each conversation alike. The log and what the
+  model gets do not have the `#2#`.
+- After a compaction, the quotes of the user's messages leave out notices that came with a message.
 - A turn whose stream broke off is sent again up to ten times, waiting half a second at first and up to ten seconds
   between tries, instead of twice with no wait. A stream that stalled or a request that got no answer is still sent
   twice more.
@@ -26,6 +43,28 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   (`old_text`, `new_text`) now fails input validation; `edit.run` itself still takes it. `editsOf(input)` reads
   both forms. Measured on seven real fixes with the same model, pure took 49 turns that only continued the previous
   turn's single edit of the same file; pi, whose edit takes several replacements, took 1.
+
+### Fixed
+
+- A lasting failure is no longer retried by the provider and by the agent loop on top: the provider's retries
+  (`ProviderError.retries`, `timeouts`) count towards the loop's ten. A connection that keeps dropping takes 11 requests instead of
+  44, and an endpoint that never answers 3 instead of 12, each of which waits a minute or two.
+- `edit` in a file that mixes CRLF and LF: a snippet matches whichever ending its lines have, each replaced line keeps
+  its own, and an added line ends as the one before it. Before, a snippet from an LF part was not found, or came back
+  with CRLF. `edit` no longer changes line endings: new text sent with CRLF gets the file's, and an edit that would
+  change nothing else is an error.
+- An agent from `continueWith()` no longer runs `SessionStart` hooks once the session has started, as it is the same
+  conversation.
+- Once a run is interrupted, no hook starts any more. Before, a hook after a tool call (`PostToolUse`,
+  `PostToolUseFailure`) or a compaction still started, was not told of the interrupt, and held the run up until it
+  ended or timed out.
+- When a run is interrupted before any `SessionStart` hook gave context, these hooks run again with the next run. Before,
+  the session went on without their context.
+- A command hook that is still running when a run is interrupted is stopped with everything it started also when the
+  process exits right after. On Windows the programs it had started could stay behind.
+- `Agent.reset()` also clears the cached context size and the history of automatic compaction. Before, the next
+  conversation could start with the old size, which cut its output cap or compacted it at once, or with automatic
+  compaction still stopped (#246).
 
 ## [0.1.0] - 2026-12-17
 

@@ -7,7 +7,7 @@
 <!-- What was run, and what you saw. "none" is allowed, with a reason. -->
 
 - [ ] `npm test`
-- [ ] Ran it end to end (`pure -p …` on a real model, label `live`), if model-facing code changed
+- [ ] Ran it on a real model, if model-facing code changed: `npm run test:live` or `pure "<task>"`; which model, what came out
 - [ ] Touches a high-risk path (CONTRIBUTING.md → Review)? Name it; it gets a second review and a security review.
 
 ## Not in this PR

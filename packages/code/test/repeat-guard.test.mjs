@@ -38,6 +38,18 @@ describe("repeat guard", () => {
     assert.match(texts[3], /12 times in a row\. If the next call is the same again, the run stops\. Answer now instead/);
   });
 
+  test("checklist calls between the same calls neither count nor break the row (#263)", async () => {
+    const checklist = { ...look(), name: "checklist" };
+    const client = fakeClient((n) => ({
+      stop_reason: "tool_use",
+      content: [toolUse(`c${n}`, "checklist", { path: "list", n }), toolUse(`t${n}`, "look", { path: "a" })],
+    }));
+    const agent = new Agent({ client, tools: [look(), checklist], hooks: repeatGuard({ exempt: ["other"] }), system: "s" });
+    const r = await agent.run("go");
+    assert.equal(r.stopReason, "blocked");
+    assert.equal(client.requests.length, 13);
+  });
+
   test("the notice follows the tool result in the same message, so every request starts with the one before", async () => {
     const client = looping(() => ({ path: "a" }), 5);
     const agent = new Agent({ client, tools: [look()], hooks: repeatGuard(), system: "s" });

@@ -116,8 +116,9 @@ describe("tools", () => {
     const command = ps ? "cmd /c start /b ping -n 15 127.0.0.1" : "(sleep 15 &)";
     const started = Date.now();
     // Run it outside the test directory: on Windows the survivor would keep that directory locked.
-    const r = await exec.exec(command, { timeoutMs: 1000, cwd: os.tmpdir() });
-    assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
+    const r = await exec.exec(command, { timeoutMs: 10_000, cwd: os.tmpdir() });
+    // Room for a slow start of the shell, and still well before the process ends by itself.
+    assert.ok(Date.now() - started < 12_000, `took ${Date.now() - started} ms`);
     assert.equal(r.killed, undefined, "nothing was killed");
     assert.match(r.stderr, /stopped waiting/);
   });
@@ -497,7 +498,7 @@ describe("nesting", () => {
       await lead.run("go", { onEvent: (e) => e.event.type === "tool_result" && results.push(e) });
       assert.deepEqual(asked, ["worker", "shell"]);
       assert.equal(fs.existsSync(path.join(dir, file)), false, "the worker's shell command did not run");
-      const sh = results.find((e) => e.event.id === "sh1");
+      const sh = results.find((e) => e.event.id.endsWith("#sh1"));
       assert.equal(sh.agent, "agent/worker#1");
       assert.match(sh.event.output, /Permission denied/);
     }

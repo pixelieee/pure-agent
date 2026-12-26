@@ -2,7 +2,7 @@
 // The diff comes from git (no shell for the reviewer), the reviewer starts with an empty context (it doesn't
 // review its own reasoning), and the findings come back to the conversation as a notice, so the cache holds.
 import { execFile } from "node:child_process";
-import { ToolError, toolsByName, type Agent, type JSONSchema, type Tool } from "@pure-agent/core";
+import { resolveProgram, ToolError, toolsByName, type Agent, type JSONSchema, type Tool } from "@pure-agent/core";
 
 export type ReviewTarget = { kind: "uncommitted" } | { kind: "base"; branch: string } | { kind: "commit"; rev: string };
 
@@ -40,14 +40,33 @@ export interface CollectedDiff {
   subject?: string;
 }
 
-/** git with fixed settings, so the user's diff driver, colour or pager don't change the text. */
+/**
+ * git with fixed settings: a diff driver, colour or pager doesn't change the text, and reading a change starts no
+ * file monitor, hook or signature check that the repository sets up. Nor does it fetch what a partial clone lacks, by a program
+ * of the repository's choice.
+ */
 function git(cwd: string, args: string[]): Promise<string> {
-  const fixed = ["--no-pager", "-c", "core.quotepath=off", "-c", "diff.noprefix=false", "-c", "color.ui=false"];
+  const set = [
+    "core.quotepath=off",
+    "diff.noprefix=false",
+    "color.ui=false",
+    "core.fsmonitor=false",
+    "core.hooksPath=/dev/null",
+    "log.showSignature=false",
+    "diff.submodule=short", // else a diff by the settings of the submodule
+  ];
+  const fixed = ["--no-pager", ...set.flatMap((s) => ["-c", s])];
   return new Promise((resolve, reject) => {
     const child = execFile(
-      "git",
+      resolveProgram("git"),
       [...fixed, ...args],
-      { cwd, maxBuffer: 256 * 1024 * 1024, encoding: "utf8", windowsHide: true },
+      {
+        cwd,
+        env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none" }, // the second for a git before 2.45
+        maxBuffer: 256 * 1024 * 1024,
+        encoding: "utf8",
+        windowsHide: true,
+      },
       (err, stdout, stderr) =>
         err ? reject(Object.assign(new Error(String(stderr || err.message).trim()), { code: (err as { code?: unknown }).code })) : resolve(stdout),
     );
@@ -55,9 +74,17 @@ function git(cwd: string, args: string[]): Promise<string> {
   });
 }
 
-const DIFF = ["diff", "--no-color", "--no-ext-diff"];
+/** The stored text, not a converted one. */
+const PLAIN = ["--no-color", "--no-ext-diff", "--no-textconv"];
+const DIFF = ["diff", ...PLAIN];
 const untrackedFiles = async (cwd: string): Promise<string[]> =>
   (await git(cwd, ["ls-files", "--others", "--exclude-standard"])).split("\n").filter(Boolean);
+
+/** Promise.all, but it fails only once every git has ended: none is left running in the directory. */
+async function ended<T extends readonly Promise<unknown>[] | []>(all: T) {
+  await Promise.allSettled(all);
+  return Promise.all(all);
+}
 
 /** Collect the change to review. Throws with a message for the user. */
 export async function collectDiff(cwd: string, target: ReviewTarget): Promise<CollectedDiff> {
@@ -73,11 +100,7 @@ export async function collectDiff(cwd: string, target: ReviewTarget): Promise<Co
   );
   if (target.kind === "uncommitted") {
     const base = hasHead ? "HEAD" : (await git(cwd, ["hash-object", "-t", "tree", "--stdin"])).trim();
-    const [diff, stat, untracked] = await Promise.all([
-      git(cwd, [...DIFF, base, "--"]),
-      git(cwd, [...DIFF, "--stat", base, "--"]),
-      untrackedFiles(cwd),
-    ]);
+    const [diff, stat, untracked] = await ended([git(cwd, [...DIFF, base, "--"]), git(cwd, [...DIFF, "--stat", base, "--"]), untrackedFiles(cwd)]);
     if (!diff.trim() && !untracked.length)
       throw new Error("Nothing to review: no uncommitted changes. Use /review --base <branch> or --commit <rev>.");
     return { label: "uncommitted changes", diff, stat, untracked };
@@ -98,7 +121,7 @@ export async function collectDiff(cwd: string, target: ReviewTarget): Promise<Co
         throw err;
       },
     );
-    const [diff, stat, untracked] = await Promise.all([git(cwd, [...DIFF, mb, "--"]), git(cwd, [...DIFF, "--stat", mb, "--"]), untrackedFiles(cwd)]);
+    const [diff, stat, untracked] = await ended([git(cwd, [...DIFF, mb, "--"]), git(cwd, [...DIFF, "--stat", mb, "--"]), untrackedFiles(cwd)]);
     if (!diff.trim() && !untracked.length) throw new Error(`Nothing to review: no changes against ${target.branch}.`);
     return { label: `changes against ${target.branch}`, diff, stat, untracked };
   }
@@ -108,8 +131,8 @@ export async function collectDiff(cwd: string, target: ReviewTarget): Promise<Co
       throw new Error(`no branch or commit named "${target.rev}"`);
     },
   );
-  const show = ["show", "--no-color", "--no-ext-diff", "--first-parent"];
-  const [diff, stat, subject] = await Promise.all([
+  const show = ["show", ...PLAIN, "--first-parent"];
+  const [diff, stat, subject] = await ended([
     git(cwd, [...show, "--format=", sha, "--"]),
     git(cwd, [...show, "--stat", "--format=", sha, "--"]),
     git(cwd, ["log", "-1", "--format=%s", sha, "--"]),

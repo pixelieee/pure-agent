@@ -1,6 +1,6 @@
 import type { HookDef, HookStatus } from "../config/hooks.js";
-import { c, safe } from "../modes/render.js";
-import { tilde } from "./shared.js";
+import { c, safe } from "../common/terminal-text.js";
+import { tilde } from "../config/paths.js";
 import type { SlashCommand } from "./types.js";
 
 const STATUS: Record<HookStatus, (s: string) => string> = { runs: c.green, pending: c.yellow, listed: c.gray };
@@ -27,9 +27,18 @@ export const hooks: SlashCommand = {
         out.print(c.gray(`${tilde(file)}${d.source === "claude" ? " · Claude Code's hooks are listed, never run here" : ""}`));
       }
       const s = set.status(d);
-      out.print(`  ${d.event.padEnd(18)} ${(d.matcher ?? "*").padEnd(12)} ${safe(commandText(d)).slice(0, 60)}  ${STATUS[s](LABEL[s])}`);
+      out.print(`  ${d.event.padEnd(18)} ${safe(d.matcher ?? "*").padEnd(12)} ${safe(commandText(d)).slice(0, 60)}  ${STATUS[s](LABEL[s])}`);
+      if (d.source !== "project") continue;
+      const files = set.covers(d);
+      out.print(
+        c.gray(
+          files.length
+            ? `    approval covers ${files.map((f) => safe(f).replaceAll("\n", "\\n")).join(", ")}`
+            : "    names no file of the project: a later change to what it runs is not noticed",
+        ),
+      );
     }
     if (set.defs.some((d) => set.status(d) === "pending"))
-      out.print(c.gray("/hooks approve runs the project's hooks from now on; editing one, or a script it runs, needs approving again"));
+      out.print(c.gray("/hooks approve runs the project's hooks from now on; editing one, or a file its approval covers, needs approving again"));
   },
 };

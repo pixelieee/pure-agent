@@ -54,8 +54,9 @@ pure -m sonnet                                       # Anthropic, an alias
 
 ## Your own providers
 
-In the TUI, `/provider` adds one (or sets OpenAI's endpoint and key) without leaving the session;
-see [/provider](slash-commands.md#provider). By hand:
+In the TUI, `/provider` adds one without leaving the session; see [/provider](slash-commands.md#provider). With no
+key set, pure starts with a setup that does the same: pick a provider you already have in the settings, add an
+endpoint by its API format, or give an official OpenAI or Anthropic key. By hand:
 
 Add providers under `providers` in `~/.pure/config.json`. Each has a name, the API it speaks, its base URL,
 and the environment variable that holds its key:
@@ -65,7 +66,7 @@ and the environment variable that holds its key:
   "providers": {
     "deepseek": { "api": "chat", "baseURL": "https://api.deepseek.com/v1", "keyEnv": "DEEPSEEK_API_KEY", "model": "deepseek-chat" },
     "local": { "api": "chat", "baseURL": "http://localhost:11434/v1", "model": "qwen3" },
-    "relay": { "api": "anthropic", "baseURL": "https://relay.example.com", "keyEnv": "RELAY_KEY" }
+    "relay": { "api": "anthropic", "baseURL": "https://relay.example.com", "keyEnv": "RELAY_API_KEY" }
   }
 }
 ```
@@ -74,7 +75,7 @@ and the environment variable that holds its key:
 |---|---|
 | `api` | `chat` (OpenAI Chat Completions; most compatible hosts), `responses` (OpenAI Responses) or `anthropic` (Messages, in compatible mode) |
 | `baseURL` | Where requests go: `http://` or `https://` |
-| `keyEnv` | The variable with the key. Leave it out for a server that needs none |
+| `keyEnv` | The variable with the key. Leave it out for a server that needs none. End it in `_API_KEY`: shell commands see a variable whose name does not [look like a credential](permissions-and-security.md#secrets-in-the-environment), such as `RELAY_KEY` |
 | `model` | The model when none is given. Without it, pass `-m` |
 
 Use one with `-P <name>`, `-m <name>/<id>`, `PURE_PROVIDER`, or `/model <name>/<id>`; its models join the
@@ -83,6 +84,12 @@ an `apiKey` field is rejected), and `/status` shows `providers.<name> in config.
 may not be those of built-in providers. Providers are read only from your own settings file: a
 `.pure/config.json` in a project could otherwise send your keys to a host of its choosing, so one there is
 ignored with a warning.
+
+Providers may share a `keyEnv`, also `OPENAI_API_KEY`: they then use the same key, so replacing the OpenAI key in
+`/provider` replaces it for all of them. Type a key for one of them there, and it gets a variable of its own.
+While a provider has settings for **This session only**, later model, effort and view changes, and the model lists
+fetched meanwhile, stay in memory too. **Save it** for that provider ends this. `/provider` does not list
+Anthropic: after **This session only** for it in the first-run setup, saving resumes at the next start.
 
 ## Effort
 
@@ -111,7 +118,8 @@ whether the TUI shows it.
 
 `/model` asks each provider for its models: the current provider's, plus OpenAI's and your own
 providers' when their keys are set. The picker groups them by provider. The lists are kept in
-`~/.pure/models.json` (keyed by provider and a hash of its base URL, never the URL), so `/model` opens at
+`~/.pure/models.json` (keyed by provider and a hash of its base URL, never the URL). While a
+provider has settings for **This session only**, lists stay in memory. `/model` opens at
 once with the last run's lists while the providers are asked again in the background. With no saved lists,
 it waits for the current provider and then up to 3 seconds for the others; a provider that does not answer
 within 15 seconds keeps its saved list, if any. pure adds what the APIs do not report, such as the context window and effort
@@ -121,14 +129,26 @@ Custom providers with `api: "responses"` list every model ID their `/models` end
 
 ## Network behaviour
 
-- **Retries.** A failed connection, a 408, 409, 429 or 5xx response is retried up to three times, with
-  backoff, before anything has streamed. A line in the transcript says so. A spent quota is not retried.
-  Nothing is retried once output has started, so streamed text is never repeated.
+- **Retries.** A request that fails in a way that may pass is sent again, after a short wait that grows each time. A
+  line in the transcript says so. On OpenAI and OpenAI-compatible endpoints:
+
+  | What failed | Sent again |
+  |---|---|
+  | The connection dropped | Up to 10 times, about 40 seconds in all |
+  | No response in time (see Stalls) | Twice |
+  | A 408, 409, 429 or 5xx response | Up to 3 times, after the time `Retry-After` asks for, if any. Over a minute is not waited for, and a spent quota is not retried |
+  | The host refused the connection or was not found | Up to 3 times |
+  | The stream broke off | Up to 10 times |
+  | The stream stalled | Twice |
+
+  The retries before and after a response has started count together, so one lasting failure is not retried twice over.
+  On Anthropic endpoints, the SDK sends a request that failed before the response again twice, without a line in the
+  transcript; a stream that breaks off or stalls is as above. When a stream fails after text has arrived, the whole
+  response is asked for again, so its beginning can appear twice.
 - **Stalls.** A request that gets nothing back for 60 seconds (OpenAI's own API, which sends something every few
   seconds even while the model reasons) or 120 seconds (any other endpoint) is stopped: no response after it
-  was sent, or a pause in the stream. No response is retried like a failed connection; a stalled stream sends
-  the turn again, at most twice. A connection that died on the way, often one kept open through a proxy, is
-  the usual cause.
+  was sent, or a pause in the stream. Either way the request is sent again, at most twice. A connection that died
+  on the way, often one kept open through a proxy, is the usual cause.
 - **Warm start.** In an interactive session pure opens the connection while you type the first prompt.
 - **Tool call ids.** pure gives every tool call its own id, so a model that reuses ids cannot mix up
   results.

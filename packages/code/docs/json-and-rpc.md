@@ -38,7 +38,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `model_response` | Durable | `message` | The whole model turn, in the Anthropic Messages format (`content`, `stop_reason`, `usage`) |
 | `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
 | `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. Its `tool_result` still holds what the model gets |
-| `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it |
+| `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?`, `always?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it; `always`: [what a lasting yes covers](#approvals) |
 | `question_request` | Live | `id`, `questions` | `ask_user` waits for an `answer` (`--rpc` only); `id` is the call's |
 | `hook` | Durable | `event`, `name`, `id`, `block?`, `ask?`, `input?`, `context?`, `failed?` | What a hook did: refused, asked, rewrote the input, added context, or failed |
 | `approval` | Durable | `id`, `allow`, `reason?` | The answer, from `--allow`, the mode, or the client |
@@ -47,7 +47,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `notice` | Durable | `content`, `source?` | Context the harness added for the model before its next turn |
 | `retry` | Durable | `reason`, `time` | A request failed and is being sent again. In the saved session too, with the time (ms since the epoch); the model never sees it |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
-| `subagent_start` | Live | `path`, `depth` | A [sub-agent](subagents.md) started; its events follow with `agent` set to `path` |
+| `subagent_start` | Live | `path`, `depth`, `role` | A [sub-agent](subagents.md) or a swarm's worker started; its events follow with `agent` set to `path`. `role` is the agent it runs as: `general`, `explore` or one of your own |
 | `subagent_end` | Live | `path`, `stopReason`, `usage`, `error` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`). `stopReason` `"error"`: its run failed (`error` says why), and `usage` is what it spent before |
 | `failure` | Durable | `message`, `retryable`, `time` | The task failed, in place of `done`; the error line below follows. Kept in the saved session, so a failed task can be told apart from one still running |
 | `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
@@ -107,11 +107,24 @@ pure --json "summarise README.md" | jq -r 'select(.event.type == "done") | .even
 
 ## --rpc
 
-`pure --rpc` starts, prints a `ready` line, and waits for commands, one JSON object per line.
+`pure --rpc` starts, prints a `ready` line, and waits for commands, one JSON object per line. Lines end at `\n` only.
+When the client has closed its end of stdout, pure finds out at the next line it writes; it then stops the task, saves
+the session and exits. When the client closes stdin, the running task ends first and `SessionEnd` hooks run; a `models`
+or `aside` reply still on its way then has 3 seconds.
 
 ```json
-{"type":"ready","provider":"openai","model":"gpt-6.3-astra","cwd":"/home/me/project","tools":["read","write","edit","shell"]}
+{"type":"ready","provider":"openai","model":"gpt-6.3-astra","effort":"high","session":null,"cwd":"/home/me/project","tools":["read","write","edit","shell"]}
 ```
+
+`session` is the id of the saved session in use, or `null`. Start with `pure --rpc --save` to have conversations saved
+as the TUI saves them: from the first task on, at each step, and listed by `sessions`. Without `--save`, `--rpc` saves only
+with `-c`, `--resume` or `--session <file>` (a file has no id), and after an `open`
+([Sessions](sessions.md#what-is-saved)).
+
+With no credentials for any provider, or only for one of your own that has no default model, `ready` has `"needsSetup":true`, and `provider` and `model` are `null`. The
+[requests](#requests) work, and `prompt` is an error until a `setup`, or a `set` with the model of a provider that has
+its key. Any provider but `anthropic` that is named with `-P`, `-m` or
+`PURE_PROVIDER` and lacks its key still stops pure at the start.
 
 ### Input
 
@@ -119,12 +132,170 @@ pure --json "summarise README.md" | jq -r 'select(.event.type == "done") | .even
 |---|---|
 | `{"type":"prompt","content":"..."}` | Start a task. While a task runs, the same as `steer` |
 | `{"type":"steer","content":"..."}` | Add a message to the running task at its next step |
-| `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`. Optional `"reason"` is shown to the model on a denial |
+| `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`, with its `id` as it came: the calls of a sub-agent or a worker have ids of their own, such as `#2#call_1_0` or `docs#1#call_1_0`. One for a call that does not wait does nothing. Optional `"reason"` is shown to the model on a denial. With `"always":true` it is a [lasting yes](#approvals); with a `req` too, the reply is `state` |
 | `{"type":"answer","id":"<id>","answers":[["<label>"]]}` | Answer a `question_request`: per question, the chosen labels or typed text (`[]` skips it). Without `answers` the questions are dismissed; optional `"reason"` tells the model why |
 | `{"type":"interrupt"}` | Stop the running task. Queued tools are cancelled, and permission checks that finish after the interrupt do not request approval |
-| `{"type":"reset"}` | Clear the conversation (not while a task runs) |
+| A [request](#requests) | Ask about the session or change it: one reply each |
 
-Only the literal `true` approves; any other `allow` value denies. `content` must be a non-empty string.
+Only the literal `true` approves; any other `allow` value denies. `always` counts only as the literal `true`, with `"allow":true`. `content` must be a non-empty string.
+
+`prompt`, `steer` and `aside` may carry pictures: `"images":[{"media_type":"image/png","data":"<base64>"}]`, at most 20,
+each a PNG, JPEG, GIF or WebP of at most 5 MB in base64, and at most 20 MB together. `content` may then be missing or
+empty. The model gets them before the text, and the `user` event has them as image blocks. A message with a picture over a
+limit, or whose bytes are not of its `media_type`, is refused with an `error`.
+
+A picture stays in the conversation and is sent with every request. When the provider refuses it (its model takes no
+pictures, or this one is damaged or too large for it), the task fails, and so does every later one: go on with `reset`, or
+with `set` to a model that takes the picture. The pictures of many messages can also pass the provider's limit for a
+request.
+
+Any message may carry `req`, a string or a number of your choice. Its reply, or the `error` line it causes, carries the
+same `req`. The events of a task, and its failure, do not.
+
+### Requests
+
+| Message | Reply | While a task runs |
+|---|---|---|
+| `{"type":"state"}` | `state` | Yes |
+| `{"type":"set","model":"openai/gpt-6.3-astra","effort":"low","mode":"plan","swarm":true}` | `state` | `mode` alone; else `busy` |
+| `{"type":"models"}` | `models` | Yes |
+| `{"type":"sessions"}` | `sessions` | Yes |
+| `{"type":"open","id":"3fa91c07"}` | `opened` | `busy` |
+| `{"type":"rename","title":"..."}` | `state` | Yes |
+| `{"type":"name"}` | `name` | Yes |
+| `{"type":"aside","content":"..."}` | `aside` | Yes; with `steer` only then |
+| `{"type":"steer_worker","name":"parser","content":"..."}` | `worker` | Yes |
+| `{"type":"stop_worker","name":"parser"}` | `worker` | Yes |
+| `{"type":"reset"}` | `state`; none without a `req` | `busy` |
+| `{"type":"providers"}` | `providers` | Yes |
+| `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
+| `{"type":"settings"}` | `settings` | Yes |
+| `{"type":"save_settings","settings":{"mode":"plan","swarm.workers":8}}` | `settings` | Yes |
+
+```json
+{"type":"state","req":1}
+{"type":"state","provider":"openai","model":"gpt-6.3-astra","effort":"high","mode":"ask","session":"3fa91c07","title":"add a retry","cwd":"/home/me/project","running":false,"swarm":false,"stats":{"tasks":1,"turns":4,"input":18240,"output":911,"cacheRead":12800,"context":5120},"contextWindow":400000,"req":1}
+```
+
+- **`state`.** `title` is the session's name or its first prompt, and `""` before there is one. `stats` counts the
+  conversation: tasks, model turns, tokens (`input` includes cache reads and writes), and `context`, the size of the last
+  request and its answer. `contextWindow` is `null` while it is not known: it comes from the model lists, which are read
+  for `models`. `effort` is the level the next task sends; in Anthropic-compatible mode (`--compat`) it is kept but not
+  sent.
+- **`set`.** Give at least one of the four. It holds for this process only: your settings keep their defaults. When one
+  is refused, none changes.
+  - `model` is `<provider>/<id>`, or an id of the current provider, from the next task. `effort` too counts from the next
+    task; a level the model does not take becomes the nearest one it does, as far as the lists read for `models` say what
+    it takes. The level you gave comes back with a model that takes it.
+  - `mode` is a [permission mode](permissions-and-security.md#permission-modes): `ask`, `accept-edits`, `plan` or `auto`. It
+    counts at once, also for a task that runs. The calls that wait for an answer are decided again, a sub-agent's and a
+    worker's too: what the new mode runs is approved, `plan` refuses all of them, and the rest go on waiting, as do those
+    that a hook or a protected path asks about. An `approval` event says what became of each. The calls of one model
+    turn are checked together, before the first of them runs: those already let through still run (`interrupt` stops
+    them). The mode stays after `open` and `reset`. `--rpc` starts in `ask`, whatever the `mode` setting says. `yolo`
+    cannot be set; after `--yolo`, setting any mode puts the protected paths back. What `--allow` covers runs in every mode.
+    In `plan` mode the `content` of a task's `user` event is a list of text blocks, with a note about the mode as the last.
+  - `swarm` turns [swarm mode](subagents.md#swarm-mode) on, as `/swarm` does, or off, from the next task; the agent is told.
+    Off, it has its own tools again, and a saved conversation keeps its workers' for the next time swarm mode is on. A
+    `reset` or an `open` turns it off too; `state` says how it is.
+- **`models`.** `{"type":"models","models":[{"provider","id","name","contextWindow","efforts"}]}`: the models of the current
+  provider, of OpenAI, and of your own providers whose keys are set. `name`, `contextWindow` and `efforts` are left out
+  when the provider does not give them; `efforts` is `[]` for a model without an effort setting. The lists of the last run
+  are used at once and refreshed for the next `models`; the current
+  provider, and one set up in this process, is waited for when it has none, up to 15 seconds. A provider
+  that fails to answer (offline, a wrong key) has no models in the reply, or those of the last run; the next `models` asks
+  the current provider again. Other messages are read meanwhile, so its reply may come after theirs.
+- **`sessions`.** `{"type":"sessions","cwd","sessions":[...]}`: the saved sessions of this directory, newest first, as in
+  their [summary files](sessions.md#where-sessions-live). An absolute `"cwd"` lists another directory's; they can only be
+  opened by a pure started there.
+- **`open`.** End this conversation and continue a saved one of this directory, by its whole id. The reply is
+  `{"type":"opened","state":{...},"events":[...]}`: the `state` line, and the conversation so far as [events](#events)
+  without envelopes, from its first task on. Each model turn comes as `text` and `tool_call` events and then its
+  `model_response`; each task ends with its `done` or `failure`. `retry` events are left out. The model and effort stay as
+  they are. A conversation that is not saved (`session` is `null`) is dropped. The session that is already open can be
+  opened again, to read what another pure added to it; turns that only this process has then move to a new session, with a
+  line on stderr. Not with `--session` or `--no-session`.
+- **`rename`.** Name the session, as [`/rename`](slash-commands.md#rename) does.
+- **`name`.** Ask the model for a short name for the session and save it as `rename` does. The reply is
+  `{"type":"name","session":"3fa91c07","title":"Retry for the upload client"}`. pure never asks for one by itself.
+  - The model gets the first message with text, and the answer to it once that task is done
+    ([what it is sent](what-pure-sends.md#names)): ask after the first `user` event, or after the first `done` for a name
+    that knows the answer. The name is in the language of the message.
+  - A session that has a name keeps it: the reply gives that name, and the model is not asked. A `rename` that comes while
+    the model is asked counts too. In `sessions`, `named` says which have one.
+  - The request is one of its own, at the lowest effort: the conversation, its log and its prompt cache do not change.
+    Other messages are read meanwhile, and after an `open` or a `reset` the name still goes to the session it was
+    asked for (`session` in the reply).
+  - The reply is an `error`, and the title stays, when the model gives no name or takes longer than 30 seconds, when there is
+    no text to name, and in a conversation that is not saved (`session` is `null`).
+- **`aside`.** `{"type":"aside","text":"...","tools":[]}`: the answer to a side question, as [`/btw`](slash-commands.md#btw)
+  gives it: from the conversation so far, nothing is kept, and `tools` names the tools it tried, which did not run. Other
+  messages are read meanwhile.
+  - With `"steer":true` the message is answered at once **and** goes to the running task, as `steer` does, with a
+    [notice](what-pure-sends.md#answers-while-a-task-runs) of what was answered. When the task has ended by then, or
+    ends before it takes the message, the message starts a new one. Several such messages reach the task in the order in
+    which you sent them.
+  - The reply has `"steered":true` when the message went on this way. If there is no answer, or none within 30 seconds, the
+    reply is an `error` that has `steered` too: the message goes on all the same, without a notice.
+  - `"steered":false`: the message goes to no task. So it is with what was sent before an `interrupt`, before the task was
+    stopped in another way (Ctrl+C), or before `open` or `reset` changed the conversation, and with an answer that comes
+    when stdin is closed and the task has ended. A message with `true` that the task had not taken yet, which shows as a
+    `user` event, is dropped in these cases as well.
+- **`steer_worker`, `stop_worker`.** Step in with one worker of a [swarm](subagents.md#swarm-mode), by its name. A message reaches
+  a worker at its next step; one that is not working takes none: ask the agent to go on with it. A worker that is stopped
+  keeps its conversation, and the agent is told that the user stopped it; the reply comes when its process has ended,
+  and other messages are read meanwhile. The reply is the worker as it is then:
+  `{"type":"worker","name","role","state","tasks","turns","usage"}`, with the tool it called last as `doing` while it
+  works. `state` is `working`, `done`, `stopped` or `failed`.
+- **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
+  stays.
+- **`providers`.** `{"type":"providers","providers":[{"name","configured","baseURLSet"}]}`: `openai`, `anthropic` and your own
+  providers; whether each can be used (its key is there, or it needs none), and whether a base URL is set for it.
+- **`setup`.** Set a provider up and switch to it, as [`/provider`](slash-commands.md#provider) and the first-run setup do.
+  - `provider`: `openai`, `anthropic`, one of your own, or the name of a new one, which needs `api` (`chat`, `responses` or
+    `anthropic`) and `baseURL`. `openai` takes a `baseURL` too, or `null` for its official API. `anthropic` does not: a
+    key for it goes to `ANTHROPIC_BASE_URL` when that is set (`baseURLSet` in `providers`), else to the official API.
+  - `key`: leave it out, or empty, for an endpoint that needs none, or to keep the key the provider has. A new `baseURL`
+    always needs its key again, and a new key for `openai` needs the `baseURL` when one is set already, so that a key never
+    goes to an address it was not given for.
+  - `model`: the default model. A provider of your own that has none is set up but not in use: read its `models`, then send
+    `setup` again with `provider`, `model` and `save`, or `set` for this process only.
+  - `save`: `true` writes the key to `~/.pure/credentials.json`, and the provider and model to `~/.pure/config.json` as the
+    default. `false` keeps all of it in this process. When the default can't be written, the reply is an `error` that says
+    so; the provider is in use all the same.
+
+  pure puts neither the key nor the base URL in a reply, an error or a log of its own. An endpoint's error text is passed
+  on, less what [Keys and logs](permissions-and-security.md#keys-and-logs) says is taken out. For an
+  `anthropic` endpoint that can't be reached, the error names its host. What was saved is said on stderr. The next start
+  may still use something else: a key in the environment, `PURE_PROVIDER` and a project's own settings win.
+- **`settings`.** Your [settings](configuration.md#settings-files), read anew. For each field, `value` is what the next pure
+  started in this directory uses, with this environment and no flags. This process keeps what it started with: `state` has
+  its model, effort and mode, and `set` changes them.
+
+  ```json
+  {"type":"settings","file":"/home/me/.pure/config.json","projectFile":"/home/me/project/.pure/config.json","settings":{"effort":{"value":"low","source":"environment","variable":"PURE_EFFORT","user":"max"},"mode":{"value":"plan","source":"user","user":"plan"},"swarm.tokens":{"value":null,"source":"default"}},"problems":[]}
+  ```
+
+  - The fields are `provider`, `model`, `effort`, `mode`, `thinking`, `toolOutput`, `compaction.auto`,
+    `compaction.reserveTokens`, `repeatGuard`, `protectedPaths`, `shell`, `swarm.workers` and `swarm.tokens`; the example
+    shows three.
+  - `source` is `user`, `project`, `environment` (`variable` names it) or `default`. `user` is what your file says, also when
+    something else wins; it is left out when your file says nothing.
+  - `value` is `null` for a `provider` and `model` when none is set up, for `swarm.tokens` without a limit, and for
+    `compaction.reserveTokens` when it goes by the window.
+  - `problems` lists what is wrong in the two files, as pure says on stderr when it starts, and the values at which the next
+    pure would stop, such as a model whose provider has no key. Keys and base URLs are never in the
+    reply; `providers` says which are set.
+  - `mode` is where the TUI starts. `--rpc` starts in `ask` all the same, so that no file makes it run more unasked: a client
+    that wants your default sends it with `set`. With `"source":"project"` it comes with the repository, which may say `auto`:
+    show it before you use it, or use `user`.
+- **`save_settings`.** Change fields of `~/.pure/config.json`, by the names above; the reply is `settings` after it. All other
+  fields stay, also those that pure does not know. Values are checked as in the file, and when one is refused, none is saved.
+  - `null` removes a field, which puts its default back. `"repeatGuard":false` turns the guard off, `null` on again.
+  - Another `provider` needs its `model` in the same message, or `"model":null` for the provider's default.
+  - What the next pure would stop at is refused, such as a `provider` without its endpoint, or an unknown `effort`.
+  - `shell` is the full path of a file that exists, or a name that is looked for on `PATH`.
+  - A file that does not hold a JSON object is left as it is, and the reply is an `error`.
 
 ### Output
 
@@ -138,18 +309,24 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `prompt needs a non-empty string "content"` | Missing or empty `content` (also for `steer`) |
 | `approve needs a string "id"` | Missing `id` |
 | `answer needs a string "id"` | Missing `id` |
-| `nothing is running` | `steer`, `approve` or `interrupt` with no task running |
-| `busy` | `reset` while a task runs |
+| `"req" must be a string or a number` | Any other `req`; the message is not carried out |
+| `no provider is set up` | `prompt` with no provider to use (see `needsSetup` above) |
+| `nothing is running` | `steer`, `approve`, `answer`, `interrupt`, or `aside` with `steer`, with no task running |
+| `busy` | `set` with `model` or `effort`, `open`, `reset` or `setup` while a task runs |
+| `bad value for "<field>"` | `save_settings` with a value that the settings file does not take |
+| `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |
 | `unknown type: <type>` | Anything else |
 
 ### Approvals
 
-Calls not covered by `--allow` become `approval_request` events. The task waits until you answer with the
-same `id`. A typical sequence:
+Calls that neither `--allow` nor the [permission mode](#requests) covers become `approval_request` events; `plan` mode
+refuses them without one, and the [protected paths](permissions-and-security.md#protected-paths) ask in the other modes. A [swarm](subagents.md#swarm-mode)
+worker's request has `agent` `agent/<worker>`: take the worker's name from there, not from the `id`. The task waits until you
+answer with the same `id`. A typical sequence:
 
 ```json
 {"seq":2,"agent":"agent","time":1796974550863,"event":{"type":"tool_call","id":"call_1_0","name":"shell","input":{"command":"echo hi"}}}
-{"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"approval_request","id":"call_1_0","name":"shell","input":{"command":"echo hi"},"permission":"exec"}}
+{"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"approval_request","id":"call_1_0","name":"shell","input":{"command":"echo hi"},"permission":"exec","always":"echo …"}}
 ```
 
 ```json
@@ -160,6 +337,27 @@ same `id`. A typical sequence:
 {"seq":4,"agent":"agent","time":1796974550864,"event":{"type":"approval","id":"call_1_0","allow":true}}
 {"seq":5,"agent":"agent","time":1796974551265,"event":{"type":"tool_result","id":"call_1_0","name":"shell","output":"Exit code: 0\n\nstdout:\nhi\r\n","isError":false}}
 ```
+
+**Always.** `"always":true` in the answer approves this call and those like it, as "Yes, always" in the TUI does. The
+`always` of the request is the rule it makes:
+
+| The call | `always` | What is not asked again |
+|---|---|---|
+| A command of the [list](usage.md#approvals) | Its program and subcommand, and `…`: `git diff …` | The same command with other arguments |
+| A chain of commands, in bash | The rule of each, once: `git diff …, echo …, cat …, node --version` | Chains made only of these; those with `…` with other arguments too |
+| Any other command | The whole command, which may be long | This command as written |
+| An edit or a write (`permission` is `write`) | `accept-edits` | Edits and writes: the mode becomes `accept-edits` |
+| Any other tool | The tool's name | Calls of this tool |
+
+```json
+{"type":"approve","id":"call_1_0","allow":true,"always":true,"req":7}
+```
+
+With a `req` the reply is a `state` line, as the `mode` may have changed; without one there is none. Other calls that
+wait and are covered, a sub-agent's or a worker's too, are approved at once. What was allowed holds until the process
+ends, also after `open` and `reset`; it is not saved, and `plan` mode refuses such calls all the same. A request
+without `always` has a `reason`: a hook or a protected path asks each time. `"always":true` then approves this one
+call.
 
 ### Questions
 
@@ -184,14 +382,30 @@ when several may be picked. The task waits for the answer:
   Sub-agents never get it. One-shot runs without a terminal and `--json` don't get it either: their task
   starts with a notice that nobody is watching, so the model picks the reasonable option and says which.
 
+### Checklist
+
+Start with `--checklist` to give the model a tool for the steps of its work, so that the client can show them. The model
+is told to call it when a task changes files or takes more than two commands, along with its other calls; how often it
+does depends on the model. No approval is asked, and there is no event of its
+own: the list is the input of the latest `checklist` call whose `tool_result` has `"isError":false`, always the whole of
+it. A call that does not fit the tool, such as one with no steps or with more than 20, changes nothing.
+
+```json
+{"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"tool_call","id":"call_1_0","name":"checklist","input":{"steps":[{"text":"Find where the config is read","status":"done"},{"text":"Handle a damaged file","status":"active"},{"text":"Run the tests","status":"pending"}]}}}
+```
+
+`status` is `pending`, `active` or `done`. The model is told to leave a step that it did not finish as it is, so a list
+can end with steps that are not done. Sub-agents don't get the tool. With the `core` preset or `--tools` the flag has no
+effect: `tools` in the `ready` line says whether the tool is there. After a [compaction](slash-commands.md#compact) the model may
+not see its last list any more, and starts another.
+
 ### Ending
 
 Close stdin to end the session. pure denies pending approvals (reason "The client closed its input."),
 lets the running task finish, denies any approval it asks for after that and stops it, saves the session
 if there is one, and exits with status 0.
 
-Slash commands do not exist in RPC mode. To change model or provider, start a new process; use
-`--session <file>` or `--resume` to keep the conversation.
+Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do.
 
 ### A minimal client
 

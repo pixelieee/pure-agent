@@ -1,34 +1,6 @@
 // Human-readable terminal rendering of an envelope stream.
 import { editsOf, outputText, type Envelope, type ToolCall } from "@pure-agent/core";
-
-const color = process.stdout.isTTY && !process.env.NO_COLOR;
-const paint = (code: string) => (s: string) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
-export const c = {
-  bold: paint("1"),
-  red: paint("31"),
-  green: paint("32"),
-  yellow: paint("33"),
-  blue: paint("34"),
-  magenta: paint("35"),
-  cyan: paint("36"),
-  gray: paint("90"),
-};
-
-/**
- * Text from the model or a tool, made safe for the terminal: control characters other than newline
- * and tab are shown as visible escapes, so output can't move the cursor, retitle the window, write
- * the clipboard (OSC 52) or redraw an approval prompt.
- */
-export const safe = (s: string) =>
-  // C0/C1 controls, plus invisible format characters that reorder or break lines on screen
-  // (bidi overrides and isolates, LRM/RLM, line and paragraph separators), and zero-width or
-  // invisible characters that can make one word look like another (cu<ZWSP>rl vs curl).
-  s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, (ch) => {
-    const code = ch.charCodeAt(0);
-    if (code < 0x20) return "^" + String.fromCharCode(code + 64);
-    if (code === 0x7f) return "^?";
-    return code <= 0x9f ? `\\x${code.toString(16)}` : `\\u${code.toString(16).padStart(4, "0")}`;
-  });
+import { c, safe } from "../common/terminal-text.js";
 
 const oneLine = (s: string, max = 100) => {
   const line = safe(s).replace(/\s+/g, " ").trim();
@@ -38,27 +10,36 @@ const oneLine = (s: string, max = 100) => {
 export function summarizeInput(input: unknown): string {
   if (!input || typeof input !== "object") return "";
   const o = input as Record<string, unknown>;
-  const key = ["command", "path", "pattern", "task"].find((k) => typeof o[k] === "string");
-  return oneLine(key ? String(o[key]) : JSON.stringify(o), 120);
+  // send and stop, to a swarm's worker; not any tool that has such a field among others.
+  const swarm = typeof o.to === "string" && Object.keys(o).every((k) => k === "to" || k === "message") ? ["message", "to"] : [];
+  const key = ["command", "path", "pattern", "task", ...swarm].find((k) => typeof o[k] === "string");
+  const who = key === "task" ? o.name : key === "message" ? o.to : undefined;
+  return oneLine(key ? `${typeof who === "string" ? `${who}: ` : ""}${o[key]}` : JSON.stringify(o), 120);
 }
 
 /**
  * Characters that draw as nothing or as a blank cell: whitespace (Unicode blanks included),
  * format characters, combining marks, filler letters that render empty (Hangul fillers, braille
  * blank, Khmer inherent vowels), and characters a font may draw as nothing (unassigned,
- * private use, U+FFFC, U+1D159).
+ * private use, U+FFFC, U+1D159). Not control and direction-changing characters and zero-width spaces: those are always
+ * written out, however many there are.
  */
-const BLANK = String.raw`[\s\p{Cf}\p{Mn}\p{Me}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufffc\u{1d159}\p{Cn}\p{Co}]`;
-const BLANK_RUN = new RegExp(BLANK + "{9,}", "gu");
-const ALL_BLANK = new RegExp("^" + BLANK + "*$", "u");
+const BLANK = String.raw`(?![\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff])[\s\p{Cf}\p{Mn}\p{Me}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufffc\u{1d159}\p{Cn}\p{Co}]`;
+const BLANK_RUN = new RegExp(`(?:${BLANK}){9,}`, "gu");
+const ALL_BLANK = new RegExp(`^(?:${BLANK})*$`, "u");
 /** Any one character repeated many times, so filler we don't know about can't hide a command either. */
 const REPEATED = /(.)\1{31,}/gu;
 
-/** Shorten padding inside one line of a shell command so the rest of the line stays on screen. */
+/** One line of a shell command, safe for the terminal, its padding shortened so the rest of the line stays on screen. */
 export function shortenPadding(line: string): string {
-  return line
-    .replace(BLANK_RUN, (run) => c.gray(` (${[...run].length} blanks) `))
-    .replace(REPEATED, (run, ch: string) => ch + c.gray(` (×${[...run].length}) `));
+  const shown = (s: string) => safe(s).replace(REPEATED, (run, ch: string) => ch + c.gray(` (×${[...run].length}) `));
+  let out = "";
+  let at = 0;
+  for (const m of line.matchAll(BLANK_RUN)) {
+    out += shown(line.slice(at, m.index)) + c.gray(` (${[...m[0]].length} blanks) `);
+    at = m.index + m[0].length;
+  }
+  return out + shown(line.slice(at));
 }
 
 /** What a write/exec call will do, shown before asking for approval. */
@@ -96,7 +77,7 @@ export function previewCall(call: ToolCall): string {
     // or repeated characters inside a line.
     const lines: string[] = [];
     let blank = 0;
-    for (const l of String(o.command).split("\n")) {
+    for (const l of String(raw.command).split("\n")) {
       if (ALL_BLANK.test(l)) {
         blank++;
         continue;

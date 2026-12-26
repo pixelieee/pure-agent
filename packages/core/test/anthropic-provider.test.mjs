@@ -5,8 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
+import Anthropic from "@anthropic-ai/sdk";
 import { Agent, LocalExecutor } from "@pure-agent/core";
-import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
+import { fakeClient, stubServer, text, toolUse } from "../../../test/helpers.mjs";
 
 const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-anthropic-")));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -71,5 +72,67 @@ describe("anthropic provider", () => {
     assert.equal(bodies.length, 1);
     assert.equal(bodies[0].thinking, undefined, "compat leaves out thinking");
     assert.equal(bodies[0].output_config, undefined, "compat leaves out effort");
+  });
+
+  test("a broken or overloaded Anthropic stream is retried by the agent loop until it succeeds (#218)", async () => {
+    const msg = { id: "msg_1", type: "message", role: "assistant", model: "m", content: [], stop_reason: null };
+    const start = [
+      { type: "message_start", message: { ...msg, usage: { input_tokens: 5, output_tokens: 0 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
+    ];
+    const done = [
+      ...start,
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ];
+    const stub = await stubServer((_, n) =>
+      n === 1
+        ? { sse: start, cut: true }
+        : n === 2
+          ? { sse: [...start, { type: "error", error: { type: "overloaded_error", message: "Overloaded" } }] }
+          : { sse: done },
+    );
+    try {
+      const client = new Anthropic({ apiKey: "test-key", baseURL: stub.url.replace(/\/v1$/, ""), maxRetries: 0 });
+      const agent = new Agent({ client, executor: exec, tools: [] });
+      const r = await agent.run("x");
+      assert.equal(r.result, "ok");
+      assert.equal(r.turns, 1);
+      assert.equal(stub.requests.length, 3);
+      assert.deepEqual(
+        agent.log.map((e) => e.type),
+        ["user", "retry", "retry", "model_response", "done"],
+      );
+    } finally {
+      await stub.close();
+    }
+  });
+
+  test("does not retry when an Anthropic socket breaks after message_stop (#218)", async () => {
+    const msg = { id: "msg_1", type: "message", role: "assistant", model: "m", content: [], stop_reason: null };
+    const complete = (body) => [
+      { type: "message_start", message: { ...msg, usage: { input_tokens: 5, output_tokens: 0 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: body } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ];
+    const stub = await stubServer((_, n) => ({ sse: complete(n === 1 ? "first" : "second"), cut: n === 1 }));
+    try {
+      const client = new Anthropic({ apiKey: "test-key", baseURL: stub.url.replace(/\/v1$/, ""), maxRetries: 0 });
+      const agent = new Agent({ client, executor: exec, tools: [] });
+      const r = await agent.run("x");
+      assert.equal(r.result, "first");
+      assert.equal(stub.requests.length, 1);
+      assert.deepEqual(
+        agent.log.map((e) => e.type),
+        ["user", "model_response", "done"],
+      );
+    } finally {
+      await stub.close();
+    }
   });
 });

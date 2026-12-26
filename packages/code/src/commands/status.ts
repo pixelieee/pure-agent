@@ -1,7 +1,7 @@
-import { endpointLabel } from "@pure-agent/ai";
+import { API_NAMES, apiOf, endpointLabel } from "@pure-agent/ai";
 import { baseURL } from "../config/endpoint.js";
 import { tokens } from "../config/providers.js";
-import { c, safe } from "../modes/render.js";
+import { c, safe } from "../common/terminal-text.js";
 import { approvals, COMPAT_NOTE, row } from "./shared.js";
 import type { SlashCommand } from "./types.js";
 
@@ -16,8 +16,8 @@ export const status: SlashCommand = {
     const { session, out, compat } = ctx;
     const anthropic = session.providerName === "anthropic";
     const where = anthropic ? (baseURL() ? safe(baseURL()!) : "api.anthropic.com") : endpointLabel(session.providerName, ctx.env, session.providers)!;
-    row(out, "model", `${session.label} ${c.gray("·")} ${session.effort}${compat ? c.gray(" (effort not sent)") : ""}`);
-    row(out, "via", `${where} ${c.gray(`· ${session.providerWhy}`)}`);
+    row(out, "model", `${session.label} ${c.gray("·")} ${session.effortUsed}${compat ? c.gray(" (effort not sent)") : ""}`);
+    row(out, "via", `${API_NAMES[apiOf(session.providerName, session.providers)]} · ${where} ${c.gray(`· ${session.providerWhy}`)}`);
     if (anthropic && compat) row(out, "request", COMPAT_NOTE);
     if (anthropic && !ctx.credentials) row(out, "credentials", c.yellow("none found"));
 
@@ -40,7 +40,7 @@ export const status: SlashCommand = {
           : used,
       );
     }
-    const a = session.asides;
+    const a = session.side.stats;
     if (a.count) {
       const hit = a.input ? Math.round((100 * a.cacheRead) / a.input) : 0;
       row(out, "btw", `${plural(a.count, "question")} · ${count(a.input)} in · ${count(a.output)} out ${c.gray(`· ${hit}% from cache`)}`);
