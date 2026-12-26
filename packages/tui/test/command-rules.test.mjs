@@ -134,7 +134,7 @@ describe("command rules", () => {
       "in the background": ["git diff & rm x", "git diff &", "git diff &>/dev/null & rm x"],
       "after a quote that ends early": ["echo 'a' ; rm x '", `echo "a\\\\"; rm x "`, `echo 'a\\'; rm x; echo '`, `echo "a"'b';rm x`],
       "in a quote that seems closed": [`echo "a\\"; rm x`, "echo 'a\nrm x"],
-      "expanded in quotes": ['echo "$(rm x)"', 'echo "`rm x`"', 'git diff "${x:-$(rm x)}"', "echo $'a\\'; rm x'"],
+      "expanded in quotes": ['echo "$(rm x)"', 'echo "`rm x`"', 'git diff "$(rm x)"', 'git diff "$x"', "echo $'a\\'; rm x'"],
       "behind an escape": ["echo \\\nrm x", "git diff \\; rm x", "find . -d\\elete", "echo a\\\\; rm x"],
       "behind a carriage return or odd space": ["echo a\rrm x", "git diff\r\nrm x", "git\u00a0diff", "echo a\u2028rm x"],
       "after a comment": ["git diff # a\nrm x", "echo a #'\nrm x\n#'"],
