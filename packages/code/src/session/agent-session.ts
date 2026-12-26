@@ -201,12 +201,17 @@ export class AgentSession {
 
   /** Run SessionEnd hooks (at most 1.5 s). Return the save result, or undefined if they added nothing. */
   async end(reason: string): Promise<boolean | undefined> {
+    return (await this.close(reason)) ? this.save() : undefined;
+  }
+
+  /** The same without the save. Returns whether the hooks added something. */
+  private async close(reason: string): Promise<boolean> {
     await this.swarm?.close();
     if (this.swarmTemp) fs.rmSync(this.swarmTemp, { recursive: true, force: true, maxRetries: 3 });
     this.swarmTemp = undefined;
     const before = this.agent.log.length;
     await this.agent.end(reason);
-    return this.agent.log.length > before ? this.save() : undefined;
+    return this.agent.log.length > before;
   }
 
   /**
@@ -428,11 +433,15 @@ export class AgentSession {
 
   /** End and save this conversation, then continue a saved one. Throws, with nothing changed, when its log cannot be read. */
   async resume(meta: SessionMeta): Promise<void> {
-    this.store.check(meta.id);
-    await this.end("resume");
-    this.save();
-    // Loaded after the save: loading marks what another pure wrote as seen, and saving this same session would drop it.
-    const log = this.store.load(meta.id, () => this.notify(cutNotice(`session ${meta.id}`)));
+    const load = () => this.store.load(meta.id, () => this.notify(cutNotice(`session ${meta.id}`)));
+    // The open session is loaded after the save: loading marks what another pure wrote as seen, and the save would drop it.
+    const again = meta.id === this.id;
+    const other = again ? this.store.check(meta.id) : load();
+    const turns = this.agent.log.slice();
+    await this.close("resume");
+    // When another pure went on from all of this, a hook's event is no reason for a copy.
+    if (!again || !this.store.wentOn(meta.id, turns)) this.save();
+    const log = other ?? load();
     this.agent = this.agent.fork({ ...this.withoutSwarm(), log: (this.pendingReplay = log) });
     [this.id, this.created] = [meta.id, meta.created];
     this.pendingName = null; // it was for the conversation before

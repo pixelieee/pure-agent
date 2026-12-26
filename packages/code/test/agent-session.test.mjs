@@ -497,6 +497,40 @@ describe("AgentSession", () => {
     assert.deepEqual(notes, [`session ${id} was changed by another pure; this conversation continues as session ${fork.id}`]);
   });
 
+  test("resuming another session: it is read before this one ends, so nothing is half done when it goes away (#257)", async () => {
+    const [home, dir] = [tmp(), tmp()];
+    const store = new SessionStore(home, dir);
+    store.save("bbbbbbbb", [{ type: "user", content: "another" }], "x", 1);
+    const hook = () => void fs.rmSync(store.file("bbbbbbbb"));
+    const { session } = make({ store, agent: { cwd: dir, tools: [], hooks: [{ event: "SessionEnd", run: hook }] } });
+    session.newSession();
+    await session.agent.run("one");
+    await session.resume(store.find("bbbbbbbb"));
+    assert.equal(session.id, "bbbbbbbb");
+    assert.equal(session.agent.log[0].content, "another");
+  });
+
+  test("a SessionEnd hook's own event makes no copy of the session when it is opened again (#257)", async () => {
+    const [home, dir] = [tmp(), tmp()];
+    const hook = () => {
+      throw new Error("hook failed"); // which is logged
+    };
+    const { session } = make({ store: new SessionStore(home, dir), agent: { cwd: dir, tools: [], hooks: [{ event: "SessionEnd", run: hook }] } });
+    const notes = [];
+    session.notify = (note) => notes.push(note);
+    session.newSession();
+    const { id } = session;
+    await session.agent.run("t1");
+    session.save();
+    for (const content of ["a", "b", "c"]) {
+      const other = new SessionStore(home, dir);
+      other.save(id, [...other.load(id), { type: "user", content }], "x", 1);
+      await session.resume(session.store.find(id));
+      assert.equal(session.agent.log.at(-1).content, content);
+    }
+    assert.deepEqual([session.id, session.store.list().length, notes], [id, 1, []]);
+  });
+
   test("two sessions resumed at once: the later save moves to a new session and says so once (#113)", async () => {
     const [home, dir] = [tmp(), tmp()];
     const { session: seed } = make({ store: new SessionStore(home, dir) });

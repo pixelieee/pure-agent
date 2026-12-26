@@ -130,6 +130,16 @@ export class SessionStore {
     return fs.readFileSync(this.file(id)).subarray(0, bytes.length).equals(bytes);
   }
 
+  /** Whether the log on disk goes on from the whole of `log`: another pure added to it. */
+  wentOn(id: string, log: readonly LogEvent[]): boolean {
+    const bytes = Buffer.from(toJSONL(log), "utf8");
+    try {
+      return fs.statSync(this.file(id)).size > bytes.length && this.holds(id, bytes);
+    } catch {
+      return false;
+    }
+  }
+
   /** A session's sidecar, if it has been saved. */
   meta(id: string): SessionMeta | undefined {
     try {
