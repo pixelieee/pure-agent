@@ -15,6 +15,9 @@ export function apply(messages: Message[], ev: LogEvent): void {
       // it may contain a half-written tool call.
       if (ev.message.stop_reason !== "refusal") messages.push({ role: "assistant", content: ev.message.content });
       break;
+    case "partial_response":
+      messages.push({ role: "assistant", content: [{ type: "text", text: ev.text }] });
+      break;
     case "tool_result": {
       const block: ToolResultBlock = {
         type: "tool_result",
