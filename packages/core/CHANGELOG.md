@@ -35,6 +35,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - The tool calls of each sub-agent, and of any run with a `path`, have ids of their own in events, `canUseTool`, hooks and
   the result's `denied` (`#2#call_1_0`): some model APIs number the calls of each conversation alike. The log and what the
   model gets do not have the `#2#`.
+- A run with `limitNotices` stops its background work before its last turn, which then has the reports that came in time, and
+  is told when some work had not stopped. Before, the work was stopped after it. `Background.active` says whether there is any.
 - After a compaction, the quotes of the user's messages leave out notices that came with a message.
 - A turn whose stream broke off is sent again up to ten times, waiting half a second at first and up to ten seconds
   between tries, instead of twice with no wait. A stream that stalled or a request that got no answer is still sent
