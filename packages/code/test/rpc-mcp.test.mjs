@@ -72,7 +72,7 @@ describe("--rpc reload_mcp", () => {
     await c.until(isState("fx", "ready"));
     declare(mine, { fx: { ...server, disabledTools: ["echo"] } });
     const now = row(await c.ask({ type: "reload_mcp" }), "fx");
-    assert.deepEqual([now.state, now.tools], ["failed", []]);
+    assert.deepEqual([now.state, now.tools], ["off", []]);
     assert.match(now.error, /disabledTools/);
     assert.match((await c.ask({ type: "reconnect_mcp", name: "fx" })).message, /disabledTools/);
     declare(mine, { fx: server });
