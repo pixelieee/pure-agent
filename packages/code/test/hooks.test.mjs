@@ -159,6 +159,7 @@ describe("approval", () => {
       ["npm test", []],
       ["PATH=./my\\ dir:$PATH 'c d'", ["my dir/c d.sh"]],
       ["powershell -File:./guard.js", ["guard.js"]],
+      ["node -e \"process.exit('a/b'.split('/').length)\"", []],
     ])
       assert.deepEqual(found(command), files, JSON.stringify(command));
   });
@@ -179,6 +180,14 @@ describe("approval", () => {
       [9600, 9],
     );
     assert.match(said.join("\n"), /a Stop hook is ignored: the command is longer than 10000 .*\n.*names too much to check/);
+  });
+
+  test("Windows: the files of a project on a drive that stands for another directory are covered", { skip: process.platform !== "win32" }, (t) => {
+    const project = tmp();
+    write(path.join(project, "a.sh"), "x");
+    const real = fs.realpathSync.native;
+    t.mock.method(fs.realpathSync, "native", (p) => real(/^Q:/i.test(p) ? path.join(project, p.slice(2)) : p));
+    assert.deepEqual(scriptsOf("./a.sh", "Q:\\"), [path.join(project, "a.sh")]);
   });
 
   test("Windows: a path on another machine is not looked at", { skip: process.platform !== "win32" }, (t) => {

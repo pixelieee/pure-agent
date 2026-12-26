@@ -15,6 +15,7 @@ const MAX_BASES = 40;
 /** The longest command, in characters, and the most paths that are looked up for one: nobody approved it yet. */
 const MAX_COMMAND = 10_000;
 const MAX_LOOKUPS = 4_000;
+const MAX_PACKAGE_JSON = 1_000_000;
 
 /** The words of a shell command. Quoted and unquoted parts that touch are one word; `escapes`: a backslash quotes. */
 function split(text: string, escapes: boolean): string[] {
@@ -66,7 +67,8 @@ function pathsIn(word: string, projectDir: string): string[] {
     const p = part.replace(PROJECT_DIR, () => projectDir).replace(/^@|^file:\/\/(?:\/(?=[A-Za-z]:))?/, "");
     if (!p || p.startsWith("-")) return [];
     const rest = p.replace(/^(?:\$(?:\w+:)?\w+|\$\{[^}]*\}|%\w+%)/, "");
-    return [p, ...(/^[\\/]/.test(rest) ? [`.${rest}`] : []), ...(/^\w+(?:\.\w+)+$/.test(p) ? [p.replaceAll(".", "/")] : [])];
+    const behind = rest !== p || rest.length > 1; // a lone slash, as in split("/"), is not the project
+    return [p, ...(behind && /^[\\/]/.test(rest) ? [`.${rest}`] : []), ...(/^\w+(?:\.\w+)+$/.test(p) ? [p.replaceAll(".", "/")] : [])];
   });
 }
 
@@ -101,7 +103,7 @@ function look(p: string, root: string): { real: string; dir: boolean } | undefin
 export function scriptsOf(command: string | string[], projectDir: string): string[] {
   const text = [command].flat().join(" ");
   if (text.length > MAX_COMMAND) throw new Error(`the command is longer than ${MAX_COMMAND} characters`);
-  const start = look(projectDir, path.parse(path.resolve(projectDir)).root)?.real ?? path.resolve(projectDir);
+  const start = realOf(projectDir);
   const root = repoRoot(start);
   const words = [...new Set([...wordsOf(command)].flatMap((w) => pathsIn(w, start)))];
   const runsDirectories = RUNS_DIRECTORIES.test(text);
@@ -123,14 +125,17 @@ export function scriptsOf(command: string | string[], projectDir: string): strin
     return names;
   };
   let lookups = 0;
+  const see = (p: string) => {
+    if (++lookups > MAX_LOOKUPS) throw new Error("the command names too much to check");
+    return look(p, root);
+  };
   /** Take the file at `p`, or the one that a program finds when `p` is given without its extension. */
   const take = (p: string): string | undefined => {
-    if (++lookups > MAX_LOOKUPS) throw new Error("the command names too much to check");
-    const found = look(p, root);
+    const found = see(p);
     if (found && !found.dir) files.add(found.real);
     if (!found || found.dir)
       for (const name of listing(path.dirname(p)).get(same(path.basename(p))) ?? []) {
-        const file = look(path.join(path.dirname(p), name), root);
+        const file = see(path.join(path.dirname(p), name));
         if (file && !file.dir) files.add(file.real);
       }
     return found?.dir ? found.real : undefined;
@@ -148,6 +153,15 @@ export function scriptsOf(command: string | string[], projectDir: string): strin
   return [...files].sort();
 }
 
+/** Where the project really is: a drive of `subst`, a share with a letter or a junction has another root than its files. */
+function realOf(dir: string): string {
+  try {
+    return fs.realpathSync.native(dir);
+  } catch {
+    return path.resolve(dir);
+  }
+}
+
 /** A name as file systems compare it that make no difference between capital and small letters. */
 const same = (name: string): string => name.normalize("NFC").toLowerCase();
 
@@ -162,6 +176,7 @@ function namesIn(dir: string): string[] {
 /** The `main` of a package.json, if there is one. */
 function mainOf(file: string): string | undefined {
   try {
+    if (fs.statSync(file).size > MAX_PACKAGE_JSON) return undefined;
     const { main } = JSON.parse(fs.readFileSync(file, "utf8")) as { main?: unknown };
     return typeof main === "string" ? main : undefined;
   } catch {
