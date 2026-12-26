@@ -445,7 +445,7 @@ describe("--rpc requests", () => {
     }
   });
 
-  test("--checklist: the model gets the tool, no approval is asked, and sub-agents and other modes do without", async () => {
+  test("--checklist: the model gets the tool, no approval is asked, and other modes do without", async () => {
     const steps = [
       { text: "look", status: "done" },
       { text: "fix", status: "active" },
@@ -468,6 +468,21 @@ describe("--rpc requests", () => {
     const p = start(["--checklist", "go"]);
     assert.equal(await p.exited, 2);
     assert.match(p.stderr(), /--checklist needs --rpc/);
+  });
+
+  test("--checklist: a sub-agent does not get the tool (#263)", async () => {
+    const bodies = [];
+    api.reply = (body) => {
+      bodies.push(body);
+      const input = { agent: "explore", task: "look around" };
+      return bodies.length === 1 ? { tool: { id: "t1", name: "agent", input } } : { text: "done" };
+    };
+    const c = await client(["-C", tmp(), "--checklist"]);
+    await c.run("go");
+    const [lead, sub] = bodies.map((b) => b.tools.map((t) => t.name));
+    assert.ok(lead.includes("checklist") && lead.includes("agent"));
+    assert.ok(sub.includes("read") && !sub.includes("agent") && !sub.includes("checklist"));
+    await c.close();
   });
 
   test("aside with steer: an answer that comes late starts a task, but not after a stop or in another conversation (#262)", async () => {

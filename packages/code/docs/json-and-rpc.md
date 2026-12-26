@@ -299,14 +299,17 @@ when several may be picked. The task waits for the answer:
 Start with `--checklist` to give the model a tool for the steps of its work, so that the client can show them. The model
 is told to call it when a task changes files or takes more than two commands, along with its other calls; how often it
 does depends on the model. No approval is asked, and there is no event of its
-own: the list is the input of the latest `checklist` call, always the whole of it.
+own: the list is the input of the latest `checklist` call whose `tool_result` has `"isError":false`, always the whole of
+it. A call that does not fit the tool, such as one with no steps or with more than 20, changes nothing.
 
 ```json
 {"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"tool_call","id":"call_1_0","name":"checklist","input":{"steps":[{"text":"Find where the config is read","status":"done"},{"text":"Handle a damaged file","status":"active"},{"text":"Run the tests","status":"pending"}]}}}
 ```
 
 `status` is `pending`, `active` or `done`. The model is told to leave a step that it did not finish as it is, so a list
-can end with steps that are not done. Sub-agents don't get the tool.
+can end with steps that are not done. Sub-agents don't get the tool. With the `core` preset or `--tools` the flag has no
+effect: `tools` in the `ready` line says whether the tool is there. After a [compaction](slash-commands.md#compact) the model may
+not see its last list any more, and starts another.
 
 ### Ending
 

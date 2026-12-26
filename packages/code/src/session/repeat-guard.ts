@@ -5,13 +5,14 @@
 // see research/synthesis/loop-detection.md.
 import { createHash } from "node:crypto";
 import type { Hook, HookInput, HookResult } from "@pure-agent/core";
+import { CHECKLIST } from "./checklist.js";
 
 export interface RepeatGuardOptions {
   /** Repeats in a row that add a notice for the model; the last is the final one. Default [3, 5, 8, 12]. */
   notices?: number[];
   /** Repeats in a row that end the run; false never ends it. Default 13. Must be above the last notice. */
   stopAt?: number | false;
-  /** Tools that neither count nor break a streak (bookkeeping). Default none. */
+  /** Tools that neither count nor break a streak (bookkeeping), besides `checklist`. Default none. */
   exempt?: string[];
   /** Tools whose successful call clears the streak (waiting for something). Default none. */
   resetAfter?: string[];
@@ -57,7 +58,7 @@ export function repeatGuard(opts: RepeatGuardOptions = {}): Hook[] {
     throw new TypeError("repeatGuard.notices must be whole numbers of 2 or more, in ascending order");
   if (stopAt !== false && (!whole(stopAt) || (notices.length > 0 && stopAt <= notices.at(-1)!)))
     throw new TypeError("repeatGuard.stopAt must be false, or a whole number above the last notice");
-  const exempt = new Set(opts.exempt ?? []);
+  const exempt = new Set([CHECKLIST, ...(opts.exempt ?? [])]);
   const resetAfter = new Set(opts.resetAfter ?? []);
   const streaks = new Map<string, { key: string; n: number }>();
 
