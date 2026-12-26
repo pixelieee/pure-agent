@@ -91,6 +91,8 @@ const agent = new Agent({
 - Context reaches the model as a `<notice source="hook">` block before its next turn, cut at 10,000 characters.
 - A hook that throws, times out (`timeout`, seconds, default 60, at most 600) or returns something else is
   logged and ignored; with `onFailure: "block"` it refuses instead.
+- Once a run is interrupted no hook starts, except `SessionEnd` when the session ends. One that is running gets its
+  signal aborted; the command of a command hook is killed, with everything it has running.
 - What a hook did is logged as a `hook` event. A replay applies those and runs no hook.
 - Sub-agents run through `asTool()` run their callers' hooks too; `agent` in the input is their path. Session
   and prompt hooks fire for the top-level agent only.
@@ -256,7 +258,8 @@ The event format is documented for users in [JSON and RPC](../code/docs/json-and
 | `validate(schema, value)` | The JSON Schema subset tool inputs are checked against |
 | `walk`, `globToRegExp`, `matchesGlob`, `pathOf`, `relPath`, `truncate` | Helpers the built-in tools use |
 
-The file tools keep encoding, BOM, line endings and the final newline, and refuse files that are not UTF-8.
+The file tools keep encoding, BOM, line endings and the final newline, and refuse files that are not UTF-8. `edit`
+matches a snippet whether its lines end in LF or CRLF, and each line keeps its own ending, also in a file that mixes them.
 
 ### Executors
 

@@ -186,7 +186,7 @@ function subject(input: HookInput): string | undefined {
 
 class Failure extends Error {}
 
-/** Run one hook under its timeout and the run's signal. Returns its result, or throws a Failure. */
+/** Run one hook under its timeout and the run's signal, or not at all once that has aborted. Returns its result, or throws a Failure. */
 async function invoke(hook: Hook, input: HookInput, signal: AbortSignal, budgetMs?: number): Promise<HookResult> {
   const ms = Math.min((hook.timeout ?? HOOK_LIMITS.timeout) * 1000, budgetMs ?? Number.POSITIVE_INFINITY);
   const ctrl = new AbortController();
@@ -201,8 +201,12 @@ async function invoke(hook: Hook, input: HookInput, signal: AbortSignal, budgetM
     ctrl.signal.addEventListener("abort", () => reject(new Failure(signal.aborted ? "interrupted" : "stopped")), { once: true });
   });
   stopped.catch(() => {});
+  const start = () => {
+    if (signal.aborted) throw new Failure("interrupted"); // before this call, or since it: the listener above misses the first
+    return hook.run(structuredClone(input), ctrl.signal);
+  };
   try {
-    const result = await Promise.race([Promise.resolve().then(() => hook.run(structuredClone(input), ctrl.signal)), stopped]);
+    const result = await Promise.race([Promise.resolve().then(start), stopped]);
     if (result === undefined || result === null) return undefined;
     const r = result as Record<string, unknown>;
     const bad = typeof r !== "object" || ["block", "ask", "context", "stop"].some((k) => r[k] !== undefined && typeof r[k] !== "string");
@@ -241,8 +245,8 @@ export interface DispatchOptions {
 
 /**
  * Run the hooks for one event. Gates run in order: each sees the input as rewritten so far, and the first
- * refusal ends the chain. Observers run together; their records keep hook order. Interruption is not a
- * failure: the caller sees `signal.aborted` and stops.
+ * refusal ends the chain. Observers run together; their records keep hook order. Once the signal has aborted no
+ * hook starts. Interruption is not a failure: the caller sees `signal.aborted` and stops.
  */
 export async function dispatch(hooks: readonly Hook[], input: HookInput, signal: AbortSignal, opts: DispatchOptions): Promise<HookOutcome> {
   const name = subject(input);

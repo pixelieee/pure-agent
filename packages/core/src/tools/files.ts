@@ -100,6 +100,50 @@ export function editsOf(input: unknown): Replacement[] {
   return typeof o.old_text === "string" ? [{ old_text: o.old_text, new_text: String(o.new_text ?? ""), replace_all: o.replace_all === true }] : [];
 }
 
+/** A text with every line ending as LF, and which of them were CRLF: `crlf[i]` is 1 when the LF at `lf[i]` was one. */
+function endingsOf(text: string): { lf: string; crlf: Uint8Array } {
+  const lf = text.replaceAll("\r\n", "\n");
+  const crlf = new Uint8Array(lf.length);
+  let n = 0;
+  for (let at = text.indexOf("\r\n"); at >= 0; at = text.indexOf("\r\n", at + 2)) crlf[at - n++] = 1;
+  return { lf, crlf };
+}
+
+/** Lines of the old text times lines of the new one that linesReplaced compares at most: a table of 16 MB. */
+const DIFF_CELLS = 4_000_000;
+
+/** For each line of `now`, the line of `was` it is or replaces; an added line goes with the one before it. */
+function linesReplaced(was: string[], now: string[]): number[] {
+  const kept = new Map<number, number>();
+  // Most lines are the same at the start and the end; in between, the longest common subsequence says which are.
+  let top = 0;
+  while (top < was.length && top < now.length && was[top] === now[top]) kept.set(top, top++);
+  let m = was.length;
+  let n = now.length;
+  while (m > top && n > top && was[m - 1] === now[n - 1]) kept.set(--n, --m);
+  // Past the limit, the lines in between go by their position instead.
+  const old = (m - top) * (n - top) <= DIFF_CELLS ? was.slice(top, m) : [];
+  const mid = now.slice(top, n);
+  // common[i * w + j]: its length for old from i on and mid from j on.
+  const w = mid.length + 1;
+  const common = new Uint32Array((old.length + 1) * w);
+  for (let i = old.length - 1; i >= 0; i--)
+    for (let j = mid.length - 1; j >= 0; j--)
+      common[i * w + j] = old[i] === mid[j] ? common[(i + 1) * w + j + 1] + 1 : Math.max(common[(i + 1) * w + j], common[i * w + j + 1]);
+  for (let i = 0, j = 0; i < old.length && j < mid.length; ) {
+    if (old[i] === mid[j]) kept.set(top + j++, top + i++);
+    else if (common[(i + 1) * w + j] >= common[i * w + j + 1]) i++;
+    else j++;
+  }
+  const next: number[] = []; // for each line of now, the next kept line of was
+  for (let j = now.length - 1, k = was.length; j >= 0; j--) next[j] = k = kept.get(j) ?? k;
+  let i = -1;
+  return now.map((_, j) => {
+    if (kept.has(j) || i + 1 < next[j]) i = kept.get(j) ?? i + 1;
+    return Math.max(0, i);
+  });
+}
+
 export const edit: Tool<{ path: string; edits?: Replacement[]; old_text?: string; new_text?: string; replace_all?: boolean }> = {
   name: "edit",
   description:
@@ -139,15 +183,40 @@ export const edit: Tool<{ path: string; edits?: Replacement[]; old_text?: string
     const content = await exec.readFile(file).catch((err) => {
       throw openError(p, err, `File not found: ${p}`);
     });
-    // Keep the file's line endings.
-    const fix = content.includes("\r\n") ? (s: string) => s.replace(/\r?\n/g, "\r\n") : (s: string) => s;
+    // Match with every line ending as LF: read doesn't show which a line has, and one file may mix them.
+    const { lf, crlf } = endingsOf(content);
+    const ending = (at: number) => (crlf[at] ? "\r\n" : "\n");
+    const unchanged = (from: number, to?: number) => lf.slice(from, to).replace(/\n/g, (_, i: number) => ending(from + i));
+    const last = lf.lastIndexOf("\n");
+    let nl = -1;
+    /** The new text of a span, each line ending as the one it replaces. Call it for the spans in order. */
+    const replacement = (at: number, to: number, text: string): string => {
+      if (last < 0 || !text.includes("\n")) return text;
+      const was = lf.slice(at, to).split("\n");
+      const now = text.split(/\r?\n/);
+      const end = now.pop()!; // it has no ending of its own here
+      // After a final newline comes the start of the line behind the snippet: not one of the lines replaced.
+      if (was.length > 1 && was[was.length - 1] === "") was.pop();
+      const endings: string[] = [];
+      let from = at;
+      for (const line of was) {
+        // The ending of the snippet's last line comes after the snippet, and at the end of the file there may be none.
+        // `nl` is kept between calls, so many matches in one long line do not each search to its end.
+        if (nl < from) nl = from > last ? last : lf.indexOf("\n", from);
+        endings.push(ending(nl));
+        from += line.length + 1;
+      }
+      const same = endings.every((e) => e === endings[0]);
+      const of = same ? [] : linesReplaced(was, end ? [...now, end] : now);
+      return now.map((line, i) => line + endings[same ? 0 : of[i]]).join("") + end;
+    };
     const spans: { at: number; end: number; text: string; i: number }[] = [];
     let count = 0;
     edits.forEach((e, i) => {
-      const oldT = fix(e.old_text);
-      const text = fix(String(e.new_text ?? ""));
+      const oldT = e.old_text.replaceAll("\r\n", "\n");
+      const text = String(e.new_text ?? "");
       const found: number[] = [];
-      for (let at = content.indexOf(oldT); at >= 0; at = content.indexOf(oldT, at + oldT.length)) found.push(at);
+      for (let at = lf.indexOf(oldT); at >= 0; at = lf.indexOf(oldT, at + oldT.length)) found.push(at);
       if (!found.length) throw new ToolError(`${name(i)} not found in ${p}. Read the file and copy the snippet exactly.`);
       if (found.length > 1 && !e.replace_all)
         throw new ToolError(`${name(i)} occurs ${found.length} times in ${p}. Add context to make it unique, or set replace_all.`);
@@ -160,10 +229,13 @@ export const edit: Tool<{ path: string; edits?: Replacement[]; old_text?: string
     for (const [k, s] of spans.entries()) {
       if (k > 0 && s.at < spans[k - 1].end)
         throw new ToolError(`edits[${spans[k - 1].i}] and edits[${s.i}] overlap in ${p}. Merge them into one edit.`);
-      out += content.slice(pos, s.at) + s.text;
+      out += unchanged(pos, s.at) + replacement(s.at, s.end, s.text);
       pos = s.end;
     }
-    await exec.writeFile(file, out + content.slice(pos));
+    out += unchanged(pos);
+    if (out === content && edits.some((e) => e.old_text !== e.new_text))
+      throw new ToolError(`Nothing would change in ${p}: edit keeps each line's ending. Use a shell command to convert line endings.`);
+    await exec.writeFile(file, out);
     return `Edited ${relPath(exec, file)} (${count} replacement${count > 1 ? "s" : ""}).`;
   },
 };
