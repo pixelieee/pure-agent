@@ -7,6 +7,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const SCOPE = "@pure-agent/";
+/** The one package outside the scope: `pure-harness` is packages/harness. */
+const UNSCOPED = /^pure-harness(?=\/|$)/;
 
 /** The table's rows as { package: [packages it may import] }. Throws when the table is missing. */
 export function parseRule(markdown) {
@@ -56,7 +58,8 @@ export function checkDeps(root) {
     }
     for (const file of walk(src)) {
       const rel = path.relative(root, file).split(path.sep).join("/");
-      for (const { spec, line } of importsOf(fs.readFileSync(file, "utf8"))) {
+      for (const { spec: written, line } of importsOf(fs.readFileSync(file, "utf8"))) {
+        const spec = written.replace(UNSCOPED, `${SCOPE}harness`);
         const at = `${rel}:${line}`;
         if (spec.startsWith(SCOPE)) {
           const [target, ...deep] = spec.slice(SCOPE.length).split("/");

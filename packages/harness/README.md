@@ -2,7 +2,8 @@
 
 Build your own agent. One import gives you a loop that asks a model for a turn, runs the tools it calls and repeats
 until it is done, with approvals, hooks, sub-agents, project instructions and a log you can resume from. It works with
-Anthropic, OpenAI and any endpoint that speaks one of their APIs, and it is what `pure` itself runs on.
+Anthropic, OpenAI and any endpoint that speaks one of their APIs. The code underneath is the same that
+[`pure`](../code), the coding agent, runs on.
 
 ## Install
 
@@ -59,18 +60,22 @@ A request is tried **up to 3 times** by default.
 
 ### Continue later
 
-`agent.log` holds the whole conversation. Save it, and a new agent goes on from there:
+`agent.log` holds the whole conversation. Save it, and a new agent goes on from there. The log does not hold the
+settings, so give the new agent the same tools and approvals:
 
 ```js
 fs.writeFileSync("chat.jsonl", toJSONL(agent.log));
 // later
-const again = new Agent({ provider, model, log: fromJSONL(fs.readFileSync("chat.jsonl", "utf8")) });
+const log = fromJSONL(fs.readFileSync("chat.jsonl", "utf8"));
+const again = new Agent({ provider, model, tools: readOnlyTools, log });
 ```
 
 ## Before you let it write
 
-- **Every tool call runs unless you say otherwise.** Set `canUseTool: "ask"`, or a function that decides, before you
-  give an agent `write`, `edit` or `shell`.
+- **An agent without `tools` gets `read`, `write`, `edit` and `shell`,** and every call runs. Pass `readOnlyTools` or
+  your own list to give it less.
+- **To approve calls, set `canUseTool`:** `"ask"`, or a function that decides. It is asked for every tool that writes
+  or runs something.
 - **`LocalExecutor` is not a sandbox.** It keeps the file tools inside the working directory, but a shell command can
   reach anything you can. For isolation, implement `Executor` over a container.
 
@@ -81,7 +86,7 @@ This package exports the supported interface and nothing else, and a test holds 
 | Area | Exports |
 |---|---|
 | Agent | `Agent` |
-| Models | `createProvider`, `DEFAULT_MODELS`, `AnthropicProvider`, `ResponsesProvider`, `ChatProvider`, `ProviderError` |
+| Models | `createProvider`, `DEFAULT_MODELS`, `AnthropicProvider`, `ResponsesProvider`, `ChatProvider`, `ProviderError`, `ContextOverflowError` |
 | Tools | `read`, `write`, `edit`, `shell`, `ls`, `glob`, `grep`; the sets `coreTools`, `readOnlyTools`, `allTools`; `ToolError`, `outputText` |
 | Control | `commandHook` |
 | Where tools act | `LocalExecutor` |
@@ -89,7 +94,8 @@ This package exports the supported interface and nothing else, and a test holds 
 | Saving | `toJSONL`, `fromJSONL` |
 
 The types you need to write against them (`AgentOptions`, `Tool`, `Provider`, `Executor`, `Hook`, `RunResult` and so
-on) are exported too. The options, events and hooks are described in the [`@pure-agent/core` README](../core#api).
+on) are exported too. A provider of your own throws `ContextOverflowError` when a request is too long, and the agent
+then compacts the conversation and tries again. The options, events and hooks are described in the [`@pure-agent/core` README](../core#api).
 
 Before 1.0 a minor version may change this interface; the [changelog](CHANGELOG.md) says what to do. The packages
 underneath, `@pure-agent/core` and `@pure-agent/ai`, export more, and those extras may change in any release.

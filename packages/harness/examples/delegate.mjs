@@ -5,6 +5,7 @@ import { Agent, createProvider, DEFAULT_MODELS, readOnlyTools } from "pure-harne
 const name = process.env.PROVIDER ?? "anthropic"; // or openai, openai-compatible
 const provider = createProvider(name, process.env);
 const model = process.env.MODEL ?? DEFAULT_MODELS[name];
+if (!model) throw new Error(`set MODEL: ${name} has no default model`);
 
 const scout = new Agent({
   provider,

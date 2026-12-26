@@ -52,8 +52,11 @@ and Windows on every pull request.
 npm is optional. To publish there as well:
 
 - An npm organization `pure-agent`, which owns the `@pure-agent` scope.
+- The name `pure-harness`, which is outside the scope: check that it is free, or owned by the same account, before
+  the first release. A name or token npm refuses stops the release halfway, after `ai` and `core`; run it again
+  once that is fixed.
 - A GitHub environment `release` with a secret `NPM_TOKEN`: a granular npm token that can publish to
-  `@pure-agent` and create the unscoped package `pure-harness`, with a short expiry. Limit the environment to tags `v*`.
+  `@pure-agent` and create `pure-harness`, with a short expiry. Limit the environment to tags `v*`.
 - After the first release, set up [trusted publishing](https://docs.npmjs.com/trusted-publishers) for each
   package (repository `pixelieee/pure-agent`, workflow `release.yml`, environment `release`), then delete the
   token.

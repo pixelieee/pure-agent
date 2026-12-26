@@ -100,6 +100,15 @@ describe("check-deps", () => {
     }
   });
 
+  test("knows pure-harness, which has no scope", () => {
+    const root = repo({ "packages/team/src/a.ts": 'import { Agent } from "pure-harness";\n' });
+    try {
+      assert.match(checkDeps(root).join("\n"), /^packages\/team\/src\/a\.ts:1: team may not import @pure-agent\/harness/);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("this repository follows the rule", () => {
     assert.deepEqual(checkDeps(fileURLToPath(new URL("..", import.meta.url))), []);
   });

@@ -6,6 +6,7 @@ import path from "node:path";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as harness from "../dist/index.js";
+import ts from "typescript";
 import { stubServer } from "../../../test/helpers.mjs";
 
 test("exports exactly the supported interface", () => {
@@ -14,6 +15,7 @@ test("exports exactly the supported interface", () => {
     "Agent",
     "AnthropicProvider",
     "ChatProvider",
+    "ContextOverflowError",
     "DEFAULT_MODELS",
     "LocalExecutor",
     "ProviderError",
@@ -36,6 +38,21 @@ test("exports exactly the supported interface", () => {
     "toJSONL",
     "write",
   ]);
+});
+
+test("exports the types needed to write a provider, an executor, a tool and the rest", () => {
+  const { NodeNext: module } = ts.ModuleKind;
+  const options = {
+    module,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    target: ts.ScriptTarget.ES2022,
+    strict: true,
+    noEmit: true,
+    skipLibCheck: true,
+  };
+  const program = ts.createProgram([fileURLToPath(new URL("ports.ts", import.meta.url))], options);
+  const problems = ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
+  assert.deepEqual(problems, []);
 });
 
 const base = { id: "c1", object: "chat.completion.chunk", created: 1, model: "m" };
@@ -68,7 +85,7 @@ describe("examples", () => {
 
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  /** Run an example in `dir` against the stub; `answer` is typed when it asks "[y/N]". */
+  /** Run an example in `dir` against the stub; `answer` is typed when it asks "[y/N]", and "" closes the input. */
   const example = (file, { args = [], answer, env = {} } = {}) =>
     new Promise((resolve, reject) => {
       const child = spawn(process.execPath, [fileURLToPath(new URL(`../examples/${file}`, import.meta.url)), ...args], {
@@ -85,9 +102,13 @@ describe("examples", () => {
       });
       let out = "";
       let err = "";
+      let asked = false;
       child.stdout.on("data", (c) => {
         out += c;
-        if (answer && out.includes("[y/N]")) child.stdin.end(answer);
+        if (answer === undefined || asked || !out.includes("[y/N]")) return;
+        asked = true;
+        if (answer) child.stdin.write(answer);
+        else child.stdin.end();
       });
       child.stderr.on("data", (c) => (err += c));
       child.on("error", reject);
@@ -114,6 +135,30 @@ describe("examples", () => {
     assert.equal(fs.existsSync(tasks), false);
     assert.match(await example("approve.mjs", { answer: "y\n" }), /Done\./);
     assert.equal(fs.readFileSync(tasks, "utf8"), "- [ ] Water the plants\n");
+  });
+
+  test("approve.mjs keeps the file's line endings and adds a missing last one", async () => {
+    script = (body) => (toolResult(body) ? says("Done.") : calls("add_task", { title: "B" }));
+    const tasks = path.join(dir, "tasks.md");
+    for (const [old, now] of [
+      ["- [ ] A", "- [ ] A\n- [ ] B\n"],
+      ["- [ ] A\r\n", "- [ ] A\r\n- [ ] B\r\n"],
+    ]) {
+      fs.writeFileSync(tasks, old);
+      await example("approve.mjs", { answer: "y\n" });
+      assert.equal(fs.readFileSync(tasks, "utf8"), now);
+    }
+  });
+
+  test("approve.mjs stops, and changes nothing, when nobody can answer", async () => {
+    script = (body) => (toolResult(body) ? says("Not added.") : calls("add_task", { title: "B" }));
+    assert.match(await example("approve.mjs", { answer: "" }), /Stopped\./);
+    assert.equal(fs.existsSync(path.join(dir, "tasks.md")), false);
+  });
+
+  test("the examples ask for a model when the provider has no default", async () => {
+    for (const file of ["ask.mjs", "approve.mjs", "delegate.mjs"])
+      await assert.rejects(example(file, { env: { MODEL: undefined } }), /set MODEL: openai-compatible/);
   });
 
   test("delegate.mjs sends the scout, on its own model", async () => {
