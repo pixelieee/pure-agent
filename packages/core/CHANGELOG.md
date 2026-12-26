@@ -53,6 +53,9 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - A command that prints without end no longer crashes the process. `LocalExecutor` keeps the first and last five million
   characters of each output, and `ExecResult.printed` says how many there were. The `tool_output` events of one call stop after
   a million characters.
+- A command that leaves a process in the background (`server &`) returns as soon as it has ended and its output is quiet, not
+  at its timeout. The process goes on, and no longer ends at its next line of output: that is read and dropped while this
+  process runs.
 - `edit` in a file that mixes CRLF and LF: a snippet matches whichever ending its lines have, each replaced line keeps
   its own, and an added line ends as the one before it. Before, a snippet from an LF part was not found, or came back
   with CRLF. `edit` no longer changes line endings: new text sent with CRLF gets the file's, and an edit that would
