@@ -20,7 +20,147 @@ const hubOf = (...args) => {
   hubs.push(hub);
   return hub;
 };
-after(() => Promise.all(hubs.map((h) => h.close())));
+const webs = [];
+after(async () => {
+  await Promise.all(hubs.map((h) => h.close()));
+  await Promise.all(webs.map((w) => w.close()));
+});
+
+/** An HTTP server with sessions, as in the 2025 specification. `refusal` answers an unknown one. */
+async function webServer(refusal = [404, "Session not found"]) {
+  const sessions = new Set();
+  const calls = [];
+  const web = { calls, sessions };
+  let count = 0;
+  const http = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d));
+    req.on("end", () => {
+      if (req.method !== "POST") return void res.writeHead(405).end();
+      const { id, method, params } = JSON.parse(body);
+      const reply = (result, headers = {}) =>
+        void res.writeHead(200, { "content-type": "application/json", ...headers }).end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      if (method === "initialize") {
+        if (web.hold) return void web.hold(); // no answer
+        const session = `s${++count}`;
+        sessions.add(session);
+        const about = { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "web", version: "1" } };
+        return reply(about, { "mcp-session-id": session });
+      }
+      const session = req.headers["mcp-session-id"];
+      if (!sessions.has(session)) return void res.writeHead(refusal[0]).end(refusal[1]);
+      if (id === undefined) return void res.writeHead(202).end();
+      if (method === "tools/list") return reply({ tools: [{ name: "add", inputSchema: { type: "object" } }] });
+      if (method === "ping") return reply({});
+      calls.push([session, params.arguments.n]);
+      if (web.answer) return void res.writeHead(web.answer[0]).end(web.answer[1]);
+      if (params.arguments.n === "drop") return void req.socket.destroy();
+      reply({ content: [{ type: "text", text: String(params.arguments.n) }] });
+    });
+  });
+  await new Promise((ok) => http.listen(0, "127.0.0.1", ok));
+  const { port } = http.address();
+  const close = () => new Promise((ok) => (http.close(ok), http.closeAllConnections()));
+  Object.assign(web, { url: `http://127.0.0.1:${port}/mcp`, close });
+  webs.push(web);
+  return web;
+}
+
+describe("McpHub over HTTP", () => {
+  test("a server that lost its sessions gets the call once more in a new one, also when several calls find out together", async () => {
+    for (const refusal of [undefined, [400, "Bad Request: No valid session ID provided"]]) {
+      const web = await webServer(refusal);
+      const hub = hubOf({ web: { url: web.url, protocol: "legacy" } });
+      await hub.start();
+      const add = (n) => hub.get("mcp__web__add").run({ n }, ctx());
+      assert.equal(await add(1), "1");
+      web.sessions.clear();
+      assert.deepEqual(await Promise.all([add(2), add(3)]), ["2", "3"]);
+      assert.deepEqual(web.calls.map(([, n]) => n).sort(), [1, 2, 3], "none ran twice");
+      assert.equal(new Set(web.calls.slice(1).map(([session]) => session)).size, 1, "in one new session");
+      assert.equal(hub.status()[0].state, "ready");
+    }
+  });
+
+  test("a call that the tool itself fails is not sent again, whatever words it fails with", async () => {
+    const web = await webServer();
+    const hub = hubOf({ web: { url: web.url, protocol: "legacy" } });
+    await hub.start();
+    const add = hub.get("mcp__web__add");
+    for (const answer of [
+      [404, "no such issue"],
+      [404, "Session not found"],
+      [400, "the browser session of this tool has ended"],
+    ]) {
+      web.answer = answer;
+      web.calls.length = 0;
+      await assert.rejects(add.run({ n: 1 }, ctx()), new RegExp(`web returned an error: .*${answer[1]}`));
+      assert.equal(web.calls.length, 1);
+      assert.equal(hub.status()[0].state, "ready");
+    }
+  });
+
+  test("while a server connects again its tools stay listed, and an interrupt ends a call that waits for it", async () => {
+    const web = await webServer();
+    const hub = hubOf({ web: { url: web.url, protocol: "legacy" } });
+    await hub.start();
+    const held = new Promise((resolve) => (web.hold = resolve));
+    web.sessions.clear();
+    const user = new AbortController();
+    const call = hub.get("mcp__web__add").run({ n: 1 }, { ...ctx(), signal: user.signal });
+    await held;
+    assert.equal(hub.status()[0].state, "connecting");
+    assert.deepEqual(
+      hub.list().map((t) => t.name),
+      ["mcp__web__add"],
+    );
+    assert.ok(hub.get("mcp__web__add"));
+    assert.deepEqual(hub.unavailable(), []);
+    user.abort();
+    await assert.rejects(call, /Cancelled: the user interrupted/);
+    assert.deepEqual(web.calls, []);
+  });
+
+  test("a server that refuses the new session too gives its error", async () => {
+    const web = await webServer();
+    const hub = hubOf({ web: { url: web.url, protocol: "legacy" } });
+    await hub.start();
+    const add = hub.get("mcp__web__add");
+    web.sessions.has = () => false;
+    await assert.rejects(add.run({ n: 1 }, ctx()), /The MCP server web is unavailable: .*Session not found/);
+    assert.deepEqual(web.calls, []);
+  });
+
+  test("a call that found no connection says whether it can have run, and the next one connects again", async (t) => {
+    const web = await webServer();
+    const hub = hubOf({ web: { url: web.url, protocol: "legacy" } });
+    await hub.start();
+    const add = (n) => hub.get("mcp__web__add").run({ n }, ctx());
+    await assert.rejects(add("drop"), /may or may not have run\. Check before calling it again/);
+    assert.equal(hub.status()[0].state, "disconnected");
+    assert.ok(hub.status()[0].error);
+    assert.equal(await add(1), "1");
+    assert.equal(hub.status()[0].error, undefined);
+    const refused = Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect refused"), { code: "ECONNREFUSED" }) });
+    const fetch = t.mock.method(globalThis, "fetch", () => Promise.reject(refused));
+    await assert.rejects(add(2), /web failed \(connect refused\); the call did not reach it\. The next call connects again/);
+    assert.equal(hub.status()[0].state, "disconnected");
+    fetch.mock.restore();
+    assert.equal(await add(3), "3");
+    // A name with two addresses: an error for each, and none of its own.
+    const each = ["connect ECONNREFUSED ::1:1", "connect ECONNREFUSED 127.0.0.1:1"].map((m) =>
+      Object.assign(new Error(m), { code: "ECONNREFUSED", syscall: "connect" }),
+    );
+    const both = Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new AggregateError(each), { code: "ECONNREFUSED" }) });
+    const again = t.mock.method(globalThis, "fetch", () => Promise.reject(both));
+    await assert.rejects(add(4), /web failed \(connect ECONNREFUSED ::1:1\); the call did not reach it\./);
+    again.mock.restore();
+    assert.deepEqual(
+      web.calls.map(([, n]) => n),
+      ["drop", 1, 3],
+    );
+  });
+});
 
 describe("McpHub over stdio", () => {
   test("close stops every server even when a change listener throws", async () => {
