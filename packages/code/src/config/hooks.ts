@@ -190,9 +190,12 @@ export function hookHash(def: HookDef, projectDir: string): string {
   return sha256(files.length ? JSON.stringify([hook, files]) : hook);
 }
 
-/** Names a hook of the user's own by what it is, on or off; two that are the same have one name. */
+/** Names a hook of the user's own by what it is, on or off; two that are the same have one name, but not one of a project. */
 export const ownId = ({ event, matcher, command, shell, timeout, onFailure, name }: HookDef): string =>
-  createHash("sha256").update(JSON.stringify({ event, matcher, command, shell, timeout, onFailure, name })).digest("hex");
+  createHash("sha256")
+    .update(JSON.stringify({ source: "user", event, matcher, command, shell, timeout, onFailure, name }))
+    .digest("hex");
+
 
 /**
  * Approvals of a project's hooks ($PURE_HOME/hook-approvals.json) or MCP servers (mcp-approvals.json): hashes by

@@ -8,6 +8,8 @@ import { changeFile, textOf, versionOf } from "../common/change-file.js";
 /** Far more than the model is given of it. */
 const MAX_BYTES = 1024 * 1024;
 
+const tooLong = (file: string): boolean => (fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) > MAX_BYTES;
+
 export interface UserInstructions {
   file: string;
   /** Empty when there is no file. */
@@ -22,13 +24,13 @@ export interface UserInstructions {
  */
 export function readUserInstructions(home: string, userHome = os.homedir()): UserInstructions {
   const own = path.join(home, "AGENTS.md");
-  const says = (file: string) => !!textOf(file)?.trim();
+  const says = (file: string) => tooLong(file) || !!textOf(file)?.trim();
   const shared = path.join(userHome, ".agents", "AGENTS.md");
   const file = !says(own) && says(shared) ? shared : own;
+  if (tooLong(file)) throw new Error(`${file} is over 1 MiB: change it in an editor`);
   const text = textOf(file);
   if (text === undefined) return { file, text: "", version: null };
   const bytes = fs.readFileSync(file);
-  if (bytes.length > MAX_BYTES) throw new Error(`${file} is over 1 MiB: change it in an editor`);
   try {
     new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
@@ -40,6 +42,9 @@ export function readUserInstructions(home: string, userHome = os.homedir()): Use
 /** Put `text` in its place, when it still is what `version` names. Throws as readUserInstructions and changeFile do. */
 export function saveUserInstructions(home: string, text: string, version: string | null, userHome = os.homedir()): UserInstructions {
   if (Buffer.byteLength(text) > MAX_BYTES) throw new Error("not saved: the text is over 1 MiB");
-  changeFile(readUserInstructions(home, userHome).file, () => text, version);
+  const { file } = readUserInstructions(home, userHome);
+  // The byte order mark that some editors look for is no part of the text; it stays.
+  const mark = fs.existsSync(file) && fs.readFileSync(file, "utf8").startsWith("\ufeff") ? "\ufeff" : "";
+  changeFile(file, () => mark + text, version);
   return readUserInstructions(home, userHome);
 }
