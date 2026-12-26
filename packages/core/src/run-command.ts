@@ -15,12 +15,14 @@ const OUTPUT_KEPT = 10_000_000;
  * Long enough for a part of the command that ends after its shell: `cmd > >(sort)`, `(sleep 1; echo late) &`.
  */
 const QUIET_MS = 1_500;
+/** How long to wait for that at most: a server may never be quiet. */
+const LINGER_MS = 10_000;
 /** The same once the command was killed, and how long to wait at most when it is stopped after its shell has ended. */
 const LAST_WORDS_MS = 250;
 /** How long to wait for a command to be gone after it was killed. */
 const KILL_MS = 5_000;
 
-/** What the model is told of a background process that holds the outputs: it went quiet, or the wait for that was stopped. */
+/** What the model is told of a background process that holds the outputs: it was left alone, or the wait for that was stopped. */
 const LEFT_RUNNING = "(a background process that the command started is still running; what it prints from here on is not shown)";
 const CUT_OFF = "(stopped waiting: a background process that the command started still held its output, which is closed now)";
 
@@ -41,6 +43,8 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
     if (pid !== undefined) track(pid);
     let killed: string | undefined;
     let exited = false;
+    /** Stopped after the command had ended: its outputs are about to be closed. */
+    let closing = false;
     let done = false;
     const timers: NodeJS.Timeout[] = [];
 
@@ -91,9 +95,9 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
       child.stdout.destroy();
       child.stderr.destroy();
     };
-    /** Something still holds the outputs of a command that has ended, and is quiet. */
+    /** Something still holds the outputs of a command that has ended, and is quiet or has had its time. */
     const leave = () => {
-      if (done) return;
+      if (done || closing) return;
       if (killed) {
         close();
         return finish(child.exitCode);
@@ -118,9 +122,10 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
     };
 
     const stop = (why: string) => {
-      if (killed || done) return;
+      if (killed || closing || done) return;
       // After the command has ended its pid may be another process's, so nothing is killed by it: the outputs are closed.
       if (exited) {
+        closing = true;
         const giveUp = () => {
           close();
           finish(child.exitCode, CUT_OFF);
@@ -145,6 +150,7 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
       exited = true;
       if (pid !== undefined) running.delete(pid);
       waitForQuiet();
+      timers.push(setTimeout(leave, LINGER_MS));
     });
     child.on("error", (err) => finish(null, err.message));
     child.on("close", (code) => finish(code));
