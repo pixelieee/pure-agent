@@ -176,7 +176,7 @@ describe("--rpc mcp", () => {
       id,
       declaration: db,
     });
-    assert.deepEqual([one.web.state, one.web.transport, one.web.declaration], ["pending", "http", web]);
+    assert.deepEqual([one.web.state, one.web.transport, one.web.declaration, one.web.host], ["pending", "http", web, "docs.test"]);
     assert.equal(one.off.state, "off");
 
     // Nothing but an approval of what was shown starts it.

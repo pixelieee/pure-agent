@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, test } from "node:test";
 import { maskOf } from "../dist/mask.js";
 
 describe("maskOf()", () => {
   test("puts a mark in place of each value, the longer one first, and leaves the rest", () => {
-    const mask = maskOf({ command: "npx", args: ["-y", "serve", "abc-12", "abc-12345", "--url=https://h.test/a?t=q-9876"], env: { MODE: "fast" } });
+    const mask = maskOf({
+      command: "npx",
+      args: ["-y", "serve-it", "abc-12", "abc-12345", "--url=https://h.test/a?t=q-9876"],
+      env: { MODE: "fast" },
+    });
     assert.equal(
-      mask("server serve -y abc-12345 abc-12 q-9876 fast MODE npx"),
+      mask("server serve-it -y abc-12345 abc-12 q-9876 fast MODE npx"),
       "server <args[1]> -y <args[3]> <args[2]> <args[4] query> fast MODE npx",
     );
     assert.equal(maskOf({ command: "npx" })("npx: not found"), "npx: not found");
@@ -26,5 +33,31 @@ describe("maskOf()", () => {
     assert.equal(mask(`at ${url} with x$^(y)`), "at https://h.test/s/<url path>/mcp with <headers.A>");
     const db = maskOf({ command: "x", env: { DB: "postgres://root:p%40ss@h/d" } });
     assert.equal(db("root p@ss"), "<env.DB login> <env.DB login>");
+  });
+
+  test("a value that follows a name, in words, in JSON, or written as in a URL or a login", () => {
+    const key = "k3y/With+chars==";
+    const cases = [
+      ["args[1]", { args: ["-e", `GITHUB_TOKEN=${key}`] }],
+      ["args[1]", { args: ["--header", `X-Key: ${key}`] }],
+      ["args[0]", { args: [`/key:${key}`] }],
+      ["args[0]", { args: [`--env=A=${key}`] }],
+      ["env.HEADER", { env: { HEADER: `Bearer ${key}` } }],
+      ["env.CONFIG", { env: { CONFIG: JSON.stringify({ api: { key } }) } }],
+    ];
+    for (const [mark, config] of cases)
+      for (const text of [key, encodeURIComponent(key)]) assert.equal(maskOf({ command: "x", ...config })(`no: ${text}.`), `no: <${mark}>.`);
+    const login = maskOf({ url: "https://me:p%40ss@h.test/" });
+    assert.equal(login(`Basic ${Buffer.from("me:p@ss").toString("base64")}`), "Basic <url login>");
+  });
+
+  test("a plain word stays unless a name says that it is a key, and so does a path on this disk", () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "pure-mask-"));
+    mkdirSync(path.join(cwd, "data"));
+    const args = ["read", cwd, "./data", `--root=${cwd}`, "--password", "swordfish"];
+    const mask = maskOf({ command: "x", args, env: { NODE_ENV: "production", APP_SECRET: "salmon" } }, cwd);
+    const text = `cannot read ${cwd} or ./data in production`;
+    assert.equal(mask(text), text);
+    assert.equal(mask("swordfish salmon"), "<args[5]> <env.APP_SECRET>");
   });
 });

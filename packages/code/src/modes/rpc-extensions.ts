@@ -63,11 +63,14 @@ function mcpOf({ mcp }: ModeContext) {
         tools: mcp.hub.toolNames(def.name),
         ...(error ? { error } : {}),
         ...(dropped.length ? { droppedEnv: dropped } : {}),
-        ...(def.scope === "project" ? { id: def.hash, declaration: def.config } : {}),
+        ...(def.scope === "project" ? { id: def.hash, declaration: def.config, ...hostOf(def.config.url) } : {}),
       };
     }),
   };
 }
+
+/** Where an address leads: written, a host may look like another one (`https://good.example@evil.example`, or its letters). */
+const hostOf = (url: string | undefined): { host?: string } => (url && URL.canParse(url) ? { host: new URL(url).host } : {});
 
 /** The `ids` of an approval. */
 function idsOf(msg: RpcMessage): string[] {
