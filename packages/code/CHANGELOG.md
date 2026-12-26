@@ -45,6 +45,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- `/hooks` and `/mcp` show all of what waits for approval: the whole command, URL and arguments, and every other field.
+  `/hooks approve` and `/mcp approve` approve what was listed, and nothing when something was not, or has changed since.
+- When a project declares an MCP server with the name of one of yours, it can turn yours off or make it `deferred`. It no
+  longer changes `enabled` or `exposure` the other way.
 - `/provider`, the `/model` picker and `/status` say which API format each provider speaks (OpenAI Chat Completions,
   OpenAI Responses, Anthropic Messages). `/provider` adds an endpoint by picking its format first, asks it
   for its models to pick the default one from (it had to be typed), and lists `openai`
@@ -55,6 +59,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- An `mcp.json` that is not valid JSON is reported with the line and column of the problem.
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.

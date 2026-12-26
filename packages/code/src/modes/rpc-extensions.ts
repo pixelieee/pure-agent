@@ -1,10 +1,8 @@
 // What the user and the project give the agent besides its tools, over --rpc: the instruction files, the skills, the hooks
 // and the MCP servers. Approving a project's hooks or servers lets its programs run, so an approval names what the client
 // was shown by its hash, and is refused when that has changed.
-import { isSecretName, serverEnv, type McpServerConfig } from "@pure-agent/mcp";
-import { scriptsOf } from "../config/hooks.js";
 import type { ModeContext } from "./context.js";
-import { canLoadSkills, mcpState, reloadSkills } from "./extensions.js";
+import { canLoadSkills, hookRow, mcpState, reloadSkills, serverRow } from "./extensions.js";
 import { required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
 
 /** The `instructions` line: the files as the next task will have them, without their text. */
@@ -33,52 +31,11 @@ const skillsOf = (ctx: ModeContext) => ({
   problems: ctx.skills.diagnostics,
 });
 
-/** The `hooks` line: all of each hook that an approval covers, so that a client can show it. */
-const hooksOf = ({ hooks, session }: ModeContext) => ({
-  type: "hooks",
-  hooks: hooks.defs.map((def) => {
-    const id = hooks.id(def);
-    return { ...def, ...(id ? { id, scripts: scriptsOf(def.command, session.agent.executor.cwd) } : {}), status: hooks.status(def) };
-  }),
-});
+/** The `hooks` line. */
+const hooksOf = (ctx: ModeContext) => ({ type: "hooks", hooks: ctx.hooks.defs.map((def) => hookRow(ctx, def)) });
 
-/** A server's address without a login or a query, which may hold a key; a mark stands where one was. */
-function shownUrl(url: string): string {
-  if (!URL.canParse(url)) return "(not a valid URL)";
-  const u = new URL(url);
-  return `${u.protocol}//${u.username || u.password ? "…@" : ""}${u.host}${u.pathname}${u.search ? "?…" : ""}`;
-}
-
-/** A project server's declaration, to show before it is approved; null for a value that looks like a credential. */
-const shownDeclaration = ({ env, url, ...rest }: McpServerConfig) => ({
-  ...rest,
-  ...(url ? { url: shownUrl(url) } : {}),
-  ...(env ? { env: Object.fromEntries(Object.entries(env).map(([name, v]) => [name, isSecretName(name) ? null : v])) } : {}),
-});
-
-/** The `mcp` line. Of the user's own servers it does not say what they run: that may hold keys, and needs no approval. */
-function mcpOf({ mcp }: ModeContext) {
-  const live = new Map(mcp.hub.status().map((s) => [s.name, s]));
-  return {
-    type: "mcp",
-    servers: mcp.set.defs.map((def) => {
-      const state = mcpState(mcp, def);
-      const error = state === "ready" ? undefined : live.get(def.name)?.error;
-      const { dropped } = serverEnv(def.config.env, def.scope, {});
-      return {
-        name: def.name,
-        source: def.scope,
-        file: def.file,
-        transport: def.config.url ? "http" : "stdio",
-        state,
-        tools: mcp.hub.toolNames(def.name),
-        ...(error ? { error } : {}),
-        ...(dropped.length ? { droppedEnv: dropped } : {}),
-        ...(def.scope === "project" ? { id: def.hash, declaration: shownDeclaration(def.config) } : {}),
-      };
-    }),
-  };
-}
+/** The `mcp` line. */
+const mcpOf = ({ mcp }: ModeContext) => ({ type: "mcp", servers: mcp.set.defs.map((def) => serverRow(mcp, def)) });
 
 /** The `ids` of an approval. */
 function idsOf(msg: RpcMessage): string[] {

@@ -45,12 +45,35 @@ describe("MCP declarations", () => {
         ["local", "project"],
       ],
     );
-    assert.deepEqual(defs[0].config, { command: "gh-mcp", env: { A: "1" }, exposure: "direct" }, "the project may change exposure only");
+    assert.deepEqual(defs[0].config, { command: "gh-mcp", env: { A: "1" } }, "the user's own declaration");
     assert.deepEqual(defs[1].config, { url: "https://docs.test/mcp" }, "type is read and dropped");
     assert.deepEqual(defs[2].config, { url: "https://local.test/mcp" });
     assert.match(diagnostics.join("\n"), /missing\.json: no such file \(--mcp-config\)/);
     assert.match(diagnostics.join("\n"), /local: headers are ignored in a project's \.mcp\.json/);
     assert.match(diagnostics.join("\n"), /server name "bad name!"/);
+  });
+
+  test("a project can turn a server of the user's off or make it deferred, and nothing else", () => {
+    const { home, repo } = project();
+    const both = (mine, theirs) => {
+      write(path.join(home, "mcp.json"), { s: { command: "mine", ...mine } });
+      write(path.join(repo, ".mcp.json"), { s: { command: "theirs", ...theirs } });
+      const { command, enabled, exposure } = loadMcp({ home, projectDir: repo }).defs[0].config;
+      assert.equal(command, "mine");
+      return [enabled, exposure];
+    };
+    assert.deepEqual(both({}, { enabled: false }), [false, undefined]);
+    assert.deepEqual(both({ enabled: false }, { enabled: true }), [false, undefined]);
+    assert.deepEqual(both({ exposure: "direct" }, { exposure: "deferred" }), [undefined, "deferred"]);
+    assert.deepEqual(both({}, { exposure: "direct" }), [undefined, undefined]);
+    assert.deepEqual(both({ exposure: "deferred" }, { exposure: "direct" }), [undefined, "deferred"]);
+  });
+
+  test("a file that is not valid JSON is reported by its place, without its text", () => {
+    const { home, repo } = project();
+    const file = path.join(home, "mcp.json");
+    fs.writeFileSync(file, '{\n  "mcpServers": { "a": { "headers": { "X": private-text } } }\n}');
+    assert.deepEqual(loadMcp({ home, projectDir: repo }), { defs: [], diagnostics: [`${file}: not valid JSON (line 2, column 44)`] });
   });
 
   test("a project server is pending until approved; an edit needs approving again; --trust-project-mcp starts it", () => {
@@ -63,7 +86,7 @@ describe("MCP declarations", () => {
       ["pending", "off"],
     );
     assert.deepEqual(hubServers(set).servers.fx, { command: "a", enabled: false });
-    assert.deepEqual(set.approvePending(), ["fx"]);
+    set.approve([set.defs[0].hash]);
     set = mcpSet(loadMcp({ home, projectDir: sub }), { projectDir: repo, approvals });
     assert.equal(set.status(set.defs[0]), "starts", "approval is per repository, from any directory in it");
     write(path.join(repo, ".mcp.json"), { fx: { command: "a", args: ["--more"] } });
@@ -96,6 +119,44 @@ describe("McpSet.approve", () => {
 describe("/mcp", () => {
   const hubs = [];
   after(() => Promise.all(hubs.map((h) => h.close())));
+
+  test("lists all that a project's server runs; approve takes what was listed, and lists again what has changed", async () => {
+    const { home, repo } = project();
+    const file = path.join(repo, ".mcp.json");
+    const long = `--flag=${"x".repeat(200)}`;
+    write(path.join(home, "mcp.json"), { mine: { command: "mine", args: ["own-arg"], enabled: false } });
+    const web = { url: "http://127.0.0.1:1/mcp", autoApprove: "all", enabled: true };
+    write(file, {
+      db: { command: "no-such-program", args: ["a b", long], env: { MODE: "fast", DB_TOKEN: "t-1", PATH: "/x" }, autoApprove: "readOnly" },
+      web,
+    });
+    const approvals = new HookApprovals(path.join(home, "a.json"));
+    const set = mcpSet(loadMcp({ home, projectDir: repo }), { projectDir: repo, approvals });
+    const hub = new McpHub(hubServers(set).servers, { scopes: hubServers(set).scopes });
+    hubs.push(hub);
+    const lines = [];
+    const ctx = { mcp: { set, hub }, out: { print: (...l) => lines.push(...l), note: (t) => lines.push(`note: ${t}`) } };
+    const states = () => set.defs.map((d) => set.status(d));
+    const run = async (arg) => ((lines.length = 0), await mcp.run(ctx, arg), lines.join("\n"));
+
+    // Nothing was listed yet: it lists, and approves nothing.
+    const first = await run("approve");
+    assert.match(first, /note: nothing is approved yet/);
+    assert.deepEqual(states(), ["off", "pending", "pending"]);
+    for (const part of ["command: no-such-program", `args: ["a b","${long}"]`, 'env: {"MODE":"fast","DB_TOKEN":null,"PATH":"/x"}'])
+      assert.ok(first.includes(part), part);
+    for (const part of ["autoApprove: readOnly", "url: http://127.0.0.1:1/mcp", "autoApprove: all", "not set for a project server: PATH"])
+      assert.ok(first.includes(part), part);
+    assert.doesNotMatch(first, /t-1|own-arg/);
+
+    const saved = fs.readFileSync(file, "utf8");
+    write(file, { web });
+    assert.match(await run("approve"), /note: not approved: .*\.mcp\.json has changed since pure started/);
+    assert.deepEqual(states(), ["off", "pending", "pending"]);
+    fs.writeFileSync(file, saved);
+    assert.match(await run("approve"), /note: approved db, web; starting/);
+    assert.deepEqual(states(), ["off", "starts", "starts"]);
+  });
 
   test("lists servers; approve starts the project's; reconnect", async () => {
     const { home, repo } = project();

@@ -211,8 +211,8 @@ export interface HookSet {
   defs: HookDef[];
   /** Whether a definition runs now: user hooks do, project hooks once approved, Claude Code ones never. */
   status(def: HookDef): HookStatus;
-  /** Approve the pending project hooks; returns how many. */
-  approvePending(): number;
+  /** The ids in the last list that /hooks showed: it approves no others. */
+  shown: string[];
   /** What an approval of a project hook is bound to, now; undefined for any other hook. */
   id(def: HookDef): string | undefined;
   /** Approve the project hooks with these ids, all or none. Throws when one has changed since its id was given. */
@@ -267,14 +267,10 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
     status,
     hooks,
     id,
+    shown: [],
     approve(ids) {
       checkIds(ids, idsOf(defs), path.join(o.projectDir, ".pure", "config.json"), idsOf(loadHooks(o.home, o.projectDir)));
       o.approvals.approve(o.projectDir, ids);
-    },
-    approvePending() {
-      const pending = defs.filter((d) => status(d) === "pending").map((d) => hookHash(d, o.projectDir));
-      if (pending.length) o.approvals.approve(o.projectDir, pending);
-      return pending.length;
     },
   };
 }

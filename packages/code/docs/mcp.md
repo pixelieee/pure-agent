@@ -14,7 +14,9 @@ are declared in Claude Code's `mcpServers` format.
 An approval is bound to a hash of the server's declaration: editing it in `.mcp.json` makes it wait for
 approval again. Approvals are kept in `~/.pure/mcp-approvals.json`, by repository. When project servers wait,
 pure says so when it starts. If a project declares a server with the same name as one of yours, yours is used;
-the project can only turn it off (`"enabled": false`) or change its `exposure`.
+the project can only turn it off (`"enabled": false`) or make it `"exposure": "deferred"`.
+
+A file that is not valid JSON starts nothing; pure says so when it starts, and `/mcp` too, with the line and column.
 
 ```json
 {
@@ -79,8 +81,8 @@ agent files without `tools:` get the same ones as the main agent.
 
 | | |
 |---|---|
-| `/mcp` | The servers: state, tool count, errors, and which wait for approval |
-| `/mcp approve` | Approve this project's waiting servers and start them. Over [`--rpc`](json-and-rpc.md#requests): `mcp`, `approve_mcp`, `reconnect_mcp` |
+| `/mcp` | The servers: state, tool count, errors, and which wait for approval, each of those with its whole declaration. A login or a query in a URL, and the value of a variable named like a credential, are marked and not shown |
+| `/mcp approve` | Approve the waiting servers that `/mcp` listed and start them. If one was not listed yet, it lists them and approves none; if `.mcp.json` has changed since pure started, it approves none. Over [`--rpc`](json-and-rpc.md#requests): `mcp`, `approve_mcp`, `reconnect_mcp` |
 | `/mcp reconnect <name>` | Connect a server again |
 | `--mcp-config <file>` | Also start the servers in this file |
 | `--no-mcp` | Start no servers |

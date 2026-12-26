@@ -68,7 +68,7 @@ packages/code/src/
 ├─ cli/args.ts        argument parsing and validation, --help text
 ├─ common/            terminal-text.ts (colours, control characters made visible), json-lines.ts, blocks.ts,
 │                     replace-file.ts (a file is written whole or not at all), quoted.ts (a model's words in a
-│                     notice)
+│                     notice), json-problem.ts (where a text stops being JSON)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
 │                     hooks.ts, mcp.ts, skills.ts, paths.ts
@@ -82,7 +82,7 @@ packages/code/src/
 │                     completion, parsing a line), types.ts, shared.ts, format.ts
 └─ modes/
    ├─ context.ts      ModeContext: what the modes share, including the approval each mode sets
-   ├─ extensions.ts   the skills and MCP servers, for the slash commands and --rpc
+   ├─ extensions.ts   the skills, hooks and MCP servers, for the slash commands and --rpc
    ├─ task.ts         one task with a mode's output; errors.ts: describeError; render.ts: plain output;
    │                  swarm-table.ts: what each worker used
    ├─ permission-mode.ts  what each permission mode runs, asks or refuses (TUI and --rpc)
