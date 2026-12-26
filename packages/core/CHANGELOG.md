@@ -31,6 +31,12 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   both forms. Measured on seven real fixes with the same model, pure took 49 turns that only continued the previous
   turn's single edit of the same file; pi, whose edit takes several replacements, took 1.
 
+### Fixed
+
+- A lasting failure is no longer retried by the provider and by the agent loop on top: the provider's retries
+  (`ProviderError.retries`, `timeouts`) count towards the loop's ten. A connection that keeps dropping takes 11 requests instead of
+  44, and an endpoint that never answers 3 instead of 12, each of which waits a minute or two.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

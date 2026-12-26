@@ -66,17 +66,29 @@ end_turn, 11 output tokens
 | `AnthropicProvider` | Anthropic Messages. Options: `client` (an `Anthropic` instance), `compat` (send only standard fields, for Anthropic-compatible endpoints) |
 | `ResponsesProvider` | OpenAI Responses. Options: `apiKey`, `baseURL`, `name`, plus the HTTP options |
 | `ChatProvider` | Chat Completions. Options: `baseURL`, `apiKey`, `name`, `reasoningEffort`, plus the HTTP options |
-| `HttpOptions` | `maxRetries` (3), `retryBaseMs` (500), `idleTimeoutMs` (no response or a pause in the stream: 60 s for api.openai.com, else 120 s), `connectTimeoutMs` (30 s), `headers` |
-| `ProviderError` | A failed call: `provider`, `status`, `code`. Its message never contains the base URL |
+| `HttpOptions` | `maxRetries` (see below), `retryBaseMs` (500), `idleTimeoutMs` (no response or a pause in the stream: 60 s for api.openai.com, else 120 s), `connectTimeoutMs` (30 s), `headers` |
+| `ProviderError` | A failed call: `provider`, `status`, `code`, `retryable`, `retries`, `timeouts`. Its message never contains the base URL |
 | `ContextOverflowError` | A `ProviderError` for a request larger than the context window, from every provider; `tokens` and `limit` when the API gave them. `isContextOverflow(err)` tests for it |
 | `overflowOf(provider, status, message, code?)` | The overflow error for an API error's text and code, or `undefined`: for a provider of your own |
 | `estimateTokens(text \| blocks)`, `estimateMessages(messages)` | A token estimate with no tokenizer: one per CJK character, UTF-8 bytes / 4 for other text, 1,600 per image |
 | `useEnvProxy(env)` | Route requests through `HTTPS_PROXY` / `HTTP_PROXY` (Node 24+). Process-wide: for applications to call |
 | `toChatMessages`, `toResponsesInput`, `anthropicFailure` | The adapters' conversions, exported for tests and other front ends |
 
-Every adapter retries a failed connection or a 408, 409, 429 or 5xx response before anything has streamed,
-and reports each retry as a `retry` event. An adapter retries nothing after output
-starts: it throws a `retryable` error, and the agent loop in `@pure-agent/core` sends the turn again.
+Until a response is accepted, the adapter retries. The OpenAI-style adapters report each retry as a `retry` event;
+the Anthropic SDK retries by its own rules (twice by default). After that an adapter retries nothing: it throws a
+`retryable` error, and the agent loop in `@pure-agent/core` sends the turn again. Default limits per request:
+
+| Failure | Retries | Wait before each |
+|---|---|---|
+| The connection dropped, the system's own connect timeout, or a name lookup that may work later | 10 | 0.5 s, doubling to 8 s, with jitter: about 40 s in all |
+| 408, 409, 429 or 5xx | 3 | The same, or what `Retry-After` says; over a minute is not retried |
+| The host refused, was not found, or took over `connectTimeoutMs` | 3 | The same |
+| No answer within `idleTimeoutMs` | 2 | The same |
+| Any mix | 10 | |
+
+`maxRetries` replaces the 10 and the 3; the 2 only gets smaller. By default `listModels` stops after 3, as someone is
+waiting for it. A `retryable` error says how many were made (`retries`, and in `timeouts` those after no answer), and
+the agent loop takes them off its own, so one lasting failure is not retried by both.
 
 ### Registry and catalog
 
@@ -97,7 +109,7 @@ starts: it throws a `retryable` error, and the agent loop in `@pure-agent/core` 
 Implement `Provider`: turn `request.messages` (Anthropic Messages format) into your API's request, stream
 `text` and `thinking` deltas through `ctx.emit`, honour `ctx.signal`, and resolve with a `ModelMessage`
 whose `content` holds `text`, `thinking` and `tool_use` blocks. Throw an error with `retryable: true` to
-make the loop retry the turn.
+make the loop retry the turn, and set `retries` on it if you already sent the request again yourself.
 
 ## Documentation
 
