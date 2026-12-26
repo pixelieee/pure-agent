@@ -20,6 +20,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `mcp` of `--rpc` has what your own servers run, with only the names of their `env` and `headers`, and what is wrong in the
   files.
 - `--rpc` tells how each MCP server is, at the start and at every change, in `mcp_state` lines.
+- Your own agents (`~/.pure/agents/*.md`) can have a `model`, with its provider, and an `effort`, for sub-agents and for a
+  swarm's workers. In a project's agent files both are ignored with a warning; before, such a file was skipped.
+- The `agents` setting (user file only) gives a built-in agent, or one of your own, a `model` and an `effort` by name.
 - `--rpc` clients can compact the conversation, as `/compact` does: `compact`, with an optional `focus`.
 - `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own
   beside it, and `save_settings` changes single fields of `~/.pure/config.json`. It takes only values that pure starts with.
@@ -118,6 +121,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- An agent's file that can't be read is skipped with a warning.
 - Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.
 - A saved provider that can't be used, as its key is not set or its name is unknown, is said so at the start. `/status` says
   `settings` when the saved provider was chosen, not `PURE_PROVIDER`.
@@ -132,6 +136,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A command that prints without end (`yes`) no longer crashes pure after a few seconds. The live output of a command, also in
   `--json` and `--rpc`, stops after a million characters.
 - The error of an MCP server has marks such as `<args[1]>` in place of the values that its declaration gives.
+- `server &` in a command no longer holds the task up until the timeout, two minutes by default. The server
+  keeps running while pure does; once pure has ended, it ends at the next line that it prints, unless its output goes to a file.
 - A server that is busy or fails for a moment no longer ends the task on OpenAI-style endpoints: pure sends the turn again also when the error comes inside the stream, and up to 10 times instead of 3 (about 40 seconds).
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
