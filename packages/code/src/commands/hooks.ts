@@ -14,15 +14,16 @@ function list(ctx: CommandContext): void {
   if (!set.defs.length) return out.print(c.gray("no hooks · add them to ~/.pure/config.json or .pure/config.json (Claude Code's format)"));
   let shownFile = "";
   const rows = set.defs.map((d) => hookRow(ctx, d));
-  for (const { source, file, event, status, id: _, ...rest } of rows) {
+  for (const { source, file, event, status, id, ...rest } of rows) {
     if (file !== shownFile) {
       shownFile = file;
       out.print(c.gray(`${tilde(file)}${source === "claude" ? " · Claude Code's hooks are listed, never run here" : ""}`));
     }
     out.print(`  ${event.padEnd(18)} ${STATUS[status](LABEL[status])}`);
-    const none = "scripts" in rest && !rest.scripts?.length;
+    const none = source === "project" && !rest.scripts?.length;
     details(out, none ? { ...rest, scripts: undefined } : rest);
-    if (none) out.print(c.gray("    names no file of the project: a later change to what it runs is not noticed"));
+    if (none && id) out.print(c.gray("    names no file of the project: a later change to what it runs is not noticed"));
+    if (none && !id) out.print(c.yellow("    names too much to check by now, so it can't be approved"));
   }
   set.shown = rows.flatMap((r) => (r.status === "pending" && r.id) || []);
   if (rows.some((r) => r.status === "pending"))

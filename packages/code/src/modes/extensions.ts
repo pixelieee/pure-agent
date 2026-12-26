@@ -14,7 +14,7 @@ export function reloadSkills({ skills, session }: Pick<ModeContext, "session" | 
   session.setSkills(skills.skills);
 }
 
-/** A hook with all that an approval covers, to show it: `id` and `scripts` are there for a project's. */
+/** A hook with all that an approval covers, to show it: `id` and `scripts` are there for a project's, but for one with too much to check. */
 export function hookRow({ hooks, session }: Pick<ModeContext, "hooks" | "session">, def: HookDef) {
   const id = hooks.id(def);
   const scripts = id && hooks.covers(def).map((file) => path.resolve(session.agent.executor.cwd, file));

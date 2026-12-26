@@ -2,7 +2,7 @@
 import type { McpScope } from "./config.js";
 
 /** Names that look like credentials: not passed on unless a declaration sets them itself. */
-const SECRET = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|AUTH|COOKIE/i;
+const SECRET = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|AUTH|COOKIE/i;
 
 /** Whether a variable's name looks like a credential's. */
 export const isSecretName = (name: string): boolean => SECRET.test(name);

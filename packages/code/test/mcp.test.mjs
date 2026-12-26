@@ -253,7 +253,7 @@ describe("/mcp", () => {
     await mcp.run(ctx, "");
     const text = lines.join("\n");
     assert.match(text, /mine\s+stdio\s+9 tools/);
-    assert.match(text, /theirs\s+stdio\s+not approved\n(?:    \w+: .*\n)*    cwd: /);
+    assert.match(text, /theirs\s+stdio\s+not approved\n(?: {4}\w+: .*\n)* {4}cwd: /);
     assert.match(text, /\/mcp approve starts the project's servers/);
     lines.length = 0;
     await mcp.run(ctx, "approve");

@@ -215,7 +215,7 @@ export interface HookSet {
   shown: string[];
   /** The files an approval of this hook covers, relative to the project: an edit to another one is not noticed. */
   covers(def: HookDef): string[];
-  /** What an approval of a project hook is bound to, now; undefined for any other hook. */
+  /** What an approval of a project hook is bound to, now; undefined for any other hook, and for one with too much to check. */
   id(def: HookDef): string | undefined;
   /** Approve the project hooks with these ids, all or none. Throws when one has changed since its id was given. */
   approve(ids: string[]): void;
@@ -262,7 +262,7 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
         },
       };
     });
-  const id = (def: HookDef) => (def.source === "project" ? hookHash(def, o.projectDir) : undefined);
+  const id = (def: HookDef) => (def.source === "project" && filesOf(def.command, o.projectDir) ? hookHash(def, o.projectDir) : undefined);
   const idsOf = (list: HookDef[]) => list.flatMap((d) => id(d) ?? []);
   return {
     defs,
