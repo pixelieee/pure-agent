@@ -1,0 +1,71 @@
+// Replacing a file's content as a whole: a process that is killed on the way leaves the old file, never half of the new one.
+import fs from "node:fs";
+import path from "node:path";
+
+/** The disk can't take the data: writing in place would cost the old content and fail too. */
+const DISK = new Set(["ENOSPC", "EDQUOT", "EIO"]);
+
+export interface ReplaceOptions {
+  /** Mode of a new file (POSIX); one that exists keeps its own, and its owner. */
+  mode?: number;
+  /**
+   * When the file can't be replaced (on Windows another program has it open; a folder that takes no new files): write
+   * over it in place instead of throwing. Not when the disk is full or failing.
+   */
+  orInPlace?: boolean;
+}
+
+/**
+ * Write `data` beside `file`, flush it to the disk and move it into place. A link stays a link: its target is
+ * replaced. Something that is not a regular file (/dev/null), or a link to nothing, is written to directly. A file
+ * that may not be written is not replaced either. Throws the file system's error; the old content is then untouched,
+ * unless it was being written in place.
+ */
+export function replaceFile(file: string, data: Uint8Array, opts: ReplaceOptions = {}): void {
+  let target = file;
+  let old: fs.Stats | undefined;
+  try {
+    target = fs.realpathSync.native(file);
+    old = fs.statSync(target);
+  } catch {
+    old = fs.lstatSync(file, { throwIfNoEntry: false }); // a link to nothing; else a new file
+  }
+  if (old && !old.isFile()) return fs.writeFileSync(file, data);
+  const mode = old ? old.mode & 0o777 : opts.mode;
+  const tmp = `${target}.${process.pid}.tmp`;
+  let made = false;
+  try {
+    if (old) fs.accessSync(target, fs.constants.W_OK);
+    fs.rmSync(tmp, { force: true }); // an earlier process with this id left it, with a mode of its own
+    const fd = fs.openSync(tmp, "wx", mode); // never readable by more people than the file
+    made = true;
+    try {
+      if (old && process.platform !== "win32") {
+        const now = fs.fstatSync(fd);
+        if (now.uid !== old.uid || now.gid !== old.gid) fs.fchownSync(fd, old.uid, old.gid); // else the file changes hands
+        fs.fchmodSync(fd, mode!); // what the umask took away
+      }
+      fs.writeFileSync(fd, data);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, target);
+  } catch (err) {
+    if (made) fs.rmSync(tmp, { force: true });
+    if (!opts.orInPlace || DISK.has((err as NodeJS.ErrnoException).code ?? "")) throw err;
+    fs.writeFileSync(target, data, { mode: opts.mode });
+  }
+}
+
+/** Remove what processes killed in the middle of replaceFile() left in `dir`: temporary files over ten minutes old. */
+export function sweepTemporary(dir: string): void {
+  for (const name of fs.readdirSync(dir).filter((n) => /\.\d+\.tmp$/.test(n))) {
+    const file = path.join(dir, name);
+    try {
+      if (Date.now() - fs.statSync(file).mtimeMs > 600_000) fs.rmSync(file, { force: true });
+    } catch {
+      // Gone already, or in use: the next sweep.
+    }
+  }
+}

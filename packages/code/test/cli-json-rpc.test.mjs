@@ -251,7 +251,8 @@ describe("cli: --json and --rpc", () => {
     const seed = [{ type: "user", content: "first turn" }];
     store.save(original, seed, "x", 1);
     api.reply = () => {
-      store.save(original, [...seed, { type: "user", content: "other window" }], "x", 1);
+      // The other window opened the session after this run had saved its prompt.
+      store.save(original, [...store.load(original), { type: "user", content: "other window" }], "x", 1);
       return { text: "forked answer" };
     };
     const run = await jsonRun(["-C", cwd, "--resume", original, "new turn"]);

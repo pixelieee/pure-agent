@@ -1,4 +1,4 @@
-// One task on the session's agent, its events handed to the mode's output; saved when it ends.
+// One task on the session's agent, its events handed to the mode's output; saved as it goes and when it ends.
 import type { Envelope, RunResult, StopReason } from "@pure-agent/core";
 import type { ModeContext } from "./context.js";
 import { describeError, isTransient } from "./errors.js";

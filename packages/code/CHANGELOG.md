@@ -48,6 +48,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   Where the environment still wins (`OPENAI_API_KEY`), `/provider` says so.
 - An approval or a question that comes up while you type no longer takes those keys as its answer: it waits until the
   keyboard has rested for half a second.
+- A conversation is saved at each step of a task, not only when the task ends: if pure is killed or its terminal is
+  closed, `pure -c` goes on from the last complete step. Before, the whole task was lost.
+- A save that is cut short no longer damages the conversation: the log is written to a file beside it, which then takes
+  its place. A log whose end is missing can be continued; it could not be read, or was sent with a call left open.
 - Quitting in the middle of a task saves the conversation; what the task had done was lost.
 - The plain prompt's slash menu shows every command again; it had cut `/exit` off.
 - `--rpc` ends an input line at `\n` only, and `--json` and `--rpc` escape U+2028 and U+2029 in their output. Before,

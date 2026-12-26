@@ -20,7 +20,7 @@ import {
   type Provider,
   type ProviderName,
 } from "@pure-agent/ai";
-import { agentsMd, checkSchema, defaultSystemPrompt, fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
+import { agentsMd, checkSchema, defaultSystemPrompt, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
 import {
   allowsProtected,
   HELP,
@@ -55,6 +55,7 @@ import { runPrint } from "./modes/print.js";
 import { PrettyRenderer } from "./modes/render.js";
 import { runRpc } from "./modes/rpc.js";
 import { AgentSession } from "./session/agent-session.js";
+import { cutNotice, readLog } from "./session/saved-log.js";
 import { SessionStore } from "./session/store.js";
 import { Swarm } from "./session/swarm.js";
 import { swarmTools } from "./session/swarm-tools.js";
@@ -156,7 +157,7 @@ const outputSchema = (() => {
 let log: LogEvent[] | undefined;
 if (opt.session && fs.existsSync(opt.session)) {
   try {
-    log = fromJSONL(fs.readFileSync(opt.session, "utf8"));
+    log = readLog(fs.readFileSync(opt.session, "utf8"), () => warn(cutNotice(opt.session!)));
   } catch {
     fail(`${opt.session} is not a valid session log`);
   }
@@ -174,7 +175,7 @@ if (!opt.session && (opt.continue || opt.resume)) {
       opt.resume ? `no saved session "${opt.resume}" for this directory (pure -c continues the latest)` : "no saved session for this directory yet",
     );
   try {
-    log = store.load(meta.id);
+    log = store.load(meta.id, () => warn(cutNotice(`session ${meta.id}`)));
   } catch {
     fail(`session ${meta.id} cannot be read`);
   }
