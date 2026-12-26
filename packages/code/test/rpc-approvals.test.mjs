@@ -59,7 +59,7 @@ describe("--rpc approvals", () => {
       const id = await wait(mode, tool);
       c.send({ type: "approve", id, allow: false, reason: `no in ${mode}` });
       await ended();
-      assert.equal(result().output, `no in ${mode}`);
+      assert.equal(result().output, `The user refused this call, so it did not run. Their reason: no in ${mode}`);
     }
     await c.close();
   });
