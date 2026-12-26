@@ -1,4 +1,5 @@
 // Replacing a file's content as a whole: a process that is killed on the way leaves the old file, never half of the new one.
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -35,15 +36,15 @@ export function replaceFile(file: string, data: Uint8Array, opts: ReplaceOptions
   const still = opts.still ?? (() => true);
   if (old && !old.isFile()) {
     if (!still()) return false;
-    fs.writeFileSync(file, data);
+    fs.writeFileSync(file, data, { mode: opts.mode });
     return true;
   }
   const mode = old ? old.mode & 0o777 : opts.mode;
-  const tmp = `${target}.${process.pid}.tmp`;
+  // The pid alone would not do: in two containers with one folder it may be the same.
+  const tmp = `${target}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
   let made = false;
   try {
     if (old) fs.accessSync(target, fs.constants.W_OK);
-    fs.rmSync(tmp, { force: true }); // an earlier process with this id left it, with a mode of its own
     const fd = fs.openSync(tmp, "wx", mode); // never readable by more people than the file
     made = true;
     try {
@@ -71,9 +72,18 @@ export function replaceFile(file: string, data: Uint8Array, opts: ReplaceOptions
   return true;
 }
 
-/** Remove what processes killed in the middle of replaceFile() left in `dir`: temporary files over ten minutes old. */
-export function sweepTemporary(dir: string): void {
-  for (const name of fs.readdirSync(dir).filter((n) => /\.\d+\.tmp$/.test(n))) {
+/**
+ * Remove what processes killed in the middle of replaceFile() left in `dir`: temporary files over ten minutes old, of all
+ * files or of the one named `of`. Does not throw.
+ */
+export function sweepTemporary(dir: string, of = ""): void {
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(dir).filter((n) => n.startsWith(of && `${of}.`) && /\.\d+(-[\da-f]+)?\.tmp$/.test(n));
+  } catch {
+    // No folder yet, or one that can't be listed.
+  }
+  for (const name of names) {
     const file = path.join(dir, name);
     try {
       if (Date.now() - fs.statSync(file).mtimeMs > 600_000) fs.rmSync(file, { force: true });
