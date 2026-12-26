@@ -171,7 +171,8 @@ describe("--rpc settings", () => {
       [{ shell: " " }, /^bad value for "shell"$/],
       [{ effort: "huge" }, /^effort in the config file must be one of/],
       [{ shell: path.join("tools", "bash") }, /^"shell" is a full path/],
-      [{ shell: path.join(tmp(), "bash") }, /^"shell": there is no file/],
+      [{ shell: path.join(tmp(), "bash") }, /^"shell": there is no program at /],
+      [{ shell: "no-such-shell" }, /^"shell": there is no program no-such-shell on PATH$/],
       [{ repeatGuard: { notices: [5, 3] } }, /ascending order/],
       [{ hooks: {} }, /^no setting "hooks" to save here/],
       [{ providers: {} }, /^no setting "providers" to save here/],
@@ -275,7 +276,10 @@ describe("--rpc settings", () => {
   test("a damaged file is reported, and never written over", async () => {
     for (const text of ['{"model":"claude-u",', "[]", ""]) {
       const { c, file, save } = await open({ user: text });
-      assert.match((await c.ask({ type: "settings" })).problems.join(), /config\.json (is not valid JSON|should hold a JSON object); it is ignored/);
+      assert.match(
+        (await c.ask({ type: "settings" })).problems.join(),
+        /config\.json (is not valid JSON \(line 1, column \d+\)|should hold a JSON object); it is ignored/,
+      );
       const { type, message } = await save({ mode: "plan" });
       assert.equal(type, "error");
       assert.match(message, /config\.json does not hold a JSON object; nothing was saved/);

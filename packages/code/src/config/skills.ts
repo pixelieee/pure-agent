@@ -41,8 +41,23 @@ const unquote = (v: string) => {
   return t;
 };
 
+const QUOTED = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:\s+#.*)?$/;
+
+/** The value on these lines, without quotes and comments. A `#` between quotes is text. */
+function scalar(lines: string[]): string {
+  const quoted = QUOTED.exec(lines.join(" ").trim());
+  if (quoted) return unquote(quoted[1]!);
+  return unquote(
+    lines
+      .map((l) => l.replace(/(^|\s)#.*$/, "").trim())
+      .filter(Boolean)
+      .join(" "),
+  );
+}
+
 /**
- * The frontmatter of a SKILL.md: top-level `key: value` pairs, with quoted values and `>`/`|` block scalars.
+ * The frontmatter of a SKILL.md: top-level `key: value` pairs, with quoted values, a description over several indented lines,
+ * and `>`/`|` block scalars.
  * Nested maps (metadata) are skipped. Null when there is no frontmatter.
  */
 export function parseFrontmatter(text: string): Record<string, string> | null {
@@ -59,10 +74,14 @@ export function parseFrontmatter(text: string): Record<string, string> | null {
       const block: string[] = [];
       while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]!) || lines[i + 1] === "")) block.push(lines[++i]!.trim());
       out[key] = value.startsWith(">") ? block.join(" ").replace(/\s+/g, " ").trim() : block.join("\n").trim();
-    } else if (value === "") {
-      while (i + 1 < lines.length && /^\s/.test(lines[i + 1]!)) i++; // a nested map or list: skipped
-      out[key] = "";
-    } else out[key] = unquote(value.replace(/\s+#.*$/, ""));
+    } else {
+      const more: string[] = [];
+      while (i + 1 < lines.length && /^(\s|$)/.test(lines[i + 1]!)) more.push(lines[++i]!.trim());
+      // A description may start on the next line, or go on there. A nested map or list is skipped.
+      const text = key === "description" ? more.filter(Boolean) : [];
+      const nested = value === "" && /^(- |-$|[\w-]+:(\s|$))/.test(text[0] ?? "");
+      out[key] = nested ? "" : scalar([value, ...text]);
+    }
   }
   return out;
 }
@@ -172,7 +191,10 @@ export function loadSkills(o: { cwd: string; home: string; paths?: string[]; use
   const byName = new Map<string, LoadedSkill>();
   const realDirs = new Set<string>();
   for (const { dir: root, scope } of roots) {
-    if (!fs.existsSync(root)) continue;
+    if (!fs.existsSync(root)) {
+      if (scope === "path") diagnostics.push(`skills.paths: there is no ${root}`);
+      continue;
+    }
     for (const dir of scan(root)) {
       const real = fs.realpathSync.native(dir);
       if (realDirs.has(real)) continue;

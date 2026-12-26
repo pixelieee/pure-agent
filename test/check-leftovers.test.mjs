@@ -136,7 +136,9 @@ describe("check-leftovers", () => {
 
   test("a file that was longer may shrink but not grow; a note says when its number can go down", (t) => {
     const [name, max] = Object.entries(LONGER)[0];
-    const at = (n) => check(t, { "packages/core/package.json": `{ "main": "dist/agent.js" }`, [name]: lines(n) });
+    const [dir, file] = name.split("/src/");
+    const main = JSON.stringify({ main: `dist/${file.replace(/ts$/, "js")}` });
+    const at = (n) => check(t, { [`${dir}/package.json`]: main, [name]: lines(n) });
     assert.deepEqual(at(max), { problems: [], notes: [] });
     assert.match(at(max + 1).problems.join(), new RegExp(`the limit is ${max}`));
     assert.deepEqual(at(max - 50), { problems: [], notes: [] });
