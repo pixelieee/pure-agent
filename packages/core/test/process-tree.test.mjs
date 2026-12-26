@@ -125,7 +125,8 @@ for (const [when, exit] of [
 import { running, underWay } from ${dist("process-tree.js")};
 const ctrl = new AbortController();
 function exitAfterFirstKill() {
-  const looks = [...underWay.values()].some((u) => u.step.kind === "look");
+  // Only Windows looks again after the first kill; elsewhere that one is all.
+  const looks = process.platform !== "win32" || [...underWay.values()].some((u) => u.step.kind === "look");
   if (!running.size && looks) process.exit();
   setImmediate(exitAfterFirstKill);
 }
@@ -136,6 +137,7 @@ new LocalExecutor(import.meta.dirname).exec(${JSON.stringify(command())}, { sign
     const child = spawn(process.execPath, [host], { stdio: ["pipe", "ignore", "inherit"], windowsHide: true });
     const [socket] = await connected;
     const closed = new Promise((resolve) => socket.once("close", resolve));
+    const exited = once(child, "exit");
     child.stdin.write("exit");
-    await closed;
+    await Promise.all([closed, exited]);
   });
