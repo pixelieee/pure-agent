@@ -22,6 +22,9 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
+- On Windows the string command of a `commandHook()` runs in the bash that `findShell()` finds, as shell commands do, and in
+  PowerShell only where there is none or with `shell: "powershell"`. `sh` and `bash` are that bash too.
+- The failure of a command hook quotes up to 500 characters of its stderr, not only the first line.
 - Programs are looked up on PATH only, in its absolute entries: the program of a `commandHook()` list, the shells, and what
   `LocalExecutor` uses to stop a command. One in the working directory needs its path (`./tool`). On Windows, a `cmd.exe`
   that a hook starts looks names up the same way.

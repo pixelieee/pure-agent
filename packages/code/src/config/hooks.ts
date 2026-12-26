@@ -48,6 +48,13 @@ export function aliasMatcher(matcher: string): string {
   return [...new Set(matcher.split("|").map((n) => TOOL_ALIASES[n] ?? n))].join("|");
 }
 
+/** Claude Code's tools that a regular expression names while it leaves out pure's tool for them, so that it never matches. */
+function missedTools(matcher: string): string[] {
+  if (/^[\w.-]+(\|[\w.-]+)*$/.test(matcher) || matcher === "*") return [];
+  const re = new RegExp(`^(?:${matcher})$`);
+  return Object.keys(TOOL_ALIASES).filter((name) => re.test(name) && !re.test(TOOL_ALIASES[name]!));
+}
+
 const EVENTS = new Set<string>([...HOOK_EVENTS, "SubagentStop"]);
 const SHELLS = new Set(["sh", "bash", "powershell", "cmd"]);
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -77,6 +84,11 @@ export function parseHooks(raw: unknown, source: HookSource, file: string, warn:
         } catch {
           return warn(`${where}: matcher "${group.matcher}" is not a valid regular expression; ignored`);
         }
+        const missed = missedTools(matcher);
+        if (missed.length)
+          warn(
+            `${where}: matcher "${group.matcher}" does not match ${[...new Set(missed.map((n) => TOOL_ALIASES[n]))].join(", ")}, pure's name for ${missed.join(", ")}`,
+          );
       }
       group.hooks.forEach((h, i) => {
         const at = `${where}.hooks[${i}]`;

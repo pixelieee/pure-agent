@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { findShell } from "@pure-agent/core";
 import { runCommand } from "../dist/commands/index.js";
 import { aliasMatcher, HookApprovals, hookHash, hookSet, loadHooks, parseHooks, scriptsOf } from "../dist/config/hooks.js";
 import { loadConfig } from "../dist/config/settings.js";
@@ -54,6 +55,18 @@ describe("hook settings", () => {
     assert.equal(aliasMatcher("Bash.*"), "Bash.*", "a regex is left as written");
   });
 
+  test("a regular expression that names Claude Code's tool but not pure's is reported, and kept", () => {
+    const said = (matcher) => {
+      const warnings = [];
+      const hooks = { PreToolUse: [{ matcher, hooks: [{ type: "command", command: "x" }] }] };
+      assert.equal(parseHooks(hooks, "user", "cfg.json", (m) => warnings.push(m)).length, 1);
+      return warnings.join("\n");
+    };
+    assert.match(said("Bash.*"), /matcher "Bash\.\*" does not match shell, pure's name for Bash$/);
+    assert.match(said("^(Edit|MultiEdit)$"), /does not match edit, pure's name for Edit, MultiEdit$/);
+    for (const matcher of ["Bash", "Bash|Edit", "*", ".*", "(shell|Bash)", "mcp__.*"]) assert.equal(said(matcher), "", matcher);
+  });
+
   test("user, project and Claude Code files are read apart; hooks never merge into the settings", () => {
     const home = tmp();
     const project = tmp();
@@ -77,6 +90,20 @@ describe("hook settings", () => {
     );
     assert.deepEqual(warnings, []);
   });
+});
+
+test("the first example of the docs runs as written", { skip: findShell().name !== "bash" }, async () => {
+  const [home, project] = [tmp(), tmp()];
+  const guard = path.join(project, ".claude", "hooks", "guard.sh");
+  write(guard, '#!/bin/sh\ncase "$(cat)" in *"rm -rf"*) echo "not that" >&2; exit 2;; esac\n');
+  fs.chmodSync(guard, 0o755);
+  const command = '"$CLAUDE_PROJECT_DIR"/.claude/hooks/guard.sh';
+  write(path.join(home, "config.json"), { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command }] }] } });
+  const approvals = new HookApprovals(path.join(home, "hook-approvals.json"));
+  const [hook] = hookSet(loadHooks(home, project), { home, projectDir: project, approvals }).hooks;
+  const run = (command) => hook.run(input("PreToolUse", { call: { id: "t1", name: "shell", input: { command } } }), signal());
+  assert.deepEqual(await run("rm -rf build"), { block: "not that" });
+  assert.equal(await run("ls"), undefined);
 });
 
 describe("approval", () => {

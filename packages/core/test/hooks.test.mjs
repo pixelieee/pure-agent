@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import { noticeBlock } from "@pure-agent/ai";
-import { Agent, commandHook } from "@pure-agent/core";
+import { Agent, commandHook, findShell } from "@pure-agent/core";
 import { dispatch } from "../dist/hooks.js";
 import { fakeClient, sleep, text, toolUse } from "../../../test/helpers.mjs";
 
@@ -353,7 +353,7 @@ describe("commandHook", () => {
     assert.deepEqual(await runScript(`process.stderr.write("lint failed");process.exit(2)`, "PostToolUse", { call, output: "" }), {
       context: "lint failed",
     });
-    await assert.rejects(runScript(`process.stderr.write("bad\\nmore");process.exit(3)`, "PreToolUse", { call }), /exited with code 3: bad$/);
+    await assert.rejects(runScript(`process.stderr.write("bad\\nmore");process.exit(3)`, "PreToolUse", { call }), /exited with code 3: bad \| more$/);
   });
 
   test("JSON answers: deny, ask, allow (no opinion), updatedInput, decision block", async () => {
@@ -390,6 +390,21 @@ describe("commandHook", () => {
       new AbortController().signal,
     );
     assert.deepEqual(r, { context: "hello" });
+  });
+
+  test("a string command is one for sh on every platform where there is a bash", { skip: findShell().name !== "bash" }, async () => {
+    const run = (spec) =>
+      commandHook({ command: `[ "$A" = "x y" ] && echo "no $A" >&2; exit 2`, env: { A: "x y" }, ...spec })(
+        { event: "PreToolUse", agent: "agent", cwd: process.cwd(), call },
+        new AbortController().signal,
+      );
+    for (const shell of [undefined, "sh", "bash"]) assert.deepEqual(await run(shell ? { shell } : {}), { block: "no x y" }, String(shell));
+  });
+
+  test("a failure quotes the first lines of stderr, cut when there are many", async () => {
+    const fail = (text) => runScript(`process.stderr.write(${JSON.stringify(text)});process.exitCode=1`, "PreToolUse", { call });
+    await assert.rejects(fail("At line:1\r\n\r\n  the problem\r\n"), { message: "exited with code 1: At line:1 | the problem" });
+    await assert.rejects(fail("x".repeat(2000)), { message: `exited with code 1: ${"x".repeat(500)}…` });
   });
 
   test("an aborted command is killed", async () => {
@@ -524,7 +539,7 @@ describe("an interrupted run", () => {
   });
   const child = path.join(dir, "child.cjs");
   fs.writeFileSync(child, `require("fs").writeFileSync(process.argv[2], String(process.pid)); setInterval(() => {}, 1000);`);
-  const command = (file) => `${process.platform === "win32" ? "& " : ""}'${process.execPath}' '${child}' '${file}'; echo done`;
+  const command = (file) => `${findShell().name === "bash" ? "" : "& "}'${process.execPath}' '${child}' '${file}'; echo done`;
   const until = async (what, check) => {
     for (const end = Date.now() + 20_000; !check(); await sleep(20)) assert.ok(Date.now() < end, `timed out: ${what}`);
   };

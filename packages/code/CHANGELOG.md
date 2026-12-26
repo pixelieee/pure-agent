@@ -52,6 +52,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- On Windows a hook's command that is a string runs in bash, as the commands of the `shell` tool do, and in PowerShell where
+  there is no bash. A hook written for PowerShell needs `"shell": "powershell"`.
+- A failed hook shows more than the first line of its error output, and a matcher such as `Bash.*`, which does not match
+  pure's `shell`, is reported at the start.
 - `/hooks` and `/mcp` show all of what waits for approval: the whole command, URL and arguments, and every other field,
   with characters that show nothing written out.
   `/hooks approve` and `/mcp approve` approve what was listed, and nothing when something was not, or has changed since.

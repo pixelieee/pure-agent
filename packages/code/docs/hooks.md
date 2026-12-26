@@ -4,7 +4,8 @@ Hooks run your commands at fixed points of a session. They can refuse a prompt o
 call's input, ask you before a call runs, keep a task going, or give the model context. They cannot approve
 anything: a hook only ever tightens what [permissions](permissions-and-security.md) allow.
 
-The format is Claude Code's, so most hooks written for it work as they are.
+The format is Claude Code's. A script written for it may need one change: the tools and the fields of `tool_input` have
+[pure's names](#input-and-answers), such as `path` for `file_path`.
 
 ## Where hooks come from
 
@@ -44,10 +45,10 @@ Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pu
 
 | Field | Meaning |
 |---|---|
-| `matcher` | Which calls: a tool name, `a\|b`, or a regular expression matched against the whole name. Claude Code's names (`Bash`, `Read`, `Edit`, `MultiEdit`, `Write`, `Glob`, `Grep`, `LS`) are read as pure's (`shell`, `read`, `edit`, `write`, `glob`, `grep`, `ls`) when the matcher is a name or a list; a regular expression is used as written. For `SessionStart` it matches `startup`, `resume` or `compact` (after a compaction); for `PreCompact` and `PostCompact`, `manual` or `auto`; for `SessionEnd`, the reason |
+| `matcher` | Which calls: a tool name, `a\|b`, or a regular expression matched against the whole name. Claude Code's names (`Bash`, `Read`, `Edit`, `MultiEdit`, `Write`, `Glob`, `Grep`, `LS`) are read as pure's (`shell`, `read`, `edit`, `write`, `glob`, `grep`, `ls`) when the matcher is a name or a list; a regular expression is used as written, and one that names only Claude Code's tool is reported at the start. For `SessionStart` it matches `startup`, `resume` or `compact` (after a compaction); for `PreCompact` and `PostCompact`, `manual` or `auto`; for `SessionEnd`, the reason |
 | `type` | `command`. Other types are reported and skipped |
-| `command` | A string runs in a shell (`sh`, or PowerShell on Windows); a list runs the program directly: a path, or a name on PATH |
-| `shell` | `sh`, `bash`, `powershell` or `cmd`, for a string command |
+| `command` | A string runs in a shell: `sh`, on Windows the bash that the [`shell` tool](windows-and-terminals.md#shell-commands) finds, and PowerShell where there is none. A list runs the program directly: a path, or a name on PATH |
+| `shell` | `sh`, `bash`, `powershell` or `cmd`, for a string command. On Windows `sh` and `bash` are the same bash, and the hook fails where there is none. The `shell` setting has no part in this |
 | `timeout` | Seconds, 1 to 600. Default 60 |
 | `onFailure` | `continue` (default) ignores a hook that fails; `block` treats a failure as a refusal |
 | `name` | Shown when the hook fails or refuses |
