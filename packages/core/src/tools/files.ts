@@ -88,20 +88,20 @@ export const write: Tool<{ path: string; content: string }> = {
     const file = await exec.resolve(p);
     return holding(exec, file, signal, async () => {
       const existed = await exec.exists(file);
-      // read hides a BOM, so the model can't copy it into content: keep the one the file had.
-      const hadBom =
-        existed &&
-        !content.startsWith(BOM) &&
-        (await exec.readFile(file, { lossy: true }).then(
-          (t) => t.startsWith(BOM),
-          () => false,
-        ));
-      await exec.writeFile(file, hadBom ? BOM + content : content);
+      // read hides a BOM and CRLF line endings, so the model can't copy them into content: keep what the file had.
+      const old = existed ? await exec.readFile(file, { lossy: true }).catch(() => "") : "";
+      const bom = old.startsWith(BOM) && !content.startsWith(BOM) ? BOM : "";
+      // Not for a script with a #! line: with CRLF there, Linux and macOS can't start it, and this would keep it so.
+      const crlf = allCrlf(old) && !content.includes("\r\n") && content.includes("\n") && !content.startsWith("#!");
+      await exec.writeFile(file, bom + (crlf ? content.replaceAll("\n", "\r\n") : content));
       const n = splitLines(content).length;
-      return `${existed ? "Overwrote" : "Created"} ${relPath(exec, file)} (${n} line${n === 1 ? "" : "s"}).`;
+      return `${existed ? "Overwrote" : "Created"} ${relPath(exec, file)} (${n} line${n === 1 ? "" : "s"}${crlf ? ", CRLF line endings kept" : ""}).`;
     });
   },
 };
+
+/** Whether a text has line endings and all of them are CRLF. */
+const allCrlf = (text: string): boolean => text.includes("\r\n") && !/(^|[^\r])\n/.test(text);
 
 /** One replacement of an edit call. */
 export interface Replacement {
