@@ -189,7 +189,7 @@ export interface AgentOptions {
 
 export interface StreamOptions {
   signal?: AbortSignal;
-  /** Event path of this run. Set by asTool() for nested agents. */
+  /** Event path of this run. Set by asTool() for nested agents. With one, its calls have ids like `#2#call_1_0` outside the log. */
   path?: string;
 }
 
@@ -689,8 +689,7 @@ export class Agent {
       provider,
     });
     if (!overrides.log) fork.turnOffset = this.nextTurn() - 1;
-    // What answers a call of this conversation must not answer one of the next.
-    fork.usedIds = new UsedCallIds(fork.entries, this.usedIds);
+    fork.usedIds = new UsedCallIds(fork.entries, this.usedIds); // what answers a call here must not answer one of the fork's
     return fork;
   }
 
@@ -861,6 +860,7 @@ export class Agent {
   private record(ev: LogEvent, rt: Runtime): void {
     if (ev.type === "instructions") this.trackInstructions(ev);
     if (ev.type === "catalog") this.trackCatalog(ev);
+    if (ev.type === "model_response") this.usedIds.add(ev.message.content); // also those of a replay, or of a run with a path
     this.entries.push(ev);
     if (ev.type === "compaction" && ev.ok) {
       // A new epoch: its own skills listing, and the conversation rebuilt from the record.
@@ -905,7 +905,7 @@ export class Agent {
         ...(rt.childRuns.length ? { children: [...rt.childRuns] } : {}),
       };
       this.record({ type: "done", ...r }, rt);
-      return r;
+      return r.denied ? { ...r, denied: r.denied.map((d) => ({ ...d, id: rt.ids.of(d.id) })) } : r;
     };
 
     // Session and prompt hooks: the top-level agent only. A refused prompt never reaches the model or the log.

@@ -38,7 +38,12 @@ export class UsedCallIds {
     this.used = new Set(before?.used);
     for (const e of log)
       if (e.type === "tool_result") this.used.add(e.id);
-      else if (e.type === "model_response") for (const b of e.message.content) if (b.type === "tool_use") this.used.add(b.id);
+      else if (e.type === "model_response") this.add(e.message.content);
+  }
+
+  /** Count the ids of a response as used, whatever they look like. */
+  add(content: readonly ContentBlock[]): void {
+    for (const b of content) if (b.type === "tool_use") this.used.add(b.id);
   }
 
   /** The content of a new response, with a new id for each call whose own is used or not plain. `turn` numbers them. */

@@ -23,8 +23,9 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - Every tool call has an id that no other call of its conversation had, also before a reset or a compaction. An id that a
   model API sends again, or that is not made of letters, digits, `_` and `-`, is replaced (`call_3_0`) before the response
   goes into the log.
-- Each sub-agent's tool calls have ids of their own in events, `canUseTool` and hooks (`#2#call_1_0`): some model APIs
-  number the calls of each conversation alike. The log and what the model gets do not have the `#2#`.
+- The tool calls of each sub-agent, and of any run with a `path`, have ids of their own in events, `canUseTool`, hooks and
+  the result's `denied` (`#2#call_1_0`): some model APIs number the calls of each conversation alike. The log and what the
+  model gets do not have the `#2#`.
 - After a compaction, the quotes of the user's messages leave out notices that came with a message.
 - A turn whose stream broke off is sent again up to ten times, waiting half a second at first and up to ten seconds
   between tries, instead of twice with no wait. A stream that stalled or a request that got no answer is still sent

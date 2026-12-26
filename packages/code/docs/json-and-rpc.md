@@ -275,8 +275,8 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 
 Calls that neither `--allow` nor the [permission mode](#requests) covers become `approval_request` events; `plan` mode
 refuses them without one, and the [protected paths](permissions-and-security.md#protected-paths) ask in the other modes. A [swarm](subagents.md#swarm-mode)
-worker's request has `agent` `agent/<worker>` and an `id` of the form `<worker>:<call id>`. The task waits until you answer with the
-same `id`. A typical sequence:
+worker's request has `agent` `agent/<worker>`: take the worker's name from there, not from the `id`. The task waits until you
+answer with the same `id`. A typical sequence:
 
 ```json
 {"seq":2,"agent":"agent","time":1796974550863,"event":{"type":"tool_call","id":"call_1_0","name":"shell","input":{"command":"echo hi"}}}
