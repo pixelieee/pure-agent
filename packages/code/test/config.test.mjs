@@ -96,10 +96,19 @@ describe("config files", () => {
     const warnings = [];
     assert.deepEqual(loadConfig(home, cwd, (w) => warnings.push(w)).agents, agents);
     assert.match(warnings.join("\n"), /"agents" is only read from/);
-    for (const bad of [[], { explore: "openai/small" }, { explore: { model: 1 } }, { explore: { tools: "read" } }, { explore: { model: "a b" } }]) {
-      write(userConfigFile(home), { agents: bad });
-      assert.equal(loadConfig(home, tmp(), (w) => warnings.push(w)).agents, undefined, JSON.stringify(bad));
-      assert.match(warnings.at(-1), /bad value for "agents"/);
+    write(userConfigFile(home), { agents: [] });
+    assert.equal(loadConfig(home, tmp(), (w) => warnings.push(w)).agents, undefined);
+    assert.match(warnings.at(-1), /bad value for "agents", ignored/);
+  });
+
+  test("a bad entry in the agents setting is left out, and the others count", () => {
+    const home = tmp();
+    const scout = { model: "openai/small" };
+    for (const bad of ["openai/small", { model: 1 }, { tools: "read" }, { model: "a b" }]) {
+      write(userConfigFile(home), { agents: { explore: bad, scout } });
+      const warnings = [];
+      assert.deepEqual(loadConfig(home, tmp(), (w) => warnings.push(w)).agents, { scout }, JSON.stringify(bad));
+      assert.match(warnings.join("\n"), /^.*: bad value for "agents\.explore", ignored$/);
     }
   });
 
