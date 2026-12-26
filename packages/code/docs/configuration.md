@@ -140,7 +140,7 @@ A bad flag or value stops pure with exit status 2 and a one-line message, such a
 | `PURE_EFFORT` | Effort, as `-e` |
 | `PURE_HOME` | pure's directory, instead of `~/.pure` |
 | `PURE_PASS_ENV` | Comma-separated variable names shell commands may see, added to `--pass-env` |
-| `PURE_MCP_WAIT` | Seconds after the start that the first task of [`--rpc`](json-and-rpc.md) still waits for [MCP servers](mcp.md): 0 to 3600, default 10 |
+| `PURE_MCP_WAIT` | Seconds after the start, or a reload, that a task of [`--rpc`](json-and-rpc.md) still waits for [MCP servers](mcp.md): 0 to 3600, default 10 |
 | `PURE_COMPAT` | `1` turns on Anthropic compatible mode |
 | `PURE_THEME` | `dark`, `light`, `ansi` (the terminal's 16 colours), `none` (no colour), or `auto` |
 | `PURE_THINKING` | `full`, `brief` or `hide`: how the TUI shows thinking, over the config |
@@ -193,3 +193,6 @@ Everything pure keeps is under `~/.pure` (or `PURE_HOME`):
 | `sessions/<project>/` | Saved conversations; see [Sessions](sessions.md) |
 
 Delete any of them to reset it.
+
+While `edit` or `write` changes a file, a small file with the number of the process stands for it in `pure-locks` in the
+temporary folder (`pure-locks-<user id>` on Linux and macOS), so that another agent waits. It goes with the change.

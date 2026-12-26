@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Env } from "@pure-agent/ai";
 import { checkServer, type McpScope, type McpServerConfig, serverHash } from "@pure-agent/mcp";
+import { versionIn } from "../common/change-file.js";
 import { jsonProblem } from "../common/json-problem.js";
 import { repoRoot } from "../common/repo-root.js";
 import { readText } from "../common/read-text.js";
@@ -29,6 +30,8 @@ export interface McpDef {
 export interface McpDefs {
   defs: McpDef[];
   diagnostics: string[];
+  /** The user's mcp.json as it was read (see versionOf); null when there is none. */
+  version: string | null;
 }
 
 /** The user's own servers. */
@@ -43,6 +46,19 @@ function refused(name: string, entry: unknown, file: string, problems: string[])
   const declared: McpServerConfig = typeof url === "string" ? { url } : { command: typeof command === "string" ? command : "" };
   const config = { ...declared, enabled: false };
   return [{ name, config, declared, scope: "user", file, hash: serverHash(name, config), why: problems.join("; ") }];
+}
+
+/** What is wrong with a declaration in pure's words, with its variables filled in for one of the user's. */
+export function problemsIn(name: string, config: unknown, scope: McpScope, env: Env): string[] {
+  const filled = scope === "user" && isObject(config) ? fillIn(config, env) : { config, problems: [] };
+  // An address that could not be filled in is not looked at any closer.
+  const read = filled.problems.length
+    ? { ...(filled.config as object), ...(isObject(config) && config.url ? { url: "http://unknown" } : {}) }
+    : filled.config;
+  return [
+    ...(isObject(config) && config.enabled !== false ? filled.problems : []),
+    ...checkServer(name, read).map((p) => (p.startsWith(`${name}: `) ? p.slice(name.length + 2) : p)),
+  ];
 }
 
 /** The `mcpServers` of one file; a missing file is none, a broken one is a diagnostic. */
@@ -71,13 +87,7 @@ function readFile(file: string, scope: McpScope, diagnostics: string[], env: Env
   for (const [name, entry] of Object.entries(servers)) {
     const say = (problem: string) => void diagnostics.push(`${file}: ${name}: ${problem}`);
     const { config: cfg, problems } = inOurWords(entry, say);
-    const filled = scope === "user" && isObject(cfg) ? fillIn(cfg, env) : { config: cfg, problems: [] };
-    if (isObject(cfg) && cfg.enabled !== false) problems.push(...filled.problems);
-    // An address that could not be filled in is not looked at any closer.
-    const read = filled.problems.length
-      ? { ...(filled.config as object), ...(isObject(cfg) && cfg.url ? { url: "http://unknown" } : {}) }
-      : filled.config;
-    problems.push(...checkServer(name, read).map((p) => (p.startsWith(`${name}: `) ? p.slice(name.length + 2) : p)));
+    problems.push(...problemsIn(name, cfg, scope, env));
     if (problems.length) {
       say(`not started: ${problems.join("; ")}`);
       if (scope === "user") out.push(...refused(name, entry, file, problems));
@@ -111,9 +121,11 @@ const projectServers = (projectDir: string, diagnostics: string[]): McpDef[] =>
 
 /**
  * Every declared server: the user's file, then --mcp-config files (both user scope), then the project's. On a name
- * clash the user's declaration wins; the project may still turn it off, or make a direct one deferred.
+ * clash the user's declaration wins; the project may still turn it off, or make a direct one deferred. `off`: none of them.
  */
-export function loadMcp(o: { home: string; projectDir: string; files?: string[]; env?: Env }): McpDefs {
+export function loadMcp(o: { home: string; projectDir: string; files?: string[]; env?: Env; off?: boolean }): McpDefs {
+  const version = versionIn(userMcpFile(o.home)); // first: when the file changes meanwhile, this is too old, never too new
+  if (o.off) return { defs: [], diagnostics: [], version };
   const diagnostics: string[] = [];
   const user = [userMcpFile(o.home), ...(o.files ?? []).map((f) => path.resolve(f))].flatMap((f) =>
     readFile(f, "user", diagnostics, o.env ?? process.env),
@@ -129,35 +141,44 @@ export function loadMcp(o: { home: string; projectDir: string; files?: string[];
       mine.config = { ...mine.config, ...(enabled === false ? { enabled } : {}), ...(exposure === "deferred" ? { exposure } : {}) };
     }
   }
-  return { defs: [...byName.values()], diagnostics };
+  return { defs: [...byName.values()], diagnostics, version };
 }
 
 export type McpStatus = "starts" | "pending" | "off";
 
 /** Which servers start, and approving the project's. */
-export interface McpSet {
-  defs: McpDef[];
-  diagnostics: string[];
+export interface McpSet extends McpDefs {
   status(def: McpDef): McpStatus;
   /** The hashes in the last list that /mcp showed: it approves no others. */
   shown: string[];
+  /** The hashes of the project servers that run without a saved approval. */
+  readonly trusted: readonly string[];
   /** Approve the project servers with these hashes, all or none. Throws when a declaration has changed since. */
   approve(hashes: string[]): void;
+  /** Go by these declarations from now on. None of them counts as shown. */
+  replace(loaded: McpDefs): void;
 }
 
-export function mcpSet(loaded: McpDefs, o: { projectDir: string; approvals: HookApprovals; trustProject?: boolean }): McpSet {
+/** `trust`: the project's servers that need no approval, all that are declared now (true) or those with these hashes. */
+export function mcpSet(loaded: McpDefs, o: { projectDir: string; approvals: HookApprovals; trust?: boolean | readonly string[] }): McpSet {
   const root = repoRoot(o.projectDir);
-  const approved = (d: McpDef) => d.scope === "user" || o.trustProject === true || o.approvals.has(root, d.hash);
-  return {
+  const hashesOf = (defs: McpDef[]) => defs.filter((d) => d.scope === "project").map((d) => d.hash);
+  // --trust-project-mcp is for what was there when the user started pure, not for what somebody writes there later.
+  const trusted = new Set(o.trust === true ? hashesOf(loaded.defs) : o.trust || []);
+  const approved = (d: McpDef) => d.scope === "user" || trusted.has(d.hash) || o.approvals.has(root, d.hash);
+  const set: McpSet = {
     ...loaded,
     status: (d) => (d.config.enabled === false ? "off" : approved(d) ? "starts" : "pending"),
     shown: [],
+    trusted: [...trusted],
     approve(hashes) {
-      const hashesOf = (defs: McpDef[]) => defs.filter((d) => d.scope === "project").map((d) => d.hash);
-      checkIds(hashes, hashesOf(loaded.defs), path.join(root, ".mcp.json"), hashesOf(projectServers(o.projectDir, [])));
+      const now = hashesOf(projectServers(o.projectDir, []));
+      checkIds(hashes, hashesOf(set.defs), path.join(root, ".mcp.json"), now, "reload the servers and look at them again");
       o.approvals.approve(root, hashes);
     },
+    replace: (next) => void Object.assign(set, next, { shown: [] }),
   };
+  return set;
 }
 
 /**

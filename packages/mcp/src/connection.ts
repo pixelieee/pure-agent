@@ -135,6 +135,10 @@ export class Connection {
     return this.masker(text, cut);
   }
 
+  get scope(): McpScope {
+    return this.opts.scope;
+  }
+
   get transport(): "stdio" | "http" {
     return this.config.url ? "http" : "stdio";
   }

@@ -1,6 +1,7 @@
 // The requests of `pure --rpc` that ask about the session or change it: its state, models, saved sessions, provider,
-// and side questions. Each gets one reply. The requests about the settings are in rpc-settings.ts, those
-// about instruction files, skills, hooks and MCP servers in rpc-extensions.ts, those about agents in rpc-agents.ts.
+// and side questions. Each gets one reply. The requests about the settings are in rpc-settings.ts, those about one
+// provider in rpc-providers.ts, those about instruction files, skills, hooks and MCP servers in rpc-extensions.ts, and
+// those about agents in rpc-agents.ts.
 // The lines that drive a task (prompt, steer, approve, answer, interrupt) are in rpc.ts. A client writes these lines, so
 // every field is checked here.
 import path from "node:path";
@@ -21,6 +22,7 @@ import { AGENT_REQUESTS } from "./rpc-agents.js";
 import { contentOf } from "./rpc-content.js";
 import { EXTENSION_REQUESTS } from "./rpc-extensions.js";
 import { optional, required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
+import { PROVIDER_REQUESTS } from "./rpc-providers.js";
 import { SETTINGS_REQUESTS } from "./rpc-settings.js";
 
 /** The "model" of a line, if it has one. */
@@ -133,6 +135,7 @@ const workerLine = (swarm: Swarm, name: string) => ({ type: "worker", ...swarm.l
 const REQUESTS: Record<string, RpcRequest> = {
   ...SETTINGS_REQUESTS,
   ...EXTENSION_REQUESTS,
+  ...PROVIDER_REQUESTS,
   ...AGENT_REQUESTS,
   state: { run: stateOf },
 

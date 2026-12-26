@@ -59,6 +59,21 @@ Server names are 1 to 32 letters, digits, `_` or `-`. A tool is named `mcp__<ser
 characters with a hash suffix when longer. That name is what approvals, hooks (`PreToolUse` matchers) and the
 log see.
 
+## Changing servers while pure runs
+
+pure reads the files when it starts. `/mcp reload`, or [`reload_mcp`](json-and-rpc.md#requests) over `--rpc`, reads them again:
+
+- A server that is new, or no longer `"enabled": false`, starts.
+- One that is gone, turned off or declared otherwise is closed; if it is declared otherwise, it starts again.
+- One that is declared as before goes on, also when it has failed: `/mcp reconnect` tries that one again.
+- A project's server that was edited waits for approval again, also with `--trust-project-mcp`: that is for what was there at
+  the start. The workers of a [swarm](subagents.md#swarm-mode) go by the same: what waits for approval here does not run there.
+- When you said "Yes, always" to a tool of a server that is closed, that no longer counts, and a call that waits, for you or for a hook, is refused.
+- A swarm's worker that is at work keeps the servers that it started with until its task ends.
+
+The model is told before its next turn which tools came and went. If the conversation had no MCP servers before, it gets them
+with the next task. A `direct` server that starts now is served as deferred.
+
 ## How the model uses them
 
 The model is not sent every tool's schema. The end of the system prompt lists the MCP tools by name, with
@@ -74,7 +89,7 @@ Servers connect in the background when pure starts; one that fails does not stop
 reason, in the transcript or on stderr, and `tool_search` tells the model which servers have failed or are still
 connecting when it finds no tool. With a task on
 the command line or `--json`, pure waits for every server to connect or fail before the first request. With `--rpc` it waits too, but
-at most until 10 seconds after the start (`PURE_MCP_WAIT`), and [tells the client](json-and-rpc.md#output) how each server is.
+at most until 10 seconds after the start or the last reload (`PURE_MCP_WAIT`), and [tells the client](json-and-rpc.md#output) how each server is.
 
 ## Approval and safety
 
@@ -98,8 +113,9 @@ agent files without `tools:` get the same ones as the main agent.
 | | |
 |---|---|
 | `/mcp` | The servers: state, tool count, errors, and which wait for approval, each of those with its whole declaration as `.mcp.json` has it and the directory it runs in (`cwd`). Characters that show nothing are written out (`\u200b`). In an error, marks such as `<args[1]>` stand for values of the declaration |
-| `/mcp approve` | Approve the waiting servers that `/mcp` listed and start them. If one was not listed yet, it lists them and approves none; if `.mcp.json` has changed since pure started, it approves none. Over [`--rpc`](json-and-rpc.md#requests): `mcp`, `approve_mcp`, `reconnect_mcp` |
+| `/mcp approve` | Approve the waiting servers that `/mcp` listed and start them. If one was not listed yet, it lists them and approves none; if `.mcp.json` has changed since pure read it, it approves none: `/mcp reload` first. Over [`--rpc`](json-and-rpc.md#requests): `mcp`, `approve_mcp`, `reconnect_mcp`, `reload_mcp` |
 | `/mcp reconnect <name>` | Connect a server again, at once also when it has just failed; or start one that you approved in another pure |
+| `/mcp reload` | Read the files again ([above](#changing-servers-while-pure-runs)) |
 | `--mcp-config <file>` | Also start the servers in this file |
 | `--no-mcp` | Start no servers |
 | `--preset core` | Start no servers ([presets](configuration.md#presets)) |

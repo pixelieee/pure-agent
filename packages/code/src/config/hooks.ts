@@ -198,11 +198,12 @@ export class HookApprovals {
 
 /**
  * Throws, with a message for the client, unless every id is the hash of something that it was shown (`listed`, as it is now)
- * and that its file still says (`file`, read again as `now`): an approval is for exactly what was shown.
+ * and that its file still says (`file`, read again as `now`): an approval is for exactly what was shown. `again` says how to
+ * have it read again.
  */
-export function checkIds(ids: string[], listed: string[], file: string, now: string[]): void {
+export function checkIds(ids: string[], listed: string[], file: string, now: string[], again = "start pure again"): void {
   if (!ids.every((id) => listed.includes(id))) throw new Error("not approved: this is not, or no longer, what waits for approval; list it again");
-  if (!ids.every((id) => now.includes(id))) throw new Error(`not approved: ${file} has changed since pure started; start pure again`);
+  if (!ids.every((id) => now.includes(id))) throw new Error(`not approved: ${file} has changed since pure read it; ${again}`);
 }
 
 export type HookStatus = "runs" | "pending" | "listed";

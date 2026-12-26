@@ -118,7 +118,8 @@ or `aside` reply still on its way then has 3 seconds.
 ```
 
 `ready` comes at once: it does not wait for the [MCP servers](mcp.md). How each of them is follows in lines of its own
-([`mcp_state`](#output)). The first task waits until all have connected or failed, at most until 10 seconds after the start;
+([`mcp_state`](#output)). A task waits until all have connected or failed, at most until 10 seconds after the start or the last
+change of the servers over `--rpc`;
 it counts as running meanwhile, so `steer` and `interrupt` work. The tools of a server that connects later are announced to the
 model before its next turn. `PURE_MCP_WAIT` sets another number of seconds.
 A prompt that is interrupted during the wait is not in the conversation: send it again if it still counts. `tools` lacks those of
@@ -178,6 +179,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"compact","focus":"the failing tests"}` | `compacted` | `busy` |
 | `{"type":"providers"}` | `providers` | Yes |
 | `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
+| `{"type":"check_provider","name":"openai"}` | `provider_check` | Yes |
 | `{"type":"settings"}` | `settings` | Yes |
 | `{"type":"save_settings","settings":{"mode":"plan","swarm.workers":8}}` | `settings` | Yes |
 | `{"type":"instructions"}` | `instructions` | Yes |
@@ -185,6 +187,9 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"hooks"}` | `hooks` | Yes |
 | `{"type":"approve_hooks","ids":["5d41…"]}` | `hooks` | Yes |
 | `{"type":"mcp"}` | `mcp` | Yes |
+| `{"type":"reload_mcp"}` | `mcp` | Yes |
+| `{"type":"save_mcp","name":"docs","server":{"enabled":false},"version":"c41f…"}` | `mcp` | Yes |
+| `{"type":"remove_mcp","name":"docs","version":"c41f…"}` | `mcp` | Yes |
 | `{"type":"approve_mcp","ids":["9a0c…"]}` | `mcp` | Yes |
 | `{"type":"reconnect_mcp","name":"docs"}` | `mcp` | Yes |
 | `{"type":"agents"}` | `agents` | Yes |
@@ -297,6 +302,24 @@ same `req`. The events of a task, and its failure, do not.
   on, less what [Keys and logs](permissions-and-security.md#keys-and-logs) says is taken out. For an
   `anthropic` endpoint that can't be reached, the error names its host. What was saved is said on stderr. The next start
   may still use something else: a key in the environment, `PURE_PROVIDER` and a project's own settings win.
+- **`check_provider`.** Ask a provider, by its name in `providers`, for its model list, with the key and the address that it
+  has now, for example after a `setup`. The reply is
+  `{"type":"provider_check","name":"openai","result":"ok","models":42}`. It takes at most 15 seconds; other messages are read
+  meanwhile. The provider in use stays the same.
+
+  | `result` | Meaning |
+  |---|---|
+  | `ok` | It gave a model list with this many `models`. Some services give it to anyone, so only the first message proves the key |
+  | `unknown` | It gives no model list (none, an empty one, or a 404). Many endpoints have none, so this is no failure: the first message will tell |
+  | `no_key` | It has no key; nothing was sent |
+  | `key_refused` | It refused the key |
+  | `wrong_address` | There is no address, or no such host, or what answers there is not a model API. A computer that is offline finds no host either |
+  | `no_connection` | Nothing could be reached at the address |
+  | `timed_out` | No answer in time |
+  | `failed` | It answered with another error, such as a rate limit |
+
+  All but `ok` and `no_key` may have a `message` with the original words, less the key and the address.
+  When the address has a user name, a password or a query, the endpoint's words are left out: they could quote those.
 - **`settings`.** Your [settings](configuration.md#settings-files), read anew. For each field, `value` is what the next pure
   started in this directory uses, with this environment and no flags. This process keeps what it started with: `state` has
   its model, effort and mode, and `set` changes them.
@@ -366,7 +389,7 @@ same `req`. The events of a task, and its failure, do not.
 - **`mcp`.** The [MCP servers](mcp.md):
 
   ```json
-  {"type":"mcp","file":"/home/me/.pure/mcp.json","servers":[{"name":"docs","source":"user","file":"/home/me/.pure/mcp.json","transport":"http","state":"ready","tools":["search"],"declaration":{"url":"https://docs.example.com/mcp"},"envNames":[],"headerNames":["Authorization"]},{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly","cwd":"/home/me/project"}}],"problems":[]}
+  {"type":"mcp","file":"/home/me/.pure/mcp.json","version":"c41f…","servers":[{"name":"docs","source":"user","file":"/home/me/.pure/mcp.json","transport":"http","state":"ready","tools":["search"],"declaration":{"url":"https://docs.example.com/mcp"},"envNames":[],"headerNames":["Authorization"]},{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly","cwd":"/home/me/project"}}],"problems":[]}
   ```
 
   - `state` is `connecting`, `ready`, `failed`, `disconnected` (its next call connects again), `pending` (waits for approval) or
@@ -382,8 +405,25 @@ same `req`. The events of a task, and its failure, do not.
     For an HTTP server `host` is where its `url` leads, which can be written to look like another host: show it too. `droppedEnv` names the variables that a project may not set; they do not count.
   - `problems` says what is wrong in the files, such as an entry that can't be used and so is no server here. pure says it on
     stderr too when it starts.
+- **`reload_mcp`.** Read the files again and go by them, as `/mcp reload` does. The reply is `mcp`, at once: the servers that start
+  are `connecting` in it, and [`mcp_state`](#output) lines tell the rest. What closes, and what goes on, is in
+  [MCP servers](mcp.md#changing-servers-while-pure-runs). It changes this process only: send it to each pure that is to know.
+- **`save_mcp`.** Add a server to `~/.pure/mcp.json`, or change the one with this `name`. The reply is as for `reload_mcp`.
+  - `server` has the fields to change, as in the [file](mcp.md#fields): one that it does not name stays as it is, and
+    `null` removes one. `env`, `headers` and `timeouts` are changed by name in the same way, so a client needs no value that it was
+    not shown: `{"env":{"API_KEY":"new","OLD":null}}`. A value may name a variable, as in the file: `"${API_KEY}"`.
+  - `{"enabled":false}` turns a server off: it closes, and its tools go. `{"enabled":null}` turns it on.
+  - `version` is that of the `mcp` line that the client goes by, `null` when there was no file. If the file has another one by
+    now, nothing is saved, and the `error` says so: send `reload_mcp`, and show the servers again. Without a `version` the change
+    is made to the file as it is.
+  - It is an `error`, and nothing is saved, when the file is not valid JSON, when the server could not be used, or when the
+    `url` leads to another host and its `headers` are not given again (or `null`): a key does not go to a new address unasked.
+  - Only your own file is written. A server from a `--mcp-config` file is an `error`. One that you save with the
+    name of a project's counts in its place.
+- **`remove_mcp`.** Take a server out of `~/.pure/mcp.json`, also one that `problems` names. If the project declares one with that
+  name, it is listed again, and waits for approval if it was not approved. The reply and `version` are as for `save_mcp`.
 - **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
-  same holds as for `approve_hooks`, with `.mcp.json` as the file; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
+  same holds as for `approve_hooks`, with `.mcp.json` as the file, and `reload_mcp` reads it again after a change; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
   The reply comes when each has connected or failed, and other messages are read meanwhile.
 - **`reconnect_mcp`.** Connect one server again, at once also when it has just failed. The reply is `mcp` too, with the `error` when it failed; it is an `error` line for
   a server that is not there, is off or waits for approval.

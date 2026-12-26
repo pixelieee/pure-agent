@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { lockFile } from "./file-lock.js";
 import { bashCommand, isWslBash } from "./bash-command.js";
 import { envVar, findPrograms, isFile, resolveProgram } from "./programs.js";
 import { runCommand } from "./run-command.js";
@@ -235,6 +236,10 @@ export class LocalExecutor implements Executor {
     } catch (err) {
       throw (await this.danglingLink(p)) ?? err;
     }
+  }
+
+  lock(p: string, signal?: AbortSignal): Promise<() => Promise<void>> {
+    return lockFile(p, signal);
   }
 
   /**
