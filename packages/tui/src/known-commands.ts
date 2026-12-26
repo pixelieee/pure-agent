@@ -142,8 +142,9 @@ known("git", ["git describe"], { options: "--abbrev= --all --always --contains -
 
 const SCRIPT = { match: /^\w[\w.:@/-]*$/, named: true };
 const NPM = "-s --silent -w: --workspace: -ws --workspaces --if-present";
-/** Test files by the names that node looks for, and `.spec`; a runner runs any other file that it is given as it is. */
-const JS_TEST = /^(?!.*node_modules)(.*\/)?((([^/]*[._-])?test(-[^/]*)?|[^/]*[._-]spec)\.[cm]?[jt]sx?|test\/.*\.[cm]?[jt]s)$/;
+/** Test files by the names that node looks for, and `.spec`; a runner runs any other file that it is given as it is.
+ * Not a dependency's, however the system lets one write that folder's name (`Node_Modules`, `NODE_M~1`). */
+const JS_TEST = /^(?!.*(node_modules|~))(.*\/)?((([^/]*[._-])?test(-[^/]*)?|[^/]*[._-]spec)\.[cm]?[jt]sx?|test\/.*\.[cm]?[jt]s)$/iu;
 known("project", ["npm test"], { options: NPM, operands: JS_TEST });
 known("project", ["npm run"], { options: NPM, first: SCRIPT, operands: false });
 // These hand every option after the script's name to the script.

@@ -170,6 +170,8 @@ What the rules do not limit:
 
 - A rule allows all that its command does with other arguments: `cat` reads any file you can read, and `npm test` runs
   whatever the project's script says by then.
+- The tests of a dependency are allowed too where a listed command can name them: `cargo test -p serde`,
+  `go test ./vendor/...`, `pytest` with a folder of a virtual environment.
 - Rules add up: everything you allowed may run in one chain, in any order.
 - The list is written by hand, from the manuals of these programs. It goes by the name: another program of that name in
   your `PATH` is allowed as well.

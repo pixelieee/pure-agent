@@ -91,10 +91,10 @@ function prefixOf(words: ShellWord[], piped: boolean): string | undefined {
 
 function argumentsAllowed(command: KnownCommand, args: ShellWord[]): boolean {
   let options = true;
-  let value = false; // the word is the value of the option before it
+  let value = false; // the next word is the value of this option
   return args.every((word) => {
     const { text } = word;
-    const isValue = value;
+    const isValue = value && !word.glob; // a pattern may become several words, of which only the first is the value
     value = false;
     if (!readable(word, command.kind) || (command.options !== "any" && word.glob && /^[*?[]/.test(text))) return false;
     if (command.options === "any") return true;
@@ -134,7 +134,7 @@ const UP_FROM_ROOT = /^(-[^/]*|[a-z]:)?\/(.*\/)?\.\.(\/|$)|\/dev\/(fd|std\w*)\//
 /** What another shell or program on the way may read as more than text. */
 const SPECIAL = /[$`();&|<>"\\\r\n]/;
 /** Placeholders of git's formats that do more than print. */
-const RUNS_IN_FORMAT = /%G/;
+const RUNS_IN_FORMAT = /%[-+ ]?G/;
 /**
  * The same for programs that Windows may start through cmd.exe, files that hold arguments (`@file`), and patterns that
  * the program may expand itself, or that may stand for `..`.
