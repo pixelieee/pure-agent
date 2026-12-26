@@ -183,10 +183,10 @@ describe("checking a provider", () => {
   });
 
   test("the provider's name stays in front when it is a part of the address too", async () => {
-    const stub = await stubServer(() => error(401, "gate is shut"));
+    const stub = await stubServer(() => error(401, "gate-7 is shut"));
     try {
-      const providers = { gate: { api: "chat", baseURL: stub.url.replace("/v1", "/gate/v1") } };
-      assert.equal((await checkProvider("gate", { env: {}, providers, compat: false })).message, "gate: 401 [address] is shut");
+      const providers = { "gate-7": { api: "chat", baseURL: stub.url.replace("/v1", "/gate-7/v1") } };
+      assert.equal((await checkProvider("gate-7", { env: {}, providers, compat: false })).message, "gate-7: 401 [address] is shut");
     } finally {
       await stub.close();
     }
