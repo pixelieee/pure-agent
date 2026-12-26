@@ -121,7 +121,7 @@ as the TUI saves them: from the first task on, at each step, and listed by `sess
 with `-c`, `--resume` or `--session <file>` (a file has no id), and after an `open`
 ([Sessions](sessions.md#what-is-saved)).
 
-With no credentials for any provider, `ready` has `"needsSetup":true`, and `provider` and `model` are `null`. The
+With no credentials for any provider, or only for one of your own that has no default model, `ready` has `"needsSetup":true`, and `provider` and `model` are `null`. The
 [requests](#requests) work, and `prompt` is an error until a `setup`, or a `set` with the model of a provider that has
 its key. Any provider but `anthropic` that is named with `-P`, `-m` or
 `PURE_PROVIDER` and lacks its key still stops pure at the start.
@@ -177,12 +177,16 @@ same `req`. The events of a task, and its failure, do not.
     task; a level the model does not take becomes the nearest one it does, as far as the lists read for `models` say what
     it takes. The level you gave comes back with a model that takes it.
   - `mode` is a [permission mode](permissions-and-security.md#permission-modes): `ask`, `accept-edits`, `plan` or `auto`. It
-    counts from the next call, also of a task that runs; calls that have asked still wait for their answer. `--rpc` starts
-    in `ask`, whatever the `mode` setting says. `yolo` cannot be set.
+    counts at once, also for a task that runs. The calls of one model turn are checked together, before the first of them
+    runs: those already let through still run (`interrupt` stops them), and those that have asked still wait for their
+    answer. The mode stays after `open` and `reset`. `--rpc` starts in `ask`, whatever the `mode` setting says. `yolo`
+    cannot be set; after `--yolo`, setting any mode puts the protected paths back. What `--allow` covers runs in every mode.
+    In `plan` mode the `content` of a task's `user` event is a list of text blocks, with a note about the mode as the last.
 - **`models`.** `{"type":"models","models":[{"provider","id","name","contextWindow","efforts"}]}`: the models of the current
   provider, of OpenAI, and of your own providers whose keys are set. `name`, `contextWindow` and `efforts` are left out
   when the provider does not give them; `efforts` is `[]` for a model without an effort setting. The lists of the last run
-  are used at once and refreshed for the next `models`; a provider without one is waited for, up to 15 seconds. A provider
+  are used at once and refreshed for the next `models`; the current
+  provider, and one set up in this process, is waited for when it has none, up to 15 seconds. A provider
   that fails to answer (offline, a wrong key) has no models in the reply, or those of the last run; the next `models` asks
   the current provider again. Other messages are read meanwhile, so its reply may come after theirs.
 - **`sessions`.** `{"type":"sessions","cwd","sessions":[...]}`: the saved sessions of this directory, newest first, as in
@@ -202,6 +206,8 @@ same `req`. The events of a task, and its failure, do not.
   - With `"steer":true` the message is answered at once **and** goes to the running task, as `steer` does, with a
     [notice](what-pure-sends.md#answers-while-a-task-runs) of what was answered. When the task has ended by then, the
     message starts a new one. If there is no answer, the reply is an `error`, and the task gets the message all the same.
+    Several such messages reach the task in the order in which you sent them. After an `interrupt`, `open` or `reset`,
+    what was sent before goes to no task: the reply still comes, with `"steered":false` instead of `true`.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
 - **`providers`.** `{"type":"providers","providers":[{"name","configured","baseURLSet"}]}`: `openai`, `anthropic` and your own
@@ -216,11 +222,13 @@ same `req`. The events of a task, and its failure, do not.
   - `model`: the default model. A provider of your own that has none is set up but not in use: read its `models`, then send
     `setup` again with `provider`, `model` and `save`, or `set` for this process only.
   - `save`: `true` writes the key to `~/.pure/credentials.json`, and the provider and model to `~/.pure/config.json` as the
-    default. `false` keeps all of it in this process.
+    default. `false` keeps all of it in this process. When the default can't be written, the reply is an `error` that says
+    so; the provider is in use all the same.
 
   pure puts neither the key nor the base URL in a reply, an error or a log of its own. An endpoint's error text is passed
-  on, less what [Keys and logs](permissions-and-security.md#keys-and-logs) says is taken out. What was
-  saved, and why the next start may use something else (a variable in the environment wins), is said on stderr.
+  on, less what [Keys and logs](permissions-and-security.md#keys-and-logs) says is taken out. For an
+  `anthropic` endpoint that can't be reached, the error names its host. What was saved is said on stderr. The next start
+  may still use something else: a key in the environment, `PURE_PROVIDER` and a project's own settings win.
 
 ### Output
 

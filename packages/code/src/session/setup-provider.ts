@@ -6,10 +6,14 @@ import { pureHome, tilde } from "../config/paths.js";
 import { saveUserConfig, userConfigFile } from "../config/settings.js";
 import type { AgentSession } from "./agent-session.js";
 
-/** What was done, in lines that never show a key or a URL; `pick`: the provider has no default model, so one is still to be picked. */
+/**
+ * What was done, in lines that never show a key or a URL; `pick`: the provider has no default model, so one is still to
+ * be picked. `unsaved`: why it could not be made the default; it is in use all the same.
+ */
 interface Used {
   lines: string[];
   pick: boolean;
+  unsaved?: string;
 }
 
 /**
@@ -25,12 +29,14 @@ export function useProvider(session: AgentSession, name: string, save = true, mo
   }
   session.switchModel(`${name}/${id}`, true);
   const lines = [`using ${session.label}; /model picks another`];
+  let unsaved: string | undefined;
   try {
     if (save) saveUserConfig(pureHome(), { provider: name, model: session.model });
   } catch (err) {
-    lines.push(`cannot save ${tilde(userConfigFile(pureHome()))}: ${(err as Error).message}`);
+    unsaved = `cannot save ${tilde(userConfigFile(pureHome()))}: ${(err as Error).message}`;
+    lines.push(unsaved);
   }
-  return { lines, pick: false };
+  return { lines, pick: false, unsaved };
 }
 
 /** Apply a provider's setup (see configureProvider) and switch to it. */
@@ -44,5 +50,5 @@ export function applyProviderSetup(
   const { lines, saved } = configureProvider(r, deps);
   deps.forgetModels?.(r.name, saved);
   const used = deps.useProvider(r.name, saved);
-  return { lines: [...lines, ...used.lines], pick: used.pick };
+  return { ...used, lines: [...lines, ...used.lines] };
 }
