@@ -92,7 +92,8 @@ const agent = new Agent({
 - A hook that throws, times out (`timeout`, seconds, default 60, at most 600) or returns something else is
   logged and ignored; with `onFailure: "block"` it refuses instead.
 - Once a run is interrupted no hook starts, except `SessionEnd` when the session ends. One that is running gets its
-  signal aborted; the command of a command hook is killed, with everything it has running.
+  signal aborted; the command of a command hook is killed, with everything it has running. When none of the
+  `SessionStart` hooks had given context by then, they run again with the next run.
 - What a hook did is logged as a `hook` event. A replay applies those and runs no hook.
 - Sub-agents run through `asTool()` run their callers' hooks too; `agent` in the input is their path. Session
   and prompt hooks fire for the top-level agent only.

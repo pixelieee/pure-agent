@@ -896,8 +896,8 @@ export class Agent {
       if (!this.started) {
         const source = this.resumed ? "resume" : "startup";
         prelude.push(...(await this.fire({ event: "SessionStart", source }, rt, { id: "session" })).records);
-        // Interrupted before a hook had anything to say: the next run starts the session, and the hooks run again.
-        this.started = !rt.signal.aborted || prelude.length > 0;
+        // Interrupted before any of them gave context: the next run starts the session, and they all run again.
+        this.started = !rt.signal.aborted || prelude.some((r) => r.context !== undefined);
       }
       const id = `prompt:${this.entries.filter((e) => e.type === "user").length}`;
       const submit = await this.fire({ event: "UserPromptSubmit", prompt: input }, rt, { id });

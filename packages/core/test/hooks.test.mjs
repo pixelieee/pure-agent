@@ -474,9 +474,28 @@ describe("an interrupted run", () => {
         assert.equal((await first).stopReason, "interrupted", label);
         await agent.run("two");
         await agent.run("three");
-        assert.equal(hookRecords(agent).length, 1, label); // its context reached the model, once
+        assert.equal(hookRecords(agent).length, 1, label); // its context is in the log, once
         assert.ok(sources.length >= 1 && sources.length <= 2 && sources.every((s) => s === source), `${label}: ${sources}`);
       }
+  });
+
+  test("runs every SessionStart hook again when one had failed and the other was stopped", async () => {
+    let calls = 0;
+    const failing = () => {
+      throw new Error("boom");
+    };
+    const slow = () => {
+      if (++calls > 1) return { context: "repo facts" };
+      setImmediate(() => ctrl.abort());
+      return new Promise(() => {});
+    };
+    const hooks = [failing, slow].map((run) => ({ event: "SessionStart", run }));
+    const client = fakeClient(() => ({ content: [text("ok")] }));
+    const agent = new Agent({ client, tools: [], hooks, system: "s" });
+    const ctrl = new AbortController();
+    await agent.run("one", { signal: ctrl.signal });
+    await agent.run("two");
+    assert.deepEqual(client.requests[0].messages, [{ role: "user", content: [text("two"), noticeBlock("repo facts", "hook")] }]);
   });
 
   // A hook in the shell, whose child writes its pid to a file and stays.
