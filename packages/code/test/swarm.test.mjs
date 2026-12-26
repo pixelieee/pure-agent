@@ -407,11 +407,10 @@ describe("swarm mode", () => {
   });
 
   test("a worker's log that another program holds open does not fail its task", async () => {
-    const file = path.join(tmp(), "w.jsonl");
+    // The name is as long as one may be, so no temporary file can be made beside it: none can be saved during the task, on any system.
+    const file = path.join(tmp(), `${"w".repeat(249)}.jsonl`);
     api.reply = () => ({ text: "ok" });
     const p = start(["--rpc", "--worker", "-C", tmp(), "--session", file]);
-    // What a save is written to first is taken: none can be made during the task, on any system.
-    fs.mkdirSync(`${file}.${p.child.pid}.tmp`);
     p.child.stdin.write('{"type":"prompt","content":"go"}\n');
     let m;
     do m = await p.next();
