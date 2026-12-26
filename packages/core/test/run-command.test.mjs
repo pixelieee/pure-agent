@@ -114,6 +114,31 @@ test("a stop while the outputs are being waited for closes them, also when they 
   socket.destroy();
 });
 
+test("a timeout after the command has ended ends the wait, and not the background process", bash, async (t) => {
+  const connected = once(server, "connection");
+  const { setTimeout: real } = globalThis;
+  let timeout;
+  const waiting = new Promise((resolve) => {
+    t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+      if (ms === 1_500) resolve(); // the command has ended, and the wait for quiet begins
+      if (ms !== 1_500 && ms !== 54_321) return real(fn, ms);
+      if (ms === 54_321) timeout = fn;
+      return real(() => {}, 0);
+    });
+  });
+  const ran = exec.exec(`${background()} echo started`, { cwd: os.tmpdir(), timeoutMs: 54_321 });
+  const [socket] = await connected;
+  t.after(() => socket.destroy()); // ends the process, also when an assertion fails
+  await waiting;
+  timeout();
+  const r = await ran;
+  assert.deepEqual([r.exitCode, r.killed, r.stdout], [0, undefined, "started\n"]);
+  assert.match(r.stderr, /is still running/);
+  socket.write("print");
+  const [answer] = await once(socket, "data");
+  assert.equal(String(answer), "printed");
+});
+
 test("a command that leaves nothing behind says nothing about it", bash, async () => {
   const r = await exec.exec("echo out; echo err >&2; exit 3");
   assert.deepEqual([r.exitCode, r.stdout, r.stderr], [3, "out\n", "err\n"]);
