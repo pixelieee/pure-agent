@@ -329,7 +329,7 @@ describe("avoiding credentials.json and *_BASE_URL collisions (#244)", () => {
     const withSavedUrl = setup({ providers: { foo }, saved: { FOO_BASE_URL: "https://old.test/v1", FOO_API_KEY: "old-key" } });
     withSavedUrl.edit("foo", { key: "new-key" });
     assert.equal(withSavedUrl.config().foo.keyEnv, "FOO_2_API_KEY");
-    assert.deepEqual(withSavedUrl.file(), { FOO_BASE_URL: "https://old.test/v1", FOO_API_KEY: "old-key", FOO_2_API_KEY: "new-key" });
+    assert.deepEqual(withSavedUrl.file(), { FOO_BASE_URL: "https://old.test/v1", FOO_2_API_KEY: "new-key" }, "the replaced key is gone");
     assert.equal(withSavedUrl.restart().FOO_2_API_KEY, "new-key");
 
     const withOrphanUrl = setup({ providers: { foo }, saved: { FOO_BASE_URL: "https://old.test/v1" } });
