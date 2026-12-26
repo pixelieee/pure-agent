@@ -90,4 +90,32 @@ describe("starting a stdio server", () => {
       assert.deepEqual([l.command.toLowerCase(), l.args], [process.execPath.toLowerCase(), args]);
     }
   });
+
+  test("Windows: a script that a script runs, and a limit to that", { skip: !IS_WINDOWS }, () => {
+    const env = { PATH: process.env.PATH };
+    const outer = path.join(cwd, "outer.mjs");
+    const inner = path.join(bin, "inner");
+    const loop = path.join(bin, "loop");
+    fs.writeFileSync(outer, "#!/usr/bin/env inner\n");
+    fs.writeFileSync(inner, "#!/usr/bin/env node\n");
+    fs.writeFileSync(loop, "#!/usr/bin/env loop\n");
+    const l = launch("./outer.mjs", ["x"], env, cwd);
+    assert.deepEqual([l.command.toLowerCase(), l.args], [process.execPath.toLowerCase(), [inner, outer, "x"]]);
+    assert.throws(() => launch("loop", [], env, cwd), /too many scripts/);
+  });
+
+  test("Windows: a .cmd file needs the path of cmd.exe", { skip: !IS_WINDOWS }, () => {
+    const env = { PATH: process.env.PATH };
+    const { ComSpec } = process.env;
+    try {
+      for (const value of [undefined, "", "cmd.exe"]) {
+        delete process.env.ComSpec;
+        if (value !== undefined) process.env.ComSpec = value;
+        assert.throws(() => launch("fixture-server", [], env, cwd), /needs cmd\.exe, and the variable ComSpec/);
+        assert.equal(launch(process.execPath, [], env, cwd).command, process.execPath);
+      }
+    } finally {
+      process.env.ComSpec = ComSpec;
+    }
+  });
 });

@@ -9,20 +9,30 @@ export interface Launch {
   env: Record<string, string>;
 }
 
+/** How many scripts may run one another by their first lines. */
+const MAX_SCRIPTS = 4;
+
 /**
  * The program to start for a declaration: a name is looked up on PATH only, a path starts from `cwd`. On Windows the
  * program that a script's first line names is looked up here too, so the transport gets an absolute path.
- * @throws when a name is not on PATH
+ * @throws when a name is not on PATH, or on Windows when what runs a script can't be told
  */
 export function launch(command: string, args: string[], env: Record<string, string>, cwd: string): Launch {
   if (process.platform !== "win32") return { command: resolveProgram(command, { env, cwd }), args, env };
   const options = { env, cwd, scripts: true };
-  const program = resolveProgram(command.replaceAll('"', ""), options); // the transport ignores quotes in it too
-  const childEnv = pathOnlyEnv(env);
-  const line = /\.(?:com|exe|bat|cmd)$/i.test(program) ? undefined : shebang(path.resolve(cwd, program));
-  if (!line) return { command: program, args, env: childEnv };
-  const [interpreter, ...own] = line;
-  return { command: resolveProgram(interpreter!, options), args: [...own, program, ...args], env: childEnv };
+  let program = resolveProgram(command.replaceAll('"', ""), options); // the transport ignores quotes in it too
+  let argv = args;
+  for (let scripts = 0; !/\.(?:com|exe|bat|cmd)$/i.test(program); scripts++) {
+    const line = shebang(path.resolve(cwd, program));
+    if (!line) break;
+    if (scripts === MAX_SCRIPTS) throw new Error(`"${command}" is run by too many scripts, one after another`);
+    argv = [...line.slice(1), program, ...argv];
+    program = resolveProgram(line[0]!, options);
+  }
+  // The transport hands anything but a program to the cmd.exe that ComSpec names.
+  if (!/\.(?:com|exe)$/i.test(program) && !path.isAbsolute(process.env.ComSpec ?? ""))
+    throw new Error(`"${command}" needs cmd.exe, and the variable ComSpec does not hold its path`);
+  return { command: program, args: argv, env: pathOnlyEnv(env) };
 }
 
 /** The interpreter that a script's first line names, without its directory, and its argument. */

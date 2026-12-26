@@ -38,7 +38,8 @@ To choose the shell, set `shell` in `~/.pure/config.json` to a path, or to a nam
 ([settings](configuration.md)).
 
 pure looks programs up on PATH only: the shell, git, and the commands of [hooks](hooks.md) and [MCP servers](mcp.md). One
-in the project needs its path, such as `./tool`.
+in the project needs its path, such as `./tool`. What a command of the `shell` tool starts in turn is up to that command
+and to Windows.
 
 ### Keys and paths
 

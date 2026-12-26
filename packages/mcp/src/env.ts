@@ -34,6 +34,8 @@ const ALTERS_EXECUTION = new Set([
   "PATH",
   "PATHEXT",
   "COMSPEC",
+  "SYSTEMROOT",
+  "WINDIR",
 ]);
 
 /**
