@@ -66,7 +66,7 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 packages/code/src/
 ├─ main.ts            composition root: parse args, build settings and session, pick a mode
 ├─ cli/args.ts        argument parsing and validation, --help text
-├─ common/            terminal-text.ts (colours, control characters made visible), json-lines.ts,
+├─ common/            terminal-text.ts (colours, control characters made visible), json-lines.ts, blocks.ts,
 │                     replace-file.ts (a file is written whole or not at all)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),

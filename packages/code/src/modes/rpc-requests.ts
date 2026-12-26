@@ -5,6 +5,7 @@
 import path from "node:path";
 import { API_NAMES, EFFORT_LEVELS, hasKey, splitModel, type ContentBlock, type CustomProvider, type Effort } from "@pure-agent/ai";
 import type { AsideResult } from "@pure-agent/core";
+import { blocksOf } from "../common/blocks.js";
 import { BASE_URL, configureKey, PROVIDER_NAME, type ProviderSetup } from "../config/configure-provider.js";
 import { pureHome } from "../config/paths.js";
 import type { ModelEntry } from "../session/agent-session.js";
@@ -12,6 +13,7 @@ import { applyProviderSetup, useProvider } from "../session/setup-provider.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
 import { type ModeContext, needsSetup } from "./context.js";
 import { SAFE_MODES } from "./permission-mode.js";
+import { contentOf } from "./rpc-content.js";
 
 /** A line from the client: a JSON object, its fields not checked yet. */
 export type RpcMessage = Record<string, unknown>;
@@ -213,17 +215,17 @@ const REQUESTS: Record<string, RpcRequest> = {
   aside: {
     slow: true,
     async run(ctx, msg, tell) {
-      const content = required(msg, "content");
+      const { text: content, images } = contentOf(msg);
       if (needsSetup(ctx)) throw new Error("no provider is set up");
       const line = ({ text, tools }: AsideResult) => ({ type: "aside", text: text.trim(), tools });
-      if (msg.steer !== true) return line(await ctx.session.side.ask(content));
+      if (msg.steer !== true) return line(await ctx.session.side.ask(content, { images }));
       if (!ctx.current) throw new Error("nothing is running");
       try {
-        const { answer, message } = await ctx.session.side.reply(content);
+        const { answer, message } = await ctx.session.side.reply(content, { images });
         tell(message);
         return line(answer);
       } catch (err) {
-        tell([{ type: "text", text: content }]); // the task gets it all the same
+        tell(blocksOf(content, images)); // the task gets it all the same
         throw err;
       }
     },
