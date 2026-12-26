@@ -60,6 +60,40 @@ function unpaired(prefix: string, saved: Record<string, unknown>, env: Vars): st
   return other && `the saved ${url} and ${key} are not used: ${other} is set in the environment`;
 }
 
+/** The variables a built-in provider reads its endpoint from, and its key or token. */
+const BUILTIN: [url: string, ...secrets: string[]][] = [
+  ["OPENAI_BASE_URL", KEY_VARS.openai],
+  ["ANTHROPIC_BASE_URL", KEY_VARS.anthropic, "ANTHROPIC_AUTH_TOKEN"],
+];
+
+/**
+ * Why pure must not start: an endpoint is saved without a key, and the environment sets that provider's key without an
+ * endpoint. An earlier version saved it so when the key came from the environment, and sent the key there. Now the key
+ * would go to the default endpoint, and nobody can tell which of the two it is for. Undefined when there is no such key.
+ * To ask before loadCredentials; not in a swarm worker, whose key is the one its lead uses.
+ */
+export function undecidedKey(home: string, env: Vars): string | undefined {
+  let saved: Record<string, unknown>;
+  try {
+    saved = readCredentials(home);
+  } catch {
+    return undefined; // loadCredentials says so
+  }
+  const given = (v: unknown) => typeof v === "string" && v.trim() !== "";
+  const file = credentialsFile(home);
+  const lines: string[] = [];
+  for (const [url, ...secrets] of BUILTIN) {
+    const set = secrets.filter((name) => env[name]);
+    if (!given(saved[url]) || given(saved[secrets[0]!]) || given(env[url]) || !set.length) continue;
+    lines.push(
+      `can't tell which endpoint ${set.join(" and ")} in your environment ${set.length > 1 ? "are" : "is"} for: ${url} is saved in ${file} without a key`,
+      `  for that endpoint, set ${url} in your environment too, to the value in that file`,
+      `  for anything else, such as the provider's own API, remove ${url} from that file`,
+    );
+  }
+  return lines.length ? [...lines, "pure did not start, so no key was sent anywhere"].join("\n") : undefined;
+}
+
 /**
  * A copy of the environment as the shell set it, to take before loadCredentials adds the saved keys: the next start gets
  * these again. Names are in upper case on Windows, where case does not matter.

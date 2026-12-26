@@ -49,6 +49,9 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   the session went on without their context.
 - A command hook that is still running when a run is interrupted is stopped with everything it started also when the
   process exits right after. On Windows the programs it had started could stay behind.
+- `Agent.reset()` also clears the cached context size and the history of automatic compaction. Before, the next
+  conversation could start with the old size, which cut its output cap or compacted it at once, or with automatic
+  compaction still stopped (#246).
 
 ## [0.1.0] - 2026-12-17
 

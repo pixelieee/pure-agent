@@ -4,42 +4,61 @@ import { describe, test } from "node:test";
 import { createTheme, Frames, glyphs, phaseLine, Reveal, shimmer, stripAnsi, Transcript } from "../dist/index.js";
 
 const look = { theme: createTheme("none", 0), glyphs: glyphs("unicode") };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Mock timers and a clock that move together, 1 ms at a time, so a timer set by a frame starts from that frame's time. */
+function mockClock(t) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let ms = 0;
+  return {
+    now: () => ms,
+    advance(by) {
+      for (let i = 0; i < by; i++) ms++, t.mock.timers.tick(1);
+    },
+  };
+}
 
 describe("tui motion", () => {
-  test("frames: many requests become one frame; nothing ticks when nothing moves", async () => {
+  test("frames: many requests become one frame; nothing ticks when nothing moves", (t) => {
+    const clock = mockClock(t);
     let draws = 0;
     let moving = 0;
-    const f = new Frames({ draw: () => draws++, next: () => (moving-- > 0 ? 0 : Infinity) });
+    const f = new Frames({ draw: () => draws++, next: () => (moving-- > 0 ? 0 : Infinity), now: clock.now });
     for (let i = 0; i < 100; i++) f.request();
-    await sleep(40);
+    assert.equal(draws, 0, "a request waits for the frame");
+    clock.advance(1000);
     assert.equal(draws, 1, "a burst of requests is one frame");
     assert.equal(f.pending, false, "idle: no timer");
     moving = 3;
     f.request();
-    await sleep(300); // Windows timers tick every 15.6 ms
+    clock.advance(1000);
     assert.equal(draws, 5, "one frame, then three more while something moves, then stop");
     assert.equal(f.pending, false);
     f.flush();
     assert.equal(draws, 6, "flush draws at once");
     f.stop();
     f.request();
-    await sleep(30);
+    clock.advance(1000);
     assert.equal(draws, 6);
   });
 
-  test("frames: at most one every 16 ms", async () => {
+  test("frames: at most one every 16 ms", (t) => {
+    const clock = mockClock(t);
     const times = [];
-    const f = new Frames({ draw: () => times.push(performance.now()), next: () => 0 });
+    let next = 0;
+    const f = new Frames({ draw: () => times.push(clock.now()), next: () => next, now: clock.now });
+    const gaps = () => times.slice(1).map((at, i) => at - times[i]);
     f.request();
-    await sleep(160);
+    clock.advance(100);
+    assert.deepEqual(gaps(), [16, 16, 16, 16, 16, 16], "while something moves");
+    next = Infinity;
+    clock.advance(100);
+    times.length = 0;
+    for (let i = 0; i < 100; i++) f.request(), clock.advance(1);
+    assert.deepEqual(gaps(), [16, 16, 16, 16, 16, 16], "while requests keep coming");
+    assert.equal(f.pending, true);
     f.stop();
-    const gaps = times.slice(1).map((t, i) => t - times[i]);
-    assert.ok(times.length >= 3 && times.length <= 11, `${times.length} frames`);
-    assert.ok(
-      gaps.every((g) => g >= 14),
-      gaps.join(" "),
-    ); // timers may fire a hair early
+    clock.advance(100);
+    assert.equal(times.length, 7, "stop cancels the frame that was due");
   });
 
   test("reveal: a burst drains in about 250 ms at a steady rate", () => {
