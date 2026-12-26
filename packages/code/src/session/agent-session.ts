@@ -33,6 +33,7 @@ import {
   type Skill,
   type Tool,
 } from "@pure-agent/core";
+import { closestOf } from "../common/closest.js";
 import { replaceFile } from "../common/replace-file.js";
 import { cacheKey, readModelCache, writeModelCache, type ModelEntry } from "./model-cache.js";
 import { cutNotice, settled } from "./saved-log.js";
@@ -315,8 +316,15 @@ export class AgentSession {
     const first = blocks.find((b) => b.type === "text" && !isNotice(b)) as TextBlock | undefined;
     const m = first && /^\/skill:(\S+)\s*([\s\S]*)$/.exec(first.text.trim());
     if (!m) return content;
-    const skill = this.agent.skills.find((s) => s.name === m[1]) as (Skill & { userInvocable?: boolean }) | undefined;
-    if (!skill) throw new Error(`no skill named ${m[1]} · /skills lists them`);
+    const skills: readonly (Skill & { userInvocable?: boolean })[] = this.agent.skills;
+    const skill = skills.find((s) => s.name === m[1]);
+    if (!skill) {
+      const near = closestOf(
+        m[1]!,
+        skills.filter((s) => s.userInvocable !== false).map((s) => s.name),
+      );
+      throw new Error(`no skill named ${m[1]} · ${near ? `did you mean /skill:${near}?` : "/skills lists them"}`);
+    }
     if (skill.userInvocable === false) throw new Error(`the skill ${m[1]} is for the model only`);
     return [...blocks, { type: "text", text: skillText(skill, m[2]) }];
   }
