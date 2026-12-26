@@ -20,6 +20,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
+- Each sub-agent's tool calls have ids of their own in events, `canUseTool` and hooks (`#2:call_1_0`): some model APIs
+  number the calls of each conversation alike. What the model gets, and a top-level run's ids, are as before.
 - After a compaction, the quotes of the user's messages leave out notices that came with a message.
 - A turn whose stream broke off is sent again up to ten times, waiting half a second at first and up to ten seconds
   between tries, instead of twice with no wait. A stream that stalled or a request that got no answer is still sent

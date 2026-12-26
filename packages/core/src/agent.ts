@@ -15,6 +15,7 @@ import {
 } from "@pure-agent/ai";
 import { outputCap, type CompactionOptions, type CompactionRecord, type ContextUsage } from "./compaction.js";
 import type { Background } from "./background.js";
+import { CallIds, lastCallTurn } from "./call-ids.js";
 import { Channel } from "./channel.js";
 import { Compactor, type CompactionRun, type InstructionSource } from "./compactor.js";
 import { ContextMeter, type Size } from "./context-meter.js";
@@ -321,6 +322,8 @@ interface Runtime {
   /** Run by asTool() for a caller: no session or prompt hooks. */
   nested: boolean;
   signal: AbortSignal;
+  /** What its calls are called in events, inputs, gates and hooks. */
+  ids: CallIds;
   emit(event: AgentEvent): void;
   forward(env: Envelope): void;
   steers: Content[];
@@ -779,11 +782,13 @@ export class Agent {
     let seq = 0;
     const path = opts.path ?? this.name;
 
+    const ids = new CallIds(opts.path !== undefined);
     const rt: Runtime = {
       path,
       nested: opts.path !== undefined,
       signal: ctrl.signal,
-      emit: (event) => out.push({ seq: seq++, agent: path, time: Date.now(), event }),
+      ids,
+      emit: (event) => out.push({ seq: seq++, agent: path, time: Date.now(), event: ids.event(event) }),
       forward: (env) => out.push({ ...env, seq: seq++ }),
       steers: [],
       approvals: new Map(),
@@ -1147,21 +1152,9 @@ export class Agent {
   }
 
   private nextTurn(): number {
-    let turns = BigInt(this.turnOffset);
-    let maxCallTurn = 0n;
-    const track = (id: string) => {
-      const match = /^call_(\d+)_\d+$/.exec(id);
-      if (!match) return;
-      const turn = BigInt(match[1]);
-      if (turn > maxCallTurn) maxCallTurn = turn;
-    };
-    for (const e of this.entries) {
-      if (e.type === "model_response") {
-        turns++;
-        for (const b of e.message.content) if (b.type === "tool_use") track(b.id);
-      } else if (e.type === "tool_result") track(e.id);
-    }
-    const next = (turns > maxCallTurn ? turns : maxCallTurn) + 1n;
+    const turns = BigInt(this.turnOffset + this.entries.filter((e) => e.type === "model_response").length);
+    const numbered = lastCallTurn(this.entries);
+    const next = (turns > numbered ? turns : numbered) + 1n;
     if (next > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError("Tool call turn counter exceeded MAX_SAFE_INTEGER");
     return Number(next);
   }
@@ -1269,6 +1262,7 @@ export class Agent {
         path: this.name,
         nested: this.parentScope !== undefined,
         signal: opts.signal ?? new AbortController().signal,
+        ids: new CallIds(false),
         emit: () => {},
         forward: () => {},
         steers: [],
@@ -1357,7 +1351,7 @@ export class Agent {
       if (rt.signal.aborted) return cancelled;
       let answer: boolean | "ask" | { deny: string };
       try {
-        const c = { id: call.id, name: call.name, input: call.input };
+        const c = { id: rt.ids.of(call.id), name: call.name, input: call.input };
         answer = gate === "ask" ? "ask" : await gate(c, tool, rt.signal, hookAsk ? { ask: hookAsk } : undefined);
       } catch {
         return rt.signal.aborted ? cancelled : { allow: false, reason: "Approval check failed." };
@@ -1379,9 +1373,9 @@ export class Agent {
     return new Promise((resolve) => {
       const onAbort = () => resolve(cancelled);
       rt.signal.addEventListener("abort", onAbort, { once: true });
-      rt.approvals.set(call.id, (d) => {
+      rt.approvals.set(rt.ids.of(call.id), (d) => {
         rt.signal.removeEventListener("abort", onAbort);
-        rt.approvals.delete(call.id);
+        rt.approvals.delete(rt.ids.of(call.id));
         resolve(d);
       });
     });
@@ -1395,7 +1389,7 @@ export class Agent {
       const out = await this.fire(
         {
           event: isError ? "PostToolUseFailure" : "PostToolUse",
-          call: { id: call.id, name: call.name, input: call.input },
+          call: { id: rt.ids.of(call.id), name: call.name, input: call.input },
           ...(tool ? { tool: { name: tool.name, permission: tool.permission } } : {}),
           output,
           ...(refused ? { refused } : {}),
@@ -1445,7 +1439,11 @@ export class Agent {
           continue;
         }
         const pre = await this.fire(
-          { event: "PreToolUse", call: { id: call.id, name: call.name, input: call.input }, tool: { name: tool.name, permission: tool.permission } },
+          {
+            event: "PreToolUse",
+            call: { id: rt.ids.of(call.id), name: call.name, input: call.input },
+            tool: { name: tool.name, permission: tool.permission },
+          },
           rt,
           { id: call.id, check: (input) => validate(tool.inputSchema, input) },
         );
@@ -1503,13 +1501,14 @@ export class Agent {
         if (got !== "client") return checkAnswer(got, questions.length);
         rt.emit({ type: "question_request", id, questions });
         return new Promise<Answer>((resolve, reject) => {
-          const onAbort = () => (rt.questions.delete(id), reject(cancelled()));
+          const key = rt.ids.of(id);
+          const onAbort = () => (rt.questions.delete(key), reject(cancelled()));
           rt.signal.addEventListener("abort", onAbort, { once: true });
-          rt.questions.set(id, {
+          rt.questions.set(key, {
             count: questions.length,
             resolve: (a) => {
               rt.signal.removeEventListener("abort", onAbort);
-              rt.questions.delete(id);
+              rt.questions.delete(key);
               resolve(a);
             },
           });
