@@ -34,7 +34,7 @@ export interface ModeContext {
   session: AgentSession;
   /** Permissions that run without asking; the plain prompt's "always" adds to it. */
   allowed: Set<Permission>;
-  /** --yolo: writes to protected paths don't ask while `on`; the TUI's yolo mode sets it. */
+  /** --yolo: writes to protected paths don't ask while `on`; the TUI's yolo mode sets it, and a mode set over --rpc ends it. */
   bypass: { on: boolean };
   /** The permission mode of --rpc (see permission-mode.ts), which its client sets; the TUI keeps its own. */
   permissionMode: Mode;

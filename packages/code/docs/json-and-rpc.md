@@ -165,8 +165,11 @@ same `req`. The events of a task, and its failure, do not.
     task; a level the model does not take becomes the nearest one it does, as far as the lists read for `models` say what
     it takes. The level you gave comes back with a model that takes it.
   - `mode` is a [permission mode](permissions-and-security.md#permission-modes): `ask`, `accept-edits`, `plan` or `auto`. It
-    counts from the next call, also of a task that runs; calls that have asked still wait for their answer. `--rpc` starts
-    in `ask`, whatever the `mode` setting says. `yolo` cannot be set.
+    counts at once, also for a task that runs. The calls of one model turn are checked together, before the first of them
+    runs: those already let through still run (`interrupt` stops them), and those that have asked still wait for their
+    answer. The mode stays after `open` and `reset`. `--rpc` starts in `ask`, whatever the `mode` setting says. `yolo`
+    cannot be set; after `--yolo`, setting any mode puts the protected paths back. What `--allow` covers runs in every mode.
+    In `plan` mode the `content` of a task's `user` event is a list of text blocks, with a note about the mode as the last.
 - **`models`.** `{"type":"models","models":[{"provider","id","name","contextWindow","efforts"}]}`: the models of the current
   provider, of OpenAI, and of your own providers whose keys are set. `name`, `contextWindow` and `efforts` are left out
   when the provider does not give them; `efforts` is `[]` for a model without an effort setting. The lists of the last run
