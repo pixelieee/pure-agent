@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- The menu that opens at `/` offers your skills as `/skill:<name>`, and a misspelt skill name gets a suggestion.
 - `~/.pure/mcp.json` can name environment variables: `${NAME}` and `${NAME:-default}` stand for their values, so a key need not
   be in the file. A project's `.mcp.json` gets no values. A `${` that is meant as it stands, as in a script in `args`, is
   written `$${`.
@@ -71,6 +72,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   no `shell` have to be approved again.
 - A failed hook shows more than the first line of its error output, and a matcher such as `Bash.*`, which does not match
   pure's `shell`, is reported at the start.
+- A project's `skills.paths` can only name directories of its repository, and they are searched after yours.
+- With no provider set up, the error of a task also says how to use another one than Anthropic.
 - An MCP server over HTTP that has restarted goes on working: pure opens a new session when the old one is refused. One that
   can't be reached is shown as disconnected, and the next call connects again.
 - An MCP server that does not start is named with the reason when pure starts, in the transcript or on stderr, and the model
@@ -120,6 +123,12 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.
+- A saved provider that can't be used, as its key is not set or its name is unknown, is said so at the start. `/status` says
+  `settings` when the saved provider was chosen, not `PURE_PROVIDER`.
+- One bad entry in `providers` no longer takes the others with it, and the warning says what is wrong with it. pure does not
+  start with a model of such a provider (`-m corp/c1`), instead of sending it to another one.
+- A project whose `provider` is not the one you saved is named at the start.
 - A hook's text in the transcript is shown without its control characters and wrapped.
 - An `mcp.json` that is not valid JSON is reported with the line and column of the problem, by `/mcp` also when there is no
   other file. A byte order mark in one is no error.

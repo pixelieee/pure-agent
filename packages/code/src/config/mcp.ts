@@ -6,6 +6,7 @@ import path from "node:path";
 import type { Env } from "@pure-agent/ai";
 import { checkServer, type McpScope, type McpServerConfig, serverHash } from "@pure-agent/mcp";
 import { jsonProblem } from "../common/json-problem.js";
+import { repoRoot } from "../common/repo-root.js";
 import { readText } from "../common/read-text.js";
 import { checkIds, type HookApprovals } from "./hooks.js";
 import { inOurWords } from "./mcp-foreign.js";
@@ -34,16 +35,6 @@ export interface McpDefs {
 export const userMcpFile = (home: string): string => path.join(home, "mcp.json");
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-
-/** The directory holding .git above `dir`, or `dir` itself when there is none. */
-export function repoRoot(dir: string): string {
-  for (let d = path.resolve(dir); ; ) {
-    if (fs.existsSync(path.join(d, ".git"))) return d;
-    const up = path.dirname(d);
-    if (up === d) return path.resolve(dir);
-    d = up;
-  }
-}
 
 /** A server of the user's that is not started, for these problems. It keeps its name, so that no project's server takes it. */
 function refused(name: string, entry: unknown, file: string, problems: string[]): McpDef[] {
