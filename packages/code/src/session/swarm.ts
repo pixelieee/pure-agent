@@ -16,13 +16,13 @@ import {
 } from "@pure-agent/core";
 import { quoted } from "../common/quoted.js";
 import { sameAgent, type AgentDef } from "./agents.js";
+import { cantGoOn, workerReport } from "./swarm-report.js";
 import { CHILD_ROOT, startWorker, type WorkerEnd, type WorkerMessage, type WorkerProcess, type WorkerStart } from "./worker.js";
 
 export const SWARM_DEFAULTS = { workers: 4 } as const;
 /** A worker that failed this many times in a row is not started again. */
 const MAX_FAILURES = 3;
-/** Characters of a worker's last message that reach the lead. */
-const MAX_REPORT = 32_000;
+
 const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 /** How the notice that turns swarm mode on begins, in this and earlier versions: a log that has it had a swarm. */
@@ -83,6 +83,8 @@ interface Worker extends WorkerInfo {
   process?: WorkerProcess;
   /** Turns and tokens of the task it is on. */
   now: { turns: number; usage: Usage };
+  /** What the user wrote to it during this task: the lead learns of it with the report. */
+  told: string[];
   /** Approval requests that wait for the user. */
   asked: Set<string>;
   /** It was told to stop; it reports once its process has exited. */
@@ -99,13 +101,6 @@ const add = (to: Usage, u: Usage) => {
 };
 const cost = (u: Usage): number => u.inputTokens + u.cacheWriteTokens + u.outputTokens;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const cut = (s: string) => (s.length <= MAX_REPORT ? s : `[cut: the last ${MAX_REPORT} of ${s.length} characters]\n${s.slice(-MAX_REPORT)}`);
-
-/** Whose messages a worker left unread, in the words for the lead. */
-function lastOf(unread: readonly WorkerMessage[]): string {
-  const [user, lead] = [unread.some((m) => m.byUser), unread.some((m) => !m.byUser)];
-  return [...(lead ? ["your last message"] : []), ...(user ? ["the user's last message to it"] : [])].join(" and ");
-}
 
 /** The tasks that workers were given in this process, over all swarms. */
 let tasks = 0;
@@ -224,6 +219,7 @@ export class Swarm implements Background {
       failures: 0,
       prefix: "",
       now: { turns: 0, usage: zero() },
+      told: [],
       asked: new Set(),
     };
     this.workers.set(name, w);
@@ -266,6 +262,7 @@ export class Swarm implements Background {
     const w = this.find(name);
     if (!w.process) throw new ToolError(`${name} is not working. Ask the agent to go on with it.`);
     this.steer(w, { text: message, byUser: true });
+    w.told.push(message);
   }
 
   /** Stop a worker's task. Its conversation is kept. `byUser`: the lead's report says so, or it might start it again. */
@@ -437,10 +434,10 @@ export class Swarm implements Background {
     const head = `Worker ${w.name} ${how} (${plural(end.turns, "turn")}).`;
     // A message that came as it was finishing: go on with it from the saved conversation.
     const goOn = end.unread.length > 0 && end.stop === "end_turn" && !w.stopping && !this.lead?.signal.aborted && !this.closed && !this.overBudget;
-    const missed = end.unread.length && !goOn ? ` It did not read ${lastOf(end.unread)}.` : "";
-    const said = end.text ? ` Its last message:\n<report from="${w.name}">\n${quoted(cut(end.text))}\n</report>` : "";
+    // What the user wrote and it goes on with stays in `told`, for the report of that task.
+    const later = goOn ? end.unread.filter((m) => m.byUser).length : 0;
     this.reports.push({
-      text: head + missed + said,
+      text: workerReport(w.name, head, end, w.told.splice(0, w.told.length - later), goOn),
       child: {
         path: `${this.lead?.agent}/${w.name}`,
         usage: end.usage,
@@ -453,7 +450,7 @@ export class Swarm implements Background {
       try {
         this.run(w, end.unread.map((m) => m.text).join("\n\n"));
       } catch (err) {
-        this.reports.push({ text: `Worker ${w.name} could not go on with ${lastOf(end.unread)}: ${(err as Error).message}` });
+        this.reports.push({ text: cantGoOn(w.name, end.unread, w.told.splice(0), (err as Error).message) });
         w.state = "failed";
       }
     for (const go of [...this.waiters]) go();
@@ -498,6 +495,7 @@ export class Swarm implements Background {
           failures: 0,
           prefix: "",
           now: { turns: 0, usage: zero() },
+          told: [],
           asked: new Set(),
         });
       } catch {

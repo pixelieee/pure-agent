@@ -13,7 +13,7 @@ import ts from "typescript";
 /** The most lines a source file may have. */
 export const MAX_LINES = 600;
 /** Files that were longer when the limit came. A number may only go down; never raise one or add a row. */
-export const LONGER = { "packages/core/src/agent.ts": 1560, "packages/code/src/modes/interactive/app.ts": 1150 };
+export const LONGER = { "packages/code/src/modes/interactive/app.ts": 1150 };
 /** How far below its number a file in LONGER falls before the check says that the number can go down. */
 const SLACK = 50;
 /** AGENTS.md is read into every agent's context, so it stays short. */
