@@ -36,7 +36,6 @@ async function client(args = [], env = {}) {
     ready,
     send,
     seen,
-    until,
     event,
     until,
     ask: (msg) => {
