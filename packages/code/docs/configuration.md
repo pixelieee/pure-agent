@@ -19,11 +19,11 @@ Both are JSON objects with these optional fields:
 | `effort` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | `high` |
 | `preset` | `core`, `code` ([presets](#presets)) | `code` |
 | `theme` | `dark`, `light` | From `COLORFGBG`, else `dark` |
-| `mode` | `ask`, `accept-edits`, `plan`, `auto`; for the TUI, `--rpc` ignores it | `ask` |
+| `mode` | `ask`, `accept-edits`, `plan`, `auto`; for the TUI, `--rpc` ignores it. A project file can only make it stricter: `plan`, then `ask`, `accept-edits`, `auto` | `ask` |
 | `thinking` | `full`, `brief`, `hide` (what `/view` saves) | `full` |
 | `scheme` | a colour scheme: `pure`, `classic`, `one-dark`, `dracula`, `tokyo-night`, `catppuccin`, `github`, `nord`, `gruvbox`, `rose-pine`, `monokai` (what `/view` saves; `PURE_SCHEME` wins) | `pure` |
 | `toolOutput` | `brief`, `full` (what `/view` saves) | `brief` |
-| `skills` | `{ "paths": [...] }`: more directories to find [skills](skills.md) in | none |
+| `skills` | `{ "paths": [...] }`: more directories to find [skills](skills.md) in. A project's are added to yours | none |
 | `repeatGuard` | `false` turns off the guard against a tool that keeps returning the same result for the same input; `{ "notices": [3, 5, 8, 12], "stopAt": 13, "exempt": [], "resetAfter": [] }` changes it (`stopAt: false` never stops; `checklist` is always exempt) | on, with those numbers |
 | `compaction` | `{ "auto": false }` turns automatic compaction off; `{ "reserveTokens": n }` (1,024 to 1,000,000) is how much of the window to keep free: compaction starts past the window less this ([/compact](slash-commands.md#compact)) | on; max(16,384, 15% of the window) |
 | `shell` | The shell the `shell` tool runs in: a path to bash or PowerShell, or a name, looked up on PATH only (`pwsh`). User file only | bash; on Windows Git Bash, else Windows PowerShell ([Windows](windows-and-terminals.md#shell-commands)) |
@@ -56,7 +56,7 @@ the project file.
 A saved `provider` of `openai` or `openai-compatible` counts only while that provider's key is
 set, so a key given for one session in the setup does not leave a broken default behind.
 
-A project file comes with the repository. It can set the permission mode, including `auto`; see
+A project file comes with the repository, so there are settings that it cannot change; see
 [Permissions and security](permissions-and-security.md#settings-from-a-repository).
 
 ## Presets
