@@ -207,7 +207,7 @@ describe("presets", () => {
 });
 
 describe("first-run keys", async () => {
-  const { credentialsFile, envHelp, loadCredentials, saveCredentials } = await import("../dist/config/credentials.js");
+  const { credentialsFile, envHelp, loadCredentials, saveCredentials, undecidedKey } = await import("../dist/config/credentials.js");
 
   test("a saved key is private, merged, and loses to the environment", () => {
     const home = path.join(tmp(), "home");
@@ -255,6 +255,42 @@ describe("first-run keys", async () => {
     assert.deepEqual(load({ "\u001b[31m_BASE_URL": "x" }), [{}, 0]);
     // One provider's mismatch leaves the others' keys alone.
     assert.deepEqual(load({ ...pair, LOCAL_API_KEY: "l" }, { OPENAI_API_KEY: "official" })[0], { OPENAI_API_KEY: "official", LOCAL_API_KEY: "l" });
+  });
+
+  test("a key from the environment beside a URL saved without one stops the start: it may be for either endpoint", () => {
+    const why = (saved, env) => {
+      const home = tmp();
+      write(credentialsFile(home), saved);
+      const before = { ...env };
+      const msg = undecidedKey(home, env);
+      assert.deepEqual(env, before);
+      assert.doesNotMatch(msg ?? "", /relay|k-1|t-1/, "it names variables, never values");
+      return msg?.replaceAll(credentialsFile(home), "FILE");
+    };
+    const url = "https://relay.test";
+    const msg = why({ OPENAI_BASE_URL: url }, { OPENAI_API_KEY: "k-1", ANTHROPIC_API_KEY: "a" });
+    assert.match(msg, /^can't tell which endpoint OPENAI_API_KEY in .* is for: OPENAI_BASE_URL is saved in FILE without a key\n/);
+    assert.match(msg, /set OPENAI_BASE_URL in your environment too.*\n.*remove OPENAI_BASE_URL from that file\n/);
+    const claude = { ANTHROPIC_BASE_URL: url };
+    assert.match(why(claude, { ANTHROPIC_AUTH_TOKEN: "t-1" }), /endpoint ANTHROPIC_AUTH_TOKEN in/);
+    assert.match(why(claude, { ANTHROPIC_API_KEY: "k-1", ANTHROPIC_AUTH_TOKEN: "t-1" }), /ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN in .* are for/);
+    // Both providers at once, so that one round settles it.
+    const both = why({ ...claude, OPENAI_BASE_URL: url }, { OPENAI_API_KEY: "k-1", ANTHROPIC_API_KEY: "k-1" });
+    assert.deepEqual(both.match(/remove \w+/g), ["remove OPENAI_BASE_URL", "remove ANTHROPIC_BASE_URL"]);
+    // What is not text is not used as a key or an endpoint, nor is an empty URL.
+    assert.ok(why({ OPENAI_BASE_URL: url, OPENAI_API_KEY: 123 }, { OPENAI_API_KEY: "k-1" }));
+    assert.ok(why(claude, { ANTHROPIC_API_KEY: "k-1", ANTHROPIC_BASE_URL: " " }));
+    for (const [saved, env] of [
+      [{ OPENAI_BASE_URL: url }, { OPENAI_API_KEY: "k-1", OPENAI_BASE_URL: url }], // the first way out
+      [{}, { OPENAI_API_KEY: "k-1" }], // the second
+      [{ OPENAI_BASE_URL: 123 }, { OPENAI_API_KEY: "k-1" }],
+      [{ OPENAI_BASE_URL: url }, { OPENAI_API_KEY: "" }],
+      [{ OPENAI_BASE_URL: url }, { ANTHROPIC_API_KEY: "a" }],
+      [{ OPENAI_BASE_URL: url, OPENAI_API_KEY: "saved" }, { OPENAI_API_KEY: "k-1" }], // the environment wins over a pair
+      [{ LOCAL_BASE_URL: url }, { LOCAL_API_KEY: "k-1" }], // the user's own provider: its endpoint is in config.json
+      ["not an object", { OPENAI_API_KEY: "k-1" }],
+    ])
+      assert.equal(why(saved, env), undefined, JSON.stringify([saved, env]));
   });
 
   test("a file that is there but can't be read is never overwritten, and its contents are never shown", () => {

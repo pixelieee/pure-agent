@@ -20,7 +20,7 @@ import {
   type Provider,
   type ProviderName,
 } from "@pure-agent/ai";
-import { agentsMd, checkSchema, defaultSystemPrompt, fromJSONL, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
+import { agentsMd, checkSchema, defaultSystemPrompt, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
 import {
   allowsProtected,
   HELP,
@@ -33,7 +33,7 @@ import {
   parseTools,
   workerArgs,
 } from "./cli/args.js";
-import { loadCredentials, shellEnv } from "./config/credentials.js";
+import { loadCredentials, shellEnv, undecidedKey } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
 import { McpHub } from "@pure-agent/mcp";
 import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
@@ -55,6 +55,7 @@ import { runPrint } from "./modes/print.js";
 import { PrettyRenderer } from "./modes/render.js";
 import { runRpc } from "./modes/rpc.js";
 import { AgentSession } from "./session/agent-session.js";
+import { cutNotice, readLog } from "./session/saved-log.js";
 import { SessionStore } from "./session/store.js";
 import { Swarm } from "./session/swarm.js";
 import { swarmTools } from "./session/swarm-tools.js";
@@ -93,6 +94,8 @@ const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "p
 // Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
 // Keys saved by the first-run setup (only when the user chose to); the environment wins.
 const warn = (msg: string) => void process.stderr.write(`pure: ${msg}\n`);
+const undecided = opt.worker ? undefined : undecidedKey(pureHome(), process.env);
+if (undecided) fail(undecided);
 const shell = shellEnv(process.env);
 loadCredentials(pureHome(), process.env, warn);
 const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), warn);
@@ -156,7 +159,7 @@ const outputSchema = (() => {
 let log: LogEvent[] | undefined;
 if (opt.session && fs.existsSync(opt.session)) {
   try {
-    log = fromJSONL(fs.readFileSync(opt.session, "utf8"));
+    log = readLog(fs.readFileSync(opt.session, "utf8"), () => warn(cutNotice(opt.session!)));
   } catch {
     fail(`${opt.session} is not a valid session log`);
   }
@@ -174,7 +177,7 @@ if (!opt.session && (opt.continue || opt.resume)) {
       opt.resume ? `no saved session "${opt.resume}" for this directory (pure -c continues the latest)` : "no saved session for this directory yet",
     );
   try {
-    log = store.load(meta.id);
+    log = store.load(meta.id, () => warn(cutNotice(`session ${meta.id}`)));
   } catch {
     fail(`session ${meta.id} cannot be read`);
   }

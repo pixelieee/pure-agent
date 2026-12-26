@@ -186,6 +186,11 @@ and your shell profile.
   value and says so on stderr (unless the environment sets both an endpoint and a key or token), so a
   key is never sent to an endpoint it was not saved with. A key saved without an endpoint goes to the default one,
   or to the one your environment sets.
+- An endpoint saved without its key is not used. An earlier version saved it so when the key came from the environment.
+  If the environment still sets a key or token for that provider (`openai` or `anthropic`) but no endpoint, pure can't
+  tell which endpoint it is for, and does not start (exit code 2). If the key is for the saved endpoint, set
+  `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL` in the environment too; if it is for anything else, such as the provider's
+  own API, remove that variable from `credentials.json`. pure stops whichever provider it would use.
 - When `credentials.json` is there but can't be read or is not valid JSON, pure uses no saved key, says so on
   stderr, and saves nothing until you fix or move the file. The message names the file, never what is in it.
 - The start screen and `/status` never print a key or the value of `OPENAI_BASE_URL` or a custom provider's URL;

@@ -28,6 +28,11 @@ export class ContextMeter {
     private readonly settings: () => CompactionOptions | undefined,
   ) {}
 
+  /** Drop the cached measurement when the conversation is cleared. */
+  reset(): void {
+    this.memo = undefined;
+  }
+
   /** The model's input window, when known. */
   window(): number | undefined {
     const w = this.settings()?.contextWindow;
