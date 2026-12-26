@@ -32,7 +32,7 @@ import { loadSkills } from "./config/skills.js";
 import { agentModel } from "./session/agent-model.js";
 import { AgentSet } from "./session/agent-set.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } from "./session/agents.js";
-import { safe } from "./common/terminal-text.js";
+import { oneLine } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistTool } from "./session/checklist.js";
 import { pureHome } from "./config/paths.js";
@@ -91,7 +91,7 @@ const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "p
 const warned = new Set<string>();
 /** Each problem once: a file that is read again has the same ones. */
 const warn = (msg: string) => {
-  if (!warned.has(msg)) process.stderr.write(`pure: ${safe(msg)}\n`);
+  if (!warned.has(msg)) process.stderr.write(`pure: ${oneLine(msg)}\n`);
   warned.add(msg);
 };
 const undecided = opt.worker ? undefined : undecidedKey(pureHome(), process.env);

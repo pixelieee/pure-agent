@@ -1,6 +1,6 @@
 // Runs the tool calls of a model response: checks each one (its input, the PreToolUse hooks, the permission gates),
 // runs those that may run, and logs a result for every call.
-import type { ToolUseBlock } from "@pure-agent/ai";
+import { brokenArguments, type ToolUseBlock } from "@pure-agent/ai";
 import { asker } from "./ask.js";
 import { authorize, type Gate } from "./gates.js";
 import { startOf } from "./cut.js";
@@ -92,7 +92,9 @@ export class ToolRunner {
       else if (!tool) await fail(call, unknown, "unknown");
       else if (rt.signal.aborted) await fail(call, "Cancelled: the user interrupted.");
       else {
-        const invalid = validate(tool.inputSchema, call.input);
+        // Told as it is: "input.path is required" would be news to a model that did send a path.
+        const broken = brokenArguments(call.input);
+        const invalid = broken ? `the arguments are not valid JSON (${broken}). Send the call again.` : validate(tool.inputSchema, call.input);
         if (invalid) {
           await fail(call, `Invalid input: ${invalid}`, "invalid", tool);
           continue;
