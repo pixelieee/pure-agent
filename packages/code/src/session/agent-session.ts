@@ -8,7 +8,6 @@ import {
   createProvider,
   fitEffort,
   hasKey,
-  isNotice,
   resolveModel,
   splitModel,
   type CustomProviders,
@@ -16,12 +15,10 @@ import {
   type Env,
   type Provider,
   type ProviderName,
-  type TextBlock,
 } from "@pure-agent/ai";
 import {
   Agent,
   coreTools,
-  skillText,
   toJSONL,
   type AgentOptions,
   type CompactionRecord,
@@ -33,11 +30,11 @@ import {
   type Skill,
   type Tool,
 } from "@pure-agent/core";
-import { closestOf } from "../common/closest.js";
 import { replaceFile } from "../common/replace-file.js";
 import { cacheKey, readModelCache, writeModelCache, type ModelEntry } from "./model-cache.js";
 import { cutNotice, settled } from "./saved-log.js";
 import { SideQuestions } from "./side-questions.js";
+import { withSkill } from "./skill-prompt.js";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 import type { Swarm } from "./swarm.js";
 import { type MakeSwarm, SwarmMode } from "./swarm-mode.js";
@@ -319,22 +316,7 @@ export class AgentSession {
 
   /** "/skill:name args" as the user's first text: the skill's instructions go with it. Throws for an unknown skill. */
   withSkill(content: Content): Content {
-    if (this.worker) return content;
-    const blocks = typeof content === "string" ? [{ type: "text" as const, text: content }] : content;
-    const first = blocks.find((b) => b.type === "text" && !isNotice(b)) as TextBlock | undefined;
-    const m = first && /^\/skill:(\S+)\s*([\s\S]*)$/.exec(first.text.trim());
-    if (!m) return content;
-    const skills: readonly (Skill & { userInvocable?: boolean })[] = this.agent.skills;
-    const skill = skills.find((s) => s.name === m[1]);
-    if (!skill) {
-      const near = closestOf(
-        m[1]!,
-        skills.filter((s) => s.userInvocable !== false).map((s) => s.name),
-      );
-      throw new Error(`no skill named ${m[1]} · ${near ? `did you mean /skill:${near}?` : "/skills lists them"}`);
-    }
-    if (skill.userInvocable === false) throw new Error(`the skill ${m[1]} is for the model only`);
-    return [...blocks, { type: "text", text: skillText(skill, m[2]) }];
+    return this.worker ? content : withSkill(content, this.agent.skills);
   }
 
   /** A /rename before the session's first save: applied when it is saved. */
