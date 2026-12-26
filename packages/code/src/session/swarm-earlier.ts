@@ -38,7 +38,7 @@ function line({ name, state, log }: EarlierWorker, lead: readonly LogEvent[]): s
   if (last && lead.some((e) => e.type === "notice" && e.source === "swarm" && e.content.includes(last)))
     return `Worker ${name} ${how}; you had its report.`;
   const stop = state === "done" ? "end_turn" : (done?.stopReason ?? "error");
-  return workerReport(name, `Worker ${name} ${how}.`, { stop, text }, changed, told, []);
+  return workerReport(name, `Worker ${name} ${how}.`, { stop, text, unread: [] }, changed, told, false);
 }
 
 /** The notice's part about the workers from before; undefined when there are none. */
