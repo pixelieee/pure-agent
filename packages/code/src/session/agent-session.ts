@@ -1,8 +1,7 @@
 // AgentSession: the one object every mode drives. It owns the agent and what it is made of (provider, model,
 // effort) and where the conversation is kept (a saved session under ~/.pure, or a --session file), so switching
 // models, resuming and saving work the same in the TUI, the plain REPL, print, JSON and RPC modes.
-import fs from "node:fs";
-import path from "node:path";
+
 import {
   AnthropicProvider,
   createProvider,
@@ -45,7 +44,7 @@ import { cutNotice, settled } from "./saved-log.js";
 import { SideQuestions } from "./side-questions.js";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 import type { Swarm } from "./swarm.js";
-import { type MakeSwarm, SwarmMode } from "./swarm-mode.js";
+import { type MakeSwarm, swarmFolder, SwarmMode } from "./swarm-mode.js";
 
 /** A provider's answer about its models: its list, or the cached one when it gave none. */
 type Answer = { list: ModelEntry[]; failed?: boolean };
@@ -211,8 +210,7 @@ export class AgentSession {
     if (this.swarm) return this.swarm;
     if (!this.swarmMode) throw new Error("this session has no swarm mode");
     this.declareDirect(true); // or it would put the plain tools back later
-    const { file, id, store } = this;
-    const { swarm, tools } = this.swarmMode.start(file ? `${path.resolve(file)}.swarm` : id ? path.join(store.dir, `${id}.swarm`) : undefined);
+    const { swarm, tools } = this.swarmMode.start(this.agent.log, swarmFolder(this));
     const own = (this.base.tools ?? coreTools).filter((t) => !tools.some((x) => x.name === t.name));
     this.agent = this.agent.continueWith({ tools: [...own, ...tools], background: swarm });
     return swarm;

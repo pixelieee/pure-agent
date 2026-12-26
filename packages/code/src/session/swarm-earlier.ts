@@ -1,51 +1,129 @@
 // What the lead is told of the workers that a conversation had before, when it goes on with a swarm: how far each came,
 // as its own saved conversation says, and the last message of those whose report never reached the lead.
 import type { LogEvent } from "@pure-agent/core";
-import { ChangedFiles, lastMessage, workerReport } from "./swarm-report.js";
+import { ChangedFiles, failedWith, lastMessage, workerReport } from "./swarm-report.js";
 import { replay } from "./store.js";
 
-/** The last task in a worker's log: how it ended, if the log says so, its last words and what the user told it. */
-function lastTask(log: readonly LogEvent[]) {
-  const changed = new ChangedFiles();
-  const told: string[] = [];
-  let text = "";
-  let done: Extract<LogEvent, { type: "done" }> | undefined;
-  for (const event of replay(log, 1, true)) {
-    const e = event as LogEvent; // replay() adds text and tool_call events, which only `changed` reads
-    changed.see(e);
-    if (e.type === "user" && e.by === "user" && typeof e.content === "string") told.push(e.content);
-    if (e.type === "model_response") text = e.message.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("") || text;
-    if (e.type === "done") done = e;
-  }
-  return { changed, told, text: done?.result || text, done };
+/** A task in a worker's log. */
+interface PastTask {
+  changed: ChangedFiles;
+  /** What the user told the worker meanwhile. */
+  told: string[];
+  /** Its last words. */
+  text: string;
+  /** How it ended, if the log says so. */
+  done?: Extract<LogEvent, { type: "done" }>;
+  error?: string;
 }
 
-/** Whether a worker's last task came to its own end, also when nobody was there to note it. */
-export const finished = (log: readonly LogEvent[]): boolean => lastTask(log).done?.stopReason === "end_turn";
+/** The tasks of a worker's log. Throws when an event is not what it should be. */
+function tasksOf(log: readonly LogEvent[], cwd?: string): PastTask[] {
+  const tasks: PastTask[] = [];
+  for (const event of replay(log, Infinity, true)) {
+    const e = event as LogEvent; // replay() adds text and tool_call events, which only `changed` reads
+    if (e.type === "user" && !e.steer) tasks.push({ changed: new ChangedFiles(cwd), told: [], text: "" });
+    const t = tasks.at(-1);
+    if (!t) continue;
+    t.changed.see(e);
+    if (e.type === "user" && e.by === "user" && typeof e.content === "string") t.told.push(e.content);
+    if (e.type === "model_response") t.text = e.message.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("") || t.text;
+    if (e.type === "failure") t.error = e.message;
+    if (e.type === "done") {
+      if (typeof e.result !== "string") throw new Error("a result that is no text");
+      t.done = e;
+      t.text = e.result || t.text;
+    }
+  }
+  return tasks;
+}
 
-/** A worker from before: `state` is what the swarm kept of it. */
+/** Whether the last of a worker's `tasks` came to its own end, also when nobody was there to note it. */
+export function finished(log: readonly LogEvent[], tasks: number): boolean {
+  const past = tasksOf(log);
+  return past.length >= tasks && past.at(-1)?.done?.stopReason === "end_turn";
+}
+
+/**
+ * The names of the workers that the lead with the log `lead` started, in that order. These are the conversation's workers.
+ */
+export function startedWorkers(lead: readonly LogEvent[]): string[] {
+  const calls = new Map<string, string>();
+  const names = new Set<string>();
+  for (const e of lead) {
+    if (e.type === "model_response")
+      for (const b of e.message.content) {
+        if (b.type !== "tool_use" || b.name !== "agent") continue;
+        // Without a swarm, the tool of that name has the field `agent`, and starts no worker.
+        const input = b.input as { name?: unknown; agent?: unknown } | null;
+        if (typeof input?.name === "string" && input.agent === undefined) calls.set(b.id, input.name);
+        else calls.delete(b.id);
+      }
+    else if (e.type === "tool_result") {
+      const name = calls.get(e.id);
+      calls.delete(e.id);
+      if (name !== undefined && !e.isError) names.add(name);
+    }
+  }
+  return [...names];
+}
+
+/** A worker from before, as the swarm kept it. */
 export interface EarlierWorker {
   name: string;
   state: "done" | "stopped" | "failed";
-  log: readonly LogEvent[];
+  /** How many tasks it was given. */
+  tasks: number;
+  /** The last task whose report the lead took. */
+  reported?: number;
+  /** Its conversation; `cut` when the end of it is missing. Throws when it can't be read. */
+  read(): { log: readonly LogEvent[]; cut: boolean };
 }
 
-/** One worker, for the lead with the log `lead`. */
-function line({ name, state, log }: EarlierWorker, lead: readonly LogEvent[]): string {
-  const { changed, told, text, done } = lastTask(log);
-  const how = state === "failed" ? "failed" : state === "stopped" ? "was stopped before it finished" : "has finished";
-  const last = text && lastMessage(name, text);
-  if (last && lead.some((e) => e.type === "notice" && e.source === "swarm" && e.content.includes(last)))
-    return `Worker ${name} ${how}; you had its report.`;
-  const stop = state === "done" ? "end_turn" : (done?.stopReason ?? "error");
-  return workerReport(name, `Worker ${name} ${how}.`, { stop, text, unread: [] }, changed, told, false);
+/** How a task ended, in the words for the lead. */
+function ending(state: EarlierWorker["state"], task: PastTask | undefined): string {
+  const stop = task?.done?.stopReason;
+  if (state === "failed" || task?.error !== undefined) return task?.error ? failedWith(task.error) : "failed";
+  if (stop === "end_turn") return "has finished";
+  if (stop !== undefined && stop !== "interrupted") return `stopped before it finished (${/^\w{1,40}$/.test(stop) ? stop : "unknown"})`;
+  return state === "done" && stop === undefined ? "has ended" : "was stopped before it finished";
 }
 
-/** The notice's part about the workers from before; undefined when there are none. */
-export function earlierWorkers(workers: readonly EarlierWorker[], lead: readonly LogEvent[]): string | undefined {
+/** One worker, for the lead with the log `lead`. A damaged log is no reason to keep the conversation from going on. */
+function line(w: EarlierWorker, lead: readonly LogEvent[], cwd?: string): string {
+  try {
+    return cameSoFar(w, lead, cwd);
+  } catch {
+    return `Worker ${w.name} ${ending(w.state, undefined)}. Its conversation can't be read: what it did is not known.`;
+  }
+}
+
+function cameSoFar(w: EarlierWorker, lead: readonly LogEvent[], cwd?: string): string {
+  const { log, cut } = w.read();
+  const past = tasksOf(log, cwd);
+  // The log is saved after each step: a task that was killed in its first one is not in it.
+  const last = past.length >= w.tasks ? past.at(-1) : undefined;
+  if (!last) return `Worker ${w.name} ${ending(w.state, undefined)}. Its last task is not in its conversation: what it did on that is not known.`;
+  const how = ending(w.state, last);
+  const { changed, told, text, done } = last;
+  const message = text && lastMessage(w.name, text);
+  // The lead's log decides, since pure can end before it is saved. Several tasks can end with the same words.
+  const had = message ? count(lead, message) >= past.filter((t) => t.text === text).length : (w.reported ?? 0) >= w.tasks;
+  if (had) return `Worker ${w.name} ${how}; you had its report.`;
+  const missing = cut || (!done && last.error === undefined) ? " What it did after its last saved step is not known." : "";
+  const stop = w.state === "failed" ? "error" : (done?.stopReason ?? "error");
+  return workerReport(w.name, `Worker ${w.name} ${how}.${missing}`, { stop, text, unread: [] }, changed, told, false);
+}
+
+/** How often the swarm's notices in the lead's log have this message of a worker. */
+function count(lead: readonly LogEvent[], message: string): number {
+  return lead.reduce((n, e) => (e.type === "notice" && e.source === "swarm" ? n + e.content.split(message).length - 1 : n), 0);
+}
+
+/** The notice's part about the workers from before; undefined when there are none. `cwd`: the directory they worked in. */
+export function earlierWorkers(workers: readonly EarlierWorker[], lead: readonly LogEvent[], cwd?: string): string | undefined {
   if (!workers.length) return undefined;
   return [
     "This conversation has workers from before. None of them is running now; send goes on with one, from its own conversation:",
-    ...workers.map((w) => line(w, lead)),
+    ...workers.map((w) => line(w, lead, cwd)),
   ].join("\n\n");
 }

@@ -342,8 +342,10 @@ The user turned on swarm mode. The agent tool now starts workers that run beside
 ```
 
 When the conversation has workers from before, as after `pure -c --swarm`, the notice goes on with `This conversation has workers
-from before. None of them is running now; ...` and a paragraph for each: `Worker <name> has finished`, `failed` or `was stopped
-before it finished`, and what a report has (below), unless the lead got that report: then `you had its report`.
+from before. None of them is running now; ...` and a paragraph for each that the lead had started: `Worker <name> has finished`,
+`failed: <error>`, `was stopped before it finished` or `stopped before it finished (<reason>)`, and what a report has (below),
+unless the lead got that report: then `you had its report`. When the worker's conversation can't be read, its last task is not
+in it, or its end is missing, the paragraph says so.
 
 A worker is a separate `pure` process. It gets what a new session gets, without `agent` and `ask_user`; the role's
 prompt is added to its system prompt, and its first message is the `task` the lead wrote. `explore` gets no

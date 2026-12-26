@@ -5,9 +5,16 @@ import os from "node:os";
 import path from "node:path";
 import type { LogEvent, Tool } from "@pure-agent/core";
 import { SWARM_NOTICE, SWARM_OFF, SWARM_ON, type Swarm } from "./swarm.js";
+import { startedWorkers } from "./swarm-earlier.js";
 
-/** Makes a swarm, its workers' logs in `dir`, and the tools the lead gets for it. */
-export type MakeSwarm = (dir: string) => { swarm: Swarm; tools: Tool[] };
+/** Makes a swarm, its workers' logs in `dir`, and the tools the lead gets for it. `started`: the workers it has already. */
+export type MakeSwarm = (dir: string, started: readonly string[]) => { swarm: Swarm; tools: Tool[] };
+
+/** Where a conversation keeps its swarm's workers; undefined when it is not saved. */
+export function swarmFolder({ file, id, store }: { file?: string; id: string | null; store: { dir: string } }): string | undefined {
+  if (file) return `${path.resolve(file)}.swarm`;
+  return id ? path.join(store.dir, `${id}.swarm`) : undefined;
+}
 
 /** Swarm mode of one conversation after the other. */
 export class SwarmMode {
@@ -28,9 +35,10 @@ export class SwarmMode {
     this.warn = warn;
   }
 
-  /** Turn it on; `dir` keeps the workers' logs, else a temporary folder does. */
-  start(dir?: string): { swarm: Swarm; tools: Tool[] } {
-    const made = this.make(dir ?? (this.temp = path.join(os.tmpdir(), `pure-swarm-${randomBytes(8).toString("hex")}`)));
+  /** Turn it on for the conversation `log`; `dir` keeps the workers' logs, else a temporary folder does. */
+  start(log: readonly LogEvent[], dir?: string): { swarm: Swarm; tools: Tool[] } {
+    const folder = dir ?? (this.temp = path.join(os.tmpdir(), `pure-swarm-${randomBytes(8).toString("hex")}`));
+    const made = this.make(folder, dir === undefined ? [] : startedWorkers(log));
     this.swarm = made.swarm;
     this.news = true;
     return made;
