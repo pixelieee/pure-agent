@@ -29,13 +29,17 @@ Review the change described in the task. List problems by severity, with file an
 | `description` | Required: what the model reads to choose it |
 | `tools` | Comma-separated tool names; the main agent's tools when left out. An agent whose tools only read runs in parallel with others |
 | `model` | The model it runs on, with its provider: `openai/gpt-6.3-astra`, or one of [your own providers](providers-and-models.md#your-own-providers). The main agent's when left out. Only in your own files |
-| `effort` | Its [effort](providers-and-models.md#effort): the nearest level that its model takes. The main agent's when left out. Only in your own files |
+| `effort` | Its [effort](providers-and-models.md#effort). The main agent's when left out. Only in your own files |
 
 The text after the frontmatter is added to the agent's system prompt. Any other key is not supported: the
 file is skipped with a warning, rather than run without it. A name that is taken is skipped too.
 
 `model` and `effort` hold for a [swarm's](#swarm-mode) worker with this role too. An agent whose model can't be used (its
 provider is not there, or has no key) is not started on another one: the call is an error that names the agent and says why.
+Each start uses the provider as it is set up at that moment. Once the provider's model list is there (`/model` and `--rpc`'s
+`models` get it), the agent gets the nearest effort that its model takes, and compaction goes by the model's window; without
+the list, as in most one-shot runs, the effort is sent as it is written.
+
 For the built-in agents, and for your own without touching their files, the same goes into `agents` in
 [`~/.pure/config.json`](configuration.md), by name; it wins over the file:
 

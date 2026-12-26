@@ -63,9 +63,18 @@ const KNOWN = ["name", "description", "tools", "model", "effort"];
  */
 export function loadAgents(o: { cwd: string; home: string; userHome?: string }): { agents: AgentDef[]; diagnostics: string[] } {
   const userHome = o.userHome ?? os.homedir();
+  // Compared as the file system names it: letter case on Windows, or a link, can spell the same directory another way.
+  const real = (dir: string) => {
+    try {
+      return fs.realpathSync.native(dir);
+    } catch {
+      return dir;
+    }
+  };
+  const realHome = real(userHome);
   const dirs: { dir: string; source: AgentDef["source"] }[] = [];
   // The home directory's own .agents is the user's, also for a directory below it that is in no repository.
-  for (let dir = path.resolve(o.cwd); dir !== userHome; ) {
+  for (let dir = path.resolve(o.cwd); path.relative(real(dir), realHome) !== ""; ) {
     dirs.push({ dir: path.join(dir, ".agents", "agents"), source: "project" });
     if (fs.existsSync(path.join(dir, ".git")) || path.dirname(dir) === dir) break;
     dir = path.dirname(dir);
@@ -86,7 +95,13 @@ export function loadAgents(o: { cwd: string; home: string; userHome?: string }):
     }
     for (const f of names) {
       const file = path.join(dir, f);
-      const text = decodeText(fs.readFileSync(file));
+      let text: string;
+      try {
+        text = decodeText(fs.readFileSync(file));
+      } catch (err) {
+        diagnostics.push(`${file}: cannot read it (${(err as Error).message}), skipped`);
+        continue;
+      }
       const fm = parseFrontmatter(text);
       if (!fm) {
         diagnostics.push(`${file}: no frontmatter (--- name, description ---), skipped`);
@@ -174,39 +189,39 @@ export function withSettings(
  * system prompt the session's agents start from. Read-only agents run in parallel; the others one at a time.
  */
 export function agentTool(agents: AgentSet, parent: () => Agent, system: () => string): Tool<{ agent: string; task: string }> {
-  // One asTool() per agent as it is now and parent, so each run gets its own path (explore#1, explore#2, …).
-  const made = new WeakMap<Agent, Map<string, Tool<{ task: string }>>>();
+  // The runs of each agent under a parent, by name: each gets its own path (explore#1, explore#2, …).
+  const runs = new WeakMap<Agent, Map<string, number>>();
   let writer: Promise<unknown> = Promise.resolve();
+  // Made anew at each start, so that the agent and its provider are as they are now.
   const toolOf = (def: AgentDef): Tool<{ task: string }> => {
     const p = parent();
     const model = agents.own(def);
-    const key = JSON.stringify([def.name, def.tools, def.prompt, model?.label, model?.effort]);
-    let m = made.get(p);
-    if (!m) made.set(p, (m = new Map()));
-    let t = m.get(key);
-    if (!t) {
-      // A sub-agent answers in text: the session's structured_output (--json-schema) is not its to call.
-      const tools = (def.tools ? def.tools.map((n) => toolsByName[n]!) : p.tools).filter(
-        (x) => !x.spawns && x.name !== "structured_output" && x.name !== ASK_USER && x.name !== CHECKLIST,
-      );
-      const worker = p.fork({
-        name: def.name,
-        tools,
-        system: def.prompt ? `${system()}\n\n${def.prompt}` : system(),
-        // --append-system-prompt is for the session's own agent.
-        appendSystem: undefined,
-        // The caller's approvals and hooks apply through the call; the worker adds none of its own.
-        canUseTool: undefined,
-        hooks: undefined,
-        ...model?.options,
-        ...(def.lean ? { instructions: undefined, skills: [] } : {}),
-        // A fixed tool list gets no MCP tools: tool_call would make a read-only agent an exec one.
-        ...(def.tools ? { deferred: undefined } : {}),
-      });
-      t = worker.asTool({ name: def.name, description: def.description });
-      m.set(key, t);
-    }
-    return t;
+    // A sub-agent answers in text: the session's structured_output (--json-schema) is not its to call.
+    const tools = (def.tools ? def.tools.map((n) => toolsByName[n]!) : p.tools).filter(
+      (x) => !x.spawns && x.name !== "structured_output" && x.name !== ASK_USER && x.name !== CHECKLIST,
+    );
+    const worker = p.fork({
+      name: def.name,
+      tools,
+      system: def.prompt ? `${system()}\n\n${def.prompt}` : system(),
+      // --append-system-prompt is for the session's own agent.
+      appendSystem: undefined,
+      // The caller's approvals and hooks apply through the call; the worker adds none of its own.
+      canUseTool: undefined,
+      hooks: undefined,
+      ...model?.options,
+      ...(def.lean ? { instructions: undefined, skills: [] } : {}),
+      // A fixed tool list gets no MCP tools: tool_call would make a read-only agent an exec one.
+      ...(def.tools ? { deferred: undefined } : {}),
+    });
+    let numbers = runs.get(p);
+    if (!numbers) runs.set(p, (numbers = new Map()));
+    const count = () => {
+      const n = (numbers.get(def.name) ?? 0) + 1;
+      numbers.set(def.name, n);
+      return n;
+    };
+    return worker.asTool({ name: def.name, description: def.description, count });
   };
   return {
     name: "agent",

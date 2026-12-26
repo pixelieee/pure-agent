@@ -86,6 +86,9 @@ export function parseProviders(json: string): PureConfig["providers"] {
   }
 }
 
+const validAgent = (v: unknown): boolean =>
+  isObject(v) && Object.entries(v).every(([k, x]) => (k === "model" || k === "effort") && typeof x === "string" && /^\S+$/.test(x));
+
 const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
   provider: (v) => typeof v === "string" && /^[\w-]+$/.test(v),
   model: (v) => typeof v === "string" && v.length > 0 && !/\s/.test(v),
@@ -119,11 +122,7 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
           ? Number.isInteger(x) && (x as number) >= 1
           : false,
     ),
-  agents: (v) =>
-    isObject(v) &&
-    Object.values(v).every(
-      (a) => isObject(a) && Object.entries(a).every(([k, x]) => (k === "model" || k === "effort") && typeof x === "string" && /^\S+$/.test(x)),
-    ),
+  agents: (v) => isObject(v) && Object.values(v).every(validAgent),
   compaction: (v) =>
     isObject(v) &&
     Object.entries(v).every(([k, x]) =>
@@ -168,7 +167,12 @@ export function usable(raw: Record<string, unknown>, warn: (msg: string) => void
   for (const [k, v] of Object.entries(raw)) {
     const ok = Object.hasOwn(FIELDS, k) ? FIELDS[k as keyof PureConfig] : undefined;
     if (ok?.(v)) out[k] = k === "shell" ? (v as string).trim() : v;
-    else warn(ok ? `bad value for "${k}"` : `unknown setting "${k}"`);
+    else if (k === "agents" && isObject(v)) {
+      // One agent's bad entry says nothing about the others.
+      const bad = Object.keys(v).filter((name) => !validAgent(v[name]));
+      for (const name of bad) warn(`bad value for "agents.${name}"`);
+      out[k] = Object.fromEntries(Object.entries(v).filter(([name]) => !bad.includes(name)));
+    } else warn(ok ? `bad value for "${k}"` : `unknown setting "${k}"`);
   }
   return out as PureConfig;
 }
