@@ -19,7 +19,7 @@ const SEMVER = new RegExp(String.raw`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?
 const dependencyFields = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
 const lockFile = path.join(root, "package-lock.json");
 /** Release notes list the packages in this order: the product first, then the SDK, then the rest. */
-const NOTES_ORDER = ["code", "core", "ai", "tui", "mcp", "team", "bench"];
+const NOTES_ORDER = ["code", "harness", "core", "ai", "tui", "mcp", "team", "bench"];
 
 const readJson = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
 const writeJson = (f, v) => fs.writeFileSync(f, `${JSON.stringify(v, null, 2)}\n`);
@@ -143,7 +143,7 @@ export function checkTag(tag) {
 export function notes(version) {
   const parts = [
     // How to install comes from the workflow: the release asset always, npm only when it publishes there.
-    `Every package is at ${version}. The \`pure\` command is \`@pure-agent/code\`; agents are built with \`@pure-agent/core\`.`,
+    `Every package is at ${version}. The \`pure\` command is \`@pure-agent/code\`; agents are built with \`pure-harness\`.`,
   ];
   for (const short of NOTES_ORDER) {
     const p = packages.find((q) => q.dir === `packages/${short}`);

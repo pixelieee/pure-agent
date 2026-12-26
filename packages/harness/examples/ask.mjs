@@ -1,0 +1,19 @@
+// Ask a question about the files in this directory. The agent can read and search, and change nothing.
+//   node ask.mjs "Where is the retry policy defined?"
+import { Agent, createProvider, DEFAULT_MODELS, readOnlyTools } from "pure-harness";
+
+const name = process.env.PROVIDER ?? "anthropic"; // or openai, openai-compatible
+const agent = new Agent({
+  provider: createProvider(name, process.env),
+  model: process.env.MODEL ?? DEFAULT_MODELS[name],
+  effort: "low",
+  tools: readOnlyTools,
+});
+
+const run = agent.stream(process.argv[2] ?? "What is in this directory? Answer in one sentence.");
+for await (const { event } of run) {
+  if (event.type === "tool_call") console.log(`> ${event.name} ${JSON.stringify(event.input)}`);
+}
+const { result, usage } = await run.result;
+console.log(result);
+console.log(`(${usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens} tokens in, ${usage.outputTokens} out)`);

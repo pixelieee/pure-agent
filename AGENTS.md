@@ -27,7 +27,8 @@ API keys. Run it before every push.
 ```
 ai, tui             ← nothing of ours
 core                ← ai
-team, bench, mcp    ← core, ai
+harness, team,
+bench, mcp          ← core, ai
 code                ← core, ai, tui, mcp
 ```
 
@@ -84,7 +85,7 @@ code                ← core, ai, tui, mcp
 
 - **Conventional Commits.** Pull request titles, and so the squash commits on `main`, are
   `type(scope): summary`. Type is one of `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`,
-  `chore`, `revert`. Scope is the package: `ai`, `core`, `tui`, `code`, `team`, `mcp`, `bench`; several are
+  `chore`, `revert`. Scope is the package: `ai`, `core`, `harness`, `tui`, `code`, `team`, `mcp`, `bench`; several are
   comma-separated; none for repository-wide changes. The summary is imperative and lower case, at most 72
   characters for the whole title: `fix(core): stop the process tree on timeout`.
 - **Small pull requests.** One change each. Split larger work by layer: `ai`, then `core`, then the package

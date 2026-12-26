@@ -53,7 +53,7 @@ npm is optional. To publish there as well:
 
 - An npm organization `pure-agent`, which owns the `@pure-agent` scope.
 - A GitHub environment `release` with a secret `NPM_TOKEN`: a granular npm token that can publish to
-  `@pure-agent`, with a short expiry. Limit the environment to tags `v*`.
+  `@pure-agent` and create the unscoped package `pure-harness`, with a short expiry. Limit the environment to tags `v*`.
 - After the first release, set up [trusted publishing](https://docs.npmjs.com/trusted-publishers) for each
   package (repository `pixelieee/pure-agent`, workflow `release.yml`, environment `release`), then delete the
   token.

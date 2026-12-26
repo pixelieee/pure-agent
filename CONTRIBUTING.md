@@ -76,7 +76,8 @@ reviews; risk does (next section), as at Anthropic, whose size-based router flag
   approval these PRs get a second, separate review at high effort plus a security review, and the PR description
   says which high-risk path it touches and why:
   - `.github/**`, `REVIEW.md`, `CONTRIBUTING.md`, `scripts/check-pr-size.mjs`, `scripts/check-pins.mjs`, `scripts/check-pr-title.mjs` (the rules that judge changes);
-  - the kernel's public API and event format: `packages/core/src/index.ts`, `types.ts`, `log.ts`;
+  - the kernel's public API and event format: `packages/core/src/index.ts`, `types.ts`, `log.ts`, and
+    `packages/harness/src/index.ts`;
   - permissions, credentials or sandbox code, and anything that publishes a release;
   - anything that weakens CI ([GitHub][gh-agents]).
   A change that weakens CI or a security finding that can't be fixed goes to the maintainer instead of being merged.
