@@ -135,8 +135,8 @@ benchmark runner uses one that runs every tool inside Docker.
 - On Windows, a program whose launcher has already ended is found when the command runs in Git Bash, as with `npm run`, but
   not in PowerShell.
 - A process that a command leaves in the background (`server &`) is not stopped once the command has ended: not by Esc, and
-  not when pure exits. The command returns when its output has been quiet for 1.5 seconds, and what the process prints
-  later is dropped. When you stop the command before that, and when pure exits, its output is closed, and most programs end
+  not when pure exits. The command returns when its output has been quiet for 1.5 seconds, and at the latest 10 seconds
+  after it has ended; what the process prints later is dropped. When you stop the command before that, and when pure exits, its output is closed, and most programs end
   at the next line they print. Send the output to a file (`server > server.log 2>&1 &`) for one that is to stay, and end
   it yourself.
 - Commands do not get a terminal and their stdin is empty, so a command that reads input gets end of file
