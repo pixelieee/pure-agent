@@ -294,6 +294,10 @@ export class Transcript {
           this.commitCard(c);
         });
         return;
+      case "partial_response":
+        this.endThinking(time);
+        this.flushText();
+        return;
       case "model_response": {
         this.endThinking(time);
         this.flushText();
