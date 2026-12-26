@@ -4,6 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { Provider } from "./provider.js";
 import { AnthropicProvider } from "./providers/anthropic.js";
 import { ChatProvider } from "./providers/chat.js";
+import { NO_KEY } from "./providers/redact.js";
 import { ResponsesProvider } from "./providers/responses.js";
 
 export type Env = Record<string, string | undefined>;
@@ -56,7 +57,7 @@ export function createProvider(name: ProviderName, env: Env, providers?: CustomP
     if (spec.keyEnv && !apiKey) throw new Error(`the ${name} provider needs ${spec.keyEnv}`);
     if (spec.api === "anthropic")
       // A third-party Messages endpoint: standard fields only (compatible mode).
-      return new AnthropicProvider({ client: new Anthropic({ baseURL: spec.baseURL, apiKey: apiKey ?? "none" }), compat: true });
+      return new AnthropicProvider({ client: new Anthropic({ baseURL: spec.baseURL, apiKey: apiKey ?? NO_KEY }), compat: true });
     if (spec.api === "responses") return new ResponsesProvider({ name, baseURL: spec.baseURL, apiKey });
     return new ChatProvider({ name, baseURL: spec.baseURL, apiKey });
   }

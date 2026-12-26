@@ -134,7 +134,8 @@ function setupOf(ctx: ModeContext, msg: RpcMessage): ProviderSetup {
 const REQUESTS: Record<string, RpcRequest> = {
   state: { run: stateOf },
 
-  // For this process only: the user's settings keep their defaults. A mode counts from the next call, also of a running task.
+  // For this process only: the user's settings keep their defaults. A mode decides about each call that is checked
+  // after it; core checks the calls of a model turn together, so those let through before still run.
   set: {
     run(ctx, msg) {
       const model = modelId(msg);
@@ -149,7 +150,10 @@ const REQUESTS: Record<string, RpcRequest> = {
       if (model !== undefined || effort !== undefined) idle(ctx);
       if (model !== undefined) ctx.session.switchModel(model);
       if (effort !== undefined) ctx.session.setEffort(effort as Effort);
-      if (mode) ctx.permissionMode = mode;
+      if (mode) {
+        ctx.permissionMode = mode;
+        ctx.bypass.on = false; // no mode of --rpc is yolo: after --yolo, protected paths are protected again
+      }
       return stateOf(ctx);
     },
   },

@@ -1,0 +1,116 @@
+// Keeps the API key out of the errors that quote it. An endpoint may put the key it was sent in its error text, whole
+// or shortened, and pure shows that text and saves it in the session log. Every provider's errors go through here.
+
+/** What stands in place of a key. */
+const KEY_MARK = "[API key]";
+
+/** The key for an endpoint that needs none, where the client insists on one. Not a secret. */
+export const NO_KEY = "none";
+
+/** A run of this many characters of the key is taken for a piece of it. Shorter ones may be ordinary words. */
+const PIECE = 12;
+/** A key shorter than this is replaced only where it stands alone, or an ordinary word would lose letters. */
+const SHORT = 8;
+/** An error text is cut here first: a body has no size limit, and the search takes time. */
+const MAX_TEXT = 64 * 1024;
+
+/** What endpoints put for the characters they leave out: `sk-abc***wxyz`, `sk-abc...wxyz`. */
+const MASK = /[*•●·…]+|\.{3,}|[xX]{4,}/g;
+
+const wordChar = (c: string | undefined): boolean => c !== undefined && /[\p{L}\p{N}_]/u.test(c);
+/** Whether a word may start at `i`. In text that is still JSON, the letter of an escape (`\n`) is not one. */
+const opens = (text: string, i: number): boolean => !wordChar(text[i - 1]) || /\\(?:[bfnrt]|u[0-9a-f]{4})$/i.test(text.slice(Math.max(0, i - 6), i));
+
+/** The shortened forms: the key's first characters, a mask, its last ones; at least three of the key's in all. */
+function withoutMasked(text: string, key: string): string {
+  let out = "";
+  let from = 0;
+  for (const m of text.matchAll(MASK)) {
+    const end = m.index + m[0].length;
+    let first = Math.min(key.length, m.index - from);
+    while (first > 0 && !(text.startsWith(key.slice(0, first), m.index - first) && opens(text, m.index - first))) first--;
+    let last = Math.min(key.length, text.length - end);
+    while (last > 0 && !(text.startsWith(key.slice(-last), end) && !wordChar(text[end + last]))) last--;
+    if (first + last < 3) continue;
+    out += text.slice(from, m.index - first) + KEY_MARK;
+    from = end + last;
+  }
+  return out + text.slice(from);
+}
+
+/** Every run of PIECE or more characters that the key has too: a key that was cut off, or stands inside a longer word. */
+function withoutPieces(text: string, key: string): string {
+  let out = "";
+  let from = 0;
+  for (let i = 0; i + PIECE <= text.length; i++) {
+    if (!key.includes(text.slice(i, i + PIECE))) continue;
+    let end = i + PIECE;
+    while (end < text.length && key.includes(text.slice(i, end + 1))) end++;
+    out += text.slice(from, i) + KEY_MARK;
+    from = end;
+    i = end - 1;
+  }
+  return out + text.slice(from);
+}
+
+/** `text` without `key`, which is as the text has it. */
+function without(text: string, key: string): string {
+  const whole = text.replaceAll(key, (found, at: number) =>
+    key.length >= SHORT || (opens(text, at) && !wordChar(text[at + key.length])) ? KEY_MARK : found,
+  );
+  return withoutPieces(withoutMasked(whole, key), key);
+}
+
+/**
+ * `text` with KEY_MARK for each occurrence of `key`: whole, shortened with a mask, or a long piece of it. A mark that
+ * is there already stays as it is. Text over MAX_TEXT is cut.
+ */
+export function redactKey(text: string, key: string | null | undefined): string {
+  const bare = key?.trim();
+  if (!bare || bare === NO_KEY) return text;
+  // What is cut off may have left a piece of the key at the end: that goes too.
+  const cut = text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) : text;
+  // The second form is the key inside JSON text.
+  const forms = new Set([bare, JSON.stringify(bare).slice(1, -1)]);
+  const out = [...forms].reduce(
+    (s, form) =>
+      s
+        .split(KEY_MARK)
+        .map((part) => without(part, form))
+        .join(KEY_MARK),
+    cut,
+  );
+  return cut === text ? out : out.slice(0, -bare.length);
+}
+
+type Keys = readonly (string | null | undefined)[];
+
+/**
+ * A value without the keys, for what another library made from an endpoint's answer: strings, the lists and plain
+ * objects that hold them, headers, and errors. An error is changed in place, with its causes, so that its class stays.
+ */
+export function redactValue(value: unknown, keys: Keys, seen = new Set<unknown>()): unknown {
+  if (typeof value === "string") return keys.reduce<string>(redactKey, value);
+  if (typeof value === "number") {
+    const text = redactValue(String(value), keys);
+    return text === String(value) ? value : text;
+  }
+  if (typeof value !== "object" || value === null || seen.has(value)) return value;
+  seen.add(value);
+  if (value instanceof Error) {
+    for (const name of Object.getOwnPropertyNames(value)) {
+      const own = value as unknown as Record<string, unknown>;
+      try {
+        const clean = redactValue(own[name], keys, seen);
+        if (clean !== own[name]) own[name] = clean;
+      } catch {
+        // A frozen error: not made by the SDK.
+      }
+    }
+    return value;
+  }
+  if (Array.isArray(value)) return value.map((v) => redactValue(v, keys, seen));
+  if (value instanceof Headers) return new Headers([...value].map(([k, v]): [string, string] => [k, redactValue(v, keys) as string]));
+  if (Object.getPrototypeOf(value) !== Object.prototype) return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [redactValue(k, keys), redactValue(v, keys, seen)]));
+}
