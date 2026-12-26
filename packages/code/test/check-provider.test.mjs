@@ -176,6 +176,16 @@ describe("checking a provider", () => {
     assert.equal(withoutAddress("host 10.0.0.7 and 0.0.7", "http://10.0.0.7/v1"), "host [address] and 0.0.7");
   });
 
+  test("the provider's name stays in front when it is a part of the address too", async () => {
+    const stub = await stubServer(() => error(401, "gate is shut"));
+    try {
+      const providers = { gate: { api: "chat", baseURL: stub.url.replace("/v1", "/gate/v1") } };
+      assert.equal((await checkProvider("gate", { env: {}, providers, compat: false })).message, "gate: 401 [address] is shut");
+    } finally {
+      await stub.close();
+    }
+  });
+
   test("--rpc: check_provider answers for each provider, and does not switch to it", async () => {
     const stub = await stubServer((r) => (r.headers.authorization === `Bearer ${KEY}` ? models : error(401, "bad key")));
     try {

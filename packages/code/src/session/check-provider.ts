@@ -100,8 +100,10 @@ export async function checkProvider(
     const { status, message } = err as { status?: number; message: string };
     const code = codeOf(err);
     const words = code && status === undefined && !message.includes(code) ? `${message} (${code})` : message;
-    const shown = address ? withoutAddress(words, address) : words;
+    const by = words.startsWith(`${name}: `) ? `${name}: ` : ""; // the provider's name may also be a part of its address
+    const rest = words.slice(by.length);
+    const shown = address ? withoutAddress(rest, address) : rest;
     const unsaid = `${name}: ${status ?? code ?? "an answer that is no model list"} (its words may hold parts of the address, so they are not shown)`;
-    return { result: kindOf(status, code, message), message: (shown ?? unsaid).slice(0, QUOTED) };
+    return { result: kindOf(status, code, message), message: (shown === undefined ? unsaid : by + shown).slice(0, QUOTED) };
   }
 }
