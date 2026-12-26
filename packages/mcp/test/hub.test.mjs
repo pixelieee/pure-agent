@@ -247,7 +247,12 @@ describe("McpHub over stdio", () => {
 
   test("lists tools as deferred entries; one failing server never fails the others", async () => {
     const hub = hubOf({ fx: server(), broken: { command: path.join(fixture, "no-such-program") }, off: server({ enabled: false }) });
-    await hub.start();
+    const started = hub.start();
+    assert.deepEqual(
+      hub.unavailable().map((s) => [s.source, s.reason]),
+      ["mcp:fx", "mcp:broken"].map((source) => [source, "still connecting; its tools will be announced"]),
+    );
+    await started;
     const names = hub.list().map((e) => e.name);
     assert.ok(names.includes("mcp__fx__echo"));
     assert.ok(names.includes("mcp__fx__dotted_name"));
@@ -259,6 +264,10 @@ describe("McpHub over stdio", () => {
     assert.equal(status.broken.state, "failed");
     assert.ok(status.broken.error);
     assert.equal(status.off.state, "disabled");
+    const none = hub.unavailable();
+    assert.equal(none.length, 1);
+    assert.equal(none[0].source, "mcp:broken");
+    assert.ok(none[0].reason.startsWith("did not start; ") && none[0].reason.endsWith(status.broken.error), none[0].reason);
     assert.equal(hub.get("mcp__fx__echo").permission, "exec", "approval by default");
   });
 
