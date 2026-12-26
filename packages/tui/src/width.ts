@@ -94,8 +94,8 @@ export function stringWidth(s: string, apart = false): number {
  * can cut it at a cell boundary without breaking a sequence or a cluster. Tabs become the spaces
  * they stand for, so output never depends on the terminal's own tab stops.
  *
- * Terminals differ in what they join: 40 Hangul initials are one cluster, drawn in 2 cells or in 80. With `apart`, a cluster
- * that may take more than its width comes as its characters, for text of which nothing may be missing from the screen.
+ * Terminals differ in which characters they join. With `apart`, a cluster that some draw wider comes as its characters, so
+ * that a row fits in all of them.
  */
 export function tokens(s: string, apart = false): { text: string; width: number; esc: boolean }[] {
   const out: { text: string; width: number; esc: boolean }[] = [];

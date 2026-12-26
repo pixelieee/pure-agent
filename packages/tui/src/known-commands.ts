@@ -12,8 +12,8 @@ export type KnownKind =
   | "project";
 
 /**
- * Where an option has its value: nowhere, after `=`, or there or in the next word. An option without one must not come
- * with a `=value`: npm reads the rest as another option. In the lists below, `--name=` is "joined", `--name:` is "next".
+ * Where an option has its value: nowhere, after `=`, or there or in the next word. An option is allowed
+ * only in the form it has. In the lists below, `--name=` is "joined", `--name:` is "next".
  */
 export type OptionValue = "none" | "joined" | "next";
 

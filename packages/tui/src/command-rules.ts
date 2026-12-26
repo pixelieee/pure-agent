@@ -129,11 +129,11 @@ function optionAllowed({ options, flags, values, kind }: KnownCommand, text: str
 
 /** Another host's file (`//host/share`), alone or as an option's value: on Windows, only looking at it logs in there. */
 const NETWORK = /^(-[^\\/]*)?[\\/]{2,}[^\\/\s]|[\\/]\?\?[\\/]|[\\/]proc([\\/]|$)|\bfile:/i;
-/** A path that goes up from a place that may be a link: it may end anywhere, also at another host's file. */
+/** A path from the root that goes up again, or into a device: where it ends cannot be told from its text. */
 const UP_FROM_ROOT = /^(-[^/]*|[a-z]:)?\/(.*\/)?\.\.(\/|$)|\/dev\/(fd|std\w*)\//i;
 /** What another shell or program on the way may read as more than text. */
 const SPECIAL = /[$`();&|<>"\\\r\n]/;
-/** Placeholders of git's formats that start another program. */
+/** Placeholders of git's formats that do more than print. */
 const RUNS_IN_FORMAT = /%G/;
 /**
  * The same for programs that Windows may start through cmd.exe, files that hold arguments (`@file`), and patterns that

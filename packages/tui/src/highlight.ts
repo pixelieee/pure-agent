@@ -153,7 +153,7 @@ const MARKS = /^\p{M}+/u;
 const startsAt = (s: string, i: number, list: string[] = []) => list.find((d) => s.startsWith(d, i));
 
 export interface HighlightOptions {
-  /** Comments look like the code around them: for text in which code that runs must not pass for one. */
+  /** Comments have the colour of the code around them. */
   plainComments?: boolean;
 }
 
