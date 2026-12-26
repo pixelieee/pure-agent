@@ -4,14 +4,25 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
+import fsp from "node:fs/promises";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { LocalExecutor } from "@pure-agent/core";
+import { edit, LocalExecutor, ToolError } from "@pure-agent/core";
 
 const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-lock-")));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const exec = new LocalExecutor(dir);
 const core = import.meta.resolve("@pure-agent/core");
+
+/** A file here, and its lock. */
+const named = (name) => {
+  const file = path.join(dir, name);
+  const uid = process.getuid?.();
+  const hash = createHash("sha256").update(process.platform === "linux" ? file : file.toLowerCase());
+  return [file, path.join(os.tmpdir(), uid === undefined ? "pure-locks" : `pure-locks-${uid}`, hash.digest("hex"))];
+};
+/** What the lock of a process that has ended says. */
+const gone = () => `${spawnSync(process.execPath, ["-e", ""], { windowsHide: true }).pid} x`;
 
 describe("a file that is being changed", () => {
   test("two processes that edit it at the same time lose nothing", async () => {
@@ -51,16 +62,57 @@ describe("a file that is being changed", () => {
   });
 
   test("a lock whose process is gone does not count", async () => {
-    const file = path.join(dir, "left.txt");
+    const [file, lock] = named("left.txt");
     const release = await exec.lock(file);
-    const uid = process.getuid?.();
-    const name = createHash("sha256").update(process.platform === "linux" ? file : file.toLowerCase());
-    const lock = path.join(os.tmpdir(), uid === undefined ? "pure-locks" : `pure-locks-${uid}`, name.digest("hex"));
-    assert.equal(fs.readFileSync(lock, "utf8"), String(process.pid));
-    const { pid } = spawnSync(process.execPath, ["-e", ""], { windowsHide: true });
-    fs.writeFileSync(lock, String(pid));
+    assert.match(fs.readFileSync(lock, "utf8"), new RegExp(`^${process.pid} `));
+    fs.writeFileSync(lock, gone());
     await (await exec.lock(file))();
     assert.equal(fs.existsSync(lock), false);
     await release();
+  });
+
+  test("letting go removes only one's own lock", async () => {
+    const [file, lock] = named("late.txt");
+    const release = await exec.lock(file);
+    fs.writeFileSync(lock, `${process.pid} of the next one`);
+    await release();
+    assert.equal(fs.existsSync(lock), true);
+    fs.rmSync(lock);
+  });
+
+  test("where the system takes no lock, the change goes on without one", async (t) => {
+    const [file, lock] = named("none.txt");
+    const signal = AbortSignal.timeout(20_000); // or else it would wait for longer
+    const fail = (code) => Object.assign(new Error(code), { code });
+    const open = t.mock.method(fsp, "open", async () => {
+      throw fail("EPERM");
+    });
+    await (await exec.lock(file, signal))();
+    assert.ok(open.mock.callCount() > 1, "it may be only a lock that is being deleted");
+    // A disk that is full once the file is made: nothing is left for the next one to wait for.
+    const real = open.mock.original;
+    open.mock.mockImplementation(async (...args) => {
+      const handle = await real.apply(fsp, args);
+      handle.writeFile = async () => {
+        throw fail("ENOSPC");
+      };
+      return handle;
+    });
+    await (await exec.lock(file, signal))();
+    assert.equal(fs.existsSync(lock), false);
+  });
+
+  test("an interrupt ends the wait, also while a lock that was left behind can't be removed", async () => {
+    const [file, lock] = named("both.txt");
+    fs.writeFileSync(file, "x");
+    fs.writeFileSync(lock, gone());
+    fs.writeFileSync(`${lock}.clear`, "");
+    const stop = new AbortController();
+    const call = edit.run({ path: "both.txt", edits: [{ old_text: "x", new_text: "y" }] }, { exec, signal: stop.signal });
+    setImmediate(() => stop.abort());
+    await assert.rejects(call, (err) => err instanceof ToolError && err.message === "Cancelled: the user interrupted.");
+    assert.equal(fs.readFileSync(file, "utf8"), "x");
+    fs.rmSync(lock);
+    fs.rmSync(`${lock}.clear`);
   });
 });

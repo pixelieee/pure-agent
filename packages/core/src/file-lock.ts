@@ -1,14 +1,18 @@
 // Holding a file for a change of several steps (read it, change the text, write it), so that of two agents in different
 // processes that edit one file neither writes over what the other did. The lock is a file in the temporary folder,
 // named after the path; only those who ask for it are held back, not an editor or a command.
-import { createHash } from "node:crypto";
-import fsp from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import fsp, { type FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 /** An edit takes milliseconds: a lock this old was left behind, also when its process number is in use again. */
 const STALE_MS = 30_000;
+/** A lock is written as soon as it is made: one that is empty for longer was left behind as well. */
+const UNWRITTEN_MS = 2_000;
+/** How many times in a row the system may refuse a lock that is not there before the change goes on without one. */
+const MAX_REFUSED = 10;
 /** How long to wait between two tries, at most. */
 const RETRY_MS = 20;
 
@@ -21,7 +25,7 @@ async function lockDir(): Promise<string | undefined> {
   try {
     await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
     const st = await fsp.lstat(dir);
-    return st.isDirectory() && (uid === undefined || st.uid === uid) ? dir : undefined;
+    return st.isDirectory() && (uid === undefined || (st.uid === uid && (st.mode & 0o077) === 0)) ? dir : undefined;
   } catch {
     return undefined;
   }
@@ -35,25 +39,55 @@ async function realName(file: string): Promise<string> {
   return process.platform === "linux" ? real : real.toLowerCase();
 }
 
-/** Make the file `lock` for this process. False when it is there already. */
-async function take(lock: string): Promise<boolean> {
+/** A lock that this process has made; `release` removes it, unless it is another's by now. */
+interface Held {
+  release(): Promise<void>;
+}
+
+/**
+ * Make the file `lock` for this process. "taken" when it is there already; "refused" when the system does not let it be made,
+ * which on Windows is also so while another is being deleted. Throws, and leaves no file, when it can't be written.
+ */
+async function take(lock: string): Promise<Held | "taken" | "refused"> {
+  const mine = `${process.pid} ${randomUUID()}`;
+  let file: FileHandle;
   try {
-    await fsp.writeFile(lock, String(process.pid), { flag: "wx", mode: 0o600 });
-    return true;
+    file = await fsp.open(lock, "wx", 0o600);
   } catch (err) {
-    // On Windows, a file that is just being deleted.
-    if (code(err) === "EEXIST" || code(err) === "EPERM" || code(err) === "EBUSY") return false;
+    if (code(err) === "EEXIST") return "taken";
+    if (code(err) === "EPERM" || code(err) === "EBUSY") return "refused";
     throw err;
   }
+  try {
+    await file.writeFile(mine);
+    await file.close();
+  } catch (err) {
+    await file.close().catch(() => {});
+    await remove(lock);
+    throw err;
+  }
+  const release = async () => {
+    // One that was held for too long is the next one's now.
+    if ((await fsp.readFile(lock, "utf8").catch(() => undefined)) === mine) await remove(lock);
+  };
+  return { release };
 }
+
+const remove = (file: string): Promise<void> => fsp.rm(file, { force: true, maxRetries: 5 }).catch(() => {});
+
+const isThere = (file: string): Promise<boolean> =>
+  fsp.stat(file).then(
+    () => true,
+    (err) => code(err) !== "ENOENT",
+  );
 
 /** Whether the process that made `lock` is gone, or made it too long ago. False when the lock itself is gone. */
 async function abandoned(lock: string): Promise<boolean> {
   try {
-    const { mtimeMs } = await fsp.stat(lock);
-    if (Date.now() - mtimeMs > STALE_MS) return true;
-    const pid = Number(await fsp.readFile(lock, "utf8"));
-    if (!pid) return false; // made, and not written yet
+    const age = Date.now() - (await fsp.stat(lock)).mtimeMs;
+    if (age > STALE_MS) return true;
+    const pid = Number((await fsp.readFile(lock, "utf8")).split(" ")[0]);
+    if (!pid) return age > UNWRITTEN_MS;
     process.kill(pid, 0);
     return false;
   } catch (err) {
@@ -63,15 +97,16 @@ async function abandoned(lock: string): Promise<boolean> {
 
 /** Remove a lock that was left behind. One process at a time looks and removes, so nobody removes the next one's. */
 async function clear(lock: string): Promise<void> {
-  const guard = `${lock}.clear`;
-  if (!(await take(guard))) {
-    if (await abandoned(guard)) await fsp.rm(guard, { force: true });
+  const file = `${lock}.clear`;
+  const guard = await take(file);
+  if (typeof guard === "string") {
+    if (await abandoned(file)) await remove(file);
     return;
   }
   try {
-    if (await abandoned(lock)) await fsp.rm(lock, { force: true });
+    if (await abandoned(lock)) await remove(lock);
   } finally {
-    await fsp.rm(guard, { force: true });
+    await guard.release();
   }
 }
 
@@ -80,8 +115,9 @@ async function clear(lock: string): Promise<void> {
  * aborts first. Where no lock can be had, as with a temporary folder that takes no files, it goes on without one.
  */
 export async function lockFile(file: string, signal?: AbortSignal): Promise<() => Promise<void>> {
+  const none = async () => {};
   const dir = await lockDir();
-  if (!dir) return async () => {};
+  if (!dir) return none;
   const lock = path.join(
     dir,
     createHash("sha256")
@@ -89,15 +125,18 @@ export async function lockFile(file: string, signal?: AbortSignal): Promise<() =
       .digest("hex"),
   );
   const until = Date.now() + STALE_MS;
+  let refused = 0;
   try {
-    while (!(await take(lock))) {
-      if (Date.now() > until) return async () => {};
+    while (Date.now() <= until) {
+      const got = await take(lock);
+      if (typeof got !== "string") return got.release;
+      if (got === "taken") refused = 0;
+      else if (!(await isThere(lock)) && ++refused > MAX_REFUSED) return none;
       if (await abandoned(lock)) await clear(lock);
-      else await delay(1 + Math.random() * RETRY_MS, undefined, { signal });
+      await delay(1 + Math.random() * RETRY_MS, undefined, { signal });
     }
   } catch {
     signal?.throwIfAborted();
-    return async () => {};
   }
-  return () => fsp.rm(lock, { force: true, maxRetries: 5 }).catch(() => {});
+  return none;
 }

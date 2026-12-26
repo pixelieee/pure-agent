@@ -3,7 +3,12 @@ import { relPath, truncate } from "./util.js";
 
 /** Change a file in several steps while no other agent does (Executor.lock). */
 async function holding<T>(exec: Executor, file: string, signal: AbortSignal, change: () => Promise<T>): Promise<T> {
-  const release = await exec.lock?.(file, signal);
+  let release: (() => Promise<void>) | undefined;
+  try {
+    release = await exec.lock?.(file, signal);
+  } catch (err) {
+    throw signal.aborted ? new ToolError("Cancelled: the user interrupted.") : err;
+  }
   try {
     return await change();
   } finally {

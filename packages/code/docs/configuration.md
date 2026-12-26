@@ -192,3 +192,6 @@ Everything pure keeps is under `~/.pure` (or `PURE_HOME`):
 | `sessions/<project>/` | Saved conversations; see [Sessions](sessions.md) |
 
 Delete any of them to reset it.
+
+While `edit` or `write` changes a file, a small file with the number of the process stands for it in `pure-locks` in the
+temporary folder (`pure-locks-<user id>` on Linux and macOS), so that another agent waits. It goes with the change.
