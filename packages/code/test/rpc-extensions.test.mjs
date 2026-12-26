@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { defaultHookShell } from "@pure-agent/core";
 import { api, client, root, tmp } from "./cli-harness.mjs";
 
 const write = (file, text) => (fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, text), file);
@@ -115,7 +116,15 @@ describe("--rpc hooks", () => {
     };
 
     const [own, theirs] = await list();
-    assert.deepEqual(own, { source: "user", file: mine, event: "Stop", command: "exit 0", status: "runs" });
+    const shell = defaultHookShell(); // on Windows: the one of a string command that names none
+    assert.deepEqual(own, {
+      source: "user",
+      file: mine,
+      event: "Stop",
+      command: "exit 0",
+      ...(shell ? { defaultShell: shell } : {}),
+      status: "runs",
+    });
     const { id } = theirs;
     assert.match(id, /^[0-9a-f]{64}$/);
     const shown = { source: "project", file, event: "UserPromptSubmit", command, timeout: 20, scripts: [script] };

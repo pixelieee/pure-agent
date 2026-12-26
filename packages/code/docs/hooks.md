@@ -58,16 +58,21 @@ PATH only, also by `cmd` and in npm scripts on Windows: write `./tool` (`.\tool`
 
 ### On Windows
 
-A string command without `shell` runs in Git Bash where there is one. A command written for PowerShell needs
-`"shell": "powershell"`, or these changes:
+A string command without `shell` runs in Git Bash where there is one; `/hooks` shows the shell. A command written for
+PowerShell needs `"shell": "powershell"`, and one written for cmd `"shell": "cmd"`, or these changes:
 
-| Written for PowerShell | In bash |
+| Written for PowerShell or cmd | In bash |
 |---|---|
 | `node C:\hooks\guard.js`, `node hooks\guard.js` | Quotes or `/`: `node "C:\hooks\guard.js"`, `node hooks/guard.js` |
 | `node $env:CLAUDE_PROJECT_DIR/guard.js` | `node "$CLAUDE_PROJECT_DIR/guard.js"` |
+| `$input \| node guard.js` | `node guard.js`: a program reads the hook's input by itself |
+| `cmd /c "hooks\guard.bat"` | `cmd //c "hooks\guard.bat"`: Git Bash makes a path of `/c`, as of such a switch of any program for Windows |
 | `& "C:\hooks\guard.ps1"` | `powershell -File "C:\hooks\guard.ps1"` |
 
-A command with one of the first two is reported at the start and fails instead of running; one that bash cannot read fails
+With `"shell": "powershell"` a program's exit code 2 becomes 1 and refuses nothing. End the command with `; exit $LASTEXITCODE`:
+`node hooks\guard.js; exit $LASTEXITCODE`.
+
+A command with one of the first four is reported at the start and fails instead of running; one that bash cannot read fails
 when it is run. Neither refuses anything, unless `onFailure` is `block`.
 
 ## Events

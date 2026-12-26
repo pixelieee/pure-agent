@@ -76,7 +76,7 @@ describe("hook settings", () => {
     assert.equal(parse({ command: "node hooks\\guard.js", onFailure: "block" }).length, 1);
     assert.match(
       warnings.join("\n"),
-      /^cfg\.json: hooks\.Stop\[0\]\.hooks\[0\] fails instead of running: bash drops the backslashes.*"shell": "powershell"$/,
+      /^cfg\.json: hooks\.Stop\[0\]\.hooks\[0\] fails instead of running: bash drops the backslashes.*"shell": "powershell"/,
     );
     for (const hook of [{ command: "node hooks\\guard.js", shell: "powershell" }, { command: ["node", "hooks\\guard.js"] }]) parse(hook);
     assert.equal(warnings.length, 1);
@@ -166,6 +166,8 @@ describe("approval", () => {
     const defs = loadHooks(home, project);
     const set = hookSet(defs, { home, projectDir: project, approvals: new HookApprovals(path.join(home, "a.json")) });
     const states = () => defs.map((d) => set.status(d));
+    const active = () => set.hooks.map((hook) => hook.active?.());
+    assert.deepEqual(active(), [undefined, false, false], "asked before the matcher");
     const [mine, a, b] = defs.map((d) => set.id(d));
     assert.equal(mine, undefined);
     write(path.join(project, "a.sh"), "two");
@@ -176,6 +178,7 @@ describe("approval", () => {
     assert.deepEqual(states(), ["runs", "pending", "pending"]);
     set.approve([set.id(defs[1])]);
     assert.deepEqual(states(), ["runs", "runs", "pending"]);
+    assert.deepEqual(active(), [undefined, true, false]);
   });
 
   test("/hooks lists the whole of each hook; approve takes what was listed, and lists again what has changed", async () => {
@@ -206,6 +209,16 @@ describe("approval", () => {
     assert.match(await run("approve"), /note: approved 2 project hooks; they run from now on/);
     assert.deepEqual(states(), ["runs", "runs"]);
     assert.match(await run("approve"), /note: no project hooks wait for approval/);
+  });
+
+  test("/hooks shows the shell of a hook that names none, where there is a choice", async () => {
+    const [home, cwd] = [tmp(), tmp()];
+    write(path.join(home, "config.json"), { hooks: { Stop: [{ hooks: ["x", ["x"]].map((command) => ({ type: "command", command })) }] } });
+    const set = hookSet(loadHooks(home, cwd), { home, projectDir: cwd, approvals: new HookApprovals(path.join(home, "a.json")) });
+    const lines = [];
+    await runCommand({ hooks: set, session: { agent: { executor: { cwd } } } }, { print: (...l) => lines.push(...l), note: () => {} }, "hooks", "");
+    const shell = defaultHookShell();
+    assert.deepEqual(lines.join("\n").match(/defaultShell: \w+/g), shell ? [`defaultShell: ${shell}`] : null, "of the string only");
   });
 
   test("the files a command names are found, however it is written", () => {

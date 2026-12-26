@@ -6,7 +6,7 @@ import { StringDecoder } from "node:string_decoder";
 import { bashCommand } from "./bash-command.js";
 import type { Hook, HookInput, HookResult } from "./hooks.js";
 import { startOf } from "./cut.js";
-import { defaultHookShell, hookProblem, isUnreadable } from "./hook-shell.js";
+import { defaultHookShell, hookProblem, maybeUnreadable } from "./hook-shell.js";
 import { findShell } from "./local.js";
 import { killTree, running, track } from "./process-tree.js";
 import { pathOnlyEnv, resolveProgram } from "./programs.js";
@@ -207,6 +207,10 @@ function runCommand(
   });
 }
 
+/** Whether bash can read a command. It does not run it. */
+const readable = async (command: string, cwd: string, signal: AbortSignal): Promise<boolean> =>
+  (await runCommand({ command: [findShell().path, "-n"] }, cwd, `${command}\n`, signal)).code === 0;
+
 /**
  * A hook that runs a command and speaks Claude Code's hook protocol. Use it as a Hook's `run`:
  * `{ event: "PreToolUse", matcher: "shell", run: commandHook({ command: "./check.sh" }) }`.
@@ -214,8 +218,16 @@ function runCommand(
 export function commandHook(spec: CommandHookSpec): Hook["run"] {
   if (Array.isArray(spec.command)) argv(spec); // a bad spec fails when the hook is made, not when it first fires
   return async (input, signal) => {
-    const { code, stdout, stderr } = await runCommand(spec, spec.cwd ?? input.cwd, JSON.stringify(wireInput(input, spec.fields)), signal);
-    if (!Array.isArray(spec.command) && !spec.shell && defaultHookShell() === "bash" && isUnreadable(code, stderr))
+    const cwd = spec.cwd ?? input.cwd;
+    const { code, stdout, stderr } = await runCommand(spec, cwd, JSON.stringify(wireInput(input, spec.fields)), signal);
+    const { command } = spec;
+    if (
+      typeof command === "string" &&
+      !spec.shell &&
+      defaultHookShell() === "bash" &&
+      maybeUnreadable(code, stderr) &&
+      !(await readable(command, cwd, signal))
+    )
       throw new Error(`bash can't read this command; one written for PowerShell needs "shell": "powershell": ${quoted(stderr)}`);
     return parseAnswer(input.event, code, stdout, stderr);
   };

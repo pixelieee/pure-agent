@@ -74,8 +74,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 - On Windows a hook's command that is a string runs in bash, as the commands of the `shell` tool do, and in PowerShell where
   there is no bash. A hook written for PowerShell needs `"shell": "powershell"`. In bash a path with backslashes needs quotes
-  (`node "C:\hooks\guard.js"`) or `/`, and `$env:NAME` is `$NAME`; a hook that has either is reported at the start and fails
-  instead of running, and so does one that bash cannot read.
+  (`node "C:\hooks\guard.js"`) or `/`, `$env:NAME` is `$NAME`, `cmd /c` is `cmd //c`, and there is no `$input`; a hook that has
+  one of these is reported at the start and fails instead of running, and so does one that bash cannot read. `/hooks`, and
+  `hooks` over `--rpc` as `defaultShell`, show the shell of a hook that names none.
+- A project's hook is checked for its approval before its matcher.
 - On Windows the approval of a project's hook also covers the shell that it runs in, so hooks whose command is a string and names
   no `shell` have to be approved again.
 - A failed hook shows more than the first line of its error output, and a matcher such as `Bash.*`, which does not match

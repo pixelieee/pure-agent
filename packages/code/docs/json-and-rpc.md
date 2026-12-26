@@ -373,6 +373,8 @@ same `req`. The events of a task, and its failure, do not.
     has them.
   - Your own hooks are listed with their whole commands too. A client that shows or keeps the list shows a key that is written
     in one.
+  - On Windows a hook whose `command` is a string and that names no `shell` has a `defaultShell`, `bash` or `powershell`: the one
+    that it runs in, which an approval covers too.
   - Only a project's hook has an `id` and its `scripts`: the files in the project that the command names. The id is the hash of
     the hook and of the content of these files. When `scripts` is empty, say so: the approval then covers the command only, and
     a later change to what it runs is not noticed. One without an `id` names too much to check by now, and can't be approved.

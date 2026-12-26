@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 import { noticeBlock } from "@pure-agent/ai";
 import { Agent, commandHook, defaultHookShell, findShell } from "@pure-agent/core";
-import { isUnreadable, notForBash } from "../dist/hook-shell.js";
+import { maybeUnreadable, notForBash } from "../dist/hook-shell.js";
 import { dispatch } from "../dist/hooks.js";
 import { fakeClient, sleep, text, toolUse } from "../../../test/helpers.mjs";
 
@@ -319,6 +319,24 @@ describe("sub-agents and replay", () => {
   });
 });
 
+test("a hook that is not active is skipped before its matcher is looked at", async () => {
+  const asked = [];
+  const hook = (active) => ({
+    event: "PreToolUse",
+    get matcher() {
+      asked.push(active);
+      return "shell";
+    },
+    ...(active === undefined ? {} : { active: () => active }),
+    run: () => ({ block: String(active) }),
+  });
+  const input = { event: "PreToolUse", agent: "agent", cwd: process.cwd(), call: { id: "t", name: "shell", input: {} } };
+  const hooks = [hook(false), hook(true)];
+  const out = await dispatch(hooks, input, new AbortController().signal, { id: "t" });
+  assert.equal(out.block, "true");
+  assert.deepEqual([...new Set(asked)], [true]);
+});
+
 describe("commandHook", () => {
   const node = (script) => [process.execPath, "-e", script];
   const runScript = (script, event, input = {}) =>
@@ -406,17 +424,55 @@ describe("commandHook", () => {
     const paths = ["node C:\\hooks\\guard.js", "node hooks\\guard.js", "node C:\\.x\\-y", '"a" b\\1', "\\\\server\\share\\x"];
     for (const command of paths) assert.match(notForBash(command) ?? "", /quotes.*\/.*"shell": "powershell"/, command);
     for (const command of ["node $env:DIR/guard.js", 'node "$Env:DIR/guard.js"', `echo \${env:X}`])
-      assert.match(notForBash(command) ?? "", /write \$NAME, or add "shell": "powershell"/, command);
+      assert.match(notForBash(command) ?? "", /write \$NAME, or add "shell": "powershell" \(with "; exit \$LASTEXITCODE"/, command);
+    for (const command of ["$input | node guard.js", '"$Input" | x', `\${input} | node input.js`, "x=input; $input | node guard.js"])
+      assert.match(notForBash(command) ?? "", /has no \$input.*"shell": "powershell"/, command);
+    const cmds = [
+      "cmd /c exit 2",
+      "CMD.exe /d /s /c x",
+      "cmd //d /c x",
+      "a && cmd '/c' x",
+      '"C:\\Windows\\System32\\cmd.exe" /c x',
+      "(cmd /cexit)",
+      "cmd /c hooks\\guard.bat",
+    ];
+    for (const command of cmds) assert.match(notForBash(command) ?? "", /write cmd \/\/c, or add "shell": "cmd"/, command);
+    const inputs = [
+      'input=$(cat); echo "$input"',
+      "read -r input; echo $input",
+      "while read a input; do echo $input; done",
+      "echo $inputs",
+      "echo '$input'",
+    ];
+    for (const command of [
+      ...inputs,
+      "cmd //c dir",
+      "cmd //d //c x",
+      'echo "cmd /c"',
+      "MSYS_NO_PATHCONV=1 cmd /c x",
+      "my-cmd /c x",
+      "x.cmd /c",
+      "ls /c",
+      "cmd",
+    ])
+      assert.equal(notForBash(command), undefined, command);
     const asIs = ['node "C:\\hooks\\guard.js"', "node 'C:\\a'", "find . -name \\*.js -exec cat {} \\;", "a\\ b", "node C:/x.js", "pwsh -c '$env:X'"];
     for (const command of [...asIs, "echo \\$env:X", "a \\\n  b", 'echo "\\"" $ENV', "x\\"]) assert.equal(notForBash(command), undefined, command);
   });
 
-  test("what bash says when it cannot read a command is not what a hook says", () => {
-    assert.ok(isUnreadable(2, "/usr/bin/bash: -c: line 1: syntax error near unexpected token `&'\n"));
-    assert.ok(isUnreadable(2, "/usr/bin/bash: eval: line 1: syntax error near unexpected token `;&'\n"));
-    assert.ok(!isUnreadable(2, "not that:\n/usr/bin/bash: eval: line 1: syntax error\n"), "quoted by a hook");
-    assert.ok(!isUnreadable(1, "/usr/bin/bash: -c: line 1: syntax error\n"));
-    for (const said of ["", "not that", "/usr/bin/bash: line 1: x: command not found\n"]) assert.ok(!isUnreadable(2, said), said);
+  test("a very long command is read in one pass", () => {
+    for (const part of ["cmd //", "for ", "input= $input ", "MSYS_NO_PATHCONV cmd ", "read x "])
+      assert.equal(notForBash(part.repeat(50_000)), undefined, part);
+    assert.match(notForBash(`${"for ".repeat(50_000)}; $input`), /has no \$input/);
+  });
+
+  test("what bash says when it cannot read a command comes last", () => {
+    const error = "/usr/bin/bash: -c: line 1: syntax error near unexpected token `&'\n/usr/bin/bash: -c: line 1: `&'\n";
+    for (const said of [error, error.replaceAll("-c", "eval"), `/usr/bin/bash: warning: setlocale: LC_ALL: cannot change locale\n${error}`])
+      assert.ok(maybeUnreadable(2, said), said);
+    assert.ok(!maybeUnreadable(1, error));
+    for (const said of ["", "not that", "/usr/bin/bash: line 1: x: command not found\n", `${error}not that\n`])
+      assert.ok(!maybeUnreadable(2, said), said);
   });
 
   test("on Windows a command for another shell fails, and refuses nothing", { skip: defaultHookShell() !== "bash" }, async () => {
@@ -430,6 +486,11 @@ describe("commandHook", () => {
       run("if ($true) { exit 2 }"),
       /bash can't read this command; one written for PowerShell needs "shell": "powershell": .*line 1/,
     );
+    await assert.rejects(run("echo first >&2\nif )"), /bash can't read this command/, "after a line that ran");
+    const refusal = await run("bash -c 'if )'; exit 2");
+    assert.match(refusal.block, /-c: line 1: syntax error/, "of a bash that the hook ran: a refusal");
+    await assert.rejects(run("cmd /c exit 2"), /write cmd \/\/c/);
+    assert.ok((await run("cmd //c exit 2")).block);
     assert.deepEqual(await run("if ($true) { exit 2 }", "powershell"), { block: "Blocked by a hook (exit code 2)." });
     assert.deepEqual(await run("echo a\\b >&2; exit 2", "bash"), { block: "ab" }, "bash was asked for");
     await assert.rejects(run("exit${IFS}3"), /exited with code 3/, "as it is written, also without a space");

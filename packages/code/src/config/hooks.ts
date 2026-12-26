@@ -265,6 +265,7 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
         name: def.name ?? `${key}#${count.get(key)}`,
         event,
         ...(def.matcher ? { matcher: def.matcher } : {}),
+        ...(def.source === "project" ? { active: () => approved(def) } : {}),
         ...(def.timeout !== undefined ? { timeout: def.timeout } : {}),
         ...(def.onFailure ? { onFailure: def.onFailure } : {}),
         run: (input, signal) => {
