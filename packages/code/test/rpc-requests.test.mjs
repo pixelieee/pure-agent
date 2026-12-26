@@ -409,7 +409,7 @@ describe("--rpc requests", () => {
     const write = (file) => ({ name: "write", input: { path: file, content: "x" } });
     const always = { allow: true, always: true };
 
-    assert.deepEqual(await call(shell("echo hi"), always), { always: bash ? "echo" : "echo hi", mode: "ask" });
+    assert.deepEqual(await call(shell("echo hi"), always), { always: "echo", mode: "ask" });
     assert.equal(await call(shell("echo hi there")), undefined);
     if (bash) assert.equal(await call(shell("echo hi; echo x 2>/dev/null")), undefined);
     assert.equal((await call(shell("echo hi > x"))).always, "echo hi > x");
@@ -445,10 +445,9 @@ describe("--rpc requests", () => {
       const c = await client(["-C", cwd, "--swarm"]);
       c.send({ type: "prompt", content: "go" });
       const asked = [await c.event("approval_request"), await c.event("approval_request")];
-      const always = bash ? "echo" : command;
       assert.deepEqual(asked.map((e) => [e.id, e.always]).sort(), [
-        ["a:same", always],
-        ["b:same", always],
+        ["a:same", "echo"],
+        ["b:same", "echo"],
       ]);
       // One message, and neither waits any more.
       c.send(last === "always" ? { type: "approve", id: asked[1].id, allow: true, always: true } : { type: "set", mode: "auto" });

@@ -152,12 +152,18 @@ export class ApprovalPrompt {
     } else preview = [t.fg("muted", "  " + safe(JSON.stringify(input)))];
 
     const labels: Record<Choice, string> = { yes: "Yes", always: this.alwaysLabel, no: "No, tell pure why" };
+    const why = this.request.reason ? [t.fg("warning", safe(this.request.reason))] : [];
+    // What is left for the "always" label beside the other rows: two rules, the question, a row of preview, two empty
+    // rows, two options and the hint.
+    const labelRoom = Math.max(1, maxRows - 8 - why.length);
     const options = this.choices.flatMap((c, i) => {
       const label = labels[c];
       const on = i === this.selected;
       const text = c === "no" && this.reason !== null ? `${label}: ${this.reason}` : label;
-      // Every rule shows: one cut off at the edge would be allowed unseen.
-      const [head, ...more] = c === "always" ? wrap(text, Math.max(1, width - 5)) : [text];
+      // Every rule shows, or that some do not: one cut off at the edge would be allowed unseen.
+      let lines = c === "always" ? wrap(text, Math.max(1, width - 5)) : [text];
+      if (lines.length > labelRoom) lines = [...lines.slice(0, labelRoom - 1), `${g.ellipsis} ${lines.length - labelRoom + 1} more lines`];
+      const [head, ...more] = lines;
       const paint = (line: string) => (on ? t.fg("accent", line) : line);
       return [`${on ? t.bold(t.fg("accent", g.prompt)) : " "} ${paint(`${i + 1}. ${head}`)}`, ...more.map((line) => `     ${paint(line)}`)];
     });
@@ -176,7 +182,6 @@ export class ApprovalPrompt {
           );
 
     const who = this.opts.from ? t.fg("muted", ` ${g.separator} ${safe(this.opts.from)}`) : "";
-    const why = this.request.reason ? [t.fg("warning", safe(this.request.reason))] : [];
     const room = Math.max(1, maxRows - options.length - 5 - why.length);
     if (preview.length > room) preview = [...preview.slice(0, room - 1), t.fg("muted", `  ${g.ellipsis} ${preview.length - room + 1} more lines`)];
     const rows = [t.fg("rule", g.horizontal.repeat(width)), t.bold(question) + who, ...why, ...preview, "", ...options, "", "  " + hint].map((r) =>

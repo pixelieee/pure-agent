@@ -2,7 +2,7 @@
 // certain part of bash: words, quotes, `&&`, `||`, `;`, `|`, newlines, and output thrown away. It gives up on all else, as
 // a wrong split would run a command that nobody has allowed.
 
-/** A word as the program gets it: `text` without its quotes, `raw` as written. */
+/** A word as the program gets it: `text` without its quotes, `raw` as written. A `~` stays: bash puts a directory there. */
 export interface ShellWord {
   text: string;
   raw: string;
@@ -25,6 +25,9 @@ const DISCARD = /(?:[12]?>[ \t]*\/dev\/null|&>[ \t]*\/dev\/null|2>&1)(?=[ \t\n;|
 const CONTROL = /[\0-\x08\x0b-\x1f\x7f]/;
 /** Expansions, escapes, subshells, braces, other redirections; and white space that only looks like it. */
 const UNKNOWN = /[\\$`(){}<>&]|[^\S \t\n]/;
+const utf8 = new TextEncoder();
+/** Whether a character has the byte A0 in UTF-8: bash ends a word there in a Latin-1 locale. */
+const mayEndWord = (character: string): boolean => character > "\x7f" && utf8.encode(character).includes(0xa0);
 
 /** The simple commands of a bash command, in order; undefined when any of it is not understood. */
 export function shellParts(command: string): ShellPart[] | undefined {
@@ -73,7 +76,7 @@ export function shellParts(command: string): ShellPart[] | undefined {
       if (!quoted) return undefined;
       word.text += quoted.text;
       i = quoted.end;
-    } else if (UNKNOWN.test(c)) return undefined;
+    } else if (UNKNOWN.test(c) || mayEndWord(String.fromCodePoint(command.codePointAt(i) ?? 0))) return undefined;
     else {
       word ??= { text: "", from: i, glob: false };
       word.text += c;

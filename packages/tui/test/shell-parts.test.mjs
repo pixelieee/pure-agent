@@ -94,6 +94,7 @@ describe("shell parts", () => {
       "a \u001b[2K",
       "a\u00a0b",
       "a\u2028b",
+      "a \u00e0b", // its second byte in UTF-8 is A0
     ];
     for (const command of unknown) assert.equal(shellParts(command), undefined, JSON.stringify(command));
   });

@@ -269,6 +269,17 @@ describe("tui approval prompt", () => {
     assert.equal(other.alwaysLabel, "Yes, always for this exact command this session");
   });
 
+  test("the approval prompt keeps to its rows, however long the command", () => {
+    const always = (command, width, maxRows) => {
+      const rows = new ApprovalPrompt({ ...shell, input: { command } }, look, { bash: true }).rows(width, maxRows).rows.map(stripAnsi);
+      assert.ok(rows.length <= maxRows, `${rows.length} rows of ${maxRows}`);
+      assert.match(rows.join("\n"), /\? *\n[\s\S]* 1\. Yes\n[\s\S]*3\. No/);
+      return rows.join("\n");
+    };
+    assert.match(always(`git add ${"a".repeat(3000)} 2>/dev/null`, 80, 24), /2\. Yes, always for this exact command this session/);
+    assert.match(always(`git add ${"a".repeat(180)} 2>/dev/null`, 24, 12), /2\. Yes, always for[\s\S]*… \d+ more lines\n {2}3\. No/);
+  });
+
   test("tool_output feeds the running card; the finished card shows the result as before", () => {
     const { t, out, feed } = setup();
     feed({ type: "user", content: "test" }, 0);

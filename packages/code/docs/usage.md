@@ -123,30 +123,48 @@ Run this command?
 
 What "always" covers:
 
-- **A shell command:** commands that start with the same program and subcommand. `git diff --stat`
-  allows `git diff ...`, and `cat a.txt` allows `cat ...`.
+- **A shell command on the list below:** the same command with other arguments. `git diff --stat` allows
+  `git diff ...`, `cat a.txt` allows `cat ...`, and `npm run build` allows that script.
 - **A chain of commands** (`&&`, `||`, `;`, `|`, line breaks), in bash: each command in it.
   `git diff && echo "a" && cat b.txt && node --version` allows `git diff, echo, cat, node --version`, and
   from then on any chain made only of those.
+- **Every other shell command:** only exactly as written.
 - **An edit or write in `ask` mode:** switches the session to `accept-edits` mode.
 - **Any other tool:** that tool, for the session.
 
-Some commands are allowed only exactly as written:
+The commands that "always" allows with other arguments:
 
-- one with an option right after the program (`sort -r`, `git -C dir status`; but not
-  `cat`, `echo`, `grep`, `head`, `ls`, `pwd`, `tail` and `wc`, whose options only change what they print), and a program that writes,
-  deletes or sends whatever it is given (`rm`, `cp`, `mv`, `tee`, `curl` and others). In a chain, this
-  counts for that command alone;
-- a whole command that pure cannot take apart with certainty: with a redirection (other than to
-  `/dev/null`, or `2>&1`), `$`, backticks, a backslash outside quotes, parentheses, braces, a comment, `&`,
-  `if` or `for`, a variable set in front, or `cd`;
-- a whole command with a program that runs others (`bash`, `python`, `node`, `npx`, `sudo`, `env`, `xargs`,
-  `awk` and others; `node --version` is fine), with an option that does so or writes a file
-  (`find -delete`, `git diff --output`), or with a pipe into anything but a filter such as `grep` or `head`;
-- in PowerShell, and in a shell other than bash, every command that chains.
+| | Commands |
+|---|---|
+| With any option | `cat`, `echo`, `false`, `grep`, `head`, `ls`, `pwd`, `tail`, `true` |
+| With the usual options that only change what they read and print | `cut`, `diff`, `find`, `rg`, `sed -n` with line numbers (`sed -n 1,40p`), `sort`, `tr`, `uniq`, `wc` |
+| The same, for git | `git blame`, `describe`, `diff`, `grep`, `log`, `ls-files`, `ls-tree`, `rev-parse`, `shortlog`, `show`, `status` |
+| With the usual options that choose what to check and how to report it, inside the project | `npm test`, `pnpm test`, `yarn test`, `node --test`, `tsc`, `eslint`, `biome check`, `ci`, `format` and `lint`, `pytest`, `cargo build`, `check`, `clippy` and `test`, `go test` and `vet` |
+| One script, without arguments for it | `npm run <script>`, `pnpm run <script>`, `yarn run <script>` |
 
-A rule allows all that its program does with other arguments: `cat` reads any file you can read, and
-`npm test` runs whatever the project's script says by then.
+So these are allowed only as written, among others:
+
+- all other programs and subcommands: `git add`, `git commit`, `git push`, `git clone`, `git config`, `npm install`,
+  `npm exec`, `npx`, `uv run` (also `uv run pytest`), `poetry run`, `docker run`, `make`, `python`, `node` with a script,
+  `rm`, `cp`, `curl`;
+- a command of the list with another option (`git diff --output`, `sort -o`, `eslint --fix`), with an option before the
+  subcommand (`git -C dir status`), or, unless it is one that only reads, with a path outside the project or
+  characters such as `$`, `;` or parentheses in an argument, also in quotes;
+- a whole command that pure cannot take apart with certainty: with a redirection (other than to `/dev/null`, or
+  `2>&1`), `$`, backticks, a backslash outside quotes, parentheses, braces, a comment, `&`, `if` or `for`, or a
+  variable set in front;
+- a whole chain with a program that has no command on the list (`cd x && git diff`), or with a pipe into anything but
+  the readers in the first two rows;
+- in PowerShell, and in a shell other than bash, every command that chains or has quotes.
+
+What the rules do not limit:
+
+- A rule allows all that its command does with other arguments: `cat` reads any file you can read, and `npm test` runs
+  whatever the project's script says by then.
+- Rules add up: everything you allowed may run in one chain, in any order.
+- The list is written by hand, from the manuals of these programs. It goes by the name: another program of that name in
+  your `PATH` is allowed as well.
+- Programs also follow their own configuration: git's settings, for example, can make `git diff` start another program.
 
 Other calls that wait and are covered run at once, those of sub-agents and workers too.
 
