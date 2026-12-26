@@ -30,7 +30,8 @@ import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
 import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
 import { parseWorkerTrust, WORKER_TRUST, type WorkerTrust } from "./config/worker-trust.js";
 import { loadSkills } from "./config/skills.js";
-import { agentTool, BUILTIN_AGENTS, loadAgents } from "./session/agents.js";
+import { agentModel } from "./session/agent-model.js";
+import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } from "./session/agents.js";
 import { safe } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistTool } from "./session/checklist.js";
@@ -272,8 +273,13 @@ if (skills.diagnostics.length)
   );
 
 // Sub-agents: the agent tool, unless --tools chose the tools or the preset is core. Built-ins, then .agents/agents/*.md files.
-const agentFiles = periphery && !opt.worker ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
-for (const d of agentFiles.diagnostics) warn(d);
+const withFiles = periphery && !opt.worker;
+const agentFiles = withFiles ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
+const { agents, diagnostics: agentSettings } = withSettings([...BUILTIN_AGENTS, ...agentFiles.agents], config.agents);
+for (const d of [...agentFiles.diagnostics, ...(withFiles ? agentSettings : [])]) warn(d);
+/** The model of an agent that has its own. */
+const ownModel = (def: AgentDef) =>
+  agentModel(def, session, { anthropic: () => credentials !== null || !!env.ANTHROPIC_API_KEY, compaction: config.compaction });
 
 // MCP servers: ~/.pure/mcp.json and --mcp-config files start; the project's .mcp.json once approved (/mcp), or with
 // --trust-project-mcp for this run. They connect in the background; their tools reach the model as deferred tools.
@@ -310,28 +316,31 @@ const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
 const mcpWait = check(() => parseMcpWait(process.env));
 
 let session: AgentSession;
-/** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model. */
+/** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model unless their role has its own. */
 const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
   // Workers do whole tasks: `general` first, so it is the default.
-  const roles = [...BUILTIN_AGENTS.filter((a) => a.name === "general"), ...BUILTIN_AGENTS.filter((a) => a.name !== "general"), ...agentFiles.agents];
+  const roles = [...agents.filter((a) => a.name === "general"), ...agents.filter((a) => a.name !== "general")];
   const swarm = new Swarm({
     dir,
     roles,
     ...config.swarm,
-    launch: (role, file, prompt) => ({
-      command: process.execPath,
-      args: [
-        fileURLToPath(import.meta.url),
-        ...workerArgs(opt, { model: session.label, effort: session.effortUsed, session: file, tools: role.tools, prompt }),
-        ...(role.lean && !opt["no-context-files"] ? ["--no-context-files"] : []),
-      ],
-      // The keys are in the environment already.
-      env: {
-        ...process.env,
-        [WORKER_PROVIDERS]: JSON.stringify(session.providers),
-        [WORKER_TRUST]: JSON.stringify({ mcp: [...mcpDefs.trusted], hooks: [...hooks.trusted] } satisfies WorkerTrust),
-      },
-    }),
+    launch: (role, file, prompt) => {
+      const { label: model, effort } = ownModel(role) ?? { label: session.label, effort: session.effortUsed };
+      return {
+        command: process.execPath,
+        args: [
+          fileURLToPath(import.meta.url),
+          ...workerArgs(opt, { model, effort, session: file, tools: role.tools, prompt }),
+          ...(role.lean && !opt["no-context-files"] ? ["--no-context-files"] : []),
+        ],
+        // The keys are in the environment already.
+        env: {
+          ...process.env,
+          [WORKER_PROVIDERS]: JSON.stringify(session.providers),
+          [WORKER_TRUST]: JSON.stringify({ mcp: [...mcpDefs.trusted], hooks: [...hooks.trusted] } satisfies WorkerTrust),
+        },
+      };
+    },
     gate: (call, tool, signal, o) => {
       // The worker's own hook asks for a protected path; the lead's --allow protected and yolo mode cover it here.
       const ask = o.ask && protectedDenial(o.ask) && (bypass.on || allowsProtected(opt.allow)) ? undefined : o.ask;
@@ -365,9 +374,10 @@ try {
               ? []
               : [
                   agentTool(
-                    [...BUILTIN_AGENTS, ...agentFiles.agents],
+                    agents,
                     () => session.agent,
                     () => system ?? defaultSystemPrompt(session.agent.executor),
+                    ownModel,
                   ),
                 ]),
             ...(canAsk ? [askUserTool] : []),
