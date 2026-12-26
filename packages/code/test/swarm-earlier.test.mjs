@@ -1,0 +1,147 @@
+// What the lead of a later session is told of the workers from before (session/swarm-earlier.ts), by the files they left.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, test } from "node:test";
+import { Swarm } from "../dist/session/swarm.js";
+import { startedWorkers } from "../dist/session/swarm-earlier.js";
+import { api, jsonRun, tmp } from "./cli-harness.mjs";
+
+const usage = { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
+const task = { type: "user", content: "go" };
+const said = (text, ...calls) => ({
+  type: "model_response",
+  message: {
+    id: "m",
+    role: "assistant",
+    model: "m",
+    stop_reason: calls.length ? "tool_use" : "end_turn",
+    content: [{ type: "text", text }, ...calls],
+    usage: { input_tokens: 1, output_tokens: 1 },
+  },
+});
+const done = (result, stopReason = "end_turn") => ({ type: "done", result, stopReason, turns: 1, usage });
+const write = (file) => ({ type: "tool_use", id: "1", name: "write", input: { path: file, content: "" } });
+const wrote = { type: "tool_result", id: "1", name: "write", output: "ok", isError: false };
+const report = (name, text) => `Worker ${name} finished (1 turn). Its last message:\n<report from="${name}">\n${text}\n</report>`;
+const notice = (content) => ({ type: "notice", source: "swarm", content });
+
+/** The files of a worker: what the swarm kept of it, and its log. */
+function leave(dir, name, kept, ...log) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `w-${name}.json`), JSON.stringify({ name, role: "general", state: "done", tasks: 1, turns: 1, usage, ...kept }));
+  fs.writeFileSync(path.join(dir, `w-${name}.jsonl`), log.map((e) => (typeof e === "string" ? e : `${JSON.stringify(e)}\n`)).join(""));
+}
+const swarmOn = (dir, ...started) => new Swarm({ dir, started, offered: () => [], roles: () => [], gate: () => "ask" });
+/** What the lead is told of the one worker `a`. */
+const told = (dir, ...lead) => swarmOn(dir, "a").earlier(lead).split("\n\n").slice(1).join("\n\n");
+
+describe("the workers from before", () => {
+  test("the lead is told how far each came, with the reports it never got", () => {
+    const dir = path.join(tmp(), "swarm");
+    assert.equal(swarmOn(dir).earlier([]), undefined);
+    // pure was killed while a had just finished, b was at work, and after c's report had reached the lead.
+    leave(dir, "a", { state: "working" }, task, said("port 4711"), done("port 4711"));
+    const hurry = { type: "user", content: "hurry", steer: true, by: "user" };
+    leave(dir, "b", { state: "working" }, task, said("I begin", write("b.txt")), wrote, hurry);
+    leave(dir, "c", {}, task, said("c is ready"), done("c is ready"));
+    const swarm = swarmOn(dir, "a", "b", "c");
+    assert.deepEqual(
+      swarm.list().map((w) => w.state),
+      ["done", "stopped", "done"],
+    );
+    const [head, a, b, c] = swarm.earlier([notice(report("c", "c is ready"))]).split("\n\n");
+    assert.match(head, /None of them is running now/);
+    assert.equal(a, 'Worker a has finished. Its last message:\n<report from="a">\nport 4711\n</report>');
+    assert.match(
+      b,
+      /^Worker b was stopped before it finished\. What it did after its last saved step is not known\. With write and edit it had changed "b\.txt";.*\n.*user told it.*\n.*\nhurry\n<\/user-message>\n.*\n<report from="b">\nI begin\n/,
+    );
+    assert.equal(c, "Worker c has finished; you had its report.");
+  });
+
+  test("a conversation that is damaged says so, and the others are told of", () => {
+    const dir = path.join(tmp(), "swarm");
+    leave(dir, "a", {}, task, said("x"), done({ no: "text" }));
+    leave(dir, "b", {}, "not json\n");
+    leave(dir, "c", { state: "stopped" }, task, said("I begin", write("c.txt")), wrote, '{"type":"model_resp');
+    leave(dir, "d", {}, task, said("ok"), done("ok"));
+    const [, a, b, c, d] = swarmOn(dir, "a", "b", "c", "d").earlier([]).split("\n\n");
+    for (const [name, text] of Object.entries({ a, b }))
+      assert.equal(text, `Worker ${name} has ended. Its conversation can't be read: what it did is not known.`);
+    assert.match(c, /^Worker c was stopped before it finished\. What it did after its last saved step is not known\. .* changed "c\.txt"/);
+    assert.match(d, /^Worker d has finished\. /);
+  });
+
+  test("a limit, an error and an interrupt are told as such, with the files", () => {
+    for (const [kept, end, how] of [
+      [{}, done("half", "max_turns"), "stopped before it finished (max_turns)"],
+      [{ state: "failed" }, { type: "failure", message: "no such\nmodel", retryable: false, time: 0 }, 'failed: "no such\\nmodel"'],
+      [{ state: "stopped" }, done("half", "interrupted"), "was stopped before it finished"],
+    ]) {
+      const dir = path.join(tmp(), "swarm");
+      leave(dir, "a", kept, task, said("half", write("a.txt")), wrote, end);
+      const text = told(dir);
+      assert.ok(text.startsWith(`Worker a ${how}. With write and edit it had changed "a.txt"; `), text);
+      assert.match(text, /\nhalf\n<\/report>$/);
+    }
+  });
+
+  test("a report counts as had by the task it was on, not by its words alone", () => {
+    const dir = path.join(tmp(), "swarm");
+    const one = [task, said("Done."), done("Done.")];
+    leave(dir, "a", { tasks: 2 }, ...one, ...one);
+    const first = notice(report("a", "Done."));
+    assert.match(told(dir, first), /^Worker a has finished\. Its last message:\n/);
+    assert.equal(told(dir, first, notice(told(dir, first))), "Worker a has finished; you had its report.");
+    assert.equal(told(dir, notice(`${report("a", "Done.")}\n\n${report("a", "Done.")}`)), "Worker a has finished; you had its report.");
+  });
+
+  test("a task that was never saved is not taken for the one before it", () => {
+    const dir = path.join(tmp(), "swarm");
+    leave(dir, "a", { state: "working", tasks: 2 }, task, said("Done."), done("Done."));
+    assert.equal(swarmOn(dir, "a").list()[0].state, "stopped");
+    assert.equal(
+      told(dir, notice(report("a", "Done."))),
+      "Worker a was stopped before it finished. Its last task is not in its conversation: what it did on that is not known.",
+    );
+  });
+
+  test("a worker that said nothing is told of once", () => {
+    const dir = path.join(tmp(), "swarm");
+    leave(dir, "a", { state: "stopped" }, task, done("", "interrupted"));
+    assert.match(told(dir), /^Worker a was stopped before it finished\. With write and edit it had changed no file;/);
+    assert.equal(told(dir), "Worker a was stopped before it finished; you had its report.");
+  });
+
+  test("a conversation's workers are those that its lead started", async () => {
+    const call = (id, name, input) => ({ type: "tool_use", id, name, input });
+    const result = (id, isError = false) => ({ type: "tool_result", id, name: "agent", output: "", isError });
+    const log = [
+      said(
+        "",
+        call("1", "agent", { name: "b", task: "x" }),
+        call("2", "agent", { name: "a", task: "x" }),
+        call("3", "agent", { name: "no", task: "x" }),
+      ),
+      result("1"),
+      result("2"),
+      result("3", true),
+      said("", call("1", "send", { to: "c", name: "c" }), call("2", "agent", { agent: "explore", name: "d", task: "x" }), call("3", "agent", null)),
+      result("1"),
+      result("2"),
+      result("3"),
+    ];
+    assert.deepEqual(startedWorkers(log), ["b", "a"]);
+
+    const cwd = tmp();
+    const dir = path.join(cwd, "run.jsonl.swarm");
+    leave(dir, "a", {}, task, said("other words"), done("other words"));
+    assert.deepEqual(swarmOn(dir).list(), []);
+    let first;
+    api.reply = (b) => ((first ??= JSON.stringify(b)), { text: "ok" });
+    await jsonRun(["-C", cwd, "--swarm", "--session", path.join(cwd, "run.jsonl"), "go"], {});
+    assert.match(first, /turned on swarm mode/);
+    assert.doesNotMatch(first, /other words|workers from before/);
+  });
+});

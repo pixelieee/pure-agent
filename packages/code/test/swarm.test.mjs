@@ -6,6 +6,7 @@ import path from "node:path";
 import { describe, test } from "node:test";
 import { parseArgs, workerArgs } from "../dist/cli/args.js";
 import { loadConfig } from "../dist/config/settings.js";
+import { ChangedFiles } from "../dist/session/swarm-report.js";
 import { Swarm } from "../dist/session/swarm.js";
 import { api, baseURL, client, jsonRun, start, tmp } from "./cli-harness.mjs";
 
@@ -137,6 +138,7 @@ describe("swarm mode", () => {
     now = [GENERAL, theirs];
     assert.throws(() => swarm.send("a", "more", ctx), /a's role scout is another one now\. Start another worker/);
     assert.throws(() => swarm.start("b", "x", "scout", ctx), /b's role scout is another one now/);
+    opts.started = ["a"];
     const later = setup("", { ...opts, dir }).swarm;
     assert.throws(() => later.send("a", "more", ctx), /a's role scout is another one now/);
     now = [GENERAL];
@@ -280,7 +282,7 @@ describe("swarm mode", () => {
     await swarm.wait(never);
     assert.match(
       swarm.take().content,
-      /^Worker a failed: .*\(2 turns\)\. With write and edit it had changed one\.txt; a command may have changed others\. Its last message:\n<report from="a">\nI start with one\.txt\n/,
+      /^Worker a failed: .*\(2 turns\)\. With write and edit it had changed "one\.txt"; a command may have changed others\. Its last message:\n<report from="a">\nI start with one\.txt\n/,
     );
     let ready;
     const wrote = new Promise((r) => (ready = r));
@@ -288,54 +290,36 @@ describe("swarm mode", () => {
     swarm.start("b", "wait", undefined, ctx);
     await wrote;
     await swarm.stopWorker("b");
-    assert.match(swarm.take().content, /^Worker b was stopped \(1 turn\)\. With write and edit it had changed one\.txt;.*\n<report from="b">\nhalf/);
+    assert.match(
+      swarm.take().content,
+      /^Worker b was stopped \(1 turn\)\. With write and edit it had changed "one\.txt";.*\n<report from="b">\nhalf/,
+    );
   });
 
-  test("a later session's lead is told how far the workers from before came, with the reports it never got", () => {
-    const { swarm: first, dir } = setup("");
-    assert.equal(first.earlier([]), undefined);
-    fs.mkdirSync(dir, { recursive: true });
-    const usage = { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
-    const said = (t, ...calls) => ({
-      type: "model_response",
-      message: {
-        id: "m",
-        role: "assistant",
-        model: "m",
-        stop_reason: calls.length ? "tool_use" : "end_turn",
-        content: [{ type: "text", text: t }, ...calls],
-        usage: { input_tokens: 1, output_tokens: 1 },
-      },
-    });
-    const done = (result) => ({ type: "done", result, stopReason: "end_turn", turns: 1, usage });
-    const worker = (name, state, ...log) => {
-      fs.writeFileSync(path.join(dir, `w-${name}.json`), JSON.stringify({ name, role: "general", state, tasks: 1, turns: 1, usage }));
-      fs.writeFileSync(path.join(dir, `w-${name}.jsonl`), log.map((e) => `${JSON.stringify(e)}\n`).join(""));
+  test("the files of a worker that did not finish: each once, in quotes, and the calls that still ran", () => {
+    const cwd = path.join(tmp(), "work");
+    const files = new ChangedFiles(cwd);
+    let id = 0;
+    const call = (name, file, ...rest) => {
+      const at = String(++id);
+      for (const e of [{ type: "tool_call", name, input: { path: file } }, ...rest]) files.see({ ...e, id: at });
     };
-    const task = { type: "user", content: "go" };
-    // pure was killed while a had just finished, b was at work, and after c's report had reached the lead.
-    worker("a", "working", task, said("port 4711"), done("port 4711"));
-    const write = { type: "tool_use", id: "1", name: "write", input: { path: "b.txt", content: "" } };
-    const wrote = { type: "tool_result", id: "1", name: "write", output: "ok", isError: false };
-    worker("b", "working", task, said("I begin", write), wrote, { type: "user", content: "hurry", steer: true, by: "user" });
-    worker("c", "done", task, said("c is ready"), done("c is ready"));
-
-    const { swarm } = setup("", { dir });
-    assert.deepEqual(
-      swarm.list().map((w) => w.state),
-      ["done", "stopped", "done"],
+    const ok = { type: "tool_result", isError: false };
+    call("write", "a.txt", ok);
+    call("edit", "./a.txt", ok);
+    call("edit", path.join(cwd, "a.txt"), ok);
+    call("write", "b\n.txt", { type: "approval_request" }, { type: "approval", allow: true }, ok);
+    call("write", "new.txt");
+    call("edit", "old.txt", { type: "approval_request" }, { type: "approval", allow: true });
+    call("write", "waits.txt", { type: "approval_request" });
+    call("write", "refused.txt", { type: "approval_request" }, { type: "approval", allow: false });
+    assert.equal(
+      String(files),
+      'With write and edit it had changed "a.txt", "b\\n.txt"; still running then: a write of "new.txt", an edit of "old.txt"; a command may have changed others.',
     );
-    const lead = [
-      { type: "notice", source: "swarm", content: 'Worker c finished (1 turn). Its last message:\n<report from="c">\nc is ready\n</report>' },
-    ];
-    const [head, a, b, c] = swarm.earlier(lead).split("\n\n");
-    assert.match(head, /None of them is running now/);
-    assert.equal(a, 'Worker a has finished. Its last message:\n<report from="a">\nport 4711\n</report>');
-    assert.match(
-      b,
-      /^Worker b was stopped before it finished\. With write and edit it had changed b\.txt;.*\n.*user told it.*\n.*\nhurry\n<\/user-message>\n.*\n<report from="b">\nI begin\n/,
-    );
-    assert.equal(c, "Worker c has finished; you had its report.");
+    for (let i = 0; i < 60; i++) call("write", `${"long".repeat(1_000)}${i}`, ok);
+    assert.match(String(files), / and 12 more; still running then: /);
+    assert.ok(String(files).length < 12_000);
   });
 
   test("a worker whose process dies is reported with its error, and not started again after three times", async () => {
@@ -345,7 +329,7 @@ describe("swarm mode", () => {
       if (i) swarm.send("w", "again", ctx);
       assert.equal(await swarm.wait(never), true);
       const r = swarm.take();
-      assert.match(r.content, /Worker w failed: no such model/);
+      assert.match(r.content, /Worker w failed: "no such model"/);
       assert.equal(r.children[0].stopReason, "error");
     }
     assert.throws(() => swarm.send("w", "again", ctx), /failed 3 times in a row/);
@@ -398,7 +382,7 @@ describe("swarm mode", () => {
     assert.throws(() => swarm.start("w", " \n", undefined, ctx), /task is empty/);
     swarm.start("w", "go", undefined, ctx);
     await swarm.wait(never);
-    assert.match(swarm.take().content, /Worker w failed: the worker wrote a line that is not an event/);
+    assert.match(swarm.take().content, /Worker w failed: "the worker wrote a line that is not an event"/);
     assert.throws(() => swarm.send("w", " ", ctx), /message is empty/);
   });
 
@@ -550,7 +534,7 @@ describe("swarm mode", () => {
     swarm.send("w", "second", ctx);
     assert.equal(await swarm.wait(never), true);
     const r = swarm.take();
-    assert.match(r.content, /Worker w failed: save failed: ENOSPC \(1 turn\)\./);
+    assert.match(r.content, /Worker w failed: "save failed: ENOSPC" \(1 turn\)\./);
     assert.match(r.content, /<report from="w">\nunsaved work\n<\/report>/, "its edits are in the files: the lead hears of them");
     assert.match(r.content, /It did not read your last message\./);
     assert.equal(r.children[0].stopReason, "error");
@@ -605,7 +589,7 @@ describe("swarm mode", () => {
     assert.equal(await errRun.swarm.wait(never), true);
     const errRes = errRun.swarm.take();
     assert.equal(errRes.children[0].stopReason, "error");
-    assert.match(errRes.content, /Worker e failed: the worker's process ended early \(exit 0\)/);
+    assert.match(errRes.content, /Worker e failed: "the worker's process ended early \(exit 0\)/);
   });
 
   test("a worker whose event lacks what is read from it fails, and pure goes on", async () => {
@@ -622,7 +606,7 @@ describe("swarm mode", () => {
     for (const i of bad.keys()) {
       swarm.start(`w${i}`, String(i), undefined, ctx);
       assert.equal(await swarm.wait(never), true);
-      assert.match(swarm.take().content, new RegExp(`Worker w${i} failed: the worker wrote a line that is not an event`));
+      assert.match(swarm.take().content, new RegExp(`Worker w${i} failed: "the worker wrote a line that is not an event`));
     }
   });
 });

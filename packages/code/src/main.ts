@@ -54,6 +54,7 @@ import { AgentSession } from "./session/agent-session.js";
 import { cutNotice, readLog } from "./session/saved-log.js";
 import { SessionStore } from "./session/store.js";
 import { Swarm } from "./session/swarm.js";
+import type { MakeSwarm } from "./session/swarm-mode.js";
 import { swarmTools } from "./session/swarm-tools.js";
 import { packageVersion } from "./version.js";
 
@@ -330,9 +331,11 @@ const mcpWait = check(() => parseMcpWait(process.env));
 
 let session: AgentSession;
 /** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model unless their role has its own. */
-const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
+const makeSwarm: MakeSwarm = (dir, started) => {
   const swarm = new Swarm({
     dir,
+    started,
+    cwd: projectDir,
     offered: () => rolesOf(agents.offered),
     roles: () => rolesOf(agents.list),
     ...config.swarm,

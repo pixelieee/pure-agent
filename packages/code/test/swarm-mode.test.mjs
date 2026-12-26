@@ -20,7 +20,7 @@ const notice = (content) => ({ type: "notice", source: "swarm", content });
 describe("SwarmMode", () => {
   test("a temporary folder that can't be removed is reported, and the mode is off all the same (#266)", async (t) => {
     const { mode, swarm, dirs, told } = setup();
-    mode.start();
+    mode.start([]);
     assert.ok(!fs.existsSync(dirs[0]));
     const rm = t.mock.method(fs, "rmSync", () => {
       throw Object.assign(new Error("busy"), { code: "EBUSY" });
@@ -35,7 +35,7 @@ describe("SwarmMode", () => {
 
   test("the model hears of each change once, whether or not the notice before has reached the log (#266)", async () => {
     const { mode } = setup();
-    mode.start("dir");
+    mode.start([], "dir");
     assert.equal(mode.notice([]), SWARM_NOTICE);
     assert.equal(mode.notice([]), undefined);
     mode.off();
