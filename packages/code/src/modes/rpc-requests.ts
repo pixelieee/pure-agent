@@ -5,6 +5,7 @@
 import path from "node:path";
 import { API_NAMES, EFFORT_LEVELS, hasKey, splitModel, type CustomProvider, type Effort } from "@pure-agent/ai";
 import type { AsideResult } from "@pure-agent/core";
+import { blocksOf } from "../common/blocks.js";
 import { BASE_URL, configureKey, PROVIDER_NAME, type ProviderSetup } from "../config/configure-provider.js";
 import { KEY_VARS } from "../config/credentials.js";
 import { pureHome } from "../config/paths.js";
@@ -14,6 +15,7 @@ import { replay, sessionTitle, SessionStore } from "../session/store.js";
 import { type ModeContext, needsSetup } from "./context.js";
 import type { LateMessages } from "./late-messages.js";
 import { SAFE_MODES } from "./permission-mode.js";
+import { contentOf } from "./rpc-content.js";
 
 /** A line from the client: a JSON object, its fields not checked yet. */
 export type RpcMessage = Record<string, unknown>;
@@ -236,13 +238,13 @@ const REQUESTS: Record<string, RpcRequest> = {
   aside: {
     slow: true,
     async run(ctx, msg, late) {
-      const content = required(msg, "content");
+      const { text: content, images } = contentOf(msg);
       if (needsSetup(ctx)) throw new Error("no provider is set up");
       const line = ({ text, tools }: AsideResult) => ({ type: "aside", text: text.trim(), tools });
       if (msg.steer !== undefined && typeof msg.steer !== "boolean") throw new Error('"steer" is true or false');
-      if (!msg.steer) return line(await ctx.session.side.ask(content));
+      if (!msg.steer) return line(await ctx.session.side.ask(content, { images }));
       if (!ctx.current) throw new Error("nothing is running");
-      const { steered, ...said } = await late.pass(content, (signal) => ctx.session.side.reply(content, { signal }));
+      const { steered, ...said } = await late.pass(blocksOf(content, images), (signal) => ctx.session.side.reply(content, { images, signal }));
       return { ...("error" in said ? { type: "error", message: said.error } : line(said.answer)), steered };
     },
   },

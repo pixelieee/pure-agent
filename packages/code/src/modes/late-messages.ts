@@ -55,15 +55,15 @@ export class LateMessages {
 
   /**
    * Have a message answered by `ask`, which returns the message for the task too, and hand it on after those sent before
-   * it. When `ask` fails or takes too long, `content` goes on as it is. Never throws.
+   * it. When `ask` fails or takes too long, `plain` goes on: the message as it was sent. Never throws.
    */
-  async pass(content: string, ask: (signal: AbortSignal) => Promise<{ answer: AsideResult; message: ContentBlock[] }>): Promise<Passed> {
+  async pass(plain: ContentBlock[], ask: (signal: AbortSignal) => Promise<{ answer: AsideResult; message: ContentBlock[] }>): Promise<Passed> {
     const { era } = this;
     const before = era.last;
     let done!: () => void;
     era.last = new Promise<void>((resolve) => (done = resolve));
     let said: { answer: AsideResult } | { error: string };
-    let message: ContentBlock[] = [{ type: "text", text: content }];
+    let message = plain;
     try {
       const r = await within(this.limit, ask);
       [said, message] = [{ answer: r.answer }, r.message];

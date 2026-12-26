@@ -8,6 +8,8 @@ import { SessionStore } from "../dist/session/store.js";
 import { api, baseURL, client, start, tmp, toolThenDone } from "./cli-harness.mjs";
 
 const user = (content) => ({ type: "user", content });
+/** A picture, as far as pure looks at it: the first bytes are a PNG's. */
+const data = Buffer.from("\x89PNG\r\n\x1a\n and more", "latin1").toString("base64");
 const usage = { input_tokens: 5, output_tokens: 2 };
 const says = (text) => ({ type: "model_response", message: { role: "assistant", content: [{ type: "text", text }], usage } });
 const done = { type: "done", result: "", stopReason: "end_turn", turns: 1, usage: {} };
@@ -443,6 +445,59 @@ describe("--rpc requests", () => {
       assert.equal(sent.includes("You already replied") && sent.includes("On it."), !fail);
       await c.close();
     }
+  });
+
+  test("pictures go to the model before the text, and bad ones are refused", async () => {
+    const bodies = [];
+    api.reply = (body) => {
+      bodies.push(body);
+      return { text: "seen" };
+    };
+    const c = await client(["-C", tmp()]);
+    await c.run("what is it?", { images: [{ media_type: "image/png", data }] });
+    const picture = { type: "image", source: { type: "base64", media_type: "image/png", data } };
+    assert.deepEqual(c.seen.find((l) => l.event?.type === "user").event.content, [picture, { type: "text", text: "what is it?" }]);
+    assert.ok(JSON.stringify(bodies[0]).includes(data));
+    for (const images of ["x", [{}], [{ media_type: "image/svg+xml", data }], [{ media_type: "image/png", data: "no base64!" }]]) {
+      const r = await c.ask({ type: "prompt", content: "again", images });
+      assert.equal(r.type, "error");
+    }
+    assert.equal(bodies.length, 1);
+    await c.run("", { images: [{ media_type: "image/png", data }] });
+    assert.deepEqual(c.seen.findLast((l) => l.event?.type === "user").event.content, [picture]);
+    await c.close();
+  });
+
+  test("pictures go along with steer and aside (#265)", async () => {
+    const bodies = [];
+    api.reply = (body) => {
+      bodies.push(body);
+      if (JSON.stringify(body.messages.at(-1)).includes("side question")) return { text: "a cat" };
+      if (JSON.stringify(body.messages.at(-1)).includes("quick first reply")) return { status: 400, error: "no" };
+      return toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } })(body);
+    };
+    const c = await client(["-C", tmp()]);
+    c.send({ type: "prompt", content: "go" });
+    await c.event("approval_request");
+    const picture = { type: "image", source: { type: "base64", media_type: "image/png", data } };
+    const images = [{ media_type: "image/png", data }];
+    assert.equal((await c.ask({ type: "aside", content: "what is it?", images })).text, "a cat");
+    assert.deepEqual(
+      bodies
+        .at(-1)
+        .messages.at(-1)
+        .content.find((b) => b.type === "image")?.source,
+      picture.source,
+    );
+    assert.equal((await c.ask({ type: "aside", content: "", images, steer: true })).steered, true);
+    c.send({ type: "steer", content: "and this", images });
+    c.send({ type: "approve", id: "t1", allow: false });
+    await c.event("done");
+    assert.deepEqual(
+      c.seen.filter((l) => l.event?.type === "user" && l.event.steer).map((l) => l.event.content),
+      [[picture], [picture, { type: "text", text: "and this" }]],
+    );
+    await c.close();
   });
 
   test("--checklist: the model gets the tool, no approval is asked, and other modes do without", async () => {

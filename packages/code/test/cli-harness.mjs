@@ -138,7 +138,7 @@ export async function client(args = [], env = {}) {
       send({ ...msg, req });
       return until((l) => l.req === req);
     },
-    run: async (content) => (send({ type: "prompt", content }), event("done")),
+    run: async (content, more) => (send({ type: "prompt", content, ...more }), event("done")),
     kill: (signal) => p.child.kill(signal),
     close: async () => (p.child.stdin.end(), assert.equal(await p.exited, 0, p.stderr())),
     /** Everything it has written, on both streams. */

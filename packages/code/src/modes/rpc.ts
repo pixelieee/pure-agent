@@ -10,11 +10,13 @@
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, and {"type":"error","message"}.
 import type { ContentBlock } from "@pure-agent/ai";
 import type { Content } from "@pure-agent/core";
+import { blocksOf } from "../common/blocks.js";
 import { emit, type ModeContext, needsSetup } from "./context.js";
 import { readLines } from "../common/json-lines.js";
 import { jsonOutput } from "./json.js";
 import { LateMessages } from "./late-messages.js";
-import { decide, PLAN_NOTE, taskIn } from "./permission-mode.js";
+import { decide, taskIn } from "./permission-mode.js";
+import { contentOf } from "./rpc-content.js";
 import { requestOf, type RpcMessage } from "./rpc-requests.js";
 import { runTask } from "./task.js";
 
@@ -92,7 +94,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
       return true;
     }
     if (inputClosed) return false;
-    begin(ctx.permissionMode === "plan" ? [...message, { type: "text", text: PLAN_NOTE }] : message);
+    begin(taskIn(ctx.permissionMode, message));
     return true;
   };
   const late = new LateMessages(give);
@@ -130,11 +132,14 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     }
     const current = ctx.current;
     if (msg.type === "prompt" || msg.type === "steer") {
-      if (typeof msg.content !== "string" || !msg.content.trim()) {
-        error(`${msg.type} needs a non-empty string "content"`);
+      let content: Content;
+      try {
+        const { text, images } = contentOf(msg);
+        content = images.length ? blocksOf(text, images) : text;
+      } catch (err) {
+        error((err as Error).message);
         continue;
       }
-      const content = msg.content;
       if (current) current.send({ type: "steer", content });
       else if (msg.type === "prompt" && needsSetup(ctx)) error("no provider is set up");
       else if (msg.type === "prompt") begin(taskIn(ctx.permissionMode, content));

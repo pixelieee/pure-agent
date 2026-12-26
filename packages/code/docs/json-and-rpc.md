@@ -139,6 +139,16 @@ its key. Any provider but `anthropic` that is named with `-P`, `-m` or
 
 Only the literal `true` approves; any other `allow` value denies. `content` must be a non-empty string.
 
+`prompt`, `steer` and `aside` may carry pictures: `"images":[{"media_type":"image/png","data":"<base64>"}]`, at most 20,
+each a PNG, JPEG, GIF or WebP of at most 5 MB in base64, and at most 20 MB together. `content` may then be missing or
+empty. The model gets them before the text, and the `user` event has them as image blocks. A message with a picture over a
+limit, or whose bytes are not of its `media_type`, is refused with an `error`.
+
+A picture stays in the conversation and is sent with every request. When the provider refuses it (its model takes no
+pictures, or this one is damaged or too large for it), the task fails, and so does every later one: go on with `reset`, or
+with `set` to a model that takes the picture. The pictures of many messages can also pass the provider's limit for a
+request.
+
 Any message may carry `req`, a string or a number of your choice. Its reply, or the `error` line it causes, carries the
 same `req`. The events of a task, and its failure, do not.
 

@@ -21,8 +21,8 @@ describe("LateMessages", () => {
   test("a message whose answer takes too long goes on without one, then those behind it (#262)", async () => {
     const { given, late } = collect(5);
     let signal;
-    const slow = late.pass("a", (s) => ((signal = s), never()));
-    assert.deepEqual(await late.pass("b", answers("b")), { answer: "b", steered: true });
+    const slow = late.pass(text("a"), (s) => ((signal = s), never()));
+    assert.deepEqual(await late.pass(text("b"), answers("b")), { answer: "b", steered: true });
     assert.deepEqual(await slow, { error: "no answer within 0.005 seconds", steered: true });
     assert.deepEqual(given, ["a", "answered b"]);
     assert.ok(signal.aborted);
@@ -31,11 +31,11 @@ describe("LateMessages", () => {
   test("drop: what was sent before goes nowhere, and holds nothing up any more (#262)", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] }); // the first answer never times out
     const { given, late } = collect();
-    void late.pass("a", never);
-    const behind = late.pass("b", answers("b"));
+    void late.pass(text("a"), never);
+    const behind = late.pass(text("b"), answers("b"));
     late.drop();
     assert.deepEqual(await behind, { answer: "b", steered: false });
-    assert.deepEqual(await late.pass("c", answers("c")), { answer: "c", steered: true });
+    assert.deepEqual(await late.pass(text("c"), answers("c")), { answer: "c", steered: true });
     assert.deepEqual(given, ["answered c"]);
   });
 });
