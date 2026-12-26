@@ -7,7 +7,7 @@ import { Readable, type Duplex } from "node:stream";
 import tls from "node:tls";
 import type { SampleContext } from "../provider.js";
 import { wellFormed } from "../well-formed.js";
-import { ContextOverflowError, ProviderError, overflowOf } from "./errors.js";
+import { ContextOverflowError, ProviderError, isTransientCode, isTransientStatus, overflowOf } from "./errors.js";
 import { redactKey } from "./redact.js";
 
 export interface HttpOptions {
@@ -17,8 +17,8 @@ export interface HttpOptions {
   apiKey?: string;
   headers?: Record<string, string>;
   /**
-   * Retries of one request, before anything streamed. Default 10 after a dropped connection, 3 after a 408, 409, 429
-   * or 5xx or a failed connect, 10 in all. After no answer it is 2 at most.
+   * Retries of one request, before anything streamed. Default 10 after a dropped connection or a 408, 409, 429 or 5xx,
+   * 3 when the host can't be reached, 10 in all. After no answer it is 2 at most.
    */
   maxRetries?: number;
   /** First backoff step; doubles each retry, capped at 8 s, with jitter. Default 500 ms. */
@@ -169,7 +169,7 @@ function request(
 }
 
 /** The options for a model list. Someone is waiting for it, so a dropped connection is not retried for as long as a turn's. */
-export const forList = (opts: HttpOptions): HttpOptions => ({ ...opts, maxRetries: opts.maxRetries ?? RETRIES.other });
+export const forList = (opts: HttpOptions): HttpOptions => ({ ...opts, maxRetries: opts.maxRetries ?? RETRIES.unreachable });
 
 /** Warm-ups in flight, by origin: a request waits for one rather than opening a second cold connection. */
 const warming = new Map<string, Promise<void>>();
@@ -266,9 +266,13 @@ const asText = (v: unknown): string | undefined =>
 /**
  * The error for an endpoint's own error text, which may quote the key: an overflow of the context window, or another
  * failure. `message` and `code` are as the endpoint sent them, of any type. `max`: how many characters to show. The key
- * is taken out before that cut, which could leave a piece of it.
+ * is taken out before that cut, which could leave a piece of it. `retryable`: it may pass, after these retries.
  */
-export function endpointError(opts: HttpOptions, message: unknown, info: { status?: number; code?: unknown; max?: number } = {}): ProviderError {
+export function endpointError(
+  opts: HttpOptions,
+  message: unknown,
+  info: { status?: number; code?: unknown; max?: number; retryable?: Before } = {},
+): ProviderError {
   const prefix = info.status === undefined ? "" : `${info.status} `;
   const text = asText(message) ?? "";
   const code = asText(info.code);
@@ -277,7 +281,20 @@ export function endpointError(opts: HttpOptions, message: unknown, info: { statu
   const said = prefix + redactKey(text, opts.apiKey).slice(0, info.max);
   const shown = { status: info.status, code: code && redactKey(code, opts.apiKey) };
   if (overflow) return new ContextOverflowError(opts.provider, said, { ...shown, tokens: overflow.tokens, limit: overflow.limit });
-  return new ProviderError(opts.provider, said, shown);
+  return new ProviderError(opts.provider, said, { ...shown, ...(info.retryable && { retryable: true, ...info.retryable }) });
+}
+
+/**
+ * The error that an endpoint reports inside the stream of `res`. What would be retried as a status before the stream
+ * is `retryable` here too: the agent loop sends the turn again.
+ */
+export function streamError(opts: HttpOptions, res: Response, error: { message?: unknown; code?: unknown; type?: unknown }): ProviderError {
+  const { message, code, type } = error;
+  const transient = code !== "insufficient_quota" && (isTransientCode(code) || isTransientCode(type));
+  return endpointError(opts, message || "the stream reported an error", {
+    code: code ?? type,
+    retryable: transient ? (resent.get(res) ?? { retries: 0, timeouts: 0 }) : undefined,
+  });
 }
 
 /** The error message and code in a JSON error body ({error: {message, code}} and variants), else the text. */
@@ -319,13 +336,12 @@ function connectError(opts: HttpOptions, err: unknown, before: Before): Provider
 /** Connection failures that a busy endpoint or network causes and that clear; not a wrong host or a refused port. */
 const TRANSIENT = new Set(["ECONNRESET", "ETIMEDOUT", "EPIPE", "EAI_AGAIN", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"]);
 
-const retryableStatus = (s: number) => s === 408 || s === 409 || s === 429 || s >= 500;
-
 /**
- * Default retries of one request, by failure. `dropped` (TRANSIENT) rides out about 40 s of a bad network. After a
- * `timeout` the request has already waited a minute or two. `other`: an error status, or a host that can't be reached.
+ * Default retries of one request, by failure. `dropped` (TRANSIENT) and `busy` (an error status) ride out about 40 s of
+ * a bad network or a busy endpoint. After a `timeout` the request has already waited a minute or two. `unreachable`: a
+ * wrong host or a refused port, which waiting seldom helps.
  */
-const RETRIES = { dropped: 10, timeout: 2, other: 3 };
+const RETRIES = { dropped: 10, busy: 10, timeout: 2, unreachable: 3 };
 
 /** The retries of a request so far, and how many of them followed no answer: the fields of ProviderError. */
 type Before = { retries: number; timeouts: number };
@@ -346,7 +362,7 @@ export async function send(
   ctx: Pick<SampleContext, "signal" | "emit">,
 ): Promise<Response> {
   const total = opts.maxRetries ?? RETRIES.dropped;
-  const failures = { dropped: 0, timeout: 0, other: 0 };
+  const failures = { dropped: 0, busy: 0, timeout: 0, unreachable: 0 };
   const url = new URL(opts.baseURL.replace(/\/+$/, "") + path);
   const headers: Record<string, string> = { accept: "application/json, text/event-stream", ...opts.headers };
   if (opts.apiKey) headers.authorization = `Bearer ${opts.apiKey}`;
@@ -379,11 +395,11 @@ export async function send(
       }
       failure = await errorOf(opts, res, ctx.signal);
       // A spent quota or a long cool-down won't clear within a retry budget.
-      if (!retryableStatus(res.status) || failure.code === "insufficient_quota") throw failure;
+      if (!isTransientStatus(res.status) || failure.code === "insufficient_quota") throw failure;
       wait = retryAfter(res);
       if (wait !== undefined && wait > 60_000) throw failure;
     }
-    const kind = failure!.code === "ANSWER_TIMEOUT" ? "timeout" : failure!.retryable ? "dropped" : "other";
+    const kind = res ? "busy" : failure!.code === "ANSWER_TIMEOUT" ? "timeout" : failure!.retryable ? "dropped" : "unreachable";
     const limit = kind === "timeout" ? Math.min(RETRIES.timeout, total) : (opts.maxRetries ?? RETRIES[kind]);
     const left = Math.min(limit - failures[kind]++, total - (attempt - 1));
     if (left <= 0) throw failure!;
