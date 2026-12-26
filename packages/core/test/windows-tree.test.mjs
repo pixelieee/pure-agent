@@ -5,7 +5,6 @@ import { endWindowsTree } from "../dist/windows-tree.js";
 
 const SELF = 10;
 const ROOT = 100;
-const tools = { taskkill: "taskkill", ps: "ps" };
 const ps = (...rows) =>
   [
     "      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND",
@@ -14,14 +13,15 @@ const ps = (...rows) =>
 const killed = (...pairs) =>
   pairs.map(([p, of]) => `SUCCESS: The process with PID ${p} (child process of PID ${of}) has been terminated.\r\n`).join("");
 
-/** Runs the steps with these answers; returns the pids given to each taskkill, and the generator's result. */
-function run(answers, { alive = () => true, ...only } = {}) {
-  const steps = endWindowsTree(ROOT, SELF, { ...tools, ...only }, alive);
+/** Runs the steps with these answers; returns the pids given to each taskkill, and whether the root was ended. */
+function run(answers, only = {}) {
+  let ended = true;
+  const steps = endWindowsTree(ROOT, { taskkill: "taskkill", ps: "ps", alive: () => true, notEnded: () => (ended = false), ...only });
   const kills = [];
-  let step = steps.next();
-  while (!step.done) {
-    const [program, args] = step.value;
-    if (program === "taskkill") {
+  for (let step = steps.next(); !step.done; step = steps.next(answers.shift())) {
+    const { kind, program, args } = step.value;
+    assert.equal(program, kind === "kill" ? "taskkill" : "ps");
+    if (kind === "kill") {
       assert.deepEqual(args.slice(-2), ["/T", "/F"]);
       kills.push(
         args
@@ -31,10 +31,9 @@ function run(answers, { alive = () => true, ...only } = {}) {
       );
     }
     assert.ok(answers.length, `no answer for ${program}`);
-    step = steps.next(answers.shift());
   }
   assert.deepEqual(answers, [], "every answer was used");
-  return { kills, ended: step.value };
+  return { kills, ended };
 }
 
 // MSYS2 pids 51 to 55, Windows pids 100 and up; a parent of 1 means none. The shell (51) is a child of the wrapper that is the root.
@@ -97,4 +96,24 @@ test("a process that can't be ended doesn't keep it busy for ever", () => {
   const stuck = ps(shell, script);
   const answers = [stuck, killed([101, ROOT], [ROOT, SELF]), ...Array.from({ length: 5 }, () => [ps(script), ""]).flat()];
   assert.equal(run(answers).kills.length, 6);
+});
+
+test("the parent that taskkill names does not count: its pid may be another process's by now", () => {
+  const other = [60, 1, 60, 900];
+  const below = [61, 60, 60, 901];
+  const r = run([ps(shell, script, other, below), killed([101, ROOT], [ROOT, SELF]), ps(script, other, below), killed([102, 900]), ps(other, below)]);
+  assert.deepEqual(r.kills, [[ROOT], [102]]);
+});
+
+test("a look that gave nothing in time does not keep the command from being ended", () => {
+  assert.deepEqual(run(["", killed([ROOT, SELF])]), { kills: [[ROOT]], ended: true });
+});
+
+test("many processes are ended in groups, as a command line has a limit", () => {
+  const many = Array.from({ length: 450 }, (_, i) => [1000 + i, 51, 51, 5000 + i]);
+  const r = run([ps(shell, ...many), killed([101, ROOT], [ROOT, SELF]), ps(...many), "", "", "", ps()]);
+  assert.deepEqual(
+    r.kills.map((k) => k.length),
+    [1, 200, 200, 50],
+  );
 });

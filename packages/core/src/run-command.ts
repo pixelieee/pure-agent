@@ -5,7 +5,7 @@ import type { Socket } from "node:net";
 import type { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { OutputBuffer } from "./output-buffer.js";
-import { killTree, running, track } from "./process-tree.js";
+import { KILL_MS, killTree, running, track } from "./process-tree.js";
 import type { ExecOptions, ExecResult } from "./types.js";
 
 /** Characters kept of each of a command's two outputs (see OutputBuffer): one that prints without end must not fill the memory. */
@@ -19,8 +19,6 @@ const QUIET_MS = 1_500;
 const LINGER_MS = 10_000;
 /** The same once the command was killed, and how long to wait at most when it is stopped after its shell has ended. */
 const LAST_WORDS_MS = 250;
-/** How long to wait for a command to be gone with all it started. On a busy Windows it takes a second or two. */
-const KILL_MS = 10_000;
 
 /** What the model is told of a background process that holds the outputs: it was left alone, or the wait for that was stopped. */
 const LEFT_RUNNING = "(a background process that the command started is still running; what it prints from here on is not shown)";
@@ -82,7 +80,6 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
       clearTimeout(quiet);
       timers.forEach(clearTimeout);
       signal?.removeEventListener("abort", onAbort);
-      if (pid !== undefined) running.delete(pid);
       stdout.end();
       stderr.end();
       const err = String(stderr.kept);

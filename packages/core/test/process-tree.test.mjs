@@ -10,6 +10,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { LocalExecutor, commandHook } from "@pure-agent/core";
+import { runStep } from "../dist/process-tree.js";
 
 const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-tree-")));
 const exec = new LocalExecutor(dir);
@@ -61,6 +62,10 @@ test("a command means the same, however it ends", bash, async () => {
   assert.deepEqual(await says("cat <<E\nhi\nE"), [0, "hi\n"]);
   assert.deepEqual(await says("echo a # b"), [0, "a\n"]);
   assert.deepEqual(await says("trap 'echo bye' EXIT; false"), [1, "bye\n"]);
+  assert.deepEqual(await says("echo one\\"), [0, "one\\\n"]);
+  assert.deepEqual(await says("cat <<E\nno end"), [0, "no end\n"]);
+  assert.deepEqual(await says('echo "$# [$1]"'), [0, "0 []\n"]);
+  assert.match((await exec.exec("nosuchcommand")).stderr, /line 1: nosuchcommand: command not found/);
 });
 
 test("an interrupt ends a program that the scripts of a hook started", bash, async () => {
@@ -75,19 +80,36 @@ test("an interrupt ends a program that the scripts of a hook started", bash, asy
   await closed;
 });
 
-test("the program ends with this process too", bash, async () => {
-  const host = path.join(dir, "host.mjs");
-  const core = pathToFileURL(path.resolve(import.meta.dirname, "../dist/index.js")).href;
-  fs.writeFileSync(
-    host,
-    `import { LocalExecutor } from ${JSON.stringify(core)};
-process.stdin.once("data", () => process.exit());
-new LocalExecutor(import.meta.dirname).exec(${JSON.stringify(command())});`,
-  );
-  const connected = once(server, "connection");
-  const child = spawn(process.execPath, [host], { stdio: ["pipe", "ignore", "inherit"], windowsHide: true });
-  const [socket] = await connected;
-  const closed = new Promise((resolve) => socket.once("close", resolve));
-  child.stdin.write("exit");
-  await closed;
+test("a helper that can't be started, or hangs, gives an empty answer", async () => {
+  const node = { kind: "look", program: process.execPath };
+  assert.equal(await runStep({ ...node, args: ["\0"], ms: 40_000 }), "");
+  assert.equal(await runStep({ ...node, args: ["-e", "process.stdin.resume(); setInterval(() => {}, 1e6)"], ms: 100 }), "");
 });
+
+for (const [when, exit] of [
+  ["", "process.exit();"],
+  [", also when it exits while the command is being ended", "ctrl.abort(); exitAfterFirstKill();"],
+])
+  test(`the program ends with this process too${when}`, bash, async () => {
+    const host = path.join(dir, "host.mjs");
+    const dist = (file) => JSON.stringify(pathToFileURL(path.resolve(import.meta.dirname, "../dist", file)).href);
+    fs.writeFileSync(
+      host,
+      `import { LocalExecutor } from ${dist("index.js")};
+import { running, underWay } from ${dist("process-tree.js")};
+const ctrl = new AbortController();
+function exitAfterFirstKill() {
+  const looks = [...underWay.values()].some((u) => u.step.kind === "look");
+  if (!running.size && looks) process.exit();
+  setImmediate(exitAfterFirstKill);
+}
+process.stdin.once("data", () => { ${exit} });
+new LocalExecutor(import.meta.dirname).exec(${JSON.stringify(command())}, { signal: ctrl.signal });`,
+    );
+    const connected = once(server, "connection");
+    const child = spawn(process.execPath, [host], { stdio: ["pipe", "ignore", "inherit"], windowsHide: true });
+    const [socket] = await connected;
+    const closed = new Promise((resolve) => socket.once("close", resolve));
+    child.stdin.write("exit");
+    await closed;
+  });

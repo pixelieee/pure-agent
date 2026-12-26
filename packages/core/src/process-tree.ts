@@ -52,11 +52,15 @@ function parentPairs(): [number, number][] {
   return pairs;
 }
 
-/**
- * Programs that run while a tree is ended; their output is numbers and ASCII words. The limit is only for one that hangs:
- * on a busy machine taskkill can take many seconds, and one that is stopped half-way leaves part of the tree.
- */
-const HELPER = { encoding: "latin1", windowsHide: true, timeout: 30_000, maxBuffer: 16_000_000 } as const;
+/** How long killTree() may take. On a busy Windows it takes a second or two. */
+export const KILL_MS = IS_WINDOWS ? 10_000 : 5_000;
+/** How long the commands still running may hold up the exit of this process, on Windows. */
+const EXIT_MS = 5_000;
+/** The least that taskkill gets then, for each command. */
+const LAST_KILL_MS = 1_000;
+
+/** For the programs that end a tree: their output is numbers and ASCII words. */
+const HELPER = { encoding: "latin1", windowsHide: true, maxBuffer: 16_000_000 } as const;
 
 /** MSYS2's `ps`, beside the bash that ran the command, or else beside the one that this machine uses. */
 function msysPs(shell: string | undefined): string | undefined {
@@ -66,35 +70,72 @@ function msysPs(shell: string | undefined): string | undefined {
   return folders.map((dir) => path.join(dir, "ps.exe")).find(isFile);
 }
 
+type Steps = Generator<Step, void, string>;
+
 /** The steps that end a tree on Windows; undefined without taskkill. */
-function windowsSteps(pid: number): Generator<Step, boolean, string> | undefined {
+function windowsSteps(pid: number, notEnded: () => void): Steps | undefined {
   const taskkill = findProgram("taskkill");
-  return taskkill ? endWindowsTree(pid, process.pid, { taskkill, ps: msysPs(running.get(pid)) }, () => running.has(pid)) : undefined;
+  return taskkill ? endWindowsTree(pid, { taskkill, ps: msysPs(running.get(pid)), alive: () => running.has(pid), notEnded }) : undefined;
+}
+
+/** Run one step. A failure has its output too: taskkill fails when one of several processes is gone already. */
+export function runStep({ program, args, ms }: Step): Promise<string> {
+  return new Promise((resolve) => {
+    try {
+      execFile(program, args, { ...HELPER, timeout: ms }, (_, stdout) => resolve(stdout ?? ""));
+    } catch {
+      resolve(""); // Windows did not start it
+    }
+  });
 }
 
 /**
- * Kill a live child of this process and everything it started. Resolves when that is done, and never rejects.
- * `fallback` is called when the child could not be killed this way. The child is one given to `track`.
+ * The kills on Windows that are not done, by the pid of the command, each with the step that runs now. If this process
+ * exits, they are finished from that step on. Only the answer of a taskkill that is running at that moment is lost, and with
+ * it what taskkill could not find. Exported for the tests.
+ */
+export const underWay = new Map<number, { steps: Steps; step: Step }>();
+
+async function killWindowsTree(pid: number, steps: Steps): Promise<void> {
+  for (let next = steps.next(); !next.done; next = steps.next(await runStep(next.value))) underWay.set(pid, { steps, step: next.value });
+  underWay.delete(pid);
+}
+
+/**
+ * Kill a live child of this process and everything it started. Resolves when that is done, or has taken KILL_MS and goes
+ * on; never rejects. `fallback` is called when the child could not be killed this way. The child is one given to `track`.
  */
 export async function killTree(pid: number, fallback: () => void): Promise<void> {
   if (!IS_WINDOWS) return killPosixTree(pid, fallback);
-  const steps = windowsSteps(pid);
+  const steps = windowsSteps(pid, fallback);
   if (!steps) return fallback();
-  let step = steps.next();
-  while (!step.done) {
-    const [program, args] = step.value;
-    // A failure has its output too: taskkill fails when one of several processes is gone already.
-    step = steps.next(await new Promise<string>((resolve) => execFile(program, args, HELPER, (_, stdout) => resolve(stdout ?? ""))));
-  }
-  if (!step.value) fallback();
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<void>((resolve) => (timer = setTimeout(resolve, KILL_MS)));
+  await Promise.race([killWindowsTree(pid, steps), limit]);
+  clearTimeout(timer);
 }
 
-/** The same, done on return: for when this process exits. */
-function killTreeSync(pid: number): void {
-  if (!IS_WINDOWS) return killPosixTree(pid, () => {});
-  const steps = windowsSteps(pid);
-  let step = steps?.next();
-  while (steps && step && !step.done) step = steps.next(spawnSync(...step.value, HELPER).stdout ?? "");
+/** End the commands still running, for when this process exits: each step is done on return. */
+function killAllSync(): void {
+  if (!IS_WINDOWS) return [...running.keys()].forEach((pid) => killPosixTree(pid, () => {}));
+  const until = Date.now() + EXIT_MS;
+  let looks = true;
+  const run = ({ kind, program, args, ms }: Step): string => {
+    const left = Math.min(ms, until - Date.now());
+    if (kind === "look" && (!looks || left <= 0)) return "";
+    const said = spawnSync(program, args, { ...HELPER, timeout: kind === "look" ? left : Math.max(left, LAST_KILL_MS) });
+    // A `ps` that hangs once would do so again.
+    if (kind === "look" && said.error) looks = false;
+    return said.stdout ?? "";
+  };
+  const finish = (steps: Steps, step: Step | undefined) => {
+    for (let next = step ? steps.next(run(step)) : steps.next(); !next.done; ) next = steps.next(run(next.value));
+  };
+  for (const { steps, step } of underWay.values()) finish(steps, step);
+  for (const pid of running.keys()) {
+    const steps = underWay.has(pid) ? undefined : windowsSteps(pid, () => {});
+    if (steps) finish(steps, undefined);
+  }
 }
 
 function killPosixTree(pid: number, fallback: () => void): void {
@@ -126,12 +167,10 @@ function killPosixTree(pid: number, fallback: () => void): void {
  */
 export const running = new Map<number, string | undefined>();
 let cleanupInstalled = false;
-/** Add a command that was just started. Whoever adds it deletes it from `running` once it has exited. */
+/** Add a command that was just started. Whoever adds it deletes it from `running` once it has exited, not before. */
 export function track(pid: number, shell?: string): void {
   running.set(pid, shell);
   if (cleanupInstalled) return;
   cleanupInstalled = true;
-  process.once("exit", () => {
-    for (const p of running.keys()) killTreeSync(p);
-  });
+  process.once("exit", killAllSync);
 }

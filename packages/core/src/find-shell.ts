@@ -50,9 +50,11 @@ export function findShell(
 /**
  * The arguments for bash to run a command. Given one command alone, bash runs it in its own place, and when that is a
  * script, nothing may be left that links the processes below it to the one that pure started: on Windows a stop would
- * then miss them (see windows-tree.ts). A comment on a line of its own keeps bash there, and changes nothing else.
+ * then miss them (see windows-tree.ts). So bash gets it as an argument, takes that out of the command's own ones, and has
+ * another line after it. The words `eval:` in a syntax error are all that a command could tell this by.
  */
-export const bashArgs = (command: string): string[] => ["-c", process.platform === "win32" ? `${command}\n#` : command];
+export const bashArgs = (command: string): string[] =>
+  process.platform === "win32" ? ["-c", 'eval "shift;$1"\n#', "/usr/bin/bash", command] : ["-c", command];
 
 let found: Shell | undefined;
 

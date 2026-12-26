@@ -6,8 +6,13 @@
 // groups that survive this, and with the Windows pid of each process. So taskkill ends what it finds, and what the
 // table still has of the same tree is ended by its pid.
 
-/** A program to run; its output is the answer to the step. */
-export type Step = readonly [program: string, args: string[]];
+/** A program to run; its output is the answer to the step, and "" when it gave none. It may take `ms` at most. */
+export interface Step {
+  kind: "look" | "kill";
+  program: string;
+  args: string[];
+  ms: number;
+}
 
 /** A line of MSYS2's `ps -e`. All but `winpid` are its own numbers, not those of Windows. */
 interface Row {
@@ -19,6 +24,12 @@ interface Row {
 
 /** Looks after the first kill. More than one only when new processes appear meanwhile. */
 const MAX_LOOKS = 5;
+/** The first look delays the kill, so it is short; a program that runs on is worse than one that is missed. */
+const FIRST_LOOK_MS = 3_000;
+/** Only for one that hangs: on a busy machine taskkill can take many seconds, and one that is stopped leaves part of the tree. */
+const HELPER_MS = 30_000;
+/** Processes for one taskkill: the length of a command line is limited. */
+const AT_ONCE = 200;
 
 /** "      PID    PPID    PGID     WINPID   TTY ...", each line with an optional state letter before it. */
 const tableOf = (ps: string): Row[] =>
@@ -48,42 +59,51 @@ class Members {
   has = (row: Row): boolean => this.pids.has(row.pid);
 }
 
-/**
- * End the process `root`, a child of this process (`self`), and everything it started: yields the programs to run and
- * takes their output. Returns whether `root` is ended. `ps` is MSYS2's; without it only taskkill is used. `alive` says
- * whether `root` still runs: once it has ended by itself, its pid may be another process's.
- */
-export function* endWindowsTree(
-  root: number,
-  self: number,
-  tools: { taskkill: string; ps?: string },
-  alive: () => boolean,
-): Generator<Step, boolean, string> {
+/** What endWindowsTree() uses of its caller. */
+export interface WindowsTree {
+  taskkill: string;
+  /** MSYS2's `ps`; without it only taskkill is used. */
+  ps?: string;
+  /** Whether the root still runs: once it has ended by itself, its pid may be another process's. */
+  alive(): boolean;
+  /** Called as soon as taskkill could not end the root. */
+  notEnded(): void;
+}
+
+/** End the process `root` and everything it started: yields the programs to run, and takes their output. */
+export function* endWindowsTree(root: number, { taskkill, ps, alive, notEnded }: WindowsTree): Generator<Step, void, string> {
+  /** MSYS2's table; empty when `ps` gave none in time. */
+  function* look(ms: number): Generator<Step, Row[], string> {
+    return ps ? tableOf(yield { kind: "look", program: ps, args: ["-e"], ms }) : [];
+  }
   /** Runs taskkill, and returns the Windows pids it ended. */
   function* kill(winpids: number[]): Generator<Step, Set<number>, string> {
-    const said = yield [tools.taskkill, [...winpids.flatMap((p) => ["/pid", String(p)]), "/T", "/F"]];
-    // "SUCCESS: The process with PID 12 (child process of PID 34) has been terminated.", in the language of the system.
-    // Each number is a process of the tree, but for the parent of its root.
-    const pids = new Set([...said.matchAll(/\d+/g)].map((m) => Number(m[0])));
-    pids.delete(self);
-    return pids;
+    const ended = new Set<number>();
+    for (let i = 0; i < winpids.length; i += AT_ONCE) {
+      const args = [...winpids.slice(i, i + AT_ONCE).flatMap((p) => ["/pid", String(p)]), "/T", "/F"];
+      const said = yield { kind: "kill", program: taskkill, args, ms: HELPER_MS };
+      // "SUCCESS: The process with PID 12 (child process of PID 34) has been terminated.", in the language of the system.
+      // The second number is only the parent, which may have ended long ago: its pid may be another process's by now.
+      for (const line of said.split("\n")) {
+        const pid = /\d+/.exec(line);
+        if (pid) ended.add(Number(pid[0]));
+      }
+    }
+    return ended;
   }
-  const { ps } = tools;
-  const look: Step | undefined = ps ? [ps, ["-e"]] : undefined;
 
   // Before the kill: it takes away the processes that connect the others.
-  let table = look ? tableOf(yield look) : [];
-  if (!alive()) return true;
+  let table = yield* look(FIRST_LOOK_MS);
+  if (!alive()) return;
   let ended = yield* kill([root]);
-  const rootEnded = ended.has(root);
+  if (!ended.has(root)) notEnded();
   const members = new Members();
-  for (let n = 0; look && n < MAX_LOOKS; n++) {
+  for (let n = 0; table.length && n < MAX_LOOKS; n++) {
     members.grow(table, ended);
-    table = tableOf(yield look);
+    table = yield* look(HELPER_MS);
     members.grow(table);
     const left = table.filter(members.has).map((row) => row.winpid);
-    if (!left.length) break;
+    if (!left.length) return;
     ended = yield* kill(left);
   }
-  return rootEnded;
 }
