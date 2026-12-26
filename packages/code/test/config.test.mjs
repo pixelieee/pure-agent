@@ -269,13 +269,21 @@ describe("first-run keys", async () => {
     };
     const url = "https://relay.test";
     const msg = why({ OPENAI_BASE_URL: url }, { OPENAI_API_KEY: "k-1", ANTHROPIC_API_KEY: "a" });
-    assert.match(msg, /^OPENAI_API_KEY could go .*OPENAI_BASE_URL is saved in FILE without a key\n.*set OPENAI_BASE_URL in your .*\n.*remove OPENAI_BASE_URL/);
+    assert.match(msg, /^can't tell which endpoint OPENAI_API_KEY in .* is for: OPENAI_BASE_URL is saved in FILE without a key\n/);
+    assert.match(msg, /set OPENAI_BASE_URL in your environment too.*\n.*remove OPENAI_BASE_URL from that file\n/);
     const claude = { ANTHROPIC_BASE_URL: url };
-    assert.match(why(claude, { ANTHROPIC_AUTH_TOKEN: "t-1" }), /^ANTHROPIC_AUTH_TOKEN could/);
-    assert.match(why(claude, { ANTHROPIC_API_KEY: "k-1", ANTHROPIC_AUTH_TOKEN: "t-1" }), /^ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN could/);
+    assert.match(why(claude, { ANTHROPIC_AUTH_TOKEN: "t-1" }), /endpoint ANTHROPIC_AUTH_TOKEN in/);
+    assert.match(why(claude, { ANTHROPIC_API_KEY: "k-1", ANTHROPIC_AUTH_TOKEN: "t-1" }), /ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN in .* are for/);
+    // Both providers at once, so that one round settles it.
+    const both = why({ ...claude, OPENAI_BASE_URL: url }, { OPENAI_API_KEY: "k-1", ANTHROPIC_API_KEY: "k-1" });
+    assert.deepEqual(both.match(/remove \w+/g), ["remove OPENAI_BASE_URL", "remove ANTHROPIC_BASE_URL"]);
+    // What is not text is not used as a key or an endpoint, nor is an empty URL.
+    assert.ok(why({ OPENAI_BASE_URL: url, OPENAI_API_KEY: 123 }, { OPENAI_API_KEY: "k-1" }));
+    assert.ok(why(claude, { ANTHROPIC_API_KEY: "k-1", ANTHROPIC_BASE_URL: " " }));
     for (const [saved, env] of [
       [{ OPENAI_BASE_URL: url }, { OPENAI_API_KEY: "k-1", OPENAI_BASE_URL: url }], // the first way out
       [{}, { OPENAI_API_KEY: "k-1" }], // the second
+      [{ OPENAI_BASE_URL: 123 }, { OPENAI_API_KEY: "k-1" }],
       [{ OPENAI_BASE_URL: url }, { OPENAI_API_KEY: "" }],
       [{ OPENAI_BASE_URL: url }, { ANTHROPIC_API_KEY: "a" }],
       [{ OPENAI_BASE_URL: url, OPENAI_API_KEY: "saved" }, { OPENAI_API_KEY: "k-1" }], // the environment wins over a pair

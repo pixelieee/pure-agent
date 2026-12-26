@@ -481,7 +481,7 @@ describe("cli with other providers", () => {
       assert.deepEqual(stub.requests, []);
       for (const r of stopped) {
         assert.equal(r.code, 2);
-        assert.match(r.err, /^pure: OPENAI_API_KEY could go to the wrong endpoint/);
+        assert.match(r.err, /^pure: can't tell which endpoint OPENAI_API_KEY in your environment is for/);
         assert.doesNotMatch(r.err, /gateway-test|other-test|127\.0\.0\.1|localhost/);
       }
       // A swarm worker takes the key its lead gave it. With nothing to do, it ends without a request.
