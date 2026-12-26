@@ -23,7 +23,7 @@ Both are JSON objects with these optional fields:
 | `thinking` | `full`, `brief`, `hide` (what `/view` saves) | `full` |
 | `scheme` | a colour scheme: `pure`, `classic`, `one-dark`, `dracula`, `tokyo-night`, `catppuccin`, `github`, `nord`, `gruvbox`, `rose-pine`, `monokai` (what `/view` saves; `PURE_SCHEME` wins) | `pure` |
 | `toolOutput` | `brief`, `full` (what `/view` saves) | `brief` |
-| `skills` | `{ "paths": [...] }`: more directories to find [skills](skills.md) in | none |
+| `skills` | `{ "paths": [...] }`: more directories to find [skills](skills.md) in. `"disabled": [...]`: the names of skills to leave out, in your own file only | none |
 | `repeatGuard` | `false` turns off the guard against a tool that keeps returning the same result for the same input; `{ "notices": [3, 5, 8, 12], "stopAt": 13, "exempt": [], "resetAfter": [] }` changes it (`stopAt: false` never stops; `checklist` is always exempt) | on, with those numbers |
 | `compaction` | `{ "auto": false }` turns automatic compaction off; `{ "reserveTokens": n }` (1,024 to 1,000,000) is how much of the window to keep free: compaction starts past the window less this ([/compact](slash-commands.md#compact)) | on; max(16,384, 15% of the window) |
 | `shell` | The shell the `shell` tool runs in: a path to bash or PowerShell, or a name, looked up on PATH only (`pwsh`). User file only | bash; on Windows Git Bash, else Windows PowerShell ([Windows](windows-and-terminals.md#shell-commands)) |

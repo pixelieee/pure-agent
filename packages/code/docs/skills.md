@@ -25,6 +25,9 @@ a directory holding a `SKILL.md` is one skill. When two skills share a name, the
 working directory's over the root's, the project's over yours. Skills are found when pure starts;
 `/skills reload` looks again. A skill's text is read when it is loaded, so an edit applies at once.
 
+To leave a skill out, name it in your `~/.pure/config.json`: `{ "skills": { "disabled": ["release-notes"] } }`. `/skills` still
+lists it, as `off`. This works for a project's skill too, and a project's settings can't do it.
+
 ## Frontmatter
 
 | Key | Meaning |

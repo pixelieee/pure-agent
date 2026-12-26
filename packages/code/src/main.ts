@@ -27,7 +27,7 @@ import { compatNotice, compatReason, credentialSource } from "./config/endpoint.
 import { McpHub } from "@pure-agent/mcp";
 import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
 import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
-import { loadSkills } from "./config/skills.js";
+import { enabledSkills, loadSkills } from "./config/skills.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents } from "./session/agents.js";
 import { safe } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
@@ -365,7 +365,7 @@ try {
       showThinking: !opt["no-thinking"],
       ...(guard.length || hooks.hooks.length || protect.length ? { hooks: [...guard, ...hooks.hooks, ...protect] } : {}),
       ...(opt["no-context-files"] ? {} : { instructions: agentsMd({ home: pureHome() }) }),
-      ...(skills.skills.length ? { skills: skills.skills } : {}),
+      ...(enabledSkills(skills).length ? { skills: enabledSkills(skills) } : {}),
       ...(mcpDefs.defs.length && periphery ? { deferred: hub } : {}),
       ...(config.compaction ? { compaction: config.compaction } : {}),
     },

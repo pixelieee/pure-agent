@@ -179,6 +179,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"save_settings","settings":{"mode":"plan","swarm.workers":8}}` | `settings` | Yes |
 | `{"type":"instructions"}` | `instructions` | Yes |
 | `{"type":"skills","reload":true}` | `skills` | Yes |
+| `{"type":"enable_skill","name":"deploy","enabled":false}` | `skills` | Yes |
 | `{"type":"hooks"}` | `hooks` | Yes |
 | `{"type":"approve_hooks","ids":["5d41…"]}` | `hooks` | Yes |
 | `{"type":"revoke_hooks","ids":["5d41…"]}` | `hooks` | Yes |
@@ -332,14 +333,17 @@ same `req`. The events of a task, and its failure, do not.
     only named to the model), `too-large`, `outside-root` (a link out of the repository) or `unreadable`.
   - `off` is `true` with `--no-context-files`.
 - **`skills`.** The [skills](skills.md):
-  `{"type":"skills","skills":[{"name","description","source","path","modelInvocable","userInvocable"}],"loadable":true,"problems":[]}`.
+  `{"type":"skills","skills":[{"name","description","source","path","modelInvocable","userInvocable","enabled"}],"loadable":true,"problems":[]}`.
   With `"reload":true` they are looked for again first, as `/skills reload` does, and the model hears of changes before its
   next turn.
   - `source` is `project`, `user`, or `path` for one from the `skills.paths` setting; `path` is the skill's directory.
   - `userInvocable`: a `prompt` that starts with `/skill:<name>` runs it. `modelInvocable`: the model may load it by itself.
   - `loadable` is `false` when the conversation began without a skill that the model may invoke. If one is there now, it can
     load it after a `reset`.
+  - `enabled` is `false` for one that is turned off: neither the model nor `/skill:<name>` has it.
   - `problems` says which files were skipped or have something that does not count, and why.
+- **`enable_skill`.** Turn the skill of this name off, or on again, whoever's it is. It is saved in `skills.disabled` of
+  `~/.pure/config.json`, so it holds in every project. The skills are looked for again, and the reply is `skills`.
 - **`hooks`.** The [hooks](hooks.md), as `/hooks` lists them, each with all that an approval covers:
 
   ```json
