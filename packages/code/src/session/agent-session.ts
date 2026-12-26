@@ -99,7 +99,8 @@ export class AgentSession {
   private readonly swarmMode?: SwarmMode;
   private readonly worker: boolean;
   private readonly base: AgentSessionOptions["agent"];
-  private readonly env: Env;
+  /** The session's keys and base URLs; /provider adds to them. */
+  readonly env: Env;
   private readonly modelCache?: string;
   private readonly sessionOnly = new Set<string>();
   /** The user's own providers; /provider adds to them. */
@@ -577,8 +578,8 @@ export class AgentSession {
     return createProvider(this.providerName, this.env, this.providers) ?? this.agent.provider;
   }
 
-  /** What the lists say about the current model, once they are in. */
-  modelInfo(): ModelEntry | undefined {
-    return this.known.find((m) => m.provider === this.providerName && m.id === this.agent.model);
+  /** What the lists say about a model, the current one by default, once they are in. */
+  modelInfo(provider = this.providerName, id = this.agent.model): ModelEntry | undefined {
+    return this.known.find((m) => m.provider === provider && m.id === id);
   }
 }

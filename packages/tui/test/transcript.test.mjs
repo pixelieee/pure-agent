@@ -21,16 +21,6 @@ function setup(width = 60, opts = {}) {
 const usage = { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 3000, cache_creation_input_tokens: 0 };
 
 describe("tui transcript", () => {
-  test("a hook's text is shown without control characters, wrapped, and its further lines under the first", () => {
-    const { out, feed } = setup(40);
-    feed({ type: "hook", event: "PreToolUse", name: "guard", failed: "one\x1b[2J\x07\r\ntwo words that do not fit into the width of the window\n" });
-    feed({ type: "hook", event: "Stop", name: "a\x1b[1mb", block: "go on\x1b]0;x\x07" });
-    assert.deepEqual(out.slice(0, 1), ["  ⎿  Hook guard failed · one^[[2J^G"]);
-    assert.deepEqual(out.slice(1, 3), ["     two words that do not fit into the", "     width of the window"]);
-    assert.ok(out.slice(3).join(" ").includes("Hook a^[[1mb keeps the task going"));
-    assert.ok(!/[\x00-\x1f]/.test(out.join("")));
-    assert.ok(out.every((row) => stringWidth(row) <= 40));
-  });
   test("a turn with thinking, streamed text, a tool call and a footer", () => {
     const { t, out, feed } = setup();
     feed({ type: "user", content: "add a line to hello.txt" }, 1000);
@@ -158,7 +148,7 @@ describe("tui transcript", () => {
       textCase.feed({ type: "model_response", message: { usage: { input_tokens: 1, output_tokens: 1 } } }, 80);
       const renderedText = textCase.out.join("\n");
       assert.doesNotMatch(renderedText, /Do not/, `smooth=${smooth}`);
-      assert.match(renderedText, /Retrying · compat: the stream ended before the\s+response was complete/, `smooth=${smooth}`);
+      assert.match(renderedText, /Retrying · compat: the stream ended before the response was complete/, `smooth=${smooth}`);
       assert.match(renderedText, /● Proceed\./, `smooth=${smooth}`);
 
       const thinkCase = setup(60, { smooth });

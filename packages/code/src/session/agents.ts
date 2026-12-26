@@ -6,8 +6,10 @@ import { CHECKLIST } from "./checklist.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { EFFORT_LEVELS, type Effort } from "@pure-agent/ai";
 import { toolsByName, ToolError, type Agent, type Tool, type ToolContext } from "@pure-agent/core";
 import { decodeText, parseFrontmatter } from "../config/skills.js";
+import { AGENT_MODEL, type AgentModel } from "./agent-model.js";
 
 export interface AgentDef {
   name: string;
@@ -16,6 +18,10 @@ export interface AgentDef {
   tools?: string[];
   /** Added to the system prompt. */
   prompt?: string;
+  /** `provider/model`; undefined: the session's. Never from a project's file. */
+  model?: string;
+  /** One of EFFORT_LEVELS; undefined: the session's. Never from a project's file. */
+  effort?: string;
   source: "builtin" | "project" | "user";
   file?: string;
   /** Leave out the project's instruction files and skills (explore: it only reads). */
@@ -42,15 +48,20 @@ export const BUILTIN_AGENTS: AgentDef[] = [
   },
 ];
 
-const KNOWN = new Set(["name", "description", "tools"]);
+const KNOWN = ["name", "description", "tools", "model", "effort"];
 
-/** Agent files: .agents/agents/*.md from `cwd` up to the repository root, then ~/.pure/agents and ~/.agents/agents. */
+/**
+ * Agent files: .agents/agents/*.md from `cwd` up to the repository root, then ~/.pure/agents and ~/.agents/agents. A
+ * project's `model` and `effort` are left out with a warning: which provider gets the work, and at what price, is the
+ * user's to say.
+ */
 export function loadAgents(o: { cwd: string; home: string; userHome?: string }): { agents: AgentDef[]; diagnostics: string[] } {
   const userHome = o.userHome ?? os.homedir();
   const dirs: { dir: string; source: AgentDef["source"] }[] = [];
-  for (let dir = path.resolve(o.cwd); ; ) {
+  // The home directory's own .agents is the user's, also for a directory below it that is in no repository.
+  for (let dir = path.resolve(o.cwd); dir !== userHome; ) {
     dirs.push({ dir: path.join(dir, ".agents", "agents"), source: "project" });
-    if (fs.existsSync(path.join(dir, ".git")) || path.dirname(dir) === dir || dir === userHome) break;
+    if (fs.existsSync(path.join(dir, ".git")) || path.dirname(dir) === dir) break;
     dir = path.dirname(dir);
   }
   dirs.push({ dir: path.join(o.home, "agents"), source: "user" }, { dir: path.join(userHome, ".agents", "agents"), source: "user" });
@@ -75,9 +86,9 @@ export function loadAgents(o: { cwd: string; home: string; userHome?: string }):
         diagnostics.push(`${file}: no frontmatter (--- name, description ---), skipped`);
         continue;
       }
-      const unknown = Object.keys(fm).filter((k) => !KNOWN.has(k));
+      const unknown = Object.keys(fm).filter((k) => !KNOWN.includes(k));
       if (unknown.length) {
-        diagnostics.push(`${file}: ${unknown.map((k) => `"${k}"`).join(", ")} not supported, skipped (supported: name, description, tools)`);
+        diagnostics.push(`${file}: ${unknown.map((k) => `"${k}"`).join(", ")} not supported, skipped (supported: ${KNOWN.join(", ")})`);
         continue;
       }
       const name = (fm.name || path.basename(f, ".md")).trim();
@@ -98,10 +109,24 @@ export function loadAgents(o: { cwd: string; home: string; userHome?: string }):
         diagnostics.push(`${file}: unknown tool${bad.length === 1 ? "" : "s"} ${bad.join(", ")}, skipped`);
         continue;
       }
+      const { model, effort } = fm;
+      const theirs = source === "project" ? ["model", "effort"].filter((k) => fm[k] !== undefined) : [];
+      if (!theirs.length && model !== undefined && !AGENT_MODEL.test(model)) {
+        diagnostics.push(`${file}: the model "${model}" needs its provider before it, as in openai/${model || "<id>"}, skipped`);
+        continue;
+      }
+      if (!theirs.length && effort !== undefined && !EFFORT_LEVELS.includes(effort as Effort)) {
+        diagnostics.push(`${file}: effort must be one of ${EFFORT_LEVELS.join(", ")} (got "${effort}"), skipped`);
+        continue;
+      }
       if (taken.has(name)) {
         diagnostics.push(`${file}: "${name}" is already ${taken.get(name) === "built in" ? "built in" : `in ${taken.get(name)}`}, skipped`);
         continue;
       }
+      if (theirs.length)
+        diagnostics.push(
+          `${file}: ${theirs.map((k) => `"${k}"`).join(" and ")} only count in your own agents (${path.join(o.home, "agents")}), ignored`,
+        );
       taken.set(name, file);
       const prompt = text.replace(/^---\n[\s\S]*?\n---[ \t]*\n?/, "").trim();
       agents.push({
@@ -109,6 +134,8 @@ export function loadAgents(o: { cwd: string; home: string; userHome?: string }):
         description: fm.description.replace(/\s+/g, " ").trim(),
         ...(tools ? { tools } : {}),
         ...(prompt ? { prompt } : {}),
+        ...(model !== undefined && !theirs.length ? { model } : {}),
+        ...(effort !== undefined && !theirs.length ? { effort } : {}),
         source,
         file,
       });
@@ -119,18 +146,26 @@ export function loadAgents(o: { cwd: string; home: string; userHome?: string }):
 
 /**
  * The `agent` tool. `parent()` is the agent of the session now (it changes with /model); `system` is the
- * system prompt the session's agents start from. Read-only agents run in parallel; the others one at a time.
+ * system prompt the session's agents start from. `own` gives the model of an agent that has one, and throws when it can't
+ * be used. Read-only agents run in parallel; the others one at a time.
  */
-export function agentTool(defs: readonly AgentDef[], parent: () => Agent, system: () => string): Tool<{ agent: string; task: string }> {
+export function agentTool(
+  defs: readonly AgentDef[],
+  parent: () => Agent,
+  system: () => string,
+  own: (def: AgentDef) => AgentModel | undefined = () => undefined,
+): Tool<{ agent: string; task: string }> {
   const byName = new Map(defs.map((d) => [d.name, d]));
-  // One asTool() per agent and parent, so each run gets its own path (explore#1, explore#2, …).
+  // One asTool() per agent, its model and parent, so each run gets its own path (explore#1, explore#2, …).
   const made = new WeakMap<Agent, Map<string, Tool<{ task: string }>>>();
   let writer: Promise<unknown> = Promise.resolve();
   const toolOf = (def: AgentDef): Tool<{ task: string }> => {
     const p = parent();
+    const model = own(def);
+    const key = [def.name, model?.label, model?.effort].join(" ");
     let m = made.get(p);
     if (!m) made.set(p, (m = new Map()));
-    let t = m.get(def.name);
+    let t = m.get(key);
     if (!t) {
       // A sub-agent answers in text: the session's structured_output (--json-schema) is not its to call.
       const tools = (def.tools ? def.tools.map((n) => toolsByName[n]!) : p.tools).filter(
@@ -145,12 +180,13 @@ export function agentTool(defs: readonly AgentDef[], parent: () => Agent, system
         // The caller's approvals and hooks apply through the call; the worker adds none of its own.
         canUseTool: undefined,
         hooks: undefined,
+        ...model?.options,
         ...(def.lean ? { instructions: undefined, skills: [] } : {}),
         // A fixed tool list gets no MCP tools: tool_call would make a read-only agent an exec one.
         ...(def.tools ? { deferred: undefined } : {}),
       });
       t = worker.asTool({ name: def.name, description: def.description });
-      m.set(def.name, t);
+      m.set(key, t);
     }
     return t;
   };
