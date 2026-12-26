@@ -1,44 +1,47 @@
-import type { HookDef, HookStatus } from "../config/hooks.js";
+import type { HookStatus } from "../config/hooks.js";
 import { c, safe } from "../common/terminal-text.js";
 import { tilde } from "../config/paths.js";
-import type { SlashCommand } from "./types.js";
+import { hookRow } from "../modes/extensions.js";
+import { approveShown, details } from "./shared.js";
+import type { CommandContext, SlashCommand } from "./types.js";
 
 const STATUS: Record<HookStatus, (s: string) => string> = { runs: c.green, pending: c.yellow, listed: c.gray };
 const LABEL: Record<HookStatus, string> = { runs: "runs", pending: "not approved", listed: "not run" };
-const commandText = (d: HookDef) => (Array.isArray(d.command) ? d.command.join(" ") : d.command);
+
+/** Every hook, whole: what is approved is what was shown here. */
+function list(ctx: CommandContext): void {
+  const { hooks: set, out } = ctx;
+  if (!set.defs.length) return out.print(c.gray("no hooks · add them to ~/.pure/config.json or .pure/config.json (Claude Code's format)"));
+  let shownFile = "";
+  const rows = set.defs.map((d) => hookRow(ctx, d));
+  for (const { source, file, event, status, id, ...rest } of rows) {
+    if (file !== shownFile) {
+      shownFile = file;
+      out.print(c.gray(`${tilde(file)}${source === "claude" ? " · Claude Code's hooks are listed, never run here" : ""}`));
+    }
+    out.print(`  ${event.padEnd(18)} ${STATUS[status](LABEL[status])}`);
+    const none = source === "project" && !rest.scripts?.length;
+    details(out, none ? { ...rest, scripts: undefined } : rest);
+    if (none && id) out.print(c.gray("    names no file of the project: a later change to what it runs is not noticed"));
+    if (none && !id) out.print(c.yellow("    names too much to check by now, so it can't be approved"));
+  }
+  set.shown = rows.flatMap((r) => (r.status === "pending" && r.id) || []);
+  if (rows.some((r) => r.status === "pending"))
+    out.print(c.gray("/hooks approve runs the project's hooks from now on; editing one, or a file its approval covers, needs approving again"));
+}
 
 export const hooks: SlashCommand = {
   name: "hooks",
   args: "[approve]",
   summary: "list the hooks, or approve this project's",
   whileBusy: true,
-  run({ hooks: set, out }, arg) {
-    if (arg && arg !== "approve")
-      return out.print(c.red(`unknown argument "${safe(arg)}" · /hooks lists them, /hooks approve approves the project's`));
-    if (arg === "approve") {
-      const n = set.approvePending();
-      return out.note(n ? `approved ${n} project hook${n === 1 ? "" : "s"}; they run from now on` : "no project hooks wait for approval");
-    }
-    if (!set.defs.length) return out.print(c.gray("no hooks · add them to ~/.pure/config.json or .pure/config.json (Claude Code's format)"));
-    let file = "";
-    for (const d of set.defs) {
-      if (d.file !== file) {
-        file = d.file;
-        out.print(c.gray(`${tilde(file)}${d.source === "claude" ? " · Claude Code's hooks are listed, never run here" : ""}`));
-      }
-      const s = set.status(d);
-      out.print(`  ${d.event.padEnd(18)} ${safe(d.matcher ?? "*").padEnd(12)} ${safe(commandText(d)).slice(0, 60)}  ${STATUS[s](LABEL[s])}`);
-      if (d.source !== "project") continue;
-      const files = set.covers(d);
-      out.print(
-        c.gray(
-          files.length
-            ? `    approval covers ${files.map((f) => safe(f).replaceAll("\n", "\\n")).join(", ")}`
-            : "    names no file of the project: a later change to what it runs is not noticed",
-        ),
-      );
-    }
-    if (set.defs.some((d) => set.status(d) === "pending"))
-      out.print(c.gray("/hooks approve runs the project's hooks from now on; editing one, or a file its approval covers, needs approving again"));
+  run(ctx, arg) {
+    const { hooks: set, out } = ctx;
+    if (!arg) return list(ctx);
+    if (arg !== "approve") return out.print(c.red(`unknown argument "${safe(arg)}" · /hooks lists them, /hooks approve approves the project's`));
+    const ids = set.defs.filter((d) => set.status(d) === "pending").flatMap((d) => set.id(d) ?? []);
+    if (!ids.length) return out.note("no project hooks wait for approval");
+    if (approveShown(out, set, ids, "/hooks", () => list(ctx)))
+      out.note(`approved ${ids.length} project hook${ids.length === 1 ? "" : "s"}; they run from now on`);
   },
 };

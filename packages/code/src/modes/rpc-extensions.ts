@@ -1,10 +1,8 @@
 // What the user and the project give the agent besides its tools, over --rpc: the instruction files, the skills, the hooks
 // and the MCP servers. Approving a project's hooks or servers lets its programs run, so an approval names what the client
 // was shown by its hash, and is refused when that has changed.
-import path from "node:path";
-import { serverEnv } from "@pure-agent/mcp";
 import type { ModeContext } from "./context.js";
-import { canLoadSkills, mcpState, reloadSkills } from "./extensions.js";
+import { canLoadSkills, hookRow, mcpState, notStarted, reloadSkills, serverRow } from "./extensions.js";
 import { required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
 
 /** The `instructions` line: the files as the next task will have them, without their text. */
@@ -33,45 +31,11 @@ const skillsOf = (ctx: ModeContext) => ({
   problems: ctx.skills.diagnostics,
 });
 
-/** The `hooks` line: all of each hook that an approval covers, so that a client can show it. */
-const hooksOf = ({ hooks, session }: ModeContext) => ({
-  type: "hooks",
-  hooks: hooks.defs.map((def) => {
-    const id = hooks.id(def);
-    const scripts = () => hooks.covers(def).map((file) => path.resolve(session.agent.executor.cwd, file));
-    return { ...def, ...(id ? { id, scripts: scripts() } : {}), status: hooks.status(def) };
-  }),
-});
+/** The `hooks` line. */
+const hooksOf = (ctx: ModeContext) => ({ type: "hooks", hooks: ctx.hooks.defs.map((def) => hookRow(ctx, def)) });
 
-/**
- * The `mcp` line. Of a project's server it has the whole declaration, which came with the repository: every value counts for
- * what runs. Of the user's own servers it does not say what they run: that may hold keys, and needs no approval.
- */
-function mcpOf({ mcp }: ModeContext) {
-  const live = new Map(mcp.hub.status().map((s) => [s.name, s]));
-  return {
-    type: "mcp",
-    servers: mcp.set.defs.map((def) => {
-      const state = mcpState(mcp, def);
-      const error = state === "ready" ? undefined : live.get(def.name)?.error;
-      const { dropped } = serverEnv(def.config.env, def.scope, {});
-      return {
-        name: def.name,
-        source: def.scope,
-        file: def.file,
-        transport: def.config.url ? "http" : "stdio",
-        state,
-        tools: mcp.hub.toolNames(def.name),
-        ...(error ? { error } : {}),
-        ...(dropped.length ? { droppedEnv: dropped } : {}),
-        ...(def.scope === "project" ? { id: def.hash, declaration: def.config, ...hostOf(def.config.url) } : {}),
-      };
-    }),
-  };
-}
-
-/** Where an address leads: written, a host may look like another one (`https://good.example@evil.example`, or its letters). */
-const hostOf = (url: string | undefined): { host?: string } => (url && URL.canParse(url) ? { host: new URL(url).host } : {});
+/** The `mcp` line. */
+const mcpOf = ({ mcp }: ModeContext) => ({ type: "mcp", servers: mcp.set.defs.map((def) => serverRow(mcp, def)) });
 
 /** The `ids` of an approval. */
 function idsOf(msg: RpcMessage): string[] {
@@ -131,8 +95,7 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
       const def = ctx.mcp.set.defs.find((d) => d.name === name);
       if (!def) throw new Error(`no MCP server named "${name}"`);
       const status = ctx.mcp.set.status(def);
-      if (status !== "starts")
-        throw new Error(status === "off" ? `the MCP server ${name} is turned off` : `the MCP server ${name} waits for approval`);
+      if (status !== "starts") throw new Error(notStarted(name, status));
       await connect(ctx, [name]);
       return mcpOf(ctx);
     },

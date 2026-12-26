@@ -211,10 +211,10 @@ export interface HookSet {
   defs: HookDef[];
   /** Whether a definition runs now: user hooks do, project hooks once approved, Claude Code ones never. */
   status(def: HookDef): HookStatus;
+  /** The ids in the last list that /hooks showed: it approves no others. */
+  shown: string[];
   /** The files an approval of this hook covers, relative to the project: an edit to another one is not noticed. */
   covers(def: HookDef): string[];
-  /** Approve the pending project hooks; returns how many. */
-  approvePending(): number;
   /** What an approval of a project hook is bound to, now; undefined for any other hook, and for one with too much to check. */
   id(def: HookDef): string | undefined;
   /** Approve the project hooks with these ids, all or none. Throws when one has changed since its id was given. */
@@ -270,14 +270,10 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
     covers: (def) => (filesOf(def.command, o.projectDir) ?? []).map((file) => path.relative(o.projectDir, file)),
     hooks,
     id,
+    shown: [],
     approve(ids) {
       checkIds(ids, idsOf(defs), path.join(o.projectDir, ".pure", "config.json"), idsOf(loadHooks(o.home, o.projectDir)));
       o.approvals.approve(o.projectDir, ids);
-    },
-    approvePending() {
-      const pending = defs.filter((d) => status(d) === "pending").map((d) => hookHash(d, o.projectDir));
-      if (pending.length) o.approvals.approve(o.projectDir, pending);
-      return pending.length;
     },
   };
 }

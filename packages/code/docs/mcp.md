@@ -14,7 +14,9 @@ are declared in Claude Code's `mcpServers` format.
 An approval is bound to a hash of the server's declaration: editing it in `.mcp.json` makes it wait for
 approval again. An edit of the program or script that it runs is not noticed. Approvals are kept in `~/.pure/mcp-approvals.json`, by repository. When project servers wait,
 pure says so when it starts. If a project declares a server with the same name as one of yours, yours is used;
-the project can only turn it off (`"enabled": false`) or change its `exposure`.
+the project can only turn it off (`"enabled": false`) or make it `"exposure": "deferred"`.
+
+A file that is not valid JSON starts nothing; pure says so when it starts, and `/mcp` too, with the line and column.
 
 ```json
 {
@@ -79,9 +81,9 @@ agent files without `tools:` get the same ones as the main agent.
 
 | | |
 |---|---|
-| `/mcp` | The servers: state, tool count, errors, and which wait for approval, with the directory they run in |
-| `/mcp approve` | Approve this project's waiting servers and start them. Over [`--rpc`](json-and-rpc.md#requests): `mcp`, `approve_mcp`, `reconnect_mcp` |
-| `/mcp reconnect <name>` | Connect a server again |
+| `/mcp` | The servers: state, tool count, errors, and which wait for approval, each of those with its whole declaration as `.mcp.json` has it and the directory it runs in (`cwd`). Characters that show nothing are written out (`\u200b`). In an error, marks such as `<args[1]>` stand for values of the declaration |
+| `/mcp approve` | Approve the waiting servers that `/mcp` listed and start them. If one was not listed yet, it lists them and approves none; if `.mcp.json` has changed since pure started, it approves none. Over [`--rpc`](json-and-rpc.md#requests): `mcp`, `approve_mcp`, `reconnect_mcp` |
+| `/mcp reconnect <name>` | Connect a server again, at once also when it has just failed; or start one that you approved in another pure |
 | `--mcp-config <file>` | Also start the servers in this file |
 | `--no-mcp` | Start no servers |
 | `--preset core` | Start no servers ([presets](configuration.md#presets)) |

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { hooks as hooksCommand } from "../dist/commands/hooks.js";
+import { runCommand } from "../dist/commands/index.js";
 import { aliasMatcher, HookApprovals, hookHash, hookSet, loadHooks, parseHooks, scriptsOf } from "../dist/config/hooks.js";
 import { loadConfig } from "../dist/config/settings.js";
 import { AgentSession } from "../dist/session/agent-session.js";
@@ -84,12 +84,14 @@ describe("approval", () => {
     const home = tmp();
     const project = tmp();
     write(path.join(project, "check.mjs"), `console.log("checked")`);
-    const defs = parseHooks({ UserPromptSubmit: [{ hooks: [{ type: "command", command: ["node", "check.mjs"] }] }] }, "project", "p", () => {});
+    const hooks = { UserPromptSubmit: [{ hooks: [{ type: "command", command: ["node", "check.mjs"] }] }] };
+    write(path.join(project, ".pure", "config.json"), { hooks });
+    const defs = parseHooks(hooks, "project", "p", () => {});
     const approvals = new HookApprovals(path.join(home, "hook-approvals.json"));
     const set = hookSet(defs, { home, projectDir: project, approvals });
     assert.equal(set.status(defs[0]), "pending");
     assert.equal(await set.hooks[0].run(input("UserPromptSubmit", { prompt: "x" }), signal()), undefined, "not run before approval");
-    assert.equal(set.approvePending(), 1);
+    set.approve([set.id(defs[0])]);
     assert.equal(set.status(defs[0]), "runs");
     assert.deepEqual(await set.hooks[0].run(input("UserPromptSubmit", { prompt: "x" }), signal()), { context: "checked" });
 
@@ -123,6 +125,36 @@ describe("approval", () => {
     assert.deepEqual(states(), ["runs", "pending", "pending"]);
     set.approve([set.id(defs[1])]);
     assert.deepEqual(states(), ["runs", "runs", "pending"]);
+  });
+
+  test("/hooks lists the whole of each hook; approve takes what was listed, and lists again what has changed", async () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const long = `sh check.sh ${"x".repeat(200)} end`;
+    const command = ["node", "a b.mjs"];
+    const entry = (hook) => ({ matcher: "shell", hooks: [{ type: "command", ...hook }] });
+    write(path.join(cwd, "check.sh"), "one");
+    const settings = { hooks: { PreToolUse: [entry({ command: long, shell: "bash", timeout: 9, onFailure: "block" }), entry({ command })] } };
+    write(path.join(cwd, ".pure", "config.json"), settings);
+    const set = hookSet(loadHooks(home, cwd), { home, projectDir: cwd, approvals: new HookApprovals(path.join(home, "a.json")) });
+    const lines = [];
+    const out = { print: (...l) => lines.push(...l), note: (t) => lines.push(`note: ${t}`) };
+    const ctx = { hooks: set, session: { agent: { executor: { cwd } } } };
+    const run = async (arg) => ((lines.length = 0), await runCommand(ctx, out, "hooks", arg), lines.join("\n"));
+    const states = () => set.defs.map((d) => set.status(d));
+
+    const listed = await run("");
+    for (const part of [`command: ${long}`, 'command: ["node","a b.mjs"]', "matcher: shell", "shell: bash", "timeout: 9", "onFailure: block"])
+      assert.ok(listed.includes(part), part);
+    assert.ok(listed.includes(`scripts: ${JSON.stringify([path.join(cwd, "check.sh")])}`));
+
+    write(path.join(cwd, "check.sh"), "two");
+    const again = await run("approve");
+    assert.match(again, /note: nothing is approved yet/);
+    assert.ok(again.includes(long), "listed as it is now");
+    assert.deepEqual(states(), ["pending", "pending"]);
+    assert.match(await run("approve"), /note: approved 2 project hooks; they run from now on/);
+    assert.deepEqual(states(), ["runs", "runs"]);
+    assert.match(await run("approve"), /note: no project hooks wait for approval/);
   });
 
   test("the files a command names are found, however it is written", () => {
@@ -204,7 +236,7 @@ describe("approval", () => {
     assert.match(said.join("\n"), /a Stop hook is ignored: the command is longer than 10000 .*\n.*names too much to check/);
   });
 
-  test("a hook that names too much by now has no id, and does not keep the others from being approved", () => {
+  test("a hook that names too much by now has no id, and does not keep the others from being approved", async () => {
     const [home, project] = [tmp(), tmp()];
     const dirs = Array.from({ length: 40 }, (_, i) => `d${i}`);
     const many = [...dirs, ...Array.from({ length: 1500 }, (_, i) => `w${i}`)].join(" ");
@@ -214,7 +246,12 @@ describe("approval", () => {
     for (const d of dirs) fs.mkdirSync(path.join(project, d));
     const [big, small] = set.defs.map((d) => set.id(d));
     assert.equal(big, undefined);
-    set.approve([small]);
+    assert.match(small, /^[0-9a-f]{64}$/);
+    const lines = [];
+    const out = { print: (...l) => lines.push(...l), note: (l) => lines.push(l) };
+    const ctx = { hooks: set, session: { agent: { executor: { cwd: project } } } };
+    for (const arg of ["", "approve"]) await runCommand(ctx, out, "hooks", arg);
+    assert.equal(lines.join("\n").match(/names too much to check by now, so it can't be approved/g).length, 1);
     assert.deepEqual(
       set.defs.map((d) => set.status(d)),
       ["pending", "runs"],
@@ -255,7 +292,7 @@ describe("approval", () => {
     });
     const open = () => hookSet(loadHooks(home, project), { home, projectDir: project, approvals: new HookApprovals(path.join(home, "a.json")) });
     const first = open();
-    assert.equal(first.approvePending(), 1);
+    first.approve([first.id(first.defs[0])]);
     assert.equal(open().status(first.defs[0]), "runs");
     write(script, "exit 1");
     assert.equal(open().status(first.defs[0]), "pending");
@@ -279,10 +316,12 @@ describe("approval", () => {
     const defs = parseHooks({ PreToolUse: [group("./a.sh"), group("npm test", "a|\x1b]0;x")] }, "project", "p", () => {});
     const set = hookSet(defs, { home: tmp(), projectDir: project, approvals: new HookApprovals(path.join(tmp(), "a.json")) });
     const lines = [];
-    await hooksCommand.run({ hooks: set, out: { print: (...l) => lines.push(...l) } }, "");
-    assert.match(lines[2], /approval covers a\.sh$/);
-    assert.match(lines[4], /names no file of the project: a later change to what it runs is not noticed/);
-    assert.doesNotMatch(lines.join(""), /\x1b/);
+    const ctx = { hooks: set, session: { agent: { executor: { cwd: project } } } };
+    await runCommand(ctx, { print: (...l) => lines.push(...l) }, "hooks", "");
+    const text = lines.join("\n");
+    assert.ok(text.includes(`scripts: ${JSON.stringify([path.join(project, "a.sh")])}`));
+    assert.equal(text.match(/names no file of the project: a later change to what it runs is not noticed/g).length, 1);
+    assert.doesNotMatch(text, /\x1b|scripts: \[\]/);
   });
 
   test("user hooks run; Claude Code hooks are listed and never run", async () => {

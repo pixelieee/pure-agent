@@ -68,7 +68,7 @@ const field = (input: unknown, k: string) => {
 const BLANK = /(?<!\p{Emoji})\ufe0f|(?![\ufe0f \u3000])[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Zs}\u2800]/gu;
 
 /** Text that the user decides about, with every character in sight: what shows nothing by itself is an escape. */
-const exact = (s: string): string =>
+export const exact = (s: string): string =>
   safe(s).replace(BLANK, (ch) => {
     const code = ch.codePointAt(0)!.toString(16).padStart(4, "0");
     return code.length > 4 ? `\\u{${code}}` : `\\u${code}`;

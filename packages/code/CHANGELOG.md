@@ -52,6 +52,11 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- `/hooks` and `/mcp` show all of what waits for approval: the whole command, URL and arguments, and every other field,
+  with characters that show nothing written out.
+  `/hooks approve` and `/mcp approve` approve what was listed, and nothing when something was not, or has changed since.
+- When a project declares an MCP server with the name of one of yours, it can turn yours off or make it `deferred`. It no
+  longer changes `enabled` or `exposure` the other way.
 - `@` and `/review` read a repository with fixed git settings: no file monitor, hooks, text conversion or signature check
   of its own, and `/review` fetches nothing in a partial clone.
 - The approval of a project's hook covers every file of the repository that its command names, however the command is written:
@@ -86,6 +91,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- An `mcp.json` that is not valid JSON is reported with the line and column of the problem, by `/mcp` also when there is no
+  other file. A byte order mark in one is no error.
+- `/mcp reconnect` starts a server that was approved in another `pure` after this one started.
 - `/mcp reconnect` tries again at once after a failure, and once it is connected the failures before no longer count.
 - The error of an MCP server has marks such as `<args[1]>` in place of the values that its declaration gives.
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
