@@ -211,12 +211,13 @@ A tool's result is what the tool returned. pure writes the result itself when a 
 | Case | Result text |
 |---|---|
 | The tool does not exist | `Unknown tool: <name>` |
+| `tool_search` finds nothing, or not all | `No deferred tool matches "add".` or `No deferred tool named <name>.`, and when MCP servers give no tools `These sources have no tools now: mcp:<server> (<reason>)` |
 | An MCP tool that does not exist | `Unknown deferred tool: <name>. tool_search finds the available ones.` |
 | The input does not match the schema | `Invalid input: <what is wrong>` |
 | The response was cut off inside this call | `Tool input was cut off at max_tokens. Retry with a smaller input.` |
 | A hook refused the call | `Blocked by a hook: <the hook's reason>` |
 | You denied it without typing a reason | `Permission denied by the user. Don't retry it; ask how to proceed.` |
-| You denied it and typed a reason | Your reason, unchanged |
+| You denied it and typed a reason | `The user refused this call, so it did not run. Their reason: <your reason>` |
 | Plan mode denied it | `plan mode: propose the change instead` |
 | Nobody can approve (a one-shot run) | `Nobody can approve this in a non-interactive run, so it was denied. Don't retry it; continue without it, or say what is needed (run again with --allow).` |
 | Nobody can approve a protected path | `<path> is a protected path (<name>), and nobody can approve writing it in a non-interactive run, so it was denied. Don't try it another way, such as with the shell; say what change is needed instead (or run again with --allow protected).` |

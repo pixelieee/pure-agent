@@ -37,12 +37,23 @@ A file that is not valid JSON starts nothing; pure says so when it starts, and `
 |---|---|
 | `command`, `args`, `env`, `cwd` | A stdio server: the program pure starts, in the project directory unless `cwd` says otherwise. A project's server runs in the repository root, wherever in it pure was started, and its `cwd` starts from there. A name (`npx`) is looked up on PATH only; a program in that directory needs its path (`./server`). On Windows this also holds for what `cmd` or an npm script in the server starts |
 | `url`, `headers` | A streamable HTTP server. `headers` are read from your own files only; a project's are ignored |
-| `type` | `stdio` or `http`, optional. SSE servers are not supported |
-| `enabled` | `false` declares the server without starting it |
+| `type` | `stdio` or `http` (also `streamable-http`), optional. SSE servers are not supported |
+| `enabled` | `false` declares the server without starting it. `"disabled": true`, as other programs write it, does the same |
 | `exposure` | `deferred` (default) or `direct` (below) |
 | `autoApprove` | `none` (default), `readOnly` (tools the server marks read-only run without asking) or `all` |
 | `timeouts` | `{ "connectSec", "listSec", "callSec" }`, 1 to 3,600. Defaults 30, 30 and 300; progress from the server restarts the call's clock, up to an hour |
 | `protocol` | `auto` (default), `legacy` (the 2025 handshake) or `2026-07-28` |
+
+Any other field is ignored, with a warning when pure starts. Two kinds keep the server from starting instead, since without them
+it could do more than was meant: fields that limit it in other programs (`disabledTools`, `includeTools`, `readOnly`, ...), and
+fields that are nearly one of these (`enable`). `disabled`, and `isActive` or `active`, turn a server off as `enabled` does. `autoApprove` as a list of tools is ignored: each tool asks.
+
+In your own files, `${NAME}` in `command`, `args`, `env`, `url` and `headers` stands for the value of that environment
+variable, so that a key need not be in the file: `"headers": { "Authorization": "Bearer ${DOCS_TOKEN}" }`.
+`${NAME:-default}` gives a value for when it is not set or empty; without one the server is not started, and pure says which
+variable is missing. `/mcp` shows the names, not the values, and so does a server's error. `cwd` takes no variables, and a default can't have one in
+it. Write `$${` for a `${` that is meant as it stands, as in a script: `"args": ["-c", "echo $${HOME}"]`. A file given with
+`--mcp-config` counts as your own, wherever it lies: its variables are filled in. In a project's `.mcp.json` they stay as they are written.
 
 Server names are 1 to 32 letters, digits, `_` or `-`. A tool is named `mcp__<server>__<tool>`, cut to 64
 characters with a hash suffix when longer. That name is what approvals, hooks (`PreToolUse` matchers) and the
@@ -56,10 +67,14 @@ short descriptions, and two tools reach them: `tool_search` returns the schemas 
 announced before the model's next turn, so the cached request prefix is kept.
 
 With `"exposure": "direct"`, a server's tools are declared to the model like built-in tools instead. That only
-works for servers connected before the first request; one that connects later is used as deferred.
+works for servers connected before the first request; one that connects later is used as deferred. So is one that is not
+connected yet when [swarm mode](subagents.md#swarm-mode) is turned on: with `--rpc --swarm` that is each of them.
 
-Servers connect in the background when pure starts; one that fails does not stop the others. With a task on
-the command line, `--json` or `--rpc`, pure waits for every server to connect or fail before the first request.
+Servers connect in the background when pure starts; one that fails does not stop the others. pure names it with the
+reason, in the transcript or on stderr, and `tool_search` tells the model which servers have failed or are still
+connecting when it finds no tool. With a task on
+the command line or `--json`, pure waits for every server to connect or fail before the first request. With `--rpc` it waits too, but
+at most until 10 seconds after the start (`PURE_MCP_WAIT`), and [tells the client](json-and-rpc.md#output) how each server is.
 
 ## Approval and safety
 
@@ -71,8 +86,9 @@ the command line, `--json` or `--rpc`, pure waits for every server to connect or
   `/mcp` names any that were dropped.
 - Output over 20,000 characters is cut; the whole of it is saved under `~/.pure/mcp-output/`, and the model is
   told where. At most four images are kept per result.
-- A call that may have reached a server is never sent again on its own. When a server drops, its tools stay
-  listed and the next call reconnects.
+- A call that may have run is never sent again on its own. When a server drops or cannot be reached, its tools stay
+  listed and the next call reconnects. An HTTP server that has restarted refuses a call of the old session; when it refuses
+  a ping there too, pure opens a new session and sends that call there.
 
 Sub-agents with a fixed tool list (`explore`, and agent files with `tools:`) get no MCP tools; `general` and
 agent files without `tools:` get the same ones as the main agent.

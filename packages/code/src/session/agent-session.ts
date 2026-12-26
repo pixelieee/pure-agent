@@ -32,6 +32,7 @@ import {
   type Skill,
   type Tool,
 } from "@pure-agent/core";
+import { closestOf } from "../common/closest.js";
 import { replaceFile } from "../common/replace-file.js";
 import type { ModelEntry } from "./model-cache.js";
 import { ModelLists } from "./model-lists.js";
@@ -177,14 +178,12 @@ export class AgentSession {
   }
 
   /**
-   * Before the first task (or the rpc `ready` line): add the direct tools to this agent and to every agent the
-   * session makes later. Once; later calls do nothing.
+   * Before the first task: add the direct tools to this agent and to every agent the
+   * session makes later. Once; with none there yet, later tasks try again until the model has answered, or `last`.
    */
-  declareDirect(): void {
-    const take = this.direct;
-    if (!take) return;
-    this.direct = undefined;
-    const tools = take();
+  private declareDirect(last = false): void {
+    const tools = this.direct?.() ?? [];
+    if (last || tools.length) this.direct = undefined;
     if (!tools.length) return;
     this.base.tools = [...(this.base.tools ?? coreTools), ...tools];
     this.agent = this.agent.continueWith({ tools: this.base.tools });
@@ -201,7 +200,7 @@ export class AgentSession {
   startSwarm(): Swarm {
     if (this.swarm) return this.swarm;
     if (!this.swarmMode) throw new Error("this session has no swarm mode");
-    this.declareDirect(); // or it would put the plain tools back later
+    this.declareDirect(true); // or it would put the plain tools back later
     const { file, id, store } = this;
     const { swarm, tools } = this.swarmMode.start(file ? `${path.resolve(file)}.swarm` : id ? path.join(store.dir, `${id}.swarm`) : undefined);
     const own = (this.base.tools ?? coreTools).filter((t) => !tools.some((x) => x.name === t.name));
@@ -244,6 +243,7 @@ export class AgentSession {
     let saved = 0;
     for await (const env of run) {
       yield env;
+      if (env.event.type === "model_response") this.direct = undefined;
       if (env.agent !== agent.name || agent !== this.agent) continue;
       if (env.event.type === "model_response") this.learnWindow();
       if (!due(env.event)) continue;
@@ -268,7 +268,7 @@ export class AgentSession {
     this.fitAgent();
     const news = this.swarmMode?.notice(this.agent.log);
     if (news) this.agent.notice(news, "swarm");
-    const run = this.agent.stream(this.worker ? content : this.invokeSkill(content));
+    const run = this.agent.stream(this.withSkill(content));
     this.busy++;
     const over = () => void this.busy--;
     run.result.then(over, over);
@@ -312,13 +312,21 @@ export class AgentSession {
   }
 
   /** "/skill:name args" as the user's first text: the skill's instructions go with it. Throws for an unknown skill. */
-  private invokeSkill(content: Content): Content {
+  withSkill(content: Content): Content {
+    if (this.worker) return content;
     const blocks = typeof content === "string" ? [{ type: "text" as const, text: content }] : content;
     const first = blocks.find((b) => b.type === "text" && !isNotice(b)) as TextBlock | undefined;
     const m = first && /^\/skill:(\S+)\s*([\s\S]*)$/.exec(first.text.trim());
     if (!m) return content;
-    const skill = this.agent.skills.find((s) => s.name === m[1]) as (Skill & { userInvocable?: boolean }) | undefined;
-    if (!skill) throw new Error(`no skill named ${m[1]} · /skills lists them`);
+    const skills: readonly (Skill & { userInvocable?: boolean })[] = this.agent.skills;
+    const skill = skills.find((s) => s.name === m[1]);
+    if (!skill) {
+      const near = closestOf(
+        m[1]!,
+        skills.filter((s) => s.userInvocable !== false).map((s) => s.name),
+      );
+      throw new Error(`no skill named ${m[1]} · ${near ? `did you mean /skill:${near}?` : "/skills lists them"}`);
+    }
     if (skill.userInvocable === false) throw new Error(`the skill ${m[1]} is for the model only`);
     return [...blocks, { type: "text", text: skillText(skill, m[2]) }];
   }

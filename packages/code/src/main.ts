@@ -16,6 +16,7 @@ import {
   parseAllow,
   parseArgs,
   parseMaxTurns,
+  parseMcpWait,
   parsePassEnv,
   parsePreset,
   parseTimeout,
@@ -35,8 +36,10 @@ import { checklistTool } from "./session/checklist.js";
 import { pureHome } from "./config/paths.js";
 import { loadConfig, parseProviders } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
+import { whyNotSaved } from "./config/providers.js";
 import { startEffort, startGuard, startModel } from "./session/start.js";
 import { Approvals, isBash } from "./modes/approvals.js";
+import { reportFailures } from "./modes/mcp-failures.js";
 import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
 import { printPortrait } from "./modes/interactive/banner.js";
 import { runInteractive } from "./modes/interactive/index.js";
@@ -179,9 +182,13 @@ const credentials = await credentialSource();
 const {
   provider: providerName,
   why: providerWhy,
+  setting: providerSetting,
   model,
   client: provider,
 } = check(() => startModel({ provider: opt.provider, model: opt.model }, env, config, credentials !== null));
+// Said when something else was chosen for want of it, not when a flag or a variable did.
+const notSaved = /^(-|PURE_)/.test(providerWhy) || providerSetting ? undefined : whyNotSaved(config, env);
+if (notSaved) warn(notSaved);
 // Compatible mode is an Anthropic-protocol setting: other providers ignore it.
 const compatWhy = providerName === "anthropic" ? compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) : null;
 const compat = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) !== null;
@@ -278,8 +285,9 @@ if (pendingMcp)
     `${pendingMcp} MCP server${pendingMcp === 1 ? "" : "s"} in .mcp.json ${pendingMcp === 1 ? "is" : "are"} not approved and won't start · ${interactiveTTY ? "/mcp reviews them" : "--trust-project-mcp starts them for this run"}`,
   );
 const mcpOutput = path.join(pureHome(), "mcp-output");
-const hub = new McpHub(hubServers(mcpDefs).servers, {
-  scopes: hubServers(mcpDefs).scopes,
+const { servers, ...about } = hubServers(mcpDefs);
+const hub = new McpHub(servers, {
+  ...about,
   cwd: projectDir,
   // An output over 20,000 characters is cut; all of it goes here, for the model to read.
   spill: async (text, where) => {
@@ -294,6 +302,7 @@ process.on("exit", () => void hub.close());
 
 // Commands don't inherit variables that look like secrets (see LocalExecutor), except these.
 const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
+const mcpWait = check(() => parseMcpWait(process.env));
 
 let session: AgentSession;
 /** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model. */
@@ -422,14 +431,15 @@ if (interactiveTTY) {
   ctx.askUser = askQuestionsOnLine(ctx);
 }
 
+// A client of --rpc sees the state of each server.
+if (mode !== "rpc") reportFailures(hub, mcpStarted, (text) => session.notify(text));
+
 // ---------- run ----------
 
-// Without a person at the prompt, the first request waits for every server to connect or fail.
 if (mode === "rpc") {
-  await mcpStarted;
   if (opt.save && !session.id) session.newSession(); // first: a swarm's folder is named after the session
   if (opt.swarm) session.startSwarm();
-  await runRpc(ctx);
+  await runRpc(ctx, mcpWait);
 }
 let task = positionals.join(" ").trim();
 const piped = !process.stdin.isTTY;
@@ -442,6 +452,7 @@ else if (task && piped && mode !== "rpc") {
   clearTimeout(note);
   if (more) task += `\n\n<stdin>\n${more}\n</stdin>`;
 }
+// Nobody is at the prompt: the first request waits for every server to connect or fail. (--rpc has a wait of its own.)
 if (task) await mcpStarted;
 if (task && headless) session.agent.notice(HEADLESS_NOTICE, "headless");
 // A one-shot run is saved like an interactive one, so `pure -c` can go on after it; --no-session opts out.

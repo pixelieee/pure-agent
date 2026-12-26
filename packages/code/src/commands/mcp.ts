@@ -37,7 +37,7 @@ function list({ mcp, out }: CommandContext): void {
             ? `approved, not started · /mcp reconnect ${s.name}`
             : s.state;
     out.print(`  ${safe(s.name).padEnd(20)} ${s.transport.padEnd(6)} ${(STATE[s.state] ?? c.gray)(label)}`);
-    if (s.state === "pending" && s.declaration) details(out, { ...s.declaration, host: s.host });
+    if (s.state === "pending") details(out, { ...s.declaration, host: s.host });
     if (s.error) out.print(c.gray(`    ${safe(s.error).slice(0, 200)}`));
     if (s.droppedEnv) details(out, { "not set for a project server": s.droppedEnv.join(", ") });
   }
@@ -78,7 +78,7 @@ export const mcp: SlashCommand = {
       const def = m.set.defs.find((d) => d.name === name);
       if (!def) return out.print(c.red(`no MCP server named "${safe(name)}"`));
       const status = m.set.status(def);
-      if (status !== "starts") return out.print(c.red(notStarted(name, status)));
+      if (status !== "starts") return out.print(c.red(safe(notStarted(def, status))));
       return m.hub.enable(name).then(
         () => out.note(`${name}: connected`),
         (err: Error) => out.note(`${name}: ${safe(err.message)}`, "warning"),
