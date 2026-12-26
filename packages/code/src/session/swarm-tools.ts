@@ -6,27 +6,32 @@ import type { Swarm } from "./swarm.js";
 
 const text = (description: string) => ({ type: "string" as const, description });
 
-/** The tools for a swarm whose workers can have these roles. */
-export function swarmTools(swarm: Swarm, roles: readonly AgentDef[]): Tool[] {
+/** The tools for a swarm whose workers can have the roles that `offered` gives, the default first. Asked at each request. */
+export function swarmTools(swarm: Swarm, offered: () => readonly AgentDef[]): Tool[] {
   const agent: Tool<{ name: string; task: string; role?: string }> = {
     name: "agent",
-    description: [
-      "Start a worker on a self-contained task. It runs beside you in its own process and starts with an empty context: put everything it needs in the task. This returns at once; the worker's final message reaches you later as a notice.",
-      "Start several in one message to have them work at the same time. When you have nothing else to do, end your turn: the next report wakes you. Never poll or sleep. Workers can't start their own, and share your directory: workers that edit at the same time need different files.",
-      "Roles:",
-      ...roles.map((r) => `- ${r.name}: ${ROLE_TEXT[r.name] ?? r.description}`),
-    ].join("\n"),
+    get description() {
+      return [
+        "Start a worker on a self-contained task. It runs beside you in its own process and starts with an empty context: put everything it needs in the task. This returns at once; the worker's final message reaches you later as a notice.",
+        "Start several in one message to have them work at the same time. When you have nothing else to do, end your turn: the next report wakes you. Never poll or sleep. Workers can't start their own, and share your directory: workers that edit at the same time need different files.",
+        "Roles:",
+        ...offered().map((r) => `- ${r.name}: ${ROLE_TEXT[r.name] ?? r.description}`),
+      ].join("\n");
+    },
     // Starting one needs no approval of its own: what it does is approved call by call, as yours is.
     permission: "read",
     spawns: true,
-    inputSchema: {
-      type: "object",
-      properties: {
-        name: text("A short name for the worker, such as parser or test-fixes: lowercase letters, digits, - and _"),
-        task: text("The complete task, with all the context it needs"),
-        role: { type: "string", enum: roles.map((r) => r.name), description: `Default: ${roles[0]!.name}` },
-      },
-      required: ["name", "task"],
+    get inputSchema() {
+      const roles = offered();
+      return {
+        type: "object" as const,
+        properties: {
+          name: text("A short name for the worker, such as parser or test-fixes: lowercase letters, digits, - and _"),
+          task: text("The complete task, with all the context it needs"),
+          role: { type: "string" as const, enum: roles.map((r) => r.name), description: `Default: ${roles[0]!.name}` },
+        },
+        required: ["name", "task"],
+      };
     },
     run: async ({ name, task, role }, ctx) => swarm.start(name, task, role, ctx),
   };
