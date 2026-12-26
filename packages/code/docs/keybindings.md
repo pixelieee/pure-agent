@@ -82,6 +82,9 @@ The command menu (`/`) and the file list (`@`) open under the input.
 A prompt takes keys once the keyboard has rested for half a second, so what you were typing as it came up does not
 answer it. Ctrl+C works at once.
 
+The prompt shows the whole command; long lines wrap. One that is too long for the window shows its start and its end, and
+`… 12 lines hidden` between them: a larger window shows more.
+
 | Key | Effect |
 |---|---|
 | `y`, `1` | Yes |

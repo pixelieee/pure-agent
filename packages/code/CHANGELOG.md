@@ -35,6 +35,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- The approval prompt shows the whole command: long lines wrap, and one that is too long for the window shows its start, its end
+  and how many lines are hidden.
 - `/provider`, the `/model` picker and `/status` say which API format each provider speaks (OpenAI Chat Completions,
   OpenAI Responses, Anthropic Messages). `/provider` adds an endpoint by picking its format first, asks it
   for its models to pick the default one from (it had to be typed), and lists `openai`

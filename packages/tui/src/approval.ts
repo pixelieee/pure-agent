@@ -6,6 +6,7 @@ import { editHunks, safe, type Look } from "./blocks.js";
 import { diffView, type DiffRow } from "./diff.js";
 import { highlight } from "./highlight.js";
 import type { Key } from "./keys.js";
+import { wrap } from "./layout.js";
 import { hints } from "./status.js";
 import { stringWidth, truncate } from "./width.js";
 
@@ -126,21 +127,27 @@ export class ApprovalPrompt {
     if (this.reason !== null) this.reason += text.replace(/\s+/g, " ");
   }
 
-  /** The prompt in at most `maxRows` rows (the preview gives way first), and the cursor when typing a reason. */
+  /**
+   * The prompt in at most `maxRows` rows, and the cursor when typing a reason. The preview gives way first: of a diff the start
+   * stays, of anything else the start and the end.
+   */
   rows(width: number, maxRows: number): { rows: string[]; cursor?: { row: number; col: number } } {
     const { theme: t, glyphs: g } = this.look;
     const { name, input } = this.request;
     const path = safe(field(input, "path"));
     const question =
       name === "shell" ? "Run this command?" : name === "edit" ? `Edit ${path}?` : name === "write" ? `Write ${path}?` : `Allow ${safe(name)}?`;
+    const edits = name === "edit" || name === "write";
     let preview: string[];
     if (name === "shell") {
       const cmd = safe(field(input, "command")).split("\n");
-      preview = highlight(cmd, this.opts.shell, t).map((l, i) => t.fg("muted", i ? "    " : "  $ ") + l);
-    } else if (name === "edit" || name === "write") {
+      preview = highlight(cmd, this.opts.shell, t).flatMap((l, i) =>
+        wrap(l, Math.max(1, width - 4)).map((r, j) => t.fg("muted", i + j ? "    " : "  $ ") + r),
+      );
+    } else if (edits) {
       const hunks = this.opts.hunks ?? editHunks(name, input);
       preview = diffView(hunks, Math.max(1, width - 2), this.look, { lang: /\.(\w+)$/.exec(path)?.[1] }).map((r) => "  " + r);
-    } else preview = [t.fg("muted", "  " + safe(JSON.stringify(input)))];
+    } else preview = wrap(safe(JSON.stringify(input)), Math.max(1, width - 2)).map((r) => t.fg("muted", "  " + r));
 
     const labels: Record<Choice, string> = { yes: "Yes", always: this.alwaysLabel, no: "No, tell pure why" };
     const options = this.choices.map((c, i) => {
@@ -165,13 +172,23 @@ export class ApprovalPrompt {
 
     const who = this.opts.from ? t.fg("muted", ` ${g.separator} ${safe(this.opts.from)}`) : "";
     const why = this.request.reason ? [t.fg("warning", safe(this.request.reason))] : [];
-    const room = Math.max(1, maxRows - options.length - 5 - why.length);
-    if (preview.length > room) preview = [...preview.slice(0, room - 1), t.fg("muted", `  ${g.ellipsis} ${preview.length - room + 1} more lines`)];
-    const rows = [t.fg("rule", g.horizontal.repeat(width)), t.bold(question) + who, ...why, ...preview, "", ...options, "", "  " + hint].map((r) =>
+    // On a very low screen the rule and the blank rows make place for the preview.
+    const left = maxRows - options.length - 2 - why.length;
+    const tight = left - 3 < Math.min(3, preview.length);
+    const room = Math.max(edits ? 1 : 2, tight ? left : left - 3);
+    if (preview.length > room) {
+      const hidden = preview.length - room + 1;
+      const end = edits ? 0 : Math.ceil((room - 1) / 2);
+      const note = edits ? t.fg("muted", `  ${g.ellipsis} ${hidden} more lines`) : t.fg("warning", `  ${g.ellipsis} ${hidden} lines hidden`);
+      preview = [...preview.slice(0, room - 1 - end), note, ...preview.slice(preview.length - end)];
+    }
+    const blank = tight ? [] : [""];
+    const rule = tight ? [] : [t.fg("rule", g.horizontal.repeat(width))];
+    const rows = [...rule, t.bold(question) + who, ...why, ...preview, ...blank, ...options, ...blank, "  " + hint].map((r) =>
       truncate(r, width, g.ellipsis),
     );
     if (this.reason === null) return { rows };
-    const row = rows.length - 3;
+    const row = rows.length - 2 - blank.length;
     return { rows, cursor: { row, col: Math.min(width, stringWidth(rows[row])) } };
   }
 }

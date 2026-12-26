@@ -16,6 +16,8 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Changed
 
+- `ApprovalPrompt` shows the whole command, or the whole input of another tool: long lines wrap. What is too long for the screen
+  shows its start and its end, and how many lines are hidden between them.
 - `ModelPicker` still filters on multiple words but no longer offers them as a free-text model id (#227).
 - `editHunks` shows an edit call's several replacements together, numbered by the file's lines; the old flat form
   still shows.
