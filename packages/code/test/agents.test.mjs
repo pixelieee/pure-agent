@@ -41,6 +41,22 @@ describe("agent files", () => {
     assert.match(d, /rows\.md: "tools" is one line, with commas between the names, .*skipped/);
   });
 
+  test("without a home directory a project's agent stays the project's", () => {
+    const cwd = tmp();
+    fs.mkdirSync(path.join(cwd, ".agents", "agents"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".agents", "agents", "mine.md"), "---\ndescription: d\nmodel: relay/m\n---\n");
+    const was = process.cwd();
+    process.chdir(cwd);
+    try {
+      for (const userHome of ["", "."]) {
+        const mine = loadAgents({ cwd, home: tmp(), userHome }).agents.find((a) => a.name === "mine");
+        assert.deepEqual([mine.source, mine.model], ["project", undefined]);
+      }
+    } finally {
+      process.chdir(was);
+    }
+  });
+
   test("model and effort count in the user's files; in a project's they are left out, with a warning", () => {
     const [cwd, home, userHome] = [tmp(), tmp(), tmp()];
     fs.mkdirSync(path.join(cwd, ".git"));
