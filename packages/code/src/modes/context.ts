@@ -64,8 +64,8 @@ export interface ModeContext {
   hooks: HookSet;
   /** Skills found at startup or at the last /skills reload, with their problems; reload() looks again. */
   skills: SkillsResult & { reload(): SkillsResult };
-  /** MCP servers: what is declared and approved, and the live connections. load() reads the files again (see reloadMcp). */
-  mcp: { set: McpSet; hub: McpHub; load(): McpDefs };
+  /** MCP servers: what is declared and approved, and the live connections. load() reads the files again (see reloadMcp). `since`: when servers were last started, by Date.now(). */
+  mcp: { set: McpSet; hub: McpHub; load(): McpDefs; since: number };
   /** Tools whose names start like this may be others now: the user's "always" for them no longer counts. */
   forgetTools: (prefix: string) => void;
 }

@@ -18,6 +18,7 @@ import {
   usable,
   userConfigFile,
   type PureConfig,
+  type SettingName,
 } from "../config/settings.js";
 import { REPEAT_GUARD_DEFAULTS } from "../session/repeat-guard.js";
 import { startEffort, startGuard, startModel } from "../session/start.js";
@@ -55,7 +56,7 @@ interface Shown {
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-const split = (name: Name) => name.split(".") as [key: keyof PureConfig, sub?: string];
+const split = (name: Name) => name.split(".") as [key: SettingName, sub?: string];
 
 /** The field `name` in one file's settings. */
 function fieldOf(config: PureConfig, name: Name): unknown {
@@ -128,7 +129,7 @@ function settingsOf(ctx: ModeContext) {
             : sel.why.startsWith("PURE_MODEL") && env.PURE_MODEL
               ? row("provider", sel.provider, "PURE_MODEL")
               : // Named by the saved model, as `openai/…`, or by nothing.
-                { ...byDefault("provider", sel.provider), ...(sel.why.startsWith("PURE_MODEL") ? { source: row("model", id).source } : {}) },
+                { ...byDefault("provider", sel.provider), ...(sel.setting === "model" ? { source: row("model", id).source } : {}) },
         model: sel.modelFrom ? row("model", id, variable) : byDefault("model", id),
       };
     } catch {

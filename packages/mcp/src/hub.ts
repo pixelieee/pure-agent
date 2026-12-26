@@ -78,6 +78,10 @@ export class McpHub implements DeferredTools {
   private readonly reaches = new WeakMap<object, Connection>();
   private dirty = true;
   private started?: Promise<void>;
+  /** Servers that replace() has closed and that may still run, by name: one that takes the name starts after them. */
+  private readonly ending = new Map<string, Promise<void>>();
+  /** What the replace() calls so far have started and closed. */
+  private replaced: Promise<void> = Promise.resolve();
 
   constructor(
     servers: Record<string, McpServerConfig>,
@@ -124,15 +128,25 @@ export class McpHub implements DeferredTools {
       if (!same) fresh.push(conn);
     }
     const gone = [...before.values()].filter((s) => this.servers.get(s.name) !== s);
-    const closing = new Map(gone.map((s) => [s.name, s.close()]));
+    for (const s of gone)
+      this.ending.set(
+        s.name,
+        Promise.allSettled([this.ending.get(s.name), s.close()]).then(() => {}),
+      );
+    const closing = gone.map((s) => this.ending.get(s.name));
     this.changed();
     const starting = fresh
       .filter((s) => s.state === "connecting")
       .map(async (s) => {
-        await closing.get(s.name);
+        await this.ending.get(s.name);
         await s.connect();
       });
-    return { closed: gone.map((s) => s.name), done: Promise.allSettled([...closing.values(), ...starting]).then(() => {}) };
+    // Those that stay and that start() has not been asked for: they are started now, and the new ones as said above.
+    const rest = [...this.servers.values()].filter((s) => s.state === "connecting" && !fresh.includes(s));
+    this.started ??= Promise.allSettled(rest.map((s) => s.connect())).then(() => {});
+    const done = Promise.allSettled([...closing, ...starting]).then(() => {});
+    this.replaced = Promise.all([this.replaced, done]).then(() => {});
+    return { closed: gone.map((s) => s.name), done };
   }
 
   /** Connect every enabled server, in parallel. Resolves when all have connected or failed; never rejects. */
@@ -141,10 +155,16 @@ export class McpHub implements DeferredTools {
     return this.started;
   }
 
-  /** Wait for start() up to `ms` (the first prompt's grace period: 2,000 ms in Pure Code). */
+  /** Wait up to `ms` for start(), and for what replace() has started, also meanwhile. */
   async ready(ms: number): Promise<void> {
     let timer: NodeJS.Timeout | undefined;
-    await Promise.race([this.start(), new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
+    const all = async () => {
+      for (let last; last !== this.replaced; ) {
+        last = this.replaced;
+        await Promise.all([this.start(), last]);
+      }
+    };
+    await Promise.race([all(), new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
     clearTimeout(timer);
   }
 

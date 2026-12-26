@@ -77,6 +77,7 @@ export function reloadMcp(ctx: Pick<ModeContext, "mcp" | "forgetTools">): Promis
 export function applyMcp({ mcp, forgetTools }: Pick<ModeContext, "mcp" | "forgetTools">): Promise<void> {
   const { servers, ...about } = hubServers(mcp.set);
   const { closed, done } = mcp.hub.replace(servers, about);
+  mcp.since = Date.now();
   for (const name of closed) forgetTools(toolPrefix(name));
   return done;
 }

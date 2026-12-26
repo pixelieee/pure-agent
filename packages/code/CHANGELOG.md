@@ -72,6 +72,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - On Windows an approval holds for the directory in whatever case its path is written.
 - With `--trust-project-mcp`, a swarm's workers start the project's servers that the lead trusts, no longer whatever `.mcp.json`
   has when they start.
+- A project's `skills.paths` can only name directories of its repository, and they are searched after yours.
+- With no provider set up, the error of a task also says how to use another one than Anthropic.
 - An MCP server over HTTP that has restarted goes on working: pure opens a new session when the old one is refused. One that
   can't be reached is shown as disconnected, and the next call connects again.
 - An MCP server that does not start is named with the reason when pure starts, in the transcript or on stderr, and the model
@@ -121,6 +123,12 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.
+- A saved provider that can't be used, as its key is not set or its name is unknown, is said so at the start. `/status` says
+  `settings` when the saved provider was chosen, not `PURE_PROVIDER`.
+- One bad entry in `providers` no longer takes the others with it, and the warning says what is wrong with it. pure does not
+  start with a model of such a provider (`-m corp/c1`), instead of sending it to another one.
+- A project whose `provider` is not the one you saved is named at the start.
 - A hook's text in the transcript is shown without its control characters and wrapped.
 - An `mcp.json` that is not valid JSON is reported with the line and column of the problem, by `/mcp` also when there is no
   other file. A byte order mark in one is no error.
