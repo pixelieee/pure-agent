@@ -89,6 +89,8 @@ A command runs in `plan` mode when pure can tell that it only reads files in the
 - There is no variable, subshell or other redirection in it.
 - No hook asks about it. When a `PreToolUse` hook has a `matcher` for `read`, `grep`, `glob` or `ls` but not for `shell`, `plan`
   denies every command: the hook would not see what a command reads.
+- Its programs are not the project's own: a `rg` in a folder of the repository that is on `PATH`, such as `node_modules/.bin`
+  under `npm run`, is denied. With a relative entry in `PATH`, such as `.`, every command is.
 - With `RIPGREP_CONFIG_PATH` or `GREP_OPTIONS` set, `rg` and `grep` are denied: they add options of their own.
 
 The TUI's starting mode is:

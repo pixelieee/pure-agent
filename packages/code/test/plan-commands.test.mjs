@@ -23,7 +23,8 @@ function project(t) {
   fs.symlinkSync(path.join(cwd, "gone"), path.join(cwd, "dangling"), "junction");
   return cwd;
 }
-const checkFor = (cwd, more) => planCommands({ cwd, bash: true, hooks: [], env: {}, ...more });
+const PATH = path.join(os.tmpdir(), "programs");
+const checkFor = (cwd, more) => planCommands({ cwd, bash: true, hooks: [], env: { PATH }, ...more });
 
 describe("plan mode's commands", () => {
   test("a command runs when each path in it stays in the working directory, links and all", (t) => {
@@ -70,7 +71,34 @@ describe("plan mode's commands", () => {
   test("rg and grep do not run when a variable adds options to them", (t) => {
     const cwd = project(t);
     for (const env of [{ RIPGREP_CONFIG_PATH: "x" }, { GREP_OPTIONS: "-R" }])
-      assert.deepEqual(["rg x", "ls | grep x", "ls"].map(checkFor(cwd, { env })), [false, false, true]);
+      assert.deepEqual(["rg x", "ls | grep x", "ls"].map(checkFor(cwd, { env: { PATH, ...env } })), [false, false, true]);
+  });
+});
+
+describe("plan mode's commands and PATH", () => {
+  const withPath = (cwd, ...entries) => checkFor(cwd, { env: { PATH: [PATH, ...entries].join(path.delimiter) } });
+
+  test("a program that the project has on PATH does not run, the others do", (t) => {
+    const cwd = project(t);
+    fs.mkdirSync(path.join(cwd, ".git"));
+    fs.mkdirSync(path.join(cwd, "bin"));
+    fs.writeFileSync(path.join(cwd, "bin", "rg.exe"), "x");
+    fs.writeFileSync(path.join(cwd, "bin", "head"), "x");
+    const run = (check) => ["rg x", "ls | head", "ls"].map((command) => check(command));
+    assert.deepEqual(run(withPath(cwd)), [true, true, true]);
+    assert.deepEqual(run(withPath(cwd, path.join(cwd, "bin"))), [false, false, true]);
+    assert.deepEqual(run(withPath(path.join(cwd, "src"), path.join(cwd, "bin"))), [false, false, true], "from a folder of the repository");
+    const link = path.join(path.dirname(cwd), "link");
+    fs.symlinkSync(path.join(cwd, "bin"), link, "junction");
+    assert.deepEqual(run(withPath(cwd, link)), [false, false, true], "through a link");
+  });
+
+  test("no command runs with a relative entry in PATH, or without PATH", (t) => {
+    const cwd = project(t);
+    for (const entry of [".", "node_modules/.bin", "~/bin"]) assert.equal(withPath(cwd, entry), undefined, entry);
+    assert.equal(checkFor(cwd, { env: {} }), undefined);
+    assert.equal(withPath(cwd, "") !== undefined, WINDOWS, "an empty entry, which Git's bash leaves out");
+    if (WINDOWS) for (const Path of ['"bin";C:\\Windows', "/c/x;C:\\Windows"]) assert.equal(checkFor(cwd, { env: { Path } }), undefined, Path);
   });
 });
 
@@ -92,6 +120,30 @@ describe("staysInside()", () => {
     for (const [p, stays] of Object.entries(all)) assert.equal(staysInside(cwd, p), stays, p);
     assert.equal(contentStaysInside(cwd, "src"), true);
     assert.equal(contentStaysInside(cwd, "mixed"), false);
+  });
+
+  test("Windows: a name with an end that Windows leaves out is the file without it", { skip: !WINDOWS }, (t) => {
+    const cwd = project(t);
+    for (const p of [
+      "far./c.txt",
+      "far /c.txt",
+      "far. ./c.txt",
+      "far..",
+      "far:x",
+      "a.txt.",
+      "a.txt::$DATA",
+      ".. /other/c.txt",
+      "...",
+      "src/. /b.txt",
+      "gone/.. /far",
+    ])
+      assert.equal(staysInside(cwd, p), false, p);
+    for (const p of ["TODO:", "Done.", "x: y", "missing.", "near/b.txt", "src/../a.txt", "gone/x"]) assert.equal(staysInside(cwd, p), true, p);
+    assert.equal(checkFor(cwd)("rg x far."), false);
+  });
+
+  test("a way up from a folder that is not there is not followed", (t) => {
+    assert.equal(staysInside(project(t), "gone/../far"), false);
   });
 
   test("a link to another machine is not followed", (t) => {

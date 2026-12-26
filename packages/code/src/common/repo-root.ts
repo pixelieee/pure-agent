@@ -13,10 +13,17 @@ export function repoRoot(dir: string): string {
   }
 }
 
-const inside = (root: string, target: string): boolean => {
+/** Whether the full path `target` is `root` or lies in it, by its text. */
+export const inside = (root: string, target: string): boolean => {
   const rel = path.relative(root, target);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 };
+
+/** The repository around `dir`, but `dir` alone when the repository holds the home directory. */
+export function projectRoot(dir: string, home = os.homedir()): string {
+  const root = repoRoot(dir);
+  return inside(root, home) ? path.resolve(dir) : root;
+}
 
 /**
  * Whether a path that a project's file in `dir` names lies in its repository, by its text alone: nothing at the path is
@@ -24,6 +31,5 @@ const inside = (root: string, target: string): boolean => {
  */
 export function inRepo(dir: string, target: string, home = os.homedir()): boolean {
   if (/^~|^[\\/]{2}/.test(target)) return false;
-  const root = repoRoot(dir);
-  return inside(inside(root, home) ? path.resolve(dir) : root, path.resolve(dir, target));
+  return inside(projectRoot(dir, home), path.resolve(dir, target));
 }

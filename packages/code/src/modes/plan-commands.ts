@@ -1,6 +1,7 @@
 // Which shell commands run in plan mode: those that surely only read files in the working directory.
 import { readCommands } from "@pure-agent/tui";
 import { contentStaysInside, staysInside } from "../common/links.js";
+import { projectPrograms } from "../common/project-programs.js";
 import type { HookDef } from "../config/hooks.js";
 
 /** The tools whose calls a hook may guard, while the same file can be read with a command. */
@@ -17,7 +18,8 @@ function guardsReadsOnly({ event, matcher }: HookDef): boolean {
 
 /**
  * The check that lets a command run in plan mode, for the working directory `cwd`; undefined when none may: outside bash, whose
- * commands alone are understood, and when a hook that guards what is read would not see a command.
+ * commands alone are understood, when a hook that guards what is read would not see a command, and when PATH may name a folder
+ * of the project in each directory. A program of the project's own does not run.
  */
 export function planCommands(o: {
   cwd: string;
@@ -26,12 +28,14 @@ export function planCommands(o: {
   hooks: readonly HookDef[];
   env: Record<string, string | undefined>;
 }): ((command: string) => boolean) | undefined {
-  if (!o.bash || o.hooks.some(guardsReadsOnly)) return undefined;
+  const ownProgram = projectPrograms(o.cwd, o.env);
+  if (!o.bash || !ownProgram || o.hooks.some(guardsReadsOnly)) return undefined;
   const extraOptions = ADD_OPTIONS.some((name) => o.env[name]);
   return (command) =>
     readCommands(command)?.every(
       ([name, ...words]) =>
         !(extraOptions && (name.text === "rg" || name.text === "grep")) &&
+        !ownProgram(name.text) &&
         words.every((word) => (word.glob ? patternStays : staysInside)(o.cwd, word.text)),
     ) ?? false;
 }
