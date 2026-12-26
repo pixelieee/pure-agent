@@ -436,7 +436,7 @@ const ctx: ModeContext = (context = {
   lines: new LineInput(onInterrupt),
   hooks,
   skills: { ...skills, reload: findSkills },
-  mcp: { set: mcpDefs, hub, load: readMcp },
+  mcp: { set: mcpDefs, hub, load: readMcp, since: Date.now() },
   forgetTools: (prefix) => ctx.approvals.forgetTools(prefix),
 });
 if (interactiveTTY) {
