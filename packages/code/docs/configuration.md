@@ -101,7 +101,7 @@ Choose one with `--preset core`, or `"preset": "core"` in a settings file.
 | `--pass-env <names>` | Let shell commands see these variables; comma-separated or repeated |
 | `-j, --json` | Print events as JSON lines |
 | `--rpc` | stdio JSON-lines protocol |
-| `--session <file>` | Load the conversation from this `.jsonl` file and save it back after each task |
+| `--session <file>` | Load the conversation from this `.jsonl` file and save it back at each step |
 | `-c, --continue` | Continue the latest saved session of this directory |
 | `--resume <id>` | Continue a saved session: id, id prefix, or number from `/resume` |
 | `--max-turns <n>` | Max model turns per task (default 100) |

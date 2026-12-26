@@ -29,12 +29,15 @@ import {
   type AsideResult,
   type CompactionRecord,
   type Content,
+  type Envelope,
   type Hook,
   type LogEvent,
   type Run,
   type Skill,
   type Tool,
 } from "@pure-agent/core";
+import { replaceFile } from "../common/replace-file.js";
+import { cutNotice, settled } from "./saved-log.js";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 import { SWARM_NOTICE, SWARM_OFF, SWARM_ON, type Swarm } from "./swarm.js";
 
@@ -268,32 +271,36 @@ export class AgentSession {
   }
 
   /**
-   * Save a task that is still going, so that little is lost if the process is killed. Only with a session file, and
-   * only while every call has its result, as a saved conversation must.
+   * A run's events, with the conversation saved after its prompt and after each step, so that little is lost if the
+   * process is killed. Only while every call has its result, as a saved conversation must.
    */
-  checkpoint(): void {
-    if (!this.file) return;
-    const { log } = this.agent;
-    let open = 0;
-    for (const e of log)
-      if (e.type === "model_response") open = e.message.content.filter((b) => b.type === "tool_use").length;
-      else if (e.type === "tool_result") open--;
-    if (open > 0) return;
-    try {
-      fs.writeFileSync(`${this.file}.tmp`, toJSONL(log), { mode: 0o600 });
-      fs.renameSync(`${this.file}.tmp`, this.file);
-    } catch {
-      // On Windows a reader of the file (an editor, a scanner) is in the way: the next one, or save() at the end, does it.
+  private async *saving(run: Run, agent: Agent): AsyncGenerator<Envelope> {
+    const due = (e: { type: string }) => e.type === "user" || e.type === "tool_result";
+    let saved = 0;
+    for await (const env of run) {
+      yield env;
+      if (env.agent !== agent.name || !due(env.event) || agent !== this.agent) continue;
+      const { log } = agent;
+      // The log may be ahead of the events: calls answered together are all in it by the first one's event, and saved once.
+      const n = log.filter(due).length;
+      if (n === saved || settled(log) < log.length) continue;
+      try {
+        if (this.write(log, true)) this.nameSaved();
+        saved = n;
+      } catch {
+        // A full disk, or on Windows a reader of the file (an editor, a scanner): the next one does it, or save() at the end.
+      }
     }
   }
 
-  /** Start a task on the current agent. */
+  /** Start a task on the current agent. The conversation is saved as far as the returned run's events are read. */
   stream(content: Content): Run {
     this.declareDirect();
     if (!this.swarm && this.hadSwarm()) this.agent.notice(SWARM_OFF, "swarm");
     const run = this.agent.stream(this.worker ? content : this.invokeSkill(content));
     this.startedBy ??= this.agent; // The first turn counts even if no SessionStart hook matched.
-    return run;
+    const { agent } = this;
+    return { send: run.send, result: run.result, [Symbol.asyncIterator]: () => this.saving(run, agent) };
   }
 
   /**
@@ -371,28 +378,40 @@ export class AgentSession {
    */
   save(): boolean {
     if (this.file) {
-      fs.writeFileSync(this.file, toJSONL(this.agent.log));
+      this.write(this.agent.log, false);
       return true;
     }
     let saved = false;
-    if (this.id) {
-      try {
-        const log = this.agent.log;
-        if (!log.length) return false;
-        if (!this.store.save(this.id, log, this.label, this.created)) {
-          let nextId = newId();
-          while (!this.store.save(nextId, log, this.label, this.created)) nextId = newId();
-          const was = this.id;
-          this.id = nextId;
-          this.notify(`session ${was} was changed by another pure; this conversation continues as session ${this.id}`);
-        }
-        saved = true;
-        if (this.pendingName && this.store.rename(this.id, this.pendingName)) this.pendingName = null;
-      } catch (err) {
-        this.notify(`cannot save the session: ${(err as Error).message}`);
-      }
+    try {
+      saved = this.write(this.agent.log, false);
+      this.nameSaved();
+    } catch (err) {
+      this.notify(`cannot save the session: ${(err as Error).message}`);
     }
     return saved;
+  }
+
+  /** Write the log to its file or to the store; false when it has neither, or no events. Throws when it can't. */
+  private write(log: LogEvent[], midTask: boolean): boolean {
+    if (this.file) {
+      // A worker's log is pure's own file; any other --session file is the user's, with the mode they give it.
+      replaceFile(this.file, Buffer.from(toJSONL(log), "utf8"), { ...(this.worker ? { mode: 0o600 } : {}), orInPlace: !midTask });
+      return true;
+    }
+    if (!this.id || !log.length) return false;
+    if (!this.store.save(this.id, log, this.label, this.created, midTask)) {
+      let nextId = newId();
+      while (!this.store.save(nextId, log, this.label, this.created, midTask)) nextId = newId();
+      const was = this.id;
+      this.id = nextId;
+      this.notify(`session ${was} was changed by another pure; this conversation continues as session ${this.id}`);
+    }
+    return true;
+  }
+
+  /** Give the session, now that it is saved, the name /rename gave it before. */
+  private nameSaved(): void {
+    if (this.id && this.pendingName && this.store.rename(this.id, this.pendingName)) this.pendingName = null;
   }
 
   /** The next task starts a new saved session (after /new, or when an interactive session begins). */
@@ -413,7 +432,7 @@ export class AgentSession {
 
   /** End and save this conversation, then continue a saved one. Throws when its log cannot be read. */
   async resume(meta: SessionMeta): Promise<void> {
-    const log = this.store.load(meta.id);
+    const log = this.store.load(meta.id, () => this.notify(cutNotice(`session ${meta.id}`)));
     await this.end("resume");
     this.save();
     this.agent = this.agent.fork({ ...this.withoutSwarm(), log: (this.pendingReplay = log) });

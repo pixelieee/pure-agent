@@ -1,5 +1,5 @@
 // `pure` in a terminal: the start screen, then the TUI (app.ts), or the plain line prompt with --plain or
-// TERM=dumb. Both run slash commands and save the session after each task.
+// TERM=dumb. Both run slash commands and save the session when a task ends.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

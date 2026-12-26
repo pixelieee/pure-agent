@@ -129,14 +129,26 @@ Custom providers with `api: "responses"` list every model ID their `/models` end
 
 ## Network behaviour
 
-- **Retries.** A failed connection, a 408, 409, 429 or 5xx response is retried up to three times, with
-  backoff, before anything has streamed. A line in the transcript says so. A spent quota is not retried.
-  Nothing is retried once output has started, so streamed text is never repeated.
+- **Retries.** A request that fails in a way that may pass is sent again, after a short wait that grows each time. A
+  line in the transcript says so. On OpenAI and OpenAI-compatible endpoints:
+
+  | What failed | Sent again |
+  |---|---|
+  | The connection dropped | Up to 10 times, about 40 seconds in all |
+  | No response in time (see Stalls) | Twice |
+  | A 408, 409, 429 or 5xx response | Up to 3 times, after the time `Retry-After` asks for, if any. Over a minute is not waited for, and a spent quota is not retried |
+  | The host refused the connection or was not found | Up to 3 times |
+  | The stream broke off | Up to 10 times |
+  | The stream stalled | Twice |
+
+  The retries before and after a response has started count together, so one lasting failure is not retried twice over.
+  On Anthropic endpoints, the SDK sends a request that failed before the response again twice, without a line in the
+  transcript; a stream that breaks off or stalls is as above. When a stream fails after text has arrived, the whole
+  response is asked for again, so its beginning can appear twice.
 - **Stalls.** A request that gets nothing back for 60 seconds (OpenAI's own API, which sends something every few
   seconds even while the model reasons) or 120 seconds (any other endpoint) is stopped: no response after it
-  was sent, or a pause in the stream. No response is retried like a failed connection; a stalled stream sends
-  the turn again, at most twice. A connection that died on the way, often one kept open through a proxy, is
-  the usual cause.
+  was sent, or a pause in the stream. Either way the request is sent again, at most twice. A connection that died
+  on the way, often one kept open through a proxy, is the usual cause.
 - **Warm start.** In an interactive session pure opens the connection while you type the first prompt.
 - **Tool call ids.** pure gives every tool call its own id, so a model that reuses ids cannot mix up
   results.
