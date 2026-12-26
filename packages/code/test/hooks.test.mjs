@@ -142,6 +142,13 @@ describe("approval", () => {
     assert.throws(() => enableHook(tmp(), set.id(on), false), /this hook is not, or no longer, in/, "only the user's own are written");
   });
 
+  test("the same hook in the user's file and in the project's has two ids", () => {
+    const raw = { Stop: [{ hooks: [{ type: "command", command: "exit 0" }] }] };
+    const defs = ["user", "project"].map((source) => parseHooks(raw, source, "p", () => {})[0]);
+    const set = hookSet(defs, { home: tmp(), projectDir: tmp(), approvals: new HookApprovals(path.join(tmp(), "a.json")) });
+    assert.notEqual(set.id(defs[0]), set.id(defs[1]));
+  });
+
   test("revoke() leaves no approval of an earlier version, which would run again when it comes back", () => {
     const [home, project] = [tmp(), tmp()];
     const script = path.join(project, "a.sh");

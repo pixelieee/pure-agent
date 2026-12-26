@@ -40,6 +40,15 @@ describe("the user's instruction file", () => {
     assert.deepEqual([fs.readFileSync(own, "utf8"), fs.readFileSync(shared, "utf8")], ["mine, edited", "two"]);
   });
 
+  test("a byte order mark is no part of the text, and stays in the file", () => {
+    const { home, userHome, own } = homes();
+    fs.writeFileSync(own, "\ufeffone");
+    const { text, version } = readUserInstructions(home, userHome);
+    assert.equal(text, "one");
+    assert.equal(saveUserInstructions(home, "two", version, userHome).text, "two");
+    assert.equal(fs.readFileSync(own, "utf8"), "\ufefftwo");
+  });
+
   test("one that could not be written back whole is refused", () => {
     const { home, userHome, own } = homes();
     for (const [bytes, error] of [

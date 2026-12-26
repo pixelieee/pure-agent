@@ -112,3 +112,20 @@ test("an unknown skill is said at once, not after the wait", async () => {
   assert.deepEqual(states(c, "slow"), ["connecting"]);
   await c.close();
 });
+
+test("a task waits for a server that was added just before it", async () => {
+  const { cwd, env } = place({});
+  const slow = gated(cwd);
+  const asked = [];
+  api.reply = (body) => (asked.push(JSON.stringify(body)), { text: "ok" });
+  const c = await client(["-C", cwd], env);
+  fs.writeFileSync(path.join(env.PURE_HOME, "mcp.json"), JSON.stringify({ mcpServers: { slow: slow.server } }));
+  await c.ask({ type: "reload_mcp" });
+  c.send({ type: "prompt", content: "go" });
+  assert.equal((await c.ask({ type: "state" })).running, true);
+  assert.deepEqual(asked, []);
+  slow.open();
+  await c.event("done");
+  assert.match(asked[0], /mcp__slow__echo/);
+  await c.close();
+});

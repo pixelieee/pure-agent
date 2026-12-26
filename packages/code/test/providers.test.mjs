@@ -10,6 +10,8 @@ import { stubServer } from "../../../test/helpers.mjs";
 import { loadCredentials } from "../dist/config/credentials.js";
 import { readConfig, userConfigFile } from "../dist/config/settings.js";
 import { providerKeyEnv } from "../dist/config/configure-provider.js";
+import { startProvider, whyNotSaved } from "../dist/config/providers.js";
+import { describeError } from "../dist/modes/errors.js";
 import { applySessionModel } from "../dist/modes/interactive/index.js";
 import { applyProviderSetup } from "../dist/session/setup-provider.js";
 
@@ -162,6 +164,77 @@ describe("custom providers", () => {
     assert.throws(() => selectProvider({ provider: "nope" }, {}, false, providers), /one of anthropic, .*local, corp, relay/);
     // Credentials alone never pick a custom provider.
     assert.equal(selectProvider({}, { CORP_KEY: "k" }, false, providers).provider, "anthropic");
+  });
+
+  test("a saved provider: the settings are named as the reason, and one that does not count says why", () => {
+    const start = (config, env = {}) => startProvider({}, env, { providers, ...config }, false);
+    const { why, setting } = start({ provider: "local" });
+    assert.deepEqual([why, setting], ["settings", "provider"]);
+    assert.deepEqual(start({ model: "local/qwen3" }).setting, "model");
+    assert.equal(start({ provider: "local" }, { PURE_PROVIDER: "local" }).why, "PURE_PROVIDER");
+    const reason = (provider, env = {}) => whyNotSaved({ providers, provider }, env);
+    assert.equal(reason("corp"), 'the saved provider "corp" is not used: CORP_KEY is not set');
+    assert.equal(reason("corp", { CORP_KEY: "k" }), undefined);
+    assert.equal(reason("openai"), 'the saved provider "openai" is not used: OPENAI_API_KEY is not set');
+    assert.match(reason("lcoal"), /"lcoal" is not used: it is none of anthropic, .*local, corp, relay$/);
+    assert.equal(reason(undefined), undefined);
+    const notes = { providerFile: "p/.pure/config.json" };
+    assert.match(
+      whyNotSaved({ providers, provider: "nope", notes }, {}),
+      /^the provider "nope" of p\/\.pure\/config\.json is not used: it is none of/,
+    );
+    const bad = { badProviders: { broken: 'bad value for "api"' } };
+    assert.equal(whyNotSaved({ provider: "broken", notes: bad }, {}), 'the saved provider "broken" is not used: bad value for "api"');
+  });
+
+  test("a model of a provider that can't be used starts no other one with it", () => {
+    const config = { providers, notes: { badProviders: { broken: 'bad value for "api"' } } };
+    const start = (flags, env = {}, more = {}) => startProvider(flags, env, { ...config, ...more }, true);
+    const stops = /^Error: the provider "broken" in config\.json can't be used: bad value for "api"$/;
+    assert.throws(() => start({ model: "broken/m" }), stops);
+    assert.throws(() => start({ provider: "broken" }), stops);
+    assert.throws(() => start({}, { PURE_MODEL: "broken/m" }), stops);
+    assert.throws(() => start({ model: "m" }, {}, { model: "broken/m" }), stops);
+    // Another one that is named is used, without the model of this one.
+    assert.deepEqual(start({ provider: "local" }, {}, { model: "broken/m" }).model, startProvider({ provider: "local" }, {}, config, true).model);
+    assert.notEqual(start({ provider: "anthropic" }, {}, { model: "broken/m" }).model, "broken/m");
+    assert.deepEqual([start({ model: "local/broken/m" }).provider, start({ model: "local/broken/m" }).model], ["local", "broken/m"]);
+    assert.equal(start({}, { PURE_PROVIDER: "local", PURE_MODEL: "broken/m" }).model, "broken/m", "an id with a slash");
+    // A worker's lead may have set up a good one of that name for its session.
+    const worker = start({ model: "broken/m" }, {}, { providers: { ...providers, broken: { api: "chat", baseURL: "http://127.0.0.1:1/v1" } } });
+    assert.deepEqual([worker.provider, worker.model], ["broken", "m"]);
+  });
+
+  test("an error of one with the Messages API names it and its key variable, not Anthropic's", async () => {
+    let reply;
+    const stub = await stubServer(() => reply);
+    const at = { relay: { ...providers.relay, baseURL: stub.url }, open: { api: "anthropic", baseURL: stub.url } };
+    const errorOf = async (name) => {
+      const ctx = { session: { providers: at, providerName: name, model: "m" }, interactive: false, credentials: "ANTHROPIC_API_KEY", compat: false };
+      try {
+        await createProvider(name, { RELAY_KEY: "k" }, at).client.messages.create({ model: "m", max_tokens: 1, messages: [] }, { maxRetries: 0 });
+      } catch (err) {
+        return describeError(ctx, err);
+      }
+    };
+    reply = { status: 401, error: "invalid key" };
+    assert.equal(await errorOf("relay"), "authentication failed at the relay provider — check RELAY_KEY");
+    assert.equal(await errorOf("open"), "authentication failed at the open provider — it has no keyEnv in config.json");
+    reply = { status: 400, error: "thinking: Extra inputs are not permitted" };
+    assert.match(await errorOf("relay"), /^API error 400 from the relay provider: (?!.*--compat)/);
+    await stub.close();
+    assert.match(await errorOf("relay"), /^cannot reach the relay provider \(.*\) — check its base URL and the network$/);
+  });
+
+  test("with nothing set up, the error names the ways to another provider too", async () => {
+    const r = await run(["-j", "-C", tmp(), "hi"], { ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "" });
+    const { message } = r.events.find((e) => (e.event ?? e).type === "error")?.event ?? r.events.find((e) => e.type === "error");
+    assert.match(
+      message,
+      /^no credentials for api\.anthropic\.com — set ANTHROPIC_API_KEY .*; for another provider, set OPENAI_API_KEY or run `pure`/,
+    );
+    const anthropic = await run(["-j", "-P", "anthropic", "-C", tmp(), "hi"], { ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "k" });
+    assert.match(JSON.stringify(anthropic.events), /; or use OpenAI, whose key is set: `-P openai`/);
   });
 
   test("speak the API they name, with the key from their variable; the endpoint is never shown", () => {

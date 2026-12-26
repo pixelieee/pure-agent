@@ -1,9 +1,11 @@
 // Changing the user's own hooks in ~/.pure/config.json: adding one, changing, turning off or removing it. A project's
 // file is never written. A hook is named by what it is (ownId), so a change made to it meanwhile is noticed.
-import { checkHook, ownId, parseHooks } from "./hooks.js";
+import { aliasMatcher, checkHook, ownId, parseHooks } from "./hooks.js";
 import { isObject, saveUserConfig, userConfigFile } from "./settings.js";
 
 type Json = Record<string, unknown>;
+/** A matcher as it counts, to compare two. */
+const matcherOf = (matcher: unknown) => (typeof matcher === "string" && matcher ? aliasMatcher(matcher) : undefined);
 /** The fields of an entry that a client gives; `event` and `matcher` stand outside of it. */
 const FIELDS = ["command", "shell", "timeout", "onFailure", "name", "enabled"];
 
@@ -63,22 +65,25 @@ export function removeHook(home: string, id: string): void {
 export function saveHook(home: string, hook: Json, id?: string): void {
   const { event, matcher, ...given } = hook;
   const unknown = Object.keys(given).filter((name) => !FIELDS.includes(name));
-  const entry: Json = { type: "command", ...given };
+  let entry: Json = { type: "command", ...given };
   const problem = unknown.length ? `unknown field "${unknown[0]}"` : checkHook(event, matcher, entry);
   if (problem) throw new Error(`not saved: ${problem}`);
   if (entry.enabled === true) delete entry.enabled;
-  const group = { ...(matcher ? { matcher } : {}), hooks: [entry] };
-  const [def] = parseHooks({ [event as string]: [group] }, "user", "", () => {});
+  const groupOf = (e: Json) => ({ ...(matcher ? { matcher } : {}), hooks: [e] });
+  const [def] = parseHooks({ [event as string]: [groupOf(entry)] }, "user", "", () => {});
   const next = ownId(def!);
   changeHooks(home, (was) => {
     if (next !== id && replaced(was, next, (e) => [e]).found) throw new Error("not saved: there is the same hook already");
     let hooks = was;
+    let done = false;
     let placed = false;
     if (id !== undefined)
       hooks = replaceIn(home, was, id, (old, oldEvent, oldMatcher) => {
+        if (done) return [old]; // the same hook once more: only one of them is changed
+        done = true;
         const kept = Object.entries(old).filter(([name]) => name !== "type" && !FIELDS.includes(name));
-        Object.assign(entry, Object.fromEntries(kept), old.enabled === false && given.enabled === undefined ? { enabled: false } : {});
-        if (oldEvent !== event || (oldMatcher || undefined) !== (matcher || undefined)) return [];
+        entry = { ...entry, ...Object.fromEntries(kept), ...(old.enabled === false && given.enabled === undefined ? { enabled: false } : {}) };
+        if (oldEvent !== event || matcherOf(oldMatcher) !== matcherOf(matcher)) return [];
         placed = true;
         return [entry];
       });
@@ -86,6 +91,6 @@ export function saveHook(home: string, hook: Json, id?: string): void {
     const groups = hooks[event as string] ?? [];
     if (!Array.isArray(groups))
       throw new Error(`"hooks.${String(event)}" in ${userConfigFile(home)} is not a list; nothing was saved: fix it, then try again`);
-    return { ...hooks, [event as string]: [...groups, group] };
+    return { ...hooks, [event as string]: [...groups, groupOf(entry)] };
   });
 }
