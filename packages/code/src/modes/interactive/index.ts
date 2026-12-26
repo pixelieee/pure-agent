@@ -18,14 +18,16 @@ import {
 } from "@pure-agent/ai";
 import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
-import { approvals, COMPAT_NOTE, remember, switchModel, tilde } from "../../commands/shared.js";
+import { approvals, COMPAT_NOTE, remember, switchModel } from "../../commands/shared.js";
 import { parseLine } from "../../commands/parse.js";
+import { configureKey } from "../../config/configure-provider.js";
 import { credentialsFile, KEY_VARS } from "../../config/credentials.js";
 import { tokens } from "../../config/providers.js";
 import { apiHost } from "../../config/endpoint.js";
-import { pureHome } from "../../config/paths.js";
+import { pureHome, tilde } from "../../config/paths.js";
 import { userConfigFile } from "../../config/settings.js";
-import type { ModeContext } from "../context.js";
+import { applyProviderSetup, useProvider } from "../../session/setup-provider.js";
+import { type ModeContext, needsSetup } from "../context.js";
 import { describeError } from "../errors.js";
 import { printOutput } from "../print.js";
 import { c, safe } from "../../common/terminal-text.js";
@@ -33,8 +35,6 @@ import { swarmTable } from "../swarm-table.js";
 import { runTask } from "../task.js";
 import { Interactive, startScheme } from "./app.js";
 import { type CardExtras, printBanner } from "./banner.js";
-import { configureKey, configureProvider, type ProviderContext } from "./configure-provider.js";
-import type { ProviderSetup } from "./provider-form.js";
 import { packageVersion } from "../../version.js";
 
 /** How to come back to this conversation, printed on exit. */
@@ -147,9 +147,9 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   const useTui = !opt.plain && env.TERM !== "dumb";
   // No usable provider and none asked for (with any other key or a saved provider of their own, it is not anthropic):
   // the TUI starts with the setup.
-  const firstRun = useTui && session.providerName === "anthropic" && !credentials && !opt.provider && !opt.model;
+  const firstRun = useTui && needsSetup(ctx) && !opt.provider && !opt.model;
   /** During the first-run setup nothing is chosen yet: name no model then. Checked as the card and status line are drawn. */
-  const unset = () => firstRun && session.providerName === "anthropic" && !env.ANTHROPIC_API_KEY;
+  const unset = () => firstRun && needsSetup(ctx);
   const folder = notAProject(session.agent.executor.cwd, env);
   const header = await printBanner(
     [
@@ -239,20 +239,6 @@ export function listProblem(err: unknown): string {
   return "no usable answer from this address; esc goes back to check the base URL, or type an id";
 }
 
-/** Switch to a provider's default model (and remember it when `save` is true); without one, rebuild the current client if active and ask to pick a model. */
-export function useProviderFor(ctx: Pick<ModeContext, "session">, out: CommandOutput, name: string, save = true): { lines: string[]; pick: boolean } {
-  const { session } = ctx;
-  const model = session.providers[name] ? session.providers[name].model : DEFAULT_MODELS[name as keyof typeof DEFAULT_MODELS];
-  if (!model) {
-    // Refresh the active client before listing models when its key or endpoint just changed.
-    if (name === session.providerName && !switchModel(ctx, out, `${name}/${session.model}`, true)) throw new Error(`cannot use ${name}`);
-    return { lines: [`${name}: now pick its model`], pick: true };
-  }
-  if (!switchModel(ctx, out, `${name}/${model}`, true)) throw new Error(`cannot use ${name}`);
-  if (save) remember(out, { provider: name, model: session.model });
-  return { lines: [`using ${session.label}; /model picks another`], pick: false };
-}
-
 /** The status shows what the active model supports. Keep the requested effort for a switch to a different provider. */
 export function interactiveInfo(session: ModeContext["session"], unset = false) {
   const model = session.modelInfo();
@@ -285,28 +271,11 @@ export function applySessionModel(ctx: Pick<ModeContext, "session">, spec: strin
   return lines;
 }
 
-/** Apply a completed /provider form (see configureProvider) and switch to the provider. */
-export function applyProviderSetup(
-  r: ProviderSetup,
-  deps: ProviderContext & {
-    useProvider: (name: string, save: boolean) => { lines: string[]; pick: boolean };
-    forgetModels?: (name: string, save: boolean) => void;
-  },
-): { lines: string[]; pick: boolean } {
-  const { lines, saved } = configureProvider(r, deps);
-  deps.forgetModels?.(r.name, saved);
-  const used = deps.useProvider(r.name, saved);
-  return { lines: [...lines, ...used.lines], pick: used.pick };
-}
-
 /** The interactive session on the TUI (see app.ts). */
 async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[], unset = () => false): Promise<never> {
   const { session, env, shell, opt, config, allowed } = ctx;
   /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
-  /** The key and endpoint variables typed in this session (see ProviderContext). */
-  const typed = new Set<string>();
-  const useProvider = (name: string, save = true) => useProviderFor(ctx, quiet, name, save);
   const ui = new Interactive(
     {
       start: (content) => {
@@ -329,7 +298,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
           return { ...m, group: [m.provider, API_NAMES[apiOf(m.provider, session.providers)], where].filter(Boolean).join(" · ") };
         }),
       setup: async ({ provider: name, key, save: keep }) => {
-        const out = configureKey(name, key, keep, { home: pureHome(), shell, env, typed });
+        const out = configureKey(name, key, keep, { home: pureHome(), shell, env, typed: ctx.typed });
         if (!switchModel(ctx, quiet, `${name}/${DEFAULT_MODELS[name]}`, true)) throw new Error(`cannot use ${KEY_VARS[name]}`);
         if (keep) remember(quiet, { provider: name, model: session.model });
         session.forgetModels(name, keep);
@@ -374,11 +343,11 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
           shell,
           env,
           providers: session.providers,
-          typed,
-          useProvider,
+          typed: ctx.typed,
+          useProvider: (name, save) => useProvider(session, name, save),
           forgetModels: (name, save) => session.forgetModels(name, save),
         }),
-      useProvider: async (name) => useProvider(name, !session.hasTemporaryProvider),
+      useProvider: async (name) => useProvider(session, name, !session.hasTemporaryProvider),
       setSessionModel: async (spec, level) => applySessionModel(ctx, spec, level),
       endpointModels: async ({ name, api, baseURL, key }, signal) => {
         try {

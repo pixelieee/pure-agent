@@ -1,0 +1,48 @@
+// Setting up a provider in a running session, for /provider and --rpc's `setup`: its key and endpoint
+// (config/configure-provider.ts), then the session's switch to it.
+import { DEFAULT_MODELS, isBuiltin } from "@pure-agent/ai";
+import { configureProvider, type ProviderContext, type ProviderSetup } from "../config/configure-provider.js";
+import { pureHome, tilde } from "../config/paths.js";
+import { saveUserConfig, userConfigFile } from "../config/settings.js";
+import type { AgentSession } from "./agent-session.js";
+
+/** What was done, in lines that never show a key or a URL; `pick`: the provider has no default model, so one is still to be picked. */
+interface Used {
+  lines: string[];
+  pick: boolean;
+}
+
+/**
+ * Switch to `model`, or to a provider's default one, and make it the user's default when `save` is true. With neither,
+ * only rebuild the client if the provider is in use, and ask to pick a model. Throws with a message for the user.
+ */
+export function useProvider(session: AgentSession, name: string, save = true, model?: string): Used {
+  const id = model ?? session.providers[name]?.model ?? (isBuiltin(name) ? DEFAULT_MODELS[name] : undefined);
+  if (!id) {
+    // Refresh the active client before listing models when its key or endpoint just changed.
+    if (name === session.providerName) session.switchModel(`${name}/${session.model}`, true);
+    return { lines: [`${name}: now pick its model`], pick: true };
+  }
+  session.switchModel(`${name}/${id}`, true);
+  const lines = [`using ${session.label}; /model picks another`];
+  try {
+    if (save) saveUserConfig(pureHome(), { provider: name, model: session.model });
+  } catch (err) {
+    lines.push(`cannot save ${tilde(userConfigFile(pureHome()))}: ${(err as Error).message}`);
+  }
+  return { lines, pick: false };
+}
+
+/** Apply a provider's setup (see configureProvider) and switch to it. */
+export function applyProviderSetup(
+  r: ProviderSetup,
+  deps: ProviderContext & {
+    useProvider: (name: string, save: boolean) => Used;
+    forgetModels?: (name: string, save: boolean) => void;
+  },
+): Used {
+  const { lines, saved } = configureProvider(r, deps);
+  deps.forgetModels?.(r.name, saved);
+  const used = deps.useProvider(r.name, saved);
+  return { lines: [...lines, ...used.lines], pick: used.pick };
+}

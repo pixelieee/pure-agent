@@ -6,7 +6,7 @@ import path from "node:path";
 import { describe, test } from "node:test";
 import { credentialsFile, loadCredentials } from "../dist/config/credentials.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
-import { configureKey, configureProvider } from "../dist/modes/interactive/configure-provider.js";
+import { configureKey, configureProvider } from "../dist/config/configure-provider.js";
 
 const RELAY = "https://relay.test/v1";
 /** A home and a session started in it from the shell's `env`; `restart` reads the saved keys into a fresh environment. */

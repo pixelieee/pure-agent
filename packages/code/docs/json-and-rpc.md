@@ -120,6 +120,11 @@ as the TUI saves them: from the first task on, at each step, and listed by `sess
 with `-c`, `--resume` or `--session <file>` (a file has no id), and after an `open`
 ([Sessions](sessions.md#what-is-saved)).
 
+With no credentials for any provider, `ready` has `"needsSetup":true`, and `provider` and `model` are `null`. The
+[requests](#requests) work, and `prompt` is an error until a `setup`, or a `set` with the model of a provider that has
+its key. Any provider but `anthropic` that is named with `-P`, `-m` or
+`PURE_PROVIDER` and lacks its key still stops pure at the start.
+
 ### Input
 
 | Message | Effect |
@@ -147,6 +152,8 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"open","id":"3fa91c07"}` | `opened` | `busy` |
 | `{"type":"rename","title":"..."}` | `state` | Yes |
 | `{"type":"reset"}` | `state`; none without a `req` | `busy` |
+| `{"type":"providers"}` | `providers` | Yes |
+| `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
 
 ```json
 {"type":"state","req":1}
@@ -167,8 +174,8 @@ same `req`. The events of a task, and its failure, do not.
 - **`models`.** `{"type":"models","models":[{"provider","id","name","contextWindow","efforts"}]}`: the models of the current
   provider, of OpenAI, and of your own providers whose keys are set. `name`, `contextWindow` and `efforts` are left out
   when the provider does not give them; `efforts` is `[]` for a model without an effort setting. The lists of the last run
-  are used at once and refreshed for the next `models`; without them the reply can take some seconds. Other messages are
-  read meanwhile, so its reply may come after theirs.
+  are used at once and refreshed for the next `models`; a provider without one is waited for, up to 15 seconds. Other
+  messages are read meanwhile, so its reply may come after theirs.
 - **`sessions`.** `{"type":"sessions","cwd","sessions":[...]}`: the saved sessions of this directory, newest first, as in
   their [summary files](sessions.md#where-sessions-live). An absolute `"cwd"` lists another directory's; they can only be
   opened by a pure started there.
@@ -180,6 +187,21 @@ same `req`. The events of a task, and its failure, do not.
 - **`rename`.** Name the session, as [`/rename`](slash-commands.md#rename) does.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
+- **`providers`.** `{"type":"providers","providers":[{"name","configured","baseURLSet"}]}`: `openai`, `anthropic` and your own
+  providers; whether each can be used (its key is there, or it needs none), and whether a base URL is set for it.
+- **`setup`.** Set a provider up and switch to it, as [`/provider`](slash-commands.md#provider) and the first-run setup do.
+  - `provider`: `openai`, `anthropic`, one of your own, or the name of a new one, which needs `api` (`chat`, `responses` or
+    `anthropic`) and `baseURL`. `openai` takes a `baseURL` too, `anthropic` does not.
+  - `key`: leave it out, or empty, for an endpoint that needs none, or to keep the key the provider has. A new `baseURL`
+    always needs its key again, so that a key never goes to an address it was not given for.
+  - `model`: the default model. A provider of your own that has none is set up but not in use: read its `models`, then send
+    `setup` again with `provider`, `model` and `save`, or `set` for this process only.
+  - `save`: `true` writes the key to `~/.pure/credentials.json`, and the provider and model to `~/.pure/config.json` as the
+    default. `false` keeps all of it in this process.
+
+  pure puts neither the key nor the base URL in a reply, an error or a log; an endpoint's own error text is passed on as
+  it came. What was saved, and why the next start may use something else (a
+  variable in the environment wins), is said on stderr.
 
 ### Output
 
@@ -194,8 +216,9 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `approve needs a string "id"` | Missing `id` |
 | `answer needs a string "id"` | Missing `id` |
 | `"req" must be a string or a number` | Any other `req`; the message is not carried out |
+| `no provider is set up` | `prompt` with no provider to use (see `needsSetup` above) |
 | `nothing is running` | `steer`, `approve`, `answer` or `interrupt` with no task running |
-| `busy` | `set` with `model` or `effort`, `open` or `reset` while a task runs |
+| `busy` | `set` with `model` or `effort`, `open`, `reset` or `setup` while a task runs |
 | `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |
 | `unknown type: <type>` | Anything else |
 

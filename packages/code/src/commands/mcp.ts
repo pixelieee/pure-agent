@@ -1,6 +1,6 @@
 // /mcp: the MCP servers and their state; approving the project's; reconnecting one.
 import { c, safe } from "../common/terminal-text.js";
-import { tilde } from "./shared.js";
+import { tilde } from "../config/paths.js";
 import type { CommandContext, SlashCommand } from "./types.js";
 
 const STATE: Record<string, (s: string) => string> = {

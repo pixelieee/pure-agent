@@ -1,7 +1,6 @@
-// What the answers of /provider and the first-run setup change: the session's providers, the environment's keys and endpoints, and, when the user
+// What /provider, the first-run setup and --rpc's `setup` change: the session's providers, the environment's keys and endpoints, and, when the user
 // chose to save, the credentials and settings files. Says what it did in lines that never show a key or a URL.
-import type { CustomProvider, CustomProviders, Env } from "@pure-agent/ai";
-import { tilde } from "../../commands/shared.js";
+import { PROVIDERS, type CustomProvider, type CustomProviders, type Env } from "@pure-agent/ai";
 import {
   credentialsFile,
   credentialsToChange,
@@ -11,9 +10,38 @@ import {
   SAVED,
   saveCredentials,
   type SetupProvider,
-} from "../../config/credentials.js";
-import { readConfig, saveUserConfig, userConfigFile } from "../../config/settings.js";
-import { nameTaken, type ProviderSetup } from "./provider-form.js";
+} from "./credentials.js";
+import { tilde } from "./paths.js";
+import { readConfig, saveUserConfig, userConfigFile } from "./settings.js";
+
+/** What a new provider may be called. */
+export const PROVIDER_NAME = /^[A-Za-z][\w-]*$/;
+/** What a base URL looks like. */
+export const BASE_URL = /^https?:\/\/\S+$/;
+
+/** Why a new provider can't be called `name`; undefined when it can. Names that differ only in case count as the same. */
+export function nameTaken(name: string, existing: string[]): string | undefined {
+  const same = (other: string) => other.toLowerCase() === name.toLowerCase();
+  if (PROVIDERS.some(same)) return "that name is taken by a built-in provider";
+  const has = existing.find(same);
+  return has && `"${has}" exists: pick it in the list to change it, or use another name`;
+}
+
+/** A provider to add or to change. */
+export interface ProviderSetup {
+  name: string;
+  builtin: boolean;
+  /** For a new provider: the format picked. */
+  api?: CustomProvider["api"];
+  /** Left out: keep the current one. */
+  baseURL?: string;
+  /** Left out: keep the current one (or none). */
+  key?: string;
+  /** For a new provider: its default model. */
+  model?: string;
+  /** Write the key (and a built-in's URL) to the credentials file, and a new provider to the settings. */
+  save: boolean;
+}
 
 /** What a provider is set up in. All but `home` and `shell` are the session's own, and changed in place. */
 export interface ProviderContext {

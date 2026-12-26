@@ -61,11 +61,12 @@ import {
 } from "@pure-agent/tui";
 import { COMMANDS, findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
+import type { ProviderSetup } from "../../config/configure-provider.js";
 import { envHelp } from "../../config/credentials.js";
 import { decide, taskIn } from "../permission-mode.js";
 import { BtwPanel, type SideAnswer } from "./btw-panel.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
-import { type FormHost, ProviderForm, type ProviderChoice, type ProviderSetup } from "./provider-form.js";
+import { type FormHost, ProviderForm, type ProviderChoice } from "./provider-form.js";
 import { Setup, type SetupResult } from "./setup.js";
 
 export interface Host {

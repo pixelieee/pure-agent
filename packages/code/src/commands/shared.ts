@@ -1,6 +1,4 @@
 // What several commands use: saving a choice as the default, switching model, describing approvals.
-import os from "node:os";
-import path from "node:path";
 import { pureHome } from "../config/paths.js";
 import { saveUserConfig, userConfigFile, type PureConfig } from "../config/settings.js";
 import type { ModeContext } from "../modes/context.js";
@@ -14,9 +12,6 @@ export const approvals = (ctx: Pick<ModeContext, "allowed">): string => {
   const auto = [...ctx.allowed].filter((p) => p !== "read");
   return auto.length ? `auto-approving ${auto.join(", ")}` : "writes and commands ask first";
 };
-
-/** The home directory as `~`, a path under it as `~/…`. */
-export const tilde = (p: string) => (p === os.homedir() || p.startsWith(os.homedir() + path.sep) ? "~" + p.slice(os.homedir().length) : p);
 
 /** A model or effort chosen in the session becomes the default in the user's config file. */
 export function remember(
