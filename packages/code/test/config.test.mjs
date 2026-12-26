@@ -506,7 +506,7 @@ describe("first-run keys", async () => {
     t.mock.method(fs, "chmodSync", () => {
       throw Object.assign(new Error("EPERM"), { code: "EPERM" });
     });
-    assert.throws(() => saveCredentials(home, { A_API_KEY: "a-2" }), /other people can read .*credentials\.json.*EPERM/);
+    assert.throws(() => saveCredentials(home, { A_API_KEY: "a-2" }), /other people can read .*credentials\.json.*EPERM.*nothing was saved/);
     assert.deepEqual(readCredentials(home), { A_API_KEY: "a" });
   });
 
