@@ -22,6 +22,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `mcp` of `--rpc` has what your own servers run, with only the names of their `env` and `headers`, and what is wrong in the
   files.
 - `--rpc` tells how each MCP server is, at the start and at every change, in `mcp_state` lines.
+- Your own agents (`~/.pure/agents/*.md`) can have a `model`, with its provider, and an `effort`, for sub-agents and for a
+  swarm's workers. In a project's agent files both are ignored with a warning; before, such a file was skipped.
+- The `agents` setting (user file only) gives a built-in agent, or one of your own, a `model` and an `effort` by name.
 - `--rpc` clients can compact the conversation, as `/compact` does: `compact`, with an optional `focus`.
 - `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own
   beside it, and `save_settings` changes single fields of `~/.pure/config.json`. It takes only values that pure starts with.
@@ -120,6 +123,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- An agent's file that can't be read is skipped with a warning.
 - Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.
 - A saved provider that can't be used, as its key is not set or its name is unknown, is said so at the start. `/status` says
   `settings` when the saved provider was chosen, not `PURE_PROVIDER`.

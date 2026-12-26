@@ -48,6 +48,11 @@ export interface PureConfig {
    * together in a conversation (input not read from the cache, and output; default no limit). User file only.
    */
   swarm?: { workers?: number; tokens?: number };
+  /**
+   * The model (`provider/model`) and the effort of built-in agents and of the user's own, by name; they go before the
+   * agent's file (session/agents.ts). What they say is checked when the agent is used. User file only.
+   */
+  agents?: Record<string, { model?: string; effort?: string }>;
   /** Compaction: `auto` (default true) compacts before a request past the window less `reserveTokens`. */
   compaction?: { auto?: boolean; reserveTokens?: number };
   /** No setting: what reading the files found out. */
@@ -94,6 +99,9 @@ export function parseProviders(json: string): PureConfig["providers"] {
   }
 }
 
+const validAgent = (v: unknown): boolean =>
+  isObject(v) && Object.entries(v).every(([k, x]) => (k === "model" || k === "effort") && typeof x === "string" && /^\S+$/.test(x));
+
 /** The name of a setting. */
 export type SettingName = Exclude<keyof PureConfig, "notes">;
 
@@ -130,6 +138,7 @@ const FIELDS: { [K in SettingName]: (v: unknown) => boolean } = {
           ? Number.isInteger(x) && (x as number) >= 1
           : false,
     ),
+  agents: (v) => isObject(v) && Object.values(v).every(validAgent),
   compaction: (v) =>
     isObject(v) &&
     Object.entries(v).every(([k, x]) =>
@@ -183,7 +192,12 @@ export function usable(raw: Record<string, unknown>, warn: (msg: string) => void
     }
     const ok = Object.hasOwn(FIELDS, k) ? FIELDS[k as SettingName] : undefined;
     if (ok?.(v)) out[k] = k === "shell" ? (v as string).trim() : v;
-    else warn(ok ? `bad value for "${k}"` : `unknown setting "${k}"`);
+    else if (k === "agents" && isObject(v)) {
+      // One agent's bad entry says nothing about the others.
+      const bad = Object.keys(v).filter((name) => !validAgent(v[name]));
+      for (const name of bad) warn(`bad value for "agents.${name}"`);
+      out[k] = Object.fromEntries(Object.entries(v).filter(([name]) => !bad.includes(name)));
+    } else warn(ok ? `bad value for "${k}"` : `unknown setting "${k}"`);
   }
   return out as PureConfig;
 }
@@ -202,8 +216,8 @@ export function readConfigs(home: string, cwd: string, warn: (msg: string) => vo
   const same = path.resolve(projectConfigFile(cwd)) === path.resolve(userConfigFile(home));
   const project = same ? {} : readConfig(projectConfigFile(cwd), warn);
   // A project's file can't point the user's keys elsewhere, lift the protection of its own config, or pick
-  // the program every command runs through, or spend more of the user's tokens at once.
-  for (const key of ["providers", "protectedPaths", "shell", "swarm"] as const)
+  // the program every command runs through, or spend more of the user's tokens at once, or with another model.
+  for (const key of ["providers", "protectedPaths", "shell", "swarm", "agents"] as const)
     if (project[key]) {
       warn(`${projectConfigFile(cwd)}: "${key}" is only read from ${userConfigFile(home)}, ignored`);
       delete project[key];
