@@ -276,7 +276,10 @@ describe("--rpc settings", () => {
   test("a damaged file is reported, and never written over", async () => {
     for (const text of ['{"model":"claude-u",', "[]", ""]) {
       const { c, file, save } = await open({ user: text });
-      assert.match((await c.ask({ type: "settings" })).problems.join(), /config\.json (is not valid JSON|should hold a JSON object); it is ignored/);
+      assert.match(
+        (await c.ask({ type: "settings" })).problems.join(),
+        /config\.json (is not valid JSON \(line 1, column \d+\)|should hold a JSON object); it is ignored/,
+      );
       const { type, message } = await save({ mode: "plan" });
       assert.equal(type, "error");
       assert.match(message, /config\.json does not hold a JSON object; nothing was saved/);
