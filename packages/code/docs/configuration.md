@@ -24,7 +24,7 @@ Both are JSON objects with these optional fields:
 | `scheme` | a colour scheme: `pure`, `classic`, `one-dark`, `dracula`, `tokyo-night`, `catppuccin`, `github`, `nord`, `gruvbox`, `rose-pine`, `monokai` (what `/view` saves; `PURE_SCHEME` wins) | `pure` |
 | `toolOutput` | `brief`, `full` (what `/view` saves) | `brief` |
 | `skills` | `{ "paths": [...] }`: more directories to find [skills](skills.md) in | none |
-| `repeatGuard` | `false` turns off the guard against a tool that keeps returning the same result for the same input; `{ "notices": [3, 5, 8, 12], "stopAt": 13, "exempt": [], "resetAfter": [] }` changes it (`stopAt: false` never stops) | on, with those numbers |
+| `repeatGuard` | `false` turns off the guard against a tool that keeps returning the same result for the same input; `{ "notices": [3, 5, 8, 12], "stopAt": 13, "exempt": [], "resetAfter": [] }` changes it (`stopAt: false` never stops; `checklist` is always exempt) | on, with those numbers |
 | `compaction` | `{ "auto": false }` turns automatic compaction off; `{ "reserveTokens": n }` (1,024 to 1,000,000) is how much of the window to keep free: compaction starts past the window less this ([/compact](slash-commands.md#compact)) | on; max(16,384, 15% of the window) |
 | `shell` | The shell the `shell` tool runs in: a path to bash or PowerShell, or a name on PATH (`pwsh`). User file only | bash; on Windows Git Bash, else Windows PowerShell ([Windows](windows-and-terminals.md#shell-commands)) |
 | `protectedPaths` | More names whose writes always ask ([protected paths](permissions-and-security.md#protected-paths)), at any depth. They add to the built-in list. User file only | none |
@@ -103,6 +103,7 @@ Choose one with `--preset core`, or `"preset": "core"` in a settings file.
 | `--rpc` | stdio JSON-lines protocol |
 | `--session <file>` | Load the conversation from this `.jsonl` file and save it back at each step |
 | `--save` | With `--rpc`: save the conversation as a [session](sessions.md#what-is-saved). The other modes do so anyway. Not with `--no-session` or `--session` |
+| `--checklist` | With `--rpc`: give the model the [`checklist`](json-and-rpc.md#checklist) tool. No effect with the `core` preset or `--tools` |
 | `-c, --continue` | Continue the latest saved session of this directory |
 | `--resume <id>` | Continue a saved session: id, id prefix, or number from `/resume` |
 | `--max-turns <n>` | Max model turns per task (default 100) |
