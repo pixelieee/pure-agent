@@ -44,6 +44,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   then, and never replaces a name that was given.
 - `--rpc` clients can write to a swarm's worker or stop it: `steer_worker`, `stop_worker`.
 - `--rpc` clients can turn swarm mode on and off with `set` (`swarm`), and `state` says whether it is on.
+- `user` events with a message to a swarm's worker at work (`steer`) say who wrote it: `by` is `user` or `lead`.
 - `subagent_start` events have the `role` of the sub-agent or worker.
 - `--rpc`: `prompt`, `steer` and `aside` take pictures (`images`).
 - `--rpc --checklist` gives the model a `checklist` tool, so that a client can show the steps of a task and how far each is.
@@ -66,9 +67,13 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A `shell` setting (user file only) picks the shell the `shell` tool runs in.
 - The first-run setup lists the providers already in the settings, to use one at once, and adds an endpoint on the
   spot, by its API format, next to the official OpenAI and Anthropic keys. Until one is chosen, the start card and the status line say `no model yet`.
+- `--rpc` clients can ask a provider for its model list before the first message: `check_provider` says how many models it
+  has, or what is wrong with the key or the address.
 
 ### Changed
 
+- A `shell` or `scheme` setting that names something which is not there, and a missing directory in `skills.paths`, are said at the
+  start. A `config.json` that is not valid JSON is reported with the line and column of the problem.
 - The approval of a project's hook also covers scripts written as `/c/project/x.sh`, `~+/x.sh` or `/proc/self/cwd/x.sh`.
 - When you refuse a call with a reason, the model is also told that you refused it and that it did not run. The same for
   `approve` with a `reason` over `--rpc`.
@@ -152,8 +157,13 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.
 - A long task with `-p`, `--json` or `--rpc`, and a swarm's worker, compacts the conversation before it is full, as the interactive
   session does: pure now looks up the model's context window there too.
+- Saving a key replaces `credentials.json` as a whole: when pure is killed meanwhile, the old file is still there, and a key
+  that another pure saves at the same time is kept.
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
+- What the user tells a swarm's worker (`steer_worker`) reaches the lead with the worker's report. Before, the lead did not
+  learn of it, and could undo what the worker had done. When a worker finishes and goes on with a message that it had not
+  read, its report says so.
 - `write` keeps the CRLF line endings of the file it replaces.
 - A swarm worker that ends with an error after its last message, as when it can't save its conversation, counts as failed;
   the lead still gets that message. The ids of its calls are the same in every event of `--json` and `--rpc`.
@@ -347,12 +357,17 @@ The package was called `packages/cli` until #70.
   by column inside a line longer than a page, instead of reading `.git/pure-review.diff` (#170).
 - `/review --base` includes untracked files, uncommitted review before the first commit reads working-tree
   edits, `git diff` separates revisions with `--`, and missing merge bases report a distinct error (#171).
+- A skill whose `description:` starts on the next line, or goes on there, is read as a whole.
 - Plain mode queues questions and approvals in order and dismisses pending prompts on EOF (#162).
 - The tools now say what they skipped or cut, and their descriptions state their limits; the limits are
   listed in docs/permissions-and-security.md, and /compact's quoting and skill limits in docs/slash-commands.md.
 - `--json` now reports the forked `sessionId` on `done` after a save conflict and omits it when saving fails.
 - `SessionStart` hooks now add context after compaction even when the model or effort has changed.
+- With `--swarm`, workers that are still busy near `--timeout`, or at `--max-turns`, are stopped before the lead's last turn,
+  so that its answer says how far they came, or that one had not stopped in time. Before, they were stopped after it.
 - After `-c` or `--resume`, `--rpc`'s `reset` starts a new saved session; it used to overwrite the one it cleared.
+- `/view` saves only what was changed. It also wrote the other view settings, which ended the detection of the terminal's
+  background.
 - The `/view` picker now saves the background when it is the only setting changed.
 - A cold provider connection no longer fails on a 10-second connect timeout (#43).
 - The input hint no longer runs into an IME's composition (#71).
