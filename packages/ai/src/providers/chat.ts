@@ -6,7 +6,7 @@ import type { ImageBlock, ModelMessage } from "../types.js";
 import { familyOf } from "../models/index.js";
 import { wellFormed } from "../well-formed.js";
 import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, turnStart, type Draft } from "./common.js";
-import { ProviderError } from "./errors.js";
+import { isContextOverflow, ProviderError } from "./errors.js";
 import { events, forList, hostOf, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
 
 /** A model as `GET /models` lists it; providers add fields beyond OpenAI's `id`. */
@@ -78,8 +78,12 @@ function hostMark(baseURL: string): string {
   return createHash("sha256").update(host).digest("hex").slice(0, 12);
 }
 
-/** Whether a refusal is about the effort: it has the field's name, or in Gemini's words the level or the budget it stands for. */
-const refusesEffort = (said: string): boolean => /reasoning_effort|thinking[ _](?:level|budget)/i.test(said) && !/max_(?:\w+_)?tokens/i.test(said);
+/**
+ * Whether a refusal is about the effort: it has the field's name, or in Gemini's words the level or the budget it stands for.
+ * Those words with `max_tokens` are about that instead.
+ */
+const refusesEffort = (said: string): boolean =>
+  /reasoning_effort/i.test(said) || (/thinking[ _](?:level|budget)/i.test(said) && !/max_(?:\w+_)?tokens/i.test(said));
 
 /** pure's conversation as Chat Completions messages. `host`: calls go back with the `extra_content` that they got from it. */
 export function toChatMessages(req: ModelRequest, host?: string): ChatMessage[] {
@@ -136,6 +140,10 @@ export function toChatMessages(req: ModelRequest, host?: string): ChatMessage[] 
   return out;
 }
 
+/** Whether a call in a request has `extra_content`. */
+const hasExtra = (body: { messages: ChatMessage[] }): boolean =>
+  body.messages.some((m) => (m.tool_calls as { extra_content?: unknown }[] | undefined)?.some((call) => call.extra_content));
+
 export class ChatProvider implements Provider {
   readonly name: string;
   private readonly http: HttpOptions;
@@ -153,10 +161,11 @@ export class ChatProvider implements Provider {
     this.host = hostMark(options.baseURL);
   }
 
-  body(req: ModelRequest) {
+  /** `extra`: whether calls go back with their `extra_content`. */
+  body(req: ModelRequest, extra = !this.plain.has(req.model)) {
     return {
       model: plainId(this.http, req.model),
-      messages: toChatMessages(req, this.plain.has(req.model) ? undefined : this.host),
+      messages: toChatMessages(req, extra ? this.host : undefined),
       ...(req.tools.length
         ? {
             tools: req.tools.map((t) => ({
@@ -174,14 +183,23 @@ export class ChatProvider implements Provider {
     };
   }
 
-  /** Send the request; one that is refused for a field that can go is sent again without it. */
+  /**
+   * Send the request; one that is refused for a field that can go is sent again without it. A refusal that names none may be
+   * about `extra_content` too: then it is tried once without that, and the model gets no more of it if that is taken.
+   */
   private async ask(req: ModelRequest, ctx: SampleContext): Promise<Response> {
+    let unnamed: ProviderError | undefined;
     for (;;) {
-      const body = this.body(req);
+      const body = unnamed ? this.body(req, false) : this.body(req);
       try {
-        return await send(this.http, "/chat/completions", { body }, ctx);
+        const res = await send(this.http, "/chat/completions", { body }, ctx);
+        if (unnamed) this.plain.add(req.model);
+        return res;
       } catch (err) {
-        if (!(err instanceof ProviderError && err.status === 400 && this.leaveOut(req, body, err.message))) throw err;
+        if (!(err instanceof ProviderError && (err.status === 400 || err.status === 422))) throw err;
+        if (this.leaveOut(req, body, err.message)) continue;
+        if (unnamed || isContextOverflow(err) || !hasExtra(body)) throw unnamed ?? err;
+        unnamed = err;
       }
     }
   }
@@ -191,9 +209,9 @@ export class ChatProvider implements Provider {
    * request may have learnt the same meanwhile: this one is sent again all the same.)
    */
   private leaveOut(req: ModelRequest, body: ReturnType<ChatProvider["body"]>, refusal: string): boolean {
-    const hasExtra = () => body.messages.some((m) => (m.tool_calls as { extra_content?: unknown }[] | undefined)?.some((c) => c.extra_content));
-    if (body.reasoning_effort !== undefined && refusesEffort(refusal)) this.refused.add(`${req.model} ${req.effort}`);
-    else if (/extra_content/.test(refusal) && hasExtra()) this.plain.add(req.model);
+    // First: a host that lists the fields it takes names the effort too.
+    if (/extra_content/.test(refusal) && hasExtra(body)) this.plain.add(req.model);
+    else if (body.reasoning_effort !== undefined && refusesEffort(refusal)) this.refused.add(`${req.model} ${req.effort}`);
     else return false;
     return true;
   }

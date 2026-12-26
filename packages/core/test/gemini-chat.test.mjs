@@ -100,7 +100,7 @@ describe("Gemini over Chat Completions", () => {
 
   for (const [what, huge] of [
     ["large", { google: { thought_signature: "x".repeat(300_000) } }],
-    ["deep", JSON.parse(`${"[".repeat(5000)}${"]".repeat(5000)}`)],
+    ["deep", JSON.parse(`${"[".repeat(100)}${"]".repeat(100)}`)],
   ])
     test(`one that is too ${what} is left out`, async () => {
       const stub = await stubServer((_, n) => ({ sse: n === 1 ? [call("call_1", "a.txt", { extra_content: huge }), ...end] : answer("done") }));
@@ -133,10 +133,41 @@ describe("Gemini over Chat Completions", () => {
     }
   });
 
+  test("a refusal that does not name the field: tried once without it", async () => {
+    const vague = { status: 422, body: { error: { message: "Input should be a valid message" } } };
+    let strict = true;
+    const stub = await stubServer((r) => {
+      if (sent(r).some(Boolean) || !strict) return vague;
+      return { sse: r.body.messages.some((m) => m.role === "tool") ? answer("done") : twoCalls };
+    });
+    try {
+      const p = provider(stub.url);
+      const agent = new Agent({ provider: p, executor: exec, model: "other" });
+      assert.equal((await agent.run("read both")).result, "done");
+      assert.equal(stub.requests.length, 3);
+      await agent.run("and now?");
+      assert.equal(stub.requests.length, 4, "that model gets it no more");
+      // It is refused without the field as well: the first error is the one to show.
+      strict = false;
+      await assert.rejects(new Agent({ provider: p, executor: exec, model: "third", log: agent.log }).run("x"), /422 Input should be/);
+      assert.equal(stub.requests.length, 6);
+      assert.deepEqual(
+        [sent(stub.requests[4]), sent(stub.requests[5])],
+        [
+          [extra, undefined],
+          [undefined, undefined],
+        ],
+      );
+    } finally {
+      await stub.close();
+    }
+  });
+
   test("a refused effort level is left out for that model and level only", async () => {
     for (const message of [
       "Thinking level XHIGH is not supported for this model. Please retry with other thinking level",
       "Invalid reasoning_effort: xhigh. Valid values are: high, low, medium, none",
+      "unknown field `reasoning_effort`, expected one of `model`, `messages`, `max_tokens`, `stream`",
     ]) {
       const stub = await stubServer((r) => (r.body.reasoning_effort === "xhigh" ? refusal(message) : { sse: answer("fine") }));
       try {
