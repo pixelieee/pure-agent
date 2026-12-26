@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { CustomProviders, Env, ModelInfo } from "@pure-agent/ai";
-import { replaceFile } from "../common/replace-file.js";
+import { replaceFile, sweepTemporary } from "../common/replace-file.js";
 import { isObject } from "../config/settings.js";
 
 /** A model a picker can offer, with the provider that lists it. */
@@ -50,7 +50,9 @@ export function writeModelCache(file: string | undefined, cache: ModelCache): vo
   if (!file) return;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    replaceFile(file, Buffer.from(JSON.stringify(cache), "utf8"), { orInPlace: true });
+    sweepTemporary(path.dirname(file), path.basename(file));
+    // Not in place when that fails: another pure could read half a list.
+    replaceFile(file, Buffer.from(JSON.stringify(cache), "utf8"));
   } catch {
     // A cache that can't be written only costs the next /model a wait.
   }

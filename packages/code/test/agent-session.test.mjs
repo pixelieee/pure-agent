@@ -259,6 +259,18 @@ describe("AgentSession", () => {
     }
   });
 
+  test("writing the list file removes what a killed pure left beside it", async () => {
+    const dir = tmp();
+    const file = path.join(dir, "models.json");
+    const left = `${file}.4242-0123abcd.tmp`;
+    fs.writeFileSync(left, "[");
+    fs.utimesSync(left, 0, 0);
+    const api = fakeProvider();
+    api.listModels = async () => [{ id: "m1", contextWindow: 32_000 }];
+    await make({ api, modelCache: file }).session.models();
+    assert.deepEqual(fs.readdirSync(dir), ["models.json"]);
+  });
+
   test("a sub-agent's large conversation counts too", async () => {
     let asked = 0;
     const api = fakeProvider();
