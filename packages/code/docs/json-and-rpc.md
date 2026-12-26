@@ -310,7 +310,7 @@ same `req`. The events of a task, and its failure, do not.
   | `unknown` | It gives no model list (none, an empty one, or a 404). Many endpoints have none, so this is no failure: the first message will tell |
   | `no_key` | It has no key; nothing was sent |
   | `key_refused` | It refused the key |
-  | `wrong_address` | There is no address, or no such host, or what answers there is not a model API. A computer that is offline finds no host either |
+  | `wrong_address` | There is no address, it does not start with `http://` or `https://`, there is no such host, or what answers there is not a model API. A computer that is offline finds no host either |
   | `no_connection` | Nothing could be reached at the address |
   | `timed_out` | No answer in time |
   | `failed` | It answered with another error, such as a rate limit |
