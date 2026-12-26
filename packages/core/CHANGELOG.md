@@ -12,6 +12,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - `findProgram` and `resolveProgram`: the program that a name stands for on PATH. `pathOnlyEnv`: an environment in which
   Windows looks names up on PATH only.
 - `subagent_start` events have a `role`: the name of the tool that `asTool()` made.
+- `asTool()` takes a `count`, which numbers the runs of several tools that share a name.
 - `AgentOptions.background`: work that goes on beside the agent's turns, such as workers in other processes. Its
   reports reach the model as notices, and a run whose model has ended its turn waits for the next one, or for a
   steer, while any of it is going. A run that ends for another reason stops the work; its result
@@ -20,6 +21,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   say which one runs.
 - `AgentOptions.cacheKey`, put on every request: by default a random key per agent, kept by `fork()`,
   `continueWith()` and sub-agents, which share the conversation's prefix.
+- `usageOf`, `spentBy`, `addUsage` and `emptyUsage`: the tokens of a response or an event, and their sum.
 
 ### Changed
 
@@ -54,17 +56,24 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - A command that prints without end no longer crashes the process. `LocalExecutor` keeps the first and last five million
   characters of each output, and `ExecResult.printed` says how many there were. The `tool_output` events of one call stop after
   a million characters.
+- A command that leaves a process in the background (`server &`) returns once it has ended and its output has been quiet for 1.5
+  seconds, or 10 seconds after its end, or at its timeout if that comes first. The process goes on, and no longer ends at its
+  next line of output: that is read and dropped while this process runs. An interrupt before that closes its output.
 - `edit` in a file that mixes CRLF and LF: a snippet matches whichever ending its lines have, each replaced line keeps
   its own, and an added line ends as the one before it. Before, a snippet from an LF part was not found, or came back
   with CRLF. `edit` no longer changes line endings: new text sent with CRLF gets the file's, and an edit that would
   change nothing else is an error.
 - An agent from `continueWith()` no longer runs `SessionStart` hooks once the session has started, as it is the same
   conversation.
+- `write` over a file whose lines all end in CRLF keeps CRLF, and its result says so. It turned them into LF, and a diff then
+  showed every line as changed.
 - Once a run is interrupted, no hook starts any more. Before, a hook after a tool call (`PostToolUse`,
   `PostToolUseFailure`) or a compaction still started, was not told of the interrupt, and held the run up until it
   ended or timed out.
 - When a run is interrupted before any `SessionStart` hook gave context, these hooks run again with the next run. Before,
   the session went on without their context.
+- The text of an answer that an interrupt or the timeout cuts off stays in the conversation, as a `partial_response` event, and a
+  notice tells the model. The model did not know what the user had read.
 - A command hook that is still running when a run is interrupted is stopped with everything it started also when the
   process exits right after. On Windows the programs it had started could stay behind.
 - `Agent.reset()` also clears the cached context size and the history of automatic compaction. Before, the next
