@@ -153,12 +153,16 @@ export class Loop {
       const at = background && background.active !== false ? stopWorkAt : lastTurnAt;
       return at !== undefined && Date.now() >= at;
     };
+    /** What the user added since the last turn becomes part of the conversation. */
+    const takeSteers = () => {
+      for (const content of rt.steers.splice(0)) rt.record({ type: "user", content, steer: true });
+    };
     /** The provider refused tool_choice "none" on the last turn: send it without. */
     let noChoice = false;
 
     for (;;) {
       if (rt.signal.aborted) return finish("interrupted");
-      for (const content of rt.steers.splice(0)) rt.record({ type: "user", content, steer: true });
+      takeSteers();
       if (turns >= (this.host.options.maxTurns ?? 100)) return finish("max_turns");
       this.host.logNews(rt);
       this.host.replayCompaction(rt);
@@ -175,7 +179,7 @@ export class Loop {
         // What works beside the run ends first, so that the last turn knows how far it came. The turn's own time is not used for it.
         const stopped = await stopBackground(rt, lastTurnAt === undefined ? undefined : lastTurnAt - Date.now());
         if (rt.signal.aborted) return finish("interrupted");
-        for (const steer of rt.steers.splice(0)) rt.record({ type: "user", content: steer, steer: true });
+        takeSteers();
         const why = wrapUp === "max_turns" ? "the turn limit is reached" : "the time limit is near";
         const open = stopped ? "" : " Some of the work beside you has not stopped yet, and its report is missing here: say so.";
         const content = `This is the last turn: ${why}, and tools are unavailable.${open} Reply with what was done and what remains.`;
