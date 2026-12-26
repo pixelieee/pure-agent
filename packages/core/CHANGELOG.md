@@ -43,6 +43,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - Once a run is interrupted, no hook starts any more. Before, a hook after a tool call (`PostToolUse`,
   `PostToolUseFailure`) or a compaction still started, was not told of the interrupt, and held the run up until it
   ended or timed out.
+- `SessionStart` hooks that an interrupt kept from running, or stopped before they returned anything, run again with the
+  next run. Before, the session went on without their context.
 - A command hook that is still running when a run is interrupted is stopped with everything it started also when the
   process exits right after. On Windows the programs it had started could stay behind.
 
