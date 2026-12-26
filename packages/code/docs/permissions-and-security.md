@@ -194,7 +194,8 @@ and your shell profile.
 ## Keys and logs
 
 - pure reads keys from the environment. It writes a key to disk only if you choose to save it, in the
-  first-run setup or in `/provider` (`~/.pure/credentials.json`, mode 0600). That file is read only for
+  first-run setup or in `/provider` (`~/.pure/credentials.json`, mode 0600). On Windows the file has the rights of its
+  folder, also after a save when you gave the file others: with `PURE_HOME` outside your user profile, set them on the folder. `credentials.json` is read only for
   `*_API_KEY` and `*_BASE_URL` variables, and never over ones already set. A key typed in `/provider` is
   hidden and kept out of the prompt history, the transcript and the session log.
 - When an endpoint quotes the key it was sent in its error text, pure shows and saves `[API key]` in its place: for the
