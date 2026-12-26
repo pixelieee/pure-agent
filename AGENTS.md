@@ -41,12 +41,15 @@ code                ← core, ai, tui, mcp
 
 ## Nothing left behind
 
-- **A replacement deletes what it replaces**, in the same pull request: code, options, tests, docs. Git keeps the old version.
-- **No compatibility code for what never shipped.** Until a release has it, change the format and delete the old one.
+- **A replacement deletes what it replaces**, in the same pull request: code, tests, docs, and options that never shipped.
+  Git keeps the old version.
+- **No compatibility code for what never shipped.** Change the format and delete the old one.
+- **"Never shipped" means not in the latest `v*` tag**, whatever `main` has. Look: `git tag -l "v*" --sort=-v:refname`, then `git grep <name> <tag>`.
+  What is in that tag has users.
 - **Docs describe what is, not what was.** Rewrite the page; no second version beside it. History goes in the changelog.
 - **Look before you add.** Search the package for a helper that already does it.
 - `scripts/check-leftovers.mjs` enforces part of this in CI: unreached files, unused exports, files over 600 lines, dead links
-  and names in the docs. `agent.ts` and `app.ts` were longer when the limit came; they may only shrink.
+  and names in the docs. `agent.ts` and `app.ts` were longer when the limit came: their numbers in the script may only go down.
 
 ## Code style
 
