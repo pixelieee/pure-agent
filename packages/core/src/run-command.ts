@@ -10,14 +10,19 @@ import type { ExecOptions, ExecResult } from "./types.js";
 
 /** Characters kept of each of a command's two outputs (see OutputBuffer): one that prints without end must not fill the memory. */
 const OUTPUT_KEPT = 10_000_000;
-/** Once the command has ended, how long its outputs may stay open without a word before they are left to whoever holds them. */
-const QUIET_MS = 100;
-/** The same when the time is up or the user interrupts, and something keeps writing. */
+/**
+ * Once the command has ended, how long its outputs may stay open without a word before they are left to whoever holds them.
+ * Long enough for a part of the command that ends after its shell: `cmd > >(sort)`, `(sleep 1; echo late) &`.
+ */
+const QUIET_MS = 1_500;
+/** The same once the command was killed, and how long to wait at most when it is stopped after its shell has ended. */
 const LAST_WORDS_MS = 250;
 /** How long to wait for a command to be gone after it was killed. */
 const KILL_MS = 5_000;
 
+/** What the model is told of a background process that holds the outputs: it went quiet, or the wait for that was stopped. */
 const LEFT_RUNNING = "(a background process that the command started is still running; what it prints from here on is not shown)";
+const CUT_OFF = "(stopped waiting: a background process that the command started still held its output, which is closed now)";
 
 export interface CommandOptions extends ExecOptions {
   cwd: string;
@@ -71,48 +76,63 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
       stdout.end();
       stderr.end();
       const err = String(stderr.kept);
+      const said = note && err && !err.endsWith("\n") ? `\n${note}` : note;
       resolve({
         stdout: String(stdout.kept),
-        stderr: note && err && !err.endsWith("\n") ? `${err}\n${note}` : err + note,
-        printed: { stdout: stdout.kept.length, stderr: stderr.kept.length + note.length },
+        stderr: err + said,
+        printed: { stdout: stdout.kept.length, stderr: stderr.kept.length + said.length },
         exitCode,
         killed,
       });
     };
 
-    /** Something still holds the outputs of a command that has ended. */
+    /** Stop reading. A process that still writes to an output ends with that, unless it handles the error. */
+    const close = () => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+    /** Something still holds the outputs of a command that has ended, and is quiet. */
     const leave = () => {
       if (done) return;
-      for (const stream of [child.stdout, child.stderr]) {
-        // What was meant to die needs no reader. A process that goes on does: writing to a closed pipe would end it. So
-        // its output is read and dropped, for as long as this process has other reasons to run.
-        if (killed) stream.destroy();
-        else (stream as Socket).unref();
+      if (killed) {
+        close();
+        return finish(child.exitCode);
       }
-      finish(child.exitCode, killed ? "" : LEFT_RUNNING);
+      // It goes on, and closing its output would end it: that is read and dropped, for as long as this process has other
+      // reasons to run.
+      for (const stream of [child.stdout, child.stderr]) (stream as Socket).unref();
+      finish(child.exitCode, LEFT_RUNNING);
     };
 
     let quiet: NodeJS.Timeout | undefined;
     const waitForQuiet = () => {
       clearTimeout(quiet);
-      const timer = setTimeout(() => {
-        // Late because this process was busy? Then output may wait in the pipes: read that first.
-        setImmediate(() => timer === quiet && leave());
-      }, QUIET_MS);
+      const timer = setTimeout(
+        () => {
+          // Late because this process was busy? Then output may wait in the pipes: read that first.
+          setImmediate(() => timer === quiet && leave());
+        },
+        killed ? LAST_WORDS_MS : QUIET_MS,
+      );
       quiet = timer;
     };
 
     const stop = (why: string) => {
       if (killed || done) return;
-      // After the command has ended its pid may be another process's: nothing to kill, only to stop waiting.
-      if (exited) return void timers.push(setTimeout(leave, LAST_WORDS_MS));
+      // After the command has ended its pid may be another process's, so nothing is killed by it: the outputs are closed.
+      if (exited) {
+        const giveUp = () => {
+          close();
+          finish(child.exitCode, CUT_OFF);
+        };
+        return void timers.push(setTimeout(giveUp, LAST_WORDS_MS));
+      }
       killed = why;
       if (pid !== undefined) killTree(pid, () => child.kill("SIGKILL"));
       else child.kill("SIGKILL");
       timers.push(
         setTimeout(() => {
-          child.stdout.destroy();
-          child.stderr.destroy();
+          close();
           finish(null);
         }, KILL_MS),
       );
