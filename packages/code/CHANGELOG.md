@@ -238,8 +238,6 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   an empty one is skipped (#203).
 - A new key for a provider of your own replaces the saved one also when it goes to another variable; the old one stayed in
   `credentials.json`.
-- Saving a key replaces `credentials.json` as a whole: when pure is killed meanwhile, the old file is still there, and a key
-  that another pure saves at the same time is kept.
 - A model that sends broken JSON in a tool call is told so, instead of that a field is missing which it did send.
 - The token counts in `/status` and in the `stats` of `--rpc` include compactions and sub-agents, which cost tokens as well.
 
