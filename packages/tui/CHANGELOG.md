@@ -22,6 +22,7 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Changed
 
+- `repoFiles` lists a repository without its file monitor, and fetches nothing in a partial clone.
 - `safe` also writes out the characters that show nothing which it left before, such as `\u3164`, but for variation selectors.
 - `repoFiles(root, { git, max })`: takes the path of the git program, and walks the directory without it. `max` was the second
   argument.

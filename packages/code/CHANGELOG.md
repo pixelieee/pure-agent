@@ -44,6 +44,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- `@` and `/review` read a repository with fixed git settings: no file monitor, hooks, text conversion or signature check
+  of its own, and `/review` fetches nothing in a partial clone.
 - The approval of a project's hook covers every file of the repository that its command names, however the command is written:
   behind a quoted variable, in a chain, without its extension, as an option's value. `/hooks` lists them, and says when there
   are none. Approved hooks that name a file need approving once more after this update.
