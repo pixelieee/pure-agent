@@ -16,7 +16,6 @@ import {
   type Env,
   type Provider,
   type ProviderName,
-  noticeBlock,
 } from "@pure-agent/ai";
 import {
   Agent,
@@ -24,7 +23,6 @@ import {
   skillText,
   toJSONL,
   type AgentOptions,
-  type AsideResult,
   type CompactionRecord,
   type Content,
   type Envelope,
@@ -36,12 +34,9 @@ import {
 import { replaceFile } from "../common/replace-file.js";
 import { cacheKey, readModelCache, writeModelCache, type ModelEntry } from "./model-cache.js";
 import { cutNotice, settled } from "./saved-log.js";
+import { SideQuestions } from "./side-questions.js";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 import { SWARM_NOTICE, SWARM_OFF, SWARM_ON, type Swarm } from "./swarm.js";
-
-/** What the model is told with a side question. */
-export const BTW_PROMPT =
-  "The user asked a side question while the main task continues. Answer it in one reply, from what this conversation already shows. Tools are off here: a tool call will not run. Don't continue the main task, and don't write tool calls or their output as text.";
 
 /** A provider's answer about its models: its list, or the cached one when it gave none. */
 type Answer = { list: ModelEntry[]; failed?: boolean };
@@ -274,30 +269,11 @@ export class AgentSession {
     return { send: run.send, result: run.result, [Symbol.asyncIterator]: () => this.saving(run, agent) };
   }
 
-  /**
-   * /compact: summarize the conversation so far and go on from the summary, the user's messages and its recent
-   * part; saved at once. `focus` says what the summary should keep. Throws with a message for the user.
-   */
-  /** Side questions asked with /btw in this process: how many and their tokens. Not saved. */
-  readonly asides = { count: 0, input: 0, output: 0, cacheRead: 0 };
-  /** The last side question and its answer, for a bare /btw. */
-  lastAside?: { question: string; answer: AsideResult };
-
-  /**
-   * A side question (/btw): answered from the conversation so far on the warm cache, with no tools; never saved.
-   * May be asked while a task runs.
-   */
-  async aside(question: string, opts: { signal?: AbortSignal; onText?: (text: string) => void } = {}): Promise<AsideResult> {
+  /** Side questions to this session's agent. */
+  readonly side = new SideQuestions(() => {
     if (!this.busy) this.fitAgent();
-    const r = await this.agent.aside([noticeBlock(BTW_PROMPT, "btw"), { type: "text", text: question }], opts);
-    const u = r.usage;
-    this.asides.count++;
-    this.asides.input += u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens;
-    this.asides.output += u.outputTokens;
-    this.asides.cacheRead += u.cacheReadTokens;
-    this.lastAside = { question, answer: r };
-    return r;
-  }
+    return this.agent;
+  });
 
   async compact(focus?: string): Promise<CompactionRecord> {
     if (!this.agent.log.some((e) => e.type === "model_response")) throw new Error("nothing to compact yet");

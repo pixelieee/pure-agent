@@ -152,6 +152,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"sessions"}` | `sessions` | Yes |
 | `{"type":"open","id":"3fa91c07"}` | `opened` | `busy` |
 | `{"type":"rename","title":"..."}` | `state` | Yes |
+| `{"type":"aside","content":"..."}` | `aside` | Yes; with `steer` only then |
 | `{"type":"reset"}` | `state`; none without a `req` | `busy` |
 | `{"type":"providers"}` | `providers` | Yes |
 | `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
@@ -195,6 +196,14 @@ same `req`. The events of a task, and its failure, do not.
   opened again, to read what another pure added to it; turns that only this process has then move to a new session, with a
   line on stderr. Not with `--session` or `--no-session`.
 - **`rename`.** Name the session, as [`/rename`](slash-commands.md#rename) does.
+- **`aside`.** `{"type":"aside","text":"...","tools":[]}`: the answer to a side question, as [`/btw`](slash-commands.md#btw)
+  gives it: from the conversation so far, nothing is kept, and `tools` names the tools it tried, which did not run. Other
+  messages are read meanwhile.
+  - With `"steer":true` the message is answered at once **and** goes to the running task, as `steer` does, with a
+    [notice](what-pure-sends.md#answers-while-a-task-runs) of what was answered. When the task has ended by then, the
+    message starts a new one. If there is no answer, the reply is an `error`, and the task gets the message all the same.
+    Several such messages reach the task in the order in which you sent them. After an `interrupt`, `open` or `reset`,
+    what was sent before goes to no task: the reply still comes, with `"steered":false` instead of `true`.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
 - **`providers`.** `{"type":"providers","providers":[{"name","configured","baseURLSet"}]}`: `openai`, `anthropic` and your own

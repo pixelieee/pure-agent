@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `--rpc` clients can ask side questions, as `/btw` does: `aside`. With `steer`, a message sent while a task runs is answered
+  at once and then given to the task.
 - `--rpc` clients can set up a provider: without credentials, `ready` has `needsSetup`, and `setup` takes a key or an
   endpoint, for this process or saved. `providers` says which are configured. Neither shows a key or a base URL.
 - `pure --rpc --save` saves its conversations as sessions, as the TUI does, so that `sessions` lists them and `open` or

@@ -73,9 +73,10 @@ packages/code/src/
 │                     hooks.ts, mcp.ts, skills.ts, paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
 │                     model-cache.ts, setup-provider.ts (switching to a provider once it is set up),
-│                     agents.ts (the `agent` tool), ask-user.ts, review.ts (/review), protected-paths.ts and
-│                     repeat-guard.ts (built-in hooks), swarm.ts (swarm mode: workers and limits), worker.ts
-│                     (one worker process), swarm-tools.ts (the lead's tools)
+│                     agents.ts (the `agent` tool), ask-user.ts, side-questions.ts (/btw),
+│                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
+│                     (swarm mode: workers and limits), worker.ts (one worker process), swarm-tools.ts (the
+│                     lead's tools)
 ├─ commands/          one file per slash command, index.ts (the registry), parse.ts (matching,
 │                     completion, parsing a line), types.ts, shared.ts, format.ts
 └─ modes/
@@ -89,7 +90,8 @@ packages/code/src/
    │                  lines.ts and menu.ts (the readline prompt and its slash menu)
    ├─ print.ts        `pure "task"`: human-readable output, no TUI
    ├─ json.ts         `pure --json`: one event per line
-   └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one reply
+   └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
+                     reply; late-messages.ts: messages answered before the task gets them
 ```
 
 Folders import downward only: `modes/interactive/` → `commands/` → the files directly in `modes/` → `session/` → `config/` → `common/`. `cli/` and `main.ts` sit on top. The one exception is types: `modes/context.ts` names types from `cli/` and `modes/interactive/`. `check-deps` checks packages, not these folders.
