@@ -3,7 +3,7 @@
 // every field is checked here.
 import path from "node:path";
 import { EFFORT_LEVELS, splitModel, type Effort } from "@pure-agent/ai";
-import type { ModelEntry } from "../session/agent-session.js";
+import type { ModelEntry } from "../session/model-cache.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
 import type { ModeContext } from "./context.js";
 

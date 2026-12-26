@@ -400,9 +400,67 @@ describe("AgentSession", () => {
     assert.equal(calls, 2, "an answer is kept");
     session.env.KEYED = "k"; // set after the lists were asked for
     session.switchModel("keyed/qwen");
-    assert.deepEqual(await ids(), ["keyed/qwen"]);
+    assert.deepEqual(await ids(), ["keyed/qwen", "openai/m1"]);
     await ids();
+    assert.deepEqual([stub.requests.length, calls], [1, 2]);
+  });
+
+  test("models() asks only the provider that failed again: a slow one's answer still arrives (#257)", async (t) => {
+    let answer;
+    const answered = new Promise((resolve) => (answer = resolve));
+    const stub = await stubServer(() => answered);
+    t.after(() => stub.close());
+    const { session, api } = make({ providers: { slow: { api: "chat", baseURL: stub.url } } });
+    let calls = 0;
+    api.listModels = async () => {
+      calls++;
+      throw new Error("offline");
+    };
+    t.mock.timers.enable({ apis: ["setTimeout"] }); // the wait for the slow one, up to 3 s
+    const ask = async () => {
+      const before = calls;
+      const list = session.models();
+      while (calls === before) await new Promise(setImmediate);
+      await new Promise(setImmediate);
+      t.mock.timers.tick(3000);
+      return list;
+    };
+    for (let i = 0; i < 3; i++) assert.deepEqual(await ask(), []);
+    assert.equal(calls, 3);
+    answer({ body: { data: [{ id: "late" }] } });
+    assert.deepEqual(
+      (await session.modelsOf("slow")).map((m) => m.id),
+      ["late"],
+    );
     assert.equal(stub.requests.length, 1);
+  });
+
+  test("/btw before the first task sends an effort the model takes; during a task it leaves the agent alone (#257)", async () => {
+    const { session, api } = make({ effort: "max", resume: { log: [{ type: "user", content: "earlier" }], id: "abc12345", created: 1 } });
+    api.listModels = async () => [{ id: "m1", efforts: ["low", "high"] }];
+    await session.models();
+    await session.aside("what was this?");
+    assert.equal(api.requests.at(-1).effort, "high");
+    // The lists change what the model takes while a task runs: its agent stays, as its turns are in there.
+    session.newSession();
+    const { sample } = api;
+    let release;
+    let asked;
+    const started = new Promise((resolve) => (asked = resolve));
+    api.sample = (req) => (asked(), new Promise((resolve) => (release = resolve)).then(() => sample(req)));
+    const run = session.stream("go");
+    await started;
+    const { agent } = session;
+    api.sample = sample;
+    session.forgetModels("openai", true);
+    api.listModels = async () => [{ id: "m1", efforts: ["low"] }];
+    await session.models();
+    await session.aside("and this?");
+    assert.equal(session.agent, agent);
+    release();
+    await run.result;
+    await session.aside("and now?");
+    assert.equal(api.requests.at(-1).effort, "low");
   });
 
   test("switching provider, or to a fresh one, keeps the notices waiting for the next turn (#202)", async () => {
