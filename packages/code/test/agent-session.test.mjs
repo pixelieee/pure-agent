@@ -168,6 +168,40 @@ describe("AgentSession", () => {
     assert.throws(() => session.switchModel("keyed/x"), /needs NOT_SET_KEY/);
   });
 
+  test("a session learns the model's window by itself, so that it compacts in every mode", async () => {
+    const file = path.join(tmp(), "models.json");
+    let asked = 0;
+    const api = fakeProvider();
+    const { sample } = api;
+    let input = 1_000;
+    api.sample = async (req) => ({ ...(await sample(req)), usage: { input_tokens: input, output_tokens: 1 } });
+    api.listModels = async () => (asked++, [{ id: "m1", contextWindow: 40_000 }]);
+    const run = async (s, text) => {
+      for await (const _ of s.stream(text));
+    };
+    const first = make({ api, modelCache: file }).session;
+    await run(first, "short");
+    assert.equal(asked, 0, "a short conversation needs no list");
+    input = 30_000;
+    await run(first, "one"); // asked for after its response
+    await run(first, "two");
+    assert.equal(asked, 1);
+    assert.deepEqual(
+      first.agent.log.filter((e) => e.type === "compaction").map((e) => e.trigger),
+      ["auto"],
+    );
+    // The next run has the list from the first request on.
+    const { session } = make({ api, modelCache: file });
+    await run(session, "one");
+    assert.ok(api.requests.at(-1).maxTokens < 40_000);
+    assert.equal(asked, 1);
+    // A model that the list does not have: asked for once, not at every task.
+    session.switchModel("m2");
+    await run(session, "two");
+    await run(session, "three");
+    assert.equal(asked, 2);
+  });
+
   test("a session-only provider's models stay in memory until setup is saved (#228)", async () => {
     const file = path.join(tmp(), "models.json");
     const api = { ...fakeProvider(), listModels: async () => [{ id: "private-model" }] };

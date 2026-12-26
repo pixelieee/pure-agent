@@ -240,7 +240,7 @@ It takes one model request, and prints the size before and after (`compacted · 
 you send meanwhile wait for it. The session file keeps everything; `/resume` and `pure -c` go on from the
 summary. A `PreCompact` hook can add instructions or refuse ([Hooks](hooks.md)).
 
-pure also compacts on its own, in two cases. When the model list gives the context window, it compacts before
+pure also compacts on its own, in every mode and in a swarm's workers, in two cases. When the model list gives the context window, it compacts before
 a request once the conversation passes the window less a reserve (16,384 tokens or 15% of the window, whichever
 is more; the `compaction` setting in [Configuration](configuration.md) changes it or turns it off). And when a
 request no longer fits, it compacts once and sends it again. The transcript shows `Compacting the conversation`
