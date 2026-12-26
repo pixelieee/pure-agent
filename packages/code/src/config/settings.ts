@@ -7,6 +7,7 @@ import path from "node:path";
 import { isBuiltin, type CustomProviders } from "@pure-agent/ai";
 import { readText } from "../common/read-text.js";
 import { replaceFile } from "../common/replace-file.js";
+import { inRepo } from "../common/repo-root.js";
 
 /** Presets are named after the package whose layer they run: @pure-agent/core, @pure-agent/code. */
 export const PRESETS = ["core", "code"] as const;
@@ -213,6 +214,13 @@ export function readConfigs(home: string, cwd: string, warn: (msg: string) => vo
     warn(`${projectConfigFile(cwd)}: "mode" can only be stricter than yours (${mine}), ignored`);
     delete project.mode;
   }
+  if (project.skills?.paths) {
+    const [ours, others] = [[] as string[], [] as string[]];
+    for (const p of project.skills.paths) (inRepo(cwd, p) ? ours : others).push(p);
+    for (const p of others)
+      warn(`${projectConfigFile(cwd)}: "skills.paths" can only name directories of the repository: ${JSON.stringify(p)} is ignored`);
+    project.skills = { ...project.skills, paths: ours };
+  }
   delete project.notes; // about providers of its own, which do not count
   if (project.provider) {
     project.notes = { providerFile: projectConfigFile(cwd) };
@@ -222,9 +230,9 @@ export function readConfigs(home: string, cwd: string, warn: (msg: string) => vo
   return { user, project };
 }
 
-/** The settings in effect: the project's over the user's, but both files' `skills.paths`, the project's first. */
+/** The settings in effect: the project's over the user's, but both files' `skills.paths`, the user's first. */
 export function mergeConfigs({ user, project }: { user: PureConfig; project: PureConfig }): PureConfig {
-  const paths = [...new Set([...(project.skills?.paths ?? []), ...(user.skills?.paths ?? [])])];
+  const paths = [...new Set([...(user.skills?.paths ?? []), ...(project.skills?.paths ?? [])])];
   const notes = { ...user.notes, ...project.notes };
   return { ...user, ...project, ...(paths.length ? { skills: { paths } } : {}), ...(Object.keys(notes).length ? { notes } : {}) };
 }
