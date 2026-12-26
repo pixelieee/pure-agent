@@ -78,14 +78,29 @@ export function turnStart(messages: readonly Message[]): number {
   return 0;
 }
 
-/** Tool arguments as an object. Unparseable JSON is kept as a string field, so validation explains it. */
+/** The one field of the input of a call whose arguments were not valid JSON: their text. */
+const NOT_JSON = "invalid_json_arguments";
+
+/** Tool arguments as an object. Text that is not JSON is kept in a field of its own (see brokenArguments). */
 export function parseArgs(args: string): unknown {
   if (!args.trim()) return {};
   try {
     const v = JSON.parse(args);
     return v && typeof v === "object" && !Array.isArray(v) ? v : { arguments: v };
   } catch {
-    return { invalid_json_arguments: args };
+    return { [NOT_JSON]: args };
+  }
+}
+
+/** Why the arguments of a call are not valid JSON, in the parser's words; undefined when they are. */
+export function brokenArguments(input: unknown): string | undefined {
+  const text = (input as Record<string, unknown> | null | undefined)?.[NOT_JSON];
+  if (typeof text !== "string" || Object.keys(input as object).length !== 1) return undefined;
+  try {
+    JSON.parse(text);
+    return undefined;
+  } catch (err) {
+    return (err as Error).message;
   }
 }
 
