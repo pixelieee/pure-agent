@@ -48,8 +48,10 @@ pure: /home/me/proj/.pure/config.json: unknown setting "foo", ignored
 ```
 
 Settings files never hold keys. `/model`, `/effort` and the first-run setup write the user file (mode 0600,
-in a directory with mode 0700 on Linux and macOS); they keep the fields they do not change. pure never
-writes the project file.
+in a directory with mode 0700 on Linux and macOS), as does `save_settings` of
+[`--rpc`](json-and-rpc.md#requests); they keep the fields they do not change. A user file that does not hold a
+JSON object is never written over: pure says so and saves nothing until you fix or move it. pure never writes
+the project file.
 
 A saved `provider` of `openai` or `openai-compatible` counts only while that provider's key is
 set, so a key given for one session in the setup does not leave a broken default behind.

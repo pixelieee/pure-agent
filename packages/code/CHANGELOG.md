@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own
+  beside it, and `save_settings` changes single fields of `~/.pure/config.json`. It takes only values that pure starts with.
 - `--rpc` clients can approve a call for good, as "Yes, always" in the TUI does: `approve` takes `always`, and
   `approval_request` says what it would cover.
 - `--rpc`: a mode that is `set` also decides about the calls that wait for an answer.
@@ -78,6 +80,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
+  its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
+- Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.

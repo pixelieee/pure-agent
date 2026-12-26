@@ -8,6 +8,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { commandHook, HOOK_EVENTS, type CommandHookSpec, type Hook, type HookEvent } from "@pure-agent/core";
+import { readText } from "../common/read-text.js";
 import { scriptsOf } from "./hook-scripts.js";
 
 export { scriptsOf };
@@ -112,7 +113,7 @@ export function parseHooks(raw: unknown, source: HookSource, file: string, warn:
 function readHooks(file: string, source: HookSource, warn: (msg: string) => void): HookDef[] {
   let raw: unknown;
   try {
-    raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    raw = JSON.parse(readText(file));
   } catch {
     return []; // missing; a file that isn't JSON is reported by the settings loader (or not ours: .claude)
   }

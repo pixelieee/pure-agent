@@ -61,6 +61,7 @@ import { COMMANDS, findCommand, type CommandOutput, type CommandUI } from "../..
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import type { ProviderSetup } from "../../config/configure-provider.js";
 import { envHelp } from "../../config/credentials.js";
+import { thinkingView } from "../../config/settings.js";
 import { Approvals } from "../approvals.js";
 import { taskIn } from "../permission-mode.js";
 import { BtwPanel, type SideAnswer } from "./btw-panel.js";
@@ -197,12 +198,6 @@ const VIEW_NAMES: Record<string, keyof ViewSettings> = {
   colors: "scheme",
   scheme: "scheme",
 };
-
-/** A /view thinking value or PURE_THINKING value; `show` is the old name for full. */
-export function thinkingView(v: string | undefined): ThinkingView | undefined {
-  const name = v?.trim().toLowerCase() === "show" ? "full" : v?.trim().toLowerCase();
-  return THINKING_VIEWS.find((x) => x === name);
-}
 
 /**
  * The status line's context share: the part of the window in use, "~" while it is an estimate, yellow from 20,000

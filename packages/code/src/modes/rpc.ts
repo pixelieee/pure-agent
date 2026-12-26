@@ -6,7 +6,7 @@
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}
 //     state, set, models, sessions, open, rename, name, reset, providers, setup, aside,
-//     steer_worker, stop_worker: requests with one reply each (rpc-requests.ts)
+//     steer_worker, stop_worker, settings, save_settings: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, and {"type":"error","message"}.
 import type { ContentBlock } from "@pure-agent/ai";
@@ -18,7 +18,8 @@ import { jsonOutput } from "./json.js";
 import { LateMessages } from "./late-messages.js";
 import { taskIn } from "./permission-mode.js";
 import { contentOf } from "./rpc-content.js";
-import { requestOf, type RpcMessage, stateOf } from "./rpc-requests.js";
+import type { RpcMessage } from "./rpc-message.js";
+import { requestOf, stateOf } from "./rpc-requests.js";
 import { runTask } from "./task.js";
 
 const CLOSED = "The client closed its input.";

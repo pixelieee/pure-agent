@@ -169,6 +169,8 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"reset"}` | `state`; none without a `req` | `busy` |
 | `{"type":"providers"}` | `providers` | Yes |
 | `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
+| `{"type":"settings"}` | `settings` | Yes |
+| `{"type":"save_settings","settings":{"mode":"plan","swarm.workers":8}}` | `settings` | Yes |
 
 ```json
 {"type":"state","req":1}
@@ -266,6 +268,34 @@ same `req`. The events of a task, and its failure, do not.
   on, less what [Keys and logs](permissions-and-security.md#keys-and-logs) says is taken out. For an
   `anthropic` endpoint that can't be reached, the error names its host. What was saved is said on stderr. The next start
   may still use something else: a key in the environment, `PURE_PROVIDER` and a project's own settings win.
+- **`settings`.** Your [settings](configuration.md#settings-files), read anew. For each field, `value` is what the next pure
+  started in this directory uses, with this environment and no flags. This process keeps what it started with: `state` has
+  its model, effort and mode, and `set` changes them.
+
+  ```json
+  {"type":"settings","file":"/home/me/.pure/config.json","projectFile":"/home/me/project/.pure/config.json","settings":{"effort":{"value":"low","source":"environment","variable":"PURE_EFFORT","user":"max"},"mode":{"value":"plan","source":"user","user":"plan"},"swarm.tokens":{"value":null,"source":"default"}},"problems":[]}
+  ```
+
+  - The fields are `provider`, `model`, `effort`, `mode`, `thinking`, `toolOutput`, `compaction.auto`,
+    `compaction.reserveTokens`, `repeatGuard`, `protectedPaths`, `shell`, `swarm.workers` and `swarm.tokens`; the example
+    shows three.
+  - `source` is `user`, `project`, `environment` (`variable` names it) or `default`. `user` is what your file says, also when
+    something else wins; it is left out when your file says nothing.
+  - `value` is `null` for a `provider` and `model` when none is set up, for `swarm.tokens` without a limit, and for
+    `compaction.reserveTokens` when it goes by the window.
+  - `problems` lists what is wrong in the two files, as pure says on stderr when it starts, and the values at which the next
+    pure would stop, such as a model whose provider has no key. Keys and base URLs are never in the
+    reply; `providers` says which are set.
+  - `mode` is where the TUI starts. `--rpc` starts in `ask` all the same, so that no file makes it run more unasked: a client
+    that wants your default sends it with `set`. With `"source":"project"` it comes with the repository, which may say `auto`:
+    show it before you use it, or use `user`.
+- **`save_settings`.** Change fields of `~/.pure/config.json`, by the names above; the reply is `settings` after it. All other
+  fields stay, also those that pure does not know. Values are checked as in the file, and when one is refused, none is saved.
+  - `null` removes a field, which puts its default back. `"repeatGuard":false` turns the guard off, `null` on again.
+  - Another `provider` needs its `model` in the same message, or `"model":null` for the provider's default.
+  - What the next pure would stop at is refused, such as a `provider` without its endpoint, or an unknown `effort`.
+  - `shell` is the full path of a file that exists, or a name that is looked for on `PATH`.
+  - A file that does not hold a JSON object is left as it is, and the reply is an `error`.
 
 ### Output
 
@@ -283,6 +313,7 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `no provider is set up` | `prompt` with no provider to use (see `needsSetup` above) |
 | `nothing is running` | `steer`, `approve`, `answer`, `interrupt`, or `aside` with `steer`, with no task running |
 | `busy` | `set` with `model` or `effort`, `open`, `reset` or `setup` while a task runs |
+| `bad value for "<field>"` | `save_settings` with a value that the settings file does not take |
 | `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |
 | `unknown type: <type>` | Anything else |
 
