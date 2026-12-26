@@ -17,6 +17,7 @@ export type TaskEnd = { stop: StopReason; result: string; structured?: unknown; 
 export async function runTask(ctx: ModeContext, task: Content, out: TaskOutput, start = (): Run => ctx.session.stream(task)): Promise<TaskEnd> {
   let result: RunResult;
   let saved: boolean;
+  ctx.agents.offer();
   try {
     const run = (ctx.current = start());
     for await (const env of run) out.event(env);
