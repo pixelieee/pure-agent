@@ -67,6 +67,9 @@ describe("plan mode's commands", () => {
     for (const matcher of [undefined, "*", ".*", "shell", "read|shell", "edit|write", "mcp__x__read"])
       assert.equal(hook(matcher)?.("ls"), true, matcher);
     assert.equal(hook("read", "PostToolUse")("ls"), true);
+    const projects = (matcher) => checkFor(cwd, { hooks: [{ source: "project", event: "PreToolUse", matcher, command: "x" }] });
+    for (const matcher of ["read", "mcp__.*"]) assert.equal(projects(matcher), undefined, `the project's ${matcher}, which is not run`);
+    for (const matcher of ["*", ".*", "read|shell", "edit|write"]) assert.equal(projects(matcher)?.("ls"), true, `the project's ${matcher}`);
   });
 
   test("rg and grep do not run when a variable adds options to them", (t) => {

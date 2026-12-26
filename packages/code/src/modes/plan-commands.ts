@@ -10,10 +10,12 @@ const READ_TOOLS = ["read", "grep", "glob", "ls"];
 /** Variables of `rg` and older `grep` that add options to every command. */
 const ADD_OPTIONS = ["RIPGREP_CONFIG_PATH", "GREP_OPTIONS"];
 
-/** Whether a hook looks at calls that read files, but not at commands. */
-function guardsReadsOnly({ event, matcher }: HookDef): boolean {
-  if (event !== "PreToolUse" || !matcher || matcher === "*") return false;
-  const names = new RegExp(`^(?:${/^[\w.-]+(\|[\w.-]+)*$/.test(matcher) ? matcher.replaceAll(".", "\\.") : matcher})$`);
+/** Whether a hook looks at calls that read files, but not at commands. A regular expression of the project's is not run: it may. */
+function guardsReadsOnly({ source, event, matcher }: HookDef): boolean {
+  if (event !== "PreToolUse" || !matcher || matcher === "*" || matcher === ".*") return false;
+  const list = /^[\w.-]+(\|[\w.-]+)*$/.test(matcher);
+  if (!list && source === "project") return true;
+  const names = new RegExp(`^(?:${list ? matcher.replaceAll(".", "\\.") : matcher})$`);
   return READ_TOOLS.some((tool) => names.test(tool)) && !names.test("shell");
 }
 
