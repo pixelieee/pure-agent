@@ -69,8 +69,10 @@ packages/code/src/
 ├─ common/            terminal-text.ts (colours, control characters made visible), json-lines.ts,
 │                     replace-file.ts (a file is written whole or not at all)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
-│                     endpoint.ts, providers.ts (picking a provider), hooks.ts, mcp.ts, skills.ts, paths.ts
-├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts, model-cache.ts,
+│                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
+│                     hooks.ts, mcp.ts, skills.ts, paths.ts
+├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
+│                     model-cache.ts, setup-provider.ts (switching to a provider once it is set up),
 │                     agents.ts (the `agent` tool), ask-user.ts, review.ts (/review), protected-paths.ts and
 │                     repeat-guard.ts (built-in hooks), swarm.ts (swarm mode: workers and limits), worker.ts
 │                     (one worker process), swarm-tools.ts (the lead's tools)
@@ -82,8 +84,8 @@ packages/code/src/
    │                  swarm-table.ts: what each worker used
    ├─ permission-mode.ts  what each permission mode runs, asks or refuses (TUI and --rpc)
    ├─ interactive/    index.ts (start screen, TUI host, plain line prompt), app.ts (the TUI: state, keys,
-   │                  run lifecycle, drawing), keymap.ts, setup.ts (first run), provider-form.ts and
-   │                  configure-provider.ts (/provider), btw-panel.ts, banner.ts (start card),
+   │                  run lifecycle, drawing), keymap.ts, setup.ts (first run), provider-form.ts
+   │                  (/provider), btw-panel.ts, banner.ts (start card),
    │                  lines.ts and menu.ts (the readline prompt and its slash menu)
    ├─ print.ts        `pure "task"`: human-readable output, no TUI
    ├─ json.ts         `pure --json`: one event per line

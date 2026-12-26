@@ -436,6 +436,7 @@ const ctx: ModeContext = (context = {
   permissionMode: "ask",
   compat,
   credentials,
+  typed: new Set(),
   current: null,
   interactive: false,
   // Write/exec calls --allow doesn't cover: asked on the line prompt in a terminal (below), denied without one.

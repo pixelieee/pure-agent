@@ -42,6 +42,8 @@ export interface ModeContext {
   compat: boolean;
   /** Where Anthropic credentials come from, checked once at startup; null when there are none. */
   credentials: string | null;
+  /** The key and endpoint variables typed in this process (see ProviderContext in config/configure-provider.ts). */
+  typed: Set<string>;
   /** The task that is running, for Ctrl+C and the RPC protocol. */
   current: Run | null;
   /** SIGTERM arrived: the task was interrupted to exit (with 143). */
@@ -65,6 +67,10 @@ export interface ModeContext {
   /** MCP servers: what is declared and approved, and the live connections. */
   mcp: { set: McpSet; hub: McpHub };
 }
+
+/** No provider is set up: Anthropic is what is left when there is none, and it has no credentials either. */
+export const needsSetup = (ctx: Pick<ModeContext, "session" | "credentials" | "env">): boolean =>
+  ctx.session.providerName === "anthropic" && !ctx.credentials && !ctx.env.ANTHROPIC_API_KEY;
 
 /** One JSON object per line on stdout. */
 export const emit = (obj: object): void => void process.stdout.write(jsonLine(obj));

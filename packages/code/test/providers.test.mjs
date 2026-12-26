@@ -9,8 +9,9 @@ import { describe, test } from "node:test";
 import { stubServer } from "../../../test/helpers.mjs";
 import { loadCredentials } from "../dist/config/credentials.js";
 import { readConfig, userConfigFile } from "../dist/config/settings.js";
-import { providerKeyEnv } from "../dist/modes/interactive/configure-provider.js";
-import { applyProviderSetup, applySessionModel } from "../dist/modes/interactive/index.js";
+import { providerKeyEnv } from "../dist/config/configure-provider.js";
+import { applySessionModel } from "../dist/modes/interactive/index.js";
+import { applyProviderSetup } from "../dist/session/setup-provider.js";
 
 // Children read settings from PURE_HOME: an empty one keeps the user's own config out of the tests.
 process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "pure-home-"));

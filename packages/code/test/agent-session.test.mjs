@@ -7,7 +7,7 @@ import { describe, test } from "node:test";
 import { fromJSONL } from "@pure-agent/core";
 import { stubServer } from "../../../test/helpers.mjs";
 import { runCommand } from "../dist/commands/index.js";
-import { applyProviderSetup } from "../dist/modes/interactive/index.js";
+import { applyProviderSetup, useProvider } from "../dist/session/setup-provider.js";
 import { runJson } from "../dist/modes/json.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { SessionStore } from "../dist/session/store.js";
@@ -745,7 +745,6 @@ describe("AgentSession", () => {
 
   test("updating the current provider with no default model rebuilds its client before /model switches (#227)", async () => {
     const { createProvider } = await import("@pure-agent/ai");
-    const { useProviderFor } = await import("../dist/modes/interactive/index.js");
     const chunk = (d, extra = {}) => ({ id: "c", object: "chat.completion.chunk", model: "m2", choices: [{ index: 0, delta: d, ...extra }] });
     const oldStub = await stubServer(() => ({ sse: [chunk({ content: "from old" }), chunk({}, { finish_reason: "stop" }), "[DONE]"] }));
     const newStub = await stubServer(() => ({ sse: [chunk({ content: "from new" }), chunk({}, { finish_reason: "stop" }), "[DONE]"] }));
@@ -758,8 +757,7 @@ describe("AgentSession", () => {
         providers,
       });
       session.providers.relay = { api: "chat", baseURL: newStub.url };
-      const out = { print: () => {}, note: () => {} };
-      const res = useProviderFor({ session }, out, "relay");
+      const res = useProvider(session, "relay");
       assert.equal(res.pick, true);
       // Subsequent non-fresh /model relay/m2 must hit the new baseURL, not reuse the old client.
       session.switchModel("relay/m2");
