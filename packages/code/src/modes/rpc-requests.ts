@@ -12,6 +12,7 @@ import { pureHome } from "../config/paths.js";
 import type { ModelEntry } from "../session/model-cache.js";
 import { applyProviderSetup, useProvider } from "../session/setup-provider.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
+import type { Swarm } from "../session/swarm.js";
 import { type ModeContext, needsSetup } from "./context.js";
 import type { LateMessages } from "./late-messages.js";
 import { SAFE_MODES } from "./permission-mode.js";
@@ -66,6 +67,7 @@ function stateOf(ctx: ModeContext) {
     title: session.title,
     cwd: session.agent.executor.cwd,
     running: ctx.current !== null,
+    swarm: session.swarm !== undefined,
     stats: session.stats(),
     contextWindow: model?.contextWindow ?? null,
   };
@@ -137,29 +139,43 @@ function setupOf(ctx: ModeContext, msg: RpcMessage): ProviderSetup {
   return { name, builtin, save: msg.save, key, model, baseURL, ...(there ? {} : { api: api as CustomProvider["api"] | undefined }) };
 }
 
+function swarmOf({ session }: ModeContext): Swarm {
+  if (!session.swarm) throw new Error("swarm mode is off");
+  return session.swarm;
+}
+
+/** A worker as it is now. */
+const workerLine = (swarm: Swarm, name: string) => ({ type: "worker", ...swarm.list().find((w) => w.name === name)! });
+
 const REQUESTS: Record<string, RpcRequest> = {
   state: { run: stateOf },
 
   // For this process only: the user's settings keep their defaults. A mode decides about each call that is checked
   // after it; core checks the calls of a model turn together, so those let through before still run.
   set: {
-    run(ctx, msg) {
+    async run(ctx, msg) {
       const model = modelId(msg);
       const effort = optional(msg, "effort");
       const wanted = optional(msg, "mode");
-      if (model === undefined && effort === undefined && wanted === undefined) throw new Error('set needs "model", "effort" or "mode"');
+      const { swarm } = msg;
+      if (model === undefined && effort === undefined && wanted === undefined && swarm === undefined)
+        throw new Error('set needs "model", "effort", "mode" or "swarm"');
       // All checked before anything changes; switchModel throws before it does.
       if (effort !== undefined && !EFFORT_LEVELS.includes(effort as Effort)) throw new Error(`effort is one of ${EFFORT_LEVELS.join(", ")}`);
       if (model !== undefined && !splitModel(model, ctx.session.providers).model) throw new Error(`"model" needs an id after "${model}"`);
       const mode = SAFE_MODES.find((m) => m === wanted);
       if (wanted !== undefined && !mode) throw new Error(`mode is one of ${SAFE_MODES.join(", ")}`);
-      if (model !== undefined || effort !== undefined) idle(ctx);
+      if (swarm !== undefined && typeof swarm !== "boolean") throw new Error('"swarm" is true or false');
+      if (swarm && !ctx.session.canSwarm) throw new Error("this session has no swarm mode");
+      if (model !== undefined || effort !== undefined || swarm !== undefined) idle(ctx);
       if (model !== undefined) ctx.session.switchModel(model);
       if (effort !== undefined) ctx.session.setEffort(effort as Effort);
       if (mode) {
         ctx.permissionMode = mode;
         ctx.bypass.on = false; // no mode of --rpc is yolo: after --yolo, protected paths are protected again
       }
+      if (swarm) ctx.session.startSwarm();
+      else if (swarm === false) await ctx.session.stopSwarm();
       return stateOf(ctx);
     },
   },
@@ -262,6 +278,24 @@ const REQUESTS: Record<string, RpcRequest> = {
       const { session } = ctx;
       if (session.id === null || !session.rename(title)) throw new Error("this conversation is not a saved session, so it has no title");
       return stateOf(ctx);
+    },
+  },
+
+  // The user steps in with one worker of the swarm: a message to it while it works, or its end.
+  steer_worker: {
+    run(ctx, msg) {
+      const [swarm, name] = [swarmOf(ctx), required(msg, "name")];
+      swarm.tell(name, required(msg, "content"));
+      return workerLine(swarm, name);
+    },
+  },
+
+  stop_worker: {
+    slow: true, // until its process has exited
+    async run(ctx, msg) {
+      const [swarm, name] = [swarmOf(ctx), required(msg, "name")];
+      await swarm.stopWorker(name, true);
+      return workerLine(swarm, name);
     },
   },
 

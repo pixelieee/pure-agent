@@ -47,7 +47,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `notice` | Durable | `content`, `source?` | Context the harness added for the model before its next turn |
 | `retry` | Durable | `reason`, `time` | A request failed and is being sent again. In the saved session too, with the time (ms since the epoch); the model never sees it |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
-| `subagent_start` | Live | `path`, `depth` | A [sub-agent](subagents.md) started; its events follow with `agent` set to `path` |
+| `subagent_start` | Live | `path`, `depth`, `role` | A [sub-agent](subagents.md) or a swarm's worker started; its events follow with `agent` set to `path`. `role` is the agent it runs as: `general`, `explore` or one of your own |
 | `subagent_end` | Live | `path`, `stopReason`, `usage`, `error` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`). `stopReason` `"error"`: its run failed (`error` says why), and `usage` is what it spent before |
 | `failure` | Durable | `message`, `retryable`, `time` | The task failed, in place of `done`; the error line below follows. Kept in the saved session, so a failed task can be told apart from one still running |
 | `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
@@ -151,19 +151,21 @@ same `req`. The events of a task, and its failure, do not.
 | Message | Reply | While a task runs |
 |---|---|---|
 | `{"type":"state"}` | `state` | Yes |
-| `{"type":"set","model":"openai/gpt-6.3-astra","effort":"low","mode":"plan"}` | `state` | `mode` alone; else `busy` |
+| `{"type":"set","model":"openai/gpt-6.3-astra","effort":"low","mode":"plan","swarm":true}` | `state` | `mode` alone; else `busy` |
 | `{"type":"models"}` | `models` | Yes |
 | `{"type":"sessions"}` | `sessions` | Yes |
 | `{"type":"open","id":"3fa91c07"}` | `opened` | `busy` |
 | `{"type":"rename","title":"..."}` | `state` | Yes |
 | `{"type":"aside","content":"..."}` | `aside` | Yes; with `steer` only then |
+| `{"type":"steer_worker","name":"parser","content":"..."}` | `worker` | Yes |
+| `{"type":"stop_worker","name":"parser"}` | `worker` | Yes |
 | `{"type":"reset"}` | `state`; none without a `req` | `busy` |
 | `{"type":"providers"}` | `providers` | Yes |
 | `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
 
 ```json
 {"type":"state","req":1}
-{"type":"state","provider":"openai","model":"gpt-6.3-astra","effort":"high","mode":"ask","session":"3fa91c07","title":"add a retry","cwd":"/home/me/project","running":false,"stats":{"tasks":1,"turns":4,"input":18240,"output":911,"cacheRead":12800,"context":5120},"contextWindow":400000,"req":1}
+{"type":"state","provider":"openai","model":"gpt-6.3-astra","effort":"high","mode":"ask","session":"3fa91c07","title":"add a retry","cwd":"/home/me/project","running":false,"swarm":false,"stats":{"tasks":1,"turns":4,"input":18240,"output":911,"cacheRead":12800,"context":5120},"contextWindow":400000,"req":1}
 ```
 
 - **`state`.** `title` is the session's name or its first prompt, and `""` before there is one. `stats` counts the
@@ -171,7 +173,7 @@ same `req`. The events of a task, and its failure, do not.
   request and its answer. `contextWindow` is `null` while it is not known: it comes from the model lists, which are read
   for `models`. `effort` is the level the next task sends; in Anthropic-compatible mode (`--compat`) it is kept but not
   sent.
-- **`set`.** Give at least one of the three. It holds for this process only: your settings keep their defaults. When one
+- **`set`.** Give at least one of the four. It holds for this process only: your settings keep their defaults. When one
   is refused, none changes.
   - `model` is `<provider>/<id>`, or an id of the current provider, from the next task. `effort` too counts from the next
     task; a level the model does not take becomes the nearest one it does, as far as the lists read for `models` say what
@@ -182,6 +184,9 @@ same `req`. The events of a task, and its failure, do not.
     answer. The mode stays after `open` and `reset`. `--rpc` starts in `ask`, whatever the `mode` setting says. `yolo`
     cannot be set; after `--yolo`, setting any mode puts the protected paths back. What `--allow` covers runs in every mode.
     In `plan` mode the `content` of a task's `user` event is a list of text blocks, with a note about the mode as the last.
+  - `swarm` turns [swarm mode](subagents.md#swarm-mode) on, as `/swarm` does, or off, from the next task; the agent is told.
+    Off, it has its own tools again, and a saved conversation keeps its workers' for the next time swarm mode is on. A
+    `reset` or an `open` turns it off too; `state` says how it is.
 - **`models`.** `{"type":"models","models":[{"provider","id","name","contextWindow","efforts"}]}`: the models of the current
   provider, of OpenAI, and of your own providers whose keys are set. `name`, `contextWindow` and `efforts` are left out
   when the provider does not give them; `efforts` is `[]` for a model without an effort setting. The lists of the last run
@@ -208,6 +213,12 @@ same `req`. The events of a task, and its failure, do not.
     message starts a new one. If there is no answer, the reply is an `error`, and the task gets the message all the same.
     Several such messages reach the task in the order in which you sent them. After an `interrupt`, `open` or `reset`,
     what was sent before goes to no task: the reply still comes, with `"steered":false` instead of `true`.
+- **`steer_worker`, `stop_worker`.** Step in with one worker of a [swarm](subagents.md#swarm-mode), by its name. A message reaches
+  a worker at its next step; one that is not working takes none: ask the agent to go on with it. A worker that is stopped
+  keeps its conversation, and the agent is told that the user stopped it; the reply comes when its process has ended,
+  and other messages are read meanwhile. The reply is the worker as it is then:
+  `{"type":"worker","name","role","state","tasks","turns","usage"}`, with the tool it called last as `doing` while it
+  works. `state` is `working`, `done`, `stopped` or `failed`.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
 - **`providers`.** `{"type":"providers","providers":[{"name","configured","baseURLSet"}]}`: `openai`, `anthropic` and your own

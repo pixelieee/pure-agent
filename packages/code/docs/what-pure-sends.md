@@ -343,7 +343,7 @@ prompt is added to its system prompt, and its first message is the `task` the le
 instruction files. When a worker's task ends, the lead gets a `swarm` notice: `Worker <name> finished (<n> turns).
 Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`
 or `<report` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
-`failed: <error>` or `stopped before it finished (<reason>)`; `It did not read your last message.` is added when so.
+`was stopped by the user` (`stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`; `It did not read your last message.` is added when so.
 
 When a conversation that had a swarm goes on without `--swarm`, the model gets one more `swarm` notice:
 

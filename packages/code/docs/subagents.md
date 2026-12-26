@@ -53,7 +53,8 @@ path in `agent`, between `subagent_start` and `subagent_end`.
 ## Swarm mode
 
 In swarm mode the main agent leads and gives parts of the task to workers that run beside it. You turn it on, with
-`/swarm <task>` or `pure --swarm "<task>"`; the model never does.
+`/swarm <task>` or `pure --swarm "<task>"`, or as a client of `--rpc` with
+[`set`](json-and-rpc.md#requests); the model never does.
 
 ```
 pure --swarm -y "fix the failing tests, one worker per module"
