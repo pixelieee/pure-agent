@@ -74,6 +74,19 @@ describe("--rpc reload_mcp", () => {
     }
   });
 
+  test("a server that still runs after another pure took its approval back is shown so, until a reload closes it", async () => {
+    const { cwd, env, theirs } = place();
+    declare(theirs, { fx: server });
+    const [one, other] = [await client(["-C", cwd], env), await client(["-C", cwd], env)];
+    const { id } = row(await one.ask({ type: "mcp" }), "fx");
+    assert.equal(row(await one.ask({ type: "approve_mcp", ids: [id] }), "fx").state, "ready");
+    await other.ask({ type: "revoke_mcp", ids: [id] });
+    assert.equal(row(await one.ask({ type: "mcp" }), "fx").state, "ready");
+    assert.equal(row(await one.ask({ type: "reload_mcp" }), "fx").state, "pending");
+    await one.close();
+    await other.close();
+  });
+
   test('an "always" for a tool does not go over to the server that takes the place of its own', async () => {
     const { cwd, env, mine } = place();
     declare(mine, { fx: server });

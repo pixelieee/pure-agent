@@ -85,10 +85,13 @@ export function applyMcp({ mcp, forgetTools }: Pick<ModeContext, "mcp" | "forget
 export const notStarted = (name: string, status: Exclude<McpStatus, "starts">): string =>
   status === "off" ? `the MCP server ${name} is turned off` : `the MCP server ${name} waits for approval`;
 
-/** How a declared MCP server is: `pending` waits for the user's approval, and `off` is not started. */
+/**
+ * How a declared MCP server is: `pending` waits for the user's approval, and `off` is not started. One that still runs here after
+ * another pure took its approval back is as it is: only a reload closes it.
+ */
 export function mcpState({ set, hub }: ModeContext["mcp"], def: McpDef): Exclude<McpState, "disabled"> | "pending" | "off" {
   const status = set.status(def);
-  if (status !== "starts") return status;
   const state = hub.status().find((s) => s.name === def.name)?.state ?? "disabled";
+  if (status === "off" || (status === "pending" && !["connecting", "ready", "disconnected"].includes(state))) return status;
   return state === "disabled" ? "off" : state; // approved by another pure after this one started
 }

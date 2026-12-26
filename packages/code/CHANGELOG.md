@@ -60,6 +60,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- With `--trust-hooks`, a swarm's workers run the project's hooks that the lead trusts as they are when the worker starts.
+- On Windows an approval holds for the directory in whatever case its path is written.
 - With `--trust-project-mcp`, a swarm's workers start the project's servers that the lead trusts, no longer whatever `.mcp.json`
   has when they start.
 - An MCP server over HTTP that has restarted goes on working: pure opens a new session when the old one is refused. One that
