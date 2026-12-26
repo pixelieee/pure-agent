@@ -226,7 +226,8 @@ export function replay(log: readonly LogEvent[], turns = 10, ends = false): { ty
         else if (b.type === "tool_use") out.push({ type: "tool_call", id: b.id, name: b.name, input: b.input });
       }
       out.push(e);
-    } else if (e.type === "done" || e.type === "failure" ? ends : e.type !== "retry") out.push({ ...e });
+    } else if (e.type === "partial_response") out.push({ type: "text", delta: e.text }, { ...e });
+    else if (e.type === "done" || e.type === "failure" ? ends : e.type !== "retry") out.push({ ...e });
   }
   return out;
 }

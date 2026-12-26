@@ -12,7 +12,7 @@ import { pause, TurnRetries } from "./retry.js";
 import type { Runtime } from "./runtime.js";
 import type { ToolRunner } from "./tool-runner.js";
 import type { Content, LogEvent, ModelMessage, RunResult, StopReason, Usage } from "./types.js";
-import { emptyUsage, usageOf } from "./usage.js";
+import { addUsage, emptyUsage, usageOf } from "./usage.js";
 
 /** The tool a run with `output` ends with. */
 export const STRUCTURED_OUTPUT = "structured_output";
@@ -69,9 +69,7 @@ export class Loop {
   async run(input: Content, rt: Runtime): Promise<RunResult> {
     const { state } = this.host;
     const usage = emptyUsage();
-    const add = (u: Usage) => {
-      for (const k of Object.keys(usage) as (keyof Usage)[]) usage[k] += u[k];
-    };
+    const add = (u: Usage) => addUsage(u, usage);
     let result = "";
     let turns = 0;
     /** AgentOptions.output: the accepted value, invalid answers so far, and whether a text turn was reminded. */
@@ -103,6 +101,16 @@ export class Loop {
       };
       rt.record({ type: "done", ...r });
       return r.denied ? { ...r, denied: r.denied.map((d) => ({ ...d, id: rt.ids.of(d.id) })) } : r;
+    };
+    /** Stopped while an answer came in: what was already on screen stays in the conversation, as the next prompt may be about it. */
+    const stopMidAnswer = (): Promise<RunResult> => {
+      const text = rt.saying.trimEnd();
+      if (text) {
+        rt.record({ type: "partial_response", text });
+        const content = rt.timedOut ? "The time limit cut your answer off here." : "Your answer was interrupted here.";
+        rt.record({ type: "notice", content, source: "interrupt" });
+      }
+      return finish("interrupted");
     };
 
     // Session and prompt hooks: the top-level agent only. A refused prompt never reaches the model or the log.
@@ -170,7 +178,7 @@ export class Loop {
         retries = new TurnRetries();
         overflowed = false;
       } catch (err) {
-        if (rt.signal.aborted) return finish("interrupted");
+        if (rt.signal.aborted) return stopMidAnswer();
         // An endpoint that does not take tool_choice "none": the last turn goes without it (the notice still says so).
         if (wrapUp && !noChoice && (err as { status?: number }).status === 400 && !isContextOverflow(err)) {
           noChoice = true;
@@ -194,7 +202,7 @@ export class Loop {
           rt.record({ type: "retry", reason: err instanceof Error ? err.message : String(err), time: Date.now() });
           turns--;
           await pause(wait, rt.signal);
-          if (rt.signal.aborted) return finish("interrupted");
+          if (rt.signal.aborted) return finish("interrupted"); // that answer is given up already
           continue;
         }
         throw err;

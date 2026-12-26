@@ -42,4 +42,5 @@ export { findProgram, pathOnlyEnv, type ProgramOptions, resolveProgram } from ".
 export * from "./tools/index.js";
 export { globToRegExp, matchesGlob, pathOf, relPath, truncate, walk, type WalkSkips } from "./tools/util.js";
 export * from "./types.js";
+export { addUsage, emptyUsage, spentBy, usageOf } from "./usage.js";
 export { checkSchema, validate } from "./validate.js";
