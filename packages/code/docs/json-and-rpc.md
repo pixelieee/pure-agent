@@ -198,7 +198,7 @@ same `req`. The events of a task, and its failure, do not.
 ```
 
 - **`state`.** `title` is the session's name or its first prompt, and `""` before there is one. `stats` counts the
-  conversation: tasks, model turns, tokens (`input` includes cache reads and writes), and `context`, the size of the last
+  conversation: tasks, model turns, tokens (`input` includes cache reads and writes; the summaries of a compaction and the sub-agents of finished tasks count too), and `context`, the size of the last
   request and its answer. `contextWindow` is `null` while it is not known: it comes from the model lists, which are read
   for `models`. `effort` is the level the next task sends; in Anthropic-compatible mode (`--compat`) it is kept but not
   sent.
@@ -323,7 +323,7 @@ same `req`. The events of a task, and its failure, do not.
   - `null` removes a field, which puts its default back. `"repeatGuard":false` turns the guard off, `null` on again.
   - Another `provider` needs its `model` in the same message, or `"model":null` for the provider's default.
   - What the next pure would stop at is refused, such as a `provider` without its endpoint, or an unknown `effort`.
-  - `shell` is the full path of a file that exists, or a name that is looked for on `PATH`.
+  - `shell` is the full path of a program, on Windows also without its `.exe`, or the name of one on `PATH`. It has to be there.
   - A file that does not hold a JSON object is left as it is, and the reply is an `error`.
 - **`instructions`.** The [instruction files](instructions.md) as the next task will have them, in the order in which the model
   reads them:
