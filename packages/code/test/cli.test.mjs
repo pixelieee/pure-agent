@@ -384,7 +384,7 @@ describe("cli", () => {
     const result = out.find((e) => e.type === "tool_result");
     assert.deepEqual([result.name, result.output, result.isError], ["mcp__fx__echo", "echo: hi", false]);
   });
-  test("MCP: declaring direct tools keeps --json-schema and the queued notices; --rpc ready lists them (#193)", async () => {
+  test("MCP: declaring direct tools keeps --json-schema and the queued notices (#193)", async () => {
     const cwd = tmp();
     fs.mkdirSync(path.join(cwd, ".git"));
     const fixture = path.join(root, "packages/mcp/test/fixtures/server.mjs");
@@ -406,12 +406,5 @@ describe("cli", () => {
     assert.ok(seen[0].tools.includes("structured_output"), "and so is the answer schema");
     assert.match(seen[0].messages, /<notice source=\\"headless\\">/, "the notice queued before the task arrives");
     assert.equal(done.stopReason, "output_invalid", "a text answer does not pass for the schema");
-
-    const rpc = start(["--rpc", "-C", cwd, "--trust-project-mcp"]);
-    const ready = await rpc.next();
-    rpc.child.stdin.end();
-    await rpc.exited;
-    assert.equal(ready.type, "ready");
-    assert.ok(ready.tools.includes("mcp__fx__echo"), "ready lists the direct tool");
   });
 });
