@@ -72,8 +72,8 @@ the command line, `--json` or `--rpc`, pure waits for every server to connect or
 - Output over 20,000 characters is cut; the whole of it is saved under `~/.pure/mcp-output/`, and the model is
   told where. At most four images are kept per result.
 - A call that may have run is never sent again on its own. When a server drops or cannot be reached, its tools stay
-  listed and the next call reconnects. An HTTP server that has restarted refuses a call of the old session; pure then opens
-  a new one and sends that call there.
+  listed and the next call reconnects. An HTTP server that has restarted refuses a call of the old session; when it refuses
+  a ping there too, pure opens a new session and sends that call there.
 
 Sub-agents with a fixed tool list (`explore`, and agent files with `tools:`) get no MCP tools; `general` and
 agent files without `tools:` get the same ones as the main agent.

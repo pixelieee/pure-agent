@@ -13,6 +13,8 @@ interface Session {
   client: Client;
   transport: StdioClientTransport | StreamableHTTPClientTransport;
   calls: Set<Promise<unknown>>;
+  /** Whether the server has forgotten the session, while that is asked, and once it has. */
+  gone?: Promise<boolean>;
 }
 
 /** Where a server is: "disconnected" keeps its last tool list, and the next call reconnects. */
@@ -28,21 +30,44 @@ const GUARD_MS = 30_000;
 const BACKOFF_MS = [1000, 30_000] as const;
 const CALL_CAP_MS = 3_600_000;
 const CLOSE_MS = 5000;
+/** How long the server has to say whether it still knows a session. */
+const PING_MS = 10_000;
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /**
- * Whether an HTTP server refused a request because it does not know the session, as after a restart: 404 by the
- * specification, and 400 from servers built on the SDK's examples. It has not run the request.
+ * Whether an HTTP server may have refused a request because it does not know the session, as after a restart: 404 by the
+ * specification, and 400 from servers built on the SDK's examples. A tool that ran can fail in the same words.
  */
-const sessionGone = (err: unknown): boolean =>
+const maybeGone = (err: unknown): boolean =>
   err instanceof SdkHttpError && (err.status === 404 || (err.status === 400 && /session/i.test(err.message)));
 
 /** Whether fetch() itself failed: there was no connection, or it broke before an answer came. */
 const fetchFailed = (err: unknown): err is TypeError => err instanceof TypeError && /fetch failed|terminated/i.test(err.message);
 /** Failures to connect: the request was never sent. */
 const NOT_SENT = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"]);
-const causeOf = (err: Error): { code?: string; message?: string } => (err.cause ?? {}) as { code?: string; message?: string };
+
+/** Why fetch() failed, and whether the request can have been sent. A name with several addresses has an error for each. */
+function causeOf(err: Error): { why: string; sent: boolean } {
+  const cause = err.cause as (NodeJS.ErrnoException & { errors?: NodeJS.ErrnoException[] }) | undefined;
+  const all = cause?.errors?.length ? cause.errors : cause ? [cause] : [];
+  return {
+    why: cause?.message || all[0]?.message || err.message,
+    sent: !all.length || !all.every((e) => NOT_SENT.has(e.code ?? "") || e.syscall === "connect"),
+  };
+}
+
+const interrupted = () => new ToolError("Cancelled: the user interrupted.");
+
+/** Wait for `p`, but no longer than until `signal` aborts; `p` itself goes on. */
+function untilAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(interrupted());
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
+}
 
 /** Race `p` against `ms`; on timeout, `onTimeout` runs and the promise rejects. */
 function within<T>(p: Promise<T>, ms: number, what: string, onTimeout: () => void): Promise<T> {
@@ -239,12 +264,26 @@ export class Connection {
     if (this.state === "ready") this.set("disconnected");
   }
 
+  /** Whether the server does not know `session` any more: it refuses a ping there in the same way. Calls that ask together share one. */
+  private isGone(session: Session): Promise<boolean> {
+    session.gone ??= session.client.ping({ timeout: PING_MS }).then(
+      () => false,
+      (err) => maybeGone(err),
+    );
+    const { gone } = session;
+    void gone.then((yes) => {
+      if (!yes && session.gone === gone) session.gone = undefined; // it can go later
+    });
+    return gone;
+  }
+
   /**
    * Call a tool. A call that may have run is not sent again; one that the server refused because it does not know the
-   * session any more is, once, in a new session (`again`).
+   * session any more is, once, in a new session (`again`). An interrupt also ends the wait for a connection, which goes on
+   * for the next call.
    */
   async call(tool: string, args: Record<string, unknown>, signal: AbortSignal, again = true): Promise<CallResult> {
-    if (this.state !== "ready" || !this.client) await this.connect();
+    if (this.state !== "ready" || !this.client) await untilAbort(this.connect(), signal);
     this.ensureOpen();
     const session = this.session!;
     const { client, transport } = session;
@@ -257,20 +296,26 @@ export class Connection {
     try {
       return (await answer) as CallResult;
     } catch (err) {
-      if (signal.aborted) throw new ToolError("Cancelled: the user interrupted.");
+      if (signal.aborted) throw interrupted();
       if (err instanceof SdkError && err.code === SdkErrorCode.RequestTimeout)
         throw new ToolError(`The MCP server ${this.name} did not answer within ${callMs / 1000} s; the call was cancelled.`);
       if (err instanceof SdkError && (err.code === SdkErrorCode.ConnectionClosed || err.code === SdkErrorCode.NotConnected))
         throw new ToolError(`The MCP server ${this.name} disconnected during the call; it may or may not have run. Check before calling it again.`);
-      if (again && transport instanceof StreamableHTTPClientTransport && transport.sessionId && sessionGone(err)) {
+      if (
+        again &&
+        transport instanceof StreamableHTTPClientTransport &&
+        transport.sessionId &&
+        maybeGone(err) &&
+        (await untilAbort(this.isGone(session), signal))
+      ) {
         this.leave(session, message(err));
-        return this.call(tool, args, signal, false);
+        return await this.call(tool, args, signal, false);
       }
       if (fetchFailed(err)) {
-        const { code = "", message: cause = message(err) } = causeOf(err);
-        this.leave(session, cause);
-        const ran = NOT_SENT.has(code) ? "the call did not reach it" : "the call may or may not have run. Check before calling it again";
-        throw new ToolError(`The connection to the MCP server ${this.name} failed (${this.mask(cause)}); ${ran}. The next call connects again.`);
+        const { why, sent } = causeOf(err);
+        this.leave(session, why);
+        const ran = sent ? "the call may or may not have run. Check before calling it again" : "the call did not reach it";
+        throw new ToolError(`The connection to the MCP server ${this.name} failed (${this.mask(why)}); ${ran}. The next call connects again.`);
       }
       throw new ToolError(`The MCP server ${this.name} returned an error: ${this.mask(message(err))}`);
     } finally {
