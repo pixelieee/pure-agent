@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { describe, test } from "node:test";
 import { defaultSystemPrompt } from "@pure-agent/core";
 import { BUILTIN_AGENTS } from "../dist/session/agents.js";
-import { BTW_PROMPT } from "../dist/session/agent-session.js";
+import { BTW_PROMPT, repliedNote, REPLY_PROMPT } from "../dist/session/side-questions.js";
 import { HEADLESS_NOTICE } from "../dist/session/ask-user.js";
 import { REVIEW_PROMPT } from "../dist/session/review.js";
 import { SWARM_NOTICE, SWARM_OFF } from "../dist/session/swarm.js";
@@ -17,11 +17,13 @@ describe("what-pure-sends.md", () => {
     const base = defaultSystemPrompt({ cwd: "<cwd>", platform: "linux", shell: "<shell>" }).replace("POSIX", "<platform>");
     quoted(`\`\`\`text\n${base}\n\`\`\``, "the base system prompt");
   });
-  test("the headless notice and the sub-agent, /review and /btw prompts", () => {
+  test("the headless notice and the sub-agent, /review, /btw and reply prompts", () => {
     quoted(HEADLESS_NOTICE, "the headless notice");
     for (const a of BUILTIN_AGENTS) quoted(a.prompt, `the ${a.name} agent's prompt`);
     quoted(REVIEW_PROMPT, "the /review prompt");
     quoted(BTW_PROMPT, "the /btw prompt");
+    quoted(REPLY_PROMPT, "the prompt for an answer while a task runs");
+    quoted(repliedNote("<the answer>"), "the notice that a message was answered");
     quoted(SWARM_NOTICE, "the swarm mode notice");
     quoted(SWARM_OFF, "the notice that swarm mode is off");
   });

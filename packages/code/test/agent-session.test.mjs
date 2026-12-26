@@ -77,13 +77,13 @@ describe("AgentSession", () => {
     assert.equal(question.text, "what did I ask first?");
     assert.equal(JSON.stringify(side.messages.slice(0, -1)), JSON.stringify(session.agent.history));
     assert.equal(fs.readFileSync(file, "utf8"), saved, "the session file is unchanged");
-    assert.equal(session.asides.count, 1);
+    assert.equal(session.side.stats.count, 1);
     await runCommand(ctx, out, "btw", "");
     assert.deepEqual(
       lines.slice(1).map((l) => l.replace(/\x1b\[\d+m/g, "")),
       ["btw · what did I ask first?", "ok m1"],
     );
-    assert.equal(session.asides.count, 1, "a bare /btw shows the last answer without asking again");
+    assert.equal(session.side.stats.count, 1, "a bare /btw shows the last answer without asking again");
     const status = [];
     await runCommand(ctx, { print: (...l) => status.push(...l), note: () => {} }, "status", "");
     assert.match(status.join("\n").replace(/\x1b\[\d+m/g, ""), /btw\s+1 question · \d+ in · 1 out/);
@@ -380,7 +380,7 @@ describe("AgentSession", () => {
     await session.stream("another model").result;
     assert.deepEqual([session.effortUsed, api.requests.at(-1).effort], ["max", "max"], "the level asked for comes back");
     session.switchModel("small");
-    await session.aside("a side question before the next task");
+    await session.side.ask("a side question before the next task");
     assert.equal(api.requests.at(-1).effort, "high");
   });
 
@@ -439,7 +439,7 @@ describe("AgentSession", () => {
     const { session, api } = make({ effort: "max", resume: { log: [{ type: "user", content: "earlier" }], id: "abc12345", created: 1 } });
     api.listModels = async () => [{ id: "m1", efforts: ["low", "high"] }];
     await session.models();
-    await session.aside("what was this?");
+    await session.side.ask("what was this?");
     assert.equal(api.requests.at(-1).effort, "high");
     // The lists change what the model takes while a task runs: its agent stays, as its turns are in there.
     session.newSession();
@@ -455,11 +455,11 @@ describe("AgentSession", () => {
     session.forgetModels("openai", true);
     api.listModels = async () => [{ id: "m1", efforts: ["low"] }];
     await session.models();
-    await session.aside("and this?");
+    await session.side.ask("and this?");
     assert.equal(session.agent, agent);
     release();
     await run.result;
-    await session.aside("and now?");
+    await session.side.ask("and now?");
     assert.equal(api.requests.at(-1).effort, "low");
   });
 

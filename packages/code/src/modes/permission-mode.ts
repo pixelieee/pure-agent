@@ -6,7 +6,7 @@ import { MODES, type Mode } from "@pure-agent/tui";
 /** The modes that --rpc offers: yolo takes the --yolo flag. */
 export const SAFE_MODES = MODES.filter((m) => m !== "yolo");
 
-const PLAN_NOTE = "(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)";
+export const PLAN_NOTE = "(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)";
 const PLAN_DENIAL = "plan mode: propose the change instead";
 
 /**

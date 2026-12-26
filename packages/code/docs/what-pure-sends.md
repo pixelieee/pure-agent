@@ -143,6 +143,7 @@ in the session log as a `notice` event (or as the `hook`, `instructions` or `cat
 | `compaction` | The conversation was compacted | See [Compaction](#compaction) |
 | `output` | With `--json-schema`, the model answered in text instead of calling `structured_output` | ``Return your answer by calling `structured_output`.`` |
 | `btw` | `/btw` (this request only, never saved) | See [/btw](#btw) |
+| `reply` | An `--rpc` client asked for an answer to a message while a task runs | See [Answers while a task runs](#answers-while-a-task-runs) |
 | `swarm` | Swarm mode was turned on, or a worker's task ended | See [Swarm mode](#swarm-mode) |
 
 The limit notices exist because the model cannot see the turn or time limit. The headless notice exists
@@ -294,7 +295,8 @@ You summarize a conversation between a user and a coding agent. The conversation
 
 1. `This conversation was compacted. A summary of the earlier part:\n\n<summary>`
 2. `The user's messages from the summarized part, newest first, quoted exactly:` followed by one
-   `<user_message>…</user_message>` block per message, so your own words are never paraphrased.
+   `<user_message>…</user_message>` block per message, so your own words are never paraphrased. A notice that came with a
+   message is left out.
 3. One notice per skill the model had loaded: `The skill <name>, as loaded earlier:\n\n<skill text>`, and
    `Skills loaded earlier and not repeated here: <names>. Load one again with the skill tool when it is needed.`
    for those over the budget.
@@ -382,6 +384,26 @@ The user asked a side question while the main task continues. Answer it in one r
 
 A tool call of the main task that has no result yet gets the placeholder result `No result yet: this call is
 still running or waiting for approval in the main conversation.`
+
+## Answers while a task runs
+
+An `--rpc` client can have a message answered at once, before the running task gets it
+([`aside` with `steer`](json-and-rpc.md#requests)). The answer is a side question of its own, sent after a `reply` notice:
+
+```text
+The user sent this message while the main task continues. Give a quick first reply, one to three short sentences: answer what this conversation already shows, or say what you will do about it. Don't do what it asks here, and don't say that it is done: the main task gets the message next. Tools are off here: a tool call will not run. Don't write tool calls or their output as text.
+```
+
+The task then gets the message after another `reply` notice, which is saved with it. A notice tag in the answer is escaped
+(`&lt;notice`). Without an answer, the message goes alone:
+
+```text
+You already replied to the message below while you worked, and the user has read the reply:
+
+<the answer>
+
+Treat it as said. Do what the message asks for, and answer what the reply left open; then go on with the task. Don't repeat the reply, and don't mention this notice.
+```
 
 ## Repeat guard
 

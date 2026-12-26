@@ -1,9 +1,10 @@
-// The requests of `pure --rpc` that ask about the session or change it: its state, models, saved sessions, provider. Each
-// gets one reply.
+// The requests of `pure --rpc` that ask about the session or change it: its state, models, saved sessions, provider,
+// and side questions. Each gets one reply.
 // The lines that drive a task (prompt, steer, approve, answer, interrupt) are in rpc.ts. A client writes these lines, so
 // every field is checked here.
 import path from "node:path";
 import { API_NAMES, EFFORT_LEVELS, hasKey, splitModel, type CustomProvider, type Effort } from "@pure-agent/ai";
+import type { AsideResult } from "@pure-agent/core";
 import { BASE_URL, configureKey, PROVIDER_NAME, type ProviderSetup } from "../config/configure-provider.js";
 import { KEY_VARS } from "../config/credentials.js";
 import { pureHome } from "../config/paths.js";
@@ -11,6 +12,7 @@ import type { ModelEntry } from "../session/model-cache.js";
 import { applyProviderSetup, useProvider } from "../session/setup-provider.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
 import { type ModeContext, needsSetup } from "./context.js";
+import type { LateMessages } from "./late-messages.js";
 import { SAFE_MODES } from "./permission-mode.js";
 
 /** A line from the client: a JSON object, its fields not checked yet. */
@@ -19,8 +21,8 @@ export type RpcMessage = Record<string, unknown>;
 interface RpcRequest {
   /** The reply waits for the network: the lines after it are read meanwhile. */
   slow?: boolean;
-  /** The reply; undefined for none. Throws an error with a message for the client. */
-  run(ctx: ModeContext, msg: RpcMessage): object | undefined | Promise<object | undefined>;
+  /** The reply; undefined for none. Throws an error with a message for the client. `late` takes messages to the task. */
+  run(ctx: ModeContext, msg: RpcMessage, late: LateMessages): object | undefined | Promise<object | undefined>;
 }
 
 /** A string field that must be there. Throws when it is not, or is blank. */
@@ -211,7 +213,7 @@ const REQUESTS: Record<string, RpcRequest> = {
   },
 
   open: {
-    async run(ctx, msg) {
+    async run(ctx, msg, late) {
       const id = required(msg, "id");
       idle(ctx);
       const { session } = ctx;
@@ -220,12 +222,28 @@ const REQUESTS: Record<string, RpcRequest> = {
       // The whole id: unlike /resume, no prefix or place in the list, which could name another session by now.
       const meta = session.store.list().find((m) => m.id === id);
       if (!meta) throw new Error(`no saved session "${id}" for this directory`);
+      late.drop();
       try {
         await session.resume(meta);
       } catch {
         throw new Error(`session ${id} cannot be read`);
       }
       return { type: "opened", state: stateOf(ctx), events: replay(session.agent.log, Infinity, true) };
+    },
+  },
+
+  // A side question; with "steer", an answer at once to a message that the running task then gets as well.
+  aside: {
+    slow: true,
+    async run(ctx, msg, late) {
+      const content = required(msg, "content");
+      if (needsSetup(ctx)) throw new Error("no provider is set up");
+      const line = ({ text, tools }: AsideResult) => ({ type: "aside", text: text.trim(), tools });
+      if (msg.steer !== undefined && typeof msg.steer !== "boolean") throw new Error('"steer" is true or false');
+      if (!msg.steer) return line(await ctx.session.side.ask(content));
+      if (!ctx.current) throw new Error("nothing is running");
+      const { steered, ...said } = await late.pass(content, (signal) => ctx.session.side.reply(content, { signal }));
+      return { ...("error" in said ? { type: "error", message: said.error } : line(said.answer)), steered };
     },
   },
 
@@ -240,8 +258,9 @@ const REQUESTS: Record<string, RpcRequest> = {
 
   // A new conversation in a new saved session: SessionEnd runs, and the one before stays as it was.
   reset: {
-    async run(ctx, msg) {
+    async run(ctx, msg, late) {
       idle(ctx);
+      late.drop();
       await ctx.session.reset();
       return msg.req === undefined ? undefined : stateOf(ctx); // silent for clients from before `req`
     },

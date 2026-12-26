@@ -110,7 +110,7 @@ pure --json "summarise README.md" | jq -r 'select(.event.type == "done") | .even
 `pure --rpc` starts, prints a `ready` line, and waits for commands, one JSON object per line. Lines end at `\n` only.
 When the client has closed its end of stdout, pure finds out at the next line it writes; it then stops the task, saves
 the session and exits. When the client closes stdin, the running task ends first and `SessionEnd` hooks run; a `models`
-reply still on its way then has 3 seconds.
+or `aside` reply still on its way then has 3 seconds.
 
 ```json
 {"type":"ready","provider":"openai","model":"gpt-6.3-astra","effort":"high","session":null,"cwd":"/home/me/project","tools":["read","write","edit","shell"]}
@@ -152,6 +152,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"sessions"}` | `sessions` | Yes |
 | `{"type":"open","id":"3fa91c07"}` | `opened` | `busy` |
 | `{"type":"rename","title":"..."}` | `state` | Yes |
+| `{"type":"aside","content":"..."}` | `aside` | Yes; with `steer` only then |
 | `{"type":"reset"}` | `state`; none without a `req` | `busy` |
 | `{"type":"providers"}` | `providers` | Yes |
 | `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
@@ -195,6 +196,19 @@ same `req`. The events of a task, and its failure, do not.
   opened again, to read what another pure added to it; turns that only this process has then move to a new session, with a
   line on stderr. Not with `--session` or `--no-session`.
 - **`rename`.** Name the session, as [`/rename`](slash-commands.md#rename) does.
+- **`aside`.** `{"type":"aside","text":"...","tools":[]}`: the answer to a side question, as [`/btw`](slash-commands.md#btw)
+  gives it: from the conversation so far, nothing is kept, and `tools` names the tools it tried, which did not run. Other
+  messages are read meanwhile.
+  - With `"steer":true` the message is answered at once **and** goes to the running task, as `steer` does, with a
+    [notice](what-pure-sends.md#answers-while-a-task-runs) of what was answered. When the task has ended by then, or
+    ends before it takes the message, the message starts a new one. Several such messages reach the task in the order in
+    which you sent them.
+  - The reply has `"steered":true` when the message went on this way. If there is no answer, or none within 30 seconds, the
+    reply is an `error` that has `steered` too: the message goes on all the same, without a notice.
+  - `"steered":false`: the message goes to no task. So it is with what was sent before an `interrupt`, before the task was
+    stopped in another way (Ctrl+C), or before `open` or `reset` changed the conversation, and with an answer that comes
+    when stdin is closed and the task has ended. A message with `true` that the task had not taken yet, which shows as a
+    `user` event, is dropped in these cases as well.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
 - **`providers`.** `{"type":"providers","providers":[{"name","configured","baseURLSet"}]}`: `openai`, `anthropic` and your own
@@ -231,7 +245,7 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `answer needs a string "id"` | Missing `id` |
 | `"req" must be a string or a number` | Any other `req`; the message is not carried out |
 | `no provider is set up` | `prompt` with no provider to use (see `needsSetup` above) |
-| `nothing is running` | `steer`, `approve`, `answer` or `interrupt` with no task running |
+| `nothing is running` | `steer`, `approve`, `answer`, `interrupt`, or `aside` with `steer`, with no task running |
 | `busy` | `set` with `model` or `effort`, `open`, `reset` or `setup` while a task runs |
 | `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |
 | `unknown type: <type>` | Anything else |

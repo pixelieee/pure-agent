@@ -359,8 +359,8 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       },
       efforts: () => (session.effortOff ? undefined : session.modelInfo()?.efforts),
       command: (name, arg, out) => runCommand(ctx, out, name, arg),
-      aside: (question, opts) => session.aside(question, opts),
-      lastAside: () => session.lastAside,
+      aside: (question, opts) => session.side.ask(question, opts),
+      lastAside: () => session.side.last,
       startSwarm: () => void session.startSwarm(),
       swarm: () => {
         const { swarm } = session;

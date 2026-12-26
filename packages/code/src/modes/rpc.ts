@@ -5,13 +5,16 @@
 //     {"type":"approve","id":"toolu_…","allow":true}
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}
-//     state, set, models, sessions, open, rename, reset, providers, setup: requests with one reply each (rpc-requests.ts)
+//     state, set, models, sessions, open, rename, reset, providers, setup, aside: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, and {"type":"error","message"}.
+import type { ContentBlock } from "@pure-agent/ai";
+import type { Content } from "@pure-agent/core";
 import { emit, type ModeContext, needsSetup } from "./context.js";
 import { readLines } from "../common/json-lines.js";
 import { jsonOutput } from "./json.js";
-import { decide, taskIn } from "./permission-mode.js";
+import { LateMessages } from "./late-messages.js";
+import { decide, PLAN_NOTE, taskIn } from "./permission-mode.js";
 import { requestOf, type RpcMessage } from "./rpc-requests.js";
 import { runTask } from "./task.js";
 
@@ -26,6 +29,10 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   /** Questions (ask_user) still waiting for an answer. */
   const pendingQuestions = new Set<string>();
   let inputClosed = false;
+  /** Messages answered before the task gets them (see late-messages.ts): sent to it, and not taken yet. */
+  let unread: ContentBlock[][] = [];
+  /** The client interrupted the running task: it takes no more messages. */
+  let stopping = false;
   ctx.askUser = () => (inputClosed ? { dismissed: true, reason: CLOSED } : "client");
   ctx.approve = (_call, tool, _signal, opts) => {
     const decision = decide(ctx.permissionMode, tool.permission, opts?.ask);
@@ -39,8 +46,10 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     ...json,
     event: (env: Parameters<typeof json.event>[0]) => {
       json.event(env);
-      if (env.event.type === "approval_request") pendingApprovals.add(env.event.id);
-      if (env.event.type === "question_request") pendingQuestions.add(env.event.id);
+      const { event } = env;
+      if (event.type === "user" && event.steer) unread = unread.filter((m) => m !== event.content);
+      if (event.type === "approval_request") pendingApprovals.add(event.id);
+      if (event.type === "question_request") pendingQuestions.add(event.id);
     },
   };
 
@@ -61,7 +70,32 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     ctx.current?.send({ type: "interrupt" });
     process.stdin.destroy();
   });
-  let running: Promise<unknown> | null = null;
+  let running: Promise<void> | null = null;
+  const begin = (task: Content): void => {
+    stopping = false;
+    const mine = runTask(ctx, task, out).then((end) => {
+      if (running === mine) running = null;
+      const rest = unread.flat();
+      unread = [];
+      if (end.stop === "interrupted") late.drop();
+      else if (rest.length) give(rest);
+    });
+    running = mine;
+  };
+  /** Give a message to the task, or start one with it when the task has ended meanwhile. */
+  const give = (message: ContentBlock[]): boolean => {
+    if (stopping && running) return false;
+    if (running) {
+      // A task that is about to end may take no more: what is left unread then starts the next one.
+      unread.push(message);
+      ctx.current?.send({ type: "steer", content: message });
+      return true;
+    }
+    if (inputClosed) return false;
+    begin(ctx.permissionMode === "plan" ? [...message, { type: "text", text: PLAN_NOTE }] : message);
+    return true;
+  };
+  const late = new LateMessages(give);
   /** The requests whose reply waits for the network. */
   let slow: Promise<unknown> = Promise.resolve();
   for await (const line of readLines(process.stdin)) {
@@ -86,7 +120,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     const error = (message: string) => reply({ type: "error", message });
     const request = requestOf(msg.type);
     if (request) {
-      const answered = (async () => request.run(ctx, msg))().then(
+      const answered = (async () => request.run(ctx, msg, late))().then(
         (line) => line && reply(line),
         (err: Error) => error(err.message),
       );
@@ -103,7 +137,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
       const content = msg.content;
       if (current) current.send({ type: "steer", content });
       else if (msg.type === "prompt" && needsSetup(ctx)) error("no provider is set up");
-      else if (msg.type === "prompt") running = runTask(ctx, taskIn(ctx.permissionMode, content), out).finally(() => (running = null));
+      else if (msg.type === "prompt") begin(taskIn(ctx.permissionMode, content));
       else error("nothing is running");
     } else if (msg.type === "approve") {
       if (typeof msg.id !== "string") error('approve needs a string "id"');
@@ -127,8 +161,11 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
         });
       }
     } else if (msg.type === "interrupt") {
-      if (current) current.send({ type: "interrupt" });
-      else error("nothing is running");
+      late.drop();
+      if (current) {
+        stopping = true;
+        current.send({ type: "interrupt" });
+      } else error("nothing is running");
     } else {
       error(`unknown type: ${String(msg.type)}`);
     }
