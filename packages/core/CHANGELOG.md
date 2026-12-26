@@ -20,6 +20,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
+- After a compaction, the quotes of the user's messages leave out notices that came with a message.
 - A turn whose stream broke off is sent again up to ten times, waiting half a second at first and up to ten seconds
   between tries, instead of twice with no wait. A stream that stalled or a request that got no answer is still sent
   twice more.

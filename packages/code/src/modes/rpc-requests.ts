@@ -24,8 +24,6 @@ export type RpcMessage = Record<string, unknown>;
 interface RpcRequest {
   /** The reply waits for the network: the lines after it are read meanwhile. */
   slow?: boolean;
-  /** It ends the conversation, when no task runs. */
-  leaves?: boolean;
   /** The reply; undefined for none. Throws an error with a message for the client. `late` takes messages to the task. */
   run(ctx: ModeContext, msg: RpcMessage, late: LateMessages): object | undefined | Promise<object | undefined>;
 }
@@ -234,8 +232,7 @@ const REQUESTS: Record<string, RpcRequest> = {
   },
 
   open: {
-    leaves: true,
-    async run(ctx, msg) {
+    async run(ctx, msg, late) {
       const id = required(msg, "id");
       idle(ctx);
       const { session } = ctx;
@@ -244,6 +241,7 @@ const REQUESTS: Record<string, RpcRequest> = {
       // The whole id: unlike /resume, no prefix or place in the list, which could name another session by now.
       const meta = session.store.list().find((m) => m.id === id);
       if (!meta) throw new Error(`no saved session "${id}" for this directory`);
+      late.drop();
       try {
         await session.resume(meta);
       } catch {
@@ -260,16 +258,11 @@ const REQUESTS: Record<string, RpcRequest> = {
       const { text: content, images } = contentOf(msg);
       if (needsSetup(ctx)) throw new Error("no provider is set up");
       const line = ({ text, tools }: AsideResult) => ({ type: "aside", text: text.trim(), tools });
-      if (msg.steer !== true) return line(await ctx.session.side.ask(content, { images }));
+      if (msg.steer !== undefined && typeof msg.steer !== "boolean") throw new Error('"steer" is true or false');
+      if (!msg.steer) return line(await ctx.session.side.ask(content, { images }));
       if (!ctx.current) throw new Error("nothing is running");
-      const handOn = late.hold();
-      try {
-        const { answer, message } = await ctx.session.side.reply(content, { images });
-        return { ...line(answer), steered: await handOn(message) };
-      } catch (err) {
-        await handOn(blocksOf(content, images)); // the task gets it all the same
-        throw err;
-      }
+      const { steered, ...said } = await late.pass(blocksOf(content, images), (signal) => ctx.session.side.reply(content, { images, signal }));
+      return { ...("error" in said ? { type: "error", message: said.error } : line(said.answer)), steered };
     },
   },
 
@@ -302,9 +295,9 @@ const REQUESTS: Record<string, RpcRequest> = {
 
   // A new conversation in a new saved session: SessionEnd runs, and the one before stays as it was.
   reset: {
-    leaves: true,
-    async run(ctx, msg) {
+    async run(ctx, msg, late) {
       idle(ctx);
+      late.drop();
       await ctx.session.reset();
       return msg.req === undefined ? undefined : stateOf(ctx); // silent for clients from before `req`
     },

@@ -14,8 +14,9 @@ import {
   type ToolContext,
   type Usage,
 } from "@pure-agent/core";
+import { quoted } from "../common/quoted.js";
 import type { AgentDef } from "./agents.js";
-import { CHILD_ROOT, startWorker, type WorkerEnd, type WorkerProcess, type WorkerStart } from "./worker.js";
+import { CHILD_ROOT, startWorker, type WorkerEnd, type WorkerMessage, type WorkerProcess, type WorkerStart } from "./worker.js";
 
 export const SWARM_DEFAULTS = { workers: 4 } as const;
 /** A worker that failed this many times in a row is not started again. */
@@ -94,8 +95,11 @@ const cost = (u: Usage): number => u.inputTokens + u.cacheWriteTokens + u.output
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const cut = (s: string) => (s.length <= MAX_REPORT ? s : `[cut: the last ${MAX_REPORT} of ${s.length} characters]\n${s.slice(-MAX_REPORT)}`);
 
-/** A worker's words, for the lead: they can't end the notice they stand in, nor start one of their own. */
-const quoted = (s: string) => s.replace(/<(\/?)(notice|report)\b/gi, "&lt;$1$2");
+/** Whose messages a worker left unread, in the words for the lead. */
+function lastOf(unread: readonly WorkerMessage[]): string {
+  const [user, lead] = [unread.some((m) => m.byUser), unread.some((m) => !m.byUser)];
+  return [...(lead ? ["your last message"] : []), ...(user ? ["the user's last message to it"] : [])].join(" and ");
+}
 
 export class Swarm implements Background {
   private readonly workers = new Map<string, Worker>();
@@ -221,7 +225,7 @@ export class Swarm implements Background {
     if (!message.trim()) throw new ToolError("The message is empty.");
     this.bind(ctx);
     if (w.process) {
-      this.steer(w, message);
+      this.steer(w, { text: message, byUser: false });
       return `Sent. ${name} reads it at its next step.`;
     }
     if (w.failures >= MAX_FAILURES)
@@ -235,7 +239,7 @@ export class Swarm implements Background {
     return `Sent. ${name} goes on from its earlier work; its final message will reach you as a notice.`;
   }
 
-  private steer(w: Worker, message: string): void {
+  private steer(w: Worker, message: WorkerMessage): void {
     if (w.stopping) throw new ToolError(`${w.name} is being stopped. Send this again once its notice has come.`);
     w.process!.steer(message);
   }
@@ -244,7 +248,7 @@ export class Swarm implements Background {
   tell(name: string, message: string): void {
     const w = this.find(name);
     if (!w.process) throw new ToolError(`${name} is not working. Ask the agent to go on with it.`);
-    this.steer(w, message);
+    this.steer(w, { text: message, byUser: true });
   }
 
   /** Stop a worker's task. Its conversation is kept. `byUser`: the lead's report says so, or it might start it again. */
@@ -411,7 +415,7 @@ export class Swarm implements Background {
     const head = `Worker ${w.name} ${how} (${plural(end.turns, "turn")}).`;
     // A message that came as it was finishing: go on with it from the saved conversation.
     const goOn = end.unread.length > 0 && end.stop === "end_turn" && !w.stopping && !this.lead?.signal.aborted && !this.closed && !this.overBudget;
-    const missed = end.unread.length && !goOn ? " It did not read your last message." : "";
+    const missed = end.unread.length && !goOn ? ` It did not read ${lastOf(end.unread)}.` : "";
     const said = end.text ? ` Its last message:\n<report from="${w.name}">\n${quoted(cut(end.text))}\n</report>` : "";
     this.reports.push({
       text: head + missed + said,
@@ -425,9 +429,9 @@ export class Swarm implements Background {
     this.o.note?.(head);
     if (goOn)
       try {
-        this.run(w, end.unread.join("\n\n"));
+        this.run(w, end.unread.map((m) => m.text).join("\n\n"));
       } catch (err) {
-        this.reports.push({ text: `Worker ${w.name} could not go on with your last message: ${(err as Error).message}` });
+        this.reports.push({ text: `Worker ${w.name} could not go on with ${lastOf(end.unread)}: ${(err as Error).message}` });
         w.state = "failed";
       }
     for (const go of [...this.waiters]) go();
