@@ -21,7 +21,7 @@ import { Replay } from "./replay.js";
 import { deliver, newRuntime, type Runtime } from "./runtime.js";
 import { formatSkills, skillBudgetChars, skillsChange, skillTool, type Skill } from "./skills.js";
 import { SystemPrompt } from "./system-prompt.js";
-import { agentTool, treeLimits, type Nesting, type SubAgentHost } from "./sub-agent.js";
+import { agentTool, treeLimits, type AsToolOptions, type Nesting, type SubAgentHost } from "./sub-agent.js";
 import { ToolRunner } from "./tool-runner.js";
 import { coreTools } from "./tools/index.js";
 import type { AsideResult, Content, Effort, Envelope, Executor, Input, LogEvent, Message, ModelMessage, Run, RunResult, Tool } from "./types.js";
@@ -298,7 +298,7 @@ export class Agent {
    * tools (read when asked, so it follows tools added later), so only read-only sub-agents run in
    * parallel, and every write/exec call the fork makes passes the callers' gates as well as its own.
    */
-  asTool(opts: { name: string; description: string }): Tool<{ task: string }> {
+  asTool(opts: AsToolOptions): Tool<{ task: string }> {
     const fork: SubAgentHost["fork"] = (overrides, caller) => {
       const worker = this.fork(overrides);
       worker.callerGates = caller.gates;

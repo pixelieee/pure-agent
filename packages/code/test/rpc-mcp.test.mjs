@@ -98,6 +98,22 @@ describe("--rpc reload_mcp", () => {
     await c.close();
   });
 
+  test("a server that can't be started as it is declared now closes at a reload, and does not start", async () => {
+    const { cwd, env, mine } = place();
+    declare(mine, { fx: server });
+    const c = await client(["-C", cwd], env);
+    await c.until(isState("fx", "ready"));
+    declare(mine, { fx: { ...server, disabledTools: ["echo"] } });
+    const now = row(await c.ask({ type: "reload_mcp" }), "fx");
+    assert.deepEqual([now.state, now.tools], ["failed", []]);
+    assert.match(now.error, /disabledTools/);
+    assert.match((await c.ask({ type: "reconnect_mcp", name: "fx" })).message, /disabledTools/);
+    declare(mine, { fx: server });
+    assert.equal(row(await c.ask({ type: "reload_mcp" }), "fx").state, "connecting");
+    await c.until(isState("fx", "ready"));
+    await c.close();
+  });
+
   test('an "always" for a tool does not go over to the server that takes the place of its own', async () => {
     const { cwd, env, mine } = place();
     declare(mine, { fx: server });
