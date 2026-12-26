@@ -140,6 +140,39 @@ describe("--rpc enable_skill", () => {
 });
 
 describe("--rpc hooks", () => {
+  test("--trust-hooks: what the client takes back does not run in a swarm's worker either", async () => {
+    const [cwd, home] = [tmp(), tmp()];
+    const [script, notes] = [path.join(home, "note.mjs"), path.join(home, "notes")];
+    fs.writeFileSync(script, 'import fs from "node:fs"; fs.appendFileSync(process.argv[2], process.ppid + "\\n");');
+    fs.mkdirSync(path.join(cwd, ".pure"));
+    const command = [process.execPath, script, notes];
+    fs.writeFileSync(
+      path.join(cwd, ".pure", "config.json"),
+      JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command }] }] } }),
+    );
+    let n = 0;
+    let start = false;
+    api.reply = ({ tools }) => {
+      if (!start || !tools.some((t) => t.name === "stop")) return { text: "ok" };
+      start = false;
+      return { tool: { id: `l${++n}`, name: "agent", input: { name: `w${n}`, task: "look" } } };
+    };
+    const c = await client(["-C", cwd, "--swarm", "--trust-hooks"], { PURE_HOME: home });
+    /** The processes that have run the hook, after a task with a worker. */
+    const ran = async () => {
+      start = true;
+      c.send({ type: "prompt", content: "go" });
+      await c.event("subagent_end");
+      await c.until((l) => l.agent === "agent" && l.event?.type === "done");
+      return new Set(fs.readFileSync(notes, "utf8").trim().split("\n")).size;
+    };
+    assert.equal(await ran(), 2, "the lead and its worker");
+    const { hooks } = await c.ask({ type: "hooks" });
+    assert.equal((await c.ask({ type: "revoke_hooks", ids: [hooks[0].id] })).hooks[0].status, "pending");
+    assert.equal(await ran(), 2, "no other one");
+    await c.close();
+  });
+
   const command = [process.execPath, "check.mjs"];
   const settings = (more = {}) => JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command, timeout: 20, ...more }] }] } });
 
@@ -374,6 +407,39 @@ describe("--rpc save_hook and remove_hook", () => {
     assert.deepEqual((await c.ask({ type: "remove_hook", id: hooks[1].id })).hooks, []);
     assert.deepEqual(read(), {});
     assert.deepEqual(await heard(), []);
+    await c.close();
+  });
+
+  test("a guard that is changed during a task guards the rest of it; one that is removed stops at once", async () => {
+    const { cwd, env } = place();
+    const c = await client(["-C", cwd], env);
+    const guard = { event: "PreToolUse", matcher: "write", command: [process.execPath, "-e", "process.exit(2)"] };
+    const [{ id }] = (await c.ask({ type: "save_hook", hook: guard })).hooks;
+    // By turns: a command that waits for approval, in which the hooks change, and a write.
+    let n = 0;
+    api.reply = () => {
+      n++;
+      if (n > 4) return { text: "ok" };
+      const call = n % 2 ? { name: "shell", input: { command: "echo" } } : { name: "write", input: { path: "x", content: "x" } };
+      return { tool: { id: `t${n}`, ...call } };
+    };
+    c.send({ type: "prompt", content: "go" });
+    /** Change the hooks while the command waits, refuse it, and say what comes of the write. */
+    const during = async (change) => {
+      const command = await c.event("approval_request");
+      assert.equal(command.name, "shell");
+      const reply = await c.ask(change);
+      c.send({ type: "approve", id: command.id, allow: false });
+      await c.event("tool_result");
+      const write = await c.event("approval_request", "tool_result");
+      if (write.type === "approval_request") c.send({ type: "approve", id: write.id, allow: false });
+      return { asked: write.type === "approval_request", hooks: reply.hooks };
+    };
+    const changed = await during({ type: "save_hook", id, hook: { ...guard, timeout: 9 } });
+    assert.deepEqual([changed.asked, changed.hooks[0].status], [false, "runs"], "the hook refused it");
+    const removed = await during({ type: "remove_hook", id: changed.hooks[0].id });
+    assert.deepEqual([removed.asked, removed.hooks], [true, []]);
+    await c.event("done");
     await c.close();
   });
 

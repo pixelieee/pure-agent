@@ -67,8 +67,9 @@ With several keys set and no provider chosen, pure picks Anthropic first, then O
 
 Start `pure` with no key set and it opens a short setup instead of the prompt:
 
-1. Choose OpenAI or Anthropic.
-2. Choose how pure gets the key:
+1. Choose how to reach a model: a provider that is in your settings, a [provider of your own](providers-and-models.md#your-own-providers) by the API
+   format it speaks, or an official API key of OpenAI or Anthropic. For one of your own a form asks for its URL and key.
+2. For an official API, choose how pure gets the key:
    - **I'll set it myself** (recommended): pure prints the command for your platform and quits.
    - **Paste it now, for this session only**: kept in memory, nothing written to disk.
    - **Paste it now and save it**: written to `~/.pure/credentials.json`, readable only by you (mode 0600

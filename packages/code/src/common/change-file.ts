@@ -1,5 +1,6 @@
 // Changing a file of the user's that an editor, or another pure, may change at the same time: the change goes by what the
-// file holds at the last moment, and a version says which text somebody has read.
+// file holds just before it is written, and a version says which text somebody has read. There is no lock: of two changes in the
+// very same moment one can be lost.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
