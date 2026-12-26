@@ -58,7 +58,9 @@ announced before the model's next turn, so the cached request prefix is kept.
 With `"exposure": "direct"`, a server's tools are declared to the model like built-in tools instead. That only
 works for servers connected before the first request; one that connects later is used as deferred.
 
-Servers connect in the background when pure starts; one that fails does not stop the others. With a task on
+Servers connect in the background when pure starts; one that fails does not stop the others. pure names it with the
+reason, in the transcript or on stderr, and `tool_search` tells the model which servers have failed or are still
+connecting when it finds no tool. With a task on
 the command line, `--json` or `--rpc`, pure waits for every server to connect or fail before the first request.
 
 ## Approval and safety

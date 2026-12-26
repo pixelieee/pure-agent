@@ -52,6 +52,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- An MCP server that does not start is named with the reason when pure starts, in the transcript or on stderr, and the model
+  hears of it when it looks for a tool that is not there.
 - `/hooks` and `/mcp` show all of what waits for approval: the whole command, URL and arguments, and every other field,
   with characters that show nothing written out.
   `/hooks approve` and `/mcp approve` approve what was listed, and nothing when something was not, or has changed since.
