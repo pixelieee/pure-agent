@@ -37,6 +37,31 @@ describe("--rpc compact", () => {
     await c.close();
   });
 
+  test("closing the input ends pure, also when the summary never comes", async () => {
+    small();
+    const [home, cwd] = [tmp(), tmp()];
+    let asked;
+    const reached = new Promise((resolve) => (asked = resolve));
+    api.reply = (body) => (asksSummary(body) ? (asked(), new Promise(() => {})) : { text: "y".repeat(4000) });
+    const c = await open(cwd, { PURE_HOME: home });
+    await c.ask({ type: "models" });
+    await c.run("one");
+    await c.run("two");
+    const { session } = await c.ask({ type: "state" });
+    c.send({ type: "compact", req: "c" });
+    c.send({ type: "state", req: "s" });
+    await reached;
+    await c.close();
+    const lines = [await c.until((l) => l.req), await c.until((l) => l.req)];
+    assert.match(lines[0].message, /^Compaction failed: /);
+    assert.deepEqual([lines[1].type, lines[1].stats.tasks], ["state", 2], "what was sent before the end is still read");
+    const log = new SessionStore(home, cwd).load(session);
+    assert.equal(
+      log.some((e) => e.type === "compaction" && e.ok),
+      false,
+    );
+  });
+
   test("busy while a task runs, or while a message that may start one is being answered", async () => {
     small();
     const held = {};

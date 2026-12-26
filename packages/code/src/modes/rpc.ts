@@ -15,7 +15,7 @@ import type { Content } from "@pure-agent/core";
 import { alwaysOf } from "@pure-agent/tui";
 import { blocksOf } from "../common/blocks.js";
 import { emit, type ModeContext, needsSetup } from "./context.js";
-import { readLines } from "../common/json-lines.js";
+import { readAhead, readLines } from "../common/json-lines.js";
 import { jsonOutput } from "./json.js";
 import { LateMessages } from "./late-messages.js";
 import { taskIn } from "./permission-mode.js";
@@ -25,7 +25,7 @@ import { requestOf, stateOf } from "./rpc-requests.js";
 import { runTask } from "./task.js";
 
 const CLOSED = "The client closed its input.";
-/** How long the replies that wait for the network may still take once the input is closed and the session has ended. */
+/** How long the replies that wait for the network may still take once the input is closed (and the session has ended). */
 const LATE_REPLIES_MS = 3000;
 
 export async function runRpc(ctx: ModeContext): Promise<never> {
@@ -79,9 +79,14 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   });
   // The client is gone: stop the task and end the input, so the session is saved. Unhandled, the error would exit at once.
   process.stdout.on("error", () => {
+    gone.abort();
     ctx.current?.send({ type: "interrupt" });
     process.stdin.destroy();
   });
+  /** Aborted when nobody waits for a request any more, which a model endpoint could hold for ever. */
+  const gone = new AbortController();
+  const { lines, ended } = readAhead(readLines(process.stdin));
+  void ended.then(() => setTimeout(() => gone.abort(), LATE_REPLIES_MS));
   let running: Promise<void> | null = null;
   const begin = (task: Content): void => {
     stopping = false;
@@ -111,7 +116,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   const late = new LateMessages(give);
   /** The requests whose reply waits for the network. */
   let slow: Promise<unknown> = Promise.resolve();
-  for await (const line of readLines(process.stdin)) {
+  for await (const line of lines) {
     if (!line.trim()) continue;
     let msg: RpcMessage;
     try {
@@ -133,7 +138,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     const error = (message: string) => reply({ type: "error", message });
     const request = requestOf(msg.type);
     if (request) {
-      const answered = (async () => request.run(ctx, msg, late))().then(
+      const answered = (async () => request.run(ctx, msg, late, gone.signal))().then(
         (line) => line && reply(line),
         (err: Error) => error(err.message),
       );

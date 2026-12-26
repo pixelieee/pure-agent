@@ -261,7 +261,8 @@ same `req`. The events of a task, and its failure, do not.
   which may be left out, says what the summary should keep. The reply is `{"type":"compacted","before":120345,"after":21002,"state":{...}}`:
   the size of the conversation in tokens before and after, and the `state` line, whose `context` stays that of the last
   request until the next one.
-  - It takes one model request, which can take minutes. The messages that you send meanwhile, `interrupt` too, are read after it.
+  - It takes one model request, which can take minutes: keep the input open until the reply comes. When the input is closed,
+    the summary has 3 seconds more; then it is given up, and the conversation stays as it was. The messages that you send meanwhile, `interrupt` too, are read after it.
   - The reply is an `error`, and the conversation goes on as it was, when there is nothing to summarize, a `PreCompact` hook
     refuses or the summary fails. It is `busy` also while an `aside` with `steer` is still to be answered, as its message may
     start a task.
