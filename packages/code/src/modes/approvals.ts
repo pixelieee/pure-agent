@@ -69,7 +69,8 @@ export class Approvals {
 
   /**
    * A call asks. Answered at once when the mode or a rule changed since the gate said "ask"; else it waits, and the
-   * result is true. A call is refused, unseen, while another waits under its id: an answer could not say which it is for.
+   * result is true. While another call waits under its id, an answer could not say which it is for: it is refused, and as the
+   * refusal cannot say so either, the first may be. Core gives no two calls one id.
    */
   ask(request: Waiting): boolean {
     if (this.waits(request.id)) {

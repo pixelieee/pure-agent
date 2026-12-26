@@ -234,6 +234,33 @@ describe("tool call ids of a conversation", () => {
     assert.equal(new Set(ids).size, 4, "the new calls have new ids");
   });
 
+  test("the ids of a replayed turn, and of a run with a path, count as used", async () => {
+    const first = calling([[["t", 1]]]);
+    await first.agent.run("go");
+    const { agent } = calling([[["t", 2]]], { replay: { log: first.agent.log } });
+    await agent.run("go");
+    await agent.run("go on");
+    assert.equal(new Set(callsOf(agent.log).map((c) => c.id)).size, 2);
+    // The recorded log ends in the middle of a run with a path, which goes on live.
+    const cut = first.agent.log.slice(0, first.agent.log.findIndex((e) => e.type === "tool_result") + 1);
+    const going = calling([[["t", 2]]], { replay: { log: cut } });
+    await going.agent.run("go", { path: "agent/x" });
+    assert.equal(new Set(callsOf(going.agent.log).map((c) => c.id)).size, 2);
+    const own = calling([[["t", 1]], undefined, [["t", 2]]]);
+    await own.agent.run("go", { path: "agent/x" });
+    await own.agent.run("go on");
+    assert.equal(new Set(callsOf(own.agent.log).map((c) => c.id)).size, 2);
+  });
+
+  test("the result of a run with a path names a denied call as its events do", async () => {
+    const { agent } = calling([[["t", 1]]], { canUseTool: () => false });
+    const events = [];
+    const { denied } = await agent.run("go", { path: "agent/x", onEvent: (e) => events.push(e.event) });
+    assert.equal(denied[0].id, events.find((e) => e.type === "tool_call").id);
+    assert.deepEqual(denied, events.find((e) => e.type === "done").denied);
+    assert.equal(agent.log.find((e) => e.type === "done").denied[0].id, "t");
+  });
+
   test("two questions of one turn each get their own answer", async () => {
     const heard = [];
     const quiz = {
