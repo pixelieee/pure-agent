@@ -19,8 +19,8 @@ async function call(c, tool, answer = { allow: false }) {
   const replies = [{ tool: { id: "t1", ...tool } }];
   api.reply = () => replies.shift() ?? { text: "ok" };
   c.send({ type: "prompt", content: "go" });
-  const { type, always } = await c.event("approval_request", "tool_result");
-  if (type === "approval_request") c.send({ type: "approve", id: "t1", ...answer });
+  const { type, id, always } = await c.event("approval_request", "tool_result");
+  if (type === "approval_request") c.send({ type: "approve", id, ...answer });
   await c.event("done");
   return type === "approval_request" ? { always, mode: (await c.ask({ type: "state" })).mode } : undefined;
 }
@@ -38,11 +38,12 @@ describe("--rpc approvals", () => {
       ];
       api.reply = () => replies.shift() ?? { text: "ok" };
       c.send({ type: "prompt", content: "go" });
-      await c.event("approval_request");
+      const { id } = await c.event("approval_request");
       await c.ask({ type: "set", mode });
+      return id;
     };
     const ended = () => c.until((l) => l.agent === "agent" && l.event?.type === "done");
-    const result = () => c.seen.findLast((l) => l.event?.type === "tool_result" && l.event.id === "t1").event;
+    const result = () => c.seen.findLast((l) => l.agent === "agent" && l.event?.type === "tool_result").event;
 
     await wait("accept-edits", write("sub.txt"), true);
     await ended();
@@ -55,8 +56,8 @@ describe("--rpc approvals", () => {
       ["accept-edits", { name: "shell", input: { command: "echo hi" } }],
       ["auto", write(".git/hooks/pre-commit")],
     ]) {
-      await wait(mode, tool);
-      c.send({ type: "approve", id: "t1", allow: false, reason: `no in ${mode}` });
+      const id = await wait(mode, tool);
+      c.send({ type: "approve", id, allow: false, reason: `no in ${mode}` });
       await ended();
       assert.equal(result().output, `no in ${mode}`);
     }
@@ -101,14 +102,21 @@ describe("--rpc approvals", () => {
       const c = await client(["-C", cwd, "--swarm"]);
       c.send({ type: "prompt", content: "go" });
       const asked = [await c.event("approval_request"), await c.event("approval_request")];
-      assert.deepEqual(asked.map((e) => [e.id, e.always]).sort(), [
-        ["a:same", "echo"],
-        ["b:same", "echo"],
-      ]);
+      assert.match(
+        asked
+          .map((e) => e.id)
+          .sort()
+          .join(" "),
+        /^a#\d+#same b#\d+#same$/,
+      );
+      assert.deepEqual(
+        asked.map((e) => e.always),
+        ["echo", "echo"],
+      );
       // One message, and neither waits any more.
       c.send(last === "always" ? { type: "approve", id: asked[1].id, allow: true, always: true } : { type: "set", mode: "auto" });
       await c.until((l) => l.agent === "agent" && l.event?.type === "done");
-      const ran = c.seen.filter((l) => l.event?.type === "tool_result" && l.event.id.endsWith(":same"));
+      const ran = c.seen.filter((l) => l.event?.type === "tool_result" && l.event.id.endsWith("#same"));
       assert.deepEqual(
         ran.map((l) => l.event.isError),
         [false, false],

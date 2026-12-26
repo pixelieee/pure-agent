@@ -5,7 +5,7 @@
 //     {"type":"approve","id":"toolu_…","allow":true}   ("always":true remembers it; with a "req", the state is its reply)
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}
-//     state, set, models, sessions, open, rename, reset, providers, setup, aside,
+//     state, set, models, sessions, open, rename, name, reset, providers, setup, aside,
 //     steer_worker, stop_worker: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, and {"type":"error","message"}.
@@ -50,8 +50,10 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
       const e = env.event;
       if (e.type === "approval_request") {
         const always = approvals.always(e);
-        emit({ ...env, event: { ...e, ...(always ? { always: always.text } : {}) } });
-        return approvals.ask(e);
+        // One that is refused because its id is taken is not shown: the client's answer is for the other.
+        if (!approvals.waits(e.id)) emit({ ...env, event: { ...e, ...(always ? { always: always.text } : {}) } });
+        approvals.ask(e);
+        return;
       }
       json.event(env);
       if (e.type === "user" && e.steer) unread = unread.filter((m) => m !== e.content);

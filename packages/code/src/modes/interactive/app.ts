@@ -460,11 +460,10 @@ export class Interactive {
     }
     if (e.type === "approval_request") {
       // Asked just before a switch to another mode: decided like the calls after it.
-      this.approvals.ask(e);
-      if (this.approvals.waits(e.id))
+      if (this.approvals.ask(e))
         this.prompts.push(
           new ApprovalPrompt(e, this.look, {
-            hunks: this.transcript.hunks(e.id),
+            hunks: this.transcript.hunksOf(e.name, e.input),
             shell: this.shell,
             bash: this.approvals.bash,
             ...(env.agent.includes("/") ? { from: env.agent.slice(env.agent.indexOf("/") + 1) } : {}),

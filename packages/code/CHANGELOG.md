@@ -15,6 +15,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - "Yes, always" for a command that chains others (`git diff && echo a && cat b`) makes a rule for each of them, and
   another chain runs unasked when each of its commands is covered. In bash only, and only when pure understands the whole
   command.
+- `--rpc` clients can have the model give a conversation a short name, in place of its first prompt: `name`. It is asked only
+  then, and never replaces a name that was given.
 - `--rpc` clients can write to a swarm's worker or stop it: `steer_worker`, `stop_worker`.
 - `--rpc` clients can turn swarm mode on and off with `set` (`swarm`), and `state` says whether it is on.
 - `subagent_start` events have the `role` of the sub-agent or worker.
@@ -57,6 +59,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
+  it waits. Swarm workers' calls have ids such as `docs#1#call_1_0`, another number for each task.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
 - The effort sent is the one shown: after a switch to a model that does not take the current level, its nearest level was
   shown but the old one was sent. Swarm workers get it too.

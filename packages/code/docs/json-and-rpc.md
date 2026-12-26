@@ -132,7 +132,7 @@ its key. Any provider but `anthropic` that is named with `-P`, `-m` or
 |---|---|
 | `{"type":"prompt","content":"..."}` | Start a task. While a task runs, the same as `steer` |
 | `{"type":"steer","content":"..."}` | Add a message to the running task at its next step |
-| `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`, with its `id` as it came: the calls of a sub-agent or a worker have ids of their own, such as `#2:call_1_0`. Optional `"reason"` is shown to the model on a denial. With `"always":true` it is a [lasting yes](#approvals); with a `req` too, the reply is `state` |
+| `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`, with its `id` as it came: the calls of a sub-agent or a worker have ids of their own, such as `#2#call_1_0` or `docs#1#call_1_0`. One for a call that does not wait does nothing. Optional `"reason"` is shown to the model on a denial. With `"always":true` it is a [lasting yes](#approvals); with a `req` too, the reply is `state` |
 | `{"type":"answer","id":"<id>","answers":[["<label>"]]}` | Answer a `question_request`: per question, the chosen labels or typed text (`[]` skips it). Without `answers` the questions are dismissed; optional `"reason"` tells the model why |
 | `{"type":"interrupt"}` | Stop the running task. Queued tools are cancelled, and permission checks that finish after the interrupt do not request approval |
 | A [request](#requests) | Ask about the session or change it: one reply each |
@@ -162,6 +162,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"sessions"}` | `sessions` | Yes |
 | `{"type":"open","id":"3fa91c07"}` | `opened` | `busy` |
 | `{"type":"rename","title":"..."}` | `state` | Yes |
+| `{"type":"name"}` | `name` | Yes |
 | `{"type":"aside","content":"..."}` | `aside` | Yes; with `steer` only then |
 | `{"type":"steer_worker","name":"parser","content":"..."}` | `worker` | Yes |
 | `{"type":"stop_worker","name":"parser"}` | `worker` | Yes |
@@ -213,6 +214,18 @@ same `req`. The events of a task, and its failure, do not.
   opened again, to read what another pure added to it; turns that only this process has then move to a new session, with a
   line on stderr. Not with `--session` or `--no-session`.
 - **`rename`.** Name the session, as [`/rename`](slash-commands.md#rename) does.
+- **`name`.** Ask the model for a short name for the session and save it as `rename` does. The reply is
+  `{"type":"name","session":"3fa91c07","title":"Retry for the upload client"}`. pure never asks for one by itself.
+  - The model gets the first message with text, and the answer to it once that task is done
+    ([what it is sent](what-pure-sends.md#names)): ask after the first `user` event, or after the first `done` for a name
+    that knows the answer. The name is in the language of the message.
+  - A session that has a name keeps it: the reply gives that name, and the model is not asked. A `rename` that comes while
+    the model is asked counts too. In `sessions`, `named` says which have one.
+  - The request is one of its own, at the lowest effort: the conversation, its log and its prompt cache do not change.
+    Other messages are read meanwhile, and after an `open` or a `reset` the name still goes to the session it was
+    asked for (`session` in the reply).
+  - The reply is an `error`, and the title stays, when the model gives no name or takes longer than 30 seconds, when there is
+    no text to name, and in a conversation that is not saved (`session` is `null`).
 - **`aside`.** `{"type":"aside","text":"...","tools":[]}`: the answer to a side question, as [`/btw`](slash-commands.md#btw)
   gives it: from the conversation so far, nothing is kept, and `tools` names the tools it tried, which did not run. Other
   messages are read meanwhile.

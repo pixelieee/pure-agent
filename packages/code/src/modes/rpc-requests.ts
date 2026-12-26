@@ -11,6 +11,7 @@ import { KEY_VARS } from "../config/credentials.js";
 import { pureHome } from "../config/paths.js";
 import type { ModelEntry } from "../session/model-cache.js";
 import { applyProviderSetup, useProvider } from "../session/setup-provider.js";
+import { nameConversation } from "../session/naming.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
 import type { Swarm } from "../session/swarm.js";
 import { type ModeContext, needsSetup } from "./context.js";
@@ -272,6 +273,15 @@ const REQUESTS: Record<string, RpcRequest> = {
       const { session } = ctx;
       if (session.id === null || !session.rename(title)) throw new Error("this conversation is not a saved session, so it has no title");
       return stateOf(ctx);
+    },
+  },
+
+  // A short name from the model, for a conversation that has none yet.
+  name: {
+    slow: true,
+    async run(ctx) {
+      if (needsSetup(ctx)) throw new Error("no provider is set up");
+      return { type: "name", ...(await nameConversation(ctx.session)) };
     },
   },
 
