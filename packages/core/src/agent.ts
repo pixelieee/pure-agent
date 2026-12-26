@@ -13,6 +13,7 @@ import {
   type ToolUseBlock,
 } from "@pure-agent/ai";
 import { outputCap, type CompactionRecord, type ContextUsage } from "./compaction.js";
+import { checkAnswer } from "./ask.js";
 import type { Background } from "./background.js";
 import { CallIds, nextCallTurn, UsedCallIds } from "./call-ids.js";
 import { Channel } from "./channel.js";
@@ -30,39 +31,36 @@ import {
   type HookRecord,
 } from "./hooks.js";
 import { toolCallTool, toolSearchTool } from "./deferred.js";
+import type { Gate } from "./gates.js";
 import { LocalExecutor } from "./local.js";
-import { apply, fold, outputText } from "./log.js";
+import { apply, fold } from "./log.js";
 import type { AgentOptions, StreamOptions } from "./options.js";
 import { Replay } from "./replay.js";
 import { pause, TurnRetries } from "./retry.js";
+import { newRuntime, type Runtime } from "./runtime.js";
 import { formatSkills, skillBudgetChars, skillsChange, skillTool, type Skill } from "./skills.js";
 import { SystemPrompt } from "./system-prompt.js";
-import { agentTool, handDown, nestingError, treeLimits, type Gate, type Nesting, type SubAgentHost } from "./sub-agent.js";
+import { agentTool, treeLimits, type Nesting, type SubAgentHost } from "./sub-agent.js";
+import { ToolRunner } from "./tool-runner.js";
 import { coreTools } from "./tools/index.js";
-import {
-  ToolError,
-  type AgentEvent,
-  type Answer,
-  type AsideResult,
-  type Content,
-  type Effort,
-  type Envelope,
-  type Executor,
-  type Input,
-  type LogEvent,
-  type Message,
-  type ModelMessage,
-  type Question,
-  type Run,
-  type RunResult,
-  type StopReason,
-  type Tool,
-  type ToolContext,
-  type ToolOutput,
-  type Usage,
+import type {
+  AsideResult,
+  Content,
+  Effort,
+  Envelope,
+  Executor,
+  Input,
+  LogEvent,
+  Message,
+  ModelMessage,
+  Run,
+  RunResult,
+  StopReason,
+  Tool,
+  Usage,
 } from "./types.js";
 import { emptyUsage } from "./usage.js";
-import { checkSchema, validate } from "./validate.js";
+import { checkSchema } from "./validate.js";
 
 export function defaultSystemPrompt(exec: Executor): string {
   return [
@@ -82,52 +80,6 @@ function checkNotice(n: Notice): Notice {
   if (n.source !== undefined && (typeof n.source !== "string" || !SOURCE.test(n.source)))
     throw new TypeError(`Invalid notice source: ${JSON.stringify(n.source)} (letters, digits, "_", "-", ".").`);
   return n.source === undefined ? { content: n.content } : { content: n.content, source: n.source };
-}
-
-/** A tool's output as logged: text, or text and image blocks. Anything else is the tool's bug. */
-function checkOutput(out: ToolOutput): ToolOutput {
-  if (typeof out === "string") return out;
-  if (!Array.isArray(out) || !out.every((b) => b?.type === "text" || b?.type === "image"))
-    throw new Error("the tool returned something other than text or text and image blocks");
-  return out.length ? out : "";
-}
-
-interface Runtime extends Nesting {
-  path: string;
-  /** Run by asTool() for a caller: no session or prompt hooks. */
-  nested: boolean;
-  signal: AbortSignal;
-  /** What its calls are called in events, inputs, gates and hooks. */
-  ids: CallIds;
-  /** The ids that calls of its conversation have had. */
-  usedIds: UsedCallIds;
-  emit(event: AgentEvent): void;
-  forward(env: Envelope): void;
-  steers: Content[];
-  /** Ends the wait for background work, when a steer comes in. */
-  wake?: () => void;
-  approvals: Map<string, (decision: { allow: boolean; reason?: string }) => void>;
-  /** Questions waiting for an `answer` input: how many were asked, and where the answer goes. */
-  questions: Map<string, { count: number; resolve: (answer: Answer) => void }>;
-  children: Set<(input: Input) => void>;
-  /** Sub-agents this run started, for its result. */
-  childRuns: NonNullable<RunResult["children"]>;
-  /** The run's timeout went off (it aborted the signal). */
-  timedOut?: boolean;
-  /** Calls the permission check denied in this run, for its result. */
-  denied: { id: string; name: string }[];
-}
-
-/**
- * An answer as given: one list of strings per question, or else a dismissal. A malformed answer counts as a
- * dismissal, as only a literal `true` approves.
- */
-function checkAnswer(a: unknown, count: number): Answer {
-  const r = (a ?? {}) as { answers?: unknown; reason?: unknown };
-  const ok =
-    Array.isArray(r.answers) && r.answers.length === count && r.answers.every((x) => Array.isArray(x) && x.every((v) => typeof v === "string"));
-  if (ok) return { answers: structuredClone(r.answers as string[][]) };
-  return typeof r.reason === "string" && r.reason ? { dismissed: true, reason: r.reason } : { dismissed: true };
 }
 
 /** The result an aside() gives a call of the main run that has none yet. */
@@ -168,7 +120,6 @@ export class Agent {
   readonly executor: Executor;
   private readonly options: AgentOptions;
   readonly provider: Provider;
-  private readonly toolMap: Map<string, Tool>;
   private readonly prompt: SystemPrompt;
   private readonly skillBudget: number;
   private skillSet: Skill[];
@@ -189,6 +140,7 @@ export class Agent {
   private nesting?: Nesting;
   private readonly meter: ContextMeter;
   private readonly compactor: Compactor;
+  private readonly toolRunner: ToolRunner;
   /** Whether SessionStart has fired (and SessionEnd is due), and whether the log came from an earlier session. */
   private started = false;
   private resumed: boolean;
@@ -217,8 +169,8 @@ export class Agent {
       tools = [...tools, structuredOutputTool(options.output.schema, (v) => (this.accepted = { value: v }))];
     }
     this.tools = tools;
-    this.toolMap = new Map(this.tools.map((t) => [t.name, t]));
-    if (this.toolMap.size !== this.tools.length) throw new Error("Tool names must be unique");
+    const toolMap = new Map(this.tools.map((t) => [t.name, t]));
+    if (toolMap.size !== this.tools.length) throw new Error("Tool names must be unique");
     this.executor = options.executor ?? new LocalExecutor(options.cwd);
     this.provider = options.provider ?? new AnthropicProvider({ client: options.client, compat: options.compat });
     this.prompt = new SystemPrompt(options.system ?? defaultSystemPrompt(this.executor), listing.text, () => this.options.appendSystem);
@@ -242,6 +194,14 @@ export class Agent {
       request: (messages) => this.request(messages),
       skills: () => formatSkills(this.skillSet, this.skillBudget).text,
       epochSystem: (skills) => this.prompt.epoch(skills),
+    });
+    this.toolRunner = new ToolRunner({
+      tools: toolMap,
+      executor: this.executor,
+      options: this.options,
+      replay: this.replay,
+      gates: () => this.gates(),
+      hooks: () => this.hooks(),
     });
   }
 
@@ -413,7 +373,7 @@ export class Agent {
     const path = opts.path ?? this.name;
 
     const ids = new CallIds(opts.path !== undefined);
-    const rt: Runtime = {
+    const rt: Runtime = newRuntime({
       path,
       nested: opts.path !== undefined,
       signal: ctrl.signal,
@@ -421,14 +381,10 @@ export class Agent {
       usedIds: opts.path === undefined ? this.usedIds : new UsedCallIds(this.entries),
       emit: (event) => out.push({ seq: seq++, agent: path, time: Date.now(), event: ids.event(event) }),
       forward: (env) => out.push({ ...env, seq: seq++ }),
-      steers: [],
-      approvals: new Map(),
-      questions: new Map(),
-      children: new Set(),
+      record: (ev) => this.record(ev, rt),
+      fire: (input, opts) => this.fire(input, rt, opts),
       ...(this.nesting ?? { depth: 0, ...treeLimits(this.options) }),
-      childRuns: [],
-      denied: [],
-    };
+    });
 
     const send = (input: Input) => {
       if (input.type === "interrupt") ctrl.abort();
@@ -695,7 +651,7 @@ export class Agent {
       }
       // Every call has its result; a hook that asked to stop ends the run here, before the next request.
       this.accepted = undefined;
-      if (await this.runTools(run, cutOff, rt)) return finish(rt.signal.aborted ? "interrupted" : "blocked");
+      if (await this.toolRunner.run(run, cutOff, rt)) return finish(rt.signal.aborted ? "interrupted" : "blocked");
       if (asked.length && run === calls) {
         const res = [...this.entries].reverse().find((e) => e.type === "tool_result" && e.id === asked[0]!.id);
         if (res && res.type === "tool_result" && !res.isError) {
@@ -882,7 +838,7 @@ export class Agent {
     if (this.options.compaction === false) throw new Error("Compaction is off for this agent.");
     this.running = true;
     try {
-      const rt: Runtime = {
+      const rt: Runtime = newRuntime({
         path: this.name,
         nested: this.nesting !== undefined,
         signal: opts.signal ?? new AbortController().signal,
@@ -890,14 +846,10 @@ export class Agent {
         usedIds: this.usedIds,
         emit: () => {},
         forward: () => {},
-        steers: [],
-        approvals: new Map(),
-        questions: new Map(),
-        children: new Set(),
+        record: (ev) => this.record(ev, rt),
+        fire: (input, opts) => this.fire(input, rt, opts),
         ...(this.nesting ?? { depth: 0, ...treeLimits(this.options) }),
-        childRuns: [],
-        denied: [],
-      };
+      });
       if (this.replay) {
         const rec = this.replayCompaction(rt);
         if (!rec) throw new Error("The replayed log has no compaction here.");
@@ -959,212 +911,5 @@ export class Agent {
   private gates(): readonly Gate[] {
     const own = this.options.canUseTool;
     return own && !this.callerGates.includes(own) ? [...this.callerGates, own] : this.callerGates;
-  }
-
-  /**
-   * Decide whether a write/exec call may run. null = no gate configured (allowed, not logged).
-   * Every gate must allow it: one refusal refuses it, and if any gate says "ask", it is asked once.
-   */
-  private async authorize(call: ToolUseBlock, tool: Tool, rt: Runtime, hookAsk?: string): Promise<{ allow: boolean; reason?: string } | null> {
-    const gates = this.gates();
-    if (!gates.length) return hookAsk ? { allow: false, reason: `A hook asked for approval (${hookAsk}), and nothing here can give it.` } : null;
-    const cancelled = { allow: false, reason: "Cancelled: the user interrupted." };
-    let ask = false;
-    for (const gate of gates) {
-      if (rt.signal.aborted) return cancelled;
-      let answer: boolean | "ask" | { deny: string };
-      try {
-        const c = { id: rt.ids.of(call.id), name: call.name, input: call.input };
-        answer = gate === "ask" ? "ask" : await gate(c, tool, rt.signal, hookAsk ? { ask: hookAsk } : undefined);
-      } catch {
-        return rt.signal.aborted ? cancelled : { allow: false, reason: "Approval check failed." };
-      }
-      if (rt.signal.aborted) return cancelled;
-      if (answer === "ask") ask = true;
-      else if (typeof answer === "object") return { allow: false, reason: answer.deny };
-      else if (answer !== true) return { allow: false };
-    }
-    if (!ask) return { allow: true };
-    rt.emit({
-      type: "approval_request",
-      id: call.id,
-      name: call.name,
-      input: call.input,
-      permission: tool.permission,
-      ...(hookAsk ? { reason: hookAsk } : {}),
-    });
-    return new Promise((resolve) => {
-      const onAbort = () => resolve(cancelled);
-      rt.signal.addEventListener("abort", onAbort, { once: true });
-      rt.approvals.set(rt.ids.of(call.id), (d) => {
-        rt.signal.removeEventListener("abort", onAbort);
-        rt.approvals.delete(rt.ids.of(call.id));
-        resolve(d);
-      });
-    });
-  }
-
-  /** Run a response's tool calls. Returns why a hook stopped the run, if one did. */
-  private async runTools(calls: ToolUseBlock[], truncated: boolean, rt: Runtime): Promise<string | undefined> {
-    const approved: { call: ToolUseBlock; tool: Tool; check?: () => Promise<boolean> }[] = [];
-    let stop: string | undefined;
-    const post = async (call: ToolUseBlock, tool: Tool | undefined, output: string, isError: boolean, refused?: HookInput["refused"]) => {
-      const out = await this.fire(
-        {
-          event: isError ? "PostToolUseFailure" : "PostToolUse",
-          call: { id: rt.ids.of(call.id), name: call.name, input: call.input },
-          ...(tool ? { tool: { name: tool.name, permission: tool.permission } } : {}),
-          output,
-          ...(refused ? { refused } : {}),
-        },
-        rt,
-        { id: call.id },
-      );
-      for (const r of out.records) this.record(r, rt);
-      stop ??= out.stop;
-    };
-    /** A call that does not run: its error result, then (unless the run was interrupted) PostToolUseFailure. */
-    const fail = async (call: ToolUseBlock, output: string, refused?: HookInput["refused"], tool?: Tool) => {
-      this.record({ type: "tool_result", id: call.id, name: call.name, output, isError: true }, rt);
-      if (refused !== "denied") this.replay?.dropRejection(call.id, call.name, output);
-      if (refused && !rt.signal.aborted) await post(call, tool, output, true, refused);
-    };
-    const approve = async (call: ToolUseBlock, tool: Tool, ask?: string) => {
-      const decision = await this.authorize(call, tool, rt, ask);
-      if (!decision) return true;
-      this.record({ type: "approval", id: call.id, allow: decision.allow, ...(decision.reason ? { reason: decision.reason } : {}) }, rt);
-      if (decision.allow) return true;
-      rt.denied.push({ id: call.id, name: call.name });
-      await fail(call, decision.reason ?? "Permission denied by the user. Don't retry it; ask how to proceed.", "denied", tool);
-      return false;
-    };
-
-    for (let [i, call] of calls.entries()) {
-      // A response cut off at max_tokens may end in a truncated tool input: never run it.
-      const cut = truncated && i === calls.length - 1;
-      let tool = this.toolMap.get(call.name);
-      let unknown = `Unknown tool: ${call.name}`;
-      // tool_call stands for the deferred tool it names: everything below sees that tool and its arguments.
-      if (!cut && tool && call.name === "tool_call" && this.options.deferred && !validate(tool.inputSchema, call.input)) {
-        const { name, arguments: args } = call.input as { name: string; arguments?: unknown };
-        tool = this.options.deferred.get(name);
-        unknown = `Unknown deferred tool: ${name}. tool_search finds the available ones.`;
-        call = { ...call, name: tool?.name ?? name, input: args ?? {} };
-      }
-      rt.emit({ type: "tool_call", id: call.id, name: call.name, input: call.input });
-      if (cut) await fail(call, "Tool input was cut off at max_tokens. Retry with a smaller input.", "cut", tool);
-      else if (!tool) await fail(call, unknown, "unknown");
-      else if (rt.signal.aborted) await fail(call, "Cancelled: the user interrupted.");
-      else {
-        const invalid = validate(tool.inputSchema, call.input);
-        if (invalid) {
-          await fail(call, `Invalid input: ${invalid}`, "invalid", tool);
-          continue;
-        }
-        const pre = await this.fire(
-          {
-            event: "PreToolUse",
-            call: { id: rt.ids.of(call.id), name: call.name, input: call.input },
-            tool: { name: tool.name, permission: tool.permission },
-          },
-          rt,
-          { id: call.id, check: (input) => validate(tool.inputSchema, input) },
-        );
-        for (const r of pre.records) this.record(r, rt);
-        stop ??= pre.stop;
-        if (rt.signal.aborted) {
-          await fail(call, "Cancelled: the user interrupted.");
-          continue;
-        }
-        if (pre.block) {
-          await fail(call, `Blocked by a hook: ${pre.block}`, "hook", tool);
-          continue;
-        }
-        if (pre.input !== undefined) call = { ...call, input: pre.input };
-        const hasReplayed = this.replay?.hasResult(call.id) ?? false;
-        const check = tool.permission !== "read" || pre.ask ? () => approve(call, tool, pre.ask) : undefined;
-        if (check && !hasReplayed && !(await check())) continue;
-        approved.push({ call, tool, check: hasReplayed ? check : undefined });
-      }
-    }
-
-    const batch = approved.map((a) => ({ ...a, replayed: this.replay?.takeResult(a.call.id, a.call.name) }));
-    const base: ToolContext = {
-      exec: this.executor,
-      signal: rt.signal,
-      agent: rt.path,
-      emit: rt.forward,
-      attach: (send) => {
-        rt.children.add(send);
-        return () => rt.children.delete(send);
-      },
-      depth: rt.depth,
-    };
-    const { depth, maxDepth, limiter } = rt;
-    const ctx = handDown(base, this.gates(), this.hooks(), { depth, maxDepth, limiter, report: (c) => rt.childRuns.push(c) });
-    /** ToolContext.ask for one call: ids are the call's, then #2, #3. */
-    const askFor = (callId: string) => {
-      let n = 0;
-      return async (questions: Question[]): Promise<Answer> => {
-        if (rt.depth > 0) throw new ToolError("A sub-agent can't ask the user. Put the open question in your final answer instead.");
-        const answerer = this.options.askUser;
-        if (!answerer) throw new ToolError("Nobody can answer questions here. Decide yourself, and say what you assumed.");
-        const cancelled = () => new ToolError("Cancelled: the user interrupted.");
-        if (rt.signal.aborted) throw cancelled();
-        const id = n++ ? `${callId}#${n}` : callId;
-        const got = await answerer(questions, rt.signal);
-        if (rt.signal.aborted) throw cancelled();
-        if (got !== "client") return checkAnswer(got, questions.length);
-        rt.emit({ type: "question_request", id, questions });
-        return new Promise<Answer>((resolve, reject) => {
-          const key = rt.ids.of(id);
-          const onAbort = () => (rt.questions.delete(key), reject(cancelled()));
-          rt.signal.addEventListener("abort", onAbort, { once: true });
-          rt.questions.set(key, {
-            count: questions.length,
-            resolve: (a) => {
-              rt.signal.removeEventListener("abort", onAbort);
-              rt.questions.delete(key);
-              resolve(a);
-            },
-          });
-        });
-      };
-    };
-    /** ToolContext.output for one call: tool_output events until its result is in. */
-    const finished = new Set<string>();
-    const outputFor = (callId: string) => (text: string) => {
-      if (text && !finished.has(callId)) rt.emit({ type: "tool_output", id: callId, delta: text });
-    };
-    const exec = async ({ call, tool, replayed, check }: (typeof batch)[number]) => {
-      if (!replayed && rt.signal.aborted) {
-        this.record({ type: "tool_result", id: call.id, name: call.name, output: "Cancelled: the user interrupted.", isError: true }, rt);
-        return;
-      }
-      // A partial log can have fewer results than calls sharing an ID. Only a bound result bypasses approval.
-      if (!replayed && check && !(await check())) return;
-      let output: ToolOutput;
-      let isError = false;
-      if (replayed) ({ output, isError } = replayed);
-      else if (tool.spawns && rt.depth >= rt.maxDepth) {
-        isError = true;
-        output = nestingError(rt.depth, rt.maxDepth);
-      } else
-        try {
-          output = checkOutput(await tool.run(call.input, { ...ctx, ask: askFor(call.id), output: outputFor(call.id) }));
-        } catch (err) {
-          isError = true;
-          const msg = err instanceof Error ? err.message : String(err);
-          output = err instanceof ToolError ? msg : `Tool failed: ${msg}`;
-        }
-      finished.add(call.id);
-      this.record({ type: "tool_result", id: call.id, name: call.name, output, isError }, rt);
-      await post(call, tool, outputText(output), isError);
-    };
-
-    // Read-only tools (including read-only sub-agents) run in parallel; anything with side effects runs in order.
-    if (batch.every((a) => a.tool.permission === "read")) await Promise.all(batch.map(exec));
-    else for (const a of batch) await exec(a);
-    return stop;
   }
 }
