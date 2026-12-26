@@ -41,7 +41,7 @@ const ALTERS_EXECUTION = new Set([
 /**
  * `base` (default: this process's environment) without secret-looking names, plus `explicit`. For a project's
  * server, explicit execution-altering variables (LD_PRELOAD, NODE_OPTIONS, PATH, ...) are dropped and named in
- * `dropped`.
+ * `dropped`; so is, for any server, a name that no variable can have.
  */
 export function serverEnv(
   explicit: Record<string, string> = {},
@@ -52,7 +52,7 @@ export function serverEnv(
   for (const [k, v] of Object.entries(base)) if (v !== undefined && !SECRET.test(k)) env[k] = v;
   const dropped: string[] = [];
   for (const [k, v] of Object.entries(explicit)) {
-    if (scope === "project" && ALTERS_EXECUTION.has(k.toUpperCase())) dropped.push(k);
+    if (/[=\0]/.test(k) || (scope === "project" && ALTERS_EXECUTION.has(k.toUpperCase()))) dropped.push(k);
     else env[k] = v;
   }
   return { env, dropped };
