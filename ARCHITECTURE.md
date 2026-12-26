@@ -77,7 +77,8 @@ packages/code/src/
 │                     hooks.ts, hook-scripts.ts (the files a hook names), mcp.ts, skills.ts, paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
 │                     model-cache.ts, start.ts (what a start needs of the settings),
-│                     setup-provider.ts (switching to a provider once it is set up),
+│                     setup-provider.ts (switching to a provider once it is set up), check-provider.ts (whether
+│                     it answers),
 │                     agents.ts (the `agent` tool), ask-user.ts, checklist.ts, side-questions.ts (/btw), naming.ts,
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
 │                     (the workers and their limits), swarm-mode.ts (turning it on and off), worker.ts (one
@@ -98,8 +99,8 @@ packages/code/src/
    ├─ print.ts        `pure "task"`: human-readable output, no TUI
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
-                     reply (rpc-settings.ts: those about the settings, rpc-extensions.ts: about
-                     instruction files, skills, hooks and MCP servers), rpc-message.ts: what they share; late-messages.ts:
+                     reply (rpc-settings.ts: those about the settings, rpc-providers.ts: about one provider,
+                     rpc-extensions.ts: about instruction files, skills, hooks and MCP servers), rpc-message.ts: what they share; late-messages.ts:
                      messages answered before the task gets them
 ```
 
