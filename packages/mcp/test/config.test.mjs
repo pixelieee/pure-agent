@@ -6,6 +6,8 @@ describe("declarations", () => {
   test("checkServer: names, transports, keys and value types", () => {
     assert.deepEqual(checkServer("github", { command: "npx", args: ["-y", "server"] }), []);
     assert.deepEqual(checkServer("docs", { url: "https://example.test/mcp", headers: { A: "b" }, timeouts: { callSec: 60 } }), []);
+    for (const type of ["http", "streamable-http", "streamableHttp"])
+      assert.deepEqual(checkServer("docs", { type, url: "https://example.test/mcp" }), []);
     const bad = checkServer("a__b", { command: "x", url: "http://y", args: "z", extra: 1, type: "sse", protocol: "2024" });
     assert.equal(bad.length, 6);
     assert.match(

@@ -1,9 +1,14 @@
 // Errors from a run, in words the user can act on: which variable or host to check, and what to try.
-import { anthropicFailure, isContextOverflow, ProviderError } from "@pure-agent/ai";
+import { anthropicFailure, type Env, isContextOverflow, ProviderError } from "@pure-agent/ai";
 import { apiHost, suggestCompat } from "../config/endpoint.js";
 import type { ModeContext } from "./context.js";
 
 const FIX_CREDENTIALS = "set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), or run `ant auth login`";
+/** With no provider set up, Anthropic is only the one that is left; with OpenAI's key set, the settings or a flag chose it. */
+const otherProviders = (env: Env) =>
+  env.OPENAI_API_KEY
+    ? "or use OpenAI, whose key is set: `-P openai`"
+    : "for another provider, set OPENAI_API_KEY or run `pure` in a terminal, which asks for one";
 
 /** A 400 that means the conversation outgrew the model, from a provider of the user's that does not type it. */
 const TOO_LONG = /context_length_exceeded|context (window|length)|maximum context|prompt is too long|input (is )?too long/i;
@@ -30,38 +35,46 @@ export function isTransient(err: unknown): boolean {
   );
 }
 
-export function describeError(ctx: Pick<ModeContext, "session" | "interactive" | "credentials" | "compat">, err: unknown): string {
+export function describeError(
+  ctx: Pick<ModeContext, "session" | "interactive" | "credentials" | "compat">,
+  err: unknown,
+  env: Env = process.env,
+): string {
   const { interactive, credentials } = ctx;
+  const own = ctx.session.providers?.[ctx.session.providerName];
   const status = (err as { status?: number })?.status;
   if (isContextOverflow(err) || (status === 400 && TOO_LONG.test((err as Error).message)))
     return `the conversation no longer fits ${ctx.session.model}'s context window${interactive ? " — /compact with a focus, or /new to start over" : ""} (${(err as Error).message})`;
   if (err instanceof ProviderError) {
     // Your own provider names its key variable, or has none (a local server); the built-in ones use OPENAI_API_KEY.
-    const own = ctx.session.providers?.[err.provider];
-    const key = own ? own.keyEnv : "OPENAI_API_KEY";
+    const spec = ctx.session.providers?.[err.provider];
+    const key = spec ? spec.keyEnv : "OPENAI_API_KEY";
     if ((err.status === 401 || err.status === 403) && key) return `${err.message} — check ${key}`;
     if (err.status === 404 && /model/i.test(err.message) && interactive) return `${err.message} — /model lists the models`;
     return err.message;
   }
-  // Name the host, so a wrong ANTHROPIC_BASE_URL is obvious.
-  const host = apiHost();
+  // Name the host, so a wrong ANTHROPIC_BASE_URL is obvious. The user's own provider goes by its name: its URL is not shown.
+  const host = own ? `the ${ctx.session.providerName} provider` : apiHost();
   const kind = anthropicFailure(err);
   const { message } = err as Error;
   if (kind === "authentication") {
-    const fix =
-      credentials === "ant profile"
+    const fix = own
+      ? own.keyEnv
+        ? `check ${own.keyEnv}`
+        : "it has no keyEnv in config.json"
+      : credentials === "ant profile"
         ? "the `ant auth login` profile was rejected; run `ant auth login` again"
         : credentials
           ? `check ${credentials}`
           : FIX_CREDENTIALS;
     return `authentication failed at ${host} — ${fix}`;
   }
-  if (kind === "connection") return `cannot reach ${host} (${message}) — check ANTHROPIC_BASE_URL and the network`;
+  if (kind === "connection") return `cannot reach ${host} (${message}) — check ${own ? "its base URL" : "ANTHROPIC_BASE_URL"} and the network`;
   if (kind === "rate_limit") return "rate limited — try again shortly";
   // Another endpoint rejecting a field it doesn't know: the full request was sent.
-  if (kind === "bad_request" && suggestCompat(status, message, ctx.compat))
+  if (kind === "bad_request" && !own && suggestCompat(status, message, ctx.compat))
     return `API error 400 from ${host}: ${message} — this endpoint may not accept Anthropic-only fields; try --compat (or PURE_COMPAT=1)`;
   if (kind === "bad_request" || kind === "api") return `API error ${status ?? ""} from ${host}: ${message}`;
-  if (kind === "no_credentials") return `no credentials for ${host} — ${FIX_CREDENTIALS}`;
+  if (kind === "no_credentials") return `no credentials for ${host} — ${FIX_CREDENTIALS}; ${otherProviders(env)}`;
   return err instanceof Error ? err.message : String(err);
 }
