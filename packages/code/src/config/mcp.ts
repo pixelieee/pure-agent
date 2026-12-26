@@ -4,10 +4,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Env } from "@pure-agent/ai";
-import { checkServer, type McpScope, type McpServerConfig, SERVER_KEYS, serverHash } from "@pure-agent/mcp";
+import { checkServer, type McpScope, type McpServerConfig, serverHash } from "@pure-agent/mcp";
 import { jsonProblem } from "../common/json-problem.js";
 import { readText } from "../common/read-text.js";
 import { checkIds, type HookApprovals } from "./hooks.js";
+import { inOurWords } from "./mcp-foreign.js";
 import { fillIn, variablesIn } from "./mcp-variables.js";
 
 export interface McpDef {
@@ -17,6 +18,8 @@ export interface McpDef {
   file: string;
   /** For a project server: what its approval is bound to. */
   hash: string;
+  /** For a server of the user's that can't be started as it is declared: why. It is turned off. */
+  why?: string;
 }
 
 export interface McpDefs {
@@ -36,20 +39,15 @@ export function repoRoot(dir: string): string {
   }
 }
 
-/**
- * A declaration as another program may have written it, in pure's words: `disabled` is `enabled` the other way round, and
- * what pure does not know is left out, with a word about it.
- */
-function known(raw: unknown, say: (problem: string) => void): unknown {
-  if (!isObject(raw)) return raw;
-  const { disabled, ...cfg } = raw;
-  if (disabled !== undefined && disabled !== false) cfg.enabled = disabled === true ? false : disabled; // no true or false: refused below
-  for (const key of Object.keys(cfg))
-    if (!SERVER_KEYS.has(key)) {
-      say(`"${key}" is not known here, ignored`);
-      delete cfg[key];
-    }
-  return cfg;
+/** A server of the user's that is not started, for these problems. It keeps its name, so that no project's server takes it. */
+function refused(name: string, declared: unknown, file: string, problems: string[]): McpDef[] {
+  if (checkServer(name, { command: "x" }).length) return []; // no name that a server can have
+  const { command, url } = isObject(declared) ? declared : {};
+  const config: McpServerConfig = {
+    ...(typeof url === "string" ? { url } : { command: typeof command === "string" ? command : "" }),
+    enabled: false,
+  };
+  return [{ name, config, scope: "user", file, hash: serverHash(name, config), why: problems.join("; ") }];
 }
 
 /** The `mcpServers` of one file; a missing file is none, a broken one is a diagnostic. */
@@ -77,10 +75,17 @@ function readFile(file: string, scope: McpScope, diagnostics: string[], env: Env
   const out: McpDef[] = [];
   for (const [name, declared] of Object.entries(servers)) {
     const say = (problem: string) => void diagnostics.push(`${file}: ${name}: ${problem}`);
-    const cfg = known(declared, say);
-    const problems = checkServer(name, cfg);
+    const { config: cfg, problems } = inOurWords(declared, say);
+    const filled = scope === "user" && isObject(cfg) ? fillIn(cfg, env) : { config: cfg, problems: [] };
+    if (isObject(cfg) && cfg.enabled !== false) problems.push(...filled.problems);
+    // An address that could not be filled in is not looked at any closer.
+    const read = filled.problems.length
+      ? { ...(filled.config as object), ...(isObject(cfg) && cfg.url ? { url: "http://unknown" } : {}) }
+      : filled.config;
+    problems.push(...checkServer(name, read).map((p) => (p.startsWith(`${name}: `) ? p.slice(name.length + 2) : p)));
     if (problems.length) {
-      diagnostics.push(...problems.map((p) => `${file}: ${p}`));
+      say(`not started: ${problems.join("; ")}`);
+      if (scope === "user") out.push(...refused(name, declared, file, problems));
       continue;
     }
     let config = { ...(cfg as McpServerConfig) };
@@ -95,12 +100,6 @@ function readFile(file: string, scope: McpScope, diagnostics: string[], env: Env
       // Not looked for in the command: a script in it may use variables of its own.
       const names = variablesIn([config.url ?? "", ...Object.values(config.env ?? {})]);
       if (names.length) say(`${names.map((n) => `\${${n}}`).join(", ")} stays as it is written: a project's .mcp.json gets no values of yours`);
-    } else if (config.enabled !== false) {
-      const { missing } = fillIn(config, env);
-      if (missing.length) {
-        say(`not started: ${missing.join(", ")} ${missing.length > 1 ? "are" : "is"} not set in the environment`);
-        config.enabled = false; // still declared, so that no project's server takes the name
-      }
     }
     const hash = serverHash(name, config);
     // The declaration is the repository's, so its paths start from there, wherever in it pure was started.
@@ -167,15 +166,22 @@ export function mcpSet(loaded: McpDefs, o: { projectDir: string; approvals: Hook
 
 /**
  * The declarations for McpHub: a pending server is declared turned off, so approving it can start it later. The user's have
- * their variables filled in, so these are not to be shown.
+ * their variables filled in, so these are not to be shown; `secrets` has the values, by server and variable. One that can't be
+ * started as it is declared is left out.
  */
-export function hubServers(set: McpSet, env: Env = process.env): { servers: Record<string, McpServerConfig>; scopes: Record<string, McpScope> } {
+export function hubServers(
+  set: McpSet,
+  env: Env = process.env,
+): { servers: Record<string, McpServerConfig>; scopes: Record<string, McpScope>; secrets: Record<string, Record<string, string>> } {
   const servers: Record<string, McpServerConfig> = {};
   const scopes: Record<string, McpScope> = {};
+  const secrets: Record<string, Record<string, string>> = {};
   for (const d of set.defs) {
-    const config = d.scope === "user" ? fillIn(d.config, env).config : d.config;
+    const { config, problems, values } = d.scope === "user" ? fillIn(d.config, env) : { config: d.config, problems: [], values: {} };
+    if (d.why || problems.length) continue;
     servers[d.name] = set.status(d) === "pending" ? { ...config, enabled: false } : config;
     scopes[d.name] = d.scope;
+    secrets[d.name] = values;
   }
-  return { servers, scopes };
+  return { servers, scopes, secrets };
 }

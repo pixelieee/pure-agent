@@ -39,6 +39,11 @@ export interface McpServerStatus {
 export interface McpHubOptions {
   /** Each server's scope (default "user"). */
   scopes?: Record<string, McpScope>;
+  /**
+   * Values in a server's declaration that came from elsewhere, such as environment variables, by server and by the name that is
+   * put in place of each in error texts.
+   */
+  secrets?: Record<string, Record<string, string>>;
   /** Working directory for stdio servers without their own. Default: this process's. */
   cwd?: string;
   /** Saves an output over 20,000 characters and returns its path; without it, long output is only cut. */
@@ -70,6 +75,7 @@ export class McpHub implements DeferredTools {
       const scope = opts.scopes?.[name] ?? "user";
       const conn = new Connection(name, config, {
         scope,
+        secrets: opts.secrets?.[name],
         cwd: opts.cwd,
         client: opts.client ?? { name: "pure-agent", version: "0.1.0" },
         changed: () => this.changed(),

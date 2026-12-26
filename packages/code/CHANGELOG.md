@@ -9,9 +9,13 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 ### Added
 
 - `~/.pure/mcp.json` can name environment variables: `${NAME}` and `${NAME:-default}` stand for their values, so a key need not
-  be in the file. A project's `.mcp.json` gets no values.
+  be in the file. A project's `.mcp.json` gets no values. A `${` that is meant as it stands, as in a script in `args`, is
+  written `$${`.
 - MCP files written for other programs work: a key that pure does not know is ignored with a warning and the server still
-  starts, `"disabled": true` turns a server off, and `"type": "streamable-http"` is `http`.
+  starts, `"disabled": true` turns a server off, and `"type": "streamable-http"` is `http`. One that limits the tools, such as
+  `disabledTools`, or that is nearly one of pure's, such as `enable`, keeps the server from starting.
+- A server in your own files that can't be started as it is declared is listed by `/mcp` with the reason, and keeps its name: a
+  project's server can't take it.
 - `--rpc` tells how each MCP server is, at the start and at every change, in `mcp_state` lines.
 - `--rpc` clients can compact the conversation, as `/compact` does: `compact`, with an optional `focus`.
 - `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own

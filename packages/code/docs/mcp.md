@@ -44,12 +44,16 @@ A file that is not valid JSON starts nothing; pure says so when it starts, and `
 | `timeouts` | `{ "connectSec", "listSec", "callSec" }`, 1 to 3,600. Defaults 30, 30 and 300; progress from the server restarts the call's clock, up to an hour |
 | `protocol` | `auto` (default), `legacy` (the 2025 handshake) or `2026-07-28` |
 
-Any other field is ignored, with a warning when pure starts.
+Any other field is ignored, with a warning when pure starts. Two kinds keep the server from starting instead, since without them
+it would do more than was meant: fields that limit its tools in other programs (`disabledTools`, `includeTools`, ...), and
+fields that are nearly one of these (`enable`). `autoApprove` as a list of tools is ignored: each tool asks.
 
 In your own files, `${NAME}` in `command`, `args`, `env`, `url` and `headers` stands for the value of that environment
 variable, so that a key need not be in the file: `"headers": { "Authorization": "Bearer ${DOCS_TOKEN}" }`.
 `${NAME:-default}` gives a value for when it is not set or empty; without one the server is not started, and pure says which
-variable is missing. `/mcp` shows the names, not the values. In a project's `.mcp.json` they stay as they are written.
+variable is missing. `/mcp` shows the names, not the values, and so does a server's error. `cwd` takes no variables, and a default can't have one in
+it. Write `$${` for a `${` that is meant as it stands, as in a script: `"args": ["-c", "echo $${HOME}"]`. A file given with
+`--mcp-config` counts as your own, wherever it lies: its variables are filled in. In a project's `.mcp.json` they stay as they are written.
 
 Server names are 1 to 32 letters, digits, `_` or `-`. A tool is named `mcp__<server>__<tool>`, cut to 64
 characters with a hash suffix when longer. That name is what approvals, hooks (`PreToolUse` matchers) and the
