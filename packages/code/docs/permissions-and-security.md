@@ -98,7 +98,7 @@ they are no sandbox: see [what they do not limit](usage.md#approvals). An `--rpc
 [`"always": true`](json-and-rpc.md#approvals).
 
 When an `--rpc` client sets another mode, the calls that wait for an answer are decided again by that mode. In the TUI
-they stay on screen: Shift+Tab goes through `plan` mode, which would refuse them.
+the mode cannot change while a call waits: every key goes to the approval prompt until it is answered.
 
 ### Settings from a repository
 

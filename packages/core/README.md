@@ -61,6 +61,9 @@ console.log((await run.result).stopReason);
 
 `canUseTool` may also be a function `(call, tool, signal, opts) => boolean | "ask"` (or a promise of one).
 
+The calls of each sub-agent have ids of their own in events, `canUseTool` and hooks, such as `#2:call_1_0`. Take an id as it
+comes, and answer with the same one.
+
 ### Hooks
 
 Hooks run at fixed points of a session and may refuse, rewrite, ask or add context. They never approve:

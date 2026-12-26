@@ -498,7 +498,7 @@ describe("nesting", () => {
       await lead.run("go", { onEvent: (e) => e.event.type === "tool_result" && results.push(e) });
       assert.deepEqual(asked, ["worker", "shell"]);
       assert.equal(fs.existsSync(path.join(dir, file)), false, "the worker's shell command did not run");
-      const sh = results.find((e) => e.event.id === "sh1");
+      const sh = results.find((e) => e.event.id.endsWith(":sh1"));
       assert.equal(sh.agent, "agent/worker#1");
       assert.match(sh.event.output, /Permission denied/);
     }

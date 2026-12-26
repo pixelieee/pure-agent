@@ -1,6 +1,8 @@
 // The approvals of a front end (modes/approvals.ts): the gate, the "always" rules, and what they do to calls that wait.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { Agent } from "@pure-agent/core";
+import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
 import { Approvals, isBash } from "../dist/modes/approvals.js";
 
 const shell = (id, command, more) => ({ type: "approval_request", id, name: "shell", input: { command }, permission: "exec", ...more });
@@ -29,7 +31,7 @@ describe("approvals", () => {
     const after = (mode) => {
       const { a, sent } = setup(calls);
       a.mode = mode;
-      assert.deepEqual(sent, [], "a mode alone answers nothing: Shift+Tab passes through plan mode");
+      assert.deepEqual(sent, [], "a mode alone answers nothing");
       a.settle();
       return [sent, ["s", "w", "p"].filter((id) => a.waits(id))];
     };
@@ -102,6 +104,46 @@ describe("approvals", () => {
     const hook = setup([write("1", { reason: "a protected path" }), write("2")]);
     hook.a.answer("1", { allow: true, always: true });
     assert.deepEqual([hook.sent, hook.a.mode, hook.a.waits("2")], [[yes("1")], "ask", true]);
+  });
+
+  test("always, for one of two sub-agents that ask: the rule is of the call that was answered", async () => {
+    const ran = [];
+    const run = {
+      name: "shell",
+      description: "d",
+      permission: "exec",
+      inputSchema: { type: "object" },
+      run: async (i) => (ran.push(i.command), "ok"),
+    };
+    const client = fakeClient((_, { messages: [first, ...more] }) => {
+      const command = typeof first.content === "string" ? first.content : first.content[0].text;
+      return more.length ? { content: [text("ok")] } : { stop_reason: "tool_use", content: [toolUse("call_1_0", "shell", { command })] };
+    });
+    const worker = new Agent({ client, tools: [run] }).asTool({ name: "worker", description: "d" });
+    const commands = ["git status", "npm publish"];
+    const starts = commands.map((task, i) => toolUse(`call_1_${i}`, "worker", { task }));
+    const a = new Approvals((answer) => task.send(answer), true);
+    const lead = new Agent({
+      client: fakeClient((n) => (n === 1 ? { stop_reason: "tool_use", content: starts } : { content: [text("done")] })),
+      // As the `agent` tool: starting one asks nothing, so both run at once.
+      tools: [{ ...worker, permission: "read" }],
+      canUseTool: (call, tool, _, opts) => a.gate(tool.permission, call, opts?.ask),
+    });
+    const task = lead.stream("go");
+    const asked = new Map();
+    for await (const { event } of task) {
+      if (event.type !== "approval_request") continue;
+      a.ask(event);
+      asked.set(event.input.command, event.id);
+      if (asked.size < 2) continue;
+      a.answer(asked.get("git status"), { allow: true, always: true });
+      assert.equal(a.waits(asked.get("npm publish")), true, "the other call still waits");
+      a.answer(asked.get("npm publish"), { allow: false });
+    }
+    await task.result;
+    assert.deepEqual(ran, ["git status"]);
+    assert.equal(gate(a, shell("x", "git status")), true);
+    assert.equal(gate(a, shell("x", "npm publish")), "ask");
   });
 
   test("a denial, and an answer to a call that does not wait, make no rule", () => {
