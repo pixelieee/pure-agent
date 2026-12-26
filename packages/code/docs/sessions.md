@@ -64,6 +64,7 @@ session again, also in the window where it is open.
 ```
 ~/.pure/sessions/<project>/<id>.jsonl         the conversation log
 ~/.pure/sessions/<project>/<id>.meta.json     a small summary for /resume
+~/.pure/sessions/<project>/<id>.swarm/        the conversations of its swarm's workers
 ```
 
 - `~/.pure` is `%USERPROFILE%\.pure` on Windows; `PURE_HOME` replaces it.

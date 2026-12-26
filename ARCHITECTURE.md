@@ -81,7 +81,8 @@ packages/code/src/
 │                     agents.ts (the `agent` tool), ask-user.ts, checklist.ts, side-questions.ts (/btw), naming.ts,
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
 │                     (the workers and their limits), swarm-mode.ts (turning it on and off), worker.ts (one
-│                     worker process), swarm-tools.ts (the lead's tools)
+│                     worker process), swarm-tools.ts (the lead's tools), swarm-files.ts (the workers on disk),
+│                     swarm-report.ts and swarm-earlier.ts (what the lead is told of a worker)
 ├─ commands/          one file per slash command, index.ts (the registry), parse.ts (matching,
 │                     completion, parsing a line), types.ts, shared.ts, format.ts
 └─ modes/

@@ -1,0 +1,118 @@
+// What a swarm keeps on disk, in a folder beside the lead's log: for each worker its own conversation (`w-<name>.jsonl`)
+// and what the swarm knows of it (`w-<name>.json`), so that a later session can show the workers and go on with them.
+import fs from "node:fs";
+import path from "node:path";
+import type { LogEvent, Usage } from "@pure-agent/core";
+import { readLog } from "./saved-log.js";
+import { finished } from "./swarm-earlier.js";
+
+/** What a worker may be called. */
+export const WORKER_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+/** A worker as /swarm lists it. */
+export interface WorkerInfo {
+  name: string;
+  role: string;
+  /** A few words of the lead on what it does. */
+  title?: string;
+  state: "working" | "done" | "stopped" | "failed";
+  /** When its last task began, in ms since 1970. 0 for one that an earlier version kept. */
+  began: number;
+  /** When that task ended; unset while it works. */
+  ended?: number;
+  /** While it works: the last tool it called. */
+  doing?: string;
+  tasks: number;
+  turns: number;
+  usage: Usage;
+}
+
+/** One that is kept beside its log. */
+type Saved = Omit<WorkerInfo, "doing">;
+
+/** The workers' files in `dir`, which is made when the first is written. */
+export class WorkerFiles {
+  constructor(private readonly dir: string) {}
+
+  /** A file of the worker `name`. The prefix keeps names Windows reserves (con, nul) usable. */
+  file(name: string, ext: "jsonl" | "json" | "prompt.md"): string {
+    return path.join(this.dir, `w-${name}.${ext}`);
+  }
+
+  /** Whether the worker has a conversation. */
+  has(name: string): boolean {
+    return fs.existsSync(this.file(name, "jsonl"));
+  }
+
+  /** Its conversation, up to the last whole step. Throws when it can't be read. */
+  log(name: string): LogEvent[] {
+    return readLog(fs.readFileSync(this.file(name, "jsonl"), "utf8"));
+  }
+
+  /** The text of its role for its process; returns the file. */
+  writePrompt(name: string, prompt: string): string {
+    const file = this.file(name, "prompt.md");
+    fs.writeFileSync(file, prompt, { mode: 0o600 });
+    return file;
+  }
+
+  make(): void {
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+  }
+
+  save({ name, role, title, state, began, ended, tasks, turns, usage }: Saved): void {
+    try {
+      const saved: Saved = { name, role, title, state, began, ended, tasks, turns, usage };
+      fs.writeFileSync(this.file(name, "json"), `${JSON.stringify(saved)}\n`, { mode: 0o600 });
+    } catch {
+      // Its log is what matters; without this file only a later session does not know the worker.
+    }
+  }
+
+  /** The workers that are kept, by when they last began. None is "working": they are of a swarm that is over. */
+  load(): Saved[] {
+    let files: string[];
+    try {
+      files = fs.readdirSync(this.dir).filter((f) => /^w-.+\.json$/.test(f));
+    } catch {
+      return [];
+    }
+    return files
+      .sort()
+      .flatMap((f) => this.read(f) ?? [])
+      .sort((a, b) => a.began - b.began);
+  }
+
+  /** A damaged file hides that worker; its log stays on disk. */
+  private read(f: string): Saved | undefined {
+    try {
+      const s = JSON.parse(fs.readFileSync(path.join(this.dir, f), "utf8")) as Saved;
+      if (!WORKER_NAME.test(s.name) || f !== `w-${s.name}.json` || !this.has(s.name)) return undefined;
+      const usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+      for (const k of Object.keys(usage) as (keyof Usage)[]) usage[k] = Number(s.usage?.[k]) || 0;
+      return {
+        name: s.name,
+        role: String(s.role),
+        ...(typeof s.title === "string" ? { title: s.title } : {}),
+        state: s.state === "failed" || s.state === "done" ? s.state : s.state === "working" && this.finished(s.name) ? "done" : "stopped",
+        began: Number(s.began) || 0,
+        // One whose end nobody noted: when it last saved.
+        ended: Number(s.ended) || Math.round(fs.statSync(this.file(s.name, "jsonl")).mtimeMs),
+        tasks: Number(s.tasks) || 0,
+        turns: Number(s.turns) || 0,
+        usage,
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** "working" on disk: pure itself ended without a word, and the worker with it, if it had not just finished. */
+  private finished(name: string): boolean {
+    try {
+      return finished(this.log(name));
+    } catch {
+      return false;
+    }
+  }
+}

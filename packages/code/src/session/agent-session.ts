@@ -202,11 +202,16 @@ export class AgentSession {
     if (this.swarm) return this.swarm;
     if (!this.swarmMode) throw new Error("this session has no swarm mode");
     this.declareDirect(true); // or it would put the plain tools back later
-    const { file, id, store } = this;
-    const { swarm, tools } = this.swarmMode.start(file ? `${path.resolve(file)}.swarm` : id ? path.join(store.dir, `${id}.swarm`) : undefined);
+    const { swarm, tools } = this.swarmMode.start(this.swarmDir);
     const own = (this.base.tools ?? coreTools).filter((t) => !tools.some((x) => x.name === t.name));
     this.agent = this.agent.continueWith({ tools: [...own, ...tools], background: swarm });
     return swarm;
+  }
+
+  /** Where this conversation keeps its swarm's workers; undefined when it is not saved. */
+  get swarmDir(): string | undefined {
+    if (this.file) return `${path.resolve(this.file)}.swarm`;
+    return this.id ? path.join(this.store.dir, `${this.id}.swarm`) : undefined;
   }
 
   /** The swarm while swarm mode is on; it lasts until the conversation ends, or stopSwarm(). */

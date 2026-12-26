@@ -8,7 +8,7 @@ const text = (description: string) => ({ type: "string" as const, description })
 
 /** The tools for a swarm whose workers can have these roles. */
 export function swarmTools(swarm: Swarm, roles: readonly AgentDef[]): Tool[] {
-  const agent: Tool<{ name: string; task: string; role?: string }> = {
+  const agent: Tool<{ name: string; task: string; role?: string; title?: string }> = {
     name: "agent",
     description: [
       "Start a worker on a self-contained task. It runs beside you in its own process and starts with an empty context: put everything it needs in the task. This returns at once; the worker's final message reaches you later as a notice.",
@@ -23,12 +23,13 @@ export function swarmTools(swarm: Swarm, roles: readonly AgentDef[]): Tool[] {
       type: "object",
       properties: {
         name: text("A short name for the worker, such as parser or test-fixes: lowercase letters, digits, - and _"),
+        title: text("What it does in a few words, for the user, such as Fix the date parser"),
         task: text("The complete task, with all the context it needs"),
         role: { type: "string", enum: roles.map((r) => r.name), description: `Default: ${roles[0]!.name}` },
       },
       required: ["name", "task"],
     },
-    run: async ({ name, task, role }, ctx) => swarm.start(name, task, role, ctx),
+    run: async ({ name, task, role, title }, ctx) => swarm.start(name, task, role, ctx, title),
   };
   const send: Tool<{ to: string; message: string }> = {
     name: "send",

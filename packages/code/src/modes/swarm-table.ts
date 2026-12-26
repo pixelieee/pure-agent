@@ -1,6 +1,6 @@
 // The table of a swarm's workers: what each did and what it used. Shown when a task ends, and by /swarm.
 import { tokens } from "../config/providers.js";
-import type { WorkerInfo } from "../session/swarm.js";
+import type { WorkerInfo } from "../session/swarm-files.js";
 
 const count = (n: number): string => (n < 1000 ? String(n) : tokens(n));
 
