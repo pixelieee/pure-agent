@@ -45,9 +45,8 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 - Reading a non-OK HTTP error response body in `send()` now times out at `idleTimeoutMs` (cancelling the stalled
   body so retryable 408/409/429/5xx responses retry instead of hanging forever) and honours `signal` aborts
   immediately (#220).
-- A model list of more than 16 MB is an error instead of filling the memory, and of an endpoint's error at most a megabyte
-  is read. An error that quotes the API key in base64, as Basic authentication has it, or a value of
-  `ANTHROPIC_CUSTOM_HEADERS`, no longer shows it.
+- A model list is read up to 16 MB, and the body of an endpoint's error up to a megabyte. `[API key]` in an error now also
+  stands for the key in base64 and for the values of `ANTHROPIC_CUSTOM_HEADERS`.
 - `AnthropicProvider.listModels()` throws when a web page answers, instead of returning an empty list.
 
 ## [0.1.0] - 2026-12-17
