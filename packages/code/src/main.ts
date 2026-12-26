@@ -233,12 +233,14 @@ process.on("SIGTERM", () => {
 // Hooks: the user's run; the project's once approved (/hooks), or with --trust-hooks for this run. None inside a
 // hook's own pure (PURE_HOOK_DEPTH), so a hook that runs pure can't loop.
 const projectDir = path.resolve(opt.cwd ?? ".");
-const hookDefs = opt["no-hooks"] || process.env.PURE_HOOK_DEPTH ? [] : loadHooks(pureHome(), projectDir, warn);
+const noHooks = opt["no-hooks"] === true || !!process.env.PURE_HOOK_DEPTH;
+const hookDefs = noHooks ? [] : loadHooks(pureHome(), projectDir, warn);
 const hooks = hookSet(hookDefs, {
   home: pureHome(),
   projectDir,
   approvals: new HookApprovals(path.join(pureHome(), "hook-approvals.json")),
   trustProject: opt["trust-hooks"],
+  none: noHooks,
   fields: () => ({
     session_id: session?.id ?? "",
     transcript_path: opt.session ? path.resolve(opt.session) : session?.id ? store.file(session.id) : "",
@@ -327,6 +329,9 @@ const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
 const guard = check(() => startGuard(config));
 // Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
 const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome(), off: () => bypass.on })];
+/** The configured hooks that the agent has, to tell when they have changed. */
+let given = hooks.hooks;
+const agentHooks = () => [...guard, ...(given = hooks.hooks), ...protect];
 try {
   const executor =
     passEnv.length || config.shell
@@ -365,7 +370,7 @@ try {
       canUseTool,
       askUser: (questions, signal) => context!.askUser(questions, signal),
       showThinking: !opt["no-thinking"],
-      ...(guard.length || hooks.hooks.length || protect.length ? { hooks: [...guard, ...hooks.hooks, ...protect] } : {}),
+      hooks: agentHooks(),
       ...(opt["no-context-files"] ? {} : { instructions: agentsMd({ home: pureHome() }) }),
       ...(enabledSkills(skills).length ? { skills: enabledSkills(skills) } : {}),
       ...(mcpDefs.defs.length && periphery ? { deferred: hub } : {}),
@@ -387,8 +392,12 @@ try {
     resume: log && { log, ...(opt["no-session"] ? {} : resumed), draw: !!resumed },
     // MCP servers with exposure "direct": their tools are declared to the model if connected by the first task.
     ...(mcpDefs.defs.length && periphery ? { direct: () => hub.directTools() } : {}),
-    // The first server came after the start: from the next task on the agent has the tools that reach it.
-    renew: () => (mcpDefs.defs.length && periphery && !session.agent.tools.some((t) => t.name === "tool_call") ? { deferred: hub } : undefined),
+    renew: () => {
+      // The first server came after the start: from the next task on the agent has the tools that reach it.
+      const deferred = mcpDefs.defs.length && periphery && !session.agent.tools.some((t) => t.name === "tool_call");
+      const other = given !== hooks.hooks; // the user's hooks were changed
+      return deferred || other ? { ...(deferred ? { deferred: hub } : {}), ...(other ? { hooks: agentHooks() } : {}) } : undefined;
+    },
   });
 } catch (err) {
   fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));

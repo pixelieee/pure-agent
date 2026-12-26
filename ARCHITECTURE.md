@@ -75,7 +75,8 @@ packages/code/src/
 │                     being JSON)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
-│                     hooks.ts, hook-scripts.ts (the files a hook names), mcp.ts, mcp-file.ts (changing the
+│                     hooks.ts, hook-scripts.ts (the files a hook names), hook-file.ts (changing the user's
+│                     hooks), mcp.ts, mcp-file.ts (changing the
 │                     user's servers), skills.ts, user-instructions.ts (the user's AGENTS.md), paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
 │                     model-cache.ts, start.ts (what a start needs of the settings),

@@ -1,0 +1,60 @@
+// Changing the user's own hooks in config.json (config/hook-file.ts).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, test } from "node:test";
+import { enableHook, removeHook, saveHook } from "../dist/config/hook-file.js";
+import { loadHooks, ownId } from "../dist/config/hooks.js";
+
+/** A home whose config.json holds this. */
+function home(raw) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pure-hook-file-"));
+  const file = path.join(dir, "config.json");
+  fs.writeFileSync(file, JSON.stringify(raw));
+  return { dir, read: () => JSON.parse(fs.readFileSync(file, "utf8")), ids: () => loadHooks(dir, dir).map(ownId) };
+}
+const entry = (command, more) => ({ type: "command", command, ...more });
+
+describe("the user's hooks in config.json", () => {
+  test("a change keeps the rest of the file: other settings, hooks, groups, and what pure does not know", () => {
+    const rest = { Other: 5, PreToolUse: [{ matcher: "Bash", note: 1, hooks: [entry("a", { extra: 1 }), entry("b")] }, "odd"] };
+    const h = home({ effort: "low", hooks: { ...rest, Stop: [{ hooks: [entry("c")] }] } });
+    const [a, , c] = h.ids();
+    saveHook(h.dir, { event: "PreToolUse", matcher: "Bash", command: "a2", timeout: 5 }, a);
+    const changed = { ...rest, PreToolUse: [{ matcher: "Bash", note: 1, hooks: [entry("a2", { timeout: 5, extra: 1 }), entry("b")] }, "odd"] };
+    assert.deepEqual(h.read(), { effort: "low", hooks: { ...changed, Stop: [{ hooks: [entry("c")] }] } });
+    removeHook(h.dir, c);
+    assert.deepEqual(h.read(), { effort: "low", hooks: changed }, "no empty group or event is left");
+  });
+
+  test("with another event or matcher it moves to a group of its own", () => {
+    const h = home({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [entry("a"), entry("b")] }] } });
+    saveHook(h.dir, { event: "PreToolUse", matcher: "edit|write", command: "a" }, h.ids()[0]);
+    saveHook(h.dir, { event: "Stop", command: "b" }, h.ids()[0]);
+    assert.deepEqual(h.read().hooks, { PreToolUse: [{ matcher: "edit|write", hooks: [entry("a")] }], Stop: [{ hooks: [entry("b")] }] });
+  });
+
+  test("one that is off stays off when it is changed, unless the change says so", () => {
+    const h = home({ hooks: { Stop: [{ hooks: [entry("a")] }] } });
+    enableHook(h.dir, h.ids()[0], false);
+    saveHook(h.dir, { event: "Stop", command: "b" }, h.ids()[0]);
+    assert.deepEqual(h.read().hooks.Stop[0].hooks, [entry("b", { enabled: false })]);
+    saveHook(h.dir, { event: "Stop", command: "b", enabled: true }, h.ids()[0]);
+    assert.deepEqual(h.read().hooks.Stop[0].hooks, [entry("b")]);
+  });
+
+  test("the same hook twice, or in a file that is not as it should be, is refused", () => {
+    const h = home({ hooks: { Stop: [{ hooks: [entry("a"), entry("b")] }] } });
+    const before = h.read();
+    const [a] = h.ids();
+    assert.throws(() => saveHook(h.dir, { event: "Stop", command: "b" }), /there is the same hook already/);
+    assert.throws(() => saveHook(h.dir, { event: "Stop", command: "b" }, a), /there is the same hook already/);
+    assert.deepEqual(h.read(), before);
+    assert.throws(() => saveHook(home({ hooks: [] }).dir, { event: "Stop", command: "b" }), /"hooks" in .* is not an object; nothing was saved/);
+    assert.throws(
+      () => saveHook(home({ hooks: { Stop: 1 } }).dir, { event: "Stop", command: "b" }),
+      /"hooks\.Stop" in .* is not a list; nothing was saved/,
+    );
+  });
+});

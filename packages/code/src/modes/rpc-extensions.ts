@@ -1,13 +1,15 @@
 // What the user and the project give the agent besides its tools, over --rpc: the instruction files, the skills and the hooks;
 // the MCP servers are in rpc-mcp.ts. Approving a project's hooks lets its programs run, so an approval names what the client
 // was shown by its hash, and is refused when that has changed.
+import { enableHook, removeHook, saveHook } from "../config/hook-file.js";
 import { pureHome } from "../config/paths.js";
 import { enableSkill } from "../config/skills.js";
 import { readUserInstructions, saveUserInstructions } from "../config/user-instructions.js";
 import type { ModeContext } from "./context.js";
 import { canLoadSkills, hookRow, reloadSkills } from "./extensions.js";
 import { MCP_REQUESTS } from "./rpc-mcp.js";
-import { idsOf, required, type RpcRequest, versionFrom } from "./rpc-message.js";
+import { isObject } from "../config/settings.js";
+import { idsOf, optional, required, type RpcRequest, versionFrom } from "./rpc-message.js";
 
 /** The `instructions` line: the files as the next task will have them, without their text. */
 async function instructionsOf({ session }: ModeContext) {
@@ -38,6 +40,12 @@ const skillsOf = (ctx: ModeContext) => ({
 
 /** The `hooks` line. */
 const hooksOf = (ctx: ModeContext) => ({ type: "hooks", hooks: ctx.hooks.defs.map((def) => hookRow(ctx, def)) });
+
+/** Go by the user's changed file. */
+function refreshed(ctx: ModeContext) {
+  ctx.hooks.refresh();
+  return hooksOf(ctx);
+}
 
 /** The requests about what the agent is given. Also while a task runs, as the slash commands. */
 export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
@@ -80,8 +88,23 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
     run(ctx, msg) {
       const id = required(msg, "id");
       if (typeof msg.enabled !== "boolean") throw new Error('enable_hook needs "enabled", true or false');
-      ctx.hooks.enable(id, msg.enabled);
-      return hooksOf(ctx);
+      enableHook(pureHome(), id, msg.enabled);
+      return refreshed(ctx);
+    },
+  },
+
+  save_hook: {
+    run(ctx, msg) {
+      if (!isObject(msg.hook)) throw new Error('save_hook needs an object "hook"');
+      saveHook(pureHome(), msg.hook, optional(msg, "id"));
+      return refreshed(ctx);
+    },
+  },
+
+  remove_hook: {
+    run(ctx, msg) {
+      removeHook(pureHome(), required(msg, "id"));
+      return refreshed(ctx);
     },
   },
 

@@ -186,6 +186,8 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"enable_skill","name":"deploy","enabled":false}` | `skills` | Yes |
 | `{"type":"hooks"}` | `hooks` | Yes |
 | `{"type":"enable_hook","id":"77b2…","enabled":false}` | `hooks` | Yes |
+| `{"type":"save_hook","hook":{"event":"PostToolUse","matcher":"edit\|write","command":"npm run format","timeout":30}}` | `hooks` | Yes |
+| `{"type":"remove_hook","id":"77b2…"}` | `hooks` | Yes |
 | `{"type":"approve_hooks","ids":["5d41…"]}` | `hooks` | Yes |
 | `{"type":"revoke_hooks","ids":["5d41…"]}` | `hooks` | Yes |
 | `{"type":"mcp"}` | `mcp` | Yes |
@@ -375,6 +377,13 @@ same `req`. The events of a task, and its failure, do not.
 - **`enable_hook`.** Turn the hook of your own with this `id` off, or on again, at once: its `status` is `off`, and its entry in
   `~/.pure/config.json` has `"enabled": false`. Another pure that runs already goes on as it was. It is an `error` when the file has
   no such hook any more, and for a project's hook: `revoke_hooks` turns that one off.
+- **`save_hook`.** Add a hook to your own `~/.pure/config.json`, or with an `id` put it in the place of that one, whole. It is
+  given to the agent with the next task.
+  - `hook` has the `event`, the `matcher`, and the other [fields](hooks.md#format) but `type`: `command`, `shell`, `timeout`,
+    `onFailure`, `name`, `enabled`. One that is off stays off when `enabled` is not given.
+  - A changed hook has another `id`: go by the reply. When the file no longer has the `id`, it is an `error`, and so it is for a
+    hook that could not be used, or that is there already. Nothing is saved then.
+- **`remove_hook`.** Take a hook of your own out of the file. It does not run any more, at once.
 - **`approve_hooks`.** Approve the project's hooks with these ids, as `/hooks approve` does for all of them: they run from now on,
   and at later starts. **An approval lets a repository's program run as you**, so show the user the whole hook, and send only the
   ids of what was shown. All are refused when one of the hooks or its scripts has changed since. After a change of a script, ask for
