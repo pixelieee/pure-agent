@@ -14,9 +14,8 @@ import {
   type ToolContext,
   type Usage,
 } from "@pure-agent/core";
-import { quoted } from "../common/quoted.js";
 import { sameAgent, type AgentDef } from "./agents.js";
-import { ChangedFiles, cantGoOn, workerReport } from "./swarm-report.js";
+import { ChangedFiles, cantGoOn, failedWith, workerReport } from "./swarm-report.js";
 import { CHILD_ROOT, startWorker, type WorkerEnd, type WorkerMessage, type WorkerProcess, type WorkerStart } from "./worker.js";
 
 export const SWARM_DEFAULTS = { workers: 4 } as const;
@@ -44,6 +43,8 @@ export type SwarmGate = (
 export interface SwarmOptions {
   /** Where the workers' logs are kept; made when the first worker starts. */
   dir: string;
+  /** The directory that the workers work in. Default: this process's. */
+  cwd?: string;
   /** What a new worker can be, as the lead was told; the first is the default. Asked at each start. */
   offered(): readonly AgentDef[];
   /** The roles as they are now: a worker starts each of its tasks with its own role as it is then. */
@@ -216,7 +217,7 @@ export class Swarm implements Background {
       prefix: "",
       now: { turns: 0, usage: zero() },
       told: [],
-      changed: new ChangedFiles(),
+      changed: new ChangedFiles(this.o.cwd),
       asked: new Set(),
     };
     this.workers.set(name, w);
@@ -350,7 +351,7 @@ export class Swarm implements Background {
     w.doing = undefined;
     w.tasks++;
     w.now = { turns: 0, usage: zero() };
-    w.changed = new ChangedFiles();
+    w.changed = new ChangedFiles(this.o.cwd);
     this.save(w);
     this.emit(w, { type: "subagent_start", path: `${this.lead?.agent}/${w.name}`, depth: 1, role: w.role });
     void process.ended.then((end) => this.ended(w, end));
@@ -426,7 +427,7 @@ export class Swarm implements Background {
           ? "was stopped by the user"
           : "was stopped"
       : end.stop === "error"
-        ? `failed: ${quoted(end.error ?? "")}`
+        ? failedWith(end.error ?? "")
         : end.stop === "end_turn"
           ? "finished"
           : `stopped before it finished (${end.stop})`;
@@ -495,7 +496,7 @@ export class Swarm implements Background {
           prefix: "",
           now: { turns: 0, usage: zero() },
           told: [],
-          changed: new ChangedFiles(),
+          changed: new ChangedFiles(this.o.cwd),
           asked: new Set(),
         });
       } catch {
