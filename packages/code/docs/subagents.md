@@ -73,7 +73,8 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
   (`pure -c --swarm`), the lead can still write to them; without `--swarm` it is told that swarm mode is off. With
   `--no-session`, or `--rpc` without `--save`, the workers' conversations are in a temporary folder, removed at the end;
   when pure is killed, the folder stays.
-- **Results come to the lead.** A worker's last message reaches it as a notice. The lead's task stays open while a
+- **Results come to the lead.** A worker's last message reaches it as a notice. For one that failed, was stopped or came to
+  a limit, the notice names the files it had changed as well. The lead's task stays open while a
   worker is busy. A message you send while the lead only waits reaches it at once.
 - **Approvals come to you**, marked with the worker's name, under the same mode, `--allow` and "always" answers as
   the lead's own calls. Without a terminal, what `--allow` doesn't cover is denied.

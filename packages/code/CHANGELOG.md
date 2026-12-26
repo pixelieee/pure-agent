@@ -138,6 +138,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
+- When a swarm's worker fails or is stopped, the lead is told which files it had changed and what it said last. Before, a
+  failed one left only its error.
 - What the user tells a swarm's worker (`steer_worker`) reaches the lead with the worker's report. Before, the lead did not
   learn of it, and could undo what the worker had done.
 - A swarm worker that ends with an error after its last message, as when it can't save its conversation, counts as failed;

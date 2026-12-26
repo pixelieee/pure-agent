@@ -16,7 +16,7 @@ import {
 } from "@pure-agent/core";
 import { quoted } from "../common/quoted.js";
 import type { AgentDef } from "./agents.js";
-import { lastOf, workerReport } from "./swarm-report.js";
+import { ChangedFiles, lastOf, workerReport } from "./swarm-report.js";
 import { CHILD_ROOT, startWorker, type WorkerEnd, type WorkerMessage, type WorkerProcess, type WorkerStart } from "./worker.js";
 
 export const SWARM_DEFAULTS = { workers: 4 } as const;
@@ -81,6 +81,7 @@ interface Worker extends WorkerInfo {
   now: { turns: number; usage: Usage };
   /** What the user wrote to it during this task: the lead learns of it with the report. */
   told: string[];
+  changed: ChangedFiles;
   /** Approval requests that wait for the user. */
   asked: Set<string>;
   /** It was told to stop; it reports once its process has exited. */
@@ -209,6 +210,7 @@ export class Swarm implements Background {
       prefix: "",
       now: { turns: 0, usage: zero() },
       told: [],
+      changed: new ChangedFiles(),
       asked: new Set(),
     };
     this.workers.set(name, w);
@@ -336,6 +338,7 @@ export class Swarm implements Background {
     w.doing = undefined;
     w.tasks++;
     w.now = { turns: 0, usage: zero() };
+    w.changed = new ChangedFiles();
     this.save(w);
     this.emit(w, { type: "subagent_start", path: `${this.lead?.agent}/${w.name}`, depth: 1, role: w.role });
     void process.ended.then((end) => this.ended(w, end));
@@ -344,6 +347,7 @@ export class Swarm implements Background {
   private event(w: Worker, env: Envelope): void {
     const e = prefixCallIds(w.prefix, env.event);
     if (e.type === "tool_call") w.doing = e.name;
+    w.changed.see(e);
     if (e.type === "model_response") {
       const u = e.message.usage;
       if (env.agent === CHILD_ROOT) w.now.turns++;
@@ -418,7 +422,7 @@ export class Swarm implements Background {
     // A message that came as it was finishing: go on with it from the saved conversation.
     const goOn = end.unread.length > 0 && end.stop === "end_turn" && !w.stopping && !this.lead?.signal.aborted && !this.closed && !this.overBudget;
     this.reports.push({
-      text: workerReport(w.name, head, end, w.told.splice(0), goOn ? [] : end.unread),
+      text: workerReport(w.name, head, end, w.changed, w.told.splice(0), goOn ? [] : end.unread),
       child: {
         path: `${this.lead?.agent}/${w.name}`,
         usage: end.usage,
@@ -475,6 +479,7 @@ export class Swarm implements Background {
           prefix: "",
           now: { turns: 0, usage: zero() },
           told: [],
+          changed: new ChangedFiles(),
           asked: new Set(),
         });
       } catch {

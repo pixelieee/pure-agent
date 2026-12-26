@@ -165,6 +165,39 @@ describe("swarm mode", () => {
     assert.match(lead, /Its last message:\\n<report from=\\"a\\">\\nwrote 5000/);
   });
 
+  test("the lead learns which files a worker had changed that failed or was stopped, and what it said last", async () => {
+    // A write that worked, an edit that did not, some words, and then an error or the wait for its end.
+    const script = `${CHILD} const call = (id, name, path, isError) => {
+        say({ type: "tool_call", id, name, input: { path } });
+        say({ type: "tool_result", id, name, output: "", isError });
+      };
+      const message = (text) => say({ type: "model_response", message: { content: [{ type: "text", text }], usage: { input_tokens: 1, output_tokens: 1 } } });
+      on((m) => {
+        if (m.type === "interrupt") done("half", "interrupted");
+        if (m.type !== "prompt") return;
+        say({ type: "user", content: m.content });
+        message("I start with one.txt");
+        call("1", "write", "one.txt", false);
+        call("2", "edit", "two.txt", true);
+        message("");
+        if (m.content === "fail") process.stdout.write("", () => process.exit(1));
+      });`;
+    const { swarm, ctx, events } = setup(script);
+    swarm.start("a", "fail", undefined, ctx);
+    await swarm.wait(never);
+    assert.match(
+      swarm.take().content,
+      /^Worker a failed: .*\(2 turns\)\. With write and edit it had changed one\.txt; a command may have changed others\. Its last message:\n<report from="a">\nI start with one\.txt\n/,
+    );
+    let ready;
+    const wrote = new Promise((r) => (ready = r));
+    ctx.emit = (e) => (events.push(e), e.event.type === "tool_result" && e.event.isError && ready());
+    swarm.start("b", "wait", undefined, ctx);
+    await wrote;
+    await swarm.stopWorker("b");
+    assert.match(swarm.take().content, /^Worker b was stopped \(1 turn\)\. With write and edit it had changed one\.txt;.*\n<report from="b">\nhalf/);
+  });
+
   test("a worker whose process dies is reported with its error, and not started again after three times", async () => {
     const { swarm, ctx } = setup(`process.stderr.write("no such model"); process.exit(1)`);
     swarm.start("w", "go", undefined, ctx);
