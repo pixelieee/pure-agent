@@ -14,6 +14,7 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 - `API_NAMES` and `apiOf(name, providers)`: the API format a provider speaks, for display.
 - `createProvider(name, env, providers, { maxRetries })`: how often a request is sent again, instead of the provider's own
   number.
+- `brokenArguments(input)`: why the arguments of a tool call were not valid JSON.
 
 ### Changed
 
