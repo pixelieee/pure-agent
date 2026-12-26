@@ -333,7 +333,9 @@ export class Swarm implements Background {
     const roles = this.o.roles();
     const role = roles.find((r) => sameAgent(r, { name: w.role, file: w.roleFile }));
     if (!role) {
-      const how = roles.some((r) => r.name === w.role) ? "is another one now" : "is gone";
+      const named = roles.find((r) => r.name === w.role);
+      // Before the file was saved with a worker, only its name was: whose role that is can't be told any more.
+      const how = !named ? "is gone" : named.file && !w.roleFile ? "was saved by an earlier version of pure, without its file" : "is another one now";
       throw new ToolError(`${w.name}'s role ${w.role} ${how}. Start another worker.`);
     }
     fs.mkdirSync(this.o.dir, { recursive: true, mode: 0o700 });

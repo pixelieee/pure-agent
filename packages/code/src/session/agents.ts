@@ -31,8 +31,12 @@ export interface AgentDef {
   lean?: boolean;
 }
 
+/** Whether both are one file, as the system compares paths: on Windows without regard to letter case. */
+const sameFile = (a: string | undefined, b: string | undefined) => a === b || (!!a && !!b && path.relative(a, b) === "");
+
 /** Whether both are the same agent, maybe with changes. The name alone does not say so: another file can take it. */
-export const sameAgent = (a: Pick<AgentDef, "name" | "file">, b: Pick<AgentDef, "name" | "file">): boolean => a.name === b.name && a.file === b.file;
+export const sameAgent = (a: Pick<AgentDef, "name" | "file">, b: Pick<AgentDef, "name" | "file">): boolean =>
+  a.name === b.name && sameFile(a.file, b.file);
 
 export const BUILTIN_AGENTS: AgentDef[] = [
   {

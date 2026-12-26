@@ -145,6 +145,17 @@ describe("swarm mode", () => {
     later.send("a", "more", ctx);
     await later.close();
     assert.deepEqual(started, ["one", "two", "one"]);
+    if (process.platform === "win32") {
+      now = [GENERAL, { ...mine, file: "A/Scout.md" }];
+      const cased = setup("", { ...opts, dir }).swarm;
+      cased.send("a", "more", ctx);
+      await cased.close();
+      assert.equal(started.length, 4, "a path in other letter case is the same file");
+    }
+    const saved = path.join(dir, "w-a.json");
+    const { roleFile: _, ...old } = JSON.parse(fs.readFileSync(saved, "utf8"));
+    fs.writeFileSync(saved, JSON.stringify(old));
+    assert.throws(() => setup("", { ...opts, dir }).swarm.send("a", "more", ctx), /a's role scout was saved by an earlier version of pure/);
     assert.deepEqual(
       swarm.list().map((w) => w.name),
       ["a"],
