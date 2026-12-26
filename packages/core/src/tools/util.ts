@@ -107,9 +107,27 @@ async function* walkFrom(exec: Executor, dir: string, signal: AbortSignal, depth
   }
 }
 
-/** Glob (`**`, `*`, `?`, `{a,b}`) to RegExp over forward-slash relative paths. */
+/** Where a glob's braces are that have a partner. */
+function bracePairs(glob: string): Set<number> {
+  const open: number[] = [];
+  const pairs = new Set<number>();
+  for (let i = 0; i < glob.length; i++) {
+    if (glob[i] === "{") open.push(i);
+    else if (glob[i] === "}" && open.length) pairs.add(open.pop()!).add(i);
+  }
+  return pairs;
+}
+
+/**
+ * Glob (`**`, `*`, `?`, `{a,b}`) to RegExp over forward-slash relative paths. A comma outside braces may be part of a name
+ * (`a,b.txt`) or separate whole patterns (`*.ts,*.js`): both match. A brace without its partner is a brace.
+ */
 export function globToRegExp(glob: string, ignoreCase = false): RegExp {
+  const pairs = bracePairs(glob);
+  /** The patterns before each comma outside braces, and the one that is being read. */
+  const parts: string[] = [];
   let re = "";
+  let depth = 0;
   for (let i = 0; i < glob.length; i++) {
     const ch = glob[i];
     if (ch === "*") {
@@ -119,12 +137,21 @@ export function globToRegExp(glob: string, ignoreCase = false): RegExp {
         i += slash ? 2 : 1;
       } else re += "[^/]*";
     } else if (ch === "?") re += "[^/]";
-    else if (ch === "{") re += "(?:";
-    else if (ch === "}") re += ")";
-    else if (ch === ",") re += "|";
-    else re += ch.replace(/[.+^$()|[\]\\]/g, "\\$&");
+    else if (ch === "{" && pairs.has(i)) {
+      re += "(?:";
+      depth++;
+    } else if (ch === "}" && pairs.has(i)) {
+      re += ")";
+      depth--;
+    } else if (ch === "," && depth) re += "|";
+    else if (ch === ",") {
+      parts.push(re);
+      re = "";
+    } else re += ch.replace(/[.+^$(){}|[\]\\]/g, "\\$&");
   }
-  return new RegExp(`^${re}$`, ignoreCase ? "i" : "");
+  parts.push(re);
+  const any = parts.length > 1 ? [parts.join(","), ...parts] : parts;
+  return new RegExp(`^(?:${any.join("|")})$`, ignoreCase ? "i" : "");
 }
 
 /** A pattern without "/" matches the file name at any depth. */

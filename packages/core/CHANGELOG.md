@@ -69,6 +69,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - `Agent.reset()` also clears the cached context size and the history of automatic compaction. Before, the next
   conversation could start with the old size, which cut its output cap or compacted it at once, or with automatic
   compaction still stopped (#246).
+- In a glob, a comma outside braces is part of a name or separates whole patterns: `a,b.txt` found everything that starts
+  with `a`. And `{` without its `}` is a plain character; it was an error.
 
 ## [0.1.0] - 2026-12-17
 
