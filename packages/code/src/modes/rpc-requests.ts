@@ -3,7 +3,7 @@
 // The lines that drive a task (prompt, steer, approve, answer, interrupt) are in rpc.ts. A client writes these lines, so
 // every field is checked here.
 import path from "node:path";
-import { API_NAMES, EFFORT_LEVELS, hasKey, splitModel, type ContentBlock, type CustomProvider, type Effort } from "@pure-agent/ai";
+import { API_NAMES, EFFORT_LEVELS, hasKey, splitModel, type CustomProvider, type Effort } from "@pure-agent/ai";
 import type { AsideResult } from "@pure-agent/core";
 import { BASE_URL, configureKey, PROVIDER_NAME, type ProviderSetup } from "../config/configure-provider.js";
 import { KEY_VARS } from "../config/credentials.js";
@@ -12,6 +12,7 @@ import type { ModelEntry } from "../session/model-cache.js";
 import { applyProviderSetup, useProvider } from "../session/setup-provider.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
 import { type ModeContext, needsSetup } from "./context.js";
+import type { LateMessages } from "./late-messages.js";
 import { SAFE_MODES } from "./permission-mode.js";
 
 /** A line from the client: a JSON object, its fields not checked yet. */
@@ -20,8 +21,10 @@ export type RpcMessage = Record<string, unknown>;
 interface RpcRequest {
   /** The reply waits for the network: the lines after it are read meanwhile. */
   slow?: boolean;
-  /** The reply; undefined for none. Throws an error with a message for the client. `tell` gives a message to the task. */
-  run(ctx: ModeContext, msg: RpcMessage, tell: (message: ContentBlock[]) => void): object | undefined | Promise<object | undefined>;
+  /** It ends the conversation, when no task runs. */
+  leaves?: boolean;
+  /** The reply; undefined for none. Throws an error with a message for the client. `late` takes messages to the task. */
+  run(ctx: ModeContext, msg: RpcMessage, late: LateMessages): object | undefined | Promise<object | undefined>;
 }
 
 /** A string field that must be there. Throws when it is not, or is blank. */
@@ -212,6 +215,7 @@ const REQUESTS: Record<string, RpcRequest> = {
   },
 
   open: {
+    leaves: true,
     async run(ctx, msg) {
       const id = required(msg, "id");
       idle(ctx);
@@ -233,18 +237,18 @@ const REQUESTS: Record<string, RpcRequest> = {
   // A side question; with "steer", an answer at once to a message that the running task then gets as well.
   aside: {
     slow: true,
-    async run(ctx, msg, tell) {
+    async run(ctx, msg, late) {
       const content = required(msg, "content");
       if (needsSetup(ctx)) throw new Error("no provider is set up");
       const line = ({ text, tools }: AsideResult) => ({ type: "aside", text: text.trim(), tools });
       if (msg.steer !== true) return line(await ctx.session.side.ask(content));
       if (!ctx.current) throw new Error("nothing is running");
+      const handOn = late.hold();
       try {
         const { answer, message } = await ctx.session.side.reply(content);
-        tell(message);
-        return line(answer);
+        return { ...line(answer), steered: await handOn(message) };
       } catch (err) {
-        tell([{ type: "text", text: content }]); // the task gets it all the same
+        await handOn([{ type: "text", text: content }]); // the task gets it all the same
         throw err;
       }
     },
@@ -261,6 +265,7 @@ const REQUESTS: Record<string, RpcRequest> = {
 
   // A new conversation in a new saved session: SessionEnd runs, and the one before stays as it was.
   reset: {
+    leaves: true,
     async run(ctx, msg) {
       idle(ctx);
       await ctx.session.reset();

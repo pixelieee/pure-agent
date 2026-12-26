@@ -202,6 +202,8 @@ same `req`. The events of a task, and its failure, do not.
   - With `"steer":true` the message is answered at once **and** goes to the running task, as `steer` does, with a
     [notice](what-pure-sends.md#answers-while-a-task-runs) of what was answered. When the task has ended by then, the
     message starts a new one. If there is no answer, the reply is an `error`, and the task gets the message all the same.
+    Several such messages reach the task in the order in which you sent them. After an `interrupt`, `open` or `reset`,
+    what was sent before goes to no task: the reply still comes, with `"steered":false` instead of `true`.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
 - **`providers`.** `{"type":"providers","providers":[{"name","configured","baseURLSet"}]}`: `openai`, `anthropic` and your own
