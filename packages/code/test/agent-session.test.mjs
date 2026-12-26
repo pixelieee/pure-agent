@@ -55,6 +55,31 @@ function make(extra = {}) {
 }
 
 describe("AgentSession", () => {
+  test("stats: compactions and sub-agents cost tokens too; turns and context are the conversation's", () => {
+    const usage = (n) => ({ inputTokens: n, outputTokens: n, cacheReadTokens: n, cacheWriteTokens: n });
+    const message = {
+      role: "assistant",
+      content: [{ type: "text", text: "ok" }],
+      stop_reason: "end_turn",
+      usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 1, cache_creation_input_tokens: 1 },
+    };
+    const log = [
+      { type: "user", content: "go" },
+      { type: "model_response", message },
+      { type: "compaction", ok: false, trigger: "manual", error: "no", usage: usage(10) },
+      {
+        type: "done",
+        result: "ok",
+        stopReason: "end_turn",
+        turns: 1,
+        usage: usage(111),
+        children: [{ path: "a", stopReason: "end_turn", usage: usage(100) }],
+      },
+    ];
+    const { session } = make({ resume: { log } });
+    assert.deepEqual(session.stats(), { tasks: 1, turns: 1, context: 4, input: 333, output: 111, cacheRead: 111 });
+  });
+
   test("/btw: answered on the conversation, counted for /status, never saved", async () => {
     const { session, api } = make();
     session.newSession();

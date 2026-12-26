@@ -13,16 +13,19 @@ import {
   type CustomProviders,
   type Effort,
   type Env,
-  type ModelUsage,
   type Provider,
   type ProviderName,
   type TextBlock,
 } from "@pure-agent/ai";
 import {
+  addUsage,
   Agent,
   coreTools,
+  emptyUsage,
   skillText,
+  spentBy,
   toJSONL,
+  usageOf,
   type AgentOptions,
   type CompactionRecord,
   type Content,
@@ -32,6 +35,7 @@ import {
   type Run,
   type Skill,
   type Tool,
+  type Usage,
 } from "@pure-agent/core";
 import { closestOf } from "../common/closest.js";
 import { replaceFile } from "../common/replace-file.js";
@@ -48,9 +52,11 @@ import { type MakeSwarm, SwarmMode } from "./swarm-mode.js";
  * of 32,000 is nearly due then. A shorter task needs no model list, and most are.
  */
 const LARGE = 16_000;
+
+/** All input tokens, those read from and written to the prompt cache included. */
+const inputOf = (u: Usage): number => u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens;
 /** How full the context was: the size of a request and its answer. */
-const contextOf = (u: ModelUsage): number =>
-  u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + u.output_tokens;
+const contextOf = (u: Usage): number => inputOf(u) + u.outputTokens;
 
 export interface AgentSessionOptions {
   /** What every agent of the session is made with: system prompt, tools, executor or cwd, gate, limits. */
@@ -253,7 +259,7 @@ export class AgentSession {
       yield env;
       if (env.event.type === "model_response") {
         this.direct = undefined;
-        this.learnWindow(contextOf(env.event.message.usage)); // a sub-agent's too
+        this.learnWindow(contextOf(usageOf(env.event.message))); // a sub-agent's too
       }
       if (env.agent !== agent.name || agent !== this.agent) continue;
       if (!due(env.event)) continue;
@@ -487,18 +493,19 @@ export class AgentSession {
    * writes), and the size of the last request, which is how full the context is.
    */
   stats(): { tasks: number; turns: number; input: number; output: number; cacheRead: number; context: number } {
-    const n = { tasks: 0, turns: 0, input: 0, output: 0, cacheRead: 0, context: 0 };
+    const spent = emptyUsage();
+    const n = { tasks: 0, turns: 0, context: 0 };
     for (const e of this.agent.log) {
-      if (e.type === "done") n.tasks++;
+      spentBy(e, spent);
+      if (e.type === "done") {
+        n.tasks++;
+        for (const child of e.children ?? []) addUsage(child.usage, spent);
+      }
       if (e.type !== "model_response") continue;
-      const u = e.message.usage;
       n.turns++;
-      n.context = contextOf(u);
-      n.input += n.context - u.output_tokens;
-      n.output += u.output_tokens;
-      n.cacheRead += u.cache_read_input_tokens ?? 0;
+      n.context = contextOf(usageOf(e.message));
     }
-    return n;
+    return { ...n, input: inputOf(spent), output: spent.outputTokens, cacheRead: spent.cacheReadTokens };
   }
 
   /** Get to know the provider's windows once a conversation is large. They count from the next request after the answer. */

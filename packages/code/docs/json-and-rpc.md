@@ -198,7 +198,7 @@ same `req`. The events of a task, and its failure, do not.
 ```
 
 - **`state`.** `title` is the session's name or its first prompt, and `""` before there is one. `stats` counts the
-  conversation: tasks, model turns, tokens (`input` includes cache reads and writes), and `context`, the size of the last
+  conversation: tasks, model turns, tokens (`input` includes cache reads and writes; the summaries of a compaction and the sub-agents of finished tasks count too), and `context`, the size of the last
   request and its answer. `contextWindow` is `null` while it is not known: it comes from the
   [model lists](providers-and-models.md#model-lists), which are kept from the last run and read for `models` and once the
   conversation is large. `effort` is the level the next task sends; in Anthropic-compatible mode (`--compat`) it is kept

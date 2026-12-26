@@ -21,6 +21,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   say which one runs.
 - `AgentOptions.cacheKey`, put on every request: by default a random key per agent, kept by `fork()`,
   `continueWith()` and sub-agents, which share the conversation's prefix.
+- `usageOf`, `spentBy`, `addUsage` and `emptyUsage`: the tokens of a response or an event, and their sum.
 
 ### Changed
 
@@ -64,6 +65,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   change nothing else is an error.
 - An agent from `continueWith()` no longer runs `SessionStart` hooks once the session has started, as it is the same
   conversation.
+- `write` over a file whose lines all end in CRLF keeps CRLF, and its result says so. It turned them into LF, and a diff then
+  showed every line as changed.
 - Once a run is interrupted, no hook starts any more. Before, a hook after a tool call (`PostToolUse`,
   `PostToolUseFailure`) or a compaction still started, was not told of the interrupt, and held the run up until it
   ended or timed out.
