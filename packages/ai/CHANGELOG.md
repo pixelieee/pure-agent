@@ -15,6 +15,8 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 - `ChatProvider` works with tool calls of Gemini through Google's Chat Completions endpoint: the `extra_content` of a call
   (Gemini's thought signature) is kept as `ToolUseBlock.signature` and goes back with the call, to the host that gave it, unless the model refuses it. Its model ids
   are shown and sent without `models/`. This follows recorded answers; it has not been tried with Google's own endpoint.
+- `createProvider(name, env, providers, { maxRetries })`: how often a request is sent again, instead of the provider's own
+  number.
 - `brokenArguments(input)`: why the arguments of a tool call were not valid JSON.
 
 ### Changed
@@ -49,6 +51,7 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   body so retryable 408/409/429/5xx responses retry instead of hanging forever) and honours `signal` aborts
   immediately (#220).
 - An error body that is an array around the error, as Gemini sends it, shows its message instead of the JSON.
+- `AnthropicProvider.listModels()` throws when a web page answers, instead of returning an empty list.
 
 ## [0.1.0] - 2026-12-17
 

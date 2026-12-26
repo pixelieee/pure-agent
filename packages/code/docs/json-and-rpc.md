@@ -32,7 +32,7 @@ Durable events are part of the conversation log and are saved in the session fil
 
 | `type` | Kind | Fields | Meaning |
 |---|---|---|---|
-| `user` | Durable | `content`, `steer?` | The task, or a steer delivered at a step boundary |
+| `user` | Durable | `content`, `steer?`, `by?` | The task, or a steer delivered at a step boundary. For a swarm's worker, `by` says who wrote the steer: `user` (`steer_worker`) or `lead` |
 | `thinking` | Live | `delta` | A piece of the model's thinking |
 | `text` | Live | `delta` | A piece of the model's answer |
 | `model_response` | Durable | `message` | The whole model turn, in the Anthropic Messages format (`content`, `stop_reason`, `usage`). A `tool_use` block may have a `signature`: what the provider wants back with the call |
@@ -178,6 +178,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"compact","focus":"the failing tests"}` | `compacted` | `busy` |
 | `{"type":"providers"}` | `providers` | Yes |
 | `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
+| `{"type":"check_provider","name":"openai"}` | `provider_check` | Yes |
 | `{"type":"settings"}` | `settings` | Yes |
 | `{"type":"save_settings","settings":{"mode":"plan","swarm.workers":8}}` | `settings` | Yes |
 | `{"type":"instructions"}` | `instructions` | Yes |
@@ -297,6 +298,24 @@ same `req`. The events of a task, and its failure, do not.
   on, less what [Keys and logs](permissions-and-security.md#keys-and-logs) says is taken out. For an
   `anthropic` endpoint that can't be reached, the error names its host. What was saved is said on stderr. The next start
   may still use something else: a key in the environment, `PURE_PROVIDER` and a project's own settings win.
+- **`check_provider`.** Ask a provider, by its name in `providers`, for its model list, with the key and the address that it
+  has now, for example after a `setup`. The reply is
+  `{"type":"provider_check","name":"openai","result":"ok","models":42}`. It takes at most 15 seconds; other messages are read
+  meanwhile. The provider in use stays the same.
+
+  | `result` | Meaning |
+  |---|---|
+  | `ok` | It gave a model list with this many `models`. Some services give it to anyone, so only the first message proves the key |
+  | `unknown` | It gives no model list (none, an empty one, or a 404). Many endpoints have none, so this is no failure: the first message will tell |
+  | `no_key` | It has no key; nothing was sent |
+  | `key_refused` | It refused the key |
+  | `wrong_address` | There is no address, or no such host, or what answers there is not a model API. A computer that is offline finds no host either |
+  | `no_connection` | Nothing could be reached at the address |
+  | `timed_out` | No answer in time |
+  | `failed` | It answered with another error, such as a rate limit |
+
+  All but `ok` and `no_key` may have a `message` with the original words, less the key and the address.
+  When the address has a user name, a password or a query, the endpoint's words are left out: they could quote those.
 - **`settings`.** Your [settings](configuration.md#settings-files), read anew. For each field, `value` is what the next pure
   started in this directory uses, with this environment and no flags. This process keeps what it started with: `state` has
   its model, effort and mode, and `set` changes them.

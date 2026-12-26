@@ -1,7 +1,7 @@
 // Anthropic Messages, through the official SDK. The log format is this API's own, so nothing is converted.
 import Anthropic from "@anthropic-ai/sdk";
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
-import { overflowOf } from "./errors.js";
+import { overflowOf, ProviderError } from "./errors.js";
 import { fitEffort, type ContentBlock, type Message, type ModelMessage } from "../types.js";
 import { ANTHROPIC_EFFORTS } from "../models/anthropic.js";
 import { wellFormed } from "../well-formed.js";
@@ -175,7 +175,10 @@ export class AnthropicProvider implements Provider {
 
   private async list(signal?: AbortSignal): Promise<ModelInfo[]> {
     const out: ModelInfo[] = [];
-    for await (const m of this.client.models.list({ limit: 100 }, { signal })) {
+    const { data: page, response } = await this.client.models.list({ limit: 100 }, { signal }).withResponse();
+    // The SDK takes a web page for an empty list.
+    if (!page.data.length && !response.headers.get("content-type")?.includes("json")) throw new ProviderError(this.name, "unexpected model list");
+    for await (const m of page) {
       if (m.lifecycle === "retired") continue;
       const effort = m.capabilities?.effort;
       out.push({
