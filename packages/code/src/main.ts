@@ -16,6 +16,7 @@ import {
   parseAllow,
   parseArgs,
   parseMaxTurns,
+  parseMcpWait,
   parsePassEnv,
   parsePreset,
   parseTimeout,
@@ -28,15 +29,19 @@ import { McpHub } from "@pure-agent/mcp";
 import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
 import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
 import { loadSkills } from "./config/skills.js";
-import { agentTool, BUILTIN_AGENTS, loadAgents } from "./session/agents.js";
+import { agentModel } from "./session/agent-model.js";
+import { AgentSet } from "./session/agent-set.js";
+import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } from "./session/agents.js";
 import { safe } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistTool } from "./session/checklist.js";
 import { pureHome } from "./config/paths.js";
-import { loadConfig, parseProviders } from "./config/settings.js";
+import { loadConfig, parseProviders, readAgentSettings } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
+import { whyNotSaved } from "./config/providers.js";
 import { startEffort, startGuard, startModel } from "./session/start.js";
 import { Approvals, isBash } from "./modes/approvals.js";
+import { reportFailures } from "./modes/mcp-failures.js";
 import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
 import { printPortrait } from "./modes/interactive/banner.js";
 import { runInteractive } from "./modes/interactive/index.js";
@@ -83,7 +88,12 @@ if (opt.banner) await printPortrait().then(() => process.exit(0));
 const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "pretty";
 // Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
 // Keys saved by the first-run setup (only when the user chose to); the environment wins.
-const warn = (msg: string) => void process.stderr.write(`pure: ${safe(msg)}\n`);
+const warned = new Set<string>();
+/** Each problem once: a file that is read again has the same ones. */
+const warn = (msg: string) => {
+  if (!warned.has(msg)) process.stderr.write(`pure: ${safe(msg)}\n`);
+  warned.add(msg);
+};
 const undecided = opt.worker ? undefined : undecidedKey(pureHome(), process.env);
 if (undecided) fail(undecided);
 const shell = shellEnv(process.env);
@@ -179,9 +189,13 @@ const credentials = await credentialSource();
 const {
   provider: providerName,
   why: providerWhy,
+  setting: providerSetting,
   model,
   client: provider,
 } = check(() => startModel({ provider: opt.provider, model: opt.model }, env, config, credentials !== null));
+// Said when something else was chosen for want of it, not when a flag or a variable did.
+const notSaved = /^(-|PURE_)/.test(providerWhy) || providerSetting ? undefined : whyNotSaved(config, env);
+if (notSaved) warn(notSaved);
 // Compatible mode is an Anthropic-protocol setting: other providers ignore it.
 const compatWhy = providerName === "anthropic" ? compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) : null;
 const compat = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) !== null;
@@ -258,8 +272,25 @@ if (skills.diagnostics.length)
   );
 
 // Sub-agents: the agent tool, unless --tools chose the tools or the preset is core. Built-ins, then .agents/agents/*.md files.
-const agentFiles = periphery && !opt.worker ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
-for (const d of agentFiles.diagnostics) warn(d);
+const withFiles = periphery && !opt.worker;
+let agentFiles = withFiles;
+let agentSettings = config.agents;
+const agents = new AgentSet(
+  () => {
+    const problems: string[] = [];
+    agentSettings = readAgentSettings(pureHome(), agentSettings, (msg) => problems.push(msg));
+    const files = agentFiles ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
+    const { agents, diagnostics } = withSettings([...BUILTIN_AGENTS, ...files.agents], agentSettings);
+    return { agents, diagnostics: [...problems, ...files.diagnostics, ...diagnostics] };
+  },
+  (def) => agentModel(def, session, { anthropic: () => credentials !== null || !!env.ANTHROPIC_API_KEY, compaction: config.compaction }),
+);
+// Without the agent tool nothing here needs the files; a client that asks for the agents gets them all the same.
+agentFiles = true;
+if (withFiles) for (const d of agents.diagnostics) warn(d);
+/** Workers do whole tasks: `general` first, so it is the default. */
+const rolesOf = (defs: readonly AgentDef[]) =>
+  [...defs.filter((a) => a.name === "general"), ...defs.filter((a) => a.name !== "general")].filter((a) => withFiles || a.source === "builtin");
 
 // MCP servers: ~/.pure/mcp.json and --mcp-config files start; the project's .mcp.json once approved (/mcp), or with
 // --trust-project-mcp for this run. They connect in the background; their tools reach the model as deferred tools.
@@ -278,8 +309,9 @@ if (pendingMcp)
     `${pendingMcp} MCP server${pendingMcp === 1 ? "" : "s"} in .mcp.json ${pendingMcp === 1 ? "is" : "are"} not approved and won't start · ${interactiveTTY ? "/mcp reviews them" : "--trust-project-mcp starts them for this run"}`,
   );
 const mcpOutput = path.join(pureHome(), "mcp-output");
-const hub = new McpHub(hubServers(mcpDefs).servers, {
-  scopes: hubServers(mcpDefs).scopes,
+const { servers, ...about } = hubServers(mcpDefs);
+const hub = new McpHub(servers, {
+  ...about,
   cwd: projectDir,
   // An output over 20,000 characters is cut; all of it goes here, for the model to read.
   spill: async (text, where) => {
@@ -294,26 +326,29 @@ process.on("exit", () => void hub.close());
 
 // Commands don't inherit variables that look like secrets (see LocalExecutor), except these.
 const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
+const mcpWait = check(() => parseMcpWait(process.env));
 
 let session: AgentSession;
-/** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model. */
+/** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model unless their role has its own. */
 const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
-  // Workers do whole tasks: `general` first, so it is the default.
-  const roles = [...BUILTIN_AGENTS.filter((a) => a.name === "general"), ...BUILTIN_AGENTS.filter((a) => a.name !== "general"), ...agentFiles.agents];
   const swarm = new Swarm({
     dir,
-    roles,
+    offered: () => rolesOf(agents.offered),
+    roles: () => rolesOf(agents.list),
     ...config.swarm,
-    launch: (role, file, prompt) => ({
-      command: process.execPath,
-      args: [
-        fileURLToPath(import.meta.url),
-        ...workerArgs(opt, { model: session.label, effort: session.effortUsed, session: file, tools: role.tools, prompt }),
-        ...(role.lean && !opt["no-context-files"] ? ["--no-context-files"] : []),
-      ],
-      // The keys are in the environment already.
-      env: { ...process.env, [WORKER_PROVIDERS]: JSON.stringify(session.providers) },
-    }),
+    launch: (role, file, prompt) => {
+      const { label: model, effort } = agents.own(role) ?? { label: session.label, effort: session.effortUsed };
+      return {
+        command: process.execPath,
+        args: [
+          fileURLToPath(import.meta.url),
+          ...workerArgs(opt, { model, effort, session: file, tools: role.tools, prompt }),
+          ...(role.lean && !opt["no-context-files"] ? ["--no-context-files"] : []),
+        ],
+        // The keys are in the environment already.
+        env: { ...process.env, [WORKER_PROVIDERS]: JSON.stringify(session.providers) },
+      };
+    },
     gate: (call, tool, signal, o) => {
       // The worker's own hook asks for a protected path; the lead's --allow protected and yolo mode cover it here.
       const ask = o.ask && protectedDenial(o.ask) && (bypass.on || allowsProtected(opt.allow)) ? undefined : o.ask;
@@ -321,7 +356,7 @@ const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
     },
     note: (text) => context!.swarmNote(text),
   });
-  return { swarm, tools: swarmTools(swarm, roles) };
+  return { swarm, tools: swarmTools(swarm, () => rolesOf(agents.offered)) };
 };
 // The repeat guard: built in (not a configured hook, so --no-hooks keeps it); `repeatGuard: false` turns it off.
 const guard = check(() => startGuard(config));
@@ -347,7 +382,7 @@ try {
               ? []
               : [
                   agentTool(
-                    [...BUILTIN_AGENTS, ...agentFiles.agents],
+                    agents,
                     () => session.agent,
                     () => system ?? defaultSystemPrompt(session.agent.executor),
                   ),
@@ -415,6 +450,7 @@ const ctx: ModeContext = (context = {
   lines: new LineInput(onInterrupt),
   hooks,
   skills: { ...skills, reload: findSkills },
+  agents,
   mcp: { set: mcpDefs, hub },
 });
 if (interactiveTTY) {
@@ -422,14 +458,15 @@ if (interactiveTTY) {
   ctx.askUser = askQuestionsOnLine(ctx);
 }
 
+// A client of --rpc sees the state of each server.
+if (mode !== "rpc") reportFailures(hub, mcpStarted, (text) => session.notify(text));
+
 // ---------- run ----------
 
-// Without a person at the prompt, the first request waits for every server to connect or fail.
 if (mode === "rpc") {
-  await mcpStarted;
   if (opt.save && !session.id) session.newSession(); // first: a swarm's folder is named after the session
   if (opt.swarm) session.startSwarm();
-  await runRpc(ctx);
+  await runRpc(ctx, mcpWait);
 }
 let task = positionals.join(" ").trim();
 const piped = !process.stdin.isTTY;
@@ -442,6 +479,7 @@ else if (task && piped && mode !== "rpc") {
   clearTimeout(note);
   if (more) task += `\n\n<stdin>\n${more}\n</stdin>`;
 }
+// Nobody is at the prompt: the first request waits for every server to connect or fail. (--rpc has a wait of its own.)
 if (task) await mcpStarted;
 if (task && headless) session.agent.notice(HEADLESS_NOTICE, "headless");
 // A one-shot run is saved like an interactive one, so `pure -c` can go on after it; --no-session opts out.

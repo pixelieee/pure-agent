@@ -200,7 +200,7 @@ describe("chat provider", () => {
       assert.equal(r.result, "ok");
       assert.deepEqual(
         events.filter((e) => e.type === "retry").map((e) => e.reason),
-        ["retrying (2/4) after 503 busy"],
+        ["retrying (2/11) after 503 busy"],
       );
     } finally {
       await stub.close();
@@ -388,7 +388,7 @@ describe("chat provider", () => {
     for (const [requests, message, answer, o] of [
       [11, /cannot connect \(ECONNRESET\)/, (req) => req.socket.resetAndDestroy(), {}],
       [3, /no answer/, () => {}, { idleTimeoutMs: 50 }],
-      [4, /503 busy/, (_, res) => res.writeHead(503).end("busy"), {}],
+      [11, /503 busy/, (_, res) => res.writeHead(503).end("busy"), {}],
     ]) {
       let n = 0;
       const server = http.createServer((req, res) => (n++, answer(req, res)));

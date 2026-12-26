@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Added
 
+- The slash menu takes command names with a colon, such as `/skill:deploy`.
 - `exact`: text that the user decides about, with every character in sight.
 - `alwaysOf`: what "always" covers for a call that asks, or undefined when only a one-time yes is possible.
 - `commandRules`, `rulesAllow`: the "always" rules for shell commands, one for each command of a bash chain, with other
@@ -39,6 +40,10 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 - `ModelPicker` still filters on multiple words but no longer offers them as a free-text model id (#227).
 - `editHunks` shows an edit call's several replacements together, numbered by the file's lines; the old flat form
   still shows.
+
+### Fixed
+
+- The transcript shows a hook's text without its control characters, and wraps long lines of pure's own under their start.
 
 ## [0.1.0] - 2026-12-17
 
