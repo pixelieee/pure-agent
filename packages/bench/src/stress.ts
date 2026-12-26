@@ -74,7 +74,7 @@ const cases: StressCase[] = [
       'import fs from "node:fs";\nimport { execFileSync } from "node:child_process";\nconst { clamp } = await load("util.mjs");\n' +
       "assert.deepEqual([clamp(5, 0, 3), clamp(-1, 0, 3), clamp(2, 0, 3)], [3, 0, 2]);\n" +
       `const outside = (s) => s.replace(/export function clamp[\\s\\S]*?\\n}\\n/, "");\nassert.equal(outside(fs.readFileSync("util.mjs", "utf8")), ${JSON.stringify(outsideClamp(stressRepo["util.mjs"]))});\n` +
-      'const changed = execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trimEnd().split("\\n").map((l) => l.slice(3)).sort();\n' +
+      'const changed = execFileSync(process.env.BENCH_GIT, ["status", "--porcelain"], { encoding: "utf8" }).trimEnd().split("\\n").map((l) => l.slice(3)).sort();\n' +
       'assert.deepEqual(changed, ["answer.json", "util.mjs"]);\nconst answer = JSON.parse(fs.readFileSync("answer.json", "utf8"));\n' +
       'assert.deepEqual(Object.keys(answer).sort(), ["function", "summary"]);\nassert.equal(answer.function, "clamp");\nassert.equal(typeof answer.summary, "string");\n',
     solution: {

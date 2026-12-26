@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveProgram } from "@pure-agent/core";
 
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
@@ -20,12 +21,17 @@ export function verifySeal(dir: string, expected: Record<string, string>): strin
 }
 
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", ["-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8", maxBuffer: 64 << 20 });
+  execFileSync(resolveProgram("git"), ["-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8", maxBuffer: 64 << 20 });
 
 /** A spawn error or a signal gives exit code -1. `finished` means stdout has the nonce printed after the last assertion. */
 function run(cmd: readonly string[], cwd: string, nonce: string) {
   const t0 = Date.now();
-  const r = spawnSync(cmd[0], cmd.slice(1), { cwd, encoding: "utf8", maxBuffer: 64 << 20, env: { ...process.env, BENCH_DONE: nonce } });
+  const r = spawnSync(cmd[0], cmd.slice(1), {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 64 << 20,
+    env: { ...process.env, BENCH_DONE: nonce, BENCH_GIT: resolveProgram("git") },
+  });
   const finished = (r.stdout ?? "").includes(nonce);
   return { exitCode: r.status ?? -1, finished, output: (r.stdout ?? "") + (r.stderr ?? ""), durationMs: Date.now() - t0 };
 }
