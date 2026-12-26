@@ -126,8 +126,10 @@ export class AgentSession {
    * stderr by default; the TUI shows it as a note.
    */
   notify: (text: string) => void = (text) => void process.stderr.write(`pure: ${text}\n`);
-  /** The swarm while swarm mode is on; it lasts until the conversation ends. */
+  /** The swarm while swarm mode is on; it lasts until the conversation ends, or stopSwarm(). */
   swarm?: Swarm;
+  /** Swarm mode is on, and the model has not been told yet: the next task says it. */
+  private swarmNews = false;
   private readonly makeSwarm?: AgentSessionOptions["swarm"];
   /** The folder of a swarm whose conversation is not saved: removed with the conversation. */
   private swarmTemp?: string;
@@ -196,9 +198,7 @@ export class AgentSession {
 
   /** Run SessionEnd hooks (at most 1.5 s). Return the save result, or undefined if they added nothing. */
   async end(reason: string): Promise<boolean | undefined> {
-    await this.swarm?.close();
-    if (this.swarmTemp) fs.rmSync(this.swarmTemp, { recursive: true, force: true, maxRetries: 3 });
-    this.swarmTemp = undefined;
+    await this.closeSwarm();
     const before = this.agent.log.length;
     await this.agent.end(reason);
     return this.agent.log.length > before ? this.save() : undefined;
@@ -238,8 +238,29 @@ export class AgentSession {
     const { swarm, tools } = this.makeSwarm(dir);
     const own = (this.base.tools ?? coreTools).filter((t) => !tools.some((x) => x.name === t.name));
     this.agent = this.agent.continueWith({ tools: [...own, ...tools], background: swarm });
-    this.agent.notice(SWARM_NOTICE, "swarm");
+    this.swarmNews = true;
     return (this.swarm = swarm);
+  }
+
+  /** Whether swarm mode can be turned on: not in a swarm's worker. */
+  get canSwarm(): boolean {
+    return this.makeSwarm !== undefined;
+  }
+
+  /**
+   * Turn swarm mode off: the agent gets its own tools back, and the next task tells the model. Not while a task runs.
+   * In a saved conversation the workers keep theirs, for the next startSwarm().
+   */
+  async stopSwarm(): Promise<void> {
+    if (!this.swarm) return;
+    await this.closeSwarm();
+    this.agent = this.agent.continueWith({ ...this.withoutSwarm(), background: undefined });
+  }
+
+  private async closeSwarm(): Promise<void> {
+    await this.swarm?.close();
+    if (this.swarmTemp) fs.rmSync(this.swarmTemp, { recursive: true, force: true, maxRetries: 3 });
+    this.swarmTemp = undefined;
   }
 
   /** What the next conversation's agent is made with: without the swarm, when there was one. */
@@ -284,7 +305,8 @@ export class AgentSession {
   stream(content: Content): Run {
     this.declareDirect();
     this.fitAgent();
-    if (!this.swarm && this.hadSwarm()) this.agent.notice(SWARM_OFF, "swarm");
+    if (this.swarm ? this.swarmNews : this.hadSwarm()) this.agent.notice(this.swarm ? SWARM_NOTICE : SWARM_OFF, "swarm");
+    this.swarmNews = false;
     const run = this.agent.stream(this.worker ? content : this.invokeSkill(content));
     const { agent } = this;
     return { send: run.send, result: run.result, [Symbol.asyncIterator]: () => this.saving(run, agent) };

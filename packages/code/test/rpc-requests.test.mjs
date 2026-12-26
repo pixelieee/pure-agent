@@ -36,6 +36,7 @@ async function client(args = [], env = {}) {
     ready,
     send,
     seen,
+    until,
     event,
     ask: (msg) => {
       const req = ++n;
@@ -73,6 +74,7 @@ describe("--rpc requests", () => {
       title: "",
       cwd,
       running: false,
+      swarm: false,
       stats: { tasks: 0, turns: 0, input: 0, output: 0, cacheRead: 0, context: 0 },
       contextWindow: null,
       req: 1,
@@ -112,7 +114,7 @@ describe("--rpc requests", () => {
     assert.equal(bodies.at(-1).model, "claude-b");
     assert.equal(bodies.at(-1).output_config.effort, "medium");
     for (const [msg, why] of [
-      [{}, /set needs "model", "effort" or "mode"/],
+      [{}, /set needs "model", "effort", "mode" or "swarm"/],
       [{ model: "" }, /non-empty string "model"/],
       [{ model: "a b" }, /no spaces/],
       [{ model: "openai/" }, /^"model" needs an id after "openai\/"$/],
@@ -476,6 +478,45 @@ describe("--rpc requests", () => {
     await c.run("", { images: [{ media_type: "image/png", data }] });
     assert.deepEqual(c.seen.findLast((l) => l.event?.type === "user").event.content, [picture]);
     await c.close();
+  });
+
+  test("set swarm: on, the agent leads workers, each start with its role; off, it is told so and has its own tools again", async () => {
+    const bodies = [];
+    const isLead = (b) => b.tools.some((t) => t.name === "stop");
+    api.reply = (b) => {
+      bodies.push(b);
+      return isLead(b) && !JSON.stringify(b.messages).includes("Started w")
+        ? { tool: { id: "l1", name: "agent", input: { name: "w", task: "look", role: "explore" } } }
+        : { text: "ok" };
+    };
+    const told = (what) => JSON.stringify(bodies.at(-1).messages).split(what).length - 1;
+    const [ON, OFF] = ["The user turned on swarm mode.", "Swarm mode is off now"];
+    const c = await client(["-C", tmp()]);
+    // Turned on and off before a task, it leaves no word of it.
+    assert.equal((await c.ask({ type: "set", swarm: true })).swarm, true);
+    assert.equal((await c.ask({ type: "set", swarm: false })).swarm, false);
+    await c.run("alone");
+    assert.deepEqual([told(ON), told(OFF)], [0, 0]);
+
+    assert.equal((await c.ask({ type: "set", swarm: true })).swarm, true);
+    assert.equal((await c.ask({ type: "set", swarm: true })).swarm, true);
+    c.send({ type: "prompt", content: "go" });
+    assert.deepEqual(await c.event("subagent_start"), { type: "subagent_start", path: "agent/w", depth: 1, role: "explore" });
+    assert.equal((await c.ask({ type: "set", swarm: false })).message, "busy");
+    await c.until((l) => l.agent === "agent" && l.event?.type === "done");
+    assert.equal((await c.ask({ type: "state" })).swarm, true);
+    assert.equal(told(ON), 1);
+
+    assert.equal((await c.ask({ type: "set", swarm: false })).swarm, false);
+    await c.run("alone again");
+    assert.ok(!isLead(bodies.at(-1)));
+    assert.equal(told(OFF), 1);
+    assert.equal((await c.ask({ type: "set", swarm: "yes" })).message, '"swarm" is true or false');
+    await c.close();
+
+    const worker = await client(["-C", tmp(), "--worker"]);
+    assert.equal((await worker.ask({ type: "set", swarm: true })).message, "this session has no swarm mode");
+    await worker.close();
   });
 
   test("--checklist: the model gets the tool, no approval is asked, and sub-agents and other modes do without", async () => {

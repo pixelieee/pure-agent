@@ -62,6 +62,7 @@ function stateOf(ctx: ModeContext) {
     title: session.title,
     cwd: session.agent.executor.cwd,
     running: ctx.current !== null,
+    swarm: session.swarm !== undefined,
     stats: session.stats(),
     contextWindow: model?.contextWindow ?? null,
   };
@@ -129,20 +130,26 @@ const REQUESTS: Record<string, RpcRequest> = {
 
   // For this process only: the user's settings keep their defaults. A mode counts from the next call, also of a running task.
   set: {
-    run(ctx, msg) {
+    async run(ctx, msg) {
       const model = modelId(msg);
       const effort = optional(msg, "effort");
       const wanted = optional(msg, "mode");
-      if (model === undefined && effort === undefined && wanted === undefined) throw new Error('set needs "model", "effort" or "mode"');
+      const { swarm } = msg;
+      if (model === undefined && effort === undefined && wanted === undefined && swarm === undefined)
+        throw new Error('set needs "model", "effort", "mode" or "swarm"');
       // All checked before anything changes; switchModel throws before it does.
       if (effort !== undefined && !EFFORT_LEVELS.includes(effort as Effort)) throw new Error(`effort is one of ${EFFORT_LEVELS.join(", ")}`);
       if (model !== undefined && !splitModel(model, ctx.session.providers).model) throw new Error(`"model" needs an id after "${model}"`);
       const mode = SAFE_MODES.find((m) => m === wanted);
       if (wanted !== undefined && !mode) throw new Error(`mode is one of ${SAFE_MODES.join(", ")}`);
-      if (model !== undefined || effort !== undefined) idle(ctx);
+      if (swarm !== undefined && typeof swarm !== "boolean") throw new Error('"swarm" is true or false');
+      if (swarm && !ctx.session.canSwarm) throw new Error("this session has no swarm mode");
+      if (model !== undefined || effort !== undefined || swarm !== undefined) idle(ctx);
       if (model !== undefined) ctx.session.switchModel(model);
       if (effort !== undefined) ctx.session.setEffort(effort as Effort);
       if (mode) ctx.permissionMode = mode;
+      if (swarm) ctx.session.startSwarm();
+      else if (swarm === false) await ctx.session.stopSwarm();
       return stateOf(ctx);
     },
   },

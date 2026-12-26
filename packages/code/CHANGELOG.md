@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `--rpc` clients can turn swarm mode on and off with `set` (`swarm`), and `state` says whether it is on.
+- `subagent_start` events have the `role` of the sub-agent or worker.
 - `--rpc`: `prompt`, `steer` and `aside` take pictures (`images`).
 - `--rpc --checklist` gives the model a `checklist` tool, so that a client can show the steps of a task and how far each is.
 - `--rpc` clients can ask side questions, as `/btw` does: `aside`. With `steer`, a message sent while a task runs is answered

@@ -314,7 +314,7 @@ export class Swarm implements Background {
     w.tasks++;
     w.now = { turns: 0, usage: zero() };
     this.save(w);
-    this.emit(w, { type: "subagent_start", path: `${this.lead?.agent}/${w.name}`, depth: 1 });
+    this.emit(w, { type: "subagent_start", path: `${this.lead?.agent}/${w.name}`, depth: 1, role: w.role });
     void process.ended.then((end) => this.ended(w, end));
   }
 
