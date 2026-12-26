@@ -68,6 +68,10 @@ describe("checking a provider", () => {
     });
     const bad = { ...COMPAT, env: { ...env, OPENAI_BASE_URL: "no address" } };
     assert.equal((await checkProvider("openai", bad)).result, "wrong_address");
+    assert.deepEqual(await check("http://me:pass-88@127.0.0.1:1", "anthropic"), {
+      result: "wrong_address",
+      message: "x: its address can't have a user name or a password",
+    });
   });
 
   test("a busy endpoint is asked once", async () => {
@@ -159,6 +163,17 @@ describe("checking a provider", () => {
     assert.equal(said("getaddrinfo ENOTFOUND model"), "getaddrinfo ENOTFOUND [address]");
     assert.equal(said("chatty chat"), "chatty [address]");
     assert.equal(said("the gate-7 is shut", "http://gate-7/v1"), "the [address] is shut");
+    assert.equal(said("failed again", "http://ai/v1"), "failed again");
+  });
+
+  test("parts of the address in other places than the endpoint's own", () => {
+    const address = "https://llm.team.example.com:8443/t;tenant=blue-7/tok-0123456789abcdef/v1";
+    const said = (text) => withoutAddress(text, address);
+    assert.equal(said("no team.example.com, no example.com"), "no [address], no [address]");
+    assert.equal(said("port 8443, not 18443"), "port [address], not 18443");
+    assert.equal(said("tenant blue-7 is gone"), "[address] [address] is gone");
+    assert.equal(said("token tok-01234567... is old, and so is 56789abcdef"), "token [address]... is old, and so is [address]");
+    assert.equal(withoutAddress("host 10.0.0.7 and 0.0.7", "http://10.0.0.7/v1"), "host [address] and 0.0.7");
   });
 
   test("--rpc: check_provider answers for each provider, and does not switch to it", async () => {

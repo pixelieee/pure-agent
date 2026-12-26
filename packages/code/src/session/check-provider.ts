@@ -1,7 +1,7 @@
 // Whether a provider can be reached with its key: its model list is asked for, and a failure is put into one of a few
 // kinds that a front end can act on. For --rpc's `check_provider`.
 import Anthropic from "@anthropic-ai/sdk";
-import { AnthropicProvider, createProvider, hasKey, type CustomProviders, type Env, type Provider, type ProviderName } from "@pure-agent/ai";
+import { AnthropicProvider, apiOf, createProvider, hasKey, type CustomProviders, type Env, type Provider, type ProviderName } from "@pure-agent/ai";
 import { withoutAddress } from "../common/without-address.js";
 
 /**
@@ -86,6 +86,12 @@ export async function checkProvider(
 ): Promise<ProviderCheck> {
   if (name !== "anthropic" && !hasKey(name, ctx.env, ctx.providers)) return { result: "no_key" };
   if (name === "openai-compatible" && !ctx.env.OPENAI_BASE_URL) return { result: "wrong_address", message: `${name}: OPENAI_BASE_URL is not set` };
+  const address = addressOf(name, ctx);
+  if (address && URL.canParse(address) && apiOf(name, ctx.providers) === "anthropic") {
+    const { username, password } = new URL(address);
+    // The requests of this API's client can't have them, and its error does not say so.
+    if (username || password) return { result: "wrong_address", message: `${name}: its address can't have a user name or a password` };
+  }
   try {
     const models = await modelsOf(name, ctx, signal);
     return models ? { result: "ok", models } : { result: "unknown" };
@@ -94,7 +100,6 @@ export async function checkProvider(
     const { status, message } = err as { status?: number; message: string };
     const code = codeOf(err);
     const words = code && status === undefined && !message.includes(code) ? `${message} (${code})` : message;
-    const address = addressOf(name, ctx);
     const shown = address ? withoutAddress(words, address) : words;
     const unsaid = `${name}: ${status ?? code ?? "an answer that is no model list"} (its words may hold parts of the address, so they are not shown)`;
     return { result: kindOf(status, code, message), message: (shown ?? unsaid).slice(0, QUOTED) };
