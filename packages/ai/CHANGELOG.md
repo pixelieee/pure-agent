@@ -12,6 +12,7 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   `api.openai.com` (only there, at most 64 characters), so requests of one conversation find their cached prefix more
   often.
 - `API_NAMES` and `apiOf(name, providers)`: the API format a provider speaks, for display.
+- `brokenArguments(input)`: why the arguments of a tool call were not valid JSON.
 
 ### Changed
 

@@ -172,6 +172,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   `/etc` (`/private/etc`), a usr-merged Linux's `/bin`, `/sbin` and `/lib`, and a home or Windows folder reached
   through a symlink, junction or 8.3 short name. On Windows, `SystemRoot` and `windir` are read in any case, and
   an empty one is skipped (#203).
+- A model that sends broken JSON in a tool call is told so, instead of that a field is missing which it did send.
 
 ## [0.1.0] - 2026-12-17
 

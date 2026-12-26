@@ -127,6 +127,19 @@ describe("chat provider", () => {
     }
   });
 
+  test("arguments that are not valid JSON are answered with that", async () => {
+    const broken = '{"path":"a.txt"';
+    const call = delta({ tool_calls: [{ function: { arguments: broken, name: "read" }, id: "c1", index: 0, type: "function" }] });
+    const stub = await stubServer((_, n) => ({ sse: n === 1 ? [call, ...finish("tool_calls")] : answer("Sorry.") }));
+    try {
+      await new Agent({ provider: provider(stub.url), executor: exec }).run("read it");
+      const { content } = stub.requests[1].body.messages.find((m) => m.role === "tool");
+      assert.match(content, /^Invalid input: the arguments are not valid JSON \(.+\)\. Send the call again\.$/);
+    } finally {
+      await stub.close();
+    }
+  });
+
   test("request shape: system, tools, effort, max tokens, auth; reasoning goes back within the turn only", async () => {
     const stub = await stubServer((_, n) => ({ sse: n === 1 ? readCall("a.txt") : answer("done") }));
     try {
