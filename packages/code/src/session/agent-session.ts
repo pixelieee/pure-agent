@@ -473,11 +473,11 @@ export class AgentSession {
     this.reconfigure({ model: name === "anthropic" ? resolveModel(id) : id, provider });
   }
 
-  /** Set the effort; a level the model doesn't take becomes the nearest one it does. Returns the level used. */
+  /** Set the effort. Returns the level used: the nearest one the model takes. `level` counts again with another model. */
   setEffort(level: Effort): Effort {
-    this.effort = fitEffort(level, this.modelInfo()?.efforts);
+    this.effort = level;
     this.fitAgent();
-    return this.effort;
+    return this.effortUsed;
   }
 
   /**

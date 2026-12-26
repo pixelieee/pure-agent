@@ -155,6 +155,11 @@ describe("--rpc requests", () => {
     assert.equal((await c.ask({ type: "set", model: "small" })).effort, "high");
     await c.run("go");
     assert.equal(bodies.at(-1).output_config.effort, "high");
+    // The level the client gave counts again with a model that takes it, also when it was given to one that does not.
+    assert.equal((await c.ask({ type: "set", effort: "max" })).effort, "high");
+    assert.equal((await c.ask({ type: "set", model: "large" })).effort, "max");
+    await c.run("go on");
+    assert.equal(bodies.at(-1).output_config.effort, "max");
     await c.close();
   });
 
