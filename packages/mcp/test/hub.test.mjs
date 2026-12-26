@@ -23,6 +23,8 @@ describe("McpHub over stdio", () => {
   test("close stops every server even when a change listener throws", async () => {
     const hub = hubOf({ first: server(), second: server() });
     await hub.start();
+    assert.deepEqual(hub.toolNames("first").slice(0, 2), ["echo", "big"]);
+    assert.deepEqual(hub.toolNames("nope"), []);
     const echo = hub.get("mcp__second__echo");
     assert.ok(hub.get("mcp__first__echo") && echo);
     const off = hub.onChange(() => {

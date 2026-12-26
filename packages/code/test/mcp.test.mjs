@@ -74,6 +74,25 @@ describe("MCP declarations", () => {
   });
 });
 
+describe("McpSet.approve", () => {
+  test("takes the hashes of what was shown, and refuses them all when one is not declared so any more", () => {
+    const { home, repo, sub } = project();
+    const file = path.join(repo, ".mcp.json");
+    write(path.join(home, "mcp.json"), { mine: { command: "m" } });
+    write(file, { a: { command: "a" }, b: { command: "b" } });
+    const set = mcpSet(loadMcp({ home, projectDir: sub }), { projectDir: sub, approvals: new HookApprovals(path.join(home, "a.json")) });
+    const states = () => set.defs.map((d) => set.status(d));
+    const [mine, a, b] = set.defs.map((d) => d.hash);
+    assert.throws(() => set.approve([a, "0".repeat(64)]), /is not, or no longer, what waits for approval/);
+    assert.throws(() => set.approve([mine]), /is not, or no longer/);
+    write(file, { a: { command: "a", args: ["--more"] }, b: { command: "b" } });
+    assert.throws(() => set.approve([b, a]), /\.mcp\.json has changed since pure started/);
+    assert.deepEqual(states(), ["starts", "pending", "pending"]);
+    set.approve([b]);
+    assert.deepEqual(states(), ["starts", "pending", "starts"]);
+  });
+});
+
 describe("/mcp", () => {
   const hubs = [];
   after(() => Promise.all(hubs.map((h) => h.close())));

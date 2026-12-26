@@ -173,6 +173,11 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"save_settings","settings":{"mode":"plan","swarm.workers":8}}` | `settings` | Yes |
 | `{"type":"instructions"}` | `instructions` | Yes |
 | `{"type":"skills","reload":true}` | `skills` | Yes |
+| `{"type":"hooks"}` | `hooks` | Yes |
+| `{"type":"approve_hooks","ids":["5d41…"]}` | `hooks` | Yes |
+| `{"type":"mcp"}` | `mcp` | Yes |
+| `{"type":"approve_mcp","ids":["9a0c…"]}` | `mcp` | Yes |
+| `{"type":"reconnect_mcp","name":"docs"}` | `mcp` | Yes |
 
 ```json
 {"type":"state","req":1}
@@ -309,6 +314,40 @@ same `req`. The events of a task, and its failure, do not.
   - `userInvocable`: a `prompt` that starts with `/skill:<name>` runs it. `modelInvocable`: the model may load it by itself.
   - `loadable` is `false` when the conversation began without skills: the model can load them after a `reset`.
   - `problems` says which files were skipped or have something that does not count, and why.
+- **`hooks`.** The [hooks](hooks.md), as `/hooks` lists them, each with all that an approval covers:
+
+  ```json
+  {"type":"hooks","hooks":[{"source":"project","file":"/home/me/project/.pure/config.json","event":"PreToolUse","matcher":"shell","command":"sh check.sh","timeout":30,"id":"5d41…","scripts":["/home/me/project/check.sh"],"status":"pending"}]}
+  ```
+
+  - `source` is `user`, `project`, or `claude` for Claude Code's, which are listed and never run. `status` is `runs`,
+    `pending` (waits for approval) or `listed`.
+  - `command` is a string or a list of strings. `matcher`, `shell`, `timeout`, `onFailure` and `name` are there when the hook
+    has them.
+  - Only a project's hook has an `id` and its `scripts`: the files in the project that the command names. The id is the hash of
+    the hook and of the content of these files.
+- **`approve_hooks`.** Approve the project's hooks with these ids, as `/hooks approve` does for all of them: they run from now on,
+  and at later starts. **An approval lets a repository's program run as you**, so show the user the whole hook, and send only the
+  ids of what was shown. All are refused when one of the hooks or its scripts has changed since: ask for `hooks` again and show
+  them again.
+- **`mcp`.** The [MCP servers](mcp.md):
+
+  ```json
+  {"type":"mcp","servers":[{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast","DB_TOKEN":null},"autoApprove":"readOnly"}}]}
+  ```
+
+  - `state` is `connecting`, `ready`, `failed`, `disconnected` (its next call connects again), `pending` (waits for approval) or
+    `off`. `error` says why it is not connected.
+  - `tools` has the names that the server gives them; in calls they are `mcp__<server>__<tool>`.
+  - `source` is `user` or `project`. Only a project's server has an `id`, the hash of its declaration, and the `declaration`:
+    what it runs and with what. In it, `null` stands for a value whose name looks like a credential, and `…@` and `?…` in a
+    `url` for a login and a query. `droppedEnv` names the variables that a project may not set; they do not count.
+  - What is wrong in the files is said on stderr when pure starts.
+- **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
+  same holds as for `approve_hooks`; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
+  The reply comes when each has connected or failed, and other messages are read meanwhile.
+- **`reconnect_mcp`.** Connect one server again. The reply is `mcp` too, with the `error` when it failed; it is an `error` line for
+  a server that is not there, is off or waits for approval.
 
 ### Output
 
@@ -327,6 +366,7 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `nothing is running` | `steer`, `approve`, `answer`, `interrupt`, or `aside` with `steer`, with no task running |
 | `busy` | `set` with `model` or `effort`, `open`, `reset` or `setup` while a task runs |
 | `bad value for "<field>"` | `save_settings` with a value that the settings file does not take |
+| `not approved: ...` | `approve_hooks` or `approve_mcp` for something that has changed since it was listed, or is not there |
 | `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |
 | `unknown type: <type>` | Anything else |
 

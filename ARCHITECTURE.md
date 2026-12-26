@@ -82,7 +82,7 @@ packages/code/src/
 │                     completion, parsing a line), types.ts, shared.ts, format.ts
 └─ modes/
    ├─ context.ts      ModeContext: what the modes share, including the approval each mode sets
-   ├─ extensions.ts   changing the skills, for the slash commands and --rpc
+   ├─ extensions.ts   the skills and MCP servers, for the slash commands and --rpc
    ├─ task.ts         one task with a mode's output; errors.ts: describeError; render.ts: plain output;
    │                  swarm-table.ts: what each worker used
    ├─ permission-mode.ts  what each permission mode runs, asks or refuses (TUI and --rpc)
@@ -94,7 +94,7 @@ packages/code/src/
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
                      reply (rpc-settings.ts: those about the settings, rpc-extensions.ts: about
-                     instruction files and skills), rpc-message.ts: what they share; late-messages.ts:
+                     instruction files, skills, hooks and MCP servers), rpc-message.ts: what they share; late-messages.ts:
                      messages answered before the task gets them
 ```
 

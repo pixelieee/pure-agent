@@ -6,6 +6,10 @@ All notable changes to `@pure-agent/mcp` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `McpHub.toolNames(server)`: the names of a server's tools, and `isSecretName(name)`.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

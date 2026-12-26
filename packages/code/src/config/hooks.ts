@@ -196,6 +196,15 @@ export class HookApprovals {
   }
 }
 
+/**
+ * Throws, with a message for the client, unless every id is the hash of something that it was shown (`listed`, as it is now)
+ * and that its file still says (`file`, read again as `now`): an approval is for exactly what was shown.
+ */
+export function checkIds(ids: string[], listed: string[], file: string, now: string[]): void {
+  if (!ids.every((id) => listed.includes(id))) throw new Error("not approved: this is not, or no longer, what waits for approval; list it again");
+  if (!ids.every((id) => now.includes(id))) throw new Error(`not approved: ${file} has changed since pure started; start pure again`);
+}
+
 export type HookStatus = "runs" | "pending" | "listed";
 
 export interface HookSet {
@@ -204,6 +213,10 @@ export interface HookSet {
   status(def: HookDef): HookStatus;
   /** Approve the pending project hooks; returns how many. */
   approvePending(): number;
+  /** What an approval of a project hook is bound to, now; undefined for any other hook. */
+  id(def: HookDef): string | undefined;
+  /** Approve the project hooks with these ids, all or none. Throws when one has changed since its id was given. */
+  approve(ids: string[]): void;
   /** The hooks for the agent: every user and project hook, each checking its approval when it fires. */
   hooks: Hook[];
 }
@@ -247,10 +260,17 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
         },
       };
     });
+  const id = (def: HookDef) => (def.source === "project" ? hookHash(def, o.projectDir) : undefined);
+  const idsOf = (list: HookDef[]) => list.flatMap((d) => id(d) ?? []);
   return {
     defs,
     status,
     hooks,
+    id,
+    approve(ids) {
+      checkIds(ids, idsOf(defs), path.join(o.projectDir, ".pure", "config.json"), idsOf(loadHooks(o.home, o.projectDir)));
+      o.approvals.approve(o.projectDir, ids);
+    },
     approvePending() {
       const pending = defs.filter((d) => status(d) === "pending").map((d) => hookHash(d, o.projectDir));
       if (pending.length) o.approvals.approve(o.projectDir, pending);

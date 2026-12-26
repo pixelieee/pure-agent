@@ -12,6 +12,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   beside it, and `save_settings` changes single fields of `~/.pure/config.json`.
 - `--rpc` clients can list the instruction files with those that were skipped and why (`instructions`), and list the skills or
   look for them again (`skills`).
+- `--rpc` clients can list the hooks and the MCP servers with their tools (`hooks`, `mcp`), approve a project's (`approve_hooks`,
+  `approve_mcp`) and connect a server again (`reconnect_mcp`). An approval names what was shown by its hash, and is refused when
+  that has changed.
 - `--rpc` clients can have the model give a conversation a short name, in place of its first prompt: `name`. It is asked only
   then, and never replaces a name that was given.
 - `--rpc` clients can write to a swarm's worker or stop it: `steer_worker`, `stop_worker`.

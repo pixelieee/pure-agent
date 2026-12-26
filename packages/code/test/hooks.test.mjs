@@ -102,6 +102,28 @@ describe("approval", () => {
     assert.equal(trusted.status(defs[0]), "runs");
   });
 
+  test("approve() takes the ids of what was shown, and refuses them all when one has changed since", () => {
+    const [home, project] = [tmp(), tmp()];
+    const file = path.join(project, ".pure", "config.json");
+    const hooks = (...commands) => ({ hooks: { Stop: [{ hooks: commands.map((command) => ({ type: "command", command })) }] } });
+    write(path.join(project, "a.sh"), "one");
+    write(file, hooks("sh a.sh", "sh b.sh"));
+    write(path.join(home, "config.json"), hooks("mine"));
+    const defs = loadHooks(home, project);
+    const set = hookSet(defs, { home, projectDir: project, approvals: new HookApprovals(path.join(home, "a.json")) });
+    const states = () => defs.map((d) => set.status(d));
+    const [mine, a, b] = defs.map((d) => set.id(d));
+    assert.equal(mine, undefined);
+    write(path.join(project, "a.sh"), "two");
+    assert.throws(() => set.approve([b, a]), /is not, or no longer, what waits for approval/);
+    assert.throws(() => set.approve([hookHash(defs[0], project)]), /is not, or no longer/, "a user's hook takes no approval");
+    write(file, hooks("sh a.sh"));
+    assert.throws(() => set.approve([b]), /config\.json has changed since pure started/);
+    assert.deepEqual(states(), ["runs", "pending", "pending"]);
+    set.approve([set.id(defs[1])]);
+    assert.deepEqual(states(), ["runs", "runs", "pending"]);
+  });
+
   test("user hooks run; Claude Code hooks are listed and never run", async () => {
     const home = tmp();
     const approvals = new HookApprovals(path.join(home, "a.json"));

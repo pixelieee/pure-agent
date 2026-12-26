@@ -1,9 +1,10 @@
-// What the agent is given besides its tools, over --rpc (modes/rpc-extensions.ts): instruction files and skills.
+// What the agent is given besides its tools, over --rpc (modes/rpc-extensions.ts): instruction files, skills,
+// hooks and MCP servers.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { api, client, tmp } from "./cli-harness.mjs";
+import { api, client, root, tmp } from "./cli-harness.mjs";
 
 const write = (file, text) => (fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, text), file);
 /** A home, pure's own and the user's, and a repository to work in. */
@@ -90,5 +91,116 @@ describe("--rpc skills", () => {
     assert.match(bodies[0], /Came later/);
     assert.equal((await c.ask({ type: "skills", reload: "yes" })).message, '"reload" is true or false');
     await c.close();
+  });
+});
+
+describe("--rpc hooks", () => {
+  const command = [process.execPath, "check.mjs"];
+  const settings = (more = {}) => JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command, timeout: 20, ...more }] }] } });
+
+  test("a project's hook runs once the client approves what it was shown, and not when that has changed", async () => {
+    const { home, cwd, env } = place();
+    const file = write(path.join(cwd, ".pure", "config.json"), settings());
+    const script = write(path.join(cwd, "check.mjs"), 'console.log("first")');
+    const mine = write(path.join(home, "config.json"), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "exit 0" }] }] } }));
+    api.reply = () => ({ text: "ok" });
+    const c = await client(["-C", cwd], env);
+    const list = async () => (await c.ask({ type: "hooks" })).hooks;
+    const approve = (...ids) => c.ask({ type: "approve_hooks", ids });
+    /** Whether the hook ran in one task. */
+    const ran = async () => {
+      const from = c.seen.length;
+      await c.run("go");
+      return c.seen.slice(from).some((l) => l.event?.type === "hook" && l.event.event === "UserPromptSubmit");
+    };
+
+    const [own, theirs] = await list();
+    assert.deepEqual(own, { source: "user", file: mine, event: "Stop", command: "exit 0", status: "runs" });
+    const { id } = theirs;
+    assert.match(id, /^[0-9a-f]{64}$/);
+    const shown = { source: "project", file, event: "UserPromptSubmit", command, timeout: 20, scripts: [script] };
+    assert.deepEqual(theirs, { ...shown, id, status: "pending" });
+    assert.equal(await ran(), false);
+
+    fs.writeFileSync(script, 'console.log("second")');
+    assert.match((await approve(id)).message, /is not, or no longer, what waits for approval; list it again/);
+    assert.equal((await list())[1].status, "pending");
+    assert.equal(await ran(), false);
+
+    const { id: again } = (await list())[1];
+    assert.notEqual(again, id);
+    fs.writeFileSync(file, settings({ timeout: 21 }));
+    assert.match((await approve(again)).message, /config\.json has changed since pure started; start pure again/);
+    assert.equal(await ran(), false);
+
+    fs.writeFileSync(file, settings());
+    assert.equal((await approve(again)).hooks[1].status, "runs");
+    assert.equal(await ran(), true);
+    for (const ids of [undefined, [], "x", [1]]) assert.match((await c.ask({ type: "approve_hooks", ids })).message, /needs a list "ids"/);
+    await c.close();
+  });
+});
+
+describe("--rpc mcp", () => {
+  const args = [path.join(root, "packages/mcp/test/fixtures/server.mjs")];
+  const server = { command: process.execPath, args };
+  const declare = (file, mcpServers) => write(file, JSON.stringify({ mcpServers }));
+
+  test("a project's server starts once the client approves what it was shown; credentials are not shown", async () => {
+    const { home, cwd, env } = place();
+    const mine = declare(path.join(home, "mcp.json"), { mine: { command: "no-such-program", args: ["--key", "secret-1"], env: { A: "secret-2" } } });
+    const db = { ...server, env: { MODE: "fast", DB_TOKEN: "secret-3", NODE_OPTIONS: "--trace-exit" }, autoApprove: "all" };
+    const web = { url: "https://me:secret-4@docs.test/mcp?key=secret-5" };
+    const servers = { db, web, off: { command: "x", enabled: false } };
+    const file = declare(path.join(cwd, ".mcp.json"), servers);
+    const c = await client(["-C", cwd], env);
+    const list = async () => Object.fromEntries((await c.ask({ type: "mcp" })).servers.map((s) => [s.name, s]));
+    const approve = (...ids) => c.ask({ type: "approve_mcp", ids });
+
+    const one = await list();
+    const { error, ...own } = one.mine;
+    assert.deepEqual(own, { name: "mine", source: "user", file: mine, transport: "stdio", state: "failed", tools: [] });
+    assert.match(error, /no-such-program/);
+    const { id } = one.db;
+    assert.match(id, /^[0-9a-f]{64}$/);
+    assert.deepEqual(one.db, {
+      name: "db",
+      source: "project",
+      file,
+      transport: "stdio",
+      state: "pending",
+      tools: [],
+      droppedEnv: ["NODE_OPTIONS"],
+      id,
+      declaration: { ...db, env: { MODE: "fast", DB_TOKEN: null, NODE_OPTIONS: "--trace-exit" } },
+    });
+    assert.deepEqual([one.web.state, one.web.transport, one.web.declaration], ["pending", "http", { url: "https://…@docs.test/mcp?…" }]);
+    assert.equal(one.off.state, "off");
+
+    // Nothing but an approval of what was shown starts it.
+    const message = async (msg) => (await c.ask(msg)).message;
+    assert.equal(await message({ type: "reconnect_mcp", name: "db" }), "the MCP server db waits for approval");
+    assert.match((await approve(id, "0".repeat(64))).message, /is not, or no longer, what waits for approval/);
+    declare(file, { ...servers, db: { ...db, args: [...args, "--more"] } });
+    assert.match((await approve(id)).message, /\.mcp\.json has changed since pure started; start pure again/);
+    assert.deepEqual([(await list()).db.state, fs.existsSync(path.join(home, "mcp-approvals.json"))], ["pending", false]);
+
+    declare(file, servers);
+    const after = (await approve(id)).servers.find((s) => s.name === "db");
+    assert.equal(after.state, "ready");
+    assert.deepEqual(after.tools.slice(0, 2), ["echo", "big"]);
+    assert.equal((await list()).web.state, "pending", "only the one that was named");
+
+    const again = await c.ask({ type: "reconnect_mcp", name: "db" });
+    assert.equal(again.servers.find((s) => s.name === "db").state, "ready");
+    assert.equal(await message({ type: "reconnect_mcp", name: "off" }), "the MCP server off is turned off");
+    assert.equal(await message({ type: "reconnect_mcp", name: "gone" }), 'no MCP server named "gone"');
+    assert.match(await message({ type: "approve_mcp" }), /needs a list "ids"/);
+    await c.close();
+    assert.doesNotMatch(c.output(), /secret-/);
+
+    const next = await client(["-C", cwd], env);
+    assert.equal((await next.ask({ type: "mcp" })).servers.find((s) => s.name === "db").state, "ready", "the approval lasts");
+    await next.close();
   });
 });

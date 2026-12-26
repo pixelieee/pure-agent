@@ -140,6 +140,11 @@ export class McpHub implements DeferredTools {
     }));
   }
 
+  /** The names a server gives its tools, in its order: those counted in status(). Empty for a server there is not. */
+  toolNames(server: string): string[] {
+    return this.servers.get(server)?.tools.map((t) => t.name) ?? [];
+  }
+
   /** Called on every change of a server's state or tools. Returns an unsubscribe function. */
   onChange(fn: () => void): () => void {
     this.listeners.add(fn);

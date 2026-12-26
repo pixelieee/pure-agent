@@ -51,12 +51,13 @@ await hub.close();
 
 | Export | What it is |
 |---|---|
-| `McpHub(servers, opts?)` | The servers of one process; implements core's `DeferredTools`. `start()`, `ready(ms)`, `list()`, `get(name)`, `instructions()`, `directTools()`, `status()`, `onChange(fn)`, `reconnect(name)`, `enable(name)`, `close()`. Options: `scopes`, `cwd`, `spill(text, {server, tool})`, `client`. |
+| `McpHub(servers, opts?)` | The servers of one process; implements core's `DeferredTools`. `start()`, `ready(ms)`, `list()`, `get(name)`, `instructions()`, `directTools()`, `status()`, `toolNames(server)`, `onChange(fn)`, `reconnect(name)`, `enable(name)`, `close()`. Options: `scopes`, `cwd`, `spill(text, {server, tool})`, `client`. |
 | `McpServerConfig` | One server's declaration (an `mcpServers` entry). |
 | `checkServer(name, cfg)` | Problems with a declaration read from a file, as messages. |
 | `mcpToolName(server, tool, taken?)` | The model-facing name. |
 | `serverHash(name, cfg)` | sha256 of a declaration with sorted keys: what an approval of a project server is bound to. |
 | `serverEnv(env, scope, base?)` | The environment a stdio server starts with. |
+| `isSecretName(name)` | Whether a variable looks like a credential by its name: one that `serverEnv` does not pass on. |
 | `toOutput(result, spill?)` | A `tools/call` result as a tool output. |
 
 Reading config files, asking the user to trust a project's servers and showing `/mcp` are the app's job (Pure Code).

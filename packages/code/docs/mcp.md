@@ -80,7 +80,7 @@ agent files without `tools:` get the same ones as the main agent.
 | | |
 |---|---|
 | `/mcp` | The servers: state, tool count, errors, and which wait for approval |
-| `/mcp approve` | Approve this project's waiting servers and start them |
+| `/mcp approve` | Approve this project's waiting servers and start them. Over [`--rpc`](json-and-rpc.md#requests): `mcp`, `approve_mcp`, `reconnect_mcp` |
 | `/mcp reconnect <name>` | Connect a server again |
 | `--mcp-config <file>` | Also start the servers in this file |
 | `--no-mcp` | Start no servers |
