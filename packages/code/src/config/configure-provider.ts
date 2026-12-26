@@ -51,7 +51,10 @@ export interface ProviderContext {
   shell: Env;
   env: Env;
   providers: CustomProviders;
-  /** The variables typed in this session: "Save it" later saves them too. The environment's own keys are never copied to disk. */
+  /**
+   * The variables typed in this session: "Save it" later saves them too. The environment's own keys are never copied to
+   * disk. And `providers.<name>` for each provider of the user's own that was added or changed.
+   */
   typed: Set<string>;
 }
 
@@ -180,6 +183,12 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
     // A shared variable may hold a key typed for another provider for this session only: that one stays off disk.
     if (keyEnv && !shared) own = [keyEnv];
   }
+  // An address, a key or a format given in this process is ours to save. Else only the model is: another pure may have
+  // changed the rest since this one started, and its key must not go to the address from before.
+  const mark = `providers.${r.name}`;
+  if (r.api || r.baseURL || r.key) typed.add(mark);
+  const theirs = savedProviders?.[r.name];
+  const toSave = spec && theirs && !typed.has(mark) ? { ...theirs, ...(spec.model ? { model: spec.model } : {}) } : spec;
   if (r.save) for (const name of own) if (typed.has(name) && env[name]) vars[name] ??= env[name];
   const changed = Object.keys(vars);
   const kept: Env | undefined = !r.save || !changed.length ? {} : r.builtin ? pair("openai", vars, { home, env }) : vars;
@@ -189,7 +198,7 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
     const before = names.length ? credentialsToChange(home) : {};
     if (kept && names.length) saveCredentials(home, kept);
     try {
-      if (spec) saveUserConfig(home, { providers: { ...savedProviders, [r.name]: spec } });
+      if (toSave) saveUserConfig(home, { providers: { ...savedProviders, [r.name]: toSave } });
     } catch (err) {
       // The settings still have the old endpoint, which must not get the new key.
       if (names.length) saveCredentials(home, Object.fromEntries(names.map((name) => [name, before[name] as string | undefined])));

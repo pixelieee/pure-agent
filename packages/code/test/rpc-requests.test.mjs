@@ -556,6 +556,56 @@ describe("--rpc: setting up a provider", () => {
     assert.doesNotMatch(c.output() + next.output(), new RegExp(KEY));
   });
 
+  test("a default that cannot be saved is an error, for an official API too", async () => {
+    const { home, env } = bare();
+    fs.mkdirSync(path.join(home, "config.json")); // a folder: it can't be written
+    const c = await client(["-C", tmp()], env);
+    const { type, message } = await c.ask({ type: "setup", provider: "anthropic", key: KEY, model: "claude-a", save: true });
+    assert.equal(type, "error");
+    assert.match(message, /anthropic is in use, but not saved as the default: cannot save .*config\.json/);
+    assert.equal((await c.ask({ type: "state" })).model, "claude-a");
+    await c.close();
+    assert.doesNotMatch(c.output(), new RegExp(KEY));
+  });
+
+  test("models: only the current provider, and one set up in this process, are waited for", async (t) => {
+    const { home, env } = bare();
+    const stub = await stubServer((req) => (req.url.startsWith("/v1/silent") ? new Promise(() => {}) : { body: { data: [{ id: "m1" }] } }));
+    t.after(() => stub.close());
+    const silent = { api: "chat", baseURL: `${stub.url}/silent` };
+    fs.writeFileSync(
+      path.join(home, "config.json"),
+      JSON.stringify({ provider: "local", providers: { local: { api: "chat", baseURL: stub.url, model: "m1" }, silent } }),
+    );
+    const first = await client(["-C", tmp()], env);
+    await first.ask({ type: "models" });
+    await first.close();
+    const c = await client(["-C", tmp()], env); // now with a cached list for local
+    const asked = Date.now();
+    assert.deepEqual(
+      (await c.ask({ type: "models" })).models.map((m) => m.id),
+      ["m1"],
+    );
+    assert.ok(Date.now() - asked < 10_000, "less than the 15 s that a list may take");
+    await c.close();
+  });
+
+  test("a new default model does not write back an address that another pure has changed", async () => {
+    const { home, env } = bare();
+    const relay = (letter) => ({ api: "chat", baseURL: `https://${letter}.example/v1`, keyEnv: "RELAY_API_KEY", model: "m1" });
+    const write = (letter, key) => {
+      fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ providers: { relay: relay(letter) } }));
+      fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ RELAY_API_KEY: key }));
+    };
+    write("a", KEY);
+    const c = await client(["-C", tmp()], env);
+    write("b", "another-secret");
+    assert.equal((await c.ask({ type: "setup", provider: "relay", model: "m2", save: true })).model, "m2");
+    await c.close();
+    assert.deepEqual(read(home, "config.json").providers.relay, { ...relay("b"), model: "m2" });
+    assert.deepEqual(read(home, "credentials.json"), { RELAY_API_KEY: "another-secret" });
+  });
+
   test("openai: a key goes to no address it was not given for, and null means the official API", async (t) => {
     const { home, env } = bare();
     const stub = await stubServer(() => ({ body: { data: [{ id: "gpt-x" }] } }));
