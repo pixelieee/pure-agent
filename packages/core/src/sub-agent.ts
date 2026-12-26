@@ -1,5 +1,6 @@
 // Sub-agents: an agent run as a tool (Agent.asTool), how deep and how many at once, and what a tool call hands down to
 // the agent it starts: the gates and hooks of the agents above it, and its place in their tree.
+import { endOf } from "./cut.js";
 import type { Gate } from "./gates.js";
 import type { Hook } from "./hooks.js";
 import type { AgentOptions, StreamOptions } from "./options.js";
@@ -174,7 +175,7 @@ export function agentTool(host: SubAgentHost, opts: { name: string; description:
         event({ type: "subagent_end", path, stopReason: r.stopReason, usage: r.usage });
         const max = limit(host.options.maxResultChars, 32_000, 100);
         const fit = (s: string) =>
-          s.length <= max ? s : `[cut: the last ${max} of ${s.length} characters; the whole run is under ${path} in the log]\n${s.slice(-max)}`;
+          s.length <= max ? s : `[cut: the last ${max} of ${s.length} characters; the whole run is under ${path} in the log]\n${endOf(s, max)}`;
         if (r.stopReason !== "end_turn")
           throw new ToolError(
             `The sub-agent stopped before it finished (${r.stopReason}).${r.result ? ` Its last text:\n${fit(r.result)}` : " It returned no text."}`,
