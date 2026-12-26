@@ -1,11 +1,12 @@
 // Whether a provider can be reached with its key: its model list is asked for, and a failure is put into one of a few
 // kinds that a front end can act on. For --rpc's `check_provider`.
+import Anthropic from "@anthropic-ai/sdk";
 import { AnthropicProvider, createProvider, hasKey, type CustomProviders, type Env, type Provider, type ProviderName } from "@pure-agent/ai";
 import { withoutAddress } from "../common/without-address.js";
 
 /**
  * What a check found.
- * - `ok`: the provider answered with this many models.
+ * - `ok`: the provider gave a list of this many models. Some give it to anyone, so the key may still be wrong.
  * - `unknown`: it gives no model list, so this says nothing about the key or the address.
  * - `no_key`: it has no key, and was not asked.
  * - `key_refused`, `wrong_address`, `no_connection`, `timed_out`, `failed`: why there is no answer; `message` has the original
@@ -33,8 +34,8 @@ const LIMIT_MS = 15_000;
 const QUOTED = 500;
 
 const TIMEOUTS = new Set(["ANSWER_TIMEOUT", "CONNECT_TIMEOUT", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT"]);
-/** There is no such host, or what listens there speaks no HTTP, or no TLS for that name. */
-const WRONG_ADDRESS = /^(ENOTFOUND|EPROTO|HPE_\w+|ERR_SSL_\w+|ERR_TLS_CERT_ALTNAME_INVALID)$/;
+/** It is no address, there is no such host, or what listens there speaks no HTTP, or no TLS for that name. */
+const WRONG_ADDRESS = /^(ERR_INVALID_URL|ENOTFOUND|EPROTO|HPE_\w+|ERR_SSL_\w+|ERR_TLS_CERT_ALTNAME_INVALID)$/;
 
 /** The first `code` of an error or of its causes. */
 function codeOf(err: unknown): string | undefined {
@@ -62,6 +63,21 @@ function addressOf(name: ProviderName, { env, providers }: CheckContext): string
   return name === "anthropic" ? env.ANTHROPIC_BASE_URL : env.OPENAI_BASE_URL;
 }
 
+/**
+ * The provider's models, asked for once: with a retry, a host that is busy or not there would seem slow. A client of its
+ * own: what it learns about the endpoint does not change the agent's.
+ */
+async function modelsOf(name: ProviderName, { env, providers, compat }: CheckContext, signal: AbortSignal): Promise<number> {
+  const once = { maxRetries: 0 };
+  const provider: Provider = createProvider(name, env, providers, once) ?? new AnthropicProvider({ client: new Anthropic(once), compat });
+  try {
+    return (await provider.listModels?.(signal))?.length ?? 0;
+  } catch (err) {
+    // No JSON, or JSON of another shape.
+    throw (err instanceof TypeError || err instanceof SyntaxError) && !codeOf(err) ? new Error(`${name}: unexpected model list`) : err;
+  }
+}
+
 /** Ask the provider `name` for its models. Never throws; `signal` ends the wait, as a timeout does. */
 export async function checkProvider(
   name: ProviderName,
@@ -69,11 +85,10 @@ export async function checkProvider(
   signal: AbortSignal = AbortSignal.timeout(LIMIT_MS),
 ): Promise<ProviderCheck> {
   if (name !== "anthropic" && !hasKey(name, ctx.env, ctx.providers)) return { result: "no_key" };
+  if (name === "openai-compatible" && !ctx.env.OPENAI_BASE_URL) return { result: "wrong_address", message: `${name}: OPENAI_BASE_URL is not set` };
   try {
-    // A client of its own: what it learns about the endpoint does not change the agent's.
-    const provider: Provider = createProvider(name, ctx.env, ctx.providers) ?? new AnthropicProvider({ compat: ctx.compat });
-    const models = (await provider.listModels?.(signal)) ?? [];
-    return models.length ? { result: "ok", models: models.length } : { result: "unknown" };
+    const models = await modelsOf(name, ctx, signal);
+    return models ? { result: "ok", models } : { result: "unknown" };
   } catch (err) {
     if (signal.aborted) return { result: "timed_out", message: "no answer in time" };
     const { status, message } = err as { status?: number; message: string };

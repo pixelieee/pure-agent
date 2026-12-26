@@ -295,17 +295,17 @@ same `req`. The events of a task, and its failure, do not.
   `anthropic` endpoint that can't be reached, the error names its host. What was saved is said on stderr. The next start
   may still use something else: a key in the environment, `PURE_PROVIDER` and a project's own settings win.
 - **`check_provider`.** Ask a provider, by its name in `providers`, for its model list, with the key and the address that it
-  has now: after a `setup`, this says whether they are right before the first message does. The reply is
+  has now, for example after a `setup`. The reply is
   `{"type":"provider_check","name":"openai","result":"ok","models":42}`. It takes at most 15 seconds; other messages are read
   meanwhile. The provider in use stays the same.
 
   | `result` | Meaning |
   |---|---|
-  | `ok` | It answered; `models` is the number of models in its list |
+  | `ok` | It gave a model list with this many `models`. Some services give it to anyone, so only the first message proves the key |
   | `unknown` | It gives no model list (none, an empty one, or a 404). Many endpoints have none, so this is no failure: the first message will tell |
   | `no_key` | It has no key; nothing was sent |
   | `key_refused` | It refused the key |
-  | `wrong_address` | There is no such host, or what answers there is not a model API. A computer that is offline finds no host either |
+  | `wrong_address` | There is no address, or no such host, or what answers there is not a model API. A computer that is offline finds no host either |
   | `no_connection` | Nothing could be reached at the address |
   | `timed_out` | No answer in time |
   | `failed` | It answered with another error, such as a rate limit |

@@ -5,8 +5,8 @@
 //     {"type":"approve","id":"toolu_…","allow":true}   ("always":true remembers it; with a "req", the state is its reply)
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}
-//     state, set, models, sessions, open, rename, name, reset, providers, setup, aside,
-//     steer_worker, stop_worker, settings, save_settings, instructions, skills, hooks, approve_hooks,
+//     state, set, models, sessions, open, rename, name, reset, providers, setup, check_provider, remove_provider,
+//     aside, steer_worker, stop_worker, settings, save_settings, instructions, skills, hooks, approve_hooks,
 //     mcp, approve_mcp, reconnect_mcp, compact: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, {"type":"mcp_state",...} for the MCP servers,
@@ -176,7 +176,10 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       else {
         const allow = msg.allow === true;
         const always = allow && msg.always === true;
-        approvals.answer(msg.id, { allow, always, ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}) });
+        const answer = { allow, always, ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}) };
+        // A worker's lead has put the reason in words, and may have refused the call itself.
+        if (ctx.opt.worker) approvals.reply(msg.id, answer);
+        else approvals.answer(msg.id, answer);
         if (always && req !== undefined) reply(stateOf(ctx)); // the mode may have changed: "always" for an edit is accept-edits
       }
     } else if (msg.type === "answer") {

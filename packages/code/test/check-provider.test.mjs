@@ -4,12 +4,14 @@ import http from "node:http";
 import net from "node:net";
 import { describe, test } from "node:test";
 import { stubServer } from "../../../test/helpers.mjs";
+import { withoutAddress } from "../dist/common/without-address.js";
 import { checkProvider } from "../dist/session/check-provider.js";
 import { client, tmp } from "./cli-harness.mjs";
 
 const KEY = "typed-secret-0123456789";
 const env = { X_API_KEY: KEY };
 const own = (baseURL, api = "chat") => ({ x: { api, baseURL, keyEnv: "X_API_KEY" } });
+const COMPAT = { providers: {}, compat: false };
 const check = (baseURL, api, signal) => checkProvider("x", { env, providers: own(baseURL, api), compat: false }, signal);
 
 /** What a check says when the endpoint answers its model list like this. */
@@ -49,6 +51,36 @@ describe("checking a provider", () => {
   test("an address where something else answers", async () => {
     assert.equal((await answered({ body: "<html>Welcome</html>" })).result, "wrong_address");
     assert.equal((await answered({ status: 301, body: "moved" })).result, "wrong_address");
+    for (const api of ["chat", "responses", "anthropic"])
+      for (const body of ["null", '{"data":{}}', "<html>Welcome</html>"]) {
+        const { result, message } = await answered({ body, ...(body.startsWith("<") && { headers: { "content-type": "text/html" } }) }, api);
+        if (api !== "anthropic" || !body.startsWith("{")) assert.equal(result, "wrong_address", `${api} ${body}`);
+        assert.match(message ?? "unexpected model list", /unexpected model list/);
+      }
+  });
+
+  test("no address, or one that is none", async () => {
+    for (const api of ["chat", "responses", "anthropic"]) assert.equal((await check("no address", api)).result, "wrong_address", api);
+    const env = { OPENAI_API_KEY: KEY };
+    assert.deepEqual(await checkProvider("openai-compatible", { ...COMPAT, env }), {
+      result: "wrong_address",
+      message: "openai-compatible: OPENAI_BASE_URL is not set",
+    });
+    const bad = { ...COMPAT, env: { ...env, OPENAI_BASE_URL: "no address" } };
+    assert.equal((await checkProvider("openai", bad)).result, "wrong_address");
+  });
+
+  test("a busy endpoint is asked once", async () => {
+    for (const api of ["chat", "anthropic"]) {
+      let asked = 0;
+      const stub = await stubServer(() => (asked++, { ...error(429, "slow down"), headers: { "retry-after": "20" } }));
+      try {
+        assert.equal((await check(stub.url, api)).result, "failed");
+        assert.equal(asked, 1);
+      } finally {
+        await stub.close();
+      }
+    }
   });
 
   test("another error of the endpoint", async () => {
@@ -118,6 +150,15 @@ describe("checking a provider", () => {
       ["http://me:pass-88@HOST/v1", `Basic ${Buffer.from("me:pass-88").toString("base64")} is refused`],
     ])
       assert.equal(await quote(address, words), "x: 401 (its words may hold parts of the address, so they are not shown)");
+  });
+
+  test("a word of the text that is also a part of the address stays", () => {
+    const said = (text, address = "http://model:8080/chat/v1") => withoutAddress(text, address);
+    assert.equal(said("The model api refused this key"), "The model api refused this key");
+    assert.equal(said("no http://model:8080 nor model:8080 nor //model/x"), "no http://[address] nor [address] nor [address]/x");
+    assert.equal(said("getaddrinfo ENOTFOUND model"), "getaddrinfo ENOTFOUND [address]");
+    assert.equal(said("chatty chat"), "chatty [address]");
+    assert.equal(said("the gate-7 is shut", "http://gate-7/v1"), "the [address] is shut");
   });
 
   test("--rpc: check_provider answers for each provider, and does not switch to it", async () => {
