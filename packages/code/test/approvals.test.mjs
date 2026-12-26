@@ -162,7 +162,8 @@ describe("approvals", () => {
     const { a, sent } = setup([shell("1", "ls"), shell("2", "ls")]);
     a.answer("1", { allow: false, always: true, reason: "no" });
     a.answer("x", { allow: true, always: true });
-    assert.deepEqual(sent, [{ type: "approve", id: "1", allow: false, reason: "no" }]);
+    const said = "The user refused this call, so it did not run. Their reason: no";
+    assert.deepEqual(sent, [{ type: "approve", id: "1", allow: false, reason: said }]);
     assert.equal(gate(a, shell("3", "ls")), "ask");
   });
 
