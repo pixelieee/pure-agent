@@ -146,6 +146,15 @@ describe("approvals", () => {
     assert.equal(gate(a, shell("x", "npm publish")), "ask");
   });
 
+  test('a worker\'s MCP call asks each time, whatever "always" was said to; the mode still counts', () => {
+    const { a } = setup([fetch("1")]);
+    a.answer("1", { allow: true, always: true });
+    const workers = () => a.gate("exec", fetch("2"), undefined, "w1");
+    assert.deepEqual([gate(a, fetch("2")), workers()], [true, "ask"]);
+    a.mode = "auto";
+    assert.equal(workers(), true);
+  });
+
   test("a denial, and an answer to a call that does not wait, make no rule", () => {
     const { a, sent } = setup([shell("1", "ls"), shell("2", "ls")]);
     a.answer("1", { allow: false, always: true, reason: "no" });

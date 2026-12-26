@@ -2,6 +2,7 @@
 // for an answer. The TUI and --rpc both decide by this, for the agent's own calls, its sub-agents' and its workers'.
 import type { Envelope, Input, Permission, ToolCall } from "@pure-agent/core";
 import { type Always, alwaysOf, type ApprovalAnswer, type CommandRule, commandRules, type Mode, rulesAllow } from "@pure-agent/tui";
+import { asksEachTime } from "../session/swarm.js";
 import { decide } from "./permission-mode.js";
 
 /** What the model gets for a call that the user refused with a reason: the reason alone would not say that it never ran. */
@@ -60,11 +61,11 @@ export class Approvals {
 
   /**
    * The gate, for the agent's canUseTool: what the mode says (see decide), but a call that an "always" rule covers runs
-   * where the mode would ask. No rule covers a call that a hook asks about (`hookAsk`).
+   * where the mode would ask. No rule covers a call that a hook asks about (`hookAsk`), nor one of a worker (`from`) that asks each time.
    */
-  gate(permission: Permission, call: Pick<ToolCall, "name" | "input">, hookAsk?: string): ReturnType<typeof decide> {
+  gate(permission: Permission, call: Pick<ToolCall, "name" | "input">, hookAsk?: string, from?: string): ReturnType<typeof decide> {
     const decision = decide(this.#mode, permission, hookAsk);
-    if (decision !== "ask" || hookAsk) return decision;
+    if (decision !== "ask" || hookAsk || asksEachTime(call.name, from)) return decision;
     if (this.tools.has(call.name)) return true;
     const command = commandOf(call);
     return command !== undefined && rulesAllow(this.rules, command, this.bash) ? true : "ask";

@@ -130,7 +130,7 @@ What "always" covers:
   from then on any chain made only of those. The `…` marks the commands that may have other arguments.
 - **Every other shell command:** only exactly as written.
 - **An edit or write in `ask` mode:** switches the session to `accept-edits` mode.
-- **Any other tool:** that tool, for the session.
+- **Any other tool:** that tool, for the session. The MCP calls of a swarm's worker ask each time.
 
 The commands that "always" allows with other arguments:
 

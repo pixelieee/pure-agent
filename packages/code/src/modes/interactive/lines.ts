@@ -3,6 +3,7 @@
 import readline from "node:readline/promises";
 import type { Answer, AskUser } from "@pure-agent/core";
 import { complete } from "../../commands/parse.js";
+import { asksEachTime } from "../../session/swarm.js";
 import type { Approve, ModeContext } from "../context.js";
 import { c } from "../../common/terminal-text.js";
 import { previewCall } from "../render.js";
@@ -108,23 +109,24 @@ async function askLine(rl: readline.Interface, prompt: string, signal: AbortSign
 
 /**
  * Ask on the line prompt: y, n, or a (always: that permission runs without asking from then on). A hook's ask
- * (a protected path, say) is asked every time, so it has no "always" and shows its reason.
+ * (a protected path, say) is asked every time, so it has no "always" and shows its reason; so is a worker's MCP call.
  */
 export const askOnLine =
   (ctx: ModeContext): Approve =>
   async (call, tool, signal, opts) => {
     if (signal.aborted) throw new Error("interrupted");
+    const ask = opts?.ask ?? asksEachTime(call.name, opts?.from);
     const rl = ctx.lines.get();
     return withLine(rl, signal, async () => {
       if ((rl as { closed?: boolean }).closed) return false;
       ctx.renderer.newline();
       if (opts?.from) console.log(c.magenta(`worker ${opts.from} asks:`));
       console.log(previewCall(call));
-      if (opts?.ask) console.log(c.yellow(`  ${opts.ask}`));
-      const line = await askLine(rl, c.yellow(opts?.ask ? "  Allow? [y/N] " : "  Allow? [y/N/a=always] "), signal);
+      if (ask) console.log(c.yellow(`  ${ask}`));
+      const line = await askLine(rl, c.yellow(ask ? "  Allow? [y/N] " : "  Allow? [y/N/a=always] "), signal);
       if (line === null) return false;
       const answer = line.trim().toLowerCase();
-      if (!opts?.ask && (answer === "a" || answer === "always")) {
+      if (!ask && (answer === "a" || answer === "always")) {
         ctx.allowed.add(tool.permission);
         return true;
       }
