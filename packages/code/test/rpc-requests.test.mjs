@@ -275,7 +275,7 @@ describe("--rpc requests", () => {
       const from = c.seen.length;
       c.send({ type: "prompt", content: "go" });
       const first = await c.event("approval_request", "tool_result");
-      if (first.type === "approval_request") c.send({ type: "approve", id: "t1", allow: false });
+      if (first.type === "approval_request") c.send({ type: "approve", id: first.id, allow: false });
       await c.event("done");
       const result = c.seen.slice(from).find((l) => l.event?.type === "tool_result").event;
       return { asked: first.type === "approval_request", reason: first.reason, result };

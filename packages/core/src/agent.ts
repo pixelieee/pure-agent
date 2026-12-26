@@ -15,7 +15,7 @@ import {
 } from "@pure-agent/ai";
 import { outputCap, type CompactionOptions, type CompactionRecord, type ContextUsage } from "./compaction.js";
 import type { Background } from "./background.js";
-import { CallIds, lastCallTurn } from "./call-ids.js";
+import { CallIds, nextCallTurn, UsedCallIds } from "./call-ids.js";
 import { Channel } from "./channel.js";
 import { Compactor, type CompactionRun, type InstructionSource } from "./compactor.js";
 import { ContextMeter, type Size } from "./context-meter.js";
@@ -324,6 +324,8 @@ interface Runtime {
   signal: AbortSignal;
   /** What its calls are called in events, inputs, gates and hooks. */
   ids: CallIds;
+  /** The ids that calls of its conversation have had. */
+  usedIds: UsedCallIds;
   emit(event: AgentEvent): void;
   forward(env: Envelope): void;
   steers: Content[];
@@ -416,6 +418,8 @@ export class Agent {
   private readonly entries: LogEvent[];
   private readonly messages: Message[];
   private turnOffset = 0;
+  /** The call ids of this conversation and of those that this agent and the ones it is a fork of had before. */
+  private usedIds: UsedCallIds;
   /** The recorded log that stands in for the model, files, tools and hooks (AgentOptions.replay). */
   private readonly replay?: Replay;
   /** Notices waiting for the next model turn (see notice()). */
@@ -465,6 +469,7 @@ export class Agent {
     this.system = this.composeSystem();
     checkHooks(options.hooks ?? []);
     this.entries = structuredClone(options.log ?? []);
+    this.usedIds = new UsedCallIds(this.entries);
     this.resumed = this.entries.length > 0;
     for (const e of this.entries) {
       if (e.type === "instructions") this.trackInstructions(e);
@@ -684,6 +689,8 @@ export class Agent {
       provider,
     });
     if (!overrides.log) fork.turnOffset = this.nextTurn() - 1;
+    // What answers a call of this conversation must not answer one of the next.
+    fork.usedIds = new UsedCallIds(fork.entries, this.usedIds);
     return fork;
   }
 
@@ -788,6 +795,7 @@ export class Agent {
       nested: opts.path !== undefined,
       signal: ctrl.signal,
       ids,
+      usedIds: opts.path === undefined ? this.usedIds : new UsedCallIds(this.entries),
       emit: (event) => out.push({ seq: seq++, agent: path, time: Date.now(), event: ids.event(event) }),
       forward: (env) => out.push({ ...env, seq: seq++ }),
       steers: [],
@@ -1148,15 +1156,12 @@ export class Agent {
     const req = this.request(this.messages, this.meter.size());
     // The provider's own retries go into the log too: they say why a turn took long.
     const emit = (e: ModelEvent) => (e.type === "retry" ? this.record({ type: "retry", reason: e.reason, time: Date.now() }, rt) : rt.emit(e));
-    return this.provider.sample(toolChoice ? { ...req, toolChoice } : req, { signal: rt.signal, emit });
+    const message = await this.provider.sample(toolChoice ? { ...req, toolChoice } : req, { signal: rt.signal, emit });
+    return { ...message, content: rt.usedIds.name(message.content, this.nextTurn()) };
   }
 
   private nextTurn(): number {
-    const turns = BigInt(this.turnOffset + this.entries.filter((e) => e.type === "model_response").length);
-    const numbered = lastCallTurn(this.entries);
-    const next = (turns > numbered ? turns : numbered) + 1n;
-    if (next > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError("Tool call turn counter exceeded MAX_SAFE_INTEGER");
-    return Number(next);
+    return nextCallTurn(this.entries, this.turnOffset);
   }
 
   /**
@@ -1263,6 +1268,7 @@ export class Agent {
         nested: this.parentScope !== undefined,
         signal: opts.signal ?? new AbortController().signal,
         ids: new CallIds(false),
+        usedIds: this.usedIds,
         emit: () => {},
         forward: () => {},
         steers: [],

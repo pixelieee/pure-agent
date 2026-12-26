@@ -51,10 +51,18 @@ export class Approvals {
     return command !== undefined && this.rules.some((r) => ruleAllows(r, command)) ? true : "ask";
   }
 
-  /** A call asks. Answered at once when the mode or a rule changed since the gate said "ask"; else it waits. */
-  ask(request: Waiting): void {
+  /**
+   * A call asks. Answered at once when the mode or a rule changed since the gate said "ask"; else it waits, and the
+   * result is true. A call is refused, unseen, while another waits under its id: an answer could not say which it is for.
+   */
+  ask(request: Waiting): boolean {
+    if (this.waits(request.id)) {
+      this.send({ type: "approve", id: request.id, allow: false, reason: "Another call with the same id waits for an answer." });
+      return false;
+    }
     this.waiting.set(request.id, request);
     this.decideAgain(request);
+    return this.waits(request.id);
   }
 
   /** Whether a call still waits for the user. */
@@ -72,11 +80,15 @@ export class Approvals {
     this.waiting.clear();
   }
 
-  /** The user's answer to a call. "always" remembers a rule, and answers the other waiting calls that it covers. */
+  /**
+   * The user's answer to a call; one for a call that does not wait goes nowhere. "always" remembers the rule of the call
+   * that waits, and answers the others that it covers.
+   */
   answer(id: string, { allow, always, reason }: ApprovalAnswer): void {
     const request = this.waiting.get(id);
+    if (!request) return;
     this.waiting.delete(id);
-    const remembered = allow && always && request !== undefined && this.remember(request);
+    const remembered = allow && always && this.remember(request);
     this.send({ type: "approve", id, allow, ...(reason ? { reason } : {}) });
     if (remembered) this.settle();
   }

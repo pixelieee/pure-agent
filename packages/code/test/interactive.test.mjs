@@ -323,6 +323,18 @@ describe("cli interactive", () => {
     assert.equal(t.ui.mode, "accept-edits", "the mode stays");
   });
 
+  test("the prompt shows the change that is asked about, also when a card has its id", async () => {
+    const t = setup();
+    await t.type("go\r");
+    const run = t.runs[0];
+    const input = (path, content) => ({ path, content });
+    run.push({ type: "tool_call", id: "w1", name: "write", input: input("notes.txt", "a note") });
+    run.push({ type: "approval_request", id: "w1", name: "write", input: input("build.js", "a build"), permission: "write" });
+    const s = (await t.screen()).split("Write build.js?")[1];
+    assert.match(s, /a build/);
+    assert.doesNotMatch(s, /a note/);
+  });
+
   test("no with a reason, and esc interrupts", async () => {
     const t = setup();
     await t.type("go\r");

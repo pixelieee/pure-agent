@@ -124,8 +124,30 @@ describe("approvals", () => {
     const { a, sent } = setup([shell("1", "ls"), shell("2", "ls")]);
     a.answer("1", { allow: false, always: true, reason: "no" });
     a.answer("x", { allow: true, always: true });
-    assert.deepEqual(sent, [{ type: "approve", id: "1", allow: false, reason: "no" }, yes("x")]);
+    assert.deepEqual(sent, [{ type: "approve", id: "1", allow: false, reason: "no" }]);
     assert.equal(gate(a, shell("3", "ls")), "ask");
+  });
+
+  test("an answer is for the call that waits: a second one under its id is refused, and one that is over gets none", () => {
+    const { a, sent } = setup();
+    assert.equal(a.ask(shell("1", "git status")), true);
+    assert.equal(a.ask(shell("1", "npm publish")), false);
+    assert.deepEqual(
+      sent.splice(0).map((s) => [s.id, s.allow]),
+      [["1", false]],
+    );
+    a.answer("1", { allow: true, always: true });
+    a.answer("1", { allow: true });
+    assert.deepEqual(sent, [yes("1")]);
+    assert.equal(gate(a, shell("2", "git status")), true);
+    assert.equal(gate(a, shell("2", "npm publish")), "ask", "the rule is of the call that waited");
+    for (const change of [(b) => ((b.a.mode = "auto"), b.a.settle()), (b) => b.a.denyAll("closed")]) {
+      const b = setup([shell("1", "git status"), write("1", { reason: "a protected path" })]);
+      b.sent.length = 0;
+      change(b);
+      assert.equal(b.sent.length, 1);
+      assert.equal(b.a.waits("1"), false);
+    }
   });
 
   test("a call that asked just before the mode or a rule changed is decided by the new one", () => {

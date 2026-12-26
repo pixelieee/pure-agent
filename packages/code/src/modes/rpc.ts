@@ -51,8 +51,10 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
       const e = env.event;
       if (e.type === "approval_request") {
         const always = alwaysOf(e);
-        emit({ ...env, event: { ...e, ...(always ? { always: always.text } : {}) } });
-        return approvals.ask(e);
+        // One that is refused because its id is taken is not shown: the client's answer is for the other.
+        if (!approvals.waits(e.id)) emit({ ...env, event: { ...e, ...(always ? { always: always.text } : {}) } });
+        approvals.ask(e);
+        return;
       }
       json.event(env);
       if (e.type === "user" && e.steer) unread = unread.filter((m) => m !== e.content);
