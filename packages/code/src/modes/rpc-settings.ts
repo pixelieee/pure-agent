@@ -187,7 +187,7 @@ function checkShell(shell: string): void {
   const p = shell.trim();
   const named = !/[\\/:]/.test(p);
   if (!named && path.resolve(p) !== path.normalize(p)) throw new Error('"shell" is a full path, or the name of a program on PATH');
-  if (!findProgram(p)) throw new Error(`"shell": there is no ${named ? "program" : "file"} ${p}${named ? " on PATH" : ""}`);
+  if (!findProgram(p)) throw new Error(`"shell": there is no ${named ? `program ${p} on PATH` : `program at ${p}`}`);
 }
 
 /** A provider and its model belong together: neither may be left with the other one's. And pure has to start with them. */
