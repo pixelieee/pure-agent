@@ -40,10 +40,6 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 - `editHunks` shows an edit call's several replacements together, numbered by the file's lines; the old flat form
   still shows.
 
-### Fixed
-
-- The transcript shows a hook's text without its control characters, and wraps long lines of pure's own under their start.
-
 ## [0.1.0] - 2026-12-17
 
 ### Added

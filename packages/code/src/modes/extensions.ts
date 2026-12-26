@@ -24,28 +24,10 @@ export function hookRow({ hooks, session }: Pick<ModeContext, "hooks" | "session
 /** Where an address leads: written, a host may look like another one (`https://good.example@evil.example`, or its letters). */
 const hostOf = (url: string | undefined): { host?: string } => (url && URL.canParse(url) ? { host: new URL(url).host } : {});
 
-/** What a server runs, to show it. */
-interface ServerRuns {
-  declaration: Partial<McpDef["config"]>;
-  /** For a project's: what an approval names it by, and where its address leads. */
-  id?: string;
-  host?: string;
-  /** For one of the user's own: the names of what its declaration sets there. */
-  envNames?: string[];
-  headerNames?: string[];
-}
-
 /**
- * A project's server came with the repository, and every value of its declaration counts for what is approved. One of the
- * user's own needs no approval: of its environment and headers, which are there for keys, only the names are given.
+ * An MCP server, to show it. `id` and `declaration` are there for a project's, which came with the repository: every value
+ * counts for what runs. What one of the user's own runs may hold keys, and needs no approval.
  */
-function runsOf({ scope, config, declared, hash }: McpDef): ServerRuns {
-  if (scope === "project") return { id: hash, declaration: config, ...hostOf(config.url) };
-  const { env, headers, ...declaration } = declared;
-  return { declaration, envNames: Object.keys(env ?? {}), headerNames: Object.keys(headers ?? {}) };
-}
-
-/** An MCP server, to show it: how it is, and what it runs. */
 export function serverRow(mcp: ModeContext["mcp"], def: McpDef) {
   const state = mcpState(mcp, def);
   const error = state === "ready" ? undefined : mcp.hub.status().find((s) => s.name === def.name)?.error;
@@ -59,7 +41,7 @@ export function serverRow(mcp: ModeContext["mcp"], def: McpDef) {
     tools: mcp.hub.toolNames(def.name),
     ...(error ? { error } : {}),
     ...(dropped.length ? { droppedEnv: dropped } : {}),
-    ...runsOf(def),
+    ...(def.scope === "project" ? { id: def.hash, declaration: def.config, ...hostOf(def.config.url) } : {}),
   };
 }
 

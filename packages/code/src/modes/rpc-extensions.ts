@@ -1,8 +1,6 @@
 // What the user and the project give the agent besides its tools, over --rpc: the instruction files, the skills, the hooks
 // and the MCP servers. Approving a project's hooks or servers lets its programs run, so an approval names what the client
 // was shown by its hash, and is refused when that has changed.
-import { userMcpFile } from "../config/mcp.js";
-import { pureHome } from "../config/paths.js";
 import type { ModeContext } from "./context.js";
 import { canLoadSkills, hookRow, mcpState, notStarted, reloadSkills, serverRow } from "./extensions.js";
 import { required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
@@ -37,12 +35,7 @@ const skillsOf = (ctx: ModeContext) => ({
 const hooksOf = (ctx: ModeContext) => ({ type: "hooks", hooks: ctx.hooks.defs.map((def) => hookRow(ctx, def)) });
 
 /** The `mcp` line. */
-const mcpOf = ({ mcp }: ModeContext) => ({
-  type: "mcp",
-  file: userMcpFile(pureHome()),
-  servers: mcp.set.defs.map((def) => serverRow(mcp, def)),
-  problems: mcp.set.diagnostics,
-});
+const mcpOf = ({ mcp }: ModeContext) => ({ type: "mcp", servers: mcp.set.defs.map((def) => serverRow(mcp, def)) });
 
 /** The `ids` of an approval. */
 function idsOf(msg: RpcMessage): string[] {
