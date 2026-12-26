@@ -100,7 +100,7 @@ if (undecided) fail(undecided);
 const shell = shellEnv(process.env);
 loadCredentials(pureHome(), process.env, warn);
 const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), warn);
-for (const problem of notThere(config)) warn(problem);
+for (const problem of notThere(config, path.resolve(opt.cwd ?? "."))) warn(problem);
 // A worker's lead may use a provider that no settings file has, or has otherwise: one set for that session only.
 if (opt.worker) config.providers = { ...config.providers, ...parseProviders(process.env[WORKER_PROVIDERS] ?? "{}") };
 delete process.env[WORKER_PROVIDERS];

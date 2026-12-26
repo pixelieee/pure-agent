@@ -38,9 +38,23 @@ const unquote = (v: string) => {
   return t;
 };
 
+const QUOTED = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:\s+#.*)?$/;
+
+/** The value on these lines, without quotes and comments. A `#` between quotes is text. */
+function scalar(lines: string[]): string {
+  const quoted = QUOTED.exec(lines.join(" ").trim());
+  if (quoted) return unquote(quoted[1]!);
+  return unquote(
+    lines
+      .map((l) => l.replace(/(^|\s)#.*$/, "").trim())
+      .filter(Boolean)
+      .join(" "),
+  );
+}
+
 /**
- * The frontmatter of a SKILL.md: top-level `key: value` pairs, with quoted values, values over several indented lines, and
- * `>`/`|` block scalars.
+ * The frontmatter of a SKILL.md: top-level `key: value` pairs, with quoted values, a description over several indented lines,
+ * and `>`/`|` block scalars.
  * Nested maps (metadata) are skipped. Null when there is no frontmatter.
  */
 export function parseFrontmatter(text: string): Record<string, string> | null {
@@ -59,17 +73,11 @@ export function parseFrontmatter(text: string): Record<string, string> | null {
       out[key] = value.startsWith(">") ? block.join(" ").replace(/\s+/g, " ").trim() : block.join("\n").trim();
     } else {
       const more: string[] = [];
-      while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1]!)) more.push(lines[++i]!.trim());
-      // Text may start on the next line, or go on there. A nested map or list is skipped.
-      const nested = value === "" && /^(- |-$|[\w-]+:(\s|$))/.test(more[0] ?? "");
-      out[key] = nested
-        ? ""
-        : unquote(
-            [value, ...more]
-              .map((l) => l.replace(/(^|\s+)#.*$/, ""))
-              .join(" ")
-              .trim(),
-          );
+      while (i + 1 < lines.length && /^(\s|$)/.test(lines[i + 1]!)) more.push(lines[++i]!.trim());
+      // A description may start on the next line, or go on there. A nested map or list is skipped.
+      const text = key === "description" ? more.filter(Boolean) : [];
+      const nested = value === "" && /^(- |-$|[\w-]+:(\s|$))/.test(text[0] ?? "");
+      out[key] = nested ? "" : scalar([value, ...text]);
     }
   }
   return out;

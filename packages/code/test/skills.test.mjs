@@ -21,8 +21,18 @@ describe("SKILL.md parsing", () => {
     const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("---\r\nname: x\r\n---\r\n", "utf16le")]);
     assert.equal(decodeText(utf16), "---\nname: x\n---\n");
     assert.equal(parseFrontmatter("no frontmatter"), null);
-    const long = parseFrontmatter('---\ndescription:\n  Starts here\n  and: goes on\nname: a\n  b\nlicense: "M\n  IT"\nmetadata:\n  - x\n---\n');
-    assert.deepEqual(long, { description: "Starts here and: goes on", name: "a b", license: "M IT", metadata: "" }, "over several lines");
+    const long = parseFrontmatter(
+      "---\ndescription: # why\n\n  Starts here # a comment\n  and: goes on\nname: a\n  b: c\ndisable-model-invocation: true\n  x: y\nmetadata:\n  - x\n---\n",
+    );
+    assert.deepEqual(
+      long,
+      { description: "Starts here and: goes on", name: "a", "disable-model-invocation": "true", metadata: "" },
+      "over several lines",
+    );
+    const quoted = (d) => parseFrontmatter(`---\ndescription: ${d}\n---\n`).description;
+    assert.equal(quoted('"Fix issue #12\n  and #13" # a comment'), "Fix issue #12 and #13");
+    assert.equal(quoted("'It''s #1'"), "It's #1");
+    assert.equal(quoted("C#, F# and # a comment"), "C#, F# and");
   });
 });
 
