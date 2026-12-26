@@ -17,6 +17,7 @@ import { applyProviderSetup, useProvider } from "../session/setup-provider.js";
 import { nameConversation } from "../session/naming.js";
 import { providerProblem } from "../session/no-provider.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
+import { usageHistory } from "../session/usage-history.js";
 import { anthropicReady, type ModeContext, needsSetup, noProvider } from "./context.js";
 import { SAFE_MODES } from "./permission-mode.js";
 import { AGENT_REQUESTS } from "./rpc-agents.js";
@@ -223,6 +224,16 @@ const REQUESTS: Record<string, RpcRequest> = {
       if (cwd !== undefined && !path.isAbsolute(cwd)) throw new Error('sessions needs an absolute path as "cwd"');
       const store = cwd === undefined ? session.store : new SessionStore(session.store.home, path.resolve(cwd));
       return { type: "sessions", cwd: store.cwd, sessions: store.list() };
+    },
+  },
+
+  // What the saved conversations of all projects used. They are read from disk; none is opened.
+  usage: {
+    slow: true,
+    async run({ session }, msg, _late, gone) {
+      const { days = 30 } = msg;
+      if (typeof days !== "number" || !Number.isInteger(days) || days < 1 || days > 366) throw new Error('"days" is a whole number from 1 to 366');
+      return { type: "usage", ...(await usageHistory(session.store.home, days, gone)) };
     },
   },
 

@@ -90,6 +90,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   which provider is in use then.
 - `--rpc` clients can ask a provider for its model list before the first message: `check_provider` says how many models it
   has, or what is wrong with the key or the address.
+- `usage` over `--rpc`: the tokens that the saved conversations of all projects used, by day, provider and model, and the
+  conversations that used most.
 
 ### Changed
 

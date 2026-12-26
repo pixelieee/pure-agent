@@ -73,7 +73,8 @@ packages/code/src/
 │                     file is changed, unless somebody else changed it meanwhile), quoted.ts (a model's words in a
 │                     notice), read-text.ts (without a byte order mark), json-problem.ts (where a text stops
 │                     being JSON),
-│                     without-address.ts (an endpoint's words without its address)
+│                     without-address.ts (an endpoint's words without its address), log-lines.ts (some lines of a
+│                     large JSON Lines file)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
 │                     worker-trust.ts (what a swarm's workers run without a saved approval),
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
@@ -83,7 +84,7 @@ packages/code/src/
 │                     user's servers), skills.ts, user-instructions.ts (the user's AGENTS.md), paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
 │                     step-saver.ts (when a run is saved),
-│                     search.ts (words in saved conversations),
+│                     search.ts (words in saved conversations), usage-history.ts (what they used),
 │                     model-lists.ts (each provider's models, the current model's window), model-cache.ts,
 │                     start.ts (what a start needs of the settings), no-provider.ts (while the
 │                     chosen provider can't be used),
