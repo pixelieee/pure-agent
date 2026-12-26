@@ -98,6 +98,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   other file. A byte order mark in one is no error.
 - `/mcp reconnect` starts a server that was approved in another `pure` after this one started.
 - `/mcp reconnect` tries again at once after a failure, and once it is connected the failures before no longer count.
+- A command that prints without end (`yes`) no longer crashes pure after a few seconds. The live output of a command, also in
+  `--json` and `--rpc`, stops after a million characters.
 - The error of an MCP server has marks such as `<args[1]>` in place of the values that its declaration gives.
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
