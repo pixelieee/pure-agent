@@ -30,8 +30,9 @@ export function commandRules(command: string, bash: boolean): CommandRule[] {
   return !all.length || rulesText(all).length > MAX_TEXT ? whole : all;
 }
 
-/** Rules as one line, each text once: `git diff, echo, cat, node --version`. */
-export const rulesText = (rules: readonly CommandRule[]): string => [...new Set(rules.map((r) => r.text))].join(", ");
+/** Rules as one line: `git diff …, echo …, node --version`. `more` marks those that allow other arguments. */
+export const rulesText = (rules: readonly CommandRule[], more = "…"): string =>
+  rules.map((r) => (r.kind === "prefix" ? `${r.text} ${more}` : r.text)).join(", ");
 
 /** Whether the rules allow a command: it is one of them, or each command it chains has the rule of one. */
 export function rulesAllow(rules: readonly CommandRule[], command: string, bash: boolean): boolean {
@@ -49,12 +50,16 @@ const PLAIN = /^[\w ./\\:=+~*-]+$/;
 /** Another host's file, wherever PowerShell may take it from a word (see NETWORK). */
 const TWO_SLASHES = /[\\/]{2}/;
 
+/** A word that PowerShell may pass on as two (`-f1.in` as `-f1` and `.in`). */
+const SPLIT = /^-(?!-).*[.:]/;
+
 /** The simple commands of a command; outside bash, a single one of plain words is all that is understood. */
 function partsOf(command: string, bash: boolean): ShellPart[] | undefined {
   if (bash) return shellParts(command);
   const text = command.trim();
   if (!PLAIN.test(text) || TWO_SLASHES.test(text)) return undefined;
   const words = text.split(/ +/).map((word) => ({ text: word, raw: word, glob: word.includes("*") }));
+  if (words.some((w) => SPLIT.test(w.raw))) return undefined;
   return [{ words, text: words.map((w) => w.raw).join(" "), piped: false }];
 }
 
@@ -86,49 +91,69 @@ function prefixOf(words: ShellWord[], piped: boolean): string | undefined {
 
 function argumentsAllowed(command: KnownCommand, args: ShellWord[]): boolean {
   let options = true;
+  let value = false; // the word is the value of the option before it
   return args.every((word) => {
     const { text } = word;
+    const isValue = value;
+    value = false;
     if (!readable(word, command.kind) || (command.options !== "any" && word.glob && /^[*?[]/.test(text))) return false;
     if (command.options === "any") return true;
     if (options && text === "--") {
       options = false;
       return true;
     }
-    if (text.length > 1 && text.startsWith("-")) return options && optionAllowed(command, text);
-    return command.operands;
+    if (text.length > 1 && text.startsWith("-")) {
+      const allowed = options ? optionAllowed(command, text) : undefined;
+      value = allowed === "value next";
+      return allowed !== undefined;
+    }
+    return isValue || (typeof command.operands === "boolean" ? command.operands : command.operands.test(text));
   });
 }
 
-function optionAllowed({ options, flags, values }: KnownCommand, text: string): boolean {
-  if (options === "any" || options.has(text) || options.has(text.split("=", 1)[0])) return true;
-  if (/^-\d+[ckMG]?$/.test(text)) return true; // `git log -5`, `find . -size -10k`
-  for (const letter of text.slice(1)) {
-    if (values.includes(letter)) return true;
-    if (!flags.includes(letter)) return false;
+/** Whether an option is on the list, and whether the next word is its value; undefined when it is not. */
+function optionAllowed({ options, flags, values, kind }: KnownCommand, text: string): "alone" | "value next" | undefined {
+  if (options === "any") return "alone";
+  const at = text.indexOf("=");
+  const whole = options.get(text);
+  if (whole) return whole === "next" ? "value next" : "alone";
+  if (at > 0 && (options.get(text.slice(0, at)) ?? "none") !== "none") return kind === "project" && text[at + 1] === "-" ? undefined : "alone";
+  if (/^-\d+[ckMG]?$/.test(text)) return "alone"; // `git log -5`, `find . -size -10k`
+  if (text.startsWith("--")) return undefined;
+  for (const [i, letter] of [...text.slice(1)].entries()) {
+    if (values.includes(letter)) return i === text.length - 2 ? "value next" : "alone";
+    if (!flags.includes(letter)) return undefined;
   }
-  return true;
+  return "alone";
 }
 
 /** Another host's file (`//host/share`), alone or as an option's value: on Windows, only looking at it logs in there. */
 const NETWORK = /^(-[^\\/]*)?[\\/]{2,}[^\\/\s]|[\\/]\?\?[\\/]|[\\/]proc([\\/]|$)|\bfile:/i;
+/** A path that goes up from a place that may be a link: it may end anywhere, also at another host's file. */
+const UP_FROM_ROOT = /^(-[^/]*|[a-z]:)?\/(.*\/)?\.\.(\/|$)|\/dev\/(fd|std\w*)\//i;
 /** What another shell or program on the way may read as more than text. */
 const SPECIAL = /[$`();&|<>"\\\r\n]/;
-/** The same for programs that Windows may start through cmd.exe, and files that hold arguments (`@file`). */
-const SPECIAL_IN_PROJECT = /[%^!]|^@/;
+/** Placeholders of git's formats that start another program. */
+const RUNS_IN_FORMAT = /%G/;
+/**
+ * The same for programs that Windows may start through cmd.exe, files that hold arguments (`@file`), and patterns that
+ * the program may expand itself, or that may stand for `..`.
+ */
+const SPECIAL_IN_PROJECT = /[%^!{}[\]]|^@|(^|\/)\.[^/]*[*?]/;
 /** A path that may lie outside the project, whose code and configuration would then run. */
-const OUTSIDE = /(^|=)([\\/~]|[a-z]:(?!:))|(^|[\\/=])\.\.([\\/]|$)/i;
+const OUTSIDE = /(^|=|^-[a-z])([\\/~]|[a-z]:(?!:))|(^|[\\/=]|^-[a-z])\.\.([\\/]|$)/i;
 
 /** Whether an argument is surely what it looks like to a command of this kind. */
 function readable({ text, glob }: ShellWord, kind: KnownKind): boolean {
-  if (NETWORK.test(text)) return false;
+  if (NETWORK.test(text) || UP_FROM_ROOT.test(text.replace(/[\\/](\.?[\\/])*/g, "/"))) return false;
   // A pattern among the directories of a path may stand for any of them.
   if (glob && /^[\\/]|\.\.[\\/]|^-/.test(text) && text.search(/[*?[]/) < Math.max(text.lastIndexOf("/"), text.lastIndexOf("\\"))) return false;
   switch (kind) {
     case "reader":
       return true;
     case "git":
-      return !SPECIAL.test(text);
+      return !SPECIAL.test(text) && !RUNS_IN_FORMAT.test(text);
     case "project":
-      return !SPECIAL.test(text) && !SPECIAL_IN_PROJECT.test(text) && !OUTSIDE.test(text);
+      return text.length <= MAX_TEXT && !SPECIAL.test(text) && !SPECIAL_IN_PROJECT.test(text) && !OUTSIDE.test(text);
   }
 }

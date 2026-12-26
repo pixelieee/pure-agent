@@ -220,7 +220,7 @@ describe("tui approval prompt", () => {
       "  $ git diff --stat",
       "",
       "❯ 1. Yes",
-      "  2. Yes, always for 'git diff' this session",
+      "  2. Yes, always for 'git diff …' this session",
       "  3. No, tell pure why",
       "",
       "  y yes · a always · n no · ↑↓ move · esc deny",
@@ -243,6 +243,67 @@ describe("tui approval prompt", () => {
     assert.deepEqual(p.key(key("enter")), { allow: false, reason: "use npm" });
   });
 
+  const shown = (request, width, height) => new ApprovalPrompt({ ...shell, ...request }, look).rows(width, height).rows.map(stripAnsi);
+
+  test("a long command wraps, so that all of it shows", () => {
+    const words = Array.from({ length: 30 }, (_, i) => `word${i}`);
+    const rows = shown({ input: { command: `echo ${words.join(" ")} 购物车购物车\nls END` } }, 40, 24);
+    assert.ok(rows.every((r) => stringWidth(r) <= 40));
+    const preview = rows.slice(2, rows.indexOf(""));
+    assert.ok(preview[0].startsWith("  $ echo word0"));
+    assert.equal(preview.at(-1), "    ls END");
+    assert.ok(preview.slice(1, -1).every((r) => r.startsWith("  ↳ ")));
+    assert.equal(
+      preview
+        .slice(0, -1)
+        .map((r) => r.slice(4))
+        .join(""),
+      `echo ${words.join(" ")} 购物车购物车`,
+    );
+  });
+
+  test("a command too long for the screen: its start and end show, and how many lines do not", () => {
+    const command = Array.from({ length: 40 }, (_, i) => `echo ${i}`).join("\n");
+    assert.deepEqual(shown({ input: { command } }, 60, 14).slice(1), [
+      "Run this command?",
+      "  $ echo 0",
+      "    echo 1",
+      "  … 35 lines hidden",
+      "    echo 37",
+      "    echo 38",
+      "    echo 39",
+      "",
+      "❯ 1. Yes",
+      "  2. Yes, always for this exact command this session",
+      "  3. No, tell pure why",
+      "",
+      "  y yes · a always · n no · ↑↓ move · esc deny",
+    ]);
+    for (let height = 8; height < 30; height++)
+      for (const reason of [undefined, "a hook asks"]) {
+        const p = new ApprovalPrompt({ ...shell, input: { command }, reason }, look);
+        const rows = p.rows(60, height).rows.map(stripAnsi);
+        assert.ok(rows.length <= height, `${rows.length} rows of ${height}`);
+        assert.ok(rows.includes("Run this command?") && rows.includes("    echo 39") && rows.some((r) => r.endsWith("No, tell pure why")));
+        const parts = rows.filter((r) => /^ {2}[ $] echo/.test(r)).length;
+        assert.ok(rows.includes(`  … ${40 - parts} lines hidden`), rows.join("\n"));
+        p.key(ch("n"));
+        const typed = p.rows(60, height);
+        assert.match(stripAnsi(typed.rows[typed.cursor.row]), /No, tell pure why: $/);
+      }
+  });
+
+  test("the input of another tool shows to its end too", () => {
+    const rows = shown({ name: "mcp__db__query", input: { sql: `SELECT ${"a, ".repeat(60)}END` } }, 50, 24);
+    assert.equal(
+      rows
+        .slice(2, rows.indexOf(""))
+        .map((r) => r.slice(4))
+        .join(""),
+      JSON.stringify({ sql: `SELECT ${"a, ".repeat(60)}END` }),
+    );
+  });
+
   test("an edit shows its diff, capped to the rows there are", () => {
     const old = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
     const p = new ApprovalPrompt({ id: "2", name: "edit", input: { path: "a.ts", old_text: old, new_text: "x" }, permission: "write" }, look);
@@ -256,12 +317,19 @@ describe("tui approval prompt", () => {
   test("always for a chain: every rule shows, on more rows when one is too short", () => {
     const command = 'git diff && echo "a" && cat README.md && node --version';
     const p = new ApprovalPrompt({ ...shell, input: { command } }, look, { bash: true });
-    assert.equal(p.alwaysLabel, "Yes, always for 'git diff, echo, cat, node --version' this session");
+    assert.equal(p.alwaysLabel, "Yes, always for 'git diff …, echo …, cat …, node --version' this session");
     p.key(key("down"));
     const rows = p.rows(40, 20).rows.map(stripAnsi);
     const at = rows.findIndex((r) => r.startsWith("❯ 2. "));
-    assert.equal(rows[at].slice(5) + rows[at + 1].slice(5), p.alwaysLabel);
-    assert.match(rows[at + 2], /^ {2}3\. No/);
+    const end = rows.findIndex((r) => r.startsWith("  3. No"));
+    assert.ok(end > at + 1);
+    assert.equal(
+      rows
+        .slice(at, end)
+        .map((r) => r.slice(5))
+        .join(""),
+      p.alwaysLabel,
+    );
     const other = new ApprovalPrompt({ ...shell, input: { command } }, look);
     assert.equal(other.alwaysLabel, "Yes, always for this exact command this session");
   });
@@ -275,6 +343,10 @@ describe("tui approval prompt", () => {
     };
     assert.match(always(`git add ${"a".repeat(3000)} 2>/dev/null`, 80, 24), /2\. Yes, always for this exact command this session/);
     assert.match(always(`git add ${"a".repeat(180)} 2>/dev/null`, 24, 12), /2\. Yes, always for[\s\S]*… \d+ more lines\n {2}3\. No/);
+    // The rules wrap only while some of the command shows.
+    const chain = Array.from({ length: 5 }, (_, i) => `git add ${String(i).repeat(30)}`).join(" && ");
+    for (let height = 8; height < 30; height++)
+      for (const width of [30, 60, 100]) assert.match(always(chain, width, height), /\$ git add 0[\s\S]*(lines hidden|4{4})[\s\S]* 1\. Yes/);
   });
 
   test("tool_output feeds the running card; the finished card shows the result as before", () => {

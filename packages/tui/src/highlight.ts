@@ -148,18 +148,28 @@ export function languageOf(tag: string): string | undefined {
 
 const NUMBER = /^(?:0[xob][\da-f_]+|\d[\d_]*(?:\.\d+)?(?:e[+-]?\d+)?)(?:[a-z_]\w*)?/i;
 const IDENT = /^[A-Za-z_][\w-]*/;
+/** Marks that belong to the character before them: a colour that ends between the two would split it on the screen. */
+const MARKS = /^\p{M}+/u;
 const startsAt = (s: string, i: number, list: string[] = []) => list.find((d) => s.startsWith(d, i));
+
+export interface HighlightOptions {
+  /** Comments look like the code around them: for text in which code that runs must not pass for one. */
+  plainComments?: boolean;
+}
 
 /** Colours code one line at a time, remembering an open block comment or string between lines. */
 export class Highlighter {
   /** The delimiter that closes the comment or string the previous line left open. */
-  private open: { end: string; token: Token } | null = null;
+  private open: { end: string; token: Token | null } | null = null;
   private readonly lang?: Lang;
+  private readonly comment: Token | null;
 
   constructor(
     private readonly id: string | undefined,
     private readonly theme: Theme,
+    opts: HighlightOptions = {},
   ) {
+    this.comment = opts.plainComments ? null : "synComment";
     this.lang = id ? LANGS[id] : undefined;
   }
 
@@ -180,34 +190,37 @@ export class Highlighter {
     if (!L) return s;
     let out = "";
     let i = 0;
-    const paint = (token: Token | null, text: string) => (out += token ? t.fg(token, text) : text);
+    /** Add the next part, up to `end`, with the marks that follow it. */
+    const paint = (token: Token | null, end: number) => {
+      const stop = end + (MARKS.exec(s.slice(end))?.[0].length ?? 0);
+      out += token ? t.fg(token, s.slice(i, stop)) : s.slice(i, stop);
+      i = stop;
+    };
     // Finish what the previous line left open.
-    const close = (end: string, token: Token, from: number) => {
+    const close = (end: string, token: Token | null, from: number) => {
       const at = s.indexOf(end, from);
       const stop = at < 0 ? s.length : at + end.length;
       this.open = at < 0 ? { end, token } : null;
-      paint(token, s.slice(i, stop));
-      i = stop;
+      paint(token, stop);
     };
     if (this.open) close(this.open.end, this.open.token, 0);
     while (i < s.length) {
       const c = s[i];
       const rest = s.slice(i);
       let m: RegExpExecArray | null;
-      if (startsAt(s, i, L.line) && !(L.vars && /[$\w]/.test(s[i - 1] ?? ""))) paint("synComment", rest), (i = s.length);
-      else if (this.id === "py" && c === "@" && (m = /^@[\w.]+/.exec(rest))) paint("synFunction", m[0]), (i += m[0].length);
-      else if (L.block && s.startsWith(L.block[0], i)) close(L.block[1], "synComment", i + L.block[0].length);
+      if (startsAt(s, i, L.line) && !(L.vars && /[$\w]/.test(s[i - 1] ?? ""))) paint(this.comment, s.length);
+      else if (this.id === "py" && c === "@" && (m = /^@[\w.]+/.exec(rest))) paint("synFunction", i + m[0].length);
+      else if (L.block && s.startsWith(L.block[0], i)) close(L.block[1], this.comment, i + L.block[0].length);
       else if (startsAt(s, i, L.strings)) {
         const d = startsAt(s, i, L.strings)!;
         if (L.multi?.includes(d)) close(d, "synString", i + d.length);
         else {
           let j = i + d.length;
           while (j < s.length && s[j] !== d) j += s[j] === "\\" ? 2 : 1;
-          paint(this.id === "json" && /^\s*:/.test(s.slice(j + 1)) ? "synType" : "synString", s.slice(i, j + 1));
-          i = Math.min(s.length, j + 1);
+          paint(this.id === "json" && /^\s*:/.test(s.slice(j + 1)) ? "synType" : "synString", Math.min(s.length, j + 1));
         }
-      } else if (L.vars && c === "$" && (m = /^\$(?:\{[^}]*\}|[\w:]+|[?#@*!$0-9])/.exec(rest))) paint("synType", m[0]), (i += m[0].length);
-      else if (/[\d]/.test(c) && !/[\w$]/.test(s[i - 1] ?? "") && (m = NUMBER.exec(rest))) paint("synNumber", m[0]), (i += m[0].length);
+      } else if (L.vars && c === "$" && (m = /^\$(?:\{[^}]*\}|[\w:]+|[?#@*!$0-9])/.exec(rest))) paint("synType", i + m[0].length);
+      else if (/[\d]/.test(c) && !/[\w$]/.test(s[i - 1] ?? "") && (m = NUMBER.exec(rest))) paint("synNumber", i + m[0].length);
       else if ((m = IDENT.exec(rest)) && !/[\w$]/.test(s[i - 1] ?? "")) {
         // Hyphens belong to names only in PowerShell cmdlets and YAML keys.
         const word = this.id === "ps1" || this.id === "yaml" ? m[0] : m[0].replace(/-.*/, "");
@@ -222,9 +235,8 @@ export class Highlighter {
               : /^!?\s*\(/.test(after) || (this.id === "ps1" && /^\w+-\w+$/.test(word))
                 ? "synFunction"
                 : null;
-        paint(token, word);
-        i += word.length;
-      } else paint(null, c), i++;
+        paint(token, i + word.length);
+      } else paint(null, i + 1);
     }
     return out;
   }
@@ -235,9 +247,9 @@ export const HIGHLIGHT_MAX_LINES = 2000;
 export const HIGHLIGHT_MAX_BYTES = 500_000;
 
 /** Highlight a block of code; unknown languages and oversized blocks come back unchanged. */
-export function highlight(lines: string[], lang: string | undefined, theme: Theme): string[] {
+export function highlight(lines: string[], lang: string | undefined, theme: Theme, opts?: HighlightOptions): string[] {
   const id = lang ? languageOf(lang) : undefined;
   if (!id || lines.length > HIGHLIGHT_MAX_LINES || lines.reduce((n, l) => n + l.length, 0) > HIGHLIGHT_MAX_BYTES) return lines;
-  const h = new Highlighter(id, theme);
+  const h = new Highlighter(id, theme, opts);
   return lines.map((l) => h.line(l));
 }

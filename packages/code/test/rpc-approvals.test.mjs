@@ -66,7 +66,7 @@ describe("--rpc approvals", () => {
 
   test("approve always: the request says what it covers, and what it covers is not asked again in this process", async () => {
     const c = await client(["-C", tmp()]);
-    assert.deepEqual(await call(c, shell("echo hi"), always), { always: "echo", mode: "ask" });
+    assert.deepEqual(await call(c, shell("echo hi"), always), { always: "echo …", mode: "ask" });
     assert.equal(await call(c, shell("echo hi there")), undefined);
     if (bash) assert.equal(await call(c, shell("echo hi; echo x 2>/dev/null")), undefined);
     assert.equal((await call(c, shell("echo hi > x"))).always, "echo hi > x");
@@ -111,7 +111,7 @@ describe("--rpc approvals", () => {
       );
       assert.deepEqual(
         asked.map((e) => e.always),
-        ["echo", "echo"],
+        ["echo …", "echo …"],
       );
       // One message, and neither waits any more.
       c.send(last === "always" ? { type: "approve", id: asked[1].id, allow: true, always: true } : { type: "set", mode: "auto" });
@@ -129,7 +129,7 @@ describe("--rpc approvals", () => {
     const cwd = tmp();
     new SessionStore(process.env.PURE_HOME, cwd).save("aaaaaaaa", [{ type: "user", content: "before" }], "anthropic/x", 1);
     const c = await client(["-C", cwd]);
-    assert.deepEqual(await call(c, shell("echo hi"), always), { always: "echo", mode: "ask" });
+    assert.deepEqual(await call(c, shell("echo hi"), always), { always: "echo …", mode: "ask" });
     assert.deepEqual(await call(c, write("a.txt"), always), { always: "accept-edits", mode: "accept-edits" });
     for (const change of [{ type: "reset" }, { type: "open", id: "aaaaaaaa" }]) {
       const reply = await c.ask(change);

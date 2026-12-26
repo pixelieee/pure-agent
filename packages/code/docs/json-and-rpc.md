@@ -295,7 +295,7 @@ same `id`. A typical sequence:
 
 ```json
 {"seq":2,"agent":"agent","time":1796974550863,"event":{"type":"tool_call","id":"call_1_0","name":"shell","input":{"command":"echo hi"}}}
-{"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"approval_request","id":"call_1_0","name":"shell","input":{"command":"echo hi"},"permission":"exec","always":"echo"}}
+{"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"approval_request","id":"call_1_0","name":"shell","input":{"command":"echo hi"},"permission":"exec","always":"echo …"}}
 ```
 
 ```json
@@ -312,8 +312,8 @@ same `id`. A typical sequence:
 
 | The call | `always` | What is not asked again |
 |---|---|---|
-| A command of the [list](usage.md#approvals) | Its program and subcommand: `git diff` | The same command with other arguments |
-| A chain of commands, in bash | The rule of each, once: `git diff, echo, cat, node --version` | Chains made only of these |
+| A command of the [list](usage.md#approvals) | Its program and subcommand, and `…`: `git diff …` | The same command with other arguments |
+| A chain of commands, in bash | The rule of each, once: `git diff …, echo …, cat …, node --version` | Chains made only of these; those with `…` with other arguments too |
 | Any other command | The whole command, which may be long | This command as written |
 | An edit or a write (`permission` is `write`) | `accept-edits` | Edits and writes: the mode becomes `accept-edits` |
 | Any other tool | The tool's name | Calls of this tool |

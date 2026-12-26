@@ -62,7 +62,7 @@ describe("approvals", () => {
   test("always, a chain: a rule for each command, and the chains that wait and are covered run; only in bash", () => {
     const chain = "git diff && echo a && node --version";
     const { a, sent } = setup([shell("1", chain), shell("w:1", "echo b; git diff c"), shell("2", "git diff; git push")]);
-    assert.equal(a.always(shell("1", chain)).text, "git diff, echo, node --version");
+    assert.equal(a.always(shell("1", chain)).text, "git diff …, echo …, node --version");
     a.answer("1", { allow: true, always: true });
     assert.deepEqual([sent, a.waits("2")], [[yes("1"), yes("w:1")], true]);
     assert.equal(gate(a, shell("3", "echo a | sh")), "ask");

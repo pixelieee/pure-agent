@@ -20,23 +20,24 @@ const everyRule = [
   "git diff; git log; git show; git status; git blame a; git grep a; git ls-files; git ls-tree a",
   "git rev-parse a; git shortlog; git describe",
   "npm test; npm run build; pnpm test; pnpm run build; yarn test; yarn run build",
-  "node --test; tsc; eslint a; biome check; biome ci; biome format; biome lint; pytest",
+  "node --test; tsc --noEmit; eslint a; biome check; biome ci; biome format; biome lint; pytest",
   "cargo build; cargo check; cargo clippy; cargo test; go test; go vet",
 ];
 
 describe("command rules", () => {
   test("a chain gets a rule for each of its commands, each once", () => {
     const table = {
-      'git diff && echo "--- README ---" && cat README.md && echo "--- NODE ---" && node --version': "git diff, echo, cat, node --version",
-      "find . -path ./node_modules -prune -o -type f -print | head -50": "find, head",
-      "git status --short 2>/dev/null; npm test 2>&1 | tail -20": "git status, npm test, tail",
-      "ls -la src | wc -l; grep -rn 'a|b' src | sort -r": "ls, wc, grep, sort",
-      "git log --oneline -5\nsed -n '1,40p' a.ts": "git log, sed -n",
-      "npm run build --silent || true": "npm run build, true",
-      "node --test a.test.mjs && cargo test -p core": "node --test, cargo test",
-      "git diff --stat": "git diff",
-      "git add a && git diff": "git add a, git diff",
-      "ls ../x": "ls",
+      'git diff && echo "--- README ---" && cat README.md && echo "--- NODE ---" && node --version': "git diff …, echo …, cat …, node --version",
+      "find . -path ./node_modules -prune -o -type f -print | head -50": "find …, head …",
+      "git status --short 2>/dev/null; npm test 2>&1 | tail -20": "git status …, npm test …, tail …",
+      "ls -la src | wc -l; grep -rn 'a|b' src | sort -r": "ls …, wc …, grep …, sort …",
+      "git log --oneline -5\nsed -n '1,40p' a.ts": "git log …, sed -n …",
+      "npm run build --silent || true": "npm run build …, true …",
+      "node --test a.test.mjs && cargo test -p core": "node --test …, cargo test …",
+      "git diff --stat": "git diff …",
+      "git add a && git diff": "git add a, git diff …",
+      "git; git diff": "git, git diff …",
+      "ls ../x": "ls …",
     };
     for (const [command, rules] of Object.entries(table)) assert.equal(text(command), rules);
     for (const commands of everyRule) assert.deepEqual([...new Set(kinds(commands))], ["prefix"], commands);
@@ -63,16 +64,21 @@ describe("command rules", () => {
       "rg -n -g '!dist' -A3 'a|b(c)' src",
       "cut -d: -f1 a",
       "npm test --silent -- a.test.mjs",
+      "npm test src/a.spec.tsx",
       "npm test -w packages/tui",
       "npm run build --workspace=@a/b",
+      "npm run build -w packages/tui --if-present",
       "node --test --test-name-pattern='a b' test/*.mjs",
-      "tsc --noEmit",
+      "node --test --test-name-pattern a packages/*/test/*.test.mjs ./test-a.js test.cjs a_test.ts",
+      "tsc --noEmit --pretty",
       "eslint src --ext .ts,.tsx --max-warnings=0",
       "biome check --max-diagnostics=50 .",
       "pytest -xvs -k 'a and not b' tests/test_a.py::test_b",
+      "pytest -q --tb short --maxfail=1 tests packages/a.b/tests/ . test_*.py a_test.py",
       "cargo test --workspace -p core a::b",
       "cargo clippy --all-targets",
-      "go test -race -run TestA ./...",
+      "go test -race -run TestA -count=1 ./...",
+      "go vet . ./a",
       "sed -n '3,$p' a",
     ]) {
       assert.deepEqual(kinds(command), ["prefix"], command);
@@ -160,7 +166,14 @@ describe("command rules", () => {
       "yarn test --watch",
       "node a.js",
       "node -e 1",
+      "tsc",
       "tsc a.ts",
+      "tsc --pretty --noEmit",
+      "npm test a.cjs",
+      "node --test a.cjs",
+      "pytest a.py",
+      "go test all",
+      "git log --format=%G?",
       "eslint --fix a",
       "go build",
       "uniq a b",
@@ -171,7 +184,7 @@ describe("command rules", () => {
       assert.ok(allows([command, "echo a"], `echo b; ${command}`), command);
       assert.ok(!allows(command, `${command} x`), command);
     }
-    assert.equal(text('git "diff" a'), "git diff");
+    assert.equal(text('git "diff" a'), "git diff …");
   });
 
   test("a list too long to read, and one long command, are allowed whole", () => {
@@ -233,6 +246,57 @@ describe("command rules", () => {
         "node a.js",
       ],
       ["tsc -p x", "tsc --outDir x", "tsc -outDir x", "tsc @x", "eslint --config x a", "eslint -f ./x a", "eslint --rulesdir x a", "eslint --fix a"],
+      ["tsc", "tsc --pretty", "tsc --version", "tsc --noEmit a.ts", "tsc --noEmit --noEmit false", "tsc --noEmit --noEmit=false"],
+      [
+        "npm test --silent=--x=./a.cjs",
+        "npm test --if-present=--x=./a.cjs",
+        "npm test -s=--x=./a.cjs",
+        "npm test --silent=a",
+        "npm run build --silent=--x=./a.cjs",
+        "npm test --workspace=--x=./a.cjs",
+        "npm test -w=--x=./a.cjs",
+        "npm test -w --x=./a.cjs",
+        "npm run build -w a b",
+        "node --test --test-only=--x",
+        "node --test --test-name-pattern=--x",
+        "cargo test --all=--x",
+        "cargo test --features=--x",
+        "go test -v=--x",
+        "eslint --quiet=--fix a",
+        "pytest --quiet=-px",
+      ],
+      [
+        "node --test a.cjs",
+        "node --test -- a.cjs",
+        "node --test test",
+        "node --test a.test.js b.cjs",
+        "node --test --test-only a.cjs",
+        "node --test --test-name-pattern a b.cjs",
+        "node --test node_modules/a/a.test.js",
+        "node --test *",
+        "node --test a/*",
+        "node --test atest.js",
+        "node --test a.test.json",
+        "npm test a.cjs",
+        "npm test -- a.cjs",
+        "npm test --silent a.cjs",
+        "yarn test a.js",
+        "pnpm test a",
+        "pytest a.py",
+        "pytest a.py::b",
+        "pytest *",
+        "pytest a/*",
+        "pytest -q a.py",
+        "pytest -k a b.py",
+        "pytest --lf b.py",
+        "go test all",
+        "go test std",
+        "go test a.test/b",
+        "go vet a.test/b/...",
+        "go test -race a.test/b",
+      ],
+      ["cargo test -p../a", "cargo test -p/a", "cargo test -pC:/a", "pytest -k../a"],
+      ["git log --format=%G?", "git show --pretty='%h %GK'", "git log --format='%C(red)%h'", "git diff --stat=1 --cached=a"],
       ["biome check --write", "biome check --config-path=x", "pytest -p x", "pytest -c x", "pytest -vp x", "pytest --basetemp=x", "pytest @x"],
       ["cargo test --config x", "cargo +x test", "cargo test --target-dir x", "cargo clippy --fix", "cargo clippy -- -Clinker=x", "cargo run"],
       ["go test -exec ./x", "go test --toolexec=./x", "go vet -vettool=./x", "go test -c", "go test -o x", "go build -o x", "go env -w A=b"],
@@ -242,28 +306,52 @@ describe("command rules", () => {
     const values = ["a$x", "a`x`", "a(x", "a)x", "a;x", "a&x", "a|x", "a<x", "a>x", "a\nx", 'a"x', "a\\x"];
     const plain = ["git diff", "npm test", "node --test", "eslint", "pytest", "cargo test", "go test"];
     const project = ["a%x%", "a^x", "a!x", "@x", "../x", "/x", "~/x", "C:/x", "a/../../x"];
+    const patterns = [
+      "[.][.]/a.test.js",
+      "{..,x}/a.test.js",
+      "{C:/x,a}/a.test.js",
+      ".?/a.test.js",
+      "./.*/a.test.js",
+      ".[.]/a.test.js",
+      "a/.*/test_a.py",
+    ];
+    const upwards = ["/dev/fd/../../sys/x", "/dev/./fd/3", "/dev//stdin/../x", "../../dev/fd/../x", "/a/../b", "/..", "C:/a/../b", "/a/./../b"];
     const paths = ["//x/a", "//x", "\\\\x\\a", "\\\\?\\UNC\\x\\a", "\\??\\UNC\\x\\a", "/proc/sys/Device/Mup/x/a", "file://x/a"];
     const all = [
       ...parsing.flat(),
       ...commandsAndOptions.flat(),
       ...plain.flatMap((c) => values.map((v) => `${c} '${v}'`)),
       ...plain.slice(1).flatMap((c) => project.map((v) => `${c} '${v}'`)),
+      ...plain.slice(1).flatMap((c) => patterns.flatMap((p) => [`${c} ${p}`, `${c} '${p}'`])),
+      ...["cat", "ls", "grep a", "rg a"].flatMap((c) => upwards.map((p) => `${c} '${p}'`)),
+      ...["grep --file=/a/../b c", "cat /dev/f?/../x"],
       ...["cat", "ls", "grep a", "git diff", "rg a", "find", "echo"].flatMap((c) => paths.map((p) => `${c} '${p}'`)),
       ...["grep -f//x/a b", "grep --file=//x/a b", "rg a --glob=//x/a", "ls /pro?/sys/x", "ls ../../p*/sys/x"],
     ];
     for (const command of all) assert.ok(!rulesAllow(rules, command, true), JSON.stringify(command));
-    for (const command of ["git diff b", "cat b | sort -r", "find . -name x | sort", "npm test -- a", "git add a", "rm a.txt"])
+    for (const command of ["git diff b", "cat b | sort -r", "find . -name x | sort", "npm test -- a.test.js", "git add a", "rm a.txt"])
       assert.ok(rulesAllow(rules, command, true), command);
   });
 
   test("another shell than bash: the same list for a single command of plain words, all else as written", () => {
-    assert.deepEqual([text("git diff --stat", false), text("npm test", false), text("ls -la", false)], ["git diff", "npm test", "ls"]);
+    assert.deepEqual([text("git diff --stat", false), text("npm test", false), text("ls -la", false)], ["git diff …", "npm test …", "ls …"]);
     assert.ok(allows("git diff", "git diff HEAD", false));
     for (const command of ["git diff; git diff", "git diff | git diff", "git diff $(x)", "git diffx", "git diff\ngit diff", "git diff --output=x"])
       assert.ok(!allows("git diff", command, false), command);
     for (const command of ["cat '//x/a'", "cat \\\\x\\a", "cat A::\\\\x\\a", "cat @x", "cat a,b", "cat --% a", "cat a\u201d", "cat a # b"])
       assert.ok(!allows("cat a", command, false), command);
-    for (const command of ["git diff; echo a", "rm a.txt", "python x.py", "find . -delete", "git -C dir status", "node --version", "npm.cmd test"]) {
+    for (const command of [
+      "git diff; echo a",
+      "rm a.txt",
+      "python x.py",
+      "find . -delete",
+      "git -C dir status",
+      "node --version",
+      "npm.cmd test",
+      "uniq -f1.in -w5.out",
+      "cut -d:f a",
+      "git diff a\\b",
+    ]) {
       assert.deepEqual(commandRules(command, false), [{ kind: "whole", text: command }], command);
       assert.ok(allows(command, command, false), command);
     }

@@ -108,7 +108,7 @@ Run this command?
   $ git diff --stat
 
 ❯ 1. Yes
-  2. Yes, always for 'git diff' this session
+  2. Yes, always for 'git diff …' this session
   3. No, tell pure why
 
   y yes · a always · n no · ↑↓ move · esc deny
@@ -126,8 +126,8 @@ What "always" covers:
 - **A shell command on the list below:** the same command with other arguments. `git diff --stat` allows
   `git diff ...`, `cat a.txt` allows `cat ...`, and `npm run build` allows that script.
 - **A chain of commands** (`&&`, `||`, `;`, `|`, line breaks), in bash: each command in it.
-  `git diff && echo "a" && cat b.txt && node --version` allows `git diff, echo, cat, node --version`, and
-  from then on any chain made only of those.
+  `git diff && echo "a" && cat b.txt && node --version` allows `git diff …, echo …, cat …, node --version`, and
+  from then on any chain made only of those. The `…` marks the commands that may have other arguments.
 - **Every other shell command:** only exactly as written.
 - **An edit or write in `ask` mode:** switches the session to `accept-edits` mode.
 - **Any other tool:** that tool, for the session.
@@ -139,23 +139,32 @@ The commands that "always" allows with other arguments:
 | With any option | `cat`, `echo`, `false`, `grep`, `head`, `ls`, `pwd`, `tail`, `true` |
 | With the usual options that only change what they read and print | `cut`, `diff`, `find`, `rg`, `sed -n` with line numbers (`sed -n 1,40p`), `sort`, `tr`, `uniq`, `wc` |
 | The same, for git | `git blame`, `describe`, `diff`, `grep`, `log`, `ls-files`, `ls-tree`, `rev-parse`, `shortlog`, `show`, `status` |
-| With the usual options that choose what to check and how to report it, inside the project | `npm test`, `pnpm test`, `yarn test`, `node --test`, `tsc`, `eslint`, `biome check`, `ci`, `format` and `lint`, `pytest`, `cargo build`, `check`, `clippy` and `test`, `go test` and `vet` |
+| With the usual options that choose what to check and how to report it, inside the project | `eslint`, `biome check`, `ci`, `format` and `lint`, `cargo build`, `check`, `clippy` and `test`, `tsc --noEmit` (without files) |
+| The same, and test files by their names (`a.test.js`, `test-a.js`, `a.spec.ts`, what is in `test/`) | `npm test`, `pnpm test`, `yarn test`, `node --test` |
+| The same, and test files (`test_a.py`, `a_test.py`) and folders | `pytest` |
+| The same, and the project's own packages (`./...`, `./a`) | `go test`, `go vet` |
 | One script, without arguments for it | `npm run <script>`, `pnpm run <script>`, `yarn run <script>` |
 
 So these are allowed only as written, among others:
 
 - all other programs and subcommands: `git add`, `git commit`, `git push`, `git clone`, `git config`, `npm install`,
-  `npm exec`, `npx`, `uv run` (also `uv run pytest`), `poetry run`, `docker run`, `make`, `python`, `node` with a script,
-  `rm`, `cp`, `curl`;
-- a command of the list with another option (`git diff --output`, `sort -o`, `eslint --fix`), with an option before the
-  subcommand (`git -C dir status`), or, unless it is one that only reads, with a path outside the project or
-  characters such as `$`, `;` or parentheses in an argument, also in quotes;
+  `npm exec`, `npx`, `uv run` (also `uv run pytest`), `poetry run`, `docker run`, `make`, `python`, `node` with a script
+  (also `node --test` with a file that is not named as a test), `tsc` without `--noEmit`, `rm`, `cp`, `curl`;
+- a command of the list with another option (`git diff --output`, `sort -o`, `eslint --fix`), or with an option before the
+  subcommand (`git -C dir status`);
+- a git command, or one that runs the project's code, with a character such as `$`, `;`, `|`, `<`, a backslash or a
+  parenthesis in an argument, also in quotes. So `git log --format='%h|%an'` or `--format='%C(red)%h'` asks again when
+  it changes, and `--format='%h %an'` does not;
+- a command that runs the project's code with a path outside the project, or with `{`, `[`, `%`, `^` or `!` in an argument;
 - a whole command that pure cannot take apart with certainty: with a redirection (other than to `/dev/null`, or
   `2>&1`), `$`, backticks, a backslash outside quotes, parentheses, braces, a comment, `&`, `if` or `for`, or a
   variable set in front;
 - a whole chain with a program that has no command on the list (`cd x && git diff`), or with a pipe into anything but
   the readers in the first two rows;
-- in PowerShell, and in a shell other than bash, every command that chains or has quotes.
+- in PowerShell, and in a shell other than bash, every command that chains, or has quotes, a redirection (`2>&1`) or
+  another character than letters, digits, spaces and `. / \ : = + ~ * - _`. A git command, or one that runs the project's
+  code, with a backslash in a path too: write `git diff packages/tui`. PowerShell's own commands (`Get-Content a.txt`) are
+  not on the list.
 
 What the rules do not limit:
 

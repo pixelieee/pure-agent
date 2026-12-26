@@ -47,8 +47,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - "Yes, always" allows only the commands of a short list with other arguments: plain readers such as `cat` and `grep`, git's
   reading subcommands, and the usual test, build and check commands ([the list](docs/usage.md#approvals)). Every other
   command is allowed only as written. So these ask again when an argument changes: `git add`, `git commit`, `git clone`,
-  `git config`, `npm exec`, `uv run` (also `uv run pytest`), `poetry run`, `docker run`, `make`, `rm`, `cp`, `curl`.
-  `npm run build` allows that script, no longer every `npm run`.
+  `git config`, `npm exec`, `uv run` (also `uv run pytest`), `poetry run`, `docker run`, `make`, `rm`, `cp`, `curl`,
+  `tsc` without `--noEmit`, a test command with a file that is not named as a test, and in PowerShell `Get-Content`.
+  `npm run build` allows that script, no longer every `npm run`. The prompt marks what may have other arguments:
+  `npm test …, npm ci`.
 - `/provider`, the `/model` picker and `/status` say which API format each provider speaks (OpenAI Chat Completions,
   OpenAI Responses, Anthropic Messages). `/provider` adds an endpoint by picking its format first, asks it
   for its models to pick the default one from (it had to be typed), and lists `openai`
@@ -56,6 +58,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - On Windows, the `shell` tool runs Git Bash when it is installed, and Windows PowerShell only without it.
 - The `edit` tool takes several replacements in one call (see `@pure-agent/core`); the approval preview shows each
   one, clipped on its own. Hook scripts see `tool_input.edits` in place of `old_text` and `new_text`.
+- The approval prompt shows the whole command, or the whole change of an edit: long lines wrap, and a command that is too long
+  for the window shows its start, its end and how many lines are hidden. The question names the file that a path with `..`
+  comes to. Characters that show nothing are written out (`\u3164`).
 
 ### Fixed
 
