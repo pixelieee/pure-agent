@@ -101,7 +101,11 @@ function keyOf(msg: RpcMessage): string | undefined {
 function setupOf(ctx: ModeContext, msg: RpcMessage): ProviderSetup {
   const { env, session } = ctx;
   const name = required(msg, "provider");
-  const [key, model, baseURL, api] = [keyOf(msg), modelId(msg), optional(msg, "baseURL"), optional(msg, "api")];
+  // null: back to the provider's own API.
+  const official = msg.baseURL === null;
+  if (official && name !== "openai") throw new Error('"baseURL": null is for openai: its official API');
+  const [key, model, api] = [keyOf(msg), modelId(msg), optional(msg, "api")];
+  const baseURL = official ? "" : optional(msg, "baseURL");
   if (typeof msg.save !== "boolean") throw new Error('setup needs true or false as "save"');
   if (baseURL && !(BASE_URL.test(baseURL) && URL.canParse(baseURL))) throw new Error('"baseURL" must be an http:// or https:// URL');
   if (api && !Object.hasOwn(API_NAMES, api)) throw new Error(`"api" is one of ${Object.keys(API_NAMES).join(", ")}`);
@@ -117,7 +121,11 @@ function setupOf(ctx: ModeContext, msg: RpcMessage): ProviderSetup {
   const has = name === "anthropic" ? anthropicReady(ctx) : hasKey(name, env, session.providers);
   if (!key && (builtin || there) && !has) throw new Error(`${name} needs a "key"`);
   // The TUI's form says that the current key goes to the new address; here nobody would.
-  if (!key && baseURL && (builtin || there?.keyEnv)) throw new Error('a new "baseURL" needs its "key"');
+  const moved = baseURL || (official && env.OPENAI_BASE_URL);
+  if (!key && moved && (builtin || there?.keyEnv)) throw new Error('a new "baseURL" needs its "key"');
+  // Nor would anyone say that a new key goes to the address from before.
+  if (name === "openai" && key && baseURL === undefined && env.OPENAI_BASE_URL)
+    throw new Error('openai has a base URL: say where this "key" goes with "baseURL", or null for the official API');
   return { name, builtin, save: msg.save, key, model, baseURL, ...(there ? {} : { api: api as CustomProvider["api"] | undefined }) };
 }
 
