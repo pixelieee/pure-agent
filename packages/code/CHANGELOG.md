@@ -28,6 +28,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- When an endpoint quotes your API key in its error text, `pure` shows and saves `[API key]` in its place.
 - `/provider` rejects empty model ids and ids containing whitespace from an endpoint's list before saving, so
   an invalid default cannot cause other saved providers to disappear (#227).
 - The model picker leaves the current model's effort unchanged when `/model` rejects a selection (#227).

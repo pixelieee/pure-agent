@@ -5,6 +5,7 @@ import { overflowOf } from "./errors.js";
 import { fitEffort, type ContentBlock, type Message, type ModelMessage } from "../types.js";
 import { ANTHROPIC_EFFORTS } from "../models/anthropic.js";
 import { isForeign } from "./common.js";
+import { redactError } from "./redact.js";
 
 export interface AnthropicProviderOptions {
   /** Default: `new Anthropic()`, which reads ANTHROPIC_API_KEY and friends. */
@@ -81,6 +82,7 @@ export class AnthropicProvider implements Provider {
         const completed = stream?.receivedMessages?.at(-1);
         if (completed) return completed as unknown as ModelMessage;
       }
+      this.redact(err);
       // A request too large for the window is typed, so the agent can compact and retry.
       if (err instanceof Anthropic.APIError) {
         const type = apiErrorType(err);
@@ -108,6 +110,11 @@ export class AnthropicProvider implements Provider {
       }
       throw err;
     }
+  }
+
+  /** The endpoint's error text may quote the key or token it was sent. */
+  private redact(err: unknown): void {
+    redactError(err, [this.client.apiKey, this.client.authToken]);
   }
 
   /** The request body. Field order is kept stable: it is part of the prompt-cache prefix. */
@@ -144,6 +151,15 @@ export class AnthropicProvider implements Provider {
   }
 
   async listModels(signal?: AbortSignal): Promise<ModelInfo[]> {
+    try {
+      return await this.list(signal);
+    } catch (err) {
+      this.redact(err);
+      throw err;
+    }
+  }
+
+  private async list(signal?: AbortSignal): Promise<ModelInfo[]> {
     const out: ModelInfo[] = [];
     for await (const m of this.client.models.list({ limit: 100 }, { signal })) {
       if (m.lifecycle === "retired") continue;

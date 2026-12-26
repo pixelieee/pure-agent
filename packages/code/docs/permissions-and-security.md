@@ -181,6 +181,9 @@ and your shell profile.
   first-run setup or in `/provider` (`~/.pure/credentials.json`, mode 0600). That file is read only for
   `*_API_KEY` and `*_BASE_URL` variables, and never over ones already set. A key typed in `/provider` is
   hidden and kept out of the prompt history, the transcript and the session log.
+- When an endpoint quotes the key it was sent in its error text, pure shows and saves `[API key]` in its place: for the
+  whole key, its first and last characters around a mask (`sk-abc***wxyz`), and any 12 or more of its characters in a
+  row. A few characters without a mask ("ends in wxyz") stay.
 - A saved endpoint and its key (`OPENAI_BASE_URL` and `OPENAI_API_KEY`, say) are used together or not at all. If
   the environment sets either of them to something else, or sets the provider's `*_AUTH_TOKEN`, pure uses neither saved
   value and says so on stderr (unless the environment sets both an endpoint and a key or token), so a

@@ -7,6 +7,7 @@ import { Readable, type Duplex } from "node:stream";
 import tls from "node:tls";
 import type { SampleContext } from "../provider.js";
 import { ProviderError, overflowOf } from "./errors.js";
+import { redactKey } from "./redact.js";
 
 export interface HttpOptions {
   /** Provider name, used in errors (never the URL, which may be private). */
@@ -257,10 +258,18 @@ async function readErrorText(res: Response, idleMs: number, signal: AbortSignal)
   return text;
 }
 
+/** The error for an endpoint's own error text, which may quote the key: an overflow of the context window, or another failure. */
+export function endpointError(opts: HttpOptions, message: string, info: { status?: number; code?: string } = {}): ProviderError {
+  const text = redactKey(message, opts.apiKey);
+  const code = info.code && redactKey(info.code, opts.apiKey);
+  return overflowOf(opts.provider, info.status, text, code) ?? new ProviderError(opts.provider, text, { status: info.status, code });
+}
+
 /** The error message and code in a JSON error body ({error: {message, code}} and variants), else the text. */
 async function errorOf(opts: HttpOptions, res: Response, signal: AbortSignal): Promise<ProviderError> {
   const text = (await readErrorText(res, idleTimeout(opts), signal)).trim();
-  let message = text.slice(0, 500) || res.statusText || "request failed";
+  // The key is taken out before the cut, which could leave a piece of it.
+  let message = redactKey(text, opts.apiKey).slice(0, 500) || res.statusText || "request failed";
   let code: string | undefined;
   try {
     const j = JSON.parse(text);
@@ -272,10 +281,7 @@ async function errorOf(opts: HttpOptions, res: Response, signal: AbortSignal): P
   } catch {
     // not JSON: keep the text
   }
-  return (
-    overflowOf(opts.provider, res.status, `${res.status} ${message}`, code) ??
-    new ProviderError(opts.provider, `${res.status} ${message}`, { status: res.status, code })
-  );
+  return endpointError(opts, `${res.status} ${message}`, { status: res.status, code });
 }
 
 function connectError(opts: HttpOptions, err: unknown, before: Before): ProviderError {
@@ -487,6 +493,6 @@ export function json<T>(opts: HttpOptions, data: string): T {
   try {
     return JSON.parse(data) as T;
   } catch {
-    throw new ProviderError(opts.provider, `unexpected stream data: ${data.slice(0, 200)}`);
+    throw new ProviderError(opts.provider, `unexpected stream data: ${redactKey(data, opts.apiKey).slice(0, 200)}`);
   }
 }
