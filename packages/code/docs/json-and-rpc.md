@@ -183,6 +183,8 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"settings"}` | `settings` | Yes |
 | `{"type":"save_settings","settings":{"mode":"plan","swarm.workers":8}}` | `settings` | Yes |
 | `{"type":"instructions"}` | `instructions` | Yes |
+| `{"type":"user_instructions"}` | `user_instructions` | Yes |
+| `{"type":"save_user_instructions","text":"Answer briefly.\n","version":"e0b7…"}` | `user_instructions` | Yes |
 | `{"type":"skills","reload":true}` | `skills` | Yes |
 | `{"type":"enable_skill","name":"deploy","enabled":false}` | `skills` | Yes |
 | `{"type":"hooks"}` | `hooks` | Yes |
@@ -360,6 +362,13 @@ same `req`. The events of a task, and its failure, do not.
   - `reason` is `empty`, `shadowed` (a `CLAUDE.md` beside an `AGENTS.md`), `budget` (over the size for all files together, so
     only named to the model), `too-large`, `outside-root` (a link out of the repository) or `unreadable`.
   - `off` is `true` with `--no-context-files`.
+- **`user_instructions`.** Your own instruction file, whole:
+  `{"type":"user_instructions","file":"/home/me/.pure/AGENTS.md","text":"Answer briefly.\n","version":"e0b7…"}`. It is
+  `~/.pure/AGENTS.md`, or `~/.agents/AGENTS.md` when only that one says something; other agents may read that one too, so show
+  `file`. When there is none, `text` is empty and `version` is `null`. It is an `error` when the file is over 1 MiB or not in UTF-8.
+- **`save_user_instructions`.** Put `text` in its place. `version` is that of the text that was changed, and has to be there: if
+  the file has changed since, nothing is saved, and the `error` says so. The reply is `user_instructions`. The model hears of the
+  change [as of any other](instructions.md). A project's files are not written.
 - **`skills`.** The [skills](skills.md):
   `{"type":"skills","skills":[{"name","description","source","path","modelInvocable","userInvocable","enabled"}],"loadable":true,"problems":[]}`.
   With `"reload":true` they are looked for again first, as `/skills reload` does, and the model hears of changes before its
