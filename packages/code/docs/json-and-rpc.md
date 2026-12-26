@@ -182,6 +182,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"hooks"}` | `hooks` | Yes |
 | `{"type":"approve_hooks","ids":["5d41…"]}` | `hooks` | Yes |
 | `{"type":"mcp"}` | `mcp` | Yes |
+| `{"type":"reload_mcp"}` | `mcp` | Yes |
 | `{"type":"approve_mcp","ids":["9a0c…"]}` | `mcp` | Yes |
 | `{"type":"reconnect_mcp","name":"docs"}` | `mcp` | Yes |
 
@@ -375,8 +376,11 @@ same `req`. The events of a task, and its failure, do not.
     For an HTTP server `host` is where its `url` leads, which can be written to look like another host: show it too. `droppedEnv` names the variables that a project may not set; they do not count.
   - `problems` says what is wrong in the files, such as an entry that can't be used and so is no server here. pure says it on
     stderr too when it starts.
+- **`reload_mcp`.** Read the files again and go by them, as `/mcp reload` does. The reply is `mcp`, at once: the servers that start
+  are `connecting` in it, and [`mcp_state`](#output) lines tell the rest. What closes, and what goes on, is in
+  [MCP servers](mcp.md#changing-servers-while-pure-runs). It changes this process only: send it to each pure that is to know.
 - **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
-  same holds as for `approve_hooks`, with `.mcp.json` as the file; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
+  same holds as for `approve_hooks`, with `.mcp.json` as the file, and `reload_mcp` reads it again after a change; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
   The reply comes when each has connected or failed, and other messages are read meanwhile.
 - **`reconnect_mcp`.** Connect one server again, at once also when it has just failed. The reply is `mcp` too, with the `error` when it failed; it is an `error` line for
   a server that is not there, is off or waits for approval.

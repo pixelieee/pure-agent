@@ -130,7 +130,7 @@ describe("--rpc hooks", () => {
     const { id: again } = (await list())[1];
     assert.notEqual(again, id);
     fs.writeFileSync(file, settings({ timeout: 21 }));
-    assert.match((await approve(again)).message, /config\.json has changed since pure started; start pure again/);
+    assert.match((await approve(again)).message, /config\.json has changed since pure read it; start pure again/);
     assert.equal(await ran(), false);
 
     fs.writeFileSync(file, settings());
@@ -198,7 +198,7 @@ describe("--rpc mcp", () => {
     assert.equal(await message({ type: "reconnect_mcp", name: "db" }), "the MCP server db waits for approval");
     assert.match((await approve(id, "0".repeat(64))).message, /is not, or no longer, what waits for approval/);
     declare(file, { ...servers, db: { ...db, args: [...args, "--more"] } });
-    assert.match((await approve(id)).message, /\.mcp\.json has changed since pure started; start pure again/);
+    assert.match((await approve(id)).message, /\.mcp\.json has changed since pure read it; reload the servers/);
     assert.deepEqual([(await list()).db.state, fs.existsSync(path.join(home, "mcp-approvals.json"))], ["pending", false]);
 
     declare(file, servers);

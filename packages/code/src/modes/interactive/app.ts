@@ -488,6 +488,11 @@ export class Interactive {
     this.prompts = this.prompts.filter((q) => q instanceof QuestionPrompt || this.approvals.waits(q.request.id));
   }
 
+  /** See Approvals.forgetTools; the event of each refusal takes its prompt away. */
+  forgetTools(prefix: string): void {
+    this.approvals.forgetTools(prefix);
+  }
+
   private interrupt(): void {
     this.run?.run.send({ type: "interrupt" });
   }

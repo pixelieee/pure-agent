@@ -73,6 +73,8 @@ export interface AgentSessionOptions {
    * `exposure: "direct"` that are connected by then (McpHub.directTools). Later ones stay deferred.
    */
   direct?: () => Tool[];
+  /** What the next task's agent has otherwise than the one before, such as MCP tools once there are some. Asked before each. */
+  renew?: () => Partial<AgentOptions> | undefined;
   /** Makes the swarm for /swarm, --swarm and --rpc. Absent: the session has no swarm mode. */
   swarm?: MakeSwarm;
   /** The prompts come from another agent, not a person (a swarm's worker): "/skill:name" in one is plain text. */
@@ -121,6 +123,7 @@ export class AgentSession {
   private busy = 0;
   /** AgentSessionOptions.direct, until the first task takes it. */
   private direct?: () => Tool[];
+  private readonly renew: AgentSessionOptions["renew"];
 
   constructor(o: AgentSessionOptions) {
     this.base = {
@@ -130,6 +133,7 @@ export class AgentSession {
     };
     this.env = o.env;
     this.direct = o.direct;
+    this.renew = o.renew;
     if (o.swarm) this.swarmMode = new SwarmMode(o.swarm, (text) => this.notify(text));
     this.worker = o.worker === true;
     this.modelCache = o.modelCache;
@@ -262,6 +266,11 @@ export class AgentSession {
   /** Start a task on the current agent. The conversation is saved as far as the returned run's events are read. */
   stream(content: Content): Run {
     this.declareDirect();
+    const other = this.renew?.();
+    if (other) {
+      Object.assign(this.base, other);
+      this.agent = this.agent.continueWith(other);
+    }
     this.fitAgent();
     const news = this.swarmMode?.notice(this.agent.log);
     if (news) this.agent.notice(news, "swarm");

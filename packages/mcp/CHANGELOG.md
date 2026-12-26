@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/mcp` are recorded here. The format follows
 
 ### Added
 
+- `McpHub.replace(servers, scopes?)`: go by other declarations while the hub is in use. `toolPrefix(server)`: what the names of a
+  server's tools start with.
 - `McpHub.toolNames(server)`: the names of a server's tools.
 
 ### Changed

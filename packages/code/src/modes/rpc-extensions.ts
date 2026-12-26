@@ -4,7 +4,7 @@
 import { userMcpFile } from "../config/mcp.js";
 import { pureHome } from "../config/paths.js";
 import type { ModeContext } from "./context.js";
-import { canLoadSkills, hookRow, mcpState, notStarted, reloadSkills, serverRow } from "./extensions.js";
+import { canLoadSkills, hookRow, mcpState, notStarted, reloadMcp, reloadSkills, serverRow } from "./extensions.js";
 import { required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
 
 /** The `instructions` line: the files as the next task will have them, without their text. */
@@ -77,6 +77,14 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
   },
 
   mcp: { run: mcpOf },
+
+  // Its reply does not wait for the servers: `mcp_state` lines tell how they are.
+  reload_mcp: {
+    run(ctx) {
+      void reloadMcp(ctx);
+      return mcpOf(ctx);
+    },
+  },
 
   approve_mcp: {
     slow: true, // until they have connected or failed

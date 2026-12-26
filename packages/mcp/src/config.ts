@@ -73,6 +73,9 @@ export function checkServer(name: string, cfg: unknown): string[] {
 /** Seconds from a declaration, clamped to 1 to 3,600, in milliseconds. */
 export const seconds = (v: number | undefined, fallback: number) => 1000 * Math.min(3600, Math.max(1, Number.isFinite(v) ? v! : fallback));
 
+/** What the names of a server's tools start with. No other server's do: a name has no "__" in it, and no "_" at its end. */
+export const toolPrefix = (server: string): string => `mcp__${server}__`;
+
 /** Longest tool name the model sees: OpenAI's limit. */
 export const MAX_TOOL_NAME = 64;
 
@@ -82,7 +85,7 @@ export const MAX_TOOL_NAME = 64;
  * digits of a hash of the server and tool names, so the same tool always gets the same name.
  */
 export function mcpToolName(server: string, tool: string, taken?: ReadonlySet<string>): string {
-  const name = `mcp__${server}__${tool.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+  const name = `${toolPrefix(server)}${tool.replace(/[^A-Za-z0-9_-]/g, "_")}`;
   if (name.length <= MAX_TOOL_NAME && !taken?.has(name)) return name;
   const hash = createHash("sha256").update(`${server}\0${tool}`).digest("hex").slice(0, 8);
   return `${name.slice(0, MAX_TOOL_NAME - 9)}_${hash}`;

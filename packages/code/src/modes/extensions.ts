@@ -1,8 +1,8 @@
 // What a conversation is given besides its tools, as the slash commands and --rpc both change it.
 import path from "node:path";
-import { serverEnv, type McpState } from "@pure-agent/mcp";
+import { type McpState, serverEnv, toolPrefix } from "@pure-agent/mcp";
 import type { HookDef } from "../config/hooks.js";
-import type { McpDef, McpStatus } from "../config/mcp.js";
+import { hubServers, type McpDef, type McpStatus } from "../config/mcp.js";
 import type { ModeContext } from "./context.js";
 
 /** Whether the model can load skills now: a conversation that began without any has no tool for it. */
@@ -61,6 +61,19 @@ export function serverRow(mcp: ModeContext["mcp"], def: McpDef) {
     ...(dropped.length ? { droppedEnv: dropped } : {}),
     ...runsOf(def),
   };
+}
+
+/**
+ * Read the declarations of the MCP servers again and go by them. The list and the tools are right at once: a server that is
+ * gone, turned off or declared otherwise has none, and the model hears of it before its next turn. Resolves when each server
+ * has closed, connected or failed; never rejects.
+ */
+export function reloadMcp({ mcp, forgetTools }: Pick<ModeContext, "mcp" | "forgetTools">): Promise<void> {
+  mcp.set.replace(mcp.load());
+  const { servers, scopes } = hubServers(mcp.set);
+  const { closed, done } = mcp.hub.replace(servers, scopes);
+  for (const name of closed) forgetTools(toolPrefix(name));
+  return done;
 }
 
 /** Why a server that does not start can't be connected again either. */

@@ -15,7 +15,7 @@ Enter runs. Commands work in the TUI and in `--plain` mode. They are not availab
 | `/tools` | List the tools the agent can use | Yes |
 | `/skills [reload]` | List the [skills](skills.md), or look for them again | Yes |
 | `/skill:<name> [text]` | Run a skill: your text with its instructions | Waits |
-| `/mcp [approve \| reconnect <name>]` | List the MCP servers, approve this project's, or connect one again ([MCP servers](mcp.md)) | Yes |
+| `/mcp [approve \| reconnect <name> \| reload]` | List the MCP servers, approve this project's, connect one again, or read their files again ([MCP servers](mcp.md)) | Yes |
 | `/hooks [approve]` | List the hooks, or approve this project's ([Hooks](hooks.md)) | Yes |
 | `/review [--base <branch> \| --commit <rev>] [focus]` | Review uncommitted changes, a branch or a commit with a fresh read-only agent; the findings join the conversation | Waits |
 | `/compact [focus]` | Summarize the conversation to free context; the text after it says what to keep | Waits |

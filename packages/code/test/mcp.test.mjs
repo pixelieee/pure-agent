@@ -114,10 +114,32 @@ describe("McpSet.approve", () => {
     assert.throws(() => set.approve([a, "0".repeat(64)]), /is not, or no longer, what waits for approval/);
     assert.throws(() => set.approve([mine]), /is not, or no longer/);
     write(file, { a: { command: "a", args: ["--more"] }, b: { command: "b" } });
-    assert.throws(() => set.approve([b, a]), /\.mcp\.json has changed since pure started/);
+    assert.throws(() => set.approve([b, a]), /\.mcp\.json has changed since pure read it/);
     assert.deepEqual(states(), ["starts", "pending", "pending"]);
     set.approve([b]);
     assert.deepEqual(states(), ["starts", "pending", "starts"]);
+  });
+});
+
+describe("McpSet.replace", () => {
+  test("what was shown or trusted counts for the declaration it was, not for a later one", () => {
+    const { home, repo } = project();
+    const file = path.join(repo, ".mcp.json");
+    write(file, { a: { command: "a" }, b: { command: "b" } });
+    const load = () => loadMcp({ home, projectDir: repo });
+    const approvals = new HookApprovals(path.join(home, "a.json"));
+    const trusting = mcpSet(load(), { projectDir: repo, approvals, trustProject: true });
+    const set = mcpSet(load(), { projectDir: repo, approvals });
+    set.shown = set.defs.map((d) => d.hash);
+    set.approve([set.defs[0].hash]);
+    write(file, { a: { command: "a" }, b: { command: "other" }, c: { command: "c" } });
+    for (const s of [set, trusting]) s.replace(load());
+    const states = (s) => s.defs.map((d) => s.status(d));
+    assert.deepEqual(states(set), ["starts", "pending", "pending"]);
+    assert.deepEqual(states(trusting), ["starts", "pending", "pending"], "--trust-project-mcp");
+    assert.deepEqual(set.shown, []);
+    set.approve([set.defs[1].hash]);
+    assert.deepEqual(states(set), ["starts", "starts", "pending"], "the new one can be approved without a new start");
   });
 });
 
@@ -194,7 +216,7 @@ describe("/mcp", () => {
 
     const saved = fs.readFileSync(file, "utf8");
     write(file, { web });
-    assert.match(await run("approve"), /note: not approved: .*\.mcp\.json has changed since pure started/);
+    assert.match(await run("approve"), /note: not approved: .*\.mcp\.json has changed since pure read it/);
     assert.deepEqual(states(), ["off", "pending", "pending"]);
     fs.writeFileSync(file, saved);
     assert.match(await run("approve"), /note: approved db, web; starting/);
@@ -266,6 +288,25 @@ describe("/mcp", () => {
     assert.match(lines[0], /no MCP server named "nope"/);
     await mcp.run(ctx, "reconnect mine");
     assert.equal(lines[1], "note: mine: connected");
+  });
+
+  test("reload reads the files again and lists what they say now", async () => {
+    const { home, repo } = project();
+    const file = path.join(home, "mcp.json");
+    const server = { command: process.execPath, args: [fixture] };
+    write(file, { gone: { ...server, enabled: false } });
+    const load = () => loadMcp({ home, projectDir: repo });
+    const set = mcpSet(load(), { projectDir: repo, approvals: new HookApprovals(path.join(home, "a.json")) });
+    const hub = new McpHub(hubServers(set).servers);
+    hubs.push(hub);
+    const lines = [];
+    write(file, { added: server });
+    const forgotten = [];
+    const out = { print: (...l) => lines.push(...l), note: (t) => lines.push(t) };
+    await mcp.run({ mcp: { set, hub, load }, forgetTools: (p) => forgotten.push(p), out }, "reload");
+    assert.match(lines.join("\n"), /added +stdio +9 tools/);
+    assert.doesNotMatch(lines.join("\n"), /gone/);
+    assert.deepEqual(forgotten, ["mcp__gone__"]);
   });
 
   test("a server's error is shown with its control characters written out", async () => {

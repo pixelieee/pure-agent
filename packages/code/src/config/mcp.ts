@@ -114,29 +114,34 @@ export function loadMcp(o: { home: string; projectDir: string; files?: string[] 
 export type McpStatus = "starts" | "pending" | "off";
 
 /** Which servers start, and approving the project's. */
-export interface McpSet {
-  defs: McpDef[];
-  diagnostics: string[];
+export interface McpSet extends McpDefs {
   status(def: McpDef): McpStatus;
   /** The hashes in the last list that /mcp showed: it approves no others. */
   shown: string[];
   /** Approve the project servers with these hashes, all or none. Throws when a declaration has changed since. */
   approve(hashes: string[]): void;
+  /** Go by these declarations from now on. None of them counts as shown. */
+  replace(loaded: McpDefs): void;
 }
 
 export function mcpSet(loaded: McpDefs, o: { projectDir: string; approvals: HookApprovals; trustProject?: boolean }): McpSet {
   const root = repoRoot(o.projectDir);
-  const approved = (d: McpDef) => d.scope === "user" || o.trustProject === true || o.approvals.has(root, d.hash);
-  return {
+  const hashesOf = (defs: McpDef[]) => defs.filter((d) => d.scope === "project").map((d) => d.hash);
+  // --trust-project-mcp is for what was there when the user started pure, not for what somebody writes there later.
+  const trusted = new Set(o.trustProject ? hashesOf(loaded.defs) : []);
+  const approved = (d: McpDef) => d.scope === "user" || trusted.has(d.hash) || o.approvals.has(root, d.hash);
+  const set: McpSet = {
     ...loaded,
     status: (d) => (d.config.enabled === false ? "off" : approved(d) ? "starts" : "pending"),
     shown: [],
     approve(hashes) {
-      const hashesOf = (defs: McpDef[]) => defs.filter((d) => d.scope === "project").map((d) => d.hash);
-      checkIds(hashes, hashesOf(loaded.defs), path.join(root, ".mcp.json"), hashesOf(projectServers(o.projectDir, [])));
+      const now = hashesOf(projectServers(o.projectDir, []));
+      checkIds(hashes, hashesOf(set.defs), path.join(root, ".mcp.json"), now, "reload the servers and look at them again");
       o.approvals.approve(root, hashes);
     },
+    replace: (next) => void Object.assign(set, next, { shown: [] }),
   };
+  return set;
 }
 
 /** The declarations for McpHub: a pending server is declared turned off, so approving it can start it later. */

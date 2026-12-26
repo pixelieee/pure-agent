@@ -263,14 +263,13 @@ for (const d of agentFiles.diagnostics) warn(d);
 
 // MCP servers: ~/.pure/mcp.json and --mcp-config files start; the project's .mcp.json once approved (/mcp), or with
 // --trust-project-mcp for this run. They connect in the background; their tools reach the model as deferred tools.
-const mcpDefs = mcpSet(
-  opt["no-mcp"] || preset === "core" ? { defs: [], diagnostics: [] } : loadMcp({ home: pureHome(), projectDir, files: opt["mcp-config"] }),
-  {
-    projectDir,
-    approvals: new HookApprovals(path.join(pureHome(), "mcp-approvals.json")),
-    trustProject: opt["trust-project-mcp"],
-  },
-);
+const readMcp = () =>
+  opt["no-mcp"] || preset === "core" ? { defs: [], diagnostics: [] } : loadMcp({ home: pureHome(), projectDir, files: opt["mcp-config"] });
+const mcpDefs = mcpSet(readMcp(), {
+  projectDir,
+  approvals: new HookApprovals(path.join(pureHome(), "mcp-approvals.json")),
+  trustProject: opt["trust-project-mcp"],
+});
 for (const d of mcpDefs.diagnostics) warn(d);
 const pendingMcp = mcpDefs.defs.filter((d) => mcpDefs.status(d) === "pending").length;
 if (pendingMcp)
@@ -387,6 +386,8 @@ try {
     resume: log && { log, ...(opt["no-session"] ? {} : resumed), draw: !!resumed },
     // MCP servers with exposure "direct": their tools are declared to the model if connected by the first task.
     ...(mcpDefs.defs.length && periphery ? { direct: () => hub.directTools() } : {}),
+    // The first server came after the start: from the next task on the agent has the tools that reach it.
+    renew: () => (mcpDefs.defs.length && periphery && !session.agent.tools.some((t) => t.name === "tool_call") ? { deferred: hub } : undefined),
   });
 } catch (err) {
   fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));
@@ -415,7 +416,8 @@ const ctx: ModeContext = (context = {
   lines: new LineInput(onInterrupt),
   hooks,
   skills: { ...skills, reload: findSkills },
-  mcp: { set: mcpDefs, hub },
+  mcp: { set: mcpDefs, hub, load: readMcp },
+  forgetTools: (prefix) => ctx.approvals.forgetTools(prefix),
 });
 if (interactiveTTY) {
   ctx.approve = askOnLine(ctx);

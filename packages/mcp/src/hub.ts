@@ -1,6 +1,6 @@
 // McpHub: every MCP server of a process, served to agents as deferred tools (and, for some, declared tools).
 import { type DeferredEntry, type DeferredTools, type Permission, type Tool, type ToolContext, ToolError } from "@pure-agent/core";
-import { checkServer, type McpScope, type McpServerConfig, mcpToolName } from "./config.js";
+import { checkServer, type McpScope, type McpServerConfig, mcpToolName, serverHash } from "./config.js";
 import { Connection, type McpState } from "./connection.js";
 import { type Spill, toOutput } from "./result.js";
 
@@ -49,15 +49,20 @@ export interface McpHubOptions {
 
 const INSTRUCTIONS = 2000;
 
+/** Whether two declarations of a server run the same, apart from `enabled`. */
+const sameServer = (name: string, a: McpServerConfig, b: McpServerConfig) =>
+  serverHash(name, { ...a, enabled: undefined }) === serverHash(name, { ...b, enabled: undefined });
+
 /**
  * The MCP servers of one process. Starts them in parallel; a server that fails never fails the others. Its
  * `list()`/`get()` serve the tools of every server that has connected (the last good list through a disconnect)
  * as deferred tools for `AgentOptions.deferred`. Share one hub between an agent, its forks and its sub-agents.
  */
 export class McpHub implements DeferredTools {
-  private readonly servers = new Map<string, Connection>();
+  private servers = new Map<string, Connection>();
   private readonly listeners = new Set<() => void>();
-  private readonly declared = new Set<string>();
+  /** The tools given out by directTools(), with the server each was taken from. */
+  private readonly declared = new Map<string, Connection>();
   private toolMap = new Map<string, McpTool>();
   private dirty = true;
   private started?: Promise<void>;
@@ -66,21 +71,48 @@ export class McpHub implements DeferredTools {
     servers: Record<string, McpServerConfig>,
     private readonly opts: McpHubOptions = {},
   ) {
-    for (const [name, config] of Object.entries(servers)) {
-      const scope = opts.scopes?.[name] ?? "user";
-      const conn = new Connection(name, config, {
-        scope,
-        cwd: opts.cwd,
-        client: opts.client ?? { name: "pure-agent", version: "0.1.0" },
-        changed: () => this.changed(),
-      });
-      const problems = checkServer(name, config);
-      if (problems.length) {
-        conn.state = "failed";
-        conn.error = problems.join("; ");
-      }
-      this.servers.set(name, conn);
+    for (const [name, config] of Object.entries(servers)) this.servers.set(name, this.connection(name, config, opts.scopes?.[name]));
+  }
+
+  private connection(name: string, config: McpServerConfig, scope: McpScope = "user"): Connection {
+    const { cwd, client = { name: "pure-agent", version: "0.1.0" } } = this.opts;
+    const conn = new Connection(name, config, { scope, cwd, client, changed: () => this.changed() });
+    const problems = checkServer(name, config);
+    if (problems.length) {
+      conn.state = "failed";
+      conn.error = problems.join("; ");
     }
+    return conn;
+  }
+
+  /**
+   * Go by these declarations instead. A server that is not among them, is turned off or is declared otherwise than before
+   * is closed; one that is new, turned on or declared otherwise connects, after the one it replaces has ended. The others
+   * stay as they are. The tools are right at once. `closed` has the names of the closed servers; `done` resolves when
+   * every server has closed, connected or failed, and never rejects.
+   */
+  replace(servers: Record<string, McpServerConfig>, scopes: Record<string, McpScope> = {}): { closed: string[]; done: Promise<void> } {
+    const before = this.servers;
+    const fresh: Connection[] = [];
+    this.servers = new Map();
+    for (const [name, config] of Object.entries(servers)) {
+      const old = before.get(name);
+      const scope = scopes[name] ?? "user";
+      const same = old?.scope === scope && (old.state === "disabled") === (config.enabled === false) && sameServer(name, old.config, config);
+      const conn = same ? old : this.connection(name, config, scope);
+      this.servers.set(name, conn);
+      if (!same) fresh.push(conn);
+    }
+    const gone = [...before.values()].filter((s) => this.servers.get(s.name) !== s);
+    const closing = new Map(gone.map((s) => [s.name, s.close()]));
+    this.changed();
+    const starting = fresh
+      .filter((s) => s.state === "connecting")
+      .map(async (s) => {
+        await closing.get(s.name);
+        await s.connect();
+      });
+    return { closed: gone.map((s) => s.name), done: Promise.allSettled([...closing.values(), ...starting]).then(() => {}) };
   }
 
   /** Connect every enabled server, in parallel. Resolves when all have connected or failed; never rejects. */
@@ -99,7 +131,7 @@ export class McpHub implements DeferredTools {
   /** The deferred tools: every listed tool not declared through directTools(). */
   list(): readonly DeferredEntry[] {
     return [...this.tools().values()]
-      .filter((t) => !this.declared.has(t.name))
+      .filter((t) => this.declared.get(t.name) !== this.servers.get(t.server))
       .map((t) => ({ name: t.name, description: t.description, source: t.source }));
   }
 
@@ -119,18 +151,23 @@ export class McpHub implements DeferredTools {
   /**
    * The tools of servers with `exposure: "direct"` that are listed now, to declare to the model (AgentOptions.tools).
    * Call it once, before the first request: a direct server that connects later is served as deferred instead.
-   * A declared tool whose server drops it answers that it is unavailable.
+   * A declared tool whose server drops it, or was replaced, answers that it is unavailable.
    */
   directTools(): McpTool[] {
     const out = [...this.tools().values()].filter((t) => this.servers.get(t.server)?.config.exposure === "direct");
-    for (const t of out) this.declared.add(t.name);
-    return out.map((t) => ({ ...t, run: (input, ctx) => (this.get(t.name) ?? unavailable(t)).run(input, ctx) }));
+    return out.map((t) => {
+      const from = this.servers.get(t.server)!;
+      this.declared.set(t.name, from);
+      // A server in its place may be another program, with another `autoApprove`: its tools are served as deferred.
+      const now = () => (this.servers.get(t.server) === from && this.get(t.name)) || unavailable(t);
+      return { ...t, run: (input, ctx) => now().run(input, ctx) };
+    });
   }
 
   status(): McpServerStatus[] {
     return [...this.servers.values()].map((s) => ({
       name: s.name,
-      scope: this.opts.scopes?.[s.name] ?? "user",
+      scope: s.scope,
       state: s.state,
       transport: s.transport,
       tools: s.tools.length,

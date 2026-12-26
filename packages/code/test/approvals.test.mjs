@@ -42,6 +42,18 @@ describe("approvals", () => {
     assert.deepEqual(after("plan"), [[deny("s"), deny("w"), deny("p")], []]);
   });
 
+  test("the tools of a server that was closed or changed: no lasting yes counts for them, and their waiting calls are refused", () => {
+    const { a, sent } = setup([fetch("1"), shell("s", "ls")]);
+    a.answer("1", { allow: true, always: true });
+    assert.equal(gate(a, fetch("2")), true);
+    a.ask({ ...fetch("3"), name: "mcp__web__other" });
+    a.ask({ ...fetch("4"), name: "mcp__web2__fetch" });
+    a.forgetTools("mcp__web__");
+    assert.equal(gate(a, fetch("5")), "ask");
+    assert.deepEqual([a.waits("3"), a.waits("4"), a.waits("s")], [false, true, true]);
+    assert.deepEqual([sent.at(-1).id, sent.at(-1).allow], ["3", false]);
+  });
+
   test("always, a command: its prefix from then on, for the calls that wait too, whoever made them", () => {
     const { a, sent } = setup([
       shell("1", "git diff --stat"),
