@@ -12,6 +12,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - `findProgram` and `resolveProgram`: the program that a name stands for on PATH. `pathOnlyEnv`: an environment in which
   Windows looks names up on PATH only.
 - `subagent_start` events have a `role`: the name of the tool that `asTool()` made.
+- `asTool()` takes a `count`, which numbers the runs of several tools that share a name.
 - `AgentOptions.background`: work that goes on beside the agent's turns, such as workers in other processes. Its
   reports reach the model as notices, and a run whose model has ended its turn waits for the next one, or for a
   steer, while any of it is going. A run that ends for another reason stops the work; its result
@@ -54,6 +55,9 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - A command that prints without end no longer crashes the process. `LocalExecutor` keeps the first and last five million
   characters of each output, and `ExecResult.printed` says how many there were. The `tool_output` events of one call stop after
   a million characters.
+- A command that leaves a process in the background (`server &`) returns once it has ended and its output has been quiet for 1.5
+  seconds, or 10 seconds after its end, or at its timeout if that comes first. The process goes on, and no longer ends at its
+  next line of output: that is read and dropped while this process runs. An interrupt before that closes its output.
 - `edit` in a file that mixes CRLF and LF: a snippet matches whichever ending its lines have, each replaced line keeps
   its own, and an added line ends as the one before it. Before, a snippet from an LF part was not found, or came back
   with CRLF. `edit` no longer changes line endings: new text sent with CRLF gets the file's, and an edit that would
