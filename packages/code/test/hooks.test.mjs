@@ -107,7 +107,17 @@ describe("approval", () => {
     const repo = tmp();
     const project = path.join(repo, "app");
     fs.mkdirSync(path.join(repo, ".git"));
-    for (const f of ["a.sh", "b.sh", "guard.js", "my dir/c d.sh", ".claude/hooks/guard.sh", "tools/index.mjs", "hooks/mod.py", "..odd.sh"])
+    for (const f of [
+      "a.sh",
+      "b.sh",
+      "tool.exe",
+      "guard.js",
+      "my dir/c d.sh",
+      ".claude/hooks/guard.sh",
+      "tools/index.mjs",
+      "hooks/mod.py",
+      "..odd.sh",
+    ])
       write(path.join(project, f), "x");
     write(path.join(project, "lib", "package.json"), { main: "go" });
     write(path.join(project, "lib", "go.js"), "x");
@@ -136,6 +146,7 @@ describe("approval", () => {
       ["sh my\\ dir/c\\ d.sh", ["my dir/c d.sh"]],
       [["sh", "my dir/c d.sh"], ["my dir/c d.sh"]],
       ["node ./guard", ["guard.js"]],
+      [["./tool"], ["tool.exe"]],
       ["node --require=./guard.js -e 0", ["guard.js"]],
       ["node -r./guard.js -e 0", ["guard.js"]],
       ["node tools", ["tools/index.mjs"]],
