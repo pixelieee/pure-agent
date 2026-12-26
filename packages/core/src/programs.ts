@@ -81,26 +81,33 @@ function searchDirs(env: Record<string, string | undefined>, win: boolean): stri
 /** Whether `command` says where the program is, instead of only naming it. */
 const isPath = (command: string, win: boolean) => (win ? /[\\/:]/ : /\//).test(command);
 
-/**
- * Every program `command` can stand for, as absolute paths, best first. A name is looked up on PATH only; a path
- * (`./server`, `C:\tools\x`) starts from `cwd`. On Windows the usual extensions are tried when it has none.
- */
-export function findPrograms(command: string, options: ProgramOptions = {}): string[] {
+function* search(command: string, options: ProgramOptions): Generator<string> {
   const { env = process.env, platform = process.platform, scripts = false } = options;
   const win = platform === "win32";
   const exists = options.exists ?? (win ? isFile : isExecutable);
   const p = win ? path.win32 : path.posix;
-  if (!command) return [];
+  if (!command) return;
   const bases = isPath(command, win) ? [p.resolve(options.cwd ?? process.cwd(), command)] : searchDirs(env, win).map((dir) => p.join(dir, command));
-  if (!win) return bases.filter(exists);
+  if (!win) {
+    for (const base of bases) if (exists(base)) yield base;
+    return;
+  }
   const extensions = scripts ? (envVar(env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean) : [".com", ".exe"];
-  const hasExtension = p.basename(command).includes(".");
-  const found = bases.flatMap((base) => [...(hasExtension ? [""] : []), ...extensions].map((ext) => base + ext)).filter(exists);
-  return scripts && !hasExtension ? [...found, ...bases.filter(exists)] : found;
+  const own = p.extname(command).toLowerCase();
+  // npm puts a script for sh, `my.tool`, beside `my.tool.cmd`: with scripts, a name goes as it is only by an extension of Windows'.
+  const asIs = scripts ? extensions.some((ext) => ext.toLowerCase() === own) : own !== "";
+  for (const base of bases) for (const ext of asIs ? ["", ...extensions] : extensions) if (exists(base + ext)) yield base + ext;
+  if (scripts && !asIs) for (const base of bases) if (exists(base)) yield base;
 }
 
-/** The first of findPrograms(), or undefined when there is none. */
-export const findProgram = (command: string, options?: ProgramOptions): string | undefined => findPrograms(command, options)[0];
+/**
+ * Every program `command` can stand for, as absolute paths, best first. A name is looked up on PATH only; a path
+ * (`./server`, `C:\tools\x`) starts from `cwd`. On Windows the usual extensions are tried when it has none.
+ */
+export const findPrograms = (command: string, options: ProgramOptions = {}): string[] => [...search(command, options)];
+
+/** The first of findPrograms(), or undefined when there is none. Looks no further: a drive later in PATH may be gone. */
+export const findProgram = (command: string, options: ProgramOptions = {}): string | undefined => search(command, options).next().value ?? undefined;
 
 /**
  * What to hand to spawn() for `command`: the absolute path of the program it names. A path that leads nowhere comes

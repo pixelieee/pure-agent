@@ -146,7 +146,8 @@ const shellAt = (p: string): Shell => ({ path: p, name: isPowerShell(p) ? "Power
 /**
  * The shell for this machine, found as pi finds it. POSIX: /bin/bash. Windows: Git for Windows' bash in
  * Program Files, then a bash.exe on PATH (MSYS2, Cygwin), then Windows PowerShell. The WSL launcher
- * (System32\bash.exe) is skipped: it runs Linux, where the working directory has another path.
+ * (System32\bash.exe, or WindowsApps\bash.exe from the Microsoft Store) is skipped: it runs Linux, where the working
+ * directory has another path.
  */
 export function findShell(
   env: NodeJS.ProcessEnv = process.env,
@@ -165,7 +166,7 @@ export function findShell(
   const winRoot = rawWinRoot && path.win32.normalize(rawWinRoot).replace(/\\+$/, "").toLowerCase();
   const wsl = (p: string) => {
     const norm = path.win32.normalize(p).toLowerCase();
-    if (/\\windows\\(system32|sysnative)\\bash\.exe$/.test(norm)) return true;
+    if (/\\(windows\\(system32|sysnative)|microsoft\\windowsapps)\\bash\.exe$/.test(norm)) return true;
     return !!winRoot && (norm === `${winRoot}\\system32\\bash.exe` || norm === `${winRoot}\\sysnative\\bash.exe`);
   };
   const foundInstalled = installed.find((p) => exists(p));

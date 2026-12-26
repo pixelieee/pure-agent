@@ -102,6 +102,8 @@ describe("starting a stdio server", () => {
     const l = launch("./outer.mjs", ["x"], env, cwd);
     assert.deepEqual([l.command.toLowerCase(), l.args], [process.execPath.toLowerCase(), [inner, outer, "x"]]);
     assert.throws(() => launch("loop", [], env, cwd), /too many scripts/);
+    fs.writeFileSync(inner, "#!/usr/bin/env no-such-program\n");
+    assert.throws(() => launch("inner", [], env, cwd), /the script .*inner needs "no-such-program", which is not on PATH/);
   });
 
   test("Windows: a .cmd file needs the path of cmd.exe", { skip: !IS_WINDOWS }, () => {

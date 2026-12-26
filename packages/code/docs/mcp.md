@@ -33,7 +33,7 @@ the project can only turn it off (`"enabled": false`) or change its `exposure`.
 
 | Field | Meaning |
 |---|---|
-| `command`, `args`, `env`, `cwd` | A stdio server: the program pure starts, in the project directory unless `cwd` says otherwise. A name (`npx`) is looked up on PATH only; a program in that directory needs its path (`./server`) |
+| `command`, `args`, `env`, `cwd` | A stdio server: the program pure starts, in the project directory unless `cwd` says otherwise. A name (`npx`) is looked up on PATH only; a program in that directory needs its path (`./server`). On Windows this also holds for what `cmd` or an npm script in the server starts |
 | `url`, `headers` | A streamable HTTP server. `headers` are read from your own files only; a project's are ignored |
 | `type` | `stdio` or `http`, optional. SSE servers are not supported |
 | `enabled` | `false` declares the server without starting it |

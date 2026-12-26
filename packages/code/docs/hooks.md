@@ -49,7 +49,7 @@ Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pu
 | `name` | Shown when the hook fails or refuses |
 
 Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` set to it. Programs are looked up on
-PATH only, also by `cmd` on Windows: write `./tool` (`.\tool` in `cmd`) for one in the project directory.
+PATH only, also by `cmd` and in npm scripts on Windows: write `./tool` (`.\tool` in `cmd`) for one in the project directory.
 
 ## Events
 

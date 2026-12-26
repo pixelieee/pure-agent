@@ -45,6 +45,25 @@ describe("findProgram", () => {
     assert.equal(win("npx", ["C:\\one\\npx"]), undefined);
   });
 
+  test("Windows, with `scripts`: a dot in a name is no extension, as in what npm writes for `my.tool`", () => {
+    const files = ["C:\\one\\my.tool", "C:\\one\\my.tool.CMD", "C:\\one\\x.cmd"];
+    assert.equal(win("my.tool", files, { scripts: true }), "C:\\one\\my.tool.CMD");
+    assert.equal(win("my.tool", files.slice(0, 1), { scripts: true }), "C:\\one\\my.tool");
+    assert.equal(win("x.cmd", files, { scripts: true }), "C:\\one\\x.cmd");
+  });
+
+  test("the search ends at the first match", () => {
+    for (const [platform, first, PATH] of [
+      ["win32", "C:\\one\\git.exe", "C:\\one;Z:\\gone"],
+      ["linux", "/one/git", "/one:/gone"],
+    ]) {
+      const asked = [];
+      const exists = (p) => (asked.push(p), p === first);
+      assert.equal(findProgram("git", { platform, env: { PATH }, exists }), first);
+      assert.ok(!asked.some((p) => p.includes("gone")), platform);
+    }
+  });
+
   test("a path starts from cwd; resolveProgram() leaves one that leads nowhere as it is", () => {
     assert.equal(win("./tool", ["C:\\work\\tool.exe"]), "C:\\work\\tool.exe");
     assert.equal(win("sub\\tool.cmd", ["C:\\work\\sub\\tool.cmd"]), "C:\\work\\sub\\tool.cmd");
