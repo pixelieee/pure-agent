@@ -33,7 +33,7 @@ export interface ProviderSetup {
   builtin: boolean;
   /** For a new provider: the format picked. */
   api?: CustomProvider["api"];
-  /** Left out: keep the current one. */
+  /** Left out: keep the current one. "", for openai: its official API. */
   baseURL?: string;
   /** Left out: keep the current one (or none). */
   key?: string;
@@ -138,7 +138,7 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
   // Read for a session-only edit too: a key typed now must not land in a variable that a saved provider uses.
   const savedProviders = !r.builtin ? readConfig(userConfigFile(home)).providers : undefined;
   if (r.builtin) {
-    if (r.baseURL) vars.OPENAI_BASE_URL = r.baseURL;
+    if (r.baseURL !== undefined) vars.OPENAI_BASE_URL = r.baseURL;
     if (r.key) vars.OPENAI_API_KEY = r.key;
     own = ["OPENAI_BASE_URL", KEY_VARS.openai];
   } else {
