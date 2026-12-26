@@ -65,7 +65,6 @@ import type { ProviderSetup } from "../../config/configure-provider.js";
 import { envHelp } from "../../config/credentials.js";
 import { thinkingView } from "../../config/settings.js";
 import { Approvals } from "../approvals.js";
-import { taskIn } from "../permission-mode.js";
 import { BtwPanel, type SideAnswer } from "./btw-panel.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
 import { type FormHost, ProviderForm, type ProviderChoice } from "./provider-form.js";
@@ -417,7 +416,7 @@ export class Interactive {
     }
     let run: Run;
     try {
-      run = this.host.start(taskIn(this.mode, text));
+      run = this.host.start(this.approvals.task(text));
     } catch (err) {
       return this.transcript.error(this.host.describeError(err));
     }

@@ -52,7 +52,11 @@ describe("approvals", () => {
     );
     assert.equal(typeof gate(a, shell("3", "ls", { reason: "a hook" })), "object");
     assert.equal(typeof gate(a, { ...fetch("4"), input: { command: "ls" } }), "object");
-    assert.equal(typeof gate(new Approvals(() => {}, true, "plan"), shell("5", "ls")), "object", "no command at all without the check");
+    const none = new Approvals(() => {}, true, "plan");
+    assert.equal(typeof gate(none, shell("5", "ls")), "object", "no command at all without the check");
+    assert.match(a.task("go")[1].text, /except those that only read files/);
+    assert.match(none.task("go")[1].text, /Edits and commands are denied/, "and the model is told so");
+    assert.equal(setup().a.task("go"), "go");
   });
 
   test("always, a command: its prefix from then on, for the calls that wait too, whoever made them", () => {

@@ -26,7 +26,7 @@ describe("session store", () => {
     const store = new SessionStore(tmp(), tmp());
     const picture = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } };
     const note = { type: "text", text: '<notice source="reply">\nYou already replied\n</notice>' };
-    const log = [user([picture, ...[taskIn("plan", [])].flat()]), answer("a cat")];
+    const log = [user([picture, ...taskIn("plan", [], true), ...taskIn("plan", [], false)]), answer("a cat")];
     store.save("aaaaaaaa", log, "m", 1);
     assert.equal(store.meta("aaaaaaaa").title, "[image]");
     log.push(user([note, picture, { type: "text", text: "whose  cat?" }]), answer("yours"));

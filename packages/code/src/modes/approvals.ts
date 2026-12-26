@@ -1,8 +1,8 @@
 // The approvals of one front end: its permission mode, the "always" rules the user has given it, and the calls that wait
 // for an answer. The TUI and --rpc both decide by this, for the agent's own calls, its sub-agents' and its workers'.
-import type { Envelope, Input, Permission, ToolCall } from "@pure-agent/core";
+import type { Content, Envelope, Input, Permission, ToolCall } from "@pure-agent/core";
 import { type Always, alwaysOf, type ApprovalAnswer, type CommandRule, commandRules, type Mode, rulesAllow } from "@pure-agent/tui";
-import { decide } from "./permission-mode.js";
+import { decide, taskIn } from "./permission-mode.js";
 
 /** What the model gets for a call that the user refused with a reason: the reason alone would not say that it never ran. */
 const refusal = (reason: string): string => `The user refused this call, so it did not run. Their reason: ${reason}`;
@@ -57,6 +57,11 @@ export class Approvals {
   set mode(mode: Mode) {
     this.#mode = mode;
     this.onMode?.(mode);
+  }
+
+  /** A task as the model gets it in this mode: what its note says of commands is what the gate does. */
+  task(content: Content): Content {
+    return taskIn(this.#mode, content, this.onlyReads !== undefined);
   }
 
   /**

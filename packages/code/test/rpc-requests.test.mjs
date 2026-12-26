@@ -304,9 +304,29 @@ describe("--rpc requests", () => {
       assert.deepEqual([asked, result.isError], [false, true]);
       assert.match(result.output, /^plan mode: propose the change instead/);
     }
-    assert.match(JSON.stringify(bodies.at(-1).messages), /Plan mode is on/);
+    assert.match(JSON.stringify(bodies.at(-1).messages), /Plan mode is on: .* except those that only read files/);
     await c.close();
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, "config.json"), "utf8")), { mode: "auto" });
+  });
+
+  test("plan mode with a hook for `read` but not for `shell`: no command runs, and the model is told so", async () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const hooks = { PreToolUse: [{ matcher: "Read", hooks: [{ type: "command", command: ["node", "--version"] }] }] };
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ hooks }));
+    const bodies = [];
+    api.reply = (body) => (
+      bodies.push(body), bodies.length === 1 ? { tool: { id: "t1", name: "shell", input: { command: "ls" } } } : { text: "done" }
+    );
+    const c = await client(["-C", cwd], { PURE_HOME: home });
+    await c.ask({ type: "set", mode: "plan" });
+    c.send({ type: "prompt", content: "go" });
+    const { isError, output } = await c.event("tool_result");
+    assert.deepEqual([isError, output], [true, "plan mode: propose the change instead"]);
+    await c.event("done");
+    const sent = JSON.stringify(bodies[0].messages);
+    assert.match(sent, /Edits and commands are denied until the user leaves plan mode/);
+    assert.doesNotMatch(sent, /only read files/);
+    await c.close();
   });
 
   test("modes: after --yolo, a mode that is set protects the protected paths again (#258)", async () => {

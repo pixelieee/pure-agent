@@ -2,7 +2,7 @@
 // in plan mode. The TUI (Shift+Tab) and --rpc (`set`) both decide by this.
 import type { Content, Permission } from "@pure-agent/core";
 import { MODES, type Mode } from "@pure-agent/tui";
-import { PLAN_NOTE } from "../common/blocks.js";
+import { PLAN_NOTE, PLAN_NOTE_READS } from "../common/blocks.js";
 
 /** The modes that --rpc offers: yolo takes the --yolo flag. */
 export const SAFE_MODES = MODES.filter((m) => m !== "yolo");
@@ -23,8 +23,11 @@ export function decide(mode: Mode, permission: Permission, hookAsk?: string, onl
   return mode === "auto" || mode === "yolo" || (mode === "accept-edits" && permission === "write") ? true : "ask";
 }
 
-/** A task as the model gets it: in plan mode, with a note that says so. */
-export const taskIn = (mode: Mode, content: Content): Content =>
+/** A task as the model gets it: in plan mode, with a note that says so. `readsRun`: plan mode runs the commands that only read. */
+export const taskIn = (mode: Mode, content: Content, readsRun: boolean): Content =>
   mode === "plan"
-    ? [...(typeof content === "string" ? [{ type: "text" as const, text: content }] : content), { type: "text", text: PLAN_NOTE }]
+    ? [
+        ...(typeof content === "string" ? [{ type: "text" as const, text: content }] : content),
+        { type: "text", text: readsRun ? PLAN_NOTE_READS : PLAN_NOTE },
+      ]
     : content;

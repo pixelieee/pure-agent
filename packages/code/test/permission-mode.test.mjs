@@ -29,11 +29,14 @@ describe("permission modes", () => {
   });
 
   test("only plan mode adds to the task; yolo is not among the modes a client may set", () => {
-    assert.equal(taskIn("auto", "go"), "go");
-    assert.deepEqual(
-      taskIn("plan", "go").map((b) => b.text.slice(0, 16)),
-      ["go", "(Plan mode is on"],
-    );
+    assert.equal(taskIn("auto", "go", true), "go");
+    const note = (readsRun) => {
+      const [task, { text }] = taskIn("plan", "go", readsRun);
+      assert.equal(task.text, "go");
+      return text;
+    };
+    assert.match(note(true), /^\(Plan mode is on: .* except those that only read files in the working directory: ls, cat,/);
+    assert.match(note(false), /^\(Plan mode is on: .* Edits and commands are denied until the user leaves plan mode\.\)$/);
     assert.deepEqual(SAFE_MODES, ["ask", "accept-edits", "plan", "auto"]);
   });
 });
