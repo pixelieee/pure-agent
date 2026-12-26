@@ -130,6 +130,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `ANTHROPIC_CUSTOM_HEADERS` applies to Anthropic only, not to a provider of your own with `"api": "anthropic"`.
 - A saved provider that can't be used, as its key is not set or its name is unknown, is said so at the start. `/status` says
   `settings` when the saved provider was chosen, not `PURE_PROVIDER`.
+- Each warning about a settings file, a skill or an MCP server is one line, whatever names it quotes.
 - One bad entry in `providers` no longer takes the others with it, and the warning says what is wrong with it. pure does not
   start with a model of such a provider (`-m corp/c1`), instead of sending it to another one.
 - A project whose `provider` is not the one you saved is named at the start.
