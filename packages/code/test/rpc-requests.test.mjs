@@ -488,6 +488,31 @@ describe("--rpc requests", () => {
     }
   });
 
+  test("--checklist: the model gets the tool, no approval is asked, and sub-agents and other modes do without", async () => {
+    const steps = [
+      { text: "look", status: "done" },
+      { text: "fix", status: "active" },
+    ];
+    const bodies = [];
+    api.reply = (body) => {
+      bodies.push(body);
+      return toolThenDone({ id: "t1", name: "checklist", input: { steps } })(body);
+    };
+    const c = await client(["-C", tmp(), "--checklist"]);
+    assert.ok(c.ready.tools.includes("checklist"));
+    await c.run("go");
+    assert.deepEqual(c.seen.find((l) => l.event?.type === "tool_call").event.input, { steps });
+    assert.equal(c.seen.find((l) => l.event?.type === "tool_result").event.output, "Shown. 1 of 2 left.");
+    assert.ok(!c.seen.some((l) => l.event?.type === "approval_request"));
+    await c.close();
+    const plain = await client(["-C", tmp()]);
+    assert.ok(!plain.ready.tools.includes("checklist"));
+    await plain.close();
+    const p = start(["--checklist", "go"]);
+    assert.equal(await p.exited, 2);
+    assert.match(p.stderr(), /--checklist needs --rpc/);
+  });
+
   test("aside with steer: an answer that comes late starts a task, but not after a stop or in another conversation (#262)", async () => {
     const [asked, tasks] = [[], []];
     let held;

@@ -110,6 +110,7 @@ flag they are (the [preset](configuration.md#presets) is `code` unless set):
 | `read`, `write`, `edit`, `shell` | Always (`--tools` chooses others) | `packages/core/src/tools/` |
 | `agent` | The `code` preset, and `--tools` is not given | `packages/code/src/session/agents.ts` |
 | `ask_user` | The `code` preset, `--tools` is not given, and someone can answer: a terminal on both ends (the TUI, `--plain`, a one-shot run in a terminal) or `--rpc` | `packages/code/src/session/ask-user.ts` |
+| `checklist` | `--rpc --checklist`, with the `code` preset and without `--tools` | `packages/code/src/session/checklist.ts` |
 | `skill` | A skill the model may load exists | `packages/core/src/skills.ts` |
 | `tool_search`, `tool_call` | The `code` preset, `--tools` is not given, and an MCP server is configured | `packages/core/src/deferred.ts` |
 | `structured_output` | `--json-schema` was given | `packages/core/src/agent.ts` |

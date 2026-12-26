@@ -41,6 +41,7 @@ import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
 import { loadSkills } from "./config/skills.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents } from "./session/agents.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
+import { checklistTool } from "./session/checklist.js";
 import { pureHome } from "./config/paths.js";
 import { selectProvider } from "./config/providers.js";
 import { loadConfig, parseProviders } from "./config/settings.js";
@@ -167,6 +168,7 @@ if (opt.session && fs.existsSync(opt.session)) {
 
 // Sessions are saved under ~/.pure/sessions/<project>/ unless --session names a file or --no-session is given.
 if (opt["no-session"] && opt.session) fail("--no-session and --session <file> don't go together");
+if (opt.checklist && mode !== "rpc") fail("--checklist needs --rpc: only a client can show the list");
 if (opt.save && (opt["no-session"] || opt.session)) fail(`--save and ${opt.session ? "--session <file>" : "--no-session"} don't go together`);
 const store = new SessionStore(pureHome(), path.resolve(opt.cwd ?? "."));
 /** A saved session to continue (-c, --resume), drawn once by the TUI. */
@@ -387,6 +389,7 @@ try {
                   ),
                 ]),
             ...(canAsk ? [askUserTool] : []),
+            ...(opt.checklist ? [checklistTool] : []),
           ]
         : tools,
       cwd: opt.cwd,
