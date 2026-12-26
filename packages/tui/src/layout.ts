@@ -58,6 +58,38 @@ export function wrap(line: string, width: number, apart = false): string[] {
   return rows;
 }
 
+/**
+ * Rows that `breakLine` made of a line's plain text, with the styles of `line` on them again. They may lack the white space
+ * where the line was broken. Styles carry over as in `wrap`; other escape sequences are left out.
+ */
+export function restyle(line: string, breakLine: (plain: string) => string[]): string[] {
+  const parts = tokens(line);
+  const plain = parts.filter((t) => !t.esc).map((t) => t.text);
+  const open = new Map<string, string>();
+  let at = 0;
+  return breakLine(plain.join("")).map((row) => {
+    let out = Array.from(open.values(), (codes) => `\x1b[${codes}m`).join("");
+    let rest = row;
+    while (rest && at < parts.length) {
+      const t = parts[at++];
+      if (t.esc && SGR.test(t.text)) {
+        out += t.text;
+        follow(open, t.text);
+      } else if (!t.esc && rest.startsWith(t.text)) {
+        out += t.text;
+        rest = rest.slice(t.text.length);
+      }
+    }
+    // What closes a style right after the row belongs to it.
+    for (; parts[at]?.esc; at++)
+      if (SGR.test(parts[at].text)) {
+        out += parts[at].text;
+        follow(open, parts[at].text);
+      }
+    return open.size ? out + "\x1b[0m" : out;
+  });
+}
+
 /** `left` and `right` on one row of `width` cells; `right` is dropped before `left` is cut. */
 export function spread(left: string, right: string, width: number): string {
   const gap = width - stringWidth(left) - stringWidth(right);

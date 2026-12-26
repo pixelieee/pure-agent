@@ -57,6 +57,7 @@ import {
   type TerminalOptions,
   type ThinkingView,
   wordWrap,
+  restyle,
   wrap,
 } from "@pure-agent/tui";
 import { findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
@@ -607,9 +608,9 @@ export class Interactive {
 
   /** A printed line of a command, indented and word-wrapped with its own indent kept on every row. */
   private commandRows(line: string): string[] {
-    if (line.includes("\x1b")) return [`  ${line}`];
     const indent = " ".repeat(2 + (line.length - line.trimStart().length));
     const [text, width] = [line.trimStart(), Math.max(20, this.width - indent.length)];
+    if (line.includes("\x1b")) return restyle(text, (plain) => wordWrap(plain, width)).map((r) => indent + r);
     // Characters that a terminal may draw apart, and so wider than the words are counted: no row may run past the edge.
     const apart = stringWidth(text, true) !== stringWidth(text);
     return (apart ? wrap(text, width, true) : wordWrap(text, width)).map((r) => indent + r);
