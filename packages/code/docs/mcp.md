@@ -97,7 +97,7 @@ agent files without `tools:` get the same ones as the main agent.
 | | |
 |---|---|
 | `/mcp` | The servers: state, tool count, errors, and which wait for approval, each of those with its whole declaration as `.mcp.json` has it and the directory it runs in (`cwd`). Characters that show nothing are written out (`\u200b`). In an error, marks such as `<args[1]>` stand for values of the declaration |
-| `/mcp approve` | Approve the waiting servers that `/mcp` listed and start them. If one was not listed yet, it lists them and approves none; if `.mcp.json` has changed since pure read it, it approves none: `/mcp reload` first. Over [`--rpc`](json-and-rpc.md#requests): `mcp`, `approve_mcp`, `reconnect_mcp`, `reload_mcp` |
+| `/mcp approve` | Approve the waiting servers that `/mcp` listed and start them. If one was not listed yet, it lists them and approves none; if `.mcp.json` has changed since pure read it, it approves none: `/mcp reload` first. Over [`--rpc`](json-and-rpc.md#requests): `mcp`, `approve_mcp`, `revoke_mcp` (takes an approval back), `reconnect_mcp`, `reload_mcp` |
 | `/mcp reconnect <name>` | Connect a server again, at once also when it has just failed; or start one that you approved in another pure |
 | `/mcp reload` | Read the files again ([above](#changing-servers-while-pure-runs)) |
 | `--mcp-config <file>` | Also start the servers in this file |

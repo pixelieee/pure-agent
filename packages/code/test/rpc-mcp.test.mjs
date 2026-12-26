@@ -54,6 +54,25 @@ describe("--rpc reload_mcp", () => {
     await c.close();
   });
 
+  test("an approval that is taken back closes the server, now and at later starts, also with --trust-project-mcp", async () => {
+    const { cwd, env, theirs } = place();
+    declare(theirs, { fx: server });
+    for (const [args, before] of [
+      [[], "pending"],
+      [["--trust-project-mcp"], "connecting"],
+      [[], "pending"],
+    ]) {
+      const c = await client(["-C", cwd, ...args], env);
+      const { id, state } = row(await c.ask({ type: "mcp" }), "fx");
+      assert.equal(state === "ready" ? "connecting" : state, before);
+      if (before === "pending") await c.ask({ type: "approve_mcp", ids: [id] });
+      const back = row(await c.ask({ type: "revoke_mcp", ids: [id] }), "fx");
+      assert.deepEqual([back.state, back.tools], ["pending", []]);
+      assert.match((await c.ask({ type: "reconnect_mcp", name: "fx" })).message, /waits for approval/);
+      await c.close();
+    }
+  });
+
   test('an "always" for a tool does not go over to the server that takes the place of its own', async () => {
     const { cwd, env, mine } = place();
     declare(mine, { fx: server });

@@ -136,6 +136,8 @@ describe("--rpc hooks", () => {
     fs.writeFileSync(file, settings());
     assert.equal((await approve(again)).hooks[1].status, "runs");
     assert.equal(await ran(), true);
+    assert.equal((await c.ask({ type: "revoke_hooks", ids: [again] })).hooks[1].status, "pending");
+    assert.equal(await ran(), false);
     for (const ids of [undefined, [], "x", [1]]) assert.match((await c.ask({ type: "approve_hooks", ids })).message, /needs a list "ids"/);
     await c.close();
   });

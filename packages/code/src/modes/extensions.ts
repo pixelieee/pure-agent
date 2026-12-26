@@ -68,8 +68,13 @@ export function serverRow(mcp: ModeContext["mcp"], def: McpDef) {
  * gone, turned off or declared otherwise has none, and the model hears of it before its next turn. Resolves when each server
  * has closed, connected or failed; never rejects.
  */
-export function reloadMcp({ mcp, forgetTools }: Pick<ModeContext, "mcp" | "forgetTools">): Promise<void> {
-  mcp.set.replace(mcp.load());
+export function reloadMcp(ctx: Pick<ModeContext, "mcp" | "forgetTools">): Promise<void> {
+  ctx.mcp.set.replace(ctx.mcp.load());
+  return applyMcp(ctx);
+}
+
+/** Close the servers that are not to run by what is declared and approved now, and start those that are; see reloadMcp. */
+export function applyMcp({ mcp, forgetTools }: Pick<ModeContext, "mcp" | "forgetTools">): Promise<void> {
   const { servers, scopes } = hubServers(mcp.set);
   const { closed, done } = mcp.hub.replace(servers, scopes);
   for (const name of closed) forgetTools(toolPrefix(name));

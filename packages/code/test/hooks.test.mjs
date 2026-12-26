@@ -105,6 +105,31 @@ describe("approval", () => {
     assert.equal(trusted.status(defs[0]), "runs");
   });
 
+  test("revoke() takes an approval back, also one of --trust-hooks; what is edited later waits then", () => {
+    const [home, project] = [tmp(), tmp()];
+    const hooks = (...commands) => ({ Stop: [{ hooks: commands.map((command) => ({ type: "command", command })) }] });
+    write(path.join(project, "a.sh"), "one");
+    const defs = parseHooks(hooks("sh a.sh", "exit 0"), "project", "p", () => {});
+    const approvals = new HookApprovals(path.join(home, "a.json"));
+    const set = hookSet(defs, { home, projectDir: project, approvals });
+    const states = (s) => defs.map((d) => s.status(d));
+    approvals.approve(
+      project,
+      defs.map((d) => set.id(d)),
+    );
+    approvals.approve("/another", ["x"]);
+    set.revoke([set.id(defs[1])]);
+    assert.deepEqual(states(set), ["runs", "pending"]);
+    assert.equal(approvals.has("/another", "x"), true);
+    assert.throws(() => set.revoke(["x"]), /not taken back: this is not, or no longer, here/);
+
+    const trusting = hookSet(defs, { home, projectDir: project, approvals: new HookApprovals(path.join(home, "b.json")), trustProject: true });
+    trusting.revoke([trusting.id(defs[1])]);
+    assert.deepEqual(states(trusting), ["runs", "pending"]);
+    write(path.join(project, "a.sh"), "two");
+    assert.deepEqual(states(trusting), ["pending", "pending"]);
+  });
+
   test("approve() takes the ids of what was shown, and refuses them all when one has changed since", () => {
     const [home, project] = [tmp(), tmp()];
     const file = path.join(project, ".pure", "config.json");

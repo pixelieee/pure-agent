@@ -181,11 +181,13 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"skills","reload":true}` | `skills` | Yes |
 | `{"type":"hooks"}` | `hooks` | Yes |
 | `{"type":"approve_hooks","ids":["5d41…"]}` | `hooks` | Yes |
+| `{"type":"revoke_hooks","ids":["5d41…"]}` | `hooks` | Yes |
 | `{"type":"mcp"}` | `mcp` | Yes |
 | `{"type":"reload_mcp"}` | `mcp` | Yes |
 | `{"type":"save_mcp","name":"docs","server":{"enabled":false},"version":"c41f…"}` | `mcp` | Yes |
 | `{"type":"remove_mcp","name":"docs","version":"c41f…"}` | `mcp` | Yes |
 | `{"type":"approve_mcp","ids":["9a0c…"]}` | `mcp` | Yes |
+| `{"type":"revoke_mcp","ids":["9a0c…"]}` | `mcp` | Yes |
 | `{"type":"reconnect_mcp","name":"docs"}` | `mcp` | Yes |
 
 ```json
@@ -359,6 +361,9 @@ same `req`. The events of a task, and its failure, do not.
   `hooks` again and show them again; after a change of `.pure/config.json`, pure has to start again first, and the `error` says so.
   Values come as the files have them, also with control characters and characters that show nothing or turn the direction of
   the text: a client has to make those visible.
+- **`revoke_hooks`.** Take approvals back: the project's hooks with these ids do not run any more, here and at later starts, until
+  they are approved again. It is how a client turns a project's hook off. After it, `--trust-hooks` holds only for the other
+  hooks as they are now: one that is edited later waits for approval.
 - **`mcp`.** The [MCP servers](mcp.md):
 
   ```json
@@ -398,6 +403,8 @@ same `req`. The events of a task, and its failure, do not.
 - **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
   same holds as for `approve_hooks`, with `.mcp.json` as the file, and `reload_mcp` reads it again after a change; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
   The reply comes when each has connected or failed, and other messages are read meanwhile.
+- **`revoke_mcp`.** The same for the project's servers, as `revoke_hooks`: they are closed, and `pending` again. The reply does not
+  wait for that.
 - **`reconnect_mcp`.** Connect one server again, at once also when it has just failed. The reply is `mcp` too, with the `error` when it failed; it is an `error` line for
   a server that is not there, is off or waits for approval.
 

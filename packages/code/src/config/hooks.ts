@@ -8,6 +8,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { commandHook, HOOK_EVENTS, type CommandHookSpec, type Hook, type HookEvent } from "@pure-agent/core";
+import { changeFile } from "../common/change-file.js";
 import { readText } from "../common/read-text.js";
 import { scriptsOf } from "./hook-scripts.js";
 
@@ -172,28 +173,60 @@ export function hookHash(def: HookDef, projectDir: string): string {
 export class HookApprovals {
   constructor(readonly file: string) {}
 
-  private read(): Record<string, string[]> {
+  has(projectDir: string, hash: string): boolean {
     try {
-      const data = JSON.parse(fs.readFileSync(this.file, "utf8")) as { projects?: unknown };
-      return isObject(data.projects) ? (data.projects as Record<string, string[]>) : {};
+      return approvedIn(projectsIn(readText(this.file)), projectDir).includes(hash);
     } catch {
-      return {};
+      return false;
     }
   }
 
-  has(projectDir: string, hash: string): boolean {
-    const list = this.read()[projectDir];
-    return Array.isArray(list) && list.includes(hash);
+  approve(projectDir: string, hashes: string[]): void {
+    this.change(projectDir, (list) => [...new Set([...list, ...hashes])]);
   }
 
-  approve(projectDir: string, hashes: string[]): void {
-    const projects = this.read();
-    projects[projectDir] = [...new Set([...(Array.isArray(projects[projectDir]) ? projects[projectDir] : []), ...hashes])];
-    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, projects }, null, 2) + "\n", { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+  /** Take approvals back; one that is not there is no error. */
+  revoke(projectDir: string, hashes: string[]): void {
+    this.change(projectDir, (list) => list.filter((hash) => !hashes.includes(hash)));
   }
+
+  private change(projectDir: string, change: (list: string[]) => string[]): void {
+    changeFile(this.file, (text) => {
+      const projects = projectsIn(text);
+      return `${JSON.stringify({ version: 1, projects: { ...projects, [projectDir]: change(approvedIn(projects, projectDir)) } }, null, 2)}\n`;
+    });
+  }
+}
+
+/** The approvals in the file's text, by project; none in one that can't be read as such: approving again is safe. */
+function projectsIn(text = ""): Record<string, unknown> {
+  try {
+    const data: unknown = JSON.parse(text);
+    return isObject(data) && isObject(data.projects) ? data.projects : {};
+  } catch {
+    return {};
+  }
+}
+
+function approvedIn(projects: Record<string, unknown>, projectDir: string): string[] {
+  const list = projects[projectDir];
+  return Array.isArray(list) ? list.filter((hash) => typeof hash === "string") : [];
+}
+
+/**
+ * Take back what the user allowed for a project: the approvals of `ids`, and with `trusted`, the hashes that a flag allows
+ * for this run without one. Returns what the flag still allows: of `listed`, what is there now, the rest; so what is edited
+ * later waits for approval. Throws when an id is none of `listed`.
+ */
+export function takeBack(
+  o: { projectDir: string; approvals: HookApprovals },
+  ids: string[],
+  listed: string[],
+  trusted: (hash: string) => boolean,
+): Set<string> {
+  if (!ids.every((id) => listed.includes(id))) throw new Error("not taken back: this is not, or no longer, here; list it again");
+  o.approvals.revoke(o.projectDir, ids);
+  return new Set(listed.filter((hash) => trusted(hash) && !ids.includes(hash)));
 }
 
 /**
@@ -220,6 +253,8 @@ export interface HookSet {
   id(def: HookDef): string | undefined;
   /** Approve the project hooks with these ids, all or none. Throws when one has changed since its id was given. */
   approve(ids: string[]): void;
+  /** The project hooks with these ids do not run any more, until they are approved again. Throws for an id that is not here. */
+  revoke(ids: string[]): void;
   /** The hooks for the agent: every user and project hook, each checking its approval when it fires. */
   hooks: Hook[];
 }
@@ -236,7 +271,11 @@ export interface HookSetOptions {
 
 /** Turn definitions into the agent's hooks. Project hooks that aren't approved are skipped when they fire. */
 export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
-  const approved = (def: HookDef) => o.trustProject === true || o.approvals.has(o.projectDir, hookHash(def, o.projectDir));
+  let trusted = (_hash: string) => o.trustProject === true;
+  const approved = (def: HookDef) => {
+    const hash = hookHash(def, o.projectDir);
+    return trusted(hash) || o.approvals.has(o.projectDir, hash);
+  };
   const status = (def: HookDef): HookStatus => (def.source === "claude" ? "listed" : def.source === "user" || approved(def) ? "runs" : "pending");
   const env = { PURE_PROJECT_DIR: o.projectDir, CLAUDE_PROJECT_DIR: o.projectDir, PURE_HOOK_DEPTH: "1" };
   const count = new Map<string, number>();
@@ -275,6 +314,10 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
     approve(ids) {
       checkIds(ids, idsOf(defs), path.join(o.projectDir, ".pure", "config.json"), idsOf(loadHooks(o.home, o.projectDir)));
       o.approvals.approve(o.projectDir, ids);
+    },
+    revoke(ids) {
+      const rest = takeBack(o, ids, idsOf(defs), trusted);
+      trusted = (hash) => rest.has(hash);
     },
   };
 }
