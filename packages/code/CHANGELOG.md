@@ -8,6 +8,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `--rpc` clients can ask for the session's state, the models and the saved sessions, and change model or effort, continue
+  a saved session and name it: `state`, `models`, `sessions`, `set`, `open` and `rename`. Any message may carry a `req`,
+  which its reply or error repeats; `reset` with one answers with the state. `ready` also has `effort` and `session`. See
+  `docs/json-and-rpc.md#requests`.
 - Swarm mode: `/swarm <task>` and `--swarm` let the agent split a task among workers that run at the same time, each
   its own `pure` process with its own saved conversation. Workers' approvals come to you, `/swarm` lists what each one
   used, and the `swarm` setting limits how many are busy and the tokens they may use. See
@@ -28,6 +32,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- A name given with `/rename` before a conversation's first save no longer goes to the session that `/resume` then opens.
 - `/provider` rejects empty model ids and ids containing whitespace from an endpoint's list before saving, so
   an invalid default cannot cause other saved providers to disappear (#227).
 - The model picker leaves the current model's effort unchanged when `/model` rejects a selection (#227).

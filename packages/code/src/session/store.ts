@@ -40,12 +40,15 @@ export function projectDir(home: string, cwd: string): string {
 /** A new session id: 8 random hex digits (`3fa91c07`); the sidecar keeps the times. */
 export const newId = (): string => randomBytes(4).toString("hex");
 
+/** A text as a session's title: on one line, at most 200 characters. */
+export const sessionTitle = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, 200);
+
 const firstPrompt = (log: readonly LogEvent[]): string => {
   const u = log.find((e) => e.type === "user");
   if (u?.type !== "user") return "";
   const c = u.content;
   const text = typeof c === "string" ? c : ((c.find((b) => b.type === "text") as { text?: string } | undefined)?.text ?? "");
-  return text.replace(/\s+/g, " ").trim().slice(0, 200);
+  return sessionTitle(text);
 };
 
 /** A log's bytes, as far as telling a change apart goes: their length and a SHA-256 of them. */
@@ -181,9 +184,9 @@ export class SessionStore {
 
 /**
  * The log as events the transcript draws, for showing a resumed conversation: the last `turns` tasks,
- * with each model turn split back into its text and tool calls.
+ * with each model turn split back into its text and tool calls. `ends`: also how each task ended (done, failure).
  */
-export function replay(log: readonly LogEvent[], turns = 10): { type: string; [k: string]: unknown }[] {
+export function replay(log: readonly LogEvent[], turns = 10, ends = false): { type: string; [k: string]: unknown }[] {
   const starts = log.flatMap((e, i) => (e.type === "user" && !e.steer ? [i] : []));
   const from = starts.length > turns ? starts[starts.length - turns] : 0;
   const out: { type: string; [k: string]: unknown }[] = [];
@@ -194,7 +197,7 @@ export function replay(log: readonly LogEvent[], turns = 10): { type: string; [k
         else if (b.type === "tool_use") out.push({ type: "tool_call", id: b.id, name: b.name, input: b.input });
       }
       out.push(e);
-    } else if (e.type !== "done" && e.type !== "retry" && e.type !== "failure") out.push(e);
+    } else if (e.type === "done" || e.type === "failure" ? ends : e.type !== "retry") out.push({ ...e });
   }
   return out;
 }

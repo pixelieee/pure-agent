@@ -352,6 +352,11 @@ export class AgentSession {
     return true;
   }
 
+  /** What the saved-session list calls this conversation: its name, or its first prompt. "" until it has either. */
+  get title(): string {
+    return this.pendingName ?? (this.id ? this.store.meta(this.id)?.title : undefined) ?? "";
+  }
+
   /**
    * Return whether the conversation was written. A failure to write the store is reported, not thrown. When another
    * pure saved the same session since this one loaded or saved it, this conversation becomes a new session
@@ -416,6 +421,7 @@ export class AgentSession {
     this.save();
     this.agent = this.agent.fork({ ...this.withoutSwarm(), log: (this.pendingReplay = log) });
     [this.id, this.created] = [meta.id, meta.created];
+    this.pendingName = null; // it was for the conversation before
   }
 
   /** Log events of a conversation just loaded, to draw once; undefined when there is none. */
