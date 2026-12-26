@@ -40,6 +40,8 @@ export interface Runtime extends RunSetup {
   children: Set<(input: Input) => void>;
   /** Sub-agents this run started, for its result. */
   childRuns: NonNullable<RunResult["children"]>;
+  /** The text of the answer that is coming in, or of the last one. */
+  saying: string;
   /** The run's timeout went off (it aborted the signal). */
   timedOut?: boolean;
   /** Calls the permission check denied in this run, for its result. */
@@ -48,7 +50,7 @@ export interface Runtime extends RunSetup {
 
 /** A run that nothing has come into yet. */
 export function newRuntime(setup: RunSetup): Runtime {
-  return { ...setup, steers: [], approvals: new Map(), questions: new Map(), children: new Set(), childRuns: [], denied: [] };
+  return { ...setup, steers: [], approvals: new Map(), questions: new Map(), children: new Set(), childRuns: [], saying: "", denied: [] };
 }
 
 /** Hand an input to what waits for it: the next turn, a question, an approval, or else the sub-agents. */
