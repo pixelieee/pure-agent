@@ -11,7 +11,7 @@ import { pause, TurnRetries } from "./retry.js";
 import type { Runtime } from "./runtime.js";
 import type { ToolRunner } from "./tool-runner.js";
 import type { Content, LogEvent, ModelMessage, RunResult, StopReason, Usage } from "./types.js";
-import { emptyUsage, usageOf } from "./usage.js";
+import { addUsage, emptyUsage, usageOf } from "./usage.js";
 
 /** The tool a run with `output` ends with. */
 export const STRUCTURED_OUTPUT = "structured_output";
@@ -68,9 +68,7 @@ export class Loop {
   async run(input: Content, rt: Runtime): Promise<RunResult> {
     const { state } = this.host;
     const usage = emptyUsage();
-    const add = (u: Usage) => {
-      for (const k of Object.keys(usage) as (keyof Usage)[]) usage[k] += u[k];
-    };
+    const add = (u: Usage) => addUsage(u, usage);
     let result = "";
     let turns = 0;
     /** AgentOptions.output: the accepted value, invalid answers so far, and whether a text turn was reminded. */
