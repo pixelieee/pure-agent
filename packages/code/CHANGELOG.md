@@ -55,6 +55,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- A project's `skills.paths` can only name directories of its repository, and they are searched after yours.
 - An MCP server over HTTP that has restarted goes on working: pure opens a new session when the old one is refused. One that
   can't be reached is shown as disconnected, and the next call connects again.
 - An MCP server that does not start is named with the reason when pure starts, in the transcript or on stderr, and the model

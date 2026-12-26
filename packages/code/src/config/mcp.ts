@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { checkServer, type McpScope, type McpServerConfig, serverHash } from "@pure-agent/mcp";
 import { jsonProblem } from "../common/json-problem.js";
+import { repoRoot } from "../common/repo-root.js";
 import { readText } from "../common/read-text.js";
 import { checkIds, type HookApprovals } from "./hooks.js";
 
@@ -29,16 +30,6 @@ export interface McpDefs {
 export const userMcpFile = (home: string): string => path.join(home, "mcp.json");
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-
-/** The directory holding .git above `dir`, or `dir` itself when there is none. */
-export function repoRoot(dir: string): string {
-  for (let d = path.resolve(dir); ; ) {
-    if (fs.existsSync(path.join(d, ".git"))) return d;
-    const up = path.dirname(d);
-    if (up === d) return path.resolve(dir);
-    d = up;
-  }
-}
 
 /** The `mcpServers` of one file; a missing file is none, a broken one is a diagnostic. */
 function readFile(file: string, scope: McpScope, diagnostics: string[]): McpDef[] {

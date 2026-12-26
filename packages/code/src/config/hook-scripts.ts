@@ -3,7 +3,7 @@
 // in every way a shell might, and takes each word that leads to a file.
 import fs from "node:fs";
 import path from "node:path";
-import { repoRoot } from "./mcp.js";
+import { repoRoot } from "../common/repo-root.js";
 
 /** What a program adds to a script's name that has none of these. */
 const EXTENSIONS = new Set(".js .cjs .mjs .jsx .json .node .ts .cts .mts .tsx .sh .py .rb .ps1 .psm1 .psd1 .vbs .wsf .cmd .bat .exe .com".split(" "));
