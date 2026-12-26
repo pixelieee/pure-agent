@@ -147,8 +147,6 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
-- With `--swarm`, workers that are still busy near `--timeout`, or at `--max-turns`, are stopped before the lead's last turn,
-  so that its answer says how far they came, or that one had not stopped in time. Before, they were stopped after it.
 - `write` keeps the CRLF line endings of the file it replaces.
 - A swarm worker that ends with an error after its last message, as when it can't save its conversation, counts as failed;
   the lead still gets that message. The ids of its calls are the same in every event of `--json` and `--rpc`.
@@ -342,6 +340,8 @@ The package was called `packages/cli` until #70.
   listed in docs/permissions-and-security.md, and /compact's quoting and skill limits in docs/slash-commands.md.
 - `--json` now reports the forked `sessionId` on `done` after a save conflict and omits it when saving fails.
 - `SessionStart` hooks now add context after compaction even when the model or effort has changed.
+- With `--swarm`, workers that are still busy near `--timeout`, or at `--max-turns`, are stopped before the lead's last turn,
+  so that its answer says how far they came, or that one had not stopped in time. Before, they were stopped after it.
 - After `-c` or `--resume`, `--rpc`'s `reset` starts a new saved session; it used to overwrite the one it cleared.
 - The `/view` picker now saves the background when it is the only setting changed.
 - A cold provider connection no longer fails on a 10-second connect timeout (#43).

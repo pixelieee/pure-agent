@@ -15,7 +15,7 @@ export interface BackgroundReport {
 }
 
 export interface Background {
-  /** Whether anything is going on. Left out, it counts as yes until wait() says no. */
+  /** Whether anything is going on: true for as long as wait() would wait. Left out, it counts as yes until wait() says no. */
   readonly active?: boolean;
   /** What came in since the last call, or undefined. Asked before each model turn; what it returns is delivered. */
   take(): BackgroundReport | undefined;
