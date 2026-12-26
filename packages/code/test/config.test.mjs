@@ -446,6 +446,32 @@ describe("first-run keys", async () => {
     assert.throws(() => saveCredentials(home, { LOCAL_API_KEY: "l-1" }), /cannot read .*credentials\.json/);
   });
 
+  test("saving a key keeps what another pure saves meanwhile, and a failure leaves the old file", (t) => {
+    const home = tmp();
+    const file = saveCredentials(home, { A_API_KEY: "a", B_API_KEY: "b" });
+    if (process.platform !== "win32") fs.chmodSync(file, 0o644); // edited by hand
+    const read = () => JSON.parse(fs.readFileSync(file, "utf8"));
+    const sync = fs.fsyncSync;
+    let others = 1;
+    const left = `${file}.1.tmp`; // by a process that was killed an hour ago
+    fs.writeFileSync(left, "{}");
+    fs.utimesSync(left, Date.now() / 1000 - 3600, Date.now() / 1000 - 3600);
+    // While the new file goes to the disk, another pure changes the old one.
+    t.mock.method(fs, "fsyncSync", (fd) => {
+      if (others-- > 0) fs.writeFileSync(file, JSON.stringify({ B_API_KEY: "b-2", C_API_KEY: "c" }));
+      sync(fd);
+    });
+    saveCredentials(home, { A_API_KEY: "a-2", D_API_KEY: undefined });
+    assert.deepEqual(read(), { A_API_KEY: "a-2", B_API_KEY: "b-2", C_API_KEY: "c" });
+    if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    t.mock.method(fs, "renameSync", () => {
+      throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+    });
+    assert.throws(() => saveCredentials(home, { A_API_KEY: "a-3" }), /EIO/);
+    assert.equal(read().A_API_KEY, "a-2");
+    assert.deepEqual(fs.readdirSync(home), ["credentials.json"]);
+  });
+
   test("directions name the variable and never a value", () => {
     assert.match(envHelp("anthropic", "win32").join("\n"), /setx ANTHROPIC_API_KEY "<your key>"[\s\S]*Then run pure again\./);
     assert.match(envHelp("openai", "linux").join("\n"), /export OPENAI_API_KEY="<your key>"/);

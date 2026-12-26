@@ -2,6 +2,7 @@
 // always wins over a saved key.
 import fs from "node:fs";
 import path from "node:path";
+import { replaceFile, sweepTemporary } from "../common/replace-file.js";
 
 export const KEY_VARS = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY" } as const;
 export type SetupProvider = keyof typeof KEY_VARS;
@@ -23,20 +24,20 @@ export const credentialsFile = (home: string) => path.join(home, "credentials.js
 /** What the credentials file may set: the providers' keys, and *_API_KEY and *_BASE_URL variables (/provider). */
 export const SAVED = /^[A-Z][A-Z0-9_]*_(API_KEY|BASE_URL)$/;
 
-/**
- * What the credentials file holds; empty when there is no file. Any other failure throws an error that names the file
- * and never quotes it: JSON.parse's own message would show a piece of a key.
- */
-export function readCredentials(home: string): Record<string, unknown> {
-  const file = credentialsFile(home);
-  let text: string;
+/** The text of the credentials file; undefined when there is none. */
+function textOf(file: string): string | undefined {
   try {
-    text = fs.readFileSync(file, "utf8");
+    return fs.readFileSync(file, "utf8");
   } catch (err) {
     const { code } = err as NodeJS.ErrnoException;
-    if (code === "ENOENT") return {};
+    if (code === "ENOENT") return undefined;
     throw new Error(`cannot read ${file} (${code})`);
   }
+}
+
+/** What is in the text of the credentials file. The error names the file and never quotes it: JSON.parse's own message would show a piece of a key. */
+function parse(file: string, text: string | undefined): Record<string, unknown> {
+  if (text === undefined) return {};
   let saved: unknown;
   try {
     saved = JSON.parse(text);
@@ -45,6 +46,12 @@ export function readCredentials(home: string): Record<string, unknown> {
   }
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new Error(`${file} does not hold a JSON object`);
   return saved as Record<string, unknown>;
+}
+
+/** What the credentials file holds; empty when there is no file. Throws when it can't be read. */
+export function readCredentials(home: string): Record<string, unknown> {
+  const file = credentialsFile(home);
+  return parse(file, textOf(file));
 }
 
 /**
@@ -124,24 +131,33 @@ export function loadCredentials(home: string, env: Vars, warn: (msg: string) => 
   for (const [name, v] of Object.entries(saved)) if (SAVED.test(name) && !apart.has(name) && typeof v === "string" && v && !env[name]) env[name] = v;
 }
 
-/** What the file holds, to be changed. Throws a message for the user when it can't be read: a new file would lose the keys in it. */
-export function credentialsToChange(home: string): Record<string, unknown> {
+/** The file with its text, to be changed. Throws a message for the user when it can't be read: a new file would lose the keys in it. */
+function toChange(file: string): { text: string | undefined; saved: Record<string, unknown> } {
   try {
-    return readCredentials(home);
+    const text = textOf(file);
+    return { text, saved: parse(file, text) };
   } catch (err) {
     throw new Error(`${(err as Error).message}; nothing was saved, so the keys in it are not lost: fix or move the file, then try again`);
   }
 }
 
+/** What the file holds, for a change of it. Throws as saveCredentials() does. */
+export const credentialsToChange = (home: string): Record<string, unknown> => toChange(credentialsFile(home)).saved;
+
 /**
  * Save keys (and endpoints) by variable, readable only by the user (0600; on Windows the file sits in the user's
- * profile); undefined removes one. Throws, and writes nothing, when there is a file that can't be read: the keys in it would be lost.
+ * profile); undefined removes one. The file is replaced as a whole, and what another pure saves meanwhile is kept. Throws, and writes
+ * nothing, when there is a file that can't be read: the keys in it would be lost.
  */
 export function saveCredentials(home: string, vars: Vars): string {
   const file = credentialsFile(home);
-  const saved = credentialsToChange(home);
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(file, JSON.stringify({ ...saved, ...vars }, null, 2) + "\n", { mode: 0o600 });
-  fs.chmodSync(file, 0o600);
+  sweepTemporary(home); // one that a killed process left has keys in it
+  for (let done = false; !done; ) {
+    const { text, saved } = toChange(file);
+    if (text !== undefined) fs.chmodSync(file, 0o600); // the new file takes the mode of the old one
+    const data = Buffer.from(JSON.stringify({ ...saved, ...vars }, null, 2) + "\n", "utf8");
+    done = replaceFile(file, data, { mode: 0o600, orInPlace: true, still: () => textOf(file) === text });
+  }
   return file;
 }
