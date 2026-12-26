@@ -109,6 +109,9 @@ function endingsOf(text: string): { lf: string; crlf: Uint8Array } {
   return { lf, crlf };
 }
 
+/** Lines of the old text times lines of the new one that linesReplaced compares at most: a table of 16 MB. */
+const DIFF_CELLS = 4_000_000;
+
 /** For each line of `now`, the line of `was` it is or replaces; an added line goes with the one before it. */
 function linesReplaced(was: string[], now: string[]): number[] {
   const kept = new Map<number, number>();
@@ -118,7 +121,8 @@ function linesReplaced(was: string[], now: string[]): number[] {
   let m = was.length;
   let n = now.length;
   while (m > top && n > top && was[m - 1] === now[n - 1]) kept.set(--n, --m);
-  const old = was.slice(top, m);
+  // Past the limit, the lines in between go by their position instead.
+  const old = (m - top) * (n - top) <= DIFF_CELLS ? was.slice(top, m) : [];
   const mid = now.slice(top, n);
   // common[i * w + j]: its length for old from i on and mid from j on.
   const w = mid.length + 1;

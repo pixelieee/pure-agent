@@ -236,6 +236,29 @@ describe("edit", () => {
     }
   });
 
+  test("mixed line endings: a snippet too large to compare line by line goes by position", async () => {
+    const lines = (word, end = () => "") => Array.from({ length: 20_000 }, (_, i) => `${word} ${i}${end(i)}`);
+    const mixed = (word) => lines(word, (i) => (i % 3 ? "\n" : "\r\n")).join("");
+    fs.writeFileSync(at("big.txt"), `top\r\n${mixed("old")}end\n`);
+    const edits = [{ old_text: `top\n${lines("old").join("\n")}\nend`, new_text: `top\n${lines("new").join("\n")}\nend` }];
+    // The size of the table it compares lines with: 400 million cells without the limit.
+    const Real = globalThis.Uint32Array;
+    let cells = 0;
+    globalThis.Uint32Array = class extends Real {
+      constructor(n) {
+        super(n);
+        cells = Math.max(cells, n);
+      }
+    };
+    try {
+      await edit.run({ path: "big.txt", edits }, ctx);
+    } finally {
+      globalThis.Uint32Array = Real;
+    }
+    assert.ok(cells > 0 && cells <= 4_100_000, String(cells));
+    assert.equal(fs.readFileSync(at("big.txt"), "utf8"), `top\r\n${mixed("new")}end\n`);
+  });
+
   test("mixed line endings: replace_all finds both, and each place keeps its own", async () => {
     fs.writeFileSync(at("mixed.txt"), "x\r\ny\r\nx\ny\n");
     const run = (o) => edit.run({ path: "mixed.txt", edits: [{ old_text: "x\ny", new_text: "1\n2\n3", ...o }] }, ctx);
