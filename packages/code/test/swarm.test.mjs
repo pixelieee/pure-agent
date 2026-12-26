@@ -18,7 +18,7 @@ function setup(script, opts = {}) {
   const inputs = [];
   const ctx = { agent: "agent", signal: new AbortController().signal, emit: (e) => events.push(e), attach: (f) => (inputs.push(f), () => {}) };
   const launch = (_role, file) => ({ command: process.execPath, args: ["-e", script, file], env: process.env });
-  const swarm = new Swarm({ dir, roles: [GENERAL], launch, gate: () => "ask", ...opts });
+  const swarm = new Swarm({ dir, offered: () => [GENERAL], roles: () => [GENERAL], launch, gate: () => "ask", ...opts });
   return { swarm, dir, ctx, events, send: (i) => inputs.forEach((f) => f(i)) };
 }
 const LEAD = { id: "l1", name: "agent", input: { name: "a", task: "x" } };
@@ -115,6 +115,53 @@ describe("swarm mode", () => {
     assert.equal(swarm.list()[0].tasks, 2);
   });
 
+  test("a worker goes on with the role it was started with, also in a later session, not with another one of that name", async () => {
+    const mine = { name: "scout", description: "", source: "user", file: "a/scout.md", prompt: "one" };
+    const theirs = { ...mine, source: "project", file: "b/scout.md" };
+    const script = `${CHILD} on((m) => m.type === "prompt" && done("ok"));`;
+    const started = [];
+    let now = [GENERAL, mine];
+    const launch = (role, file) => {
+      fs.appendFileSync(file, "");
+      started.push(role.prompt);
+      return { command: process.execPath, args: ["-e", script], env: process.env };
+    };
+    const opts = { launch, offered: () => [GENERAL, mine], roles: () => now };
+    const { swarm, dir, ctx } = setup("", opts);
+    const report = async () => (await swarm.wait(never), swarm.take().content);
+    swarm.start("a", "x", "scout", ctx);
+    await report();
+    now = [GENERAL, { ...mine, prompt: "two" }];
+    swarm.send("a", "more", ctx);
+    await report();
+    now = [GENERAL, theirs];
+    assert.throws(() => swarm.send("a", "more", ctx), /a's role scout is another one now\. Start another worker/);
+    assert.throws(() => swarm.start("b", "x", "scout", ctx), /b's role scout is another one now/);
+    const later = setup("", { ...opts, dir }).swarm;
+    assert.throws(() => later.send("a", "more", ctx), /a's role scout is another one now/);
+    now = [GENERAL];
+    assert.throws(() => later.send("a", "more", ctx), /a's role scout is gone/);
+    now = [GENERAL, mine];
+    later.send("a", "more", ctx);
+    await later.close();
+    assert.deepEqual(started, ["one", "two", "one"]);
+    if (process.platform === "win32") {
+      now = [GENERAL, { ...mine, file: "A/Scout.md" }];
+      const cased = setup("", { ...opts, dir }).swarm;
+      cased.send("a", "more", ctx);
+      await cased.close();
+      assert.equal(started.length, 4, "a path in other letter case is the same file");
+    }
+    const saved = path.join(dir, "w-a.json");
+    const { roleFile: _, ...old } = JSON.parse(fs.readFileSync(saved, "utf8"));
+    fs.writeFileSync(saved, JSON.stringify(old));
+    assert.throws(() => setup("", { ...opts, dir }).swarm.send("a", "more", ctx), /a's role scout was saved by an earlier version of pure/);
+    assert.deepEqual(
+      swarm.list().map((w) => w.name),
+      ["a"],
+    );
+  });
+
   test("a worker that goes on with the user's message says so, and the report on that has the message", async () => {
     // Reads what comes until "last", and ends without having read that one.
     const script = `${CHILD} on((m) => {
@@ -143,11 +190,11 @@ describe("swarm mode", () => {
     assert.doesNotMatch(two, /early/);
 
     // A role that is gone meanwhile: the lead still learns what the user wrote.
-    const roles = [GENERAL];
-    const other = setup(script, { roles });
+    let roles = [GENERAL];
+    const other = setup(script, { roles: () => roles });
     other.swarm.start("w", "first", undefined, other.ctx);
     other.swarm.tell("w", "last");
-    roles.pop();
+    roles = [];
     await other.swarm.wait(never);
     assert.match(other.swarm.take().content, /could not go on with the user's last message to it: [^<]*<user-message>\nlast\n<\/user-message>/);
   });
