@@ -16,6 +16,7 @@ import {
   parseAllow,
   parseArgs,
   parseMaxTurns,
+  parseMcpWait,
   parsePassEnv,
   parsePreset,
   parseTimeout,
@@ -294,6 +295,7 @@ process.on("exit", () => void hub.close());
 
 // Commands don't inherit variables that look like secrets (see LocalExecutor), except these.
 const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
+const mcpWait = check(() => parseMcpWait(process.env));
 
 let session: AgentSession;
 /** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model. */
@@ -424,12 +426,10 @@ if (interactiveTTY) {
 
 // ---------- run ----------
 
-// Without a person at the prompt, the first request waits for every server to connect or fail.
 if (mode === "rpc") {
-  await mcpStarted;
   if (opt.save && !session.id) session.newSession(); // first: a swarm's folder is named after the session
   if (opt.swarm) session.startSwarm();
-  await runRpc(ctx);
+  await runRpc(ctx, mcpWait);
 }
 let task = positionals.join(" ").trim();
 const piped = !process.stdin.isTTY;
@@ -442,6 +442,7 @@ else if (task && piped && mode !== "rpc") {
   clearTimeout(note);
   if (more) task += `\n\n<stdin>\n${more}\n</stdin>`;
 }
+// Nobody is at the prompt: the first request waits for every server to connect or fail. (--rpc has a wait of its own.)
 if (task) await mcpStarted;
 if (task && headless) session.agent.notice(HEADLESS_NOTICE, "headless");
 // A one-shot run is saved like an interactive one, so `pure -c` can go on after it; --no-session opts out.

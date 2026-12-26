@@ -116,6 +116,13 @@ or `aside` reply still on its way then has 3 seconds.
 {"type":"ready","provider":"openai","model":"gpt-6.3-astra","effort":"high","session":null,"cwd":"/home/me/project","tools":["read","write","edit","shell"]}
 ```
 
+`ready` comes at once: it does not wait for the [MCP servers](mcp.md). How each of them is follows in lines of its own
+([`mcp_state`](#output)). The first task waits until all have connected or failed, at most until 10 seconds after the start;
+it counts as running meanwhile, so `steer` and `interrupt` work. The tools of a server that connects later are announced to the
+model before its next turn. `PURE_MCP_WAIT` sets another number of seconds.
+A prompt that is interrupted during the wait is not in the conversation: send it again if it still counts. `tools` lacks those of
+servers with `"exposure": "direct"`, which are declared when the first task starts.
+
 `session` is the id of the saved session in use, or `null`. Start with `pure --rpc --save` to have conversations saved
 as the TUI saves them: from the first task on, at each step, and listed by `sessions`. Without `--save`, `--rpc` saves only
 with `-c`, `--resume` or `--session <file>` (a file has no id), and after an `open`
@@ -374,6 +381,17 @@ same `req`. The events of a task, and its failure, do not.
 
 ### Output
 
+Lines that no request asked for are the envelopes, errors, and how the MCP servers are:
+
+```json
+{"type":"mcp_state","name":"docs","state":"connecting","tools":[]}
+{"type":"mcp_state","name":"docs","state":"ready","tools":["search","read"]}
+{"type":"mcp_state","name":"db","state":"failed","tools":[],"error":"\"db-server\" is not on PATH (a program in the project needs its path, such as ./db-server)"}
+```
+
+There is one for each server right after `ready`, and one whenever its state, its tools or its error change. The fields are those
+of the server in [`mcp`](#requests), which has the rest.
+
 Envelopes, as in `--json`, for every task; `{"type":"error","message":"...","retryable":false}` for a failed
 task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad input line:
 
@@ -481,7 +499,8 @@ Close stdin to end the session. pure denies pending approvals (reason "The clien
 lets the running task finish, denies any approval it asks for after that and stops it, saves the session
 if there is one, and exits with status 0.
 
-Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do.
+Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do. Only `/skill:<name> [text]` works in a prompt:
+it goes with the [skill's](skills.md) instructions.
 
 ### A minimal client
 
