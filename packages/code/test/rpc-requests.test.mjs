@@ -5,50 +5,7 @@ import path from "node:path";
 import { describe, test } from "node:test";
 import { stubServer } from "../../../test/helpers.mjs";
 import { SessionStore } from "../dist/session/store.js";
-import { api, baseURL, start, tmp, toolThenDone } from "./cli-harness.mjs";
-
-/**
- * `pure --rpc` with its `ready` line read. `ask` sends a line with a `req` and returns the line that answers it.
- * The process is killed after 30 s, so a reply that never comes fails the test that waits for it.
- */
-async function client(args = [], env = {}) {
-  const p = start(["--rpc", ...args], env);
-  const limit = setTimeout(() => p.child.kill(), 30_000);
-  void p.exited.then(() => clearTimeout(limit));
-  const next = async () => {
-    const { value } = await p.lines.next();
-    assert.ok(value, `pure ended before the line that the test waits for. stderr: ${p.stderr()}`);
-    return JSON.parse(value);
-  };
-  const ready = await next();
-  const send = (msg) => p.child.stdin.write(`${JSON.stringify(msg)}\n`);
-  let n = 0;
-  const seen = [];
-  const until = async (match) => {
-    for (;;) {
-      const line = await next();
-      seen.push(line);
-      if (match(line)) return line;
-    }
-  };
-  const event = (...types) => until((l) => types.includes(l.event?.type)).then((l) => l.event);
-  return {
-    ready,
-    send,
-    seen,
-    event,
-    until,
-    ask: (msg) => {
-      const req = ++n;
-      send({ ...msg, req });
-      return until((l) => l.req === req);
-    },
-    run: async (content) => (send({ type: "prompt", content }), event("done")),
-    close: async () => (p.child.stdin.end(), assert.equal(await p.exited, 0, p.stderr())),
-    /** Everything it has written, on both streams. */
-    output: () => JSON.stringify([ready, ...seen]) + p.stderr(),
-  };
-}
+import { api, baseURL, client, start, tmp, toolThenDone } from "./cli-harness.mjs";
 
 const user = (content) => ({ type: "user", content });
 const usage = { input_tokens: 5, output_tokens: 2 };

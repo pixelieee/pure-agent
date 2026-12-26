@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { ChatProvider, ContextOverflowError, estimateMessages, estimateTokens, ResponsesProvider } from "@pure-agent/ai";
+import { ChatProvider, ContextOverflowError, estimateMessages, estimateTokens, noticeBlock, ResponsesProvider } from "@pure-agent/ai";
 import { Agent, fold, fromJSONL, outputCap, ToolError, toJSONL } from "@pure-agent/core";
 import { stubServer } from "../../../test/helpers.mjs";
 
@@ -314,6 +314,17 @@ describe("compact()", () => {
       );
     assert.ok(head.some((t) => t.includes("Skills loaded earlier and not repeated here: s1.")));
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  test("a notice that came with a user message is not quoted as the user's words (#262)", async () => {
+    const f = fake((req) => (isSummaryRequest(req) ? summary("SUMMARY") : say("detail ".repeat(60))));
+    const agent = new Agent({ provider: f.provider, tools: [], compaction: { keepTokens: 50 } });
+    await agent.run([noticeBlock("You already replied: on it", "reply"), { type: "text", text: "rename it too" }]);
+    for (const n of ["one", "two", "three"]) await agent.run(n);
+    await agent.compact();
+    const quoted = agent.history[0].content.map((b) => b.text).find((t) => t.includes("The user's messages"));
+    assert.match(quoted, /<user_message>\nrename it too\n<\/user_message>/);
+    assert.doesNotMatch(quoted, /already replied/);
   });
 
   test("user messages past the quote budget are counted, not dropped without a word", async () => {
