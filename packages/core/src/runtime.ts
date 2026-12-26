@@ -1,0 +1,48 @@
+// One run (or one compact() call) while it goes on: what its parts share. The agent makes it, the loop and the tools
+// use it, and inputs from outside (a steer, an approval, an answer) find what waits for them here.
+import type { CallIds, UsedCallIds } from "./call-ids.js";
+import type { DispatchOptions, HookInput, HookOutcome } from "./hooks.js";
+import type { Nesting } from "./sub-agent.js";
+import type { AgentEvent, Answer, Content, Envelope, Input, LogEvent, RunResult } from "./types.js";
+
+/** What a run is made with. */
+interface RunSetup extends Nesting {
+  path: string;
+  /** Run by asTool() for a caller: no session or prompt hooks. */
+  nested: boolean;
+  signal: AbortSignal;
+  /** What its calls are called in events, inputs, gates and hooks. */
+  ids: CallIds;
+  /** The ids that calls of its conversation have had. */
+  usedIds: UsedCallIds;
+  /** Send an event out, without logging it. */
+  emit(event: AgentEvent): void;
+  /** Send out an event of a sub-agent. */
+  forward(env: Envelope): void;
+  /** Add an event to the log and to the conversation, and send it out. */
+  record(event: LogEvent): void;
+  /** Run the hooks for an event, or in a replay apply what they did then. The caller records the outcome. */
+  fire(input: Omit<HookInput, "agent" | "cwd">, opts: DispatchOptions): Promise<HookOutcome>;
+}
+
+/** The state of a run. */
+export interface Runtime extends RunSetup {
+  steers: Content[];
+  /** Ends the wait for background work, when a steer comes in. */
+  wake?: () => void;
+  approvals: Map<string, (decision: { allow: boolean; reason?: string }) => void>;
+  /** Questions waiting for an `answer` input: how many were asked, and where the answer goes. */
+  questions: Map<string, { count: number; resolve: (answer: Answer) => void }>;
+  children: Set<(input: Input) => void>;
+  /** Sub-agents this run started, for its result. */
+  childRuns: NonNullable<RunResult["children"]>;
+  /** The run's timeout went off (it aborted the signal). */
+  timedOut?: boolean;
+  /** Calls the permission check denied in this run, for its result. */
+  denied: { id: string; name: string }[];
+}
+
+/** A run that nothing has come into yet. */
+export function newRuntime(setup: RunSetup): Runtime {
+  return { ...setup, steers: [], approvals: new Map(), questions: new Map(), children: new Set(), childRuns: [], denied: [] };
+}

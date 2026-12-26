@@ -1,22 +1,11 @@
 // Sub-agents: an agent run as a tool (Agent.asTool), how deep and how many at once, and what a tool call hands down to
 // the agent it starts: the gates and hooks of the agents above it, and its place in their tree.
+import type { Gate } from "./gates.js";
 import type { Hook } from "./hooks.js";
 import type { AgentOptions, StreamOptions } from "./options.js";
-import {
-  ToolError,
-  type AgentEvent,
-  type CanUseTool,
-  type LogEvent,
-  type Permission,
-  type Run,
-  type RunResult,
-  type Tool,
-  type ToolContext,
-} from "./types.js";
+import { ToolError, type AgentEvent, type LogEvent, type Permission, type Run, type RunResult, type Tool, type ToolContext } from "./types.js";
 import { emptyUsage, spentBy } from "./usage.js";
 
-/** Who decides a call: AgentOptions.canUseTool. */
-export type Gate = CanUseTool | "ask";
 /**
  * The gates of the agents above a tool call, outermost first, so a sub-agent run by asTool()
  * applies them too. Carried on the ToolContext under a private key (it survives `{ ...ctx }`), and
