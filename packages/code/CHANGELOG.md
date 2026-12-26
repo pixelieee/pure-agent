@@ -10,6 +10,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 - `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own
   beside it, and `save_settings` changes single fields of `~/.pure/config.json`. It takes only values that pure starts with.
+- `--rpc` clients can list the instruction files with those that were skipped and why (`instructions`), and list the skills or
+  look for them again (`skills`).
 - `--rpc` clients can approve a call for good, as "Yes, always" in the TUI does: `approve` takes `always`, and
   `approval_request` says what it would cover.
 - `--rpc`: a mode that is `set` also decides about the calls that wait for an answer.

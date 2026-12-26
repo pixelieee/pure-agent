@@ -84,6 +84,7 @@ packages/code/src/
 │                     completion, parsing a line), types.ts, shared.ts, format.ts
 └─ modes/
    ├─ context.ts      ModeContext: what the modes share, including the approval each mode sets
+   ├─ extensions.ts   changing the skills, for the slash commands and --rpc
    ├─ task.ts         one task with a mode's output; errors.ts: describeError; render.ts: plain output;
    │                  swarm-table.ts: what each worker used
    ├─ permission-mode.ts  what each permission mode runs, asks or refuses (TUI and --rpc)
@@ -95,8 +96,9 @@ packages/code/src/
    ├─ print.ts        `pure "task"`: human-readable output, no TUI
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
-                     reply (rpc-settings.ts: those about the settings), rpc-message.ts: what they share;
-                     late-messages.ts: messages answered before the task gets them
+                     reply (rpc-settings.ts: those about the settings, rpc-extensions.ts: about
+                     instruction files and skills), rpc-message.ts: what they share; late-messages.ts:
+                     messages answered before the task gets them
 ```
 
 Folders import downward only: `modes/interactive/` → `commands/` → the files directly in `modes/` → `session/` → `config/` → `common/`. `cli/` and `main.ts` sit on top. The one exception is types: `modes/context.ts` names types from `cli/` and `modes/interactive/`. `check-deps` checks packages, not these folders.

@@ -171,6 +171,8 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
 | `{"type":"settings"}` | `settings` | Yes |
 | `{"type":"save_settings","settings":{"mode":"plan","swarm.workers":8}}` | `settings` | Yes |
+| `{"type":"instructions"}` | `instructions` | Yes |
+| `{"type":"skills","reload":true}` | `skills` | Yes |
 
 ```json
 {"type":"state","req":1}
@@ -296,6 +298,23 @@ same `req`. The events of a task, and its failure, do not.
   - What the next pure would stop at is refused, such as a `provider` without its endpoint, or an unknown `effort`.
   - `shell` is the full path of a file that exists, or a name that is looked for on `PATH`.
   - A file that does not hold a JSON object is left as it is, and the reply is an `error`.
+- **`instructions`.** The [instruction files](instructions.md) as the next task will have them, in the order in which the model
+  reads them:
+  `{"type":"instructions","off":false,"files":[{"path","source","bytes","truncated"}],"skipped":[{"path","reason","bytes"}]}`.
+  - `source` is `user` or `project`. `bytes` is the size of the whole file, and `truncated` is there, as `true`, when the
+    model gets only its beginning.
+  - `reason` is `empty`, `shadowed` (a `CLAUDE.md` beside an `AGENTS.md`), `budget` (over the size for all files together, so
+    only named to the model), `too-large`, `outside-root` (a link out of the repository) or `unreadable`.
+  - `off` is `true` with `--no-context-files`.
+- **`skills`.** The [skills](skills.md):
+  `{"type":"skills","skills":[{"name","description","source","path","modelInvocable","userInvocable"}],"loadable":true,"problems":[]}`.
+  With `"reload":true` they are looked for again first, as `/skills reload` does, and the model hears of changes before its
+  next turn.
+  - `source` is `project`, `user`, or `path` for one from the `skills.paths` setting; `path` is the skill's directory.
+  - `userInvocable`: a `prompt` that starts with `/skill:<name>` runs it. `modelInvocable`: the model may load it by itself.
+  - `loadable` is `false` when the conversation began without a skill that the model may invoke. If one is there now, it can
+    load it after a `reset`.
+  - `problems` says which files were skipped or have something that does not count, and why.
 
 ### Output
 
