@@ -30,7 +30,7 @@ For each `write` or `exec` call, in this order:
 | TUI | The permission mode and the session's "always" rules decide; otherwise the approval prompt asks |
 | `--plain`, or `pure "task"` in a terminal | `Allow? [y/N/a=always]`; `a` allows every call of that permission for the session |
 | `pure "task"` without a terminal, `--json` | Denied |
-| `--rpc` | An `approval_request` event; the client answers. After the client closes stdin, pending requests are denied, and a later request is denied and stops the task |
+| `--rpc` | The permission mode the client has set (`ask` to begin with) decides; where it asks, an `approval_request` event, which the client answers. After the client closes stdin, pending requests are denied, and a later request is denied and stops the task |
 
 A denial goes back to the model as the tool's result, with your reason if you gave one, so the model can
 change course.
@@ -62,7 +62,8 @@ Shell commands are not checked: a command allowed to run can write anywhere in t
 
 ## Permission modes
 
-The TUI has four modes, and a fifth after `--yolo`. Shift+Tab or Alt+M cycles them during a session.
+The TUI has four modes, and a fifth after `--yolo`. Shift+Tab or Alt+M cycles them during a session. An `--rpc` client
+sets one of the first four with [`set`](json-and-rpc.md#requests).
 
 | Mode | Edits and writes | Shell commands |
 |---|---|---|
@@ -76,7 +77,7 @@ In `plan` mode pure adds a note to each prompt asking the model to investigate a
 denies edits and commands with the reason "plan mode: propose the change instead". `--allow` still
 applies in plan mode, because it is checked first.
 
-The starting mode is:
+The TUI's starting mode is:
 
 1. `yolo` with `--yolo`;
 2. `auto` with `--yes`, or with `--allow` covering both `write` and `exec`;

@@ -2,8 +2,9 @@
 // of providers and formats, then one field at a time in the input's place. The key is typed or pasted hidden and never goes into the
 // prompt history, the transcript or the log; where it is kept (memory, or the private credentials file) is
 // the user's choice on the last step.
-import { API_NAMES, PROVIDERS } from "@pure-agent/ai";
+import { API_NAMES } from "@pure-agent/ai";
 import { hints, keyId, modelItems, Picker, safe, type InputEvent, type Look, type ModelChoice, type PickerResult } from "@pure-agent/tui";
+import { BASE_URL, nameTaken, PROVIDER_NAME, type ProviderSetup } from "../../config/configure-provider.js";
 
 export type ProviderApi = "chat" | "responses" | "anthropic";
 
@@ -40,29 +41,6 @@ export const providerItems = (providers: ProviderChoice[]) =>
     group: "Your providers",
   }));
 
-/** Why a new provider can't be called `name`; undefined when it can. Names that differ only in case count as the same. */
-export function nameTaken(name: string, existing: string[]): string | undefined {
-  const same = (other: string) => other.toLowerCase() === name.toLowerCase();
-  if (PROVIDERS.some(same)) return "that name is taken by a built-in provider";
-  const has = existing.find(same);
-  return has && `"${has}" exists: pick it in the list to change it, or use another name`;
-}
-
-export interface ProviderSetup {
-  name: string;
-  builtin: boolean;
-  /** For a new provider: the format picked. */
-  api?: ProviderApi;
-  /** Left out: keep the current one. */
-  baseURL?: string;
-  /** Left out: keep the current one (or none). */
-  key?: string;
-  /** For a new provider: its default model. */
-  model?: string;
-  /** Write the key (and a built-in's URL) to the credentials file, and a new provider to the settings. */
-  save: boolean;
-}
-
 /** The models an endpoint lists, or why it lists none. */
 export interface ModelList {
   models: ModelChoice[];
@@ -84,8 +62,6 @@ type Step =
   | { kind: "text"; field: "name" | "baseURL" | "key" | "model"; title: string; hint: string; secret?: boolean; optional?: boolean }
   | { kind: "choice"; field: "save"; title: string; picker: Picker<string> };
 
-const NAME = /^[A-Za-z][\w-]*$/;
-const URL = /^https?:\/\/\S+$/;
 const modelIdError = (id: string) => (!id ? "a model id is required" : /\s/.test(id) ? "a model id has no spaces" : "");
 
 export class ProviderForm {
@@ -257,11 +233,11 @@ export class ProviderForm {
     const v = this.text.trim();
     if (!v && !step.optional) return void (this.error = "this one is needed");
     if (step.field === "model") return this.submitModel(v);
-    if (v && step.field === "name" && !NAME.test(v)) return void (this.error = "letters, digits, - and _, starting with a letter");
+    if (v && step.field === "name" && !PROVIDER_NAME.test(v)) return void (this.error = "letters, digits, - and _, starting with a letter");
     const names = this.providers.map((p) => p.name);
     const taken = step.field === "name" && nameTaken(v, names);
     if (taken) return void (this.error = taken);
-    if (v && step.field === "baseURL" && !URL.test(v)) return void (this.error = "an http:// or https:// URL");
+    if (v && step.field === "baseURL" && !BASE_URL.test(v)) return void (this.error = "an http:// or https:// URL");
     if (v) this.got[step.field] = v;
     else delete this.got[step.field];
     this.go(this.at + 1);

@@ -55,7 +55,7 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 | `Executor` | core `types.ts`, `local.ts` | Port and adapter | Tools touch files and processes only through this interface, so the same agent runs on the local machine or in a Docker container (bench). |
 | `Tool` | core `tools/` | Command object | A name, a JSON schema, a permission level and `run(input, ctx)`. Tools are data, so a front end can list, filter or wrap them. |
 | Permission gates | core `agent.ts` | Chain of responsibility | Every `canUseTool` gate from the agent and the agents above it (a sub-agent run as a tool) is asked in turn, outermost first; one deny stops the call. |
-| `AgentSession` | code `session/agent-session.ts` | Facade | Owns the agent, provider, model, effort and session file (`stream`, `save`, `switchModel`, `setEffort`, `resume`, `replay`, `models`). Every mode drives it the same way, so switching models or resuming works identically in the TUI, print, JSON and RPC modes. The permission mode belongs to the TUI. |
+| `AgentSession` | code `session/agent-session.ts` | Facade | Owns the agent, provider, model, effort and session file (`stream`, `save`, `switchModel`, `setEffort`, `resume`, `replay`, `models`). Every mode drives it the same way, so switching models or resuming works identically in the TUI, print, JSON and RPC modes. The permission mode belongs to the front end (the TUI, or `--rpc`'s client); `modes/permission-mode.ts` says what each does. |
 | Slash commands | code `commands/` | Command + Registry | Each command is an object `{ name, args?, summary, whileBusy?, open?(ui, arg), run(ctx, arg) }` in one registry, shared by every mode. `run` prints through a `CommandOutput`. `open` lets the TUI take a command over with a picker. Adding a command is adding a file and a line in `commands/index.ts`. |
 | Key bindings | code `modes/interactive/keymap.ts` | Table, data not code | Keys map to intents (`send`, `steer`, `newline`, `stop`...), so hints, the `?` sheet and the handler all come from one table. Each intent has one key, except for two keys marked as fallbacks for terminals that cannot send the main one: Alt+M for Shift+Tab, and `\` then Enter for Shift+Enter. A test enforces this. |
 | `Transcript`, `Screen` | tui | Retained model + immediate render | The transcript keeps state; each frame renders it. Finished blocks go to scrollback once and are never redrawn. |
@@ -69,8 +69,10 @@ packages/code/src/
 ├─ common/            terminal-text.ts (colours, control characters made visible), json-lines.ts,
 │                     replace-file.ts (a file is written whole or not at all)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
-│                     endpoint.ts, providers.ts (picking a provider), hooks.ts, mcp.ts, skills.ts, paths.ts
-├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts, model-cache.ts,
+│                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
+│                     hooks.ts, mcp.ts, skills.ts, paths.ts
+├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
+│                     model-cache.ts, setup-provider.ts (switching to a provider once it is set up),
 │                     agents.ts (the `agent` tool), ask-user.ts, review.ts (/review), protected-paths.ts and
 │                     repeat-guard.ts (built-in hooks), swarm.ts (swarm mode: workers and limits), worker.ts
 │                     (one worker process), swarm-tools.ts (the lead's tools)
@@ -80,9 +82,10 @@ packages/code/src/
    ├─ context.ts      ModeContext: what the modes share, including the approval each mode sets
    ├─ task.ts         one task with a mode's output; errors.ts: describeError; render.ts: plain output;
    │                  swarm-table.ts: what each worker used
+   ├─ permission-mode.ts  what each permission mode runs, asks or refuses (TUI and --rpc)
    ├─ interactive/    index.ts (start screen, TUI host, plain line prompt), app.ts (the TUI: state, keys,
-   │                  run lifecycle, drawing), keymap.ts, setup.ts (first run), provider-form.ts and
-   │                  configure-provider.ts (/provider), btw-panel.ts, banner.ts (start card),
+   │                  run lifecycle, drawing), keymap.ts, setup.ts (first run), provider-form.ts
+   │                  (/provider), btw-panel.ts, banner.ts (start card),
    │                  lines.ts and menu.ts (the readline prompt and its slash menu)
    ├─ print.ts        `pure "task"`: human-readable output, no TUI
    ├─ json.ts         `pure --json`: one event per line

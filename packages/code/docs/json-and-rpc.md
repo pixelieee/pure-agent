@@ -116,8 +116,15 @@ reply still on its way then has 3 seconds.
 {"type":"ready","provider":"openai","model":"gpt-6.3-astra","effort":"high","session":null,"cwd":"/home/me/project","tools":["read","write","edit","shell"]}
 ```
 
-`session` is the id of the saved session in use, or `null`: `--rpc` saves a conversation only with `-c`, `--resume` or
-`--session <file>` (a file has no id), and after an `open` ([Sessions](sessions.md#what-is-saved)).
+`session` is the id of the saved session in use, or `null`. Start with `pure --rpc --save` to have conversations saved
+as the TUI saves them: from the first task on, at each step, and listed by `sessions`. Without `--save`, `--rpc` saves only
+with `-c`, `--resume` or `--session <file>` (a file has no id), and after an `open`
+([Sessions](sessions.md#what-is-saved)).
+
+With no credentials for any provider, or only for one of your own that has no default model, `ready` has `"needsSetup":true`, and `provider` and `model` are `null`. The
+[requests](#requests) work, and `prompt` is an error until a `setup`, or a `set` with the model of a provider that has
+its key. Any provider but `anthropic` that is named with `-P`, `-m` or
+`PURE_PROVIDER` and lacks its key still stops pure at the start.
 
 ### Input
 
@@ -140,12 +147,14 @@ same `req`. The events of a task, and its failure, do not.
 | Message | Reply | While a task runs |
 |---|---|---|
 | `{"type":"state"}` | `state` | Yes |
-| `{"type":"set","model":"openai/gpt-6.3-astra","effort":"low"}` | `state` | `busy` |
+| `{"type":"set","model":"openai/gpt-6.3-astra","effort":"low","mode":"plan"}` | `state` | `mode` alone; else `busy` |
 | `{"type":"models"}` | `models` | Yes |
 | `{"type":"sessions"}` | `sessions` | Yes |
 | `{"type":"open","id":"3fa91c07"}` | `opened` | `busy` |
 | `{"type":"rename","title":"..."}` | `state` | Yes |
 | `{"type":"reset"}` | `state`; none without a `req` | `busy` |
+| `{"type":"providers"}` | `providers` | Yes |
+| `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
 
 ```json
 {"type":"state","req":1}
@@ -156,17 +165,25 @@ same `req`. The events of a task, and its failure, do not.
   conversation: tasks, model turns, tokens (`input` includes cache reads and writes), and `context`, the size of the last
   request and its answer. `contextWindow` is `null` while it is not known: it comes from the model lists, which are read
   for `models`. `effort` is the level the next task sends; in Anthropic-compatible mode (`--compat`) it is kept but not
-  sent. `mode` is `ask`: calls that `--allow` does not cover ask.
-- **`set`.** Give `model`, `effort` or both. `model` is `<provider>/<id>`, or an id of the current provider. It holds from
-  the next task, for this process only: your settings keep their default. An effort the model does not take becomes the
-  nearest one it does, as far as the lists read for `models` say what it takes; the level you gave comes back with a
-  model that takes it. When either is refused, neither changes.
+  sent.
+- **`set`.** Give at least one of the three. It holds for this process only: your settings keep their defaults. When one
+  is refused, none changes.
+  - `model` is `<provider>/<id>`, or an id of the current provider, from the next task. `effort` too counts from the next
+    task; a level the model does not take becomes the nearest one it does, as far as the lists read for `models` say what
+    it takes. The level you gave comes back with a model that takes it.
+  - `mode` is a [permission mode](permissions-and-security.md#permission-modes): `ask`, `accept-edits`, `plan` or `auto`. It
+    counts at once, also for a task that runs. The calls of one model turn are checked together, before the first of them
+    runs: those already let through still run (`interrupt` stops them), and those that have asked still wait for their
+    answer. The mode stays after `open` and `reset`. `--rpc` starts in `ask`, whatever the `mode` setting says. `yolo`
+    cannot be set; after `--yolo`, setting any mode puts the protected paths back. What `--allow` covers runs in every mode.
+    In `plan` mode the `content` of a task's `user` event is a list of text blocks, with a note about the mode as the last.
 - **`models`.** `{"type":"models","models":[{"provider","id","name","contextWindow","efforts"}]}`: the models of the current
   provider, of OpenAI, and of your own providers whose keys are set. `name`, `contextWindow` and `efforts` are left out
   when the provider does not give them; `efforts` is `[]` for a model without an effort setting. The lists of the last run
-  are used at once and refreshed for the next `models`; without them the reply can take some seconds. A provider that
-  fails to answer (offline, a wrong key) has no models in the reply, or those of the last run; the next `models` asks the
-  current provider again. Other messages are read meanwhile, so its reply may come after theirs.
+  are used at once and refreshed for the next `models`; the current
+  provider, and one set up in this process, is waited for when it has none, up to 15 seconds. A provider
+  that fails to answer (offline, a wrong key) has no models in the reply, or those of the last run; the next `models` asks
+  the current provider again. Other messages are read meanwhile, so its reply may come after theirs.
 - **`sessions`.** `{"type":"sessions","cwd","sessions":[...]}`: the saved sessions of this directory, newest first, as in
   their [summary files](sessions.md#where-sessions-live). An absolute `"cwd"` lists another directory's; they can only be
   opened by a pure started there.
@@ -178,7 +195,27 @@ same `req`. The events of a task, and its failure, do not.
   opened again, to read what another pure added to it; turns that only this process has then move to a new session, with a
   line on stderr. Not with `--session` or `--no-session`.
 - **`rename`.** Name the session, as [`/rename`](slash-commands.md#rename) does.
-- **`reset`.** Start a new conversation. After a saved one, it is a new saved session, and the old one stays.
+- **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
+  stays.
+- **`providers`.** `{"type":"providers","providers":[{"name","configured","baseURLSet"}]}`: `openai`, `anthropic` and your own
+  providers; whether each can be used (its key is there, or it needs none), and whether a base URL is set for it.
+- **`setup`.** Set a provider up and switch to it, as [`/provider`](slash-commands.md#provider) and the first-run setup do.
+  - `provider`: `openai`, `anthropic`, one of your own, or the name of a new one, which needs `api` (`chat`, `responses` or
+    `anthropic`) and `baseURL`. `openai` takes a `baseURL` too, or `null` for its official API. `anthropic` does not: a
+    key for it goes to `ANTHROPIC_BASE_URL` when that is set (`baseURLSet` in `providers`), else to the official API.
+  - `key`: leave it out, or empty, for an endpoint that needs none, or to keep the key the provider has. A new `baseURL`
+    always needs its key again, and a new key for `openai` needs the `baseURL` when one is set already, so that a key never
+    goes to an address it was not given for.
+  - `model`: the default model. A provider of your own that has none is set up but not in use: read its `models`, then send
+    `setup` again with `provider`, `model` and `save`, or `set` for this process only.
+  - `save`: `true` writes the key to `~/.pure/credentials.json`, and the provider and model to `~/.pure/config.json` as the
+    default. `false` keeps all of it in this process. When the default can't be written, the reply is an `error` that says
+    so; the provider is in use all the same.
+
+  pure puts neither the key nor the base URL in a reply, an error or a log of its own. An endpoint's error text is passed
+  on, less what [Keys and logs](permissions-and-security.md#keys-and-logs) says is taken out. For an
+  `anthropic` endpoint that can't be reached, the error names its host. What was saved is said on stderr. The next start
+  may still use something else: a key in the environment, `PURE_PROVIDER` and a project's own settings win.
 
 ### Output
 
@@ -193,14 +230,16 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `approve needs a string "id"` | Missing `id` |
 | `answer needs a string "id"` | Missing `id` |
 | `"req" must be a string or a number` | Any other `req`; the message is not carried out |
+| `no provider is set up` | `prompt` with no provider to use (see `needsSetup` above) |
 | `nothing is running` | `steer`, `approve`, `answer` or `interrupt` with no task running |
-| `busy` | `set`, `open` or `reset` while a task runs |
+| `busy` | `set` with `model` or `effort`, `open`, `reset` or `setup` while a task runs |
 | `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |
 | `unknown type: <type>` | Anything else |
 
 ### Approvals
 
-Calls not covered by `--allow` become `approval_request` events. A [swarm](subagents.md#swarm-mode)
+Calls that neither `--allow` nor the [permission mode](#requests) covers become `approval_request` events; `plan` mode
+refuses them without one, and the [protected paths](permissions-and-security.md#protected-paths) ask in the other modes. A [swarm](subagents.md#swarm-mode)
 worker's request has `agent` `agent/<worker>` and an `id` of the form `<worker>:<call id>`. The task waits until you answer with the
 same `id`. A typical sequence:
 

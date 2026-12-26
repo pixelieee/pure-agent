@@ -1,11 +1,11 @@
-// The requests of `pure --rpc` (modes/rpc-requests.ts): state, set, models, sessions, open, rename, reset, and `req`.
+// The requests of `pure --rpc` (modes/rpc-requests.ts): state, set, models, sessions, open, rename, reset, providers, setup, and `req`.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { stubServer } from "../../../test/helpers.mjs";
 import { SessionStore } from "../dist/session/store.js";
-import { api, start, tmp, toolThenDone } from "./cli-harness.mjs";
+import { api, baseURL, start, tmp, toolThenDone } from "./cli-harness.mjs";
 
 /**
  * `pure --rpc` with its `ready` line read. `ask` sends a line with a `req` and returns the line that answers it.
@@ -31,7 +31,7 @@ async function client(args = [], env = {}) {
       if (match(line)) return line;
     }
   };
-  const event = (type) => until((l) => l.event?.type === type).then((l) => l.event);
+  const event = (...types) => until((l) => types.includes(l.event?.type)).then((l) => l.event);
   return {
     ready,
     send,
@@ -44,6 +44,8 @@ async function client(args = [], env = {}) {
     },
     run: async (content) => (send({ type: "prompt", content }), event("done")),
     close: async () => (p.child.stdin.end(), assert.equal(await p.exited, 0, p.stderr())),
+    /** Everything it has written, on both streams. */
+    output: () => JSON.stringify([ready, ...seen]) + p.stderr(),
   };
 }
 
@@ -110,7 +112,7 @@ describe("--rpc requests", () => {
     assert.equal(bodies.at(-1).model, "claude-b");
     assert.equal(bodies.at(-1).output_config.effort, "medium");
     for (const [msg, why] of [
-      [{}, /set needs "model" or "effort"/],
+      [{}, /set needs "model", "effort" or "mode"/],
       [{ model: "" }, /non-empty string "model"/],
       [{ model: "a b" }, /no spaces/],
       [{ model: "openai/" }, /^"model" needs an id after "openai\/"$/],
@@ -300,6 +302,146 @@ describe("--rpc requests", () => {
     await c.close();
   });
 
+  test("modes: ask to begin with, whatever the settings say; each decides as in the TUI", async () => {
+    const [home, cwd] = [tmp(), tmp()];
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ mode: "auto" }));
+    const bodies = [];
+    const c = await client(["-C", cwd], { PURE_HOME: home });
+    assert.equal((await c.ask({ type: "state" })).mode, "ask");
+    /** One task that makes this call: whether it asked, and what the model got back. A call that asks is denied. */
+    const call = async (tool) => {
+      let n = 0;
+      api.reply = (body) => (bodies.push(body), n++ === 0 ? { tool: { id: "t1", ...tool } } : { text: "done" });
+      const from = c.seen.length;
+      c.send({ type: "prompt", content: "go" });
+      const first = await c.event("approval_request", "tool_result");
+      if (first.type === "approval_request") c.send({ type: "approve", id: "t1", allow: false });
+      await c.event("done");
+      const result = c.seen.slice(from).find((l) => l.event?.type === "tool_result").event;
+      return { asked: first.type === "approval_request", reason: first.reason, result };
+    };
+    const write = { name: "write", input: { path: "a.txt", content: "a" } };
+    const shell = { name: "shell", input: { command: "echo hi" } };
+    const hook = { name: "write", input: { path: ".git/hooks/pre-commit", content: "x" } };
+    assert.equal((await call(write)).asked, true);
+
+    assert.equal((await c.ask({ type: "set", mode: "accept-edits" })).mode, "accept-edits");
+    assert.deepEqual([(await call(write)).asked, (await call(shell)).asked], [false, true]);
+    assert.equal(fs.readFileSync(path.join(cwd, "a.txt"), "utf8"), "a");
+
+    await c.ask({ type: "set", mode: "auto" });
+    assert.equal((await call(shell)).asked, false);
+    const guarded = await call(hook);
+    assert.equal(guarded.asked, true);
+    assert.match(guarded.reason, /is a protected path/);
+    assert.doesNotMatch(JSON.stringify(bodies), /Plan mode is on/);
+
+    await c.ask({ type: "set", mode: "plan" });
+    for (const tool of [write, shell, hook]) {
+      const { asked, result } = await call(tool);
+      assert.deepEqual([asked, result.isError, result.output], [false, true, "plan mode: propose the change instead"]);
+    }
+    assert.match(JSON.stringify(bodies.at(-1).messages), /Plan mode is on/);
+    await c.close();
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, "config.json"), "utf8")), { mode: "auto" });
+  });
+
+  test("modes: after --yolo, a mode that is set protects the protected paths again (#258)", async () => {
+    const cwd = tmp();
+    const paths = [".git/one", ".git/two", ".git/three"];
+    let tool;
+    api.reply = () => {
+      const t = tool;
+      tool = undefined;
+      return t ? { tool: t } : { text: "done" };
+    };
+    const c = await client(["-C", cwd, "--yolo"]);
+    const write = async (i) => {
+      tool = { id: `t${i}`, name: "write", input: { path: paths[i], content: "x" } };
+      c.send({ type: "prompt", content: "go" });
+      const first = await c.event("approval_request", "tool_result");
+      if (first.type === "approval_request") c.send({ type: "approve", id: first.id, allow: false });
+      await c.event("done");
+      return [first.type, fs.existsSync(path.join(cwd, paths[i]))];
+    };
+    assert.deepEqual(await write(0), ["tool_result", true]);
+    await c.ask({ type: "set", mode: "plan" });
+    assert.deepEqual(await write(1), ["tool_result", false]);
+    await c.ask({ type: "set", mode: "auto" });
+    assert.deepEqual(await write(2), ["approval_request", false]);
+    await c.close();
+  });
+
+  test("modes: a change during a task counts from its next call; yolo is not offered", async () => {
+    const cwd = tmp();
+    const write = (id) => ({ tool: { id, name: "write", input: { path: `${id}.txt`, content: id } } });
+    let n = 0;
+    api.reply = () => [write("t1"), write("t2"), { text: "done" }][n++];
+    const c = await client(["-C", cwd]);
+    c.send({ type: "prompt", content: "go" });
+    await c.event("approval_request");
+    assert.equal((await c.ask({ type: "set", mode: "yolo" })).message, "mode is one of ask, accept-edits, plan, auto");
+    assert.equal((await c.ask({ type: "set", mode: "auto", effort: "low" })).message, "busy");
+    assert.equal((await c.ask({ type: "state" })).mode, "ask", "a refused set changes nothing");
+    assert.equal((await c.ask({ type: "set", mode: "accept-edits" })).running, true);
+    c.send({ type: "approve", id: "t1", allow: false }); // it had asked already
+    await c.event("done");
+    assert.equal(c.seen.filter((l) => l.event?.type === "approval_request").length, 1);
+    assert.deepEqual([fs.existsSync(path.join(cwd, "t1.txt")), fs.existsSync(path.join(cwd, "t2.txt"))], [false, true]);
+    await c.close();
+  });
+
+  test("--save: a conversation started over --rpc is saved at each step, listed, and opened by the next process", async () => {
+    const cwd = tmp();
+    api.reply = toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } });
+    const c = await client(["-C", cwd, "--save"]);
+    const { session } = c.ready;
+    assert.match(session, /^[0-9a-f]{8}$/);
+    assert.deepEqual((await c.ask({ type: "sessions" })).sessions, [], "nothing is written before the first task");
+    c.send({ type: "prompt", content: "write\n x.txt" });
+    await c.event("approval_request");
+    const list = async (from) => (await from.ask({ type: "sessions" })).sessions.map((s) => [s.id, s.title]);
+    assert.deepEqual(await list(c), [[session, "write x.txt"]], "saved while the task runs");
+    c.send({ type: "approve", id: "t1", allow: true });
+    await c.event("done");
+    const second = (await c.ask({ type: "reset" })).session;
+    assert.notEqual(second, session);
+    api.reply = () => ({ text: "hello" });
+    c.send({ type: "prompt", content: "another one" });
+    await c.close(); // with its input closed, it finishes the task and saves it
+
+    const next = await client(["-C", cwd, "--save"]);
+    assert.deepEqual(
+      (await list(next)).sort(),
+      [
+        [session, "write x.txt"],
+        [second, "another one"],
+      ].sort(),
+    );
+    const { state, events } = await next.ask({ type: "open", id: session });
+    assert.deepEqual([state.session, state.title, state.stats.tasks], [session, "write x.txt", 1]);
+    const types = events.map((e) => e.type).filter((t) => t !== "instructions" && t !== "notice");
+    assert.deepEqual(types, ["user", "tool_call", "model_response", "approval", "tool_result", "text", "model_response", "done"]);
+    await next.close();
+  });
+
+  test("--save: not with --no-session or --session; without it nothing is saved", async () => {
+    const cwd = tmp();
+    for (const [args, name] of [
+      [["--no-session"], "--no-session"],
+      [["--session", "s.jsonl"], "--session <file>"],
+    ]) {
+      const p = start(["--rpc", "--save", ...args, "-C", cwd]);
+      assert.equal(await p.exited, 2);
+      assert.equal(p.stderr(), `pure: --save and ${name} don't go together\n`);
+    }
+    api.reply = () => ({ text: "hello" });
+    const c = await client(["-C", cwd]);
+    await c.run("hi");
+    assert.deepEqual((await c.ask({ type: "sessions" })).sessions, []);
+    await c.close();
+  });
+
   test("rename: names the saved session; one that is not saved has no title", async () => {
     const cwd = tmp();
     saved(cwd, "aaaaaaaa", [user("first prompt")]);
@@ -328,5 +470,243 @@ describe("--rpc requests", () => {
     assert.deepEqual([again.type, again.title, again.stats.tasks], ["state", "", 0]);
     assert.notEqual(again.session, state.session);
     await c.close();
+  });
+});
+
+describe("--rpc: setting up a provider", () => {
+  const KEY = "typed-secret-0123456789";
+  /** A machine with no credentials at all, and its files in `home`. */
+  const bare = (home = tmp()) => ({
+    home,
+    env: {
+      PURE_HOME: home,
+      ANTHROPIC_API_KEY: "",
+      ANTHROPIC_AUTH_TOKEN: "",
+      ANTHROPIC_BASE_URL: "",
+      ANTHROPIC_CONFIG_DIR: home,
+      ANTHROPIC_PROFILE: "",
+    },
+  });
+  const read = (home, name) => (fs.existsSync(path.join(home, name)) ? JSON.parse(fs.readFileSync(path.join(home, name), "utf8")) : undefined);
+
+  test("with no credentials it starts, says so, and takes a key for this session only", async () => {
+    const { home, env } = bare();
+    api.reply = () => ({ text: "hello" });
+    api.models = [{ id: "claude-a" }];
+    const c = await client(["-C", tmp()], { ...env, ANTHROPIC_BASE_URL: baseURL });
+    assert.deepEqual([c.ready.needsSetup, c.ready.provider, c.ready.model], [true, null, null]);
+    const state = await c.ask({ type: "state" });
+    assert.deepEqual([state.provider, state.model], [null, null]);
+    assert.deepEqual((await c.ask({ type: "sessions" })).sessions, []);
+    assert.equal((await c.ask({ type: "prompt", content: "hi" })).message, "no provider is set up");
+    assert.deepEqual((await c.ask({ type: "providers" })).providers, [
+      { name: "openai", configured: false, baseURLSet: false },
+      { name: "anthropic", configured: false, baseURLSet: true },
+    ]);
+    const set = await c.ask({ type: "setup", provider: "anthropic", key: ` ${KEY}\n`, model: "claude-a", save: false });
+    assert.deepEqual([set.type, set.provider, set.model], ["state", "anthropic", "claude-a"]);
+    assert.deepEqual((await c.ask({ type: "models" })).models, [{ provider: "anthropic", id: "claude-a" }]);
+    assert.equal((await c.run("hi")).result, "hello");
+    await c.close();
+    assert.deepEqual([read(home, "credentials.json"), read(home, "config.json")], [undefined, undefined]);
+    assert.doesNotMatch(c.output(), new RegExp(KEY));
+  });
+
+  test("a new endpoint: its models can be listed before one is chosen, and saved it is there at the next start", async () => {
+    const { home, env } = bare();
+    const stub = await stubServer(() => ({ body: { data: [{ id: "m1" }, { id: "m2" }] } }));
+    try {
+      // Another provider's list is at hand from an earlier run: the new one's must not be missing for that.
+      fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ providers: { local: { api: "chat", baseURL: `${stub.url}/local` } } }));
+      const first = await client(["-C", tmp()], env);
+      await first.ask({ type: "models" });
+      await first.close();
+
+      const c = await client(["-C", tmp()], env);
+      const relay = { type: "setup", provider: "relay", api: "chat", baseURL: stub.url, key: KEY, save: true };
+      assert.equal((await c.ask(relay)).provider, null, "no model yet, so it is not in use");
+      const { models } = await c.ask({ type: "models" });
+      assert.deepEqual(
+        models.filter((m) => m.provider === "relay").map((m) => m.id),
+        ["m1", "m2"],
+      );
+      assert.equal(stub.requests.at(-1).headers.authorization, `Bearer ${KEY}`);
+      const set = await c.ask({ type: "setup", provider: "relay", model: "m2", save: true });
+      assert.deepEqual([set.provider, set.model], ["relay", "m2"], "the key it has is kept");
+      await c.close();
+      assert.deepEqual(read(home, "credentials.json"), { RELAY_API_KEY: KEY });
+      const config = read(home, "config.json");
+      assert.deepEqual([config.provider, config.model], ["relay", "m2"]);
+      assert.deepEqual(config.providers.relay, { api: "chat", baseURL: stub.url, keyEnv: "RELAY_API_KEY", model: "m2" });
+
+      const next = await client(["-C", tmp()], env);
+      assert.deepEqual([next.ready.provider, next.ready.model, "needsSetup" in next.ready], ["relay", "m2", false]);
+      const { providers } = await next.ask({ type: "providers" });
+      assert.deepEqual(providers.at(-1), { name: "relay", configured: true, baseURLSet: true });
+      await next.close();
+      for (const run of [first, c, next]) {
+        assert.doesNotMatch(run.output(), new RegExp(KEY));
+        assert.ok(!run.output().includes(stub.url), "nor the address");
+      }
+    } finally {
+      await stub.close();
+    }
+  });
+
+  test("Anthropic credentials that are no key count: a token, or a header in ANTHROPIC_CUSTOM_HEADERS", async () => {
+    api.reply = () => ({ text: "hello" });
+    const { env } = bare();
+    for (const own of [{ ANTHROPIC_AUTH_TOKEN: KEY }, { ANTHROPIC_CUSTOM_HEADERS: `x-team: a\nAuthorization: Bearer ${KEY}` }]) {
+      const c = await client(["-C", tmp()], { ...env, ANTHROPIC_BASE_URL: baseURL, ...own });
+      assert.deepEqual([c.ready.provider, "needsSetup" in c.ready], ["anthropic", false]);
+      assert.equal((await c.ask({ type: "providers" })).providers[1].configured, true);
+      assert.equal((await c.run("hi")).result, "hello");
+      assert.equal((await c.ask({ type: "setup", provider: "anthropic", model: "claude-a", save: false })).model, "claude-a", "without a key");
+      await c.close();
+      assert.doesNotMatch(c.output(), new RegExp(KEY));
+    }
+  });
+
+  test("setup anthropic: a key given for this process is written once it is saved", async () => {
+    const { home, env } = bare();
+    const c = await client(["-C", tmp()], env);
+    const setup = { type: "setup", provider: "anthropic", model: "claude-a" };
+    await c.ask({ ...setup, key: KEY, save: false });
+    assert.equal(read(home, "credentials.json"), undefined);
+    assert.equal((await c.ask({ ...setup, save: true })).type, "state");
+    await c.close();
+    assert.deepEqual(read(home, "credentials.json"), { ANTHROPIC_API_KEY: KEY });
+    const next = await client(["-C", tmp()], env);
+    assert.deepEqual([next.ready.provider, "needsSetup" in next.ready], ["anthropic", false]);
+    await next.close();
+    assert.doesNotMatch(c.output() + next.output(), new RegExp(KEY));
+  });
+
+  test("a default that cannot be saved is an error, for an official API too", async () => {
+    const { home, env } = bare();
+    fs.mkdirSync(path.join(home, "config.json")); // a folder: it can't be written
+    const c = await client(["-C", tmp()], env);
+    const { type, message } = await c.ask({ type: "setup", provider: "anthropic", key: KEY, model: "claude-a", save: true });
+    assert.equal(type, "error");
+    assert.match(message, /anthropic is in use, but not saved as the default: cannot save .*config\.json/);
+    assert.equal((await c.ask({ type: "state" })).model, "claude-a");
+    await c.close();
+    assert.doesNotMatch(c.output(), new RegExp(KEY));
+  });
+
+  test("models: only the current provider, and one set up in this process, are waited for", async (t) => {
+    const { home, env } = bare();
+    const stub = await stubServer((req) => (req.url.startsWith("/v1/silent") ? new Promise(() => {}) : { body: { data: [{ id: "m1" }] } }));
+    t.after(() => stub.close());
+    const silent = { api: "chat", baseURL: `${stub.url}/silent` };
+    fs.writeFileSync(
+      path.join(home, "config.json"),
+      JSON.stringify({ provider: "local", providers: { local: { api: "chat", baseURL: stub.url, model: "m1" }, silent } }),
+    );
+    const first = await client(["-C", tmp()], env);
+    await first.ask({ type: "models" });
+    await first.close();
+    const c = await client(["-C", tmp()], env); // now with a cached list for local
+    const asked = Date.now();
+    assert.deepEqual(
+      (await c.ask({ type: "models" })).models.map((m) => m.id),
+      ["m1"],
+    );
+    assert.ok(Date.now() - asked < 10_000, "less than the 15 s that a list may take");
+    await c.close();
+  });
+
+  test("a new default model does not write back an address that another pure has changed", async () => {
+    const { home, env } = bare();
+    const relay = (letter) => ({ api: "chat", baseURL: `https://${letter}.example/v1`, keyEnv: "RELAY_API_KEY", model: "m1" });
+    const write = (letter, key) => {
+      fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ providers: { relay: relay(letter) } }));
+      fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ RELAY_API_KEY: key }));
+    };
+    write("a", KEY);
+    const c = await client(["-C", tmp()], env);
+    write("b", "another-secret");
+    assert.equal((await c.ask({ type: "setup", provider: "relay", model: "m2", save: true })).model, "m2");
+    await c.close();
+    assert.deepEqual(read(home, "config.json").providers.relay, { ...relay("b"), model: "m2" });
+    assert.deepEqual(read(home, "credentials.json"), { RELAY_API_KEY: "another-secret" });
+  });
+
+  test("openai: a key goes to no address it was not given for, and null means the official API", async (t) => {
+    const { home, env } = bare();
+    const stub = await stubServer(() => ({ body: { data: [{ id: "gpt-x" }] } }));
+    t.after(() => stub.close());
+    const relay = { type: "setup", provider: "openai", key: KEY, baseURL: stub.url, model: "gpt-x", save: true };
+    const first = await client(["-C", tmp()], env);
+    const set = await first.ask(relay);
+    assert.deepEqual([set.type, set.provider, set.model], ["state", "openai", "gpt-x"]);
+    await first.close();
+    assert.deepEqual(read(home, "credentials.json"), { OPENAI_API_KEY: KEY, OPENAI_BASE_URL: stub.url });
+
+    const c = await client(["-C", tmp()], env);
+    assert.deepEqual([c.ready.provider, c.ready.model], ["openai", "gpt-x"]);
+    const official = { type: "setup", provider: "openai", key: "official-secret-987", model: "gpt-x", save: true };
+    assert.match((await c.ask(official)).message, /openai has a base URL: .* "baseURL", or null for the official API/);
+    assert.match((await c.ask({ ...official, key: undefined, baseURL: null })).message, /a new "baseURL" needs its "key"/);
+    assert.match((await c.ask({ ...official, key: undefined, baseURL: "https://b.example/v1" })).message, /a new "baseURL" needs its "key"/);
+    assert.deepEqual(read(home, "credentials.json"), { OPENAI_API_KEY: KEY, OPENAI_BASE_URL: stub.url }, "refused: nothing changed");
+    assert.equal((await c.ask({ ...official, baseURL: null })).type, "state");
+    assert.deepEqual((await c.ask({ type: "providers" })).providers[0], { name: "openai", configured: true, baseURLSet: false });
+    await c.close();
+    assert.deepEqual(read(home, "credentials.json"), { OPENAI_API_KEY: "official-secret-987" });
+    assert.ok(!stub.requests.some((r) => r.headers.authorization?.includes("official")), "the relay never got the official key");
+    for (const run of [first, c]) assert.doesNotMatch(run.output(), new RegExp(`${KEY}|official-secret`));
+  });
+
+  test("a setup that cannot be is refused with the reason, never the key, and changes nothing", async () => {
+    const { home, env } = bare();
+    const relay = { api: "chat", baseURL: "https://a.example/v1", keyEnv: "RELAY_API_KEY", model: "m" };
+    const config = { providers: { relay, unset: { ...relay, keyEnv: "UNSET_API_KEY" } } };
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify(config));
+    const c = await client(["-C", tmp()], { ...env, RELAY_API_KEY: "from-the-shell" });
+    const fresh = { provider: "mine", api: "chat", baseURL: "https://b.example/v1", model: "m" };
+    for (const [msg, why] of [
+      [{ provider: undefined }, /non-empty string "provider"/],
+      [{ provider: "openai", save: "yes" }, /true or false as "save"/],
+      [{ provider: "openai", key: 5 }, /string "key"/],
+      [{ provider: "openai", key: `${KEY}\u0001` }, /characters that no API key has/],
+      [{ provider: "openai", key: "" }, /openai needs a "key"/],
+      [{ provider: "unset", key: "" }, /unset needs a "key"/],
+      [{ provider: "openai", api: "chat" }, /openai has its own API/],
+      [{ provider: "anthropic", baseURL: "https://b.example" }, /anthropic takes no "baseURL"/],
+      [{ provider: "relay", baseURL: null }, /null is for openai/],
+      [{ provider: "mine" }, /a new one needs "api" and "baseURL"/],
+      [{ ...fresh, api: "soap" }, /"api" is one of chat, responses, anthropic/],
+      [{ ...fresh, baseURL: "ftp://b.example" }, /http:\/\/ or https:\/\//],
+      [{ ...fresh, baseURL: "https://[" }, /http:\/\/ or https:\/\//],
+      [{ ...fresh, provider: "my relay" }, /letters, digits/],
+      [{ ...fresh, provider: "OpenAI" }, /taken by a built-in provider/],
+      [{ ...fresh, provider: "Relay" }, /"relay" exists/],
+      [{ ...fresh, model: "a b" }, /no spaces/],
+      [{ provider: "relay", api: "responses" }, /has another API/],
+      [{ provider: "relay", key: undefined, baseURL: "https://b.example/v1" }, /a new "baseURL" needs its "key"/],
+    ]) {
+      const { type, message } = await c.ask({ type: "setup", key: KEY, save: true, ...msg });
+      assert.equal(type, "error", JSON.stringify(msg));
+      assert.match(message, why);
+    }
+    assert.equal((await c.ask({ type: "state" })).provider, null);
+    await c.close();
+    assert.doesNotMatch(c.output(), new RegExp(`${KEY}|from-the-shell|a\\.example`));
+    assert.deepEqual([read(home, "config.json"), read(home, "credentials.json")], [config, undefined]);
+  });
+
+  test("setup waits for the task to end; providers is answered during it", async () => {
+    api.reply = toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } });
+    const c = await client(["-C", tmp()]);
+    assert.equal("needsSetup" in c.ready, false);
+    c.send({ type: "prompt", content: "go" });
+    await c.event("approval_request");
+    assert.equal((await c.ask({ type: "setup", provider: "openai", key: KEY, save: false })).message, "busy");
+    assert.deepEqual((await c.ask({ type: "providers" })).providers[1], { name: "anthropic", configured: true, baseURLSet: true });
+    c.send({ type: "approve", id: "t1", allow: false });
+    await c.event("done");
+    await c.close();
+    assert.doesNotMatch(c.output(), new RegExp(KEY));
   });
 });

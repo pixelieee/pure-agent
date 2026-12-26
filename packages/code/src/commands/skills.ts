@@ -1,5 +1,5 @@
 import { c, safe } from "../common/terminal-text.js";
-import { tilde } from "./shared.js";
+import { tilde } from "../config/paths.js";
 import type { SlashCommand } from "./types.js";
 
 const SCOPE = { project: "project", user: "yours", path: "skills.paths" } as const;

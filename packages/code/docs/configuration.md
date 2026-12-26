@@ -19,7 +19,7 @@ Both are JSON objects with these optional fields:
 | `effort` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | `high` |
 | `preset` | `core`, `code` ([presets](#presets)) | `code` |
 | `theme` | `dark`, `light` | From `COLORFGBG`, else `dark` |
-| `mode` | `ask`, `accept-edits`, `plan`, `auto` | `ask` |
+| `mode` | `ask`, `accept-edits`, `plan`, `auto`; for the TUI, `--rpc` ignores it | `ask` |
 | `thinking` | `full`, `brief`, `hide` (what `/view` saves) | `full` |
 | `scheme` | a colour scheme: `pure`, `classic`, `one-dark`, `dracula`, `tokyo-night`, `catppuccin`, `github`, `nord`, `gruvbox`, `rose-pine`, `monokai` (what `/view` saves; `PURE_SCHEME` wins) | `pure` |
 | `toolOutput` | `brief`, `full` (what `/view` saves) | `brief` |
@@ -102,6 +102,7 @@ Choose one with `--preset core`, or `"preset": "core"` in a settings file.
 | `-j, --json` | Print events as JSON lines |
 | `--rpc` | stdio JSON-lines protocol |
 | `--session <file>` | Load the conversation from this `.jsonl` file and save it back at each step |
+| `--save` | With `--rpc`: save the conversation as a [session](sessions.md#what-is-saved). The other modes do so anyway. Not with `--no-session` or `--session` |
 | `-c, --continue` | Continue the latest saved session of this directory |
 | `--resume <id>` | Continue a saved session: id, id prefix, or number from `/resume` |
 | `--max-turns <n>` | Max model turns per task (default 100) |

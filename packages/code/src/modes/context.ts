@@ -9,6 +9,7 @@ import type { LineInput } from "./interactive/lines.js";
 import { jsonLine } from "../common/json-lines.js";
 import type { PrettyRenderer } from "./render.js";
 import type { McpHub } from "@pure-agent/mcp";
+import type { Mode } from "@pure-agent/tui";
 import type { HookSet } from "../config/hooks.js";
 import type { McpSet } from "../config/mcp.js";
 import type { SkillsResult } from "../config/skills.js";
@@ -33,12 +34,16 @@ export interface ModeContext {
   session: AgentSession;
   /** Permissions that run without asking; the plain prompt's "always" adds to it. */
   allowed: Set<Permission>;
-  /** --yolo: writes to protected paths don't ask while `on`; the TUI's yolo mode sets it. */
+  /** --yolo: writes to protected paths don't ask while `on`; the TUI's yolo mode sets it, and a mode set over --rpc ends it. */
   bypass: { on: boolean };
+  /** The permission mode of --rpc (see permission-mode.ts), which its client sets; the TUI keeps its own. */
+  permissionMode: Mode;
   /** Anthropic-compatible mode (see config/endpoint.ts). */
   compat: boolean;
   /** Where Anthropic credentials come from, checked once at startup; null when there are none. */
   credentials: string | null;
+  /** The key and endpoint variables typed in this process (see ProviderContext in config/configure-provider.ts). */
+  typed: Set<string>;
   /** The task that is running, for Ctrl+C and the RPC protocol. */
   current: Run | null;
   /** SIGTERM arrived: the task was interrupted to exit (with 143). */
@@ -62,6 +67,10 @@ export interface ModeContext {
   /** MCP servers: what is declared and approved, and the live connections. */
   mcp: { set: McpSet; hub: McpHub };
 }
+
+/** No provider is set up: Anthropic is what is left when there is none, and it has no credentials either. */
+export const needsSetup = (ctx: Pick<ModeContext, "session" | "credentials" | "env">): boolean =>
+  ctx.session.providerName === "anthropic" && !ctx.credentials && !ctx.env.ANTHROPIC_API_KEY;
 
 /** One JSON object per line on stdout. */
 export const emit = (obj: object): void => void process.stdout.write(jsonLine(obj));

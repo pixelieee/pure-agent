@@ -1,6 +1,6 @@
 import type { HookDef, HookStatus } from "../config/hooks.js";
 import { c, safe } from "../common/terminal-text.js";
-import { tilde } from "./shared.js";
+import { tilde } from "../config/paths.js";
 import type { SlashCommand } from "./types.js";
 
 const STATUS: Record<HookStatus, (s: string) => string> = { runs: c.green, pending: c.yellow, listed: c.gray };

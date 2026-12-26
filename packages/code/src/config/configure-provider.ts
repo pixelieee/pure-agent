@@ -1,7 +1,6 @@
-// What the answers of /provider and the first-run setup change: the session's providers, the environment's keys and endpoints, and, when the user
+// What /provider, the first-run setup and --rpc's `setup` change: the session's providers, the environment's keys and endpoints, and, when the user
 // chose to save, the credentials and settings files. Says what it did in lines that never show a key or a URL.
-import type { CustomProvider, CustomProviders, Env } from "@pure-agent/ai";
-import { tilde } from "../../commands/shared.js";
+import { PROVIDERS, type CustomProvider, type CustomProviders, type Env } from "@pure-agent/ai";
 import {
   credentialsFile,
   credentialsToChange,
@@ -11,9 +10,38 @@ import {
   SAVED,
   saveCredentials,
   type SetupProvider,
-} from "../../config/credentials.js";
-import { readConfig, saveUserConfig, userConfigFile } from "../../config/settings.js";
-import { nameTaken, type ProviderSetup } from "./provider-form.js";
+} from "./credentials.js";
+import { tilde } from "./paths.js";
+import { readConfig, saveUserConfig, userConfigFile } from "./settings.js";
+
+/** What a new provider may be called. */
+export const PROVIDER_NAME = /^[A-Za-z][\w-]*$/;
+/** What a base URL looks like. */
+export const BASE_URL = /^https?:\/\/\S+$/;
+
+/** Why a new provider can't be called `name`; undefined when it can. Names that differ only in case count as the same. */
+export function nameTaken(name: string, existing: string[]): string | undefined {
+  const same = (other: string) => other.toLowerCase() === name.toLowerCase();
+  if (PROVIDERS.some(same)) return "that name is taken by a built-in provider";
+  const has = existing.find(same);
+  return has && `"${has}" exists: pick it in the list to change it, or use another name`;
+}
+
+/** A provider to add or to change. */
+export interface ProviderSetup {
+  name: string;
+  builtin: boolean;
+  /** For a new provider: the format picked. */
+  api?: CustomProvider["api"];
+  /** Left out: keep the current one. "", for openai: its official API. */
+  baseURL?: string;
+  /** Left out: keep the current one (or none). */
+  key?: string;
+  /** For a new provider: its default model. */
+  model?: string;
+  /** Write the key (and a built-in's URL) to the credentials file, and a new provider to the settings. */
+  save: boolean;
+}
 
 /** What a provider is set up in. All but `home` and `shell` are the session's own, and changed in place. */
 export interface ProviderContext {
@@ -23,7 +51,10 @@ export interface ProviderContext {
   shell: Env;
   env: Env;
   providers: CustomProviders;
-  /** The variables typed in this session: "Save it" later saves them too. The environment's own keys are never copied to disk. */
+  /**
+   * The variables typed in this session: "Save it" later saves them too. The environment's own keys are never copied to
+   * disk. And `providers.<name>` for each provider of the user's own that was added or changed.
+   */
   typed: Set<string>;
 }
 
@@ -110,7 +141,7 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
   // Read for a session-only edit too: a key typed now must not land in a variable that a saved provider uses.
   const savedProviders = !r.builtin ? readConfig(userConfigFile(home)).providers : undefined;
   if (r.builtin) {
-    if (r.baseURL) vars.OPENAI_BASE_URL = r.baseURL;
+    if (r.baseURL !== undefined) vars.OPENAI_BASE_URL = r.baseURL;
     if (r.key) vars.OPENAI_API_KEY = r.key;
     own = ["OPENAI_BASE_URL", KEY_VARS.openai];
   } else {
@@ -152,6 +183,12 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
     // A shared variable may hold a key typed for another provider for this session only: that one stays off disk.
     if (keyEnv && !shared) own = [keyEnv];
   }
+  // An address, a key or a format given in this process is ours to save. Else only the model is: another pure may have
+  // changed the rest since this one started, and its key must not go to the address from before.
+  const mark = `providers.${r.name}`;
+  if (r.api || r.baseURL || r.key) typed.add(mark);
+  const theirs = savedProviders?.[r.name];
+  const toSave = spec && theirs && !typed.has(mark) ? { ...theirs, ...(spec.model ? { model: spec.model } : {}) } : spec;
   if (r.save) for (const name of own) if (typed.has(name) && env[name]) vars[name] ??= env[name];
   const changed = Object.keys(vars);
   const kept: Env | undefined = !r.save || !changed.length ? {} : r.builtin ? pair("openai", vars, { home, env }) : vars;
@@ -161,7 +198,7 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
     const before = names.length ? credentialsToChange(home) : {};
     if (kept && names.length) saveCredentials(home, kept);
     try {
-      if (spec) saveUserConfig(home, { providers: { ...savedProviders, [r.name]: spec } });
+      if (toSave) saveUserConfig(home, { providers: { ...savedProviders, [r.name]: toSave } });
     } catch (err) {
       // The settings still have the old endpoint, which must not get the new key.
       if (names.length) saveCredentials(home, Object.fromEntries(names.map((name) => [name, before[name] as string | undefined])));

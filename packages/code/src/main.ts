@@ -167,6 +167,7 @@ if (opt.session && fs.existsSync(opt.session)) {
 
 // Sessions are saved under ~/.pure/sessions/<project>/ unless --session names a file or --no-session is given.
 if (opt["no-session"] && opt.session) fail("--no-session and --session <file> don't go together");
+if (opt.save && (opt["no-session"] || opt.session)) fail(`--save and ${opt.session ? "--session <file>" : "--no-session"} don't go together`);
 const store = new SessionStore(pureHome(), path.resolve(opt.cwd ?? "."));
 /** A saved session to continue (-c, --resume), drawn once by the TUI. */
 let resumed: { id: string; created: number } | undefined;
@@ -432,8 +433,10 @@ const ctx: ModeContext = (context = {
   session,
   allowed,
   bypass,
+  permissionMode: "ask",
   compat,
   credentials,
+  typed: new Set(),
   current: null,
   interactive: false,
   // Write/exec calls --allow doesn't cover: asked on the line prompt in a terminal (below), denied without one.
@@ -457,6 +460,7 @@ if (interactiveTTY) {
 // Without a person at the prompt, the first request waits for every server to connect or fail.
 if (mode === "rpc") {
   await mcpStarted;
+  if (opt.save && !session.id) session.newSession(); // first: a swarm's folder is named after the session
   if (opt.swarm) session.startSwarm();
   await runRpc(ctx);
 }

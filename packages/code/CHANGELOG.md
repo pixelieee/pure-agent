@@ -8,6 +8,12 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `--rpc` clients can set up a provider: without credentials, `ready` has `needsSetup`, and `setup` takes a key or an
+  endpoint, for this process or saved. `providers` says which are configured. Neither shows a key or a base URL.
+- `pure --rpc --save` saves its conversations as sessions, as the TUI does, so that `sessions` lists them and `open` or
+  `pure -c` continues them.
+- `--rpc` clients can set the permission mode, also while a task runs: `set` takes `mode` (`ask`, `accept-edits`, `plan` or
+  `auto`). It starts as `ask`, as before, whatever the `mode` setting says.
 - `--rpc` clients can ask for the session's state, the models and the saved sessions, and change model or effort, continue
   a saved session and name it: `state`, `models`, `sessions`, `set`, `open` and `rename`. Any message may carry a `req`,
   which its reply or error repeats; `reset` with one answers with the state. `ready` also has `effort` and `session`. See

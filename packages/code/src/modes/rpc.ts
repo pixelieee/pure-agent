@@ -5,12 +5,13 @@
 //     {"type":"approve","id":"toolu_…","allow":true}
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}
-//     state, set, models, sessions, open, rename, reset: requests with one reply each (rpc-requests.ts)
+//     state, set, models, sessions, open, rename, reset, providers, setup: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, and {"type":"error","message"}.
-import { emit, type ModeContext } from "./context.js";
+import { emit, type ModeContext, needsSetup } from "./context.js";
 import { readLines } from "../common/json-lines.js";
 import { jsonOutput } from "./json.js";
+import { decide, taskIn } from "./permission-mode.js";
 import { requestOf, type RpcMessage } from "./rpc-requests.js";
 import { runTask } from "./task.js";
 
@@ -26,8 +27,9 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   const pendingQuestions = new Set<string>();
   let inputClosed = false;
   ctx.askUser = () => (inputClosed ? { dismissed: true, reason: CLOSED } : "client");
-  ctx.approve = () => {
-    if (!inputClosed) return "ask";
+  ctx.approve = (_call, tool, _signal, opts) => {
+    const decision = decide(ctx.permissionMode, tool.permission, opts?.ask);
+    if (decision !== "ask" || !inputClosed) return decision;
     // Nobody can approve any more: deny, and end the run instead of letting the model retry.
     ctx.current?.send({ type: "interrupt" });
     return false;
@@ -43,10 +45,12 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   };
 
   session.declareDirect(); // so `ready` lists the direct MCP tools the first prompt will have
+  const none = needsSetup(ctx);
   emit({
     type: "ready",
-    provider: session.providerName,
-    model: session.model,
+    provider: none ? null : session.providerName,
+    model: none ? null : session.model,
+    ...(none ? { needsSetup: true } : {}),
     effort: session.effortUsed,
     session: session.id,
     cwd: session.agent.executor.cwd,
@@ -98,7 +102,8 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
       }
       const content = msg.content;
       if (current) current.send({ type: "steer", content });
-      else if (msg.type === "prompt") running = runTask(ctx, content, out).finally(() => (running = null));
+      else if (msg.type === "prompt" && needsSetup(ctx)) error("no provider is set up");
+      else if (msg.type === "prompt") running = runTask(ctx, taskIn(ctx.permissionMode, content), out).finally(() => (running = null));
       else error("nothing is running");
     } else if (msg.type === "approve") {
       if (typeof msg.id !== "string") error('approve needs a string "id"');

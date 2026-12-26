@@ -12,7 +12,8 @@ import { runCommand } from "../dist/commands/index.js";
 import { credentialsFile } from "../dist/config/credentials.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 import { Interactive } from "../dist/modes/interactive/app.js";
-import { applyProviderSetup, applySessionModel, interactiveInfo, useProviderFor } from "../dist/modes/interactive/index.js";
+import { applySessionModel, interactiveInfo } from "../dist/modes/interactive/index.js";
+import { applyProviderSetup, useProvider } from "../dist/session/setup-provider.js";
 import { SessionStore } from "../dist/session/store.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 
@@ -1003,7 +1004,7 @@ describe("cli interactive", () => {
         hostOver: {
           info: () => interactiveInfo(session),
           models: () => session.models(),
-          configureProvider: async (r) => useProviderFor({ session }, { print() {}, note() {} }, r.name),
+          configureProvider: async (r) => useProvider(session, r.name),
           command: (name, arg, out) => {
             ran.push([name, arg]);
             return runCommand({ session }, out, name, arg);
@@ -1254,7 +1255,6 @@ describe("cli interactive", () => {
     assert.equal(interactiveInfo(session).effort, "low");
     assert.equal(interactiveInfo(session).preferredEffort, "high");
 
-    const quiet = { print() {}, note() {} };
     let extraRelay = [{ id: "bad id", provider: "relay", efforts: ["low"] }];
     const ui = setup({
       rows: 30,
@@ -1268,7 +1268,7 @@ describe("cli interactive", () => {
             env,
             providers: session.providers,
             typed,
-            useProvider: (name, save) => useProviderFor({ session }, quiet, name, save),
+            useProvider: (name, save) => useProvider(session, name, save),
             forgetModels: (name, save) => session.forgetModels(name, save),
           }),
         setSessionModel: async (spec, level) => applySessionModel({ session }, spec, level),
@@ -1338,7 +1338,6 @@ describe("cli interactive", () => {
       store: new SessionStore(home, home),
     });
     await session.models();
-    const quiet = { print() {}, note() {} };
     const ui = setup({
       rows: 30,
       hostOver: {
@@ -1351,7 +1350,7 @@ describe("cli interactive", () => {
             env,
             providers: session.providers,
             typed,
-            useProvider: (name, save) => useProviderFor({ session }, quiet, name, save),
+            useProvider: (name, save) => useProvider(session, name, save),
             forgetModels: (name, save) => session.forgetModels(name, save),
           }),
         setSessionModel: async (spec, level) => applySessionModel({ session }, spec, level),
