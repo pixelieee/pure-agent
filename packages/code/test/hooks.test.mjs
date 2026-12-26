@@ -256,6 +256,8 @@ describe("approval", () => {
       set.defs.map((d) => set.status(d)),
       ["pending", "runs"],
     );
+    await runCommand(ctx, out, "hooks", "approve");
+    assert.match(lines.at(-1), /^nothing to approve: the hooks that wait name too much to check/);
   });
 
   test("Windows: the files of a project on a drive that stands for another directory are covered", { skip: process.platform !== "win32" }, (t) => {

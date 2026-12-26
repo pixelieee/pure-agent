@@ -122,6 +122,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- `save_settings` over `--rpc` takes a `shell` only when it is there: a name on PATH, or a path, on Windows also without `.exe`.
+- `/hooks approve` says so when the only hooks that wait name too much to check.
 - An agent's file that can't be read is skipped with a warning.
 - An agent's file with its `tools` as a YAML list is skipped with a warning; before, the agent had no tools.
 - Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.

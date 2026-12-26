@@ -172,6 +172,7 @@ describe("--rpc settings", () => {
       [{ effort: "huge" }, /^effort in the config file must be one of/],
       [{ shell: path.join("tools", "bash") }, /^"shell" is a full path/],
       [{ shell: path.join(tmp(), "bash") }, /^"shell": there is no file/],
+      [{ shell: "no-such-shell" }, /^"shell": there is no program no-such-shell on PATH$/],
       [{ repeatGuard: { notices: [5, 3] } }, /ascending order/],
       [{ hooks: {} }, /^no setting "hooks" to save here/],
       [{ providers: {} }, /^no setting "providers" to save here/],
