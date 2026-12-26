@@ -194,7 +194,7 @@ describe("swarm mode", () => {
     await assert.rejects(settled, /withdrawn/);
   });
 
-  test("a killed worker's conversation is on disk up to its last whole turn; its prompt never runs a skill", async () => {
+  test("a killed worker's conversation is on disk with the call it was at; its prompt never runs a skill", async () => {
     const cwd = tmp();
     const file = path.join(cwd, "w.jsonl");
     fs.writeFileSync(path.join(cwd, "a.txt"), "found it");
@@ -209,7 +209,8 @@ describe("swarm mode", () => {
     await p.exited;
     const log = fs.readFileSync(file, "utf8").trim().split("\n").map(JSON.parse);
     assert.equal(log.find((e) => e.type === "user").content, "/skill:none read a.txt");
-    assert.match(log.at(-1).output, /found it/);
+    assert.match(log.at(-2).output, /found it/);
+    assert.equal(log.at(-1).message.content.at(-1).id, "t2");
   });
 
   test("a swarm conversation that goes on without --swarm is told so once; without a session its folder is removed", async () => {

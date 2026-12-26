@@ -1,8 +1,8 @@
-// Where a log can be saved, and reading one whose end is damaged.
+// The calls of a log that have no result, and reading a log that ends in the middle of a step.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { toJSONL } from "@pure-agent/core";
-import { readLog, settled } from "../dist/session/saved-log.js";
+import { LOST_RESULT, lastCalls, readLog } from "../dist/session/saved-log.js";
 
 const user = { type: "user", content: "go" };
 const calls = (...ids) => ({
@@ -13,17 +13,26 @@ const result = (id) => ({ type: "tool_result", id, name: "x", output: "o", isErr
 const approval = { type: "approval", id: "b", allow: true };
 
 describe("saved logs", () => {
-  test("settled: up to the last point where every call has its result", () => {
-    assert.equal(settled([]), 0);
-    assert.equal(settled([user]), 1);
-    assert.equal(settled([user, calls("a", "b"), result("a"), approval]), 1);
-    assert.equal(settled([user, calls("a", "b"), result("a"), approval, result("b")]), 5);
-    assert.equal(settled([user, calls("a"), result("a"), calls("b")]), 3);
+  test("lastCalls: the calls of the last turn, and those without a result", () => {
+    const ids = (log) => Object.values(lastCalls(log)).map((l) => l.map((c) => c.id).join());
+    assert.deepEqual(ids([]), ["", ""]);
+    assert.deepEqual(ids([user]), ["", ""]);
+    assert.deepEqual(ids([user, calls("a", "b"), result("a"), approval]), ["a,b", "b"]);
+    assert.deepEqual(ids([user, calls("a", "b"), result("a"), approval, result("b")]), ["a,b", ""]);
+    assert.deepEqual(ids([user, calls("a"), result("a"), calls("b")]), ["b", "b"]);
+    assert.deepEqual(ids([user, calls("a", "a"), result("a")]), ["a,a", "a"], "an id used twice");
     const refused = { type: "model_response", message: { ...calls("a").message, stop_reason: "refusal" } };
-    assert.equal(settled([user, refused, { type: "done" }]), 3, "a refused call is never answered");
+    assert.deepEqual(ids([user, refused, { type: "done" }]), ["", ""], "a refused call is never answered");
   });
 
-  test("readLog: a cut last line goes, with the step it was in; other damage is an error", () => {
+  test("readLog: a call without a result gets one that says it may have run", () => {
+    const log = [user, calls("a", "b"), result("a"), approval];
+    const lost = { type: "tool_result", id: "b", name: "x", output: LOST_RESULT, isError: true };
+    assert.deepEqual(readLog(toJSONL(log)), [...log, lost]);
+    assert.deepEqual(readLog(toJSONL([...log, lost])), [...log, lost], "once");
+  });
+
+  test("readLog: a cut last line goes; other damage is an error", () => {
     const read = (text) => {
       let cut = false;
       return [readLog(text, () => (cut = true)).length, cut];
@@ -31,8 +40,8 @@ describe("saved logs", () => {
     const text = toJSONL([user, calls("a"), result("a"), calls("b", "c"), result("b"), result("c")]);
     assert.deepEqual(read(text), [6, false]);
     assert.deepEqual(read(text.slice(0, -1)), [6, false], "only the final newline is missing");
-    assert.deepEqual(read(text.slice(0, -4)), [3, true]);
-    assert.deepEqual(read(toJSONL([user, calls("a"), result("a"), calls("b")])), [3, true], "cut at the end of a line");
+    assert.deepEqual(read(text.slice(0, -4)), [6, true], "the last result: lost");
+    assert.deepEqual(read(toJSONL([user, calls("a"), result("a"), calls("b")])), [5, false], "ended while a call ran");
     assert.deepEqual(read(""), [0, false]);
     assert.throws(() => readLog("{\n" + text));
     assert.throws(() => readLog(text + "{\n"));

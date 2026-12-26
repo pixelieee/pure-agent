@@ -14,9 +14,10 @@ pure saves every interactive conversation, so you can quit and continue later.
 | Any mode with `--no-session` | No. With `-c` or `--resume` it continues that session without saving over it |
 
 A conversation is saved when a task starts, after each step of it (once every tool call the model made has its
-result), and when it ends, also with an error or an interrupt. If pure is killed or its terminal is closed during a
-task, `pure -c` goes on from the last complete step. A command that was running then is not in the log, though what it
-changed stays. A session with no tasks is not written.
+result), and when it ends, also with an error or an interrupt. A step with a command, an edit or another call that may
+change something is saved when it begins, too. If pure is killed or its terminal is closed during a task, `pure -c` goes
+on from there. A call that was running then stands in the conversation as failed: the model is told that it may have run
+in full, in part or not at all, so that it checks before it makes the call again. A session with no tasks is not written.
 
 ## Continuing
 
@@ -73,7 +74,7 @@ session again, also in the window where it is open.
 - The files are readable only by you (mode 0600, in directories with mode 0700, on Linux and macOS).
 - The log is rewritten whole at each save, to a file beside it that then takes its place, so a killed pure leaves the
   old log or the new one. It can also leave a `<id>.jsonl.<number>.tmp`, a copy of the conversation, which a later
-  pure in this directory removes. If the end of a log is missing all the same, pure leaves out the step it was in and
+  pure in this directory removes. If the last line of a log is cut all the same, pure leaves that line out and
   says so. It is not written when another process changed it since (see
   [The same session in two windows](#the-same-session-in-two-windows)).
 
