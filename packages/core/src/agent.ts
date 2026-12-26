@@ -6,14 +6,13 @@ import {
   ContextOverflowError,
   DEFAULT_MODEL,
   isContextOverflow,
-  type AnthropicProviderOptions,
   type JSONSchema,
   type ModelEvent,
   type ModelRequest,
   type Provider,
   type ToolUseBlock,
 } from "@pure-agent/ai";
-import { outputCap, type CompactionOptions, type CompactionRecord, type ContextUsage } from "./compaction.js";
+import { outputCap, type CompactionRecord, type ContextUsage } from "./compaction.js";
 import type { Background } from "./background.js";
 import { CallIds, nextCallTurn, UsedCallIds } from "./call-ids.js";
 import { Channel } from "./channel.js";
@@ -30,20 +29,20 @@ import {
   type HookOutcome,
   type HookRecord,
 } from "./hooks.js";
-import { diffCatalog, formatCatalog, toolCallTool, toolSearchTool, type CatalogRecord, type DeferredEntry, type DeferredTools } from "./deferred.js";
+import { toolCallTool, toolSearchTool } from "./deferred.js";
 import { LocalExecutor } from "./local.js";
-import { diffInstructions, renderInstructions, type InstructionFile, type InstructionLoader, type InstructionsRecord } from "./instructions.js";
 import { apply, fold, outputText } from "./log.js";
+import type { AgentOptions, StreamOptions } from "./options.js";
 import { Replay } from "./replay.js";
 import { pause, TurnRetries } from "./retry.js";
 import { formatSkills, skillBudgetChars, skillsChange, skillTool, type Skill } from "./skills.js";
+import { SystemPrompt } from "./system-prompt.js";
 import { coreTools } from "./tools/index.js";
 import {
   ToolError,
   type AgentEvent,
   type CanUseTool,
   type Answer,
-  type AskUser,
   type AsideResult,
   type Content,
   type Effort,
@@ -64,134 +63,6 @@ import {
   type Usage,
 } from "./types.js";
 import { checkSchema, validate } from "./validate.js";
-
-export interface AgentOptions {
-  /** Name used as the root of event paths. Default "agent". */
-  name?: string;
-  /** Default claude-opus-5-5. */
-  model?: string;
-  /** Default "high". */
-  effort?: Effort;
-  /**
-   * Groups this conversation's requests for the provider's prompt cache (OpenAI's prompt_cache_key). Default: a
-   * random key per agent, kept by fork(), continueWith() and sub-agents, which share the conversation's prefix.
-   */
-  cacheKey?: string;
-  /** System prompt. Default: defaultSystemPrompt(executor). */
-  system?: string;
-  /**
-   * Text added at the very end of the system prompt, after the instruction files, the skills listing and the
-   * catalog, so two runs that differ only in it share the rest of the cached prefix. Not passed to sub-agents.
-   */
-  appendSystem?: string;
-  /** Default: coreTools (read, write, edit, shell). [] for a tool-less agent. */
-  tools?: Tool[];
-  /** Where tools act. Default: a LocalExecutor at `cwd`. */
-  executor?: Executor;
-  /** Shortcut for `executor: new LocalExecutor(cwd)`. */
-  cwd?: string;
-  /** Max model turns per run. Default 100. */
-  maxTurns?: number;
-  /**
-   * A structured result: the agent gets a `structured_output` tool whose input is this schema (an object type, and
-   * only the keywords validate() checks), and the run ends when the model calls it, on its own, with a valid input:
-   * RunResult.structured. An invalid call is an error result the model can fix; after `retries` more (default 2),
-   * or a second turn that ends without calling it, the run stops with "output_invalid".
-   */
-  output?: { schema: JSONSchema; retries?: number };
-  /** Wall-clock limit per run, in milliseconds: the run is stopped there (stop reason "timeout"). Default none. */
-  timeout?: number;
-  /**
-   * Tell the model its limits: at the start of a run, how many turns (and how much time) it has; and give it one
-   * last turn without tools when it reaches them, to say what was done and what remains (on the last allowed turn,
-   * or once 90% of the timeout has passed). For runs nobody watches; default false.
-   */
-  limitNotices?: boolean;
-  /** Max output tokens per model turn. Default 64000. */
-  maxTokens?: number;
-  /** Gate for write/exec tools. A function, or "ask" (approval_request events). Default: allow all. */
-  canUseTool?: CanUseTool | "ask";
-  /**
-   * Who answers a tool's questions (ToolContext.ask): a function that answers, or returns "client" to emit a
-   * question_request and wait for an `answer` input. Without it, asking fails: nobody can answer.
-   */
-  askUser?: AskUser;
-  /** A log to resume from (agent.log of an earlier agent). */
-  log?: LogEvent[];
-  /** Replay a recorded log: model responses come from it; tool results too unless tools: "execute". */
-  replay?: { log: LogEvent[]; tools?: "replay" | "execute" };
-  /**
-   * Lifecycle hooks (see hooks.ts): they may refuse a prompt or a tool call, rewrite a call's input, ask for
-   * approval or add context; never approve. Inherited by fork() and by sub-agents run through asTool().
-   */
-  hooks?: Hook[];
-  /**
-   * Instruction files (see agentsMd()): loaded at the first run into the tail of the system prompt, where they
-   * stay for the conversation; edits found at a later run go in as notices. Inherited by fork(), which loads
-   * for its own executor. Default: none.
-   */
-  instructions?: InstructionLoader;
-  /**
-   * Skills the model may load (see Skill). Their names and descriptions are listed once at the end of the system
-   * prompt, and a `skill` tool is added when one can be loaded by the model. setSkills() changes the set later.
-   * Inherited by fork(). Default: none.
-   */
-  skills?: Skill[];
-  /** The listing's budget, in tokens. Default 2,000 (8,000 characters); apps pass 2% of the window, 2,000 to 5,000. */
-  skillBudgetTokens?: number;
-  /**
-   * Tools the model can call without their schemas in each request (an MCP server's, mostly). Adds `tool_search`
-   * and `tool_call`; their names are listed at the end of the system prompt at the first run, and later changes
-   * go in as notices. A tool_call is checked, hooked, approved and logged as a call of the tool it names.
-   * Inherited by fork(). Default: none.
-   */
-  deferred?: DeferredTools;
-  /**
-   * How deep sub-agents may nest: an agent at this depth gets no tool that starts one (asTool() tools), and
-   * calling one is refused. Default 1: the top-level agent's sub-agents can't start their own. Set on the top level.
-   */
-  maxDepth?: number;
-  /** Sub-agents of the top-level agent running at once; more wait for a slot. Default 4. Set on the top level. */
-  maxConcurrent?: number;
-  /** A sub-agent's answer longer than this is cut to its end, with a marker. Default 32,000 characters. */
-  maxResultChars?: number;
-  /**
-   * Work that goes on beside this agent's turns (see Background). When the model ends its turn, the run waits for
-   * its next report, or a steer, instead of ending; Stop hooks fire once nothing is going on. A run that ends for
-   * another reason (an interrupt, a limit, a failure, a valid `output`) stops the work first.
-   * Top-level runs only. continueWith() keeps it and fork() does not, so a side agent (a reviewer) never takes the
-   * reports. A replay does not ask it, and ends where the log's run first waited: a further
-   * prompt on it would get the turns that run made after waiting, so replay such a log one run at a time. Default: none.
-   */
-  background?: Background;
-  /** Consecutive Stop-hook blocks per run before the run ends anyway. Default 8. */
-  stopHookCap?: number;
-  /** Stream summarized thinking as `thinking` events. Default true. */
-  showThinking?: boolean;
-  /** On a safety refusal, let the API retry on a fallback model. Default true. */
-  fallbacks?: boolean;
-  /**
-   * For Anthropic-compatible endpoints: send only standard Messages fields. Leaves out thinking,
-   * output_config (effort), cache_control, betas, fallbacks and eager_input_streaming. Default false.
-   */
-  compat?: boolean;
-  /**
-   * Compaction (see CompactionOptions): a request too large for the context window is compacted once and sent
-   * again, and compact() summarizes on request. With `contextWindow` set, each request's output cap is clamped to
-   * fit. Inherited by fork(). `false`: none; a request that does not fit fails the run. Default: on, window unknown.
-   */
-  compaction?: CompactionOptions | false;
-  /** The model API. Default: an AnthropicProvider (with `client` and `compat`, if given). */
-  provider?: Provider;
-  /** Shortcut for `provider: new AnthropicProvider({ client })`. */
-  client?: AnthropicProviderOptions["client"];
-}
-
-export interface StreamOptions {
-  signal?: AbortSignal;
-  /** Event path of this run. Set by asTool() for nested agents. With one, its calls have ids like `#2#call_1_0` outside the log. */
-  path?: string;
-}
 
 export function defaultSystemPrompt(exec: Executor): string {
   return [
@@ -398,23 +269,9 @@ export class Agent {
   private readonly options: AgentOptions;
   readonly provider: Provider;
   private readonly toolMap: Map<string, Tool>;
-  private readonly baseSystem: string;
-  /** The system prompt: the base, plus the conversation's instruction snapshot once there is one. */
-  private system: string;
-  /** The tail parts of the system prompt: the instruction snapshot, then the skills listing. */
-  private instructionsTail = "";
-  /** The skills listing in the system prompt: rendered at the start, and again for each epoch. */
-  private skillListing: string;
-  private readonly firstListing: string;
+  private readonly prompt: SystemPrompt;
   private readonly skillBudget: number;
   private skillSet: Skill[];
-  /** Instruction files in effect: the snapshot, with later changes applied. */
-  private readonly instructionFiles = new Map<string, InstructionFile>();
-  private instructionsStarted = false;
-  /** The deferred-tools catalog in the system prompt, and the entries in effect (the catalog plus changes). */
-  private catalogTail = "";
-  private readonly catalogEntries = new Map<string, DeferredEntry>();
-  private catalogStarted = false;
   private readonly entries: LogEvent[];
   private readonly messages: Message[];
   private turnOffset = 0;
@@ -447,7 +304,6 @@ export class Agent {
     this.skillSet = [...(options.skills ?? [])];
     this.skillBudget = options.skillBudgetTokens ? 4 * options.skillBudgetTokens : skillBudgetChars();
     const listing = formatSkills(this.skillSet, this.skillBudget);
-    this.skillListing = this.firstListing = listing.text;
     let tools = options.tools ?? coreTools;
     if (listing.text && !tools.some((t) => t.name === "skill")) tools = [...tools, skillTool(() => this.skillSet)];
     if (options.deferred && !tools.some((t) => t.name === "tool_search" || t.name === "tool_call")) {
@@ -465,21 +321,15 @@ export class Agent {
     if (this.toolMap.size !== this.tools.length) throw new Error("Tool names must be unique");
     this.executor = options.executor ?? new LocalExecutor(options.cwd);
     this.provider = options.provider ?? new AnthropicProvider({ client: options.client, compat: options.compat });
-    this.baseSystem = options.system ?? defaultSystemPrompt(this.executor);
-    this.system = this.composeSystem();
+    this.prompt = new SystemPrompt(options.system ?? defaultSystemPrompt(this.executor), listing.text, () => this.options.appendSystem);
     checkHooks(options.hooks ?? []);
     this.entries = structuredClone(options.log ?? []);
     this.usedIds = new UsedCallIds(this.entries);
     this.resumed = this.entries.length > 0;
-    for (const e of this.entries) {
-      if (e.type === "instructions") this.trackInstructions(e);
-      if (e.type === "catalog") this.trackCatalog(e);
-      if (e.type === "compaction" && e.ok) this.skillListing = e.skills;
-    }
-    this.system = this.composeSystem();
+    for (const e of this.entries) this.prompt.follow(e);
     this.messages = fold(this.entries);
     if (options.replay) this.replay = new Replay(options.replay);
-    const conversation = { log: this.entries, messages: this.messages, system: () => this.system };
+    const conversation = { log: this.entries, messages: this.messages, system: () => this.prompt.text };
     // Read when used, like every other option.
     const settings = () => (this.options.compaction === false ? undefined : (this.options.compaction ?? {}));
     this.meter = new ContextMeter(conversation, this.tools, settings);
@@ -491,7 +341,7 @@ export class Agent {
       maxTokens: () => this.options.maxTokens ?? 64000,
       request: (messages) => this.request(messages),
       skills: () => formatSkills(this.skillSet, this.skillBudget).text,
-      epochSystem: (skills) => [this.baseSystem, this.instructionsTail, skills, this.catalogTail].filter(Boolean).join("\n\n"),
+      epochSystem: (skills) => this.prompt.epoch(skills),
     });
   }
 
@@ -515,37 +365,12 @@ export class Agent {
     this.notices.length = 0;
     this.started = false;
     this.resumed = false;
-    this.instructionFiles.clear();
-    this.instructionsStarted = false;
-    this.instructionsTail = "";
-    this.catalogEntries.clear();
-    this.catalogStarted = false;
-    this.catalogTail = "";
-    this.skillListing = this.firstListing;
-    this.system = this.composeSystem();
+    this.prompt.reset();
     this.meter.reset();
     this.compactor.reset();
   }
 
-  private composeSystem(): string {
-    return [this.baseSystem, this.instructionsTail, this.skillListing, this.catalogTail, this.options.appendSystem?.trim()]
-      .filter(Boolean)
-      .join("\n\n");
-  }
-
-  /** Follow the deferred tools in effect; the start catalog sets the end of the system prompt. */
-  private trackCatalog(e: CatalogRecord): void {
-    if (e.reason === "start") {
-      this.catalogEntries.clear();
-      this.catalogStarted = true;
-      this.catalogTail = formatCatalog(e.entries, e.instructions);
-      this.system = this.composeSystem();
-    }
-    for (const x of e.entries) this.catalogEntries.set(x.name, x);
-    for (const n of e.removed ?? []) this.catalogEntries.delete(n);
-  }
-
-  /** Before each model turn: the catalog on the first, a change record when the set changed since. */
+  /** Before each model turn: log the catalog of deferred tools on the first, what changed in it on a later one. */
   private loadCatalog(rt: Runtime): void {
     const deferred = this.options.deferred;
     if (!deferred) return;
@@ -554,21 +379,7 @@ export class Agent {
       if (rec) this.record(rec, rt);
       return;
     }
-    let entries: DeferredEntry[];
-    let instructions: { source: string; text: string }[];
-    try {
-      entries = deferred.list().map((e) => ({ name: e.name, description: e.description, ...(e.source ? { source: e.source } : {}) }));
-      instructions = [...(deferred.instructions?.() ?? [])];
-    } catch {
-      // A source that fails to list never fails the run: it counts as empty until it lists again.
-      if (this.catalogStarted) return;
-      entries = [];
-      instructions = [];
-    }
-    if (!this.catalogStarted) return this.record({ type: "catalog", reason: "start", entries, ...(instructions.length ? { instructions } : {}) }, rt);
-    const diff = diffCatalog(this.catalogEntries, entries);
-    if (diff.entries.length || diff.removed.length)
-      this.record({ type: "catalog", reason: "change", entries: diff.entries, ...(diff.removed.length ? { removed: diff.removed } : {}) }, rt);
+    this.prompt.loadCatalog(deferred, (e) => this.record(e, rt));
   }
 
   /** The skills the model may load now. */
@@ -586,20 +397,8 @@ export class Agent {
     if (change) this.notice(change, "skills");
   }
 
-  /** Follow the instruction files in effect; the start snapshot sets the system prompt's tail. */
-  private trackInstructions(e: InstructionsRecord): void {
-    if (e.reason === "start" || e.reason === "compact") {
-      this.instructionFiles.clear();
-      this.instructionsStarted = true;
-      this.instructionsTail = renderInstructions(e);
-      this.system = this.composeSystem();
-    }
-    for (const f of e.files) this.instructionFiles.set(f.path, f);
-    for (const p of e.removed ?? []) this.instructionFiles.delete(p);
-  }
-
-  /** At the start of a run: the snapshot on the first, a change record when files were edited since. */
-  private async loadInstructions(rt: Runtime): Promise<void> {
+  /** At the start of a run: log the instruction files on the first, what changed in them on a later one. */
+  private loadInstructions(rt: Runtime): Promise<void> | undefined {
     const loader = this.options.instructions;
     if (!loader) return;
     if (this.replay) {
@@ -607,27 +406,10 @@ export class Agent {
       if (rec) this.record(rec, rt);
       return;
     }
-    let now: Awaited<ReturnType<InstructionLoader>>;
-    try {
-      now = await loader(this.executor, rt.signal);
-    } catch (err) {
-      // A loader that fails never fails the run.
-      if (this.instructionsStarted) return;
-      now = { files: [], skipped: [{ path: `(loader: ${err instanceof Error ? err.message : String(err)})`, reason: "unreadable" }] };
-    }
-    if (!this.instructionsStarted) return this.record({ type: "instructions", reason: "start", files: now.files, skipped: now.skipped }, rt);
-    const diff = diffInstructions(this.instructionFiles, now);
-    if (diff.files.length || diff.removed.length)
-      this.record(
-        {
-          type: "instructions",
-          reason: "change",
-          files: diff.files,
-          skipped: now.skipped,
-          ...(diff.removed.length ? { removed: diff.removed } : {}),
-        },
-        rt,
-      );
+    return this.prompt.loadInstructions(
+      () => loader(this.executor, rt.signal),
+      (e) => this.record(e, rt),
+    );
   }
 
   /**
@@ -858,14 +640,11 @@ export class Agent {
   // -------------------------------------------------------------------------
 
   private record(ev: LogEvent, rt: Runtime): void {
-    if (ev.type === "instructions") this.trackInstructions(ev);
-    if (ev.type === "catalog") this.trackCatalog(ev);
+    this.prompt.follow(ev);
     if (ev.type === "model_response") for (const ids of [this.usedIds, rt.usedIds]) ids.add(ev.message.content); // a replay's too
     this.entries.push(ev);
     if (ev.type === "compaction" && ev.ok) {
-      // A new epoch: its own skills listing, and the conversation rebuilt from the record.
-      this.skillListing = ev.skills;
-      this.system = this.composeSystem();
+      // A new epoch: the conversation rebuilt from the record.
       this.messages.splice(0, this.messages.length, ...fold(this.entries));
     } else apply(this.messages, structuredClone(ev));
     rt.emit(ev);
@@ -1175,13 +954,13 @@ export class Agent {
     const cap = (s: Size) => outputCap(maxTokens, window!, s.tokens, s.estimated);
     return {
       model: this.model,
-      system: this.system,
+      system: this.prompt.text,
       messages,
       turn: this.nextTurn(),
       tools: this.tools,
       // With a known window, the output cap leaves room for the input, so a long conversation is not refused for it.
       // Given the size contextUsage() counts, the reserve that compaction keeps is left for the reply.
-      maxTokens: window ? cap(size ?? { tokens: this.meter.estimate(this.system, messages) }) : maxTokens,
+      maxTokens: window ? cap(size ?? { tokens: this.meter.estimate(this.prompt.text, messages) }) : maxTokens,
       effort: this.options.effort ?? ("high" as Effort),
       cacheKey: this.options.cacheKey,
       showThinking: this.options.showThinking !== false,
@@ -1232,7 +1011,7 @@ export class Agent {
           apply(messages, { type: "tool_result", id: b.id, name: b.name, output: ASIDE_PENDING, isError: false });
     }
     messages.push({ role: "user", content });
-    const added = this.meter.estimate(this.system, messages) - this.meter.estimate(this.system, this.messages);
+    const added = this.meter.estimate(this.prompt.text, messages) - this.meter.estimate(this.prompt.text, this.messages);
     const now = this.meter.size();
     const size = { tokens: now.tokens + added, estimated: now.estimated + added };
     const m = await this.provider.sample(this.request(messages, size), {
@@ -1317,7 +1096,7 @@ export class Agent {
     if (!loader) return undefined;
     return {
       load: () => loader(this.executor, rt.signal),
-      current: () => ({ files: [...this.instructionFiles.values()], skipped: [] }),
+      current: () => ({ files: this.prompt.files(), skipped: [] }),
     };
   }
 
