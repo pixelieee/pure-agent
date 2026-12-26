@@ -88,10 +88,12 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     ctx.current?.send({ type: "interrupt" });
     process.stdin.destroy();
   });
-  /** Aborted when nobody waits for a request any more, which a model endpoint could hold for ever. */
+  /** Aborted when the client no longer reads. */
   const gone = new AbortController();
+  /** For a request that the loop below waits for, which a model endpoint could hold for ever: aborted also once the input is closed. */
+  const overdue = new AbortController();
   const { lines, ended } = readAhead(readLines(process.stdin));
-  void ended.then(() => setTimeout(() => gone.abort(), LATE_REPLIES_MS));
+  void ended.then(() => setTimeout(() => overdue.abort(), LATE_REPLIES_MS));
   let running: Promise<void> | null = null;
   const begin = (task: Content): void => {
     stopping = false;
@@ -123,6 +125,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     return true;
   };
   const late = new LateMessages(give);
+  const awaited = AbortSignal.any([gone.signal, overdue.signal]);
   /** The requests whose reply waits for the network. */
   let slow: Promise<unknown> = Promise.resolve();
   for await (const line of lines) {
@@ -147,7 +150,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     const error = (message: string) => reply({ type: "error", message });
     const request = requestOf(msg.type);
     if (request) {
-      const answered = (async () => request.run(ctx, msg, late, gone.signal))().then(
+      const answered = (async () => request.run(ctx, msg, late, request.slow ? gone.signal : awaited))().then(
         (line) => line && reply(line),
         (err: Error) => error(err.message),
       );

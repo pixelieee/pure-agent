@@ -470,7 +470,7 @@ network connections is:
 
 | What | Where it connects | When |
 |---|---|---|
-| The model provider (`packages/ai`) | The provider's API: `api.anthropic.com` or `ANTHROPIC_BASE_URL`, `api.openai.com` or `OPENAI_BASE_URL`, or a custom provider's `baseURL` | Every model turn, compaction and `/btw`. The model lists (`GET /models`): when the TUI starts, from each provider that has a key, and on `/model` |
+| The model provider (`packages/ai`) | The provider's API: `api.anthropic.com` or `ANTHROPIC_BASE_URL`, `api.openai.com` or `OPENAI_BASE_URL`, or a custom provider's `baseURL` | Every model turn, compaction and `/btw`. The model lists (`GET /models`): when the TUI starts, from each provider that has a key, and on `/model`. A recording, when a client of `--rpc` asks for [`transcribe`](json-and-rpc.md): to the provider that it names |
 | MCP servers (`packages/mcp`) | The servers in your `mcp.json` files: started as local processes, or reached at the URL you gave | When they start, and on each MCP tool call |
 
 Requests to Anthropic go through Anthropic's SDK, which adds a `User-Agent` and `X-Stainless-*` headers

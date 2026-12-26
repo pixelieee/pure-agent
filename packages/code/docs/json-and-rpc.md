@@ -110,7 +110,7 @@ pure --json "summarise README.md" | jq -r 'select(.event.type == "done") | .even
 `pure --rpc` starts, prints a `ready` line, and waits for commands, one JSON object per line. Lines end at `\n` only.
 When the client has closed its end of stdout, pure finds out at the next line it writes; it then stops the task, saves
 the session and exits. When the client closes stdin, the running task ends first and `SessionEnd` hooks run; a `models`,
-`aside` or `transcript` reply still on its way then has 3 seconds.
+`aside` or `transcript` reply still on its way then has 3 seconds. A `compact` is stopped 3 seconds after stdin closes.
 
 ```json
 {"type":"ready","provider":"openai","model":"gpt-6.3-astra","effort":"high","session":null,"cwd":"/home/me/project","tools":["read","write","edit","shell"]}
@@ -276,11 +276,13 @@ same `req`. The events of a task, and its failure, do not.
     start a task.
 - **`transcribe`.** Write down a recording, for dictation. The reply is `{"type":"transcript","text":"..."}`, with `""` when
   nothing is said. The words go to the client only: send them with a `prompt` if they are meant for the agent.
-  - `provider` is `openai` or one of your own with `api` `chat` or `responses`, and `model` is a speech model of it, which
-    finds out the language. The recording goes to that provider's `/audio/transcriptions`, with its key and address,
+  - `provider` is `openai`, `openai-compatible` or one of your own with `api` `chat` or `responses`, and `model` is a speech
+    model of it, which finds out the language. The recording goes to that provider's `/audio/transcriptions`, with its key and address,
     whichever provider the agent uses. `models` does not list OpenAI's speech models.
   - `audio` is `{"media_type":"audio/webm","data":"<base64>"}`: WebM, Ogg, WAV (`audio/wav`), MP3 (`audio/mpeg`), MP4
-    (`audio/mp4`) or FLAC, at most 25 MB in base64. Not every host takes all of them.
+    (`audio/mp4`) or FLAC, at most 25 MB in base64. What a browser adds, as in `audio/webm;codecs=opus`, is left out. Not
+    every host takes all of them.
+  - The recording is sent again only when the host can't have worked on it: no connection, a 429 or a 503.
   - The reply is an `error` when the provider has no key, has no speech to text, or refuses.
 - **`providers`.** `{"type":"providers","providers":[{"name","configured","baseURLSet"}]}`: `openai`, `anthropic` and your own
   providers; whether each can be used (its key is there, or it needs none), and whether a base URL is set for it.
