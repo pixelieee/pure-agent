@@ -23,6 +23,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   say which one runs.
 - `AgentOptions.cacheKey`, put on every request: by default a random key per agent, kept by `fork()`,
   `continueWith()` and sub-agents, which share the conversation's prefix.
+- `usageOf`, `spentBy`, `addUsage` and `emptyUsage`: the tokens of a response or an event, and their sum.
 
 ### Changed
 
