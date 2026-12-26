@@ -54,6 +54,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 - An MCP server that does not start is named with the reason when pure starts, in the transcript or on stderr, and the model
   hears of it when it looks for a tool that is not there.
+- The `mode` in a project's `.pure/config.json` counts only when it is as strict as yours or stricter: `plan`, then `ask`,
+  `accept-edits`, `auto`. Any other is ignored with a warning.
+- The `skills.paths` of a project are added to yours instead of replacing them.
 - `/hooks` and `/mcp` show all of what waits for approval: the whole command, URL and arguments, and every other field,
   with characters that show nothing written out.
   `/hooks approve` and `/mcp approve` approve what was listed, and nothing when something was not, or has changed since.
@@ -97,13 +100,19 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   other file. A byte order mark in one is no error.
 - `/mcp reconnect` starts a server that was approved in another `pure` after this one started.
 - `/mcp reconnect` tries again at once after a failure, and once it is connected the failures before no longer count.
+- A command that prints without end (`yes`) no longer crashes pure after a few seconds. The live output of a command, also in
+  `--json` and `--rpc`, stops after a million characters.
 - The error of an MCP server has marks such as `<args[1]>` in place of the values that its declaration gives.
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
+- A swarm worker that ends with an error after its last message, as when it can't save its conversation, counts as failed;
+  the lead still gets that message. The ids of its calls are the same in every event of `--json` and `--rpc`.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
+- A save looks once more, right before it replaces the log, whether another `pure` saved the session meanwhile, and then
+  goes on under a new id. Before, two saves at the same moment could cost the turns of one of them.
 - The effort sent is the one shown: after a switch to a model that does not take the current level, its nearest level was
   shown but the old one was sent. Swarm workers get it too.
 - The model lists are asked for again when the current provider failed to answer (offline, a wrong key), or was not asked

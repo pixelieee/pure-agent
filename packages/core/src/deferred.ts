@@ -2,6 +2,7 @@
 // The agent lists their names once, at the end of the system prompt; `tool_search` returns the schemas the
 // model asks for, and `tool_call` runs one. Approvals, hooks and the log see the inner call, as if the tool
 // were declared. Changes to the set arrive as notices, so the request prefix never changes.
+import { startOf } from "./cut.js";
 import { ToolError, type Tool } from "./types.js";
 
 /** A live set of callable tools that are not declared to the model. Read at each use, never cached by core. */
@@ -40,7 +41,7 @@ const REASON = 300;
 
 const short = (s: string, n: number) => {
   const t = s.replace(/\s+/g, " ").trim();
-  return t.length <= n ? t : `${t.slice(0, n - 1)}…`;
+  return t.length <= n ? t : `${startOf(t, n - 1)}…`;
 };
 
 /**
