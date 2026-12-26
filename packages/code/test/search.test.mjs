@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { searchRequest } from "../dist/modes/rpc-search.js";
 import { searchSessions } from "../dist/session/search.js";
 import { SessionStore } from "../dist/session/store.js";
 import { api, client, tmp } from "./cli-harness.mjs";
@@ -100,7 +101,17 @@ describe("searchSessions()", () => {
   });
 });
 
-test("--rpc search: the hit's `event` is its place in what `open` gives; another directory; a new search ends the last", async () => {
+test("--rpc search: a new search ends the one that still runs", async () => {
+  const ctx = { session: { store: saved({ a: [user("rare words")] }) } };
+  const request = searchRequest();
+  const run = () => request.run(ctx, { type: "search", text: "rare" }, undefined, new AbortController().signal);
+  const first = run(); // it has a file to read, so it still runs when the next one starts
+  const second = run();
+  await assert.rejects(first, /another search was started/);
+  assert.equal((await second).hits.length, 1);
+});
+
+test("--rpc search: the hit's `event` is its place in what `open` gives; another directory; what it refuses", async () => {
   const [home, cwd] = [tmp(), tmp()];
   const other = saved({ elsewhere: [user("rare words there")] }, home);
   api.reply = ({ messages }) => ({ text: `answer ${messages.length}: a rare thing` });
@@ -114,10 +125,6 @@ test("--rpc search: the hit's `event` is its place in what `open` gives; another
   assert.match(hits[0].line, /answer 3/);
   assert.equal((await c.ask({ type: "search", text: "rare", cwds: [cwd, other.cwd] })).hits.length, 2);
 
-  c.send({ type: "search", text: "rare", req: "first" });
-  c.send({ type: "search", text: "rare", req: "second" });
-  assert.equal((await c.until((l) => l.req === "first")).message, "another search was started");
-  assert.equal((await c.until((l) => l.req === "second")).hits.length, 1);
   for (const [line, error] of [
     [{}, /needs a non-empty string "text"/],
     [{ text: "x", cwds: ["relative"] }, /absolute paths as "cwds"/],
