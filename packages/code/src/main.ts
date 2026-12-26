@@ -424,9 +424,7 @@ if (interactiveTTY) {
 
 // ---------- run ----------
 
-// Without a person at the prompt, the first request waits for every server to connect or fail.
 if (mode === "rpc") {
-  await mcpStarted;
   if (opt.save && !session.id) session.newSession(); // first: a swarm's folder is named after the session
   if (opt.swarm) session.startSwarm();
   await runRpc(ctx);
@@ -442,6 +440,7 @@ else if (task && piped && mode !== "rpc") {
   clearTimeout(note);
   if (more) task += `\n\n<stdin>\n${more}\n</stdin>`;
 }
+// Nobody is at the prompt: the first request waits for every server to connect or fail. (--rpc has a wait of its own.)
 if (task) await mcpStarted;
 if (task && headless) session.agent.notice(HEADLESS_NOTICE, "headless");
 // A one-shot run is saved like an interactive one, so `pure -c` can go on after it; --no-session opts out.

@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `--rpc` tells how each MCP server is, at the start and at every change, in `mcp_state` lines.
 - `--rpc` clients can compact the conversation, as `/compact` does: `compact`, with an optional `focus`.
 - `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own
   beside it, and `save_settings` changes single fields of `~/.pure/config.json`. It takes only values that pure starts with.
@@ -52,6 +53,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- `--rpc` writes `ready` at once, no longer after the MCP servers: one that did not answer held it back for a minute. The first task
+  waits for them instead, at most until 10 seconds after the start. `tools` in `ready` no longer has the tools of a server with
+  `"exposure": "direct"`; `mcp_state` has them.
 - `/hooks` and `/mcp` show all of what waits for approval: the whole command, URL and arguments, and every other field,
   with characters that show nothing written out.
   `/hooks approve` and `/mcp approve` approve what was listed, and nothing when something was not, or has changed since.

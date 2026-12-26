@@ -9,7 +9,8 @@
 //     steer_worker, stop_worker, settings, save_settings, instructions, skills, hooks, approve_hooks,
 //     mcp, approve_mcp, reconnect_mcp, compact: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
-//   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, and {"type":"error","message"}.
+//   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, {"type":"mcp_state",...} for the MCP servers,
+//   and {"type":"error","message"}.
 import type { ContentBlock } from "@pure-agent/ai";
 import type { Content } from "@pure-agent/core";
 import { blocksOf } from "../common/blocks.js";
@@ -19,13 +20,17 @@ import { jsonOutput } from "./json.js";
 import { LateMessages } from "./late-messages.js";
 import { taskIn } from "./permission-mode.js";
 import { contentOf } from "./rpc-content.js";
+import { reportMcp } from "./rpc-mcp-state.js";
 import type { RpcMessage } from "./rpc-message.js";
 import { requestOf, stateOf } from "./rpc-requests.js";
+import { runAfter } from "./run-after.js";
 import { runTask } from "./task.js";
 
 const CLOSED = "The client closed its input.";
 /** How long the replies that wait for the network may still take once the input is closed (and the session has ended). */
 const LATE_REPLIES_MS = 3000;
+/** How long after the start the first task still waits for the MCP servers. The tools of a later one are announced to the model. */
+const MCP_WAIT_MS = 10_000;
 
 export async function runRpc(ctx: ModeContext): Promise<never> {
   const { approvals, session } = ctx;
@@ -64,7 +69,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     },
   };
 
-  session.declareDirect(); // so `ready` lists the direct MCP tools the first prompt will have
+  const servers = ctx.mcp.hub.ready(MCP_WAIT_MS);
   const none = needsSetup(ctx);
   emit({
     type: "ready",
@@ -76,6 +81,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     cwd: session.agent.executor.cwd,
     tools: session.agent.tools.map((t) => t.name),
   });
+  reportMcp(ctx);
   // The client is gone: stop the task and end the input, so the session is saved. Unhandled, the error would exit at once.
   process.stdout.on("error", () => {
     gone.abort();
@@ -89,7 +95,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   let running: Promise<void> | null = null;
   const begin = (task: Content): void => {
     stopping = false;
-    const mine = runTask(ctx, task, out).then((end) => {
+    const mine = runTask(ctx, task, out, () => runAfter(servers, () => session.stream(task))).then((end) => {
       approvals.clear();
       if (running === mine) running = null;
       const rest = unread.flat();

@@ -178,10 +178,10 @@ export class AgentSession {
   }
 
   /**
-   * Before the first task (or the rpc `ready` line): add the direct tools to this agent and to every agent the
+   * Before the first task: add the direct tools to this agent and to every agent the
    * session makes later. Once; later calls do nothing.
    */
-  declareDirect(): void {
+  private declareDirect(): void {
     const take = this.direct;
     if (!take) return;
     this.direct = undefined;

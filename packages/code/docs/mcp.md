@@ -59,7 +59,8 @@ With `"exposure": "direct"`, a server's tools are declared to the model like bui
 works for servers connected before the first request; one that connects later is used as deferred.
 
 Servers connect in the background when pure starts; one that fails does not stop the others. With a task on
-the command line, `--json` or `--rpc`, pure waits for every server to connect or fail before the first request.
+the command line or `--json`, pure waits for every server to connect or fail before the first request. With `--rpc` it waits too, but
+at most until 10 seconds after the start, and [tells the client](json-and-rpc.md#output) how each server is.
 
 ## Approval and safety
 
