@@ -110,7 +110,7 @@ export function redactValue(value: unknown, keys: Keys, seen = new Set<unknown>(
     return value;
   }
   if (Array.isArray(value)) return value.map((v) => redactValue(v, keys, seen));
-  if (value instanceof Headers) return new Headers([...value].map(([k, v]) => [k, redactValue(v, keys) as string]));
+  if (value instanceof Headers) return new Headers([...value].map(([k, v]): [string, string] => [k, redactValue(v, keys) as string]));
   if (Object.getPrototypeOf(value) !== Object.prototype) return value;
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [redactValue(k, keys), redactValue(v, keys, seen)]));
 }
