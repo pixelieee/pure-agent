@@ -232,6 +232,12 @@ function toChange(file: string, text: string | undefined): Record<string, unknow
   return raw;
 }
 
+/** What the user file holds, as it is, to go by before it is changed. Throws like saveUserConfig when it can't be read. */
+export function userConfigToChange(home: string): Record<string, unknown> {
+  const file = userConfigFile(home);
+  return toChange(file, textOf(file));
+}
+
 /**
  * Merge settings into the user file: other fields are kept, and one that is undefined in the patch is removed. A `patch`
  * that goes by what the file holds, with all of its fields, is a function; it is called again when another pure has

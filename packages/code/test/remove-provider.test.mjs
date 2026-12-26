@@ -66,6 +66,67 @@ describe("--rpc: removing a provider", () => {
     assert.deepEqual(read("credentials.json"), { X_API_KEY: KEY });
   });
 
+  test("the key that the settings file names now goes too, and stays with whoever else uses it", async () => {
+    const { c, home, read, remove } = await start({
+      config: { providers: { x: own(), y: own({ keyEnv: "Y_API_KEY" }) } },
+      credentials: { X_API_KEY: KEY, X_2_API_KEY: "second", Y_API_KEY: "y-key" },
+    });
+    const write = (x) => fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ providers: { x, y: own({ keyEnv: "Y_API_KEY" }) } }));
+    write(own({ keyEnv: "X_2_API_KEY" })); // by another pure, or by hand
+    assert.deepEqual((await remove("x")).kept, []);
+    assert.deepEqual(read("credentials.json"), { Y_API_KEY: "y-key" });
+    await c.ask({ type: "setup", provider: "x", api: "chat", baseURL: URL_X, key: KEY, model: "m1", save: true });
+    write(own({ keyEnv: "Y_API_KEY" }));
+    assert.deepEqual((await remove("x")).kept, [{ name: "Y_API_KEY", reason: "shared" }]);
+    await c.close();
+    assert.deepEqual(read("credentials.json"), { Y_API_KEY: "y-key" });
+    assert.deepEqual(read("config.json"), { providers: { y: own({ keyEnv: "Y_API_KEY" }) } });
+  });
+
+  test("a key typed for this session only in a variable of its own: the saved one goes with it", async () => {
+    const { c, read, remove, configured } = await start({
+      config: { providers: { x: own() } },
+      credentials: { X_API_KEY: KEY },
+      env: { X_BASE_URL: "https://elsewhere.example/v1" },
+    });
+    await c.ask({ type: "setup", provider: "x", key: "for-this-session", save: false });
+    assert.equal((await configured()).x, true);
+    assert.deepEqual((await remove("x")).kept, []);
+    await c.close();
+    assert.deepEqual(read("credentials.json"), {});
+    assert.deepEqual(read("config.json"), {});
+  });
+
+  test("on Windows the case of a variable's name does not matter", { skip: process.platform !== "win32" }, async () => {
+    const { c, read, remove } = await start({ config: { providers: { x: own({ keyEnv: "x_api_key" }) } }, credentials: { X_API_KEY: KEY } });
+    assert.deepEqual((await remove("x")).kept, []);
+    await c.close();
+    assert.deepEqual(read("credentials.json"), {});
+  });
+
+  test("an address saved beside the key goes with it", async () => {
+    const credentials = { X_API_KEY: KEY, X_BASE_URL: URL_X, OTHER_BASE_URL: URL_X };
+    const { c, read, remove } = await start({ config: { providers: { x: own() } }, credentials });
+    assert.deepEqual((await remove("x")).kept, []);
+    await c.close();
+    assert.deepEqual(read("credentials.json"), { OTHER_BASE_URL: URL_X });
+  });
+
+  test("a settings file that pure can't use as a whole: the entry goes and the rest stays, or nothing changes", async () => {
+    const { c, home, read, remove, configured } = await start({ config: { providers: { x: own(), y: own() } }, credentials: { X_API_KEY: KEY } });
+    const write = (text) => fs.writeFileSync(path.join(home, "config.json"), text);
+    for (const broken of ["{ broken", "[]", '{"providers":[]}']) {
+      write(broken);
+      assert.match((await remove("x")).message, /JSON object/);
+      assert.deepEqual([read("credentials.json"), (await configured()).x], [{ X_API_KEY: KEY }, true]);
+    }
+    const odd = { baseURL: 7, keyEnv: "X_API_KEY" };
+    write(JSON.stringify({ providers: { x: own(), odd } }));
+    assert.deepEqual((await remove("x")).kept, [{ name: "X_API_KEY", reason: "shared" }]);
+    assert.deepEqual([read("config.json"), read("credentials.json")], [{ providers: { odd } }, { X_API_KEY: KEY }]);
+    await c.close();
+  });
+
   test("the key of openai is not taken from a provider that uses it too", async () => {
     const config = { providers: { x: own({ keyEnv: "OPENAI_API_KEY" }) } };
     const { c, read, remove } = await start({ config, credentials: { OPENAI_API_KEY: KEY } });

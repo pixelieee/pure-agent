@@ -313,17 +313,18 @@ same `req`. The events of a task, and its failure, do not.
   All but `ok` and `no_key` may have a `message` with the original words, less the key and the address.
   When the address has a user name, a password or a query, the endpoint's words are left out: they could quote those.
 - **`remove_provider`.** Forget a provider, by its name in `providers`: its key goes from `~/.pure/credentials.json` and from
-  this process, with the base URL saved beside it for `openai` and `anthropic`. One of your own also goes from `providers` in
+  this process, with a base URL saved beside it. One of your own also goes from `providers` in
   `~/.pure/config.json`. When it was the default there, `provider` and `model` go too. It cannot be undone. The reply is
   `{"type":"provider_removed","name":"relay","kept":[],"state":{...}}`.
   - `kept` names what is still there: `{"name":"OPENAI_API_KEY","reason":"environment"}` for a variable that your environment
     sets, which pure does not change, or `"shared"` for a key that another provider uses too. For `anthropic` it may also be
     `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS` or `ant profile`. With a key from the environment, `openai` and `anthropic`
     can still be used.
+  - A request that is under way, such as a worker's or that of an `aside`, still ends with the old key.
   - `state` is the `state` line, with the provider in use now. When the one that was in use is gone, that is the one the next
     pure would start with; when there is none either, `provider` and `model` are `null`, and `prompt` is an error until a `setup`.
   - A key of `openai` or `anthropic` that one of your own providers uses is not removed: the reply is an `error` that names
-    the provider, and nothing has changed. The same holds when a file can't be written.
+    the provider, and nothing has changed. The same holds when a file can't be read or written, or does not hold a JSON object.
 - **`settings`.** Your [settings](configuration.md#settings-files), read anew. For each field, `value` is what the next pure
   started in this directory uses, with this environment and no flags. This process keeps what it started with: `state` has
   its model, effort and mode, and `set` changes them.
