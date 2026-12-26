@@ -83,6 +83,17 @@ describe("no provider's errors show the key", () => {
     }
   });
 
+  test("anthropic: the headers of the environment", async (t) => {
+    const before = process.env.ANTHROPIC_CUSTOM_HEADERS;
+    t.after(() => (before === undefined ? delete process.env.ANTHROPIC_CUSTOM_HEADERS : (process.env.ANTHROPIC_CUSTOM_HEADERS = before)));
+    process.env.ANTHROPIC_CUSTOM_HEADERS = `X-Trace: on\nAuthorization: Bearer ${KEY}\nX-Gate: gate-pass-71`;
+    const error = { type: "error", error: { type: "authentication_error", message: `trace on; got Bearer ${KEY} and gate-pass-71` } };
+    const make = (url) =>
+      new AnthropicProvider({ client: new Anthropic({ apiKey: "other-key-0", baseURL: url.replace(/\/v1$/, ""), maxRetries: 0 }) });
+    const { err } = await failure(make, { status: 401, body: error });
+    assert.equal(err.error.error.message, `trace on; got Bearer ${MARK} and ${MARK}`);
+  });
+
   test("anthropic: what the SDK prints about stream data that it can't parse", async (t) => {
     const printed = [];
     t.mock.method(console, "error", (...args) => printed.push(args));

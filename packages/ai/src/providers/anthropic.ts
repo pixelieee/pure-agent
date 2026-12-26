@@ -6,7 +6,7 @@ import { fitEffort, type ContentBlock, type Message, type ModelMessage } from ".
 import { ANTHROPIC_EFFORTS } from "../models/anthropic.js";
 import { wellFormed } from "../well-formed.js";
 import { isForeign } from "./common.js";
-import { redactValue } from "./redact.js";
+import { headerSecrets, redactValue } from "./redact.js";
 
 export interface AnthropicProviderOptions {
   /** Default: `new Anthropic()`, which reads ANTHROPIC_API_KEY and friends. */
@@ -59,6 +59,8 @@ export class AnthropicProvider implements Provider {
   readonly name = "anthropic";
   readonly client: Anthropic;
   readonly compat: boolean;
+  /** What the SDK sends of the environment beside the key. */
+  private readonly headers = headerSecrets(process.env.ANTHROPIC_CUSTOM_HEADERS);
 
   constructor(options: AnthropicProviderOptions = {}) {
     this.client = options.client ?? new Anthropic();
@@ -121,9 +123,9 @@ export class AnthropicProvider implements Provider {
     }
   }
 
-  /** The endpoint's error text may quote the key or token it was sent. Errors are changed in place. */
+  /** The endpoint's error text may quote the key, token or header it was sent. Errors are changed in place. */
   private redact(value: unknown): unknown {
-    return redactValue(value, [this.client.apiKey, this.client.authToken]);
+    return redactValue(value, [this.client.apiKey, this.client.authToken, ...this.headers]);
   }
 
   /** The request body. Field order is kept stable: it is part of the prompt-cache prefix. */

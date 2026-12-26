@@ -59,6 +59,21 @@ function withoutPieces(text: string, key: string, read = text): string {
 /** Base64 in the letters for URLs, whichever it had. */
 const urlLetters = (text: string) => text.replaceAll("+", "-").replaceAll("/", "_");
 
+/** Shorter values of a header, such as `true`, are no secrets, and common words. */
+const MIN_HEADER = 8;
+
+/** The values in ANTHROPIC_CUSTOM_HEADERS ("Name: value" on each line) that may be secret, without `Bearer` or `Basic`. */
+export const headerSecrets = (headers = ""): string[] =>
+  headers
+    .split("\n")
+    .map((line) =>
+      line
+        .replace(/^[^:]*:/, "")
+        .trim()
+        .replace(/^(?:bearer|basic)\s+/i, ""),
+    )
+    .filter((value) => value.length >= MIN_HEADER);
+
 /** What base64, in the letters for URLs, makes of the key wherever it stands in a longer text, such as `user:<key>` in Basic authentication. */
 function base64Forms(key: string): string[] {
   return [0, 1, 2].map((before) => {
