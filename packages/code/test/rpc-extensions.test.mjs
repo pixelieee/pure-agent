@@ -174,7 +174,7 @@ describe("--rpc mcp", () => {
       tools: [],
       droppedEnv: ["NODE_OPTIONS"],
       id,
-      declaration: db,
+      declaration: { ...db, cwd },
     });
     assert.deepEqual([one.web.state, one.web.transport, one.web.declaration, one.web.host], ["pending", "http", web, "docs.test"]);
     assert.equal(one.off.state, "off");

@@ -12,7 +12,7 @@ are declared in Claude Code's `mcpServers` format.
 | `.mcp.json` at the repository root (the directory holding `.git`) | Only after you approve it with `/mcp approve`, or with `--trust-project-mcp` for one run |
 
 An approval is bound to a hash of the server's declaration: editing it in `.mcp.json` makes it wait for
-approval again. Approvals are kept in `~/.pure/mcp-approvals.json`, by repository. When project servers wait,
+approval again. An edit of the program or script that it runs is not noticed. Approvals are kept in `~/.pure/mcp-approvals.json`, by repository. When project servers wait,
 pure says so when it starts. If a project declares a server with the same name as one of yours, yours is used;
 the project can only turn it off (`"enabled": false`) or make it `"exposure": "deferred"`.
 
@@ -35,7 +35,7 @@ A file that is not valid JSON starts nothing; pure says so when it starts, and `
 
 | Field | Meaning |
 |---|---|
-| `command`, `args`, `env`, `cwd` | A stdio server: the program pure starts, in the project directory unless `cwd` says otherwise |
+| `command`, `args`, `env`, `cwd` | A stdio server: the program pure starts, in the project directory unless `cwd` says otherwise. A project's server runs in the repository root, wherever in it pure was started, and its `cwd` starts from there. A name (`npx`) is looked up on PATH only; a program in that directory needs its path (`./server`). On Windows this also holds for what `cmd` or an npm script in the server starts |
 | `url`, `headers` | A streamable HTTP server. `headers` are read from your own files only; a project's are ignored |
 | `type` | `stdio` or `http`, optional. SSE servers are not supported |
 | `enabled` | `false` declares the server without starting it |
@@ -81,7 +81,7 @@ agent files without `tools:` get the same ones as the main agent.
 
 | | |
 |---|---|
-| `/mcp` | The servers: state, tool count, errors, and which wait for approval, each of those with its whole declaration as `.mcp.json` has it. Characters that show nothing are written out (`\u200b`). In an error, marks such as `<args[1]>` stand for values of the declaration |
+| `/mcp` | The servers: state, tool count, errors, and which wait for approval, each of those with its whole declaration as `.mcp.json` has it and the directory it runs in (`cwd`). Characters that show nothing are written out (`\u200b`). In an error, marks such as `<args[1]>` stand for values of the declaration |
 | `/mcp approve` | Approve the waiting servers that `/mcp` listed and start them. If one was not listed yet, it lists them and approves none; if `.mcp.json` has changed since pure started, it approves none. Over [`--rpc`](json-and-rpc.md#requests): `mcp`, `approve_mcp`, `reconnect_mcp` |
 | `/mcp reconnect <name>` | Connect a server again, at once also when it has just failed; or start one that you approved in another pure |
 | `--mcp-config <file>` | Also start the servers in this file |

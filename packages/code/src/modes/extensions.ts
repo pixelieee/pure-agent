@@ -1,6 +1,7 @@
 // What a conversation is given besides its tools, as the slash commands and --rpc both change it.
+import path from "node:path";
 import { serverEnv, type McpState } from "@pure-agent/mcp";
-import { type HookDef, scriptsOf } from "../config/hooks.js";
+import type { HookDef } from "../config/hooks.js";
 import type { McpDef, McpStatus } from "../config/mcp.js";
 import type { ModeContext } from "./context.js";
 
@@ -16,7 +17,8 @@ export function reloadSkills({ skills, session }: Pick<ModeContext, "session" | 
 /** A hook with all that an approval covers, to show it: `id` and `scripts` are there for a project's. */
 export function hookRow({ hooks, session }: Pick<ModeContext, "hooks" | "session">, def: HookDef) {
   const id = hooks.id(def);
-  return { ...def, ...(id ? { id, scripts: scriptsOf(def.command, session.agent.executor.cwd) } : {}), status: hooks.status(def) };
+  const scripts = id && hooks.covers(def).map((file) => path.resolve(session.agent.executor.cwd, file));
+  return { ...def, ...(id ? { id, scripts } : {}), status: hooks.status(def) };
 }
 
 /** Where an address leads: written, a host may look like another one (`https://good.example@evil.example`, or its letters). */

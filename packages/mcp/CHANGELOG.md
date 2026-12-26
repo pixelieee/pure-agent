@@ -15,6 +15,12 @@ All notable changes to `@pure-agent/mcp` are recorded here. The format follows
 - `reconnect(name)` and `enable(name)` connect at once, also right after a failure. Calls of a server's tools still wait.
 - A server's `error` has marks, such as `<args[1]>`, in place of the arguments, environment values, headers and the login and
   query of the URL that its declaration gives. Plain words and paths on this disk stay.
+- `checkServer` refuses a name in `env` that is empty or has a `=` or a NUL in it.
+- A server's `command` is looked up on PATH only, and so is the program that a script's first line names. One in the server's
+  directory needs its path (`./server`). A name that is not on PATH is an error that says so.
+- On Windows, `cmd` and npm scripts in a server look names up on PATH only as well.
+- On Windows, a `.cmd` file is started only when `ComSpec` holds the path of cmd.exe.
+- A project server may not set `SystemRoot` or `windir`.
 
 ## [0.1.0] - 2026-12-17
 

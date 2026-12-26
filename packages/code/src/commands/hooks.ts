@@ -20,11 +20,13 @@ function list(ctx: CommandContext): void {
       out.print(c.gray(`${tilde(file)}${source === "claude" ? " · Claude Code's hooks are listed, never run here" : ""}`));
     }
     out.print(`  ${event.padEnd(18)} ${STATUS[status](LABEL[status])}`);
-    details(out, rest);
+    const none = "scripts" in rest && !rest.scripts?.length;
+    details(out, none ? { ...rest, scripts: undefined } : rest);
+    if (none) out.print(c.gray("    names no file of the project: a later change to what it runs is not noticed"));
   }
   set.shown = rows.flatMap((r) => (r.status === "pending" && r.id) || []);
   if (rows.some((r) => r.status === "pending"))
-    out.print(c.gray("/hooks approve runs the project's hooks from now on; editing one, or a script it runs, needs approving again"));
+    out.print(c.gray("/hooks approve runs the project's hooks from now on; editing one, or a file its approval covers, needs approving again"));
 }
 
 export const hooks: SlashCommand = {

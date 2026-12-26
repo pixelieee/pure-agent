@@ -44,7 +44,11 @@ function list({ mcp, out }: CommandContext): void {
   mcp.set.shown = rows.flatMap((s) => (s.state === "pending" && s.id) || []);
   for (const d of mcp.set.diagnostics) out.print(c.yellow(safe(d)));
   if (rows.some((s) => s.state === "pending"))
-    out.print(c.gray("/mcp approve starts the project's servers from now on; editing one's declaration needs approving again"));
+    out.print(
+      c.gray(
+        "/mcp approve starts the project's servers from now on; editing one's declaration needs approving again, a change to the program it runs does not",
+      ),
+    );
 }
 
 export const mcp: SlashCommand = {
@@ -66,7 +70,7 @@ export const mcp: SlashCommand = {
       for (const n of names)
         await m.hub.enable(n).then(
           () => out.note(`${n}: connected`),
-          (err: Error) => out.note(`${n}: ${err.message}`, "warning"),
+          (err: Error) => out.note(`${n}: ${safe(err.message)}`, "warning"),
         );
       return;
     }
@@ -77,7 +81,7 @@ export const mcp: SlashCommand = {
       if (status !== "starts") return out.print(c.red(notStarted(name, status)));
       return m.hub.enable(name).then(
         () => out.note(`${name}: connected`),
-        (err: Error) => out.note(`${name}: ${err.message}`, "warning"),
+        (err: Error) => out.note(`${name}: ${safe(err.message)}`, "warning"),
       );
     }
     out.print(c.red(`unknown argument "${safe(arg)}" · /mcp lists the servers, /mcp approve, /mcp reconnect <name>`));

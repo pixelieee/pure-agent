@@ -12,7 +12,6 @@
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, and {"type":"error","message"}.
 import type { ContentBlock } from "@pure-agent/ai";
 import type { Content } from "@pure-agent/core";
-import { alwaysOf } from "@pure-agent/tui";
 import { blocksOf } from "../common/blocks.js";
 import { emit, type ModeContext, needsSetup } from "./context.js";
 import { readAhead, readLines } from "../common/json-lines.js";
@@ -52,7 +51,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     event: (env: Parameters<typeof json.event>[0]) => {
       const e = env.event;
       if (e.type === "approval_request") {
-        const always = alwaysOf(e);
+        const always = approvals.always(e);
         // One that is refused because its id is taken is not shown: the client's answer is for the other.
         if (!approvals.waits(e.id)) emit({ ...env, event: { ...e, ...(always ? { always: always.text } : {}) } });
         approvals.ask(e);

@@ -5,6 +5,7 @@
 import { normalize, sep } from "node:path";
 import { editHunks, safe, type Look } from "./blocks.js";
 import { diffView, type DiffRow } from "./diff.js";
+import { commandRules, rulesText } from "./command-rules.js";
 import { highlight } from "./highlight.js";
 import type { Key } from "./keys.js";
 import { wrap } from "./layout.js";
@@ -29,35 +30,10 @@ export interface ApprovalAnswer {
   reason?: string;
 }
 
-/** Characters that chain or redirect shell commands; a command with any of them is only ever allowed exactly. */
-const CHAINING = /[;&|`$<>(){}\n\r]/;
-/** Programs whose first argument is a script: allowing a prefix of these would allow anything. */
-const INTERPRETERS = /^(bash|sh|zsh|fish|pwsh|powershell|cmd|python3?|node|deno|bun|ruby|perl|php|npx|bunx|env|sudo|xargs|eval|exec)(\.exe)?$/i;
-
-/**
- * The part of a shell command a session rule allows: `git diff --stat` → `git diff`, `ls ../x` → `ls`.
- * A command that chains, redirects or runs an interpreter is allowed only exactly as written. So is one with an option
- * right after the program: the subcommand may come later (`git -C dir status`), and the program alone would allow them all.
- */
-export function commandPrefix(command: string): { prefix: string; exact: boolean } {
-  const c = command.trim();
-  const words = c.split(/\s+/);
-  if (CHAINING.test(c) || INTERPRETERS.test(words[0]) || words[1]?.startsWith("-")) return { prefix: c, exact: true };
-  const two = words.length > 1 && /^[a-z][\w-]*$/i.test(words[1]);
-  return { prefix: words.slice(0, two ? 2 : 1).join(" "), exact: false };
-}
-
-/** Whether a session rule from `commandPrefix` allows a command. */
-export function ruleAllows(rule: { prefix: string; exact: boolean }, command: string): boolean {
-  const c = command.trim();
-  if (rule.exact || CHAINING.test(c)) return c === rule.prefix;
-  return c === rule.prefix || c.startsWith(rule.prefix + " ");
-}
-
 /** The rule that "always" makes for a call; `text` is what it covers. */
 export type Always =
-  /** Shell commands that start with `text` (see commandPrefix). */
-  | { kind: "prefix"; text: string }
+  /** Shell commands made of these: `git diff …, echo …, node --version` (see command-rules.ts). */
+  | { kind: "commands"; text: string }
   /** The shell command `text`, only as written. */
   | { kind: "exact"; text: string }
   /** Every edit and write: `text` is the mode that allows them. */
@@ -65,12 +41,17 @@ export type Always =
   /** Every call of the tool `text`. */
   | { kind: "tool"; text: string };
 
-/** What "always" covers for a call that asks; undefined when only a one-time yes is possible, as a hook asks. */
-export function alwaysOf({ name, input, permission, reason }: Omit<ApprovalRequest, "id">): Always | undefined {
+/**
+ * What "always" covers for a call that asks; undefined when only a one-time yes is possible, as a hook asks. `bash`:
+ * shell commands run in bash (see commandRules). `more`: see rulesText.
+ */
+export function alwaysOf({ name, input, permission, reason }: Omit<ApprovalRequest, "id">, bash: boolean, more?: string): Always | undefined {
   if (reason) return undefined;
   if (name === "shell") {
-    const { prefix, exact } = commandPrefix(field(input, "command"));
-    return { kind: exact ? "exact" : "prefix", text: prefix };
+    const command = field(input, "command");
+    const rules = commandRules(command, bash);
+    const text = rulesText(rules, more);
+    return { kind: rules.length === 1 && rules[0].kind !== "prefix" && text === command.trim() ? "exact" : "commands", text };
   }
   return permission === "write" ? { kind: "edits", text: "accept-edits" } : { kind: "tool", text: name };
 }
@@ -128,17 +109,17 @@ export class ApprovalPrompt {
     readonly request: ApprovalRequest,
     private readonly look: Look,
     /**
-     * File-numbered hunks of an edit or write (see editHunks), the shell's language for colouring a command, and
-     * who asks, when it is not the main agent.
+     * File-numbered hunks of an edit or write (see editHunks), the shell's language for colouring a command, whether
+     * commands run in bash (see alwaysOf), and who asks, when it is not the main agent.
      */
-    private readonly opts: { hunks?: DiffRow[][]; shell?: string; from?: string } = {},
+    private readonly opts: { hunks?: DiffRow[][]; shell?: string; bash?: boolean; from?: string } = {},
   ) {}
 
-  /** What option 2 allows: `'git diff' this session`, or all edits. */
+  /** What option 2 allows: `'git diff …, echo …' this session`, or all edits. */
   get alwaysLabel(): string {
-    const always = alwaysOf(this.request);
+    const always = alwaysOf(this.request, this.opts.bash === true, this.look.glyphs.ellipsis);
     switch (always?.kind) {
-      case "prefix":
+      case "commands":
         return `Yes, always for '${inline(always.text)}' this session`;
       case "exact":
         return "Yes, always for this exact command this session";
@@ -231,11 +212,33 @@ export class ApprovalPrompt {
     let preview = this.preview(width);
 
     const labels: Record<Choice, string> = { yes: "Yes", always: this.alwaysLabel, no: "No, tell pure why" };
-    const options = this.choices.map((c, i) => {
+    // The question and a hook's reason wrap, over a third and a quarter of the rows beside the options.
+    const beside = maxRows - this.choices.length - 1;
+    const cells = (share: number) => Math.max(1, Math.floor(beside / share)) * Math.max(1, width - 5);
+    const from = this.opts.from ? ` ${g.separator} ${inline(this.opts.from)}` : "";
+    const [verb, target] =
+      name === "shell"
+        ? ["Run this command", ""]
+        : edits
+          ? [name === "edit" ? "Edit " : "Write ", inline(namedFile(field(input, "path")))]
+          : ["Allow ", inline(name)];
+    const asked = middle(target, cells(3) - stringWidth(`${verb}?${from}`, true), g.ellipsis);
+    const question = this.wrapped(t.bold(`${verb}${asked}?`) + (from && t.fg("muted", from)), "", width);
+    const reason = exact(this.request.reason ?? "").replace(/\s*\n\s*/g, " ");
+    const why = reason ? this.wrapped(t.fg("warning", middle(reason, cells(4), g.ellipsis)), "", width) : [];
+    // The "always" label wraps too, while three rows of the preview stay.
+    const labelRoom = Math.max(1, beside + 1 - question.length - why.length - Math.min(3, preview.length));
+    const options = this.choices.flatMap((c, i) => {
       const label = labels[c];
       const on = i === this.selected;
       const text = c === "no" && this.reason !== null ? `${label}: ${this.reason}` : label;
-      return on ? `${t.bold(t.fg("accent", g.prompt))} ${t.fg("accent", `${i + 1}. ${text}`)}` : `  ${i + 1}. ${text}`;
+      // Every rule shows, or that some do not: one cut off at the edge would be allowed unseen.
+      let lines = c === "always" ? wrap(text, Math.max(1, width - 5), true) : [text];
+      if (labelRoom === 1) lines = [text];
+      else if (lines.length > labelRoom) lines = [...lines.slice(0, labelRoom - 1), `${g.ellipsis} ${lines.length - labelRoom + 1} more lines`];
+      const [head, ...more] = lines;
+      const paint = (line: string) => (on ? t.fg("accent", line) : line);
+      return [`${on ? t.bold(t.fg("accent", g.prompt)) : " "} ${paint(`${i + 1}. ${head}`)}`, ...more.map((line) => `     ${paint(line)}`)];
     });
     const hint =
       this.reason !== null
@@ -251,22 +254,8 @@ export class ApprovalPrompt {
             this.look,
           );
 
-    // The question and a hook's reason wrap, over a third and a quarter of the rows beside the options.
-    const beside = maxRows - options.length - 1;
-    const cells = (share: number) => Math.max(1, Math.floor(beside / share)) * Math.max(1, width - 5);
-    const from = this.opts.from ? ` ${g.separator} ${inline(this.opts.from)}` : "";
-    const [verb, target] =
-      name === "shell"
-        ? ["Run this command", ""]
-        : edits
-          ? [name === "edit" ? "Edit " : "Write ", inline(namedFile(field(input, "path")))]
-          : ["Allow ", inline(name)];
-    const asked = middle(target, cells(3) - stringWidth(`${verb}?${from}`, true), g.ellipsis);
-    const question = this.wrapped(t.bold(`${verb}${asked}?`) + (from && t.fg("muted", from)), "", width);
-    const reason = exact(this.request.reason ?? "").replace(/\s*\n\s*/g, " ");
-    const why = reason ? this.wrapped(t.fg("warning", middle(reason, cells(4), g.ellipsis)), "", width) : [];
     // On a very low screen the rule and the blank rows make place for the preview.
-    const left = beside - question.length - why.length;
+    const left = maxRows - options.length - 1 - question.length - why.length;
     const tight = left - 3 < Math.min(3, preview.length);
     const room = Math.max(edits ? 1 : 2, tight ? left : left - 3);
     if (preview.length > room) {
