@@ -1,5 +1,6 @@
 // The requests of `pure --rpc` that ask about the session or change it: its state, models, saved sessions, provider,
-// and side questions. Each gets one reply. The requests about the settings are in rpc-settings.ts.
+// and side questions. Each gets one reply. The requests about the settings are in rpc-settings.ts, those
+// about instruction files and skills in rpc-extensions.ts.
 // The lines that drive a task (prompt, steer, approve, answer, interrupt) are in rpc.ts. A client writes these lines, so
 // every field is checked here.
 import path from "node:path";
@@ -17,6 +18,7 @@ import type { Swarm } from "../session/swarm.js";
 import { type ModeContext, needsSetup } from "./context.js";
 import { SAFE_MODES } from "./permission-mode.js";
 import { contentOf } from "./rpc-content.js";
+import { EXTENSION_REQUESTS } from "./rpc-extensions.js";
 import { optional, required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
 import { SETTINGS_REQUESTS } from "./rpc-settings.js";
 
@@ -129,6 +131,7 @@ const workerLine = (swarm: Swarm, name: string) => ({ type: "worker", ...swarm.l
 
 const REQUESTS: Record<string, RpcRequest> = {
   ...SETTINGS_REQUESTS,
+  ...EXTENSION_REQUESTS,
   state: { run: stateOf },
 
   // For this process only: the user's settings keep their defaults. A mode decides about each call that is checked

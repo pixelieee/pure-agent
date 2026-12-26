@@ -10,6 +10,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 - `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own
   beside it, and `save_settings` changes single fields of `~/.pure/config.json`.
+- `--rpc` clients can list the instruction files with those that were skipped and why (`instructions`), and list the skills or
+  look for them again (`skills`).
 - `--rpc` clients can have the model give a conversation a short name, in place of its first prompt: `name`. It is asked only
   then, and never replaces a name that was given.
 - `--rpc` clients can write to a swarm's worker or stop it: `steer_worker`, `stop_worker`.

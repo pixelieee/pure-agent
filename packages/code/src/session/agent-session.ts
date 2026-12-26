@@ -27,6 +27,7 @@ import {
   type CompactionRecord,
   type Content,
   type Envelope,
+  type Instructions,
   type LogEvent,
   type Run,
   type Skill,
@@ -289,6 +290,11 @@ export class AgentSession {
     const rec = await this.agent.compact(focus?.trim() ? { instructions: focus.trim() } : {}).finally(() => this.busy--);
     this.save();
     return rec;
+  }
+
+  /** The instruction files as the next task will have them, read anew; undefined when this session reads none. */
+  async instructionFiles(): Promise<Instructions | undefined> {
+    return this.base.instructions?.(this.agent.executor);
   }
 
   /** The skills of this session, as given to its agents. */
