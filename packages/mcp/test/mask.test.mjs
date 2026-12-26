@@ -7,7 +7,11 @@ import { maskOf } from "../dist/mask.js";
 
 describe("maskOf()", () => {
   test("puts a mark in place of each value, the longer one first, and leaves the rest", () => {
-    const mask = maskOf({ command: "npx", args: ["-y", "serve-it", "abc-12", "abc-12345", "--url=https://h.test/a?t=q-9876"], env: { MODE: "fast" } });
+    const mask = maskOf({
+      command: "npx",
+      args: ["-y", "serve-it", "abc-12", "abc-12345", "--url=https://h.test/a?t=q-9876"],
+      env: { MODE: "fast" },
+    });
     assert.equal(
       mask("server serve-it -y abc-12345 abc-12 q-9876 fast MODE npx"),
       "server <args[1]> -y <args[3]> <args[2]> <args[4] query> fast MODE npx",
