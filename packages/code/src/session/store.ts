@@ -90,9 +90,12 @@ export class SessionStore {
   save(id: string, log: readonly LogEvent[], model: string, created: number, midTask = false): boolean {
     if (!log.length) return true;
     const bytes = Buffer.from(toJSONL(log), "utf8");
-    if (this.changed(id)) return this.seen.get(id)?.hash === fingerprint(bytes).hash && this.holds(id, bytes);
+    const nothingNew = () => this.seen.get(id)?.hash === fingerprint(bytes).hash && this.holds(id, bytes);
+    if (this.changed(id)) return nothingNew();
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    replaceFile(this.file(id), bytes, { mode: 0o600, orInPlace: !midTask });
+    // Asked again right before the file takes its place: another pure may have saved while this one wrote.
+    const still = () => !this.changed(id);
+    if (!replaceFile(this.file(id), bytes, { mode: 0o600, orInPlace: !midTask, still })) return nothingNew();
     this.seen.set(id, fingerprint(bytes));
     if (!this.swept) sweepTemporary(this.dir);
     this.swept = true;

@@ -86,6 +86,13 @@ describe("--rpc settings", () => {
     await c.close();
   });
 
+  test("a project's mode that is not stricter than the user's is no value, and among the problems", async () => {
+    const { c, get, theirs } = await open({ project: { mode: "auto" } });
+    assert.deepEqual((await get()).mode, { value: "ask", source: "default" });
+    assert.deepEqual((await c.ask({ type: "settings" })).problems, [`${theirs}: "mode" can only be stricter than yours (ask), ignored`]);
+    await c.close();
+  });
+
   test("provider and model: the environment, a key that is missing, and nothing set up", async () => {
     const saved = { provider: "openai", model: "gpt-u" };
     const named = await open({ user: saved, env: { PURE_MODEL: "claude-e", PURE_PROVIDER: "anthropic" } });
