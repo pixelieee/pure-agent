@@ -116,6 +116,13 @@ or `aside` reply still on its way then has 3 seconds.
 {"type":"ready","provider":"openai","model":"gpt-6.3-astra","effort":"high","session":null,"cwd":"/home/me/project","tools":["read","write","edit","shell"]}
 ```
 
+`ready` comes at once: it does not wait for the [MCP servers](mcp.md). How each of them is follows in lines of its own
+([`mcp_state`](#output)). The first task waits until all have connected or failed, at most until 10 seconds after the start;
+it counts as running meanwhile, so `steer` and `interrupt` work. The tools of a server that connects later are announced to the
+model before its next turn. `PURE_MCP_WAIT` sets another number of seconds.
+A prompt that is interrupted during the wait is not in the conversation: send it again if it still counts. `tools` lacks those of
+servers with `"exposure": "direct"`, which are declared when the first task starts.
+
 `session` is the id of the saved session in use, or `null`. Start with `pure --rpc --save` to have conversations saved
 as the TUI saves them: from the first task on, at each step, and listed by `sessions`. Without `--save`, `--rpc` saves only
 with `-c`, `--resume` or `--session <file>` (a file has no id), and after an `open`
@@ -354,18 +361,22 @@ same `req`. The events of a task, and its failure, do not.
 - **`mcp`.** The [MCP servers](mcp.md):
 
   ```json
-  {"type":"mcp","servers":[{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly","cwd":"/home/me/project"}}]}
+  {"type":"mcp","file":"/home/me/.pure/mcp.json","servers":[{"name":"docs","source":"user","file":"/home/me/.pure/mcp.json","transport":"http","state":"ready","tools":["search"],"declaration":{"url":"https://docs.example.com/mcp"},"envNames":[],"headerNames":["Authorization"]},{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly","cwd":"/home/me/project"}}],"problems":[]}
   ```
 
   - `state` is `connecting`, `ready`, `failed`, `disconnected` (its next call connects again), `pending` (waits for approval) or
     `off`. `error` says why it is not connected; marks such as `<args[1]>` or `<headers.Authorization>` stand in it for values of
     the declaration, in the forms that pure knows: a server that writes a key in another way can still repeat it.
   - `tools` has the names that the server gives them; in calls they are `mcp__<server>__<tool>`.
-  - `source` is `user` or `project`. Only a project's server has an `id`, the hash of its declaration, and the `declaration`:
-    all of what it runs and with what, as the repository has it, and with `cwd` as the full path that it runs in. A key that stands in
+  - `source` is `user` or `project`. A `user` server is in your `mcp.json`, which the reply names as `file`, or in one given with
+    `--mcp-config`. Its `declaration` is what that file says, without the values of `env` and `headers`: `envNames` and
+    `headerNames` have their names. A key in an argument or a URL is not left out, so do not log it. A server that is `off`, and whose `declaration`
+    has no `"enabled":false`, was turned off by the project.
+  - Only a project's server has an `id`, the hash of its declaration. Its `declaration` is all of what it runs and with what, as the repository has it, and with `cwd` as the full path that it runs in. A key that stands in
     the file is in it too, so do not log it. A later change to the program itself is not noticed.
     For an HTTP server `host` is where its `url` leads, which can be written to look like another host: show it too. `droppedEnv` names the variables that a project may not set; they do not count.
-  - What is wrong in the files is said on stderr when pure starts.
+  - `problems` says what is wrong in the files, such as an entry that can't be used and so is no server here. pure says it on
+    stderr too when it starts.
 - **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
   same holds as for `approve_hooks`, with `.mcp.json` as the file; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
   The reply comes when each has connected or failed, and other messages are read meanwhile.
@@ -373,6 +384,17 @@ same `req`. The events of a task, and its failure, do not.
   a server that is not there, is off or waits for approval.
 
 ### Output
+
+Lines that no request asked for are the envelopes, errors, and how the MCP servers are:
+
+```json
+{"type":"mcp_state","name":"docs","state":"connecting","tools":[]}
+{"type":"mcp_state","name":"docs","state":"ready","tools":["search","read"]}
+{"type":"mcp_state","name":"db","state":"failed","tools":[],"error":"\"db-server\" is not on PATH (a program in the project needs its path, such as ./db-server)"}
+```
+
+There is one for each server right after `ready`, and one whenever its state, its tools or its error change. The fields are those
+of the server in [`mcp`](#requests), which has the rest.
 
 Envelopes, as in `--json`, for every task; `{"type":"error","message":"...","retryable":false}` for a failed
 task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad input line:
@@ -481,7 +503,8 @@ Close stdin to end the session. pure denies pending approvals (reason "The clien
 lets the running task finish, denies any approval it asks for after that and stops it, saves the session
 if there is one, and exits with status 0.
 
-Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do.
+Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do. Only `/skill:<name> [text]` works in a prompt:
+it goes with the [skill's](skills.md) instructions.
 
 ### A minimal client
 

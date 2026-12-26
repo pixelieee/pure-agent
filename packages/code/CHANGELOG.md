@@ -8,6 +8,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `mcp` of `--rpc` has what your own servers run, with only the names of their `env` and `headers`, and what is wrong in the
+  files.
+- `--rpc` tells how each MCP server is, at the start and at every change, in `mcp_state` lines.
 - `--rpc` clients can compact the conversation, as `/compact` does: `compact`, with an optional `focus`.
 - `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own
   beside it, and `save_settings` changes single fields of `~/.pure/config.json`. It takes only values that pure starts with.
@@ -52,6 +55,13 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- An MCP server over HTTP that has restarted goes on working: pure opens a new session when the old one is refused. One that
+  can't be reached is shown as disconnected, and the next call connects again.
+- An MCP server that does not start is named with the reason when pure starts, in the transcript or on stderr, and the model
+  hears of it when it looks for a tool that is not there.
+- `--rpc` writes `ready` at once, no longer after the MCP servers: one that did not answer held it back for a minute. The first task
+  waits for them instead, at most until 10 seconds after the start (`PURE_MCP_WAIT`). With `--swarm` such servers are used as deferred. `tools` in `ready` no longer has the tools of a server with
+  `"exposure": "direct"`; `mcp_state` has them.
 - The `mode` in a project's `.pure/config.json` counts only when it is as strict as yours or stricter: `plan`, then `ask`,
   `accept-edits`, `auto`. Any other is ignored with a warning.
 - The `skills.paths` of a project are added to yours instead of replacing them.
@@ -94,6 +104,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- A hook's text in the transcript is shown without its control characters and wrapped.
 - An `mcp.json` that is not valid JSON is reported with the line and column of the problem, by `/mcp` also when there is no
   other file. A byte order mark in one is no error.
 - `/mcp reconnect` starts a server that was approved in another `pure` after this one started.
@@ -103,6 +114,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - The error of an MCP server has marks such as `<args[1]>` in place of the values that its declaration gives.
 - `server &` in a command no longer holds the task up until the timeout, two minutes by default. The server
   keeps running while pure does; once pure has ended, it ends at the next line that it prints, unless its output goes to a file.
+- A server that is busy or fails for a moment no longer ends the task on OpenAI-style endpoints: pure sends the turn again also when the error comes inside the stream, and up to 10 times instead of 3 (about 40 seconds).
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.

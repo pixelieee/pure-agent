@@ -173,7 +173,7 @@ Removed, matched without regard to case:
 | Ends in `PASSWORD` | `DB_PASSWORD`, `PGPASSWORD` |
 | Starts with `ANTHROPIC_` or `OPENAI_` | `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` |
 
-Kept: everything else, for example `MAX_TOKENS`, `TOKENIZERS_PARALLELISM`, `OPENAI_BASE_URL` and
+Kept: everything else, for example `MAX_TOKENS`, `TOKENIZERS_PARALLELISM` and
 `GOOGLE_APPLICATION_CREDENTIALS` (a file path; the key file itself stays readable).
 
 To let commands see some of them, name them:
