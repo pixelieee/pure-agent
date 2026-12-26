@@ -26,8 +26,9 @@ export interface Background {
   /**
    * The run is ending, for whatever reason: stop what is still going, since nothing would take it in, and settle once
    * it has stopped. The run's result waits for this, up to 10 seconds, and counts the reports that are left; the model
-   * gets them in the next run. The run has its outcome by then, so an error thrown here is dropped: say what the user
-   * must know in a report.
+   * gets them in the next run. A run that ends with a last turn (AgentOptions.limitNotices) asks before that turn, which
+   * then has the reports, and once more after it. An error thrown here is dropped: say what the user must know in a
+   * report.
    */
   stop(): Promise<void>;
 }
@@ -64,15 +65,15 @@ export async function waitForBackground(rt: Runtime, until?: number): Promise<bo
 
 /**
  * The run is ending: stop its background work, count what it reports, and log the report: the model sees it in
- * the next run, also when that is in a resumed conversation.
- * The run has its outcome by now, so nothing here may change it: not an error, nor work that does not stop.
+ * its last turn if that is still to come, else in the next run, also when that is in a resumed conversation.
+ * Nothing here may change the run's outcome: not an error, nor work that has not stopped after `ms`.
  */
-export async function stopBackground(rt: Runtime): Promise<void> {
+export async function stopBackground(rt: Runtime, ms = BACKGROUND_STOP_MS): Promise<void> {
   const background = rt.background();
   if (!background) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, BACKGROUND_STOP_MS);
+    timer = setTimeout(resolve, Math.min(ms, BACKGROUND_STOP_MS));
   });
   try {
     await Promise.race([background.stop(), late]).catch(() => {});

@@ -8,8 +8,6 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
-- `mcp` of `--rpc` has what your own servers run, with only the names of their `env` and `headers`, and what is wrong in the
-  files.
 - `--rpc` tells how each MCP server is, at the start and at every change, in `mcp_state` lines.
 - `--rpc` clients can compact the conversation, as `/compact` does: `compact`, with an optional `focus`.
 - `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own
@@ -55,8 +53,6 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
-- An MCP server over HTTP that has restarted goes on working: pure opens a new session when the old one is refused. One that
-  can't be reached is shown as disconnected, and the next call connects again.
 - An MCP server that does not start is named with the reason when pure starts, in the transcript or on stderr, and the model
   hears of it when it looks for a tool that is not there.
 - `--rpc` writes `ready` at once, no longer after the MCP servers: one that did not answer held it back for a minute. The first task
@@ -104,7 +100,6 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
-- A hook's text in the transcript is shown without its control characters and wrapped.
 - An `mcp.json` that is not valid JSON is reported with the line and column of the problem, by `/mcp` also when there is no
   other file. A byte order mark in one is no error.
 - `/mcp reconnect` starts a server that was approved in another `pure` after this one started.
@@ -117,6 +112,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
+- With `--swarm`, workers that are still busy near `--timeout`, or at `--max-turns`, are stopped before the lead's last turn,
+  so that its answer says how far they came. Before, they were stopped after it.
 - A swarm worker that ends with an error after its last message, as when it can't save its conversation, counts as failed;
   the lead still gets that message. The ids of its calls are the same in every event of `--json` and `--rpc`.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.

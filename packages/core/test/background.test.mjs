@@ -191,13 +191,29 @@ describe("background work", () => {
     assert.deepEqual([r.stopReason, r.structured, client.requests.length], ["end_turn", { n: 1 }, 3]);
   });
 
-  test("near the time limit the wait ends, and the last turn sums up", async () => {
+  test("near the time limit the work is stopped, and the last turn sums up with its report", async () => {
     const bg = work();
-    const client = fakeClient((n, p) => ({ content: [text(n === 1 ? "waiting" : last(p))] }));
+    const client = fakeClient((n, p) => ({ content: [text(n === 1 ? "waiting" : JSON.stringify(p.messages))] }));
     const r = await new Agent({ client, tools: [], background: bg, limitNotices: true, timeout: 2_000 }).run("go");
     assert.equal(r.stopReason, "timeout");
-    assert.match(r.result, /This is the last turn/);
+    assert.match(r.result, /was stopped.*This is the last turn/s);
     assert.equal(bg.stopped, 1);
+    assert.equal(r.children.length, 1);
+  });
+
+  test("at the turn limit too, and work that does not stop does not take the last turn's time", async () => {
+    const bg = work();
+    const look = { name: "look", description: "", permission: "read", inputSchema: { type: "object", properties: {} }, run: async () => "seen" };
+    const client = fakeClient((n, p) => ({ content: [n === 1 ? toolUse("c1", "look", {}) : text(JSON.stringify(p.messages))] }));
+    const r = await new Agent({ client, tools: [look], background: bg, limitNotices: true, maxTurns: 2 }).run("go");
+    assert.equal(r.stopReason, "max_turns");
+    assert.match(r.result, /was stopped.*This is the last turn/s);
+
+    let asked = 0;
+    const stuck = { ...work(), stop: async () => (++asked === 1 ? new Promise(() => {}) : undefined) };
+    const last = await new Agent({ client, tools: [look], background: stuck, limitNotices: true, maxTurns: 1, timeout: 2_000 }).run("go");
+    assert.deepEqual([last.stopReason, asked], ["max_turns", 2]);
+    assert.match(last.result, /This is the last turn/);
   });
 
   test("work whose wait rejects when it is woken does not fail the run", async () => {

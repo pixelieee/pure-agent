@@ -156,6 +156,9 @@ export class Loop {
       if (await this.host.compactor.auto(compacting, add)) return finish("interrupted");
       if (limits && !wrapUp && (turns + 1 >= maxTurns || (lastTurnAt !== undefined && Date.now() >= lastTurnAt))) {
         wrapUp = turns + 1 >= maxTurns ? "max_turns" : "timeout";
+        // What works beside the run ends first, so that the last turn knows how far it came; half the time left is for the turn.
+        await stopBackground(rt, timeout === undefined ? undefined : (started + timeout - Date.now()) / 2);
+        if (rt.signal.aborted) return finish("interrupted");
         const why = wrapUp === "max_turns" ? "the turn limit is reached" : "the time limit is near";
         const content = `This is the last turn: ${why}, and tools are unavailable. Reply with what was done and what remains.`;
         rt.record({ type: "notice", content, source: "limits" });
