@@ -205,9 +205,9 @@ same `req`. The events of a task, and its failure, do not.
   - `save`: `true` writes the key to `~/.pure/credentials.json`, and the provider and model to `~/.pure/config.json` as the
     default. `false` keeps all of it in this process.
 
-  pure puts neither the key nor the base URL in a reply, an error or a log; an endpoint's own error text is passed on as
-  it came. What was saved, and why the next start may use something else (a
-  variable in the environment wins), is said on stderr.
+  pure puts neither the key nor the base URL in a reply, an error or a log of its own. An endpoint's error text is passed
+  on, less what [Keys and logs](permissions-and-security.md#keys-and-logs) says is taken out. What was
+  saved, and why the next start may use something else (a variable in the environment wins), is said on stderr.
 
 ### Output
 
