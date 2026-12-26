@@ -143,7 +143,7 @@ function runCommand(
       windowsHide: true,
     });
     const pid = child.pid;
-    if (pid !== undefined) track(pid);
+    if (pid !== undefined) track(pid, program);
     let stdout = "";
     let stderr = "";
     // Decode as a stream: a multi-byte character can be split across two chunks (#116).

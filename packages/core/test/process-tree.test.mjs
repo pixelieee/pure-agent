@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { LocalExecutor } from "@pure-agent/core";
+import { LocalExecutor, commandHook } from "@pure-agent/core";
 
 const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-tree-")));
 const exec = new LocalExecutor(dir);
@@ -43,6 +43,18 @@ test("an interrupt ends a program that scripts started", bash, async () => {
   const closed = new Promise((resolve) => socket.once("close", resolve));
   ctrl.abort();
   assert.equal((await running).killed, "interrupted");
+  await closed;
+});
+
+test("an interrupt ends a program that the scripts of a hook started", bash, async () => {
+  const ctrl = new AbortController();
+  const connected = once(server, "connection");
+  const run = commandHook({ command: command(), shell: "bash" });
+  const hook = run({ event: "UserPromptSubmit", agent: "agent", cwd: dir, prompt: "x" }, ctrl.signal);
+  const [socket] = await connected;
+  const closed = new Promise((resolve) => socket.once("close", resolve));
+  ctrl.abort();
+  await assert.rejects(hook, /stopped/);
   await closed;
 });
 

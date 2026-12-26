@@ -304,8 +304,8 @@ same `req`. The events of a task, and its failure, do not.
     pure would stop, such as a model whose provider has no key. Keys and base URLs are never in the
     reply; `providers` says which are set.
   - `mode` is where the TUI starts. `--rpc` starts in `ask` all the same, so that no file makes it run more unasked: a client
-    that wants your default sends it with `set`. With `"source":"project"` it comes with the repository, which may say `auto`:
-    show it before you use it, or use `user`.
+    that wants your default sends it with `set`. With `"source":"project"` it comes with the repository, and is
+    as strict as yours or stricter.
 - **`save_settings`.** Change fields of `~/.pure/config.json`, by the names above; the reply is `settings` after it. All other
   fields stay, also those that pure does not know. Values are checked as in the file, and when one is refused, none is saved.
   - `null` removes a field, which puts its default back. `"repeatGuard":false` turns the guard off, `null` on again.

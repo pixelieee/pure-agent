@@ -53,6 +53,31 @@ const EXIT = 120_000;
 
 const zero = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
 
+/** Whether an event of the child has the ids and the usage that are read from it. A line without an event passes. */
+function complete(event: unknown): boolean {
+  const e = event as
+    | { type?: unknown; id?: unknown; message?: { content?: unknown; usage?: unknown } | null; usage?: unknown; denied?: unknown }
+    | null
+    | undefined;
+  const named = (list: unknown, every: (item: { type?: unknown }) => boolean) =>
+    Array.isArray(list) && list.every((i) => i && typeof i === "object" && (!every(i) || typeof i.id === "string"));
+  switch (e?.type) {
+    case "tool_call":
+    case "tool_output":
+    case "tool_result":
+    case "approval_request":
+    case "approval":
+    case "question_request":
+      return typeof e.id === "string";
+    case "model_response":
+      return !!e.message?.usage && typeof e.message.usage === "object" && named(e.message.content, (b) => b.type === "tool_use");
+    case "done":
+      return !!e.usage && typeof e.usage === "object" && (e.denied === undefined || named(e.denied, () => true));
+    default:
+      return true;
+  }
+}
+
 /** Start a worker on a task. */
 export function startWorker(o: WorkerStart): WorkerProcess {
   // Detached, or it would be killed along with this process (Windows) or get its Ctrl+C (POSIX). On its own it sees
@@ -111,7 +136,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
     } catch {
       msg = {};
     }
-    if (!msg || typeof msg !== "object" || (msg.type === undefined && msg.event === undefined)) {
+    if (!msg || typeof msg !== "object" || (msg.type === undefined && msg.event === undefined) || !complete(msg.event)) {
       // An event may be lost, perhaps the last one: waiting for it could take for ever.
       error ??= "the worker wrote a line that is not an event";
       return stop();
@@ -131,13 +156,24 @@ export function startWorker(o: WorkerStart): WorkerProcess {
     for await (const text of readLines(child.stdout)) if (text.trim()) line(text);
   })();
   const ended = new Promise<WorkerEnd>((resolve) => {
-    const settle = (why: string) => {
+    const settle = (why: string, clean = false) => {
       clearTimeout(killer);
-      if (done) resolve({ ...done, unread });
-      else resolve({ stop: "error", text: "", turns, usage: spent, error: error ?? (stderr.trim() || why), unread });
+      if (done && clean && error === undefined) resolve({ ...done, unread });
+      else
+        resolve({
+          stop: "error",
+          text: done?.text ?? "", // what it did is in the files, also when it could not save
+          turns: done?.turns ?? turns,
+          usage: done?.usage ?? spent,
+          error: error?.trim() || stderr.trim() || why,
+          unread,
+        });
     };
     child.once("error", (err) => settle(`cannot start the worker: ${err.message}`));
-    child.once("close", (code, signal) => void read.then(() => settle(`the worker's process ended early (${signal ?? `exit ${code}`})`)));
+    child.once("close", (code, signal) => {
+      const why = `the worker's process ended early (${signal ?? `exit ${code}`})`;
+      void read.then(() => settle(why, code === 0 && !signal));
+    });
   });
   write({ type: "prompt", content: o.task });
 

@@ -40,6 +40,40 @@ test("the call returns with the output, and the process goes on and can still pr
   socket.destroy();
 });
 
+test("output that comes after the shell has ended is part of the result", bash, async () => {
+  const r = await exec.exec("echo hi > >(sleep 0.5; cat; echo tail); (sleep 0.5; echo late) &");
+  assert.deepEqual([r.exitCode, r.stderr], [0, ""]);
+  assert.deepEqual(r.stdout.split("\n").sort(), ["", "hi", "late", "tail"]);
+});
+
+test("stopped while a background process still prints: its output is closed, which ends it", bash, async () => {
+  const connected = once(server, "connection");
+  const ctrl = new AbortController();
+  // It prints until that fails, so the outputs never go quiet. It begins late, so that the shell has ended by then; should it
+  // not have, the command is killed, and all of this holds as well.
+  fs.writeFileSync(
+    path.join(dir, "noisy.cjs"),
+    `const s = require("node:net").connect(Number(process.argv[2]), "127.0.0.1");
+process.stdout.on("error", () => process.exit());
+s.on("close", () => process.exit());
+const print = () => process.stdout.write("tick\\n", () => setTimeout(print, 20));
+setTimeout(print, 500);`,
+  );
+  const command = `"${process.execPath}" "${path.join(dir, "noisy.cjs")}" ${server.address().port} & echo started`;
+  const ran = exec.exec(command, {
+    signal: ctrl.signal,
+    cwd: os.tmpdir(),
+    onOutput: (text) => text.includes("tick") && setImmediate(() => ctrl.abort()),
+  });
+  const [socket] = await connected;
+  const ended = new Promise((resolve) => socket.once("close", resolve));
+  socket.on("error", () => {});
+  const r = await ran;
+  assert.match(r.stdout, /started/);
+  assert.match(r.stderr || r.killed, /which is closed now|interrupted/);
+  await ended;
+});
+
 test("a command that leaves nothing behind says nothing about it", bash, async () => {
   const r = await exec.exec("echo out; echo err >&2; exit 3");
   assert.deepEqual([r.exitCode, r.stdout, r.stderr], [3, "out\n", "err\n"]);
