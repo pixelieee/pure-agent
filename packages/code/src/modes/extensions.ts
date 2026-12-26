@@ -72,6 +72,7 @@ export function reloadMcp({ mcp, forgetTools }: Pick<ModeContext, "mcp" | "forge
   mcp.set.replace(mcp.load());
   const { servers, ...about } = hubServers(mcp.set);
   const { closed, done } = mcp.hub.replace(servers, about);
+  mcp.since = Date.now();
   for (const name of closed) forgetTools(toolPrefix(name));
   return done;
 }

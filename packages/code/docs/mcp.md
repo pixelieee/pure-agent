@@ -89,7 +89,7 @@ Servers connect in the background when pure starts; one that fails does not stop
 reason, in the transcript or on stderr, and `tool_search` tells the model which servers have failed or are still
 connecting when it finds no tool. With a task on
 the command line or `--json`, pure waits for every server to connect or fail before the first request. With `--rpc` it waits too, but
-at most until 10 seconds after the start (`PURE_MCP_WAIT`), and [tells the client](json-and-rpc.md#output) how each server is.
+at most until 10 seconds after the start or the last reload (`PURE_MCP_WAIT`), and [tells the client](json-and-rpc.md#output) how each server is.
 
 ## Approval and safety
 
