@@ -38,19 +38,35 @@ function withoutMasked(text: string, key: string): string {
   return out + text.slice(from);
 }
 
-/** Every run of PIECE or more characters that the key has too: a key that was cut off, or stands inside a longer word. */
-function withoutPieces(text: string, key: string): string {
+/**
+ * Every run of PIECE or more characters that the key has too: a key that was cut off, or stands inside a longer word.
+ * `read`: the text as it is compared, character for character.
+ */
+function withoutPieces(text: string, key: string, read = text): string {
   let out = "";
   let from = 0;
   for (let i = 0; i + PIECE <= text.length; i++) {
-    if (!key.includes(text.slice(i, i + PIECE))) continue;
+    if (!key.includes(read.slice(i, i + PIECE))) continue;
     let end = i + PIECE;
-    while (end < text.length && key.includes(text.slice(i, end + 1))) end++;
+    while (end < text.length && key.includes(read.slice(i, end + 1))) end++;
     out += text.slice(from, i) + KEY_MARK;
     from = end;
     i = end - 1;
   }
   return out + text.slice(from);
+}
+
+/** Base64 in the letters for URLs, whichever it had. */
+const urlLetters = (text: string) => text.replaceAll("+", "-").replaceAll("/", "_");
+
+/** What base64, in the letters for URLs, makes of the key wherever it stands in a longer text, such as `user:<key>` in Basic authentication. */
+function base64Forms(key: string): string[] {
+  return [0, 1, 2].map((before) => {
+    const bits = 8 * before;
+    const encoded = Buffer.concat([Buffer.alloc(before), Buffer.from(key)]);
+    // Without the characters at both ends that also depend on what stands beside the key.
+    return encoded.toString("base64url").slice(Math.ceil(bits / 6), Math.floor((8 * encoded.length) / 6));
+  });
 }
 
 /** `text` without `key`, which is as the text has it. */
@@ -62,8 +78,8 @@ function without(text: string, key: string): string {
 }
 
 /**
- * `text` with KEY_MARK for each occurrence of `key`: whole, shortened with a mask, or a long piece of it. A mark that
- * is there already stays as it is. Text over MAX_TEXT is cut.
+ * `text` with KEY_MARK for each occurrence of `key`: whole, shortened with a mask, or a long piece of it, also in base64.
+ * A mark that is there already stays as it is. Text over MAX_TEXT is cut.
  */
 export function redactKey(text: string, key: string | null | undefined): string {
   const bare = key?.trim();
@@ -72,15 +88,11 @@ export function redactKey(text: string, key: string | null | undefined): string 
   const cut = text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) : text;
   // The second form is the key inside JSON text.
   const forms = new Set([bare, JSON.stringify(bare).slice(1, -1)]);
-  const out = [...forms].reduce(
-    (s, form) =>
-      s
-        .split(KEY_MARK)
-        .map((part) => without(part, form))
-        .join(KEY_MARK),
-    cut,
-  );
-  return cut === text ? out : out.slice(0, -bare.length);
+  const unmarked = (s: string, clean: (part: string) => string) => s.split(KEY_MARK).map(clean).join(KEY_MARK);
+  let out = cut;
+  for (const form of forms) out = unmarked(out, (part) => without(part, form));
+  for (const form of base64Forms(bare)) out = unmarked(out, (part) => withoutPieces(part, form, urlLetters(part)));
+  return cut === text ? out : out.slice(0, -2 * bare.length);
 }
 
 type Keys = readonly (string | null | undefined)[];

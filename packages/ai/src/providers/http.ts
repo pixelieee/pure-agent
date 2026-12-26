@@ -168,8 +168,28 @@ function request(
   });
 }
 
-/** The options for a model list. Someone is waiting for it, so a dropped connection is not retried for as long as a turn's. */
-export const forList = (opts: HttpOptions): HttpOptions => ({ ...opts, maxRetries: opts.maxRetries ?? RETRIES.unreachable });
+/** The most that is read of a model list, in bytes: the largest ones known have about a megabyte. */
+const MAX_LIST = 16 * 1024 * 1024;
+/** The most that is read of an error, in characters. Its message is shown in part only. */
+const MAX_ERROR = 1024 * 1024;
+
+/**
+ * The endpoint's model list (`GET /models`), parsed. Someone is waiting for it, so a dropped connection is not retried for
+ * as long as a turn's. Throws a ProviderError also when the answer is too large, or is something else.
+ */
+export async function modelList<T>(opts: HttpOptions, signal: AbortSignal): Promise<T> {
+  const res = await send({ ...opts, maxRetries: opts.maxRetries ?? RETRIES.unreachable }, "/models", { method: "GET" }, { signal, emit: () => {} });
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for await (const chunk of res.body ?? []) {
+    size += chunk.length;
+    // Leaving the loop closes the connection.
+    if (size > MAX_LIST) throw new ProviderError(opts.provider, `the model list is larger than ${MAX_LIST / 1024 / 1024} MB`);
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return json<T>(opts, text + decoder.decode(), "model list");
+}
 
 /** Warm-ups in flight, by origin: a request waits for one rather than opening a second cold connection. */
 const warming = new Map<string, Promise<void>>();
@@ -217,7 +237,7 @@ function retryAfter(res: Response): number | undefined {
   return Number.isNaN(at) ? undefined : Math.max(0, at - Date.now());
 }
 
-/** Read an error response body with a per-chunk idle timeout, cancelling the body if it stalls or `signal` aborts. */
+/** Read an error response body, MAX_ERROR of it at most, with a per-chunk idle timeout, cancelling the body if it stalls or `signal` aborts. */
 async function readErrorText(res: Response, idleMs: number, signal: AbortSignal): Promise<string> {
   if (!res.body) return "";
   if (signal.aborted) {
@@ -244,7 +264,7 @@ async function readErrorText(res: Response, idleMs: number, signal: AbortSignal)
       } finally {
         clearTimeout(timer);
       }
-      if (chunk.done) break;
+      if (chunk.done || text.length > MAX_ERROR) break;
       text += decoder.decode(chunk.value, { stream: true });
     }
     if (!timedOut && !signal.aborted) text += decoder.decode();

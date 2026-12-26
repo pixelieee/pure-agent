@@ -249,3 +249,17 @@ describe("redactKey()", () => {
     assert.equal(redacted("bad key abc: abcde, xabc (abc)", "abc"), `bad key ${MARK}: abcde, xabc (${MARK})`);
   });
 });
+
+test("the key in base64, wherever it stands in what was encoded", () => {
+  const key = "sk-proj-0123456789?~abcdef";
+  for (const user of ["", "a:", "me:", "you:"])
+    for (const after of ["", "\n", ":x"])
+      for (const form of ["base64", "base64url"]) {
+        const said = redactKey(`refused: Basic ${Buffer.from(user + key + after).toString(form)}.`, key);
+        assert.match(said, /^refused: Basic \S{0,6}\[API key\]\S{0,6}\.$/, `${user}|${after}|${form}: ${said}`);
+      }
+  assert.equal(
+    redactKey("an ordinary sentence, with aW4gYmFzZTY0IG9mIGl0cyBvd24= in it", key),
+    "an ordinary sentence, with aW4gYmFzZTY0IG9mIGl0cyBvd24= in it",
+  );
+});
