@@ -40,9 +40,20 @@ export interface CollectedDiff {
   subject?: string;
 }
 
-/** git with fixed settings, so the user's diff driver, colour or pager don't change the text. */
+/**
+ * git with fixed settings: a diff driver, colour or pager doesn't change the text, and reading a change starts no
+ * file monitor, hook or signature check that the repository sets up.
+ */
 function git(cwd: string, args: string[]): Promise<string> {
-  const fixed = ["--no-pager", "-c", "core.quotepath=off", "-c", "diff.noprefix=false", "-c", "color.ui=false"];
+  const set = [
+    "core.quotepath=off",
+    "diff.noprefix=false",
+    "color.ui=false",
+    "core.fsmonitor=false",
+    "core.hooksPath=/dev/null",
+    "log.showSignature=false",
+  ];
+  const fixed = ["--no-pager", ...set.flatMap((s) => ["-c", s])];
   return new Promise((resolve, reject) => {
     const child = execFile(
       resolveProgram("git"),
@@ -55,7 +66,9 @@ function git(cwd: string, args: string[]): Promise<string> {
   });
 }
 
-const DIFF = ["diff", "--no-color", "--no-ext-diff"];
+/** The stored text, not a converted one. */
+const PLAIN = ["--no-color", "--no-ext-diff", "--no-textconv"];
+const DIFF = ["diff", ...PLAIN];
 const untrackedFiles = async (cwd: string): Promise<string[]> =>
   (await git(cwd, ["ls-files", "--others", "--exclude-standard"])).split("\n").filter(Boolean);
 
@@ -108,7 +121,7 @@ export async function collectDiff(cwd: string, target: ReviewTarget): Promise<Co
       throw new Error(`no branch or commit named "${target.rev}"`);
     },
   );
-  const show = ["show", "--no-color", "--no-ext-diff", "--first-parent"];
+  const show = ["show", ...PLAIN, "--first-parent"];
   const [diff, stat, subject] = await Promise.all([
     git(cwd, [...show, "--format=", sha, "--"]),
     git(cwd, [...show, "--stat", "--format=", sha, "--"]),

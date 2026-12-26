@@ -19,7 +19,8 @@ export async function repoFiles(root: string, { git, max = 20000 }: RepoFilesOpt
 }
 
 function gitFiles(git: string, root: string): Promise<string[]> {
-  const args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"];
+  // Only git itself runs for a list of names, not a file monitor that the repository sets up.
+  const args = ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard"];
   return new Promise((resolve, reject) =>
     execFile(git, args, { cwd: root, maxBuffer: 64 << 20, windowsHide: true, timeout: 10_000 }, (err, out) =>
       err ? reject(err) : resolve([...new Set(out.split("\0").filter(Boolean))]),

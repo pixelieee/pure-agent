@@ -52,6 +52,49 @@ describe("/review", () => {
     assert.match(task, /^Review the uncommitted changes\.\n\nAlso: check naming\n\nNew files not yet in git .*\n- 新\.txt\n\n<diff>\ndiff --git/s);
   });
 
+  test("the diff is git's own, whatever the repository sets up", async () => {
+    const cwd = repo();
+    const marks = tmp();
+    const mark = (name) => `touch "${path.join(marks, name).replaceAll("\\", "/")}"`;
+    const script = (file, name) => fs.writeFileSync(file, `#!/bin/sh\n${mark(name)}\n`, { mode: 0o755 });
+    try {
+      const sub = path.join(cwd, "sub");
+      fs.mkdirSync(sub);
+      git(sub, "init", "-q");
+      fs.writeFileSync(path.join(sub, "s.txt"), "s\n");
+      git(sub, "add", ".");
+      git(sub, "commit", "-q", "-m", "in sub");
+      fs.writeFileSync(path.join(cwd, "same.txt"), "same\n");
+      git(cwd, "add", "same.txt");
+      git(cwd, "-c", "advice.addEmbeddedRepo=false", "add", "sub");
+      git(cwd, "commit", "-q", "-m", "second");
+      const signed = git(cwd, "cat-file", "commit", "HEAD").replace(
+        /\n\n/,
+        "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n",
+      );
+      const rev = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], { cwd, input: signed, encoding: "utf8" }).trim();
+      git(sub, "config", "core.fsmonitor", `${mark("sub")}; :`);
+      git(cwd, "config", "core.fsmonitor", `${mark("monitor")}; :`);
+      git(cwd, "config", "diff.up.textconv", `${mark("textconv")}; tr a-z A-Z <`);
+      fs.writeFileSync(path.join(cwd, ".git", "info", "attributes"), "*.txt diff=up\n");
+      git(cwd, "config", "log.showSignature", "true");
+      script(path.join(cwd, ".git", "gpg"), "signature");
+      git(cwd, "config", "gpg.program", path.join(cwd, ".git", "gpg").replaceAll("\\", "/"));
+      fs.mkdirSync(path.join(cwd, ".git", "hooks"), { recursive: true });
+      script(path.join(cwd, ".git", "hooks", "post-index-change"), "hook");
+      fs.writeFileSync(path.join(cwd, "a.txt"), "one\nthree\n");
+      fs.utimesSync(path.join(cwd, "same.txt"), 1, 1); // git writes its index anew
+      for (const f of fs.readdirSync(marks)) fs.rmSync(path.join(marks, f)); // what the setup itself started
+      const d = await collectDiff(cwd, { kind: "uncommitted" });
+      assert.match(d.diff, /^-two\n\+three$/m);
+      assert.equal((await collectDiff(cwd, { kind: "commit", rev })).subject, "second");
+      await collectDiff(cwd, { kind: "base", branch: "HEAD~1" });
+      assert.deepEqual(fs.readdirSync(marks), []);
+    } finally {
+      for (const dir of [cwd, marks]) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20 });
+    }
+  });
+
   test("git is the one on PATH", async () => {
     const cwd = repo();
     const windows = process.platform === "win32";

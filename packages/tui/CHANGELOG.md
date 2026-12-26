@@ -18,6 +18,7 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Changed
 
+- `repoFiles` lists a repository without its file monitor.
 - `repoFiles(root, { git, max })`: takes the path of the git program, and walks the directory without it. `max` was the second
   argument.
 - `ApprovalPrompt` shows the whole command, change or input: long lines wrap, with a mark on each row that goes on. What is too

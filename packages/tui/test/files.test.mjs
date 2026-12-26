@@ -80,6 +80,20 @@ describe("tui files", () => {
     }
   });
 
+  test("inside git: a file monitor of the repository is not started", { skip: !git && "git not installed" }, async () => {
+    const root = tree(FILES);
+    const mark = join(root, ".git", "started").replaceAll("\\", "/");
+    try {
+      execFileSync(git, ["init", "-q"], { cwd: root });
+      execFileSync(git, ["add", "src/editor.ts"], { cwd: root });
+      execFileSync(git, ["config", "core.fsmonitor", `touch "${mark}"; :`], { cwd: root });
+      assert.deepEqual((await repoFiles(root, { git })).sort(), EXPECTED);
+      assert.ok(!existsSync(mark));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("without `git` no program is started: the directory is walked", async () => {
     const root = tree(FILES);
     const name = windows ? "git.exe" : "git";
