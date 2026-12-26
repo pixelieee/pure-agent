@@ -91,7 +91,7 @@ Leaving it puts protected paths back. It is how other agents' "skip all approval
 
 "Yes, always" in the approval prompt adds a rule for the rest of the session: a command such as `git diff` with other
 arguments, all edits (by switching to `accept-edits`), or one tool. Only the commands of a
-[short list](usage.md#approvals), with the options listed for them, are allowed with other arguments; every other command
+[short list](usage.md#approvals), with their usual options, are allowed with other arguments; every other command
 is allowed only exactly as written. A bash command that chains others gets a rule for each of them, if pure understands all
 of it. Calls that already wait and are covered run too, those of sub-agents and workers included. The rules save questions;
 they are no sandbox: see [what they do not limit](usage.md#approvals). An `--rpc` client can give the same answer with

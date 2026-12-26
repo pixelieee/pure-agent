@@ -149,7 +149,8 @@ So these are allowed only as written, among others:
 
 - all other programs and subcommands: `git add`, `git commit`, `git push`, `git clone`, `git config`, `npm install`,
   `npm exec`, `npx`, `uv run` (also `uv run pytest`), `poetry run`, `docker run`, `make`, `python`, `node` with a script
-  (also `node --test` with a file that is not named as a test), `tsc` without `--noEmit`, `rm`, `cp`, `curl`;
+  (also a test command with a file that is not named as a test, a folder or a name filter; `pytest` takes folders),
+  `tsc` without `--noEmit`, `rm`, `cp`, `curl`;
 - a command of the list with another option (`git diff --output`, `sort -o`, `eslint --fix`), or with an option before the
   subcommand (`git -C dir status`);
 - a git command, or one that runs the project's code, with a character such as `$`, `;`, `|`, `<`, a backslash or a
@@ -170,7 +171,7 @@ What the rules do not limit:
 
 - A rule allows all that its command does with other arguments: `cat` reads any file you can read, and `npm test` runs
   whatever the project's script says by then.
-- The tests of a dependency are allowed too where a listed command can name them: `cargo test -p serde`,
+- The tests of a dependency are allowed too where a listed command can name them: `npm test node*/a/a.test.js`, `cargo test -p serde`,
   `go test ./vendor/...`, `pytest` with a folder of a virtual environment.
 - Rules add up: everything you allowed may run in one chain, in any order.
 - The list is written by hand, from the manuals of these programs. It goes by the name: another program of that name in

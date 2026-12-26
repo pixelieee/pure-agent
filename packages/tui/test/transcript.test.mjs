@@ -343,6 +343,8 @@ describe("tui approval prompt", () => {
     };
     assert.match(always(`git add ${"a".repeat(3000)} 2>/dev/null`, 80, 24), /2\. Yes, always for this exact command this session/);
     assert.match(always(`git add ${"a".repeat(180)} 2>/dev/null`, 24, 12), /2\. Yes, always for[\s\S]*… \d+ more lines\n {2}3\. No/);
+    // With one row for them, their start shows.
+    assert.match(always("git add a\ngit add b\ngit add c\ngit add d", 60, 8), / 2\. Yes, always for .*…$/m);
     // The rules wrap only while some of the command shows.
     const chain = Array.from({ length: 5 }, (_, i) => `git add ${String(i).repeat(30)}`).join(" && ");
     for (let height = 8; height < 30; height++)

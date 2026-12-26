@@ -234,7 +234,8 @@ export class ApprovalPrompt {
       const text = c === "no" && this.reason !== null ? `${label}: ${this.reason}` : label;
       // Every rule shows, or that some do not: one cut off at the edge would be allowed unseen.
       let lines = c === "always" ? wrap(text, Math.max(1, width - 5), true) : [text];
-      if (lines.length > labelRoom) lines = [...lines.slice(0, labelRoom - 1), `${g.ellipsis} ${lines.length - labelRoom + 1} more lines`];
+      if (labelRoom === 1) lines = [text];
+      else if (lines.length > labelRoom) lines = [...lines.slice(0, labelRoom - 1), `${g.ellipsis} ${lines.length - labelRoom + 1} more lines`];
       const [head, ...more] = lines;
       const paint = (line: string) => (on ? t.fg("accent", line) : line);
       return [`${on ? t.bold(t.fg("accent", g.prompt)) : " "} ${paint(`${i + 1}. ${head}`)}`, ...more.map((line) => `     ${paint(line)}`)];
