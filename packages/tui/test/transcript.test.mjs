@@ -71,14 +71,11 @@ describe("tui transcript", () => {
       commit: (rows) => out.push(...rows.map(stripAnsi)),
       read: (p) => (p === "big.txt" ? file : undefined),
     });
-    t.push({
-      agent: "agent",
-      time: 0,
-      event: { type: "tool_call", id: "e", name: "edit", input: { path: "big.txt", old_text: "row 20", new_text: "row twenty" } },
-    });
+    const input = { path: "big.txt", old_text: "row 20", new_text: "row twenty" };
+    t.push({ agent: "agent", time: 0, event: { type: "tool_call", id: "e", name: "edit", input } });
     assert.equal(
       t
-        .hunks("e")
+        .hunksOf("edit", input)
         .flat()
         .find((r) => r.op === "-").old,
       20,
@@ -246,6 +243,67 @@ describe("tui approval prompt", () => {
     assert.deepEqual(p.key(key("enter")), { allow: false, reason: "use npm" });
   });
 
+  const shown = (request, width, height) => new ApprovalPrompt({ ...shell, ...request }, look).rows(width, height).rows.map(stripAnsi);
+
+  test("a long command wraps, so that all of it shows", () => {
+    const words = Array.from({ length: 30 }, (_, i) => `word${i}`);
+    const rows = shown({ input: { command: `echo ${words.join(" ")} 购物车购物车\nls END` } }, 40, 24);
+    assert.ok(rows.every((r) => stringWidth(r) <= 40));
+    const preview = rows.slice(2, rows.indexOf(""));
+    assert.ok(preview[0].startsWith("  $ echo word0"));
+    assert.equal(preview.at(-1), "    ls END");
+    assert.ok(preview.slice(1, -1).every((r) => r.startsWith("  ↳ ")));
+    assert.equal(
+      preview
+        .slice(0, -1)
+        .map((r) => r.slice(4))
+        .join(""),
+      `echo ${words.join(" ")} 购物车购物车`,
+    );
+  });
+
+  test("a command too long for the screen: its start and end show, and how many lines do not", () => {
+    const command = Array.from({ length: 40 }, (_, i) => `echo ${i}`).join("\n");
+    assert.deepEqual(shown({ input: { command } }, 60, 14).slice(1), [
+      "Run this command?",
+      "  $ echo 0",
+      "    echo 1",
+      "  … 35 lines hidden",
+      "    echo 37",
+      "    echo 38",
+      "    echo 39",
+      "",
+      "❯ 1. Yes",
+      "  2. Yes, always for this exact command this session",
+      "  3. No, tell pure why",
+      "",
+      "  y yes · a always · n no · ↑↓ move · esc deny",
+    ]);
+    for (let height = 8; height < 30; height++)
+      for (const reason of [undefined, "a hook asks"]) {
+        const p = new ApprovalPrompt({ ...shell, input: { command }, reason }, look);
+        const rows = p.rows(60, height).rows.map(stripAnsi);
+        assert.ok(rows.length <= height, `${rows.length} rows of ${height}`);
+        assert.ok(rows.includes("Run this command?") && rows.includes("    echo 39") && rows.some((r) => r.endsWith("No, tell pure why")));
+        const parts = rows.filter((r) => /^ {2}[ $] echo/.test(r)).length;
+        assert.ok(rows.includes(`  … ${40 - parts} lines hidden`), rows.join("\n"));
+        p.key(ch("n"));
+        const typed = p.rows(60, height);
+        assert.match(stripAnsi(typed.rows[typed.cursor.row]), /No, tell pure why: $/);
+      }
+  });
+
+  test("the input of another tool shows to its end too", () => {
+    const rows = shown({ name: "mcp__db__query", input: { sql: `SELECT ${"a, ".repeat(60)}END` } }, 50, 24);
+    assert.equal(
+      rows
+        .slice(2, rows.indexOf(""))
+        .map((r) => r.slice(4))
+        .join(""),
+      JSON.stringify({ sql: `SELECT ${"a, ".repeat(60)}END` }),
+    );
+  });
+
   test("an edit shows its diff, capped to the rows there are", () => {
     const old = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
     const p = new ApprovalPrompt({ id: "2", name: "edit", input: { path: "a.ts", old_text: old, new_text: "x" }, permission: "write" }, look);
@@ -258,7 +316,11 @@ describe("tui approval prompt", () => {
 
   test("command rules: prefixes, and exact matches for chained or interpreted commands", () => {
     assert.deepEqual(commandPrefix("git diff --stat"), { prefix: "git diff", exact: false });
-    assert.deepEqual(commandPrefix("ls -la"), { prefix: "ls", exact: false });
+    assert.deepEqual(commandPrefix("ls ../x"), { prefix: "ls", exact: false });
+    for (const command of ["git -C dir status", "npm --prefix x test", "ls -la"])
+      assert.deepEqual(commandPrefix(command), { prefix: command, exact: true });
+    assert.ok(!ruleAllows(commandPrefix("git -C dir status"), "git -C dir push"));
+    assert.ok(!ruleAllows(commandPrefix("git -C dir status"), "git push"));
     assert.deepEqual(commandPrefix("python x.py"), { prefix: "python x.py", exact: true });
     assert.deepEqual(commandPrefix("git diff; rm -rf ~"), { prefix: "git diff; rm -rf ~", exact: true });
     const rule = commandPrefix("git diff");

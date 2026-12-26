@@ -62,6 +62,19 @@ export function clusterWidth(g: string): number {
   return w;
 }
 
+/** Characters that are not assigned yet, and circled numbers (U+3248 on), which older tables have as wide. */
+const MAYBE_WIDE = /^[\p{Cn}\u3248-\u324f]$/u;
+
+/**
+ * The most cells that a cluster takes where a terminal draws its characters one by one, as many do. A terminal with older
+ * tables than ours gives a cell to a mark that it does not know, and two to some others.
+ */
+const apartWidth = (g: string): number =>
+  Array.from(g).reduce((n, ch) => n + (MAYBE_WIDE.test(ch) ? 2 : Math.max(1, codePointWidth(ch.codePointAt(0)!))), 0);
+
+/** With `apart`, a cluster of more cells is taken apart; up to here (a letter with marks, most emoji) it stays whole. */
+const WHOLE = 4;
+
 /** CSI, OSC (hyperlinks, titles), and two-character escape sequences. */
 export const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()#][0-9A-Za-z]|[0-~])/g;
 
@@ -74,11 +87,11 @@ export const graphemes = (s: string): string[] => (/^[\x20-\x7e]*$/.test(s) ? s.
 /** Tabs stop every 8 cells, counted from the start of the string (lines are drawn from column 0). */
 export const TAB = 8;
 
-/** Cells a string takes on screen; escape sequences take none, a tab runs to the next tab stop. */
-export function stringWidth(s: string): number {
+/** Cells a string takes on screen; escape sequences take none, a tab runs to the next tab stop. `apart`: see tokens. */
+export function stringWidth(s: string, apart = false): number {
   if (/^[\x20-\x7e]*$/.test(s)) return s.length;
   let w = 0;
-  for (const g of graphemes(stripAnsi(s))) w += g === "\t" ? TAB - (w % TAB) : clusterWidth(g);
+  for (const g of graphemes(stripAnsi(s))) w += g === "\t" ? TAB - (w % TAB) : apart ? apartWidth(g) : clusterWidth(g);
   return w;
 }
 
@@ -86,16 +99,20 @@ export function stringWidth(s: string): number {
  * Split a string into escape sequences and grapheme clusters with their widths, in order, so callers
  * can cut it at a cell boundary without breaking a sequence or a cluster. Tabs become the spaces
  * they stand for, so output never depends on the terminal's own tab stops.
+ *
+ * Terminals differ in which characters they join, and in their tables. With `apart`, each cluster has the most cells that
+ * one may take, and a long one comes as its characters, so that a row fits in all of them.
  */
-export function tokens(s: string): { text: string; width: number; esc: boolean }[] {
+export function tokens(s: string, apart = false): { text: string; width: number; esc: boolean }[] {
   const out: { text: string; width: number; esc: boolean }[] = [];
   let last = 0;
   let col = 0;
   const plain = (end: number) => {
     for (const g of graphemes(s.slice(last, end))) {
-      const width = g === "\t" ? TAB - (col % TAB) : clusterWidth(g);
-      out.push({ text: g === "\t" ? " ".repeat(width) : g, width, esc: false });
+      const width = g === "\t" ? TAB - (col % TAB) : apart ? apartWidth(g) : clusterWidth(g);
       col += width;
+      if (apart && g !== "\t" && width > WHOLE) for (const text of g) out.push({ text, width: apartWidth(text), esc: false });
+      else out.push({ text: g === "\t" ? " ".repeat(width) : g, width, esc: false });
     }
   };
   for (const m of s.matchAll(ANSI)) {
@@ -129,10 +146,10 @@ export function kinsoku(pieces: string[], next: string, room: number): number {
 
 /**
  * Cut a string to at most `max` cells, ending with `ellipsis` when something was cut. Escape
- * sequences are kept, so styles opened before the cut still close after it.
+ * sequences are kept, so styles opened before the cut still close after it. `apart`: see tokens.
  */
-export function truncate(s: string, max: number, ellipsis = "…"): string {
-  if (stringWidth(s) <= max)
+export function truncate(s: string, max: number, ellipsis = "…", apart = false): string {
+  if (stringWidth(s, apart) <= max)
     return s.includes("\t")
       ? tokens(s)
           .map((t) => t.text)
@@ -143,7 +160,7 @@ export function truncate(s: string, max: number, ellipsis = "…"): string {
   let out = "";
   let w = 0;
   let cut = false;
-  for (const t of tokens(s)) {
+  for (const t of tokens(s, apart)) {
     if (t.esc) out += t.text;
     else if (!cut && w + t.width <= room) (out += t.text), (w += t.width);
     else if (!cut) (out += ellipsis), (cut = true);

@@ -275,7 +275,7 @@ describe("--rpc requests", () => {
       const from = c.seen.length;
       c.send({ type: "prompt", content: "go" });
       const first = await c.event("approval_request", "tool_result");
-      if (first.type === "approval_request") c.send({ type: "approve", id: "t1", allow: false });
+      if (first.type === "approval_request") c.send({ type: "approve", id: first.id, allow: false });
       await c.event("done");
       const result = c.seen.slice(from).find((l) => l.event?.type === "tool_result").event;
       return { asked: first.type === "approval_request", reason: first.reason, result };
@@ -332,7 +332,7 @@ describe("--rpc requests", () => {
     await c.close();
   });
 
-  test("modes: a change during a task counts from its next call; yolo is not offered", async () => {
+  test("modes: a change during a task counts for the call that waits and those after it; yolo is not offered", async () => {
     const cwd = tmp();
     const write = (id) => ({ tool: { id, name: "write", input: { path: `${id}.txt`, content: id } } });
     let n = 0;
@@ -344,10 +344,9 @@ describe("--rpc requests", () => {
     assert.equal((await c.ask({ type: "set", mode: "auto", effort: "low" })).message, "busy");
     assert.equal((await c.ask({ type: "state" })).mode, "ask", "a refused set changes nothing");
     assert.equal((await c.ask({ type: "set", mode: "accept-edits" })).running, true);
-    c.send({ type: "approve", id: "t1", allow: false }); // it had asked already
     await c.event("done");
     assert.equal(c.seen.filter((l) => l.event?.type === "approval_request").length, 1);
-    assert.deepEqual([fs.existsSync(path.join(cwd, "t1.txt")), fs.existsSync(path.join(cwd, "t2.txt"))], [false, true]);
+    assert.deepEqual([fs.existsSync(path.join(cwd, "t1.txt")), fs.existsSync(path.join(cwd, "t2.txt"))], [true, true]);
     await c.close();
   });
 
