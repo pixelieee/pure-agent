@@ -23,11 +23,14 @@ export function parseRule(markdown) {
   return allowed;
 }
 
-const COMMENT = String.raw`\/\/[^\n]*|\/\*[\s\S]*?\*\/`;
+// A comment matches in one way only, to its own end: with a second way, each comment doubles the time of a failed match.
+const COMMENT = String.raw`\/\/[^\n]*\n|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/`;
 /** Spaces and comments, as may stand between the words of an import. */
 const GAP = `(?:\\s|${COMMENT})*`;
-/** What stands between `import` and `from`: names and comments, which may hold any character. No string, no `;`. */
-const NAMES = `(?:${COMMENT}|[^;"'\`/])*?`;
+/** A name that is no identifier: `"a-b" as c`, `c as "a-b"`. */
+const QUOTED = String.raw`(?:"[^"\n]*"|'[^'\n]*')`;
+/** What stands between `import` and `from`: names and comments, which may hold any character. No other string, no `;`. */
+const NAMES = `(?:${COMMENT}|${QUOTED}(?=\\s+as\\b)|(?<=\\bas\\s+)${QUOTED}|[^;"'\`/])*?`;
 const SPEC = `["']([^"']+)["']`;
 const IMPORTS = [
   new RegExp(`^[ \\t]*(?:import|export)\\b${NAMES}\\bfrom${GAP}${SPEC}`, "gm"), // import … from "x", export … from "x"

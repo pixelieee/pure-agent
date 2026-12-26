@@ -73,13 +73,23 @@ describe("check-deps", () => {
       "export { d } from // note",
       '  "./d.js";',
       "/* end */",
+      'import { "a-b" as e } from "./e.js";',
+      "export { f as 'c-d' } from './f.js';",
     ].join("\n");
     assert.deepEqual(importsOf(text), [
       { spec: "@pure-agent/tui", line: 4 },
       { spec: "./side.js", line: 5 },
       { spec: "./lazy.js", line: 6 },
       { spec: "./d.js", line: 9 },
+      { spec: "./e.js", line: 11 },
+      { spec: "./f.js", line: 12 },
     ]);
+  });
+
+  test("many comments after an export take no longer than their length", () => {
+    // With a pattern that can match a comment in two ways, 40 of them take hours.
+    const members = Array.from({ length: 2000 }, (_, i) => `  /** Member ${i}. */\n  // note\n  M${i} = ${i},\n`).join("");
+    assert.deepEqual(importsOf(`export enum E {\n${members}}\n;import "./last.js";\nimport "./next.js";\n`), [{ spec: "./next.js", line: 6004 }]);
   });
 
   test("allows what the table allows", () => {
