@@ -10,6 +10,7 @@ All notable changes to `@pure-agent/mcp` are recorded here. The format follows
 
 - A server's `command` is looked up on PATH only, and so is the program that a script's first line names. One in the server's
   directory needs its path (`./server`). A name that is not on PATH is an error that says so.
+- On Windows, `cmd` and npm scripts in a server look names up on PATH only as well.
 - On Windows, a `.cmd` file is started only when `ComSpec` holds the path of cmd.exe.
 - A project server may not set `SystemRoot` or `windir`.
 

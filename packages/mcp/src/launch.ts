@@ -1,7 +1,7 @@
 // How a stdio server is started: which program its `command` stands for, and the environment it gets.
 import fs from "node:fs";
 import path from "node:path";
-import { pathOnlyEnv, resolveProgram } from "@pure-agent/core";
+import { findProgram, pathOnlyEnv, resolveProgram } from "@pure-agent/core";
 
 export interface Launch {
   command: string;
@@ -27,7 +27,9 @@ export function launch(command: string, args: string[], env: Record<string, stri
     if (!line) break;
     if (scripts === MAX_SCRIPTS) throw new Error(`"${command}" is run by too many scripts, one after another`);
     argv = [...line.slice(1), program, ...argv];
-    program = resolveProgram(line[0]!, options);
+    const next = findProgram(line[0]!, options);
+    if (!next) throw new Error(`the script ${program} needs "${line[0]}", which is not on PATH`);
+    program = next;
   }
   // The transport hands anything but a program to the cmd.exe that ComSpec names.
   if (!/\.(?:com|exe)$/i.test(program) && !path.isAbsolute(process.env.ComSpec ?? ""))
