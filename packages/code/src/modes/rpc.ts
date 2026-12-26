@@ -177,7 +177,10 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       else {
         const allow = msg.allow === true;
         const always = allow && msg.always === true;
-        approvals.answer(msg.id, { allow, always, ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}) });
+        const answer = { allow, always, ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}) };
+        // A worker's lead has put the reason in words, and may have refused the call itself.
+        if (ctx.opt.worker) approvals.reply(msg.id, answer);
+        else approvals.answer(msg.id, answer);
         if (always && req !== undefined) reply(stateOf(ctx)); // the mode may have changed: "always" for an edit is accept-edits
       }
     } else if (msg.type === "answer") {

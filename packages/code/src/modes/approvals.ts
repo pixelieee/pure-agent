@@ -4,6 +4,9 @@ import type { Envelope, Input, Permission, ToolCall } from "@pure-agent/core";
 import { type Always, alwaysOf, type ApprovalAnswer, type CommandRule, commandRules, type Mode, rulesAllow } from "@pure-agent/tui";
 import { decide } from "./permission-mode.js";
 
+/** What the model gets for a call that the user refused with a reason: the reason alone would not say that it never ran. */
+const refusal = (reason: string): string => `The user refused this call, so it did not run. Their reason: ${reason}`;
+
 /** A call that waits for the user. */
 type Waiting = Extract<Envelope["event"], { type: "approval_request" }>;
 
@@ -101,7 +104,12 @@ export class Approvals {
    * The user's answer to a call; one for a call that does not wait goes nowhere. "always" remembers the rule of the call
    * that waits, and answers the others that it covers.
    */
-  answer(id: string, { allow, always, reason }: ApprovalAnswer): void {
+  answer(id: string, { reason, ...answer }: ApprovalAnswer): void {
+    this.reply(id, { ...answer, ...(!answer.allow && reason?.trim() ? { reason: refusal(reason) } : {}) });
+  }
+
+  /** The same for an answer whose reason is in the words for the model already, as a worker gets it from its lead. */
+  reply(id: string, { allow, always, reason }: ApprovalAnswer): void {
     const request = this.waiting.get(id);
     if (!request) return;
     this.waiting.delete(id);
@@ -128,12 +136,12 @@ export class Approvals {
 
   /** Refuse every waiting call. */
   denyAll(reason: string): void {
-    for (const id of [...this.waiting.keys()]) this.answer(id, { allow: false, reason });
+    for (const id of [...this.waiting.keys()]) this.reply(id, { allow: false, reason });
   }
 
   private decideAgain({ id, name, input, permission, reason }: Waiting): void {
     const now = this.gate(permission, { name, input }, reason);
-    if (now !== "ask") this.answer(id, now === true ? { allow: true } : { allow: false, reason: now.deny });
+    if (now !== "ask") this.reply(id, now === true ? { allow: true } : { allow: false, reason: now.deny });
   }
 
   /** Add the rule that "always" stands for; false when there is none for this call (a hook asked). */
