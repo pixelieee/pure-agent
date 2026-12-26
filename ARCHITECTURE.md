@@ -89,6 +89,7 @@ packages/code/src/
    ├─ extensions.ts   the skills, hooks and MCP servers, for the slash commands and --rpc
    ├─ task.ts         one task with a mode's output; errors.ts: describeError; render.ts: plain output;
    │                  swarm-table.ts: what each worker used
+   ├─ run-after.ts    a run that waits for something first
    ├─ permission-mode.ts  what each permission mode runs, asks or refuses (TUI and --rpc)
    ├─ approvals.ts    the gate of both: the mode, the "always" rules and the calls that wait for an answer
    ├─ interactive/    index.ts (start screen, TUI host, plain line prompt), app.ts (the TUI: state, keys,
@@ -99,7 +100,8 @@ packages/code/src/
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
                      reply (rpc-settings.ts: those about the settings, rpc-extensions.ts: about
-                     instruction files, skills, hooks and MCP servers), rpc-message.ts: what they share; late-messages.ts:
+                     instruction files, skills, hooks and MCP servers), rpc-message.ts: what they share;
+                     rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
                      messages answered before the task gets them
 ```
 

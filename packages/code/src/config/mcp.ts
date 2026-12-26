@@ -10,7 +10,10 @@ import { checkIds, type HookApprovals } from "./hooks.js";
 
 export interface McpDef {
   name: string;
+  /** What counts here: a project may turn off a server of the user's, or make it deferred. */
   config: McpServerConfig;
+  /** The declaration as its file has it. */
+  declared: McpServerConfig;
   scope: McpScope;
   file: string;
   /** For a project server: what its approval is bound to. */
@@ -21,6 +24,9 @@ export interface McpDefs {
   defs: McpDef[];
   diagnostics: string[];
 }
+
+/** The user's own servers. */
+export const userMcpFile = (home: string): string => path.join(home, "mcp.json");
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -72,9 +78,10 @@ function readFile(file: string, scope: McpScope, diagnostics: string[]): McpDef[
       config = rest;
     }
     const hash = serverHash(name, config);
+    const declared = config;
     // The declaration is the repository's, so its paths start from there, wherever in it pure was started.
-    if (scope === "project" && config.command) config.cwd = path.resolve(path.dirname(file), config.cwd ?? "");
-    out.push({ name, config, scope, file, hash });
+    if (scope === "project" && config.command) config = { ...config, cwd: path.resolve(path.dirname(file), config.cwd ?? "") };
+    out.push({ name, config, declared, scope, file, hash });
   }
   return out;
 }
@@ -89,7 +96,7 @@ const projectServers = (projectDir: string, diagnostics: string[]): McpDef[] =>
  */
 export function loadMcp(o: { home: string; projectDir: string; files?: string[] }): McpDefs {
   const diagnostics: string[] = [];
-  const user = [path.join(o.home, "mcp.json"), ...(o.files ?? []).map((f) => path.resolve(f))].flatMap((f) => readFile(f, "user", diagnostics));
+  const user = [userMcpFile(o.home), ...(o.files ?? []).map((f) => path.resolve(f))].flatMap((f) => readFile(f, "user", diagnostics));
   for (const f of o.files ?? []) if (!fs.existsSync(f)) diagnostics.push(`${f}: no such file (--mcp-config)`);
   const byName = new Map<string, McpDef>();
   for (const d of user) byName.set(d.name, d);
