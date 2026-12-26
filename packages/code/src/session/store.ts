@@ -8,13 +8,14 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { toJSONL, type LogEvent } from "@pure-agent/core";
+import { ownText } from "../common/blocks.js";
 import { replaceFile, sweepTemporary } from "../common/replace-file.js";
 import { readLog } from "./saved-log.js";
 
 export interface SessionMeta {
   id: string;
   cwd: string;
-  /** The first prompt, on one line; or the name /rename gave it. */
+  /** The first prompt with text, on one line; or the name /rename gave it. */
   title: string;
   /** The title was set by /rename: saving keeps it instead of the first prompt. */
   named?: boolean;
@@ -43,12 +44,16 @@ export const newId = (): string => randomBytes(4).toString("hex");
 /** A text as a session's title: on one line, at most 200 characters. */
 export const sessionTitle = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, 200);
 
+/** The first words of the user in a log. Before there are any, a conversation that starts with a picture is an "[image]". */
 const firstPrompt = (log: readonly LogEvent[]): string => {
-  const u = log.find((e) => e.type === "user");
-  if (u?.type !== "user") return "";
-  const c = u.content;
-  const text = typeof c === "string" ? c : ((c.find((b) => b.type === "text") as { text?: string } | undefined)?.text ?? "");
-  return sessionTitle(text);
+  let picture = false;
+  for (const e of log) {
+    if (e.type !== "user") continue;
+    const title = sessionTitle(ownText(e.content));
+    if (title) return title;
+    picture ||= typeof e.content !== "string" && e.content.some((b) => b.type === "image");
+  }
+  return picture ? "[image]" : "";
 };
 
 /** A log's bytes, as far as telling a change apart goes: their length and a SHA-256 of them. */

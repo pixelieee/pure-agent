@@ -2,11 +2,11 @@
 // in plan mode. The TUI (Shift+Tab) and --rpc (`set`) both decide by this.
 import type { Content, Permission } from "@pure-agent/core";
 import { MODES, type Mode } from "@pure-agent/tui";
+import { PLAN_NOTE } from "../common/blocks.js";
 
 /** The modes that --rpc offers: yolo takes the --yolo flag. */
 export const SAFE_MODES = MODES.filter((m) => m !== "yolo");
 
-export const PLAN_NOTE = "(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)";
 const PLAN_DENIAL = "plan mode: propose the change instead";
 
 /**
