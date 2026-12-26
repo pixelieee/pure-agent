@@ -3,24 +3,35 @@
 // is bound to a hash of the server's declaration, so an edit needs approving again.
 import fs from "node:fs";
 import path from "node:path";
+import type { Env } from "@pure-agent/ai";
 import { checkServer, type McpScope, type McpServerConfig, serverHash } from "@pure-agent/mcp";
 import { jsonProblem } from "../common/json-problem.js";
 import { readText } from "../common/read-text.js";
 import { checkIds, type HookApprovals } from "./hooks.js";
+import { inOurWords } from "./mcp-foreign.js";
+import { fillIn, variablesIn } from "./mcp-variables.js";
 
 export interface McpDef {
   name: string;
+  /** What counts here: a project may turn off a server of the user's, or make it deferred. */
   config: McpServerConfig;
+  /** The declaration as its file has it, with the names of variables and not their values. */
+  declared: McpServerConfig;
   scope: McpScope;
   file: string;
   /** For a project server: what its approval is bound to. */
   hash: string;
+  /** For a server of the user's that can't be started as it is declared: why. It is turned off. */
+  why?: string;
 }
 
 export interface McpDefs {
   defs: McpDef[];
   diagnostics: string[];
 }
+
+/** The user's own servers. */
+export const userMcpFile = (home: string): string => path.join(home, "mcp.json");
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -34,8 +45,17 @@ export function repoRoot(dir: string): string {
   }
 }
 
+/** A server of the user's that is not started, for these problems. It keeps its name, so that no project's server takes it. */
+function refused(name: string, entry: unknown, file: string, problems: string[]): McpDef[] {
+  if (checkServer(name, { command: "x" }).length) return []; // no name that a server can have
+  const { command, url } = isObject(entry) ? entry : {};
+  const declared: McpServerConfig = typeof url === "string" ? { url } : { command: typeof command === "string" ? command : "" };
+  const config = { ...declared, enabled: false };
+  return [{ name, config, declared, scope: "user", file, hash: serverHash(name, config), why: problems.join("; ") }];
+}
+
 /** The `mcpServers` of one file; a missing file is none, a broken one is a diagnostic. */
-function readFile(file: string, scope: McpScope, diagnostics: string[]): McpDef[] {
+function readFile(file: string, scope: McpScope, diagnostics: string[], env: Env = {}): McpDef[] {
   let text: string;
   try {
     text = readText(file);
@@ -57,10 +77,19 @@ function readFile(file: string, scope: McpScope, diagnostics: string[]): McpDef[
     return [];
   }
   const out: McpDef[] = [];
-  for (const [name, cfg] of Object.entries(servers)) {
-    const problems = checkServer(name, cfg);
+  for (const [name, entry] of Object.entries(servers)) {
+    const say = (problem: string) => void diagnostics.push(`${file}: ${name}: ${problem}`);
+    const { config: cfg, problems } = inOurWords(entry, say);
+    const filled = scope === "user" && isObject(cfg) ? fillIn(cfg, env) : { config: cfg, problems: [] };
+    if (isObject(cfg) && cfg.enabled !== false) problems.push(...filled.problems);
+    // An address that could not be filled in is not looked at any closer.
+    const read = filled.problems.length
+      ? { ...(filled.config as object), ...(isObject(cfg) && cfg.url ? { url: "http://unknown" } : {}) }
+      : filled.config;
+    problems.push(...checkServer(name, read).map((p) => (p.startsWith(`${name}: `) ? p.slice(name.length + 2) : p)));
     if (problems.length) {
-      diagnostics.push(...problems.map((p) => `${file}: ${p}`));
+      say(`not started: ${problems.join("; ")}`);
+      if (scope === "user") out.push(...refused(name, entry, file, problems));
       continue;
     }
     let config = { ...(cfg as McpServerConfig) };
@@ -71,10 +100,16 @@ function readFile(file: string, scope: McpScope, diagnostics: string[]): McpDef[
       const { headers: _, ...rest } = config;
       config = rest;
     }
+    if (scope === "project") {
+      // Not looked for in the command: a script in it may use variables of its own.
+      const names = variablesIn([config.url ?? "", ...Object.values(config.env ?? {})]);
+      if (names.length) say(`${names.map((n) => `\${${n}}`).join(", ")} stays as it is written: a project's .mcp.json gets no values of yours`);
+    }
     const hash = serverHash(name, config);
+    const declared = config;
     // The declaration is the repository's, so its paths start from there, wherever in it pure was started.
-    if (scope === "project" && config.command) config.cwd = path.resolve(path.dirname(file), config.cwd ?? "");
-    out.push({ name, config, scope, file, hash });
+    if (scope === "project" && config.command) config = { ...config, cwd: path.resolve(path.dirname(file), config.cwd ?? "") };
+    out.push({ name, config, declared, scope, file, hash });
   }
   return out;
 }
@@ -87,9 +122,11 @@ const projectServers = (projectDir: string, diagnostics: string[]): McpDef[] =>
  * Every declared server: the user's file, then --mcp-config files (both user scope), then the project's. On a name
  * clash the user's declaration wins; the project may still turn it off, or make a direct one deferred.
  */
-export function loadMcp(o: { home: string; projectDir: string; files?: string[] }): McpDefs {
+export function loadMcp(o: { home: string; projectDir: string; files?: string[]; env?: Env }): McpDefs {
   const diagnostics: string[] = [];
-  const user = [path.join(o.home, "mcp.json"), ...(o.files ?? []).map((f) => path.resolve(f))].flatMap((f) => readFile(f, "user", diagnostics));
+  const user = [userMcpFile(o.home), ...(o.files ?? []).map((f) => path.resolve(f))].flatMap((f) =>
+    readFile(f, "user", diagnostics, o.env ?? process.env),
+  );
   for (const f of o.files ?? []) if (!fs.existsSync(f)) diagnostics.push(`${f}: no such file (--mcp-config)`);
   const byName = new Map<string, McpDef>();
   for (const d of user) byName.set(d.name, d);
@@ -132,13 +169,24 @@ export function mcpSet(loaded: McpDefs, o: { projectDir: string; approvals: Hook
   };
 }
 
-/** The declarations for McpHub: a pending server is declared turned off, so approving it can start it later. */
-export function hubServers(set: McpSet): { servers: Record<string, McpServerConfig>; scopes: Record<string, McpScope> } {
+/**
+ * The declarations for McpHub: a pending server is declared turned off, so approving it can start it later. The user's have
+ * their variables filled in, so these are not to be shown; `secrets` has the values, by server and variable. One that can't be
+ * started as it is declared is left out.
+ */
+export function hubServers(
+  set: McpSet,
+  env: Env = process.env,
+): { servers: Record<string, McpServerConfig>; scopes: Record<string, McpScope>; secrets: Record<string, Record<string, string>> } {
   const servers: Record<string, McpServerConfig> = {};
   const scopes: Record<string, McpScope> = {};
+  const secrets: Record<string, Record<string, string>> = {};
   for (const d of set.defs) {
-    servers[d.name] = set.status(d) === "pending" ? { ...d.config, enabled: false } : d.config;
+    const { config, problems, values } = d.scope === "user" ? fillIn(d.config, env) : { config: d.config, problems: [], values: {} };
+    if (d.why || problems.length) continue;
+    servers[d.name] = set.status(d) === "pending" ? { ...config, enabled: false } : config;
     scopes[d.name] = d.scope;
+    secrets[d.name] = values;
   }
-  return { servers, scopes };
+  return { servers, scopes, secrets };
 }

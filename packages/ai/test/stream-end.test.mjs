@@ -105,7 +105,7 @@ describe("stream end", () => {
         responses,
         `event: response.failed\ndata: ${JSON.stringify({ type: "response.failed", response: { error: { code: "server_error", message: "boom" } } })}`,
       ),
-      (err) => err instanceof ProviderError && err.message === "openai: boom" && err.code === "server_error" && err.retryable === undefined,
+      (err) => err instanceof ProviderError && err.message === "openai: boom" && err.code === "server_error" && err.retryable === true,
     );
     await assert.rejects(
       raw(

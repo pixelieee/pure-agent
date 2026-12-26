@@ -126,7 +126,7 @@ the app's job.
 ### Deferred tools
 
 Some tools are too many to declare in every request: an MCP server can bring dozens. Pass them as
-`deferred: { list(), get(name), instructions?() }` and the agent adds two tools. `tool_search` returns the
+`deferred: { list(), get(name), instructions?(), unavailable?() }` and the agent adds two tools. `tool_search` returns the
 schemas of the tools the model names (`"select:a,b"`) or that match its keywords; `tool_call` runs one with
 `{ name, arguments }`. The names, with short descriptions, are listed at the end of the system prompt at the
 first model turn; tools added or removed later reach the model as a notice before its next turn, so the request
@@ -162,7 +162,7 @@ set on the top-level agent:
   short summary; an answer over `maxResultChars` keeps its end.
 - **Usage:** a sub-agent's usage is added to the caller's `RunResult.usage` and listed in `children`.
 - **Events:** `subagent_start` and `subagent_end` bracket its events, also when the sub-agent's run fails (`stopReason: "error"`, with `error` and the usage it had). `ToolContext.depth` says how deep a call is.
-- **Live output:** a tool calls `ToolContext.output(text)` to show what it is producing while it runs; it goes out as `tool_output` live events (never to the model or the log). The shell tool streams stdout and stderr this way, through `Executor.exec`'s `onOutput`.
+- **Live output:** a tool calls `ToolContext.output(text)` to show what it is producing while it runs; it goes out as `tool_output` live events (never to the model or the log). The shell tool streams stdout and stderr this way, through `Executor.exec`'s `onOutput`. The events of one call stop, and say so, after 1,000,000 characters.
 
 ### A tool of your own
 
