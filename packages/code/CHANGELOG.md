@@ -44,6 +44,13 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- The approval of a project's hook covers every file of the repository that its command names, however the command is written:
+  behind a quoted variable, in a chain, without its extension, as an option's value. `/hooks` lists them, and says when there
+  are none. Approved hooks that name a file need approving once more after this update.
+- A project's MCP servers run in the repository root, or in their `cwd` from there, wherever in it pure was started. `/mcp` shows
+  the directory of one that waits for approval.
+- More characters that show nothing are written out in the output of pure, such as `\u3164`; so are the control characters in
+  its warnings and in the errors of MCP servers.
 - "Yes, always" allows only the commands of a short list with other arguments: plain readers such as `cat` and `grep`, git's
   reading subcommands, and the usual test, build and check commands ([the list](docs/usage.md#approvals)). Every other
   command is allowed only as written. So these ask again when an argument changes: `git add`, `git commit`, `git clone`,

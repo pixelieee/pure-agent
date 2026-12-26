@@ -22,6 +22,7 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Changed
 
+- `safe` also writes out the characters that show nothing which it left before, such as `\u3164`, but for variation selectors.
 - `repoFiles(root, { git, max })`: takes the path of the git program, and walks the directory without it. `max` was the second
   argument.
 - `ApprovalPrompt` shows the whole command, change or input: long lines wrap, with a mark on each row that goes on. What is too

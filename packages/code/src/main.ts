@@ -40,6 +40,7 @@ import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
 import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
 import { loadSkills } from "./config/skills.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents } from "./session/agents.js";
+import { safe } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistTool } from "./session/checklist.js";
 import { pureHome } from "./config/paths.js";
@@ -95,7 +96,7 @@ if (opt.banner) await printPortrait().then(() => process.exit(0));
 const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "pretty";
 // Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
 // Keys saved by the first-run setup (only when the user chose to); the environment wins.
-const warn = (msg: string) => void process.stderr.write(`pure: ${msg}\n`);
+const warn = (msg: string) => void process.stderr.write(`pure: ${safe(msg)}\n`);
 const undecided = opt.worker ? undefined : undecidedKey(pureHome(), process.env);
 if (undecided) fail(undecided);
 const shell = shellEnv(process.env);
