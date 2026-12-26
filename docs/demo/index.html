@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1012" media="(prefers-color-scheme: dark)">
+  <title>Pure Agent — Fixing a failing test</title>
+  <meta name="description" content="One unedited session of pure: it runs the tests, reads the code, fixes the bug and checks the fix.">
+  <link rel="canonical" href="https://pure-agent.dev/demo/">
+  <link rel="alternate" hreflang="en" href="https://pure-agent.dev/demo/">
+  <link rel="alternate" hreflang="zh-CN" href="https://pure-agent.dev/zh/demo/">
+  <link rel="alternate" hreflang="x-default" href="https://pure-agent.dev/demo/">
+  <meta property="og:title" content="Pure Agent — Fixing a failing test">
+  <meta property="og:description" content="One unedited session of pure: it runs the tests, reads the code, fixes the bug and checks the fix.">
+  <meta property="og:url" content="https://pure-agent.dev/demo/">
+  <meta property="og:image" content="https://pure-agent.dev/demo/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="../favicon.ico" sizes="16x16 24x24 32x32 48x48 64x64 128x128 256x256">
+  <link rel="stylesheet" href="../site.css">
+  <link rel="stylesheet" href="demo.css">
+</head>
+<body>
+  <div class="wrap wide">
+    <header>
+      <a class="brand" href="../"><img src="../assets/pixel-portrait-mature-96.png" srcset="../assets/pixel-portrait-mature-96.png 96w, ../assets/pixel-portrait-mature-192.png 192w" sizes="28px" width="28" height="28" alt="">Pure Agent</a>
+      <nav>
+        <a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/index.md">Docs</a>
+        <a href="https://github.com/pixelieee/pure-agent/releases">Changelog</a>
+        <a href="https://github.com/pixelieee/pure-agent">GitHub</a>
+        <a href="../zh/demo/" lang="zh-CN" hreflang="zh-CN">中文</a>
+      </nav>
+    </header>
+    <main>
+      <div class="intro">
+        <h1>Fixing a failing test</h1>
+        <p class="lead">One unedited session of <code>pure</code> on a small project. It runs the tests, reads the code, makes the fix and checks it. After the task was typed, the only key pressed was <kbd>y</kbd> at each approval.</p>
+      </div>
+      <figure class="player" data-src="fix-a-failing-test.json" data-state="paused">
+        <div class="term"><div class="screen" role="img" aria-label="Recording of a pure session in a terminal"></div></div>
+        <div class="controls"><button type="button" data-toggle data-play="Play" data-pause="Pause" data-replay="Replay">Play</button><input type="range" min="0" value="0" aria-label="Position"><output>0:00 / 0:46</output></div>
+        <figcaption>Recorded on 17 December 2026 in a Windows pseudo-terminal: Pure Code v0.1.0 with deepseek-v4-pro at effort high, through an OpenAI-compatible endpoint. Pauses longer than 2 s are shortened to 2 s; everything else plays in real time. <a href="fix-a-failing-test.cast">Recording</a> · <a href="fix-a-failing-test.jsonl">session log</a> · <a href="https://github.com/pixelieee/pure-agent/tree/main/docs/demo#readme">how it was made</a></figcaption>
+      </figure>
+      <!-- Cost per solved task goes here, as a <section> before "next", once the eval runs and their trajectories are published (see demo/README.md). -->
+      <section class="next">
+        <h2>Try it on your own code</h2>
+        <div class="cmd"><code><span class="d" aria-hidden="true">$ </span>npm install -g https://github.com/pixelieee/pure-agent/releases/latest/download/pure.tgz</code><button type="button" data-copy="npm install -g https://github.com/pixelieee/pure-agent/releases/latest/download/pure.tgz" hidden>copy</button></div>
+        <p class="then">Then run <code>pure</code> in a project. The <a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/quickstart.md">quickstart</a> covers API keys.</p>
+      </section>
+    </main>
+    <footer>
+      <a href="../">Home</a>
+      <a href="https://github.com/pixelieee/pure-agent">GitHub</a>
+      <a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/index.md">Docs</a>
+      <a href="https://github.com/pixelieee/pure-agent/blob/main/LICENSE">MIT License</a>
+      <a href="../zh/demo/" lang="zh-CN" hreflang="zh-CN">中文</a>
+    </footer>
+  </div>
+  <script>
+    for (const b of document.querySelectorAll("button[data-copy]")) {
+      if (!navigator.clipboard) continue;
+      b.hidden = false;
+      b.addEventListener("click", async () => {
+        await navigator.clipboard.writeText(b.dataset.copy);
+        b.textContent = "copied";
+        setTimeout(() => { b.textContent = "copy"; }, 1500);
+      });
+    }
+  </script>
+  <script type="module" src="demo.js"></script>
+</body>
+</html>

@@ -32,4 +32,5 @@ Install with `npm install -g https://github.com/pixelieee/pure-agent/releases/la
 
 ## Optional
 
+- [Demo](https://pure-agent.dev/demo/): a recorded session of `pure` fixing a failing test, with its [recording](https://pure-agent.dev/demo/fix-a-failing-test.cast) and [session log](https://pure-agent.dev/demo/fix-a-failing-test.jsonl)
 - [Releases](https://github.com/pixelieee/pure-agent/releases): changes per version
