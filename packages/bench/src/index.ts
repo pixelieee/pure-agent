@@ -1,4 +1,5 @@
 export * from "./common.js";
+export { recordRequests, writeAccounting, type TaskOutcome } from "./accounting.js";
 export * from "./cases.js";
 export { renderReport } from "./report.js";
 export { parseToml, type TomlTable, type TomlValue } from "./toml.js";

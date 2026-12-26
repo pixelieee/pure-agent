@@ -113,6 +113,46 @@ The same runners are exported for scripts:
 | `DockerExecutor`, `dockerSandbox`, `dockerAvailable`, `Sandbox` | An `Executor` that runs every tool inside a Docker container |
 | `parseToml` | The TOML reader for `case.toml` and `task.toml` |
 
+## Request accounting
+
+Pass `accounting` to `runHarbor` with a [Provider](../ai) and a dated price file. The provider takes precedence
+over `client`. Use a fresh output directory per group. Each task, model, effort and trial combination counts once.
+
+```js
+await runHarbor(tasks, { models, outDir, accounting: { provider, pricingFile: "pricing.json" } });
+```
+
+Example `pricing.json` with synthetic USD rates per million tokens, keyed by exact model version:
+
+```json
+{
+  "version": "v1", "date": "2026-12-01", "unit": "USD/MTok",
+  "models": {
+    "m-1": { "uncached_input": 2, "cache_read": 1, "cache_write": 3, "cache_write_5m": 3, "cache_write_1h": 5, "output": 10 }
+  }
+}
+```
+
+The run saves the price snapshot, `log.jsonl` and `results.json` under `<outDir>/accounting/`.
+`recordRequests(provider, dir, task, parentCallId?)` observes each `sample` and reported retry.
+Retries start at the retry event (including backoff). Internal SDK retries without events are invisible.
+Packets contain `task`, `turn`, `call_id`, `parent_call_id` (null for roots), `model`, `start`, `ttft`, `end`,
+`status` and the provider's `usage`. Times are Unix milliseconds. The first nonempty text or thinking
+delta sets `ttft`. Calls without one have null `ttft` and contribute only to cost and task time.
+
+For external packets supply `input_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`
+and `output_tokens` in `usage`. If input includes cache tokens, set the packet's `input_includes_cache`
+to `read`, `write` or `both`. A `cache_creation` breakdown uses `ephemeral_5m_input_tokens` and
+`ephemeral_1h_input_tokens` at separate rates in place of the flat write rate.
+
+Replay with `writeAccounting(dir, outcomes)` from `@pure-agent/bench`. Supply one
+`{ task, start, end, passed, toolCalls }` per trial, or reuse `results.json`'s `tasks` array.
+Identical call IDs count once. Conflicting copies fail. A trial without packets, incomplete usage
+(including recorded retries and errors), or a missing rate for nonzero usage makes group costs and cost ratios `unknown`.
+Zero denominators give `N/A`. The accounting report counts a pass only with verifier success, no error and `end_turn`.
+The report uses nearest-rank P50/P90 for request latency and elapsed time from container startup through verification.
+Failed trials retain their costs. Cache hit rate is reads divided by all input tokens.
+
 ## Documentation
 
 - [@pure-agent/core](../core): the agent being measured, and the `Executor` port.

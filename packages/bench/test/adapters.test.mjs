@@ -77,6 +77,61 @@ function harborTask(toml) {
 }
 
 describe("bench adapters", () => {
+  function accounting(outDir) {
+    const pricingFile = path.join(outDir, "pricing.json");
+    const rates = { uncached_input: 2, cache_read: 1, cache_write: 3, output: 10 };
+    fs.writeFileSync(pricingFile, JSON.stringify({ version: "v1", date: "2026-12-01", unit: "USD/MTok", models: { "m-1": rates } }));
+    const usage = { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 50, cache_creation_input_tokens: 0 };
+    const provider = {
+      name: "fake",
+      async sample() {
+        return { model: "m-1", usage, content: [text("answer")], stop_reason: "end_turn", role: "assistant", type: "message", id: "msg" };
+      },
+    };
+    return { provider, pricingFile };
+  }
+
+  test("Harbor accounts through verification and keeps the agent transcript separate", async (t) => {
+    const outDir = tmp();
+    let now = 100;
+    t.mock.method(Date, "now", () => now);
+    const { sandbox } = fakeSandbox((cmd) => {
+      if (cmd.startsWith("cd /logs/verifier")) {
+        now = 350;
+        return { stdout: "reward.txt\n1" };
+      }
+      return {};
+    });
+    const tasks = [loadHarborTask(harborTask(""))];
+    const options = { models: [model], outDir, sandbox, accounting: accounting(outDir) };
+    const [trial] = await runHarbor(tasks, options);
+    const dir = path.join(outDir, "accounting");
+    const results = JSON.parse(fs.readFileSync(path.join(dir, "results.json"), "utf8"));
+    assert.equal(results.passed, 1);
+    assert.equal(results.totalUsd, 0.00035);
+    assert.equal(results.endToEndMs.p50, 250);
+    assert.match(fs.readFileSync(path.join(trial.dir, "log.jsonl"), "utf8"), /answer/);
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, "log.jsonl"), "utf8"), /answer/);
+    await assert.rejects(runHarbor(tasks, options), { code: "EEXIST" });
+  });
+
+  test("Harbor excludes shared image builds from both concurrent trials (#223)", async (t) => {
+    const outDir = tmp();
+    let now = 100;
+    t.mock.method(Date, "now", () => now);
+    const { sandbox } = fakeSandbox((cmd) => (cmd.startsWith("cd /logs/verifier") ? { stdout: "reward.txt\n1" } : {}));
+    sandbox.build = async () => {
+      await Promise.resolve();
+      now += 500;
+    };
+    const task = loadHarborTask(harborTask('[verifier]\nenvironment_mode = "separate"'));
+    await runHarbor([task], { models: [model], trials: 2, concurrency: 2, outDir, sandbox, accounting: accounting(outDir) });
+    const results = JSON.parse(fs.readFileSync(path.join(outDir, "accounting", "results.json"), "utf8"));
+    assert.equal(results.passed, 2);
+    assert.equal(now, 1100);
+    assert.deepEqual(results.endToEndMs, { p50: 0, p90: 0 });
+  });
+
   test("a Harbor task folder loads, alone or from tasks/", () => {
     const dir = harborTask(
       `[agent]\nnetwork_mode = "no-network"\ntimeout_sec = 60.0\n[verifier]\nenvironment_mode = "separate"\n[environment]\ndocker_image = "img"\n`,
