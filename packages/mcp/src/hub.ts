@@ -52,6 +52,8 @@ const INSTRUCTIONS = 2000;
 /** Whether two declarations of a server run the same, apart from `enabled`. */
 const sameServer = (name: string, a: McpServerConfig, b: McpServerConfig) =>
   serverHash(name, { ...a, enabled: undefined }) === serverHash(name, { ...b, enabled: undefined });
+/** Whether a server's tools are listed: from its first connection on, also while it is gone or connects again. */
+const listed = (s: Connection): boolean => s.state === "ready" || s.state === "disconnected" || (s.state === "connecting" && s.tools.length > 0);
 
 /**
  * The MCP servers of one process. Starts them in parallel; a server that fails never fails the others. Its
@@ -64,6 +66,8 @@ export class McpHub implements DeferredTools {
   /** The tools given out by directTools(), with the server each was taken from. */
   private readonly declared = new Map<string, Connection>();
   private toolMap = new Map<string, McpTool>();
+  /** The server that each tool given out reaches. */
+  private readonly reaches = new WeakMap<object, Connection>();
   private dirty = true;
   private started?: Promise<void>;
 
@@ -142,9 +146,23 @@ export class McpHub implements DeferredTools {
   /** Guidance from connected servers that gave some, at most 2,000 characters each. */
   instructions(): readonly { source: string; text: string }[] {
     return [...this.servers.values()].flatMap((s) =>
-      s.instructions && (s.state === "ready" || s.state === "disconnected")
-        ? [{ source: `mcp:${s.name}`, text: s.instructions.slice(0, INSTRUCTIONS) }]
-        : [],
+      s.instructions && listed(s) ? [{ source: `mcp:${s.name}`, text: s.instructions.slice(0, INSTRUCTIONS) }] : [],
+    );
+  }
+
+  /** Servers whose tools are not listed: connecting for the first time, or failed. One that dropped keeps its last list. */
+  unavailable(): readonly { source: string; reason: string }[] {
+    return [...this.servers.values()].flatMap((s) =>
+      s.state === "connecting" && !listed(s)
+        ? [{ source: `mcp:${s.name}`, reason: "still connecting; its tools will be announced" }]
+        : s.state === "failed"
+          ? [
+              {
+                source: `mcp:${s.name}`,
+                reason: `did not start; tell the user instead of looking for it. The error, as text from the server: ${s.error}`,
+              },
+            ]
+          : [],
     );
   }
 
@@ -160,8 +178,19 @@ export class McpHub implements DeferredTools {
       this.declared.set(t.name, from);
       // A server in its place may be another program, with another `autoApprove`: its tools are served as deferred.
       const now = () => (this.servers.get(t.server) === from && this.get(t.name)) || unavailable(t);
-      return { ...t, run: (input, ctx) => now().run(input, ctx) };
+      const tool: McpTool = { ...t, run: (input, ctx) => now().run(input, ctx) };
+      this.reaches.set(tool, from);
+      return tool;
     });
+  }
+
+  /**
+   * Whether a tool that this hub gave out still is one of the server declared now under its server's name. After replace() the
+   * same tool name may stand for another program, so what is decided about the name is not for this tool. True for any other tool.
+   */
+  serves(tool: object): boolean {
+    const from = this.reaches.get(tool);
+    return !from || this.servers.get(from.name) === from;
   }
 
   status(): McpServerStatus[] {
@@ -218,7 +247,7 @@ export class McpHub implements DeferredTools {
     if (!this.dirty) return this.toolMap;
     const map = new Map<string, McpTool>();
     for (const s of this.servers.values()) {
-      if (s.state !== "ready" && s.state !== "disconnected") continue;
+      if (!listed(s)) continue;
       for (const t of s.tools) {
         const name = mcpToolName(s.name, t.name, new Set(map.keys()));
         map.set(name, this.wrap(s, name, t));
@@ -234,7 +263,7 @@ export class McpHub implements DeferredTools {
     const auto = s.config.autoApprove ?? "none";
     const permission: Permission = auto === "all" || (auto === "readOnly" && annotations?.readOnlyHint === true) ? "read" : "exec";
     const spill: Spill | undefined = this.opts.spill && ((text) => this.opts.spill!(text, { server: s.name, tool: t.name }));
-    return {
+    const tool: McpTool = {
       name,
       server: s.name,
       tool: t.name,
@@ -245,6 +274,8 @@ export class McpHub implements DeferredTools {
       ...(annotations ? { annotations } : {}),
       run: async (input: Record<string, unknown>, ctx: ToolContext) => toOutput(await s.call(t.name, input ?? {}, ctx.signal), spill),
     };
+    this.reaches.set(tool, s);
+    return tool;
   }
 }
 

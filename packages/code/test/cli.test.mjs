@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { api, cli, root, start, tmp, toolThenDone } from "./cli-harness.mjs";
+import { api, cli, root, start, tmp, toolThenDone, jsonRun } from "./cli-harness.mjs";
 
 describe("cli", () => {
   test("--help", () => {
@@ -347,6 +347,16 @@ describe("cli", () => {
     assert.deepEqual([result.name, result.output, result.isError], ["mcp__fx__echo", "echo: hi", false]);
     assert.match(system, /<deferred_tools>\nmcp:fx:\n- mcp__fx__echo: Echo the text/);
     assert.match(system, /Guidance from mcp:fx/);
+  });
+  test("MCP: a server that does not start is named on stderr, and in the answer of tool_search", async () => {
+    const config = path.join(tmp(), "mcp.json");
+    fs.writeFileSync(config, JSON.stringify({ mcpServers: { calc: { command: "no-such-program" } } }));
+    api.reply = toolThenDone({ id: "t1", name: "tool_search", input: { query: "add" } });
+    const { output, stderr, code } = await jsonRun(["--mcp-config", config, "go"]);
+    assert.equal(code, 0);
+    assert.match(stderr, /^pure: the MCP server calc did not start; its error: .*no-such-program.*$/m);
+    const answer = output.find((l) => l.event?.type === "tool_result").event.output;
+    assert.match(answer, /^No deferred tool matches "add"\.\nThese sources have no tools now: mcp:calc \(did not start; .*no-such-program/);
   });
   test('MCP: a server with exposure "direct" that is up by the first task has its tools declared, not deferred (#146)', async () => {
     const cwd = tmp();
