@@ -298,13 +298,15 @@ describe("--rpc requests", () => {
 
     await c.ask({ type: "set", mode: "plan" });
     const reads = await call({ name: "shell", input: { command: "cat a.txt" } });
-    assert.deepEqual([reads.asked, reads.result.isError], [false, false], "a command that only reads");
+    const runs = process.platform !== "win32"; // a command that only reads
+    assert.deepEqual([reads.asked, reads.result.isError], [false, !runs]);
     for (const tool of [write, { name: "shell", input: { command: "mkdir b" } }, hook]) {
       const { asked, result } = await call(tool);
       assert.deepEqual([asked, result.isError], [false, true]);
       assert.match(result.output, /^plan mode: propose the change instead/);
     }
-    assert.match(JSON.stringify(bodies.at(-1).messages), /Plan mode is on: .* except those that only read files/);
+    const note = runs ? /Plan mode is on: .* except those that only read files/ : /Edits and commands are denied until/;
+    assert.match(JSON.stringify(bodies.at(-1).messages), note);
     await c.close();
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, "config.json"), "utf8")), { mode: "auto" });
   });

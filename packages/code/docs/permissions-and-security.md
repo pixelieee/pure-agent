@@ -69,7 +69,7 @@ sets one of the first four with [`set`](json-and-rpc.md#requests).
 |---|---|---|
 | `ask` | Ask | Ask |
 | `accept-edits` | Run | Ask |
-| `plan` | Denied | Those that only read run, others are denied |
+| `plan` | Denied | Denied, but those that only read run on macOS and Linux |
 | `auto` | Run | Run |
 | `yolo` | Run, protected paths too | Run |
 
@@ -79,7 +79,7 @@ applies in plan mode, because it is checked first.
 
 A command runs in `plan` mode when pure can tell that it only reads files in the working directory:
 
-- It runs in bash. In PowerShell and other shells `plan` denies every command.
+- It runs in bash on macOS or Linux. On Windows, and in other shells, `plan` denies every command.
 - Each command in it is `cat`, `cut`, `echo`, `find`, `grep`, `head`, `ls`, `pwd`, `rg`, `sed -n` with line numbers, `sort`,
   `tail`, `tr`, `uniq` or `wc`, with options from a short list. An option that writes, runs a program, reads its arguments from
   a file, follows links (`grep -R`, `ls -L`) or never ends (`tail -f`) is not on it. They may be chained and piped into each

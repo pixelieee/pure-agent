@@ -209,9 +209,9 @@ same `req`. The events of a task, and its failure, do not.
     it takes. The level you gave comes back with a model that takes it.
   - `mode` is a [permission mode](permissions-and-security.md#permission-modes): `ask`, `accept-edits`, `plan` or `auto`. It
     counts at once, also for a task that runs. The calls that wait for an answer are decided again, a sub-agent's and a
-    worker's too: what the new mode runs is approved, `plan` runs commands that only read and refuses the others, and the rest go on waiting, as do those
-    that a hook or a protected path asks about. An `approval` event says what became of each. The calls of one model
-    turn are checked together, before the first of them runs: those already let through still run (`interrupt` stops
+    worker's too: what the new mode runs is approved, `plan` refuses all of them but, on macOS
+    and Linux, commands that only read, and the rest go on waiting, as do those that a hook or a protected path asks
+    about. An `approval` event says what became of each. The calls of one model turn are checked together, before the first of them runs: those already let through still run (`interrupt` stops
     them). The mode stays after `open` and `reset`. `--rpc` starts in `ask`, whatever the `mode` setting says. `yolo`
     cannot be set; after `--yolo`, setting any mode puts the protected paths back. What `--allow` covers runs in every mode.
     In `plan` mode the `content` of a task's `user` event is a list of text blocks, with a note about the mode as the last.
@@ -448,7 +448,7 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 ### Approvals
 
 Calls that neither `--allow` nor the [permission mode](#requests) covers become `approval_request` events; `plan` mode
-runs commands that [only read](permissions-and-security.md#permission-modes) and refuses the others without one, and the [protected paths](permissions-and-security.md#protected-paths) ask in the other modes. A [swarm](subagents.md#swarm-mode)
+refuses them without one, but for commands that [only read](permissions-and-security.md#permission-modes), and the [protected paths](permissions-and-security.md#protected-paths) ask in the other modes. A [swarm](subagents.md#swarm-mode)
 worker's request has `agent` `agent/<worker>`: take the worker's name from there, not from the `id`. The task waits until you
 answer with the same `id`. A typical sequence:
 
