@@ -152,6 +152,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `write` keeps the CRLF line endings of the file it replaces.
 - A swarm worker that ends with an error after its last message, as when it can't save its conversation, counts as failed;
   the lead still gets that message. The ids of its calls are the same in every event of `--json` and `--rpc`.
+- What a worker or a side question says always stays inside its notice, as text.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
 - A save looks once more, right before it replaces the log, whether another `pure` saved the session meanwhile, and then
   goes on under a new id. Before, two saves at the same moment could cost the turns of one of them.
