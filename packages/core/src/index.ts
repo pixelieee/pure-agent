@@ -1,6 +1,6 @@
 // @pure-agent/core — the kernel: one loop, a handful of tools, an executor seam, an append-only log.
 // Models are @pure-agent/ai's business; only the types this package's own API uses are re-exported here.
-export { Agent, defaultSystemPrompt, type AgentOptions, type StreamOptions } from "./agent.js";
+export { Agent, defaultSystemPrompt } from "./agent.js";
 export { DEFAULT_MODEL } from "@pure-agent/ai";
 export type { Background, BackgroundReport } from "./background.js";
 export { Channel } from "./channel.js";
@@ -35,6 +35,7 @@ export {
   type InstructionsRecord,
 } from "./instructions.js";
 export { apply, fold, fromJSONL, outputText, toJSONL } from "./log.js";
+export type { AgentOptions, StreamOptions } from "./options.js";
 export { formatSkills, skillBody, skillBudgetChars, skillText, skillTool, type Skill } from "./skills.js";
 export * from "./tools/index.js";
 export { globToRegExp, matchesGlob, pathOf, relPath, truncate, walk, type WalkSkips } from "./tools/util.js";
