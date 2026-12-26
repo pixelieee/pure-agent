@@ -132,7 +132,7 @@ its key. Any provider but `anthropic` that is named with `-P`, `-m` or
 |---|---|
 | `{"type":"prompt","content":"..."}` | Start a task. While a task runs, the same as `steer` |
 | `{"type":"steer","content":"..."}` | Add a message to the running task at its next step |
-| `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`. Optional `"reason"` is shown to the model on a denial |
+| `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`, with its `id` as it came: the calls of a sub-agent or a worker have ids of their own, such as `#2#call_1_0` or `docs#1#call_1_0`. Optional `"reason"` is shown to the model on a denial |
 | `{"type":"answer","id":"<id>","answers":[["<label>"]]}` | Answer a `question_request`: per question, the chosen labels or typed text (`[]` skips it). Without `answers` the questions are dismissed; optional `"reason"` tells the model why |
 | `{"type":"interrupt"}` | Stop the running task. Queued tools are cancelled, and permission checks that finish after the interrupt do not request approval |
 | A [request](#requests) | Ask about the session or change it: one reply each |
@@ -288,8 +288,8 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 
 Calls that neither `--allow` nor the [permission mode](#requests) covers become `approval_request` events; `plan` mode
 refuses them without one, and the [protected paths](permissions-and-security.md#protected-paths) ask in the other modes. A [swarm](subagents.md#swarm-mode)
-worker's request has `agent` `agent/<worker>` and an `id` of the form `<worker>:<call id>`. The task waits until you answer with the
-same `id`. A typical sequence:
+worker's request has `agent` `agent/<worker>`: take the worker's name from there, not from the `id`. The task waits until you
+answer with the same `id`. A typical sequence:
 
 ```json
 {"seq":2,"agent":"agent","time":1796974550863,"event":{"type":"tool_call","id":"call_1_0","name":"shell","input":{"command":"echo hi"}}}
