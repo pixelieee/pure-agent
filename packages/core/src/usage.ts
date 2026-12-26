@@ -14,8 +14,13 @@ export function usageOf({ usage }: ModelMessage): Usage {
   };
 }
 
+/** Add `u` to `into`. */
+export function addUsage(u: Usage, into: Usage): void {
+  for (const k of Object.keys(into) as (keyof Usage)[]) into[k] += u[k];
+}
+
 /** Add the tokens an event records (a model response, a compaction) to `into`. */
 export function spentBy(e: AgentEvent, into: Usage): void {
   const u = e.type === "model_response" ? usageOf(e.message) : e.type === "compaction" ? e.usage : undefined;
-  if (u) for (const k of Object.keys(into) as (keyof Usage)[]) into[k] += u[k];
+  if (u) addUsage(u, into);
 }
