@@ -55,6 +55,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- An MCP server over HTTP that has restarted goes on working: pure opens a new session when the old one is refused. One that
+  can't be reached is shown as disconnected, and the next call connects again.
 - An MCP server that does not start is named with the reason when pure starts, in the transcript or on stderr, and the model
   hears of it when it looks for a tool that is not there.
 - `--rpc` writes `ready` at once, no longer after the MCP servers: one that did not answer held it back for a minute. The first task
