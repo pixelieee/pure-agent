@@ -179,13 +179,11 @@ export class AgentSession {
 
   /**
    * Before the first task: add the direct tools to this agent and to every agent the
-   * session makes later. Once; later calls do nothing.
+   * session makes later. Once; with none there yet, later tasks try again until the model has answered, or `last`.
    */
-  private declareDirect(): void {
-    const take = this.direct;
-    if (!take) return;
-    this.direct = undefined;
-    const tools = take();
+  private declareDirect(last = false): void {
+    const tools = this.direct?.() ?? [];
+    if (last || tools.length) this.direct = undefined;
     if (!tools.length) return;
     this.base.tools = [...(this.base.tools ?? coreTools), ...tools];
     this.agent = this.agent.continueWith({ tools: this.base.tools });
@@ -202,7 +200,7 @@ export class AgentSession {
   startSwarm(): Swarm {
     if (this.swarm) return this.swarm;
     if (!this.swarmMode) throw new Error("this session has no swarm mode");
-    this.declareDirect(); // or it would put the plain tools back later
+    this.declareDirect(true); // or it would put the plain tools back later
     const { file, id, store } = this;
     const { swarm, tools } = this.swarmMode.start(file ? `${path.resolve(file)}.swarm` : id ? path.join(store.dir, `${id}.swarm`) : undefined);
     const own = (this.base.tools ?? coreTools).filter((t) => !tools.some((x) => x.name === t.name));
@@ -245,6 +243,7 @@ export class AgentSession {
     let saved = 0;
     for await (const env of run) {
       yield env;
+      if (env.event.type === "model_response") this.direct = undefined;
       if (env.agent !== agent.name || !due(env.event) || agent !== this.agent) continue;
       const { log } = agent;
       // The log may be ahead of the events: calls answered together are all in it by the first one's event, and saved once.
@@ -265,7 +264,7 @@ export class AgentSession {
     this.fitAgent();
     const news = this.swarmMode?.notice(this.agent.log);
     if (news) this.agent.notice(news, "swarm");
-    const run = this.agent.stream(this.worker ? content : this.invokeSkill(content));
+    const run = this.agent.stream(this.withSkill(content));
     this.busy++;
     const over = () => void this.busy--;
     run.result.then(over, over);
@@ -309,7 +308,8 @@ export class AgentSession {
   }
 
   /** "/skill:name args" as the user's first text: the skill's instructions go with it. Throws for an unknown skill. */
-  private invokeSkill(content: Content): Content {
+  withSkill(content: Content): Content {
+    if (this.worker) return content;
     const blocks = typeof content === "string" ? [{ type: "text" as const, text: content }] : content;
     const first = blocks.find((b) => b.type === "text" && !isNotice(b)) as TextBlock | undefined;
     const m = first && /^\/skill:(\S+)\s*([\s\S]*)$/.exec(first.text.trim());
