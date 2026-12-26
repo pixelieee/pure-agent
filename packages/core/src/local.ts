@@ -68,6 +68,12 @@ function isOutside(root: string, target: string): boolean {
   return rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel);
 }
 
+/** A path as Git Bash prints it (`/c/work/a.txt`) in the form that Windows takes (`C:/work/a.txt`); undefined for any other. */
+function fromGitBash(p: string): string | undefined {
+  const [, drive, rest] = /^\/([a-z])(\/.*)?$/i.exec(p) ?? [];
+  return drive && `${drive.toUpperCase()}:${rest ?? "/"}`;
+}
+
 export class LocalExecutor implements Executor {
   readonly cwd: string;
   readonly platform = IS_WINDOWS ? ("win32" as const) : ("posix" as const);
@@ -95,7 +101,12 @@ export class LocalExecutor implements Executor {
 
   async resolve(p: string): Promise<string> {
     const target = path.resolve(this.cwd, p);
-    if (isOutside(this.cwd, target)) throw new ToolError(`Path "${p}" is outside the working directory.`);
+    if (isOutside(this.cwd, target)) {
+      // Said, not done: whoever checked this path before, such as a hook, took it as Windows does.
+      const meant = IS_WINDOWS ? fromGitBash(p) : undefined;
+      const hint = meant && !isOutside(this.cwd, path.resolve(meant)) ? ` That is a Git Bash path: use "${meant}" here.` : "";
+      throw new ToolError(`Path "${p}" is outside the working directory.${hint}`);
+    }
     await this.checkLinks(target, p);
     return target;
   }
