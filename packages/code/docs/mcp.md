@@ -56,8 +56,9 @@ pure reads the files when it starts. `/mcp reload`, or [`reload_mcp`](json-and-r
 - One that is gone, turned off or declared otherwise is closed; if it is declared otherwise, it starts again.
 - One that is declared as before goes on, also when it has failed: `/mcp reconnect` tries that one again.
 - A project's server that was edited waits for approval again, also with `--trust-project-mcp`: that is for what was there at
-  the start.
-- When you said "Yes, always" to a tool of a server that is closed, that no longer counts, and a call that waits is refused.
+  the start. The workers of a [swarm](subagents.md#swarm-mode) go by the same: what waits for approval here does not run there.
+- When you said "Yes, always" to a tool of a server that is closed, that no longer counts, and a call that waits, for you or for a hook, is refused.
+- A swarm's worker that is at work keeps the servers that it started with until its task ends.
 
 The model is told before its next turn which tools came and went. If the conversation had no MCP servers before, it gets them
 with the next task. A `direct` server that starts now is served as deferred.
@@ -73,7 +74,9 @@ With `"exposure": "direct"`, a server's tools are declared to the model like bui
 works for servers connected before the first request; one that connects later is used as deferred. So is one that is not
 connected yet when [swarm mode](subagents.md#swarm-mode) is turned on: with `--rpc --swarm` that is each of them.
 
-Servers connect in the background when pure starts; one that fails does not stop the others. With a task on
+Servers connect in the background when pure starts; one that fails does not stop the others. pure names it with the
+reason, in the transcript or on stderr, and `tool_search` tells the model which servers have failed or are still
+connecting when it finds no tool. With a task on
 the command line or `--json`, pure waits for every server to connect or fail before the first request. With `--rpc` it waits too, but
 at most until 10 seconds after the start (`PURE_MCP_WAIT`), and [tells the client](json-and-rpc.md#output) how each server is.
 
@@ -87,8 +90,9 @@ at most until 10 seconds after the start (`PURE_MCP_WAIT`), and [tells the clien
   `/mcp` names any that were dropped.
 - Output over 20,000 characters is cut; the whole of it is saved under `~/.pure/mcp-output/`, and the model is
   told where. At most four images are kept per result.
-- A call that may have reached a server is never sent again on its own. When a server drops, its tools stay
-  listed and the next call reconnects.
+- A call that may have run is never sent again on its own. When a server drops or cannot be reached, its tools stay
+  listed and the next call reconnects. An HTTP server that has restarted refuses a call of the old session; when it refuses
+  a ping there too, pure opens a new session and sends that call there.
 
 Sub-agents with a fixed tool list (`explore`, and agent files with `tools:`) get no MCP tools; `general` and
 agent files without `tools:` get the same ones as the main agent.
