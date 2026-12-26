@@ -1,3 +1,4 @@
+import { startOf } from "../cut.js";
 import { ToolError, type Tool } from "../types.js";
 import { splitLines } from "./files.js";
 import { closingNote, count, describeSkips, IGNORED_DIRS, matchesGlob, noSkips, relPath, walk } from "./util.js";
@@ -121,7 +122,7 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
         let line = lines[i];
         if (line.length > LINE_MAX) {
           cutLines++;
-          line = `${line.slice(0, LINE_MAX)}…`;
+          line = `${startOf(line, LINE_MAX)}…`;
         }
         out.push(`${r}:${i + 1}: ${line}`);
       }

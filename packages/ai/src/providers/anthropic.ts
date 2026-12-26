@@ -4,6 +4,7 @@ import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provid
 import { overflowOf } from "./errors.js";
 import { fitEffort, type ContentBlock, type Message, type ModelMessage } from "../types.js";
 import { ANTHROPIC_EFFORTS } from "../models/anthropic.js";
+import { wellFormed } from "../well-formed.js";
 import { isForeign } from "./common.js";
 import { redactValue } from "./redact.js";
 
@@ -76,7 +77,7 @@ export class AnthropicProvider implements Provider {
     let started = false;
     let stream: ReturnType<Anthropic["beta"]["messages"]["stream"]> | undefined;
     try {
-      stream = this.client.beta.messages.stream(this.body(req), { signal });
+      stream = this.client.beta.messages.stream(wellFormed(this.body(req)), { signal });
       for await (const ev of stream) {
         started = true;
         if (ev.type !== "content_block_delta") continue;

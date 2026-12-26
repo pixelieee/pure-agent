@@ -3,6 +3,7 @@
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
 import type { ImageBlock, ModelMessage } from "../types.js";
 import { familyOf } from "../models/index.js";
+import { wellFormed } from "../well-formed.js";
 import { imageLead, ownThinking, resultImages, resultTextWithImages, toMessage, turnStart, type Draft } from "./common.js";
 import { ProviderError } from "./errors.js";
 import { endpointError, events, forList, json, promptCacheKey, send, warm, type HttpOptions } from "./http.js";
@@ -83,7 +84,7 @@ export function toChatMessages(req: ModelRequest): ChatMessage[] {
       // Reasoning goes back within the turn that produced it (models like DeepSeek expect it during tool use).
       else if (b.type === "thinking" && i > start && ownThinking(b, PROTOCOL) !== undefined) reasoning += b.thinking;
       else if (b.type === "tool_use")
-        calls.push({ id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(b.input ?? {}) } });
+        calls.push({ id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(wellFormed(b.input ?? {})) } });
     }
     out.push({
       role: "assistant",
