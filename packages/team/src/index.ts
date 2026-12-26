@@ -1,6 +1,8 @@
-// @pure-agent/team — common team topologies, built only from the kernel's fork() and asTool().
-// Each is a few lines on purpose: copy and change them rather than configuring them.
+// @pure-agent/team — team topologies and optional single-process coordination.
 import type { Agent, AgentOptions, Content, Envelope, RunResult } from "@pure-agent/core";
+
+export { EvidenceBoard, type Evidence, type Lease } from "./board.js";
+export { TeamSession, type Settled } from "./session.js";
 
 type OnEvent = (env: Envelope) => void;
 
