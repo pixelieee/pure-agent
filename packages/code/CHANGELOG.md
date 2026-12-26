@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `--rpc` clients can write to a swarm's worker or stop it: `steer_worker`, `stop_worker`.
 - `--rpc` clients can turn swarm mode on and off with `set` (`swarm`), and `state` says whether it is on.
 - `subagent_start` events have the `role` of the sub-agent or worker.
 - `--rpc`: `prompt`, `steer` and `aside` take pictures (`images`).

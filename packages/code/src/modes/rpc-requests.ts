@@ -11,6 +11,7 @@ import { pureHome } from "../config/paths.js";
 import type { ModelEntry } from "../session/agent-session.js";
 import { applyProviderSetup, useProvider } from "../session/setup-provider.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
+import type { Swarm } from "../session/swarm.js";
 import { type ModeContext, needsSetup } from "./context.js";
 import { SAFE_MODES } from "./permission-mode.js";
 import { contentOf } from "./rpc-content.js";
@@ -124,6 +125,14 @@ function setupOf(ctx: ModeContext, msg: RpcMessage): ProviderSetup {
   if (!key && baseURL && (builtin || there?.keyEnv)) throw new Error('a new "baseURL" needs its "key"');
   return { name, builtin, save: msg.save, key, model, baseURL, ...(there ? {} : { api: api as CustomProvider["api"] | undefined }) };
 }
+
+function swarmOf({ session }: ModeContext): Swarm {
+  if (!session.swarm) throw new Error("swarm mode is off");
+  return session.swarm;
+}
+
+/** A worker as it is now. */
+const workerLine = (swarm: Swarm, name: string) => ({ type: "worker", ...swarm.list().find((w) => w.name === name)! });
 
 const REQUESTS: Record<string, RpcRequest> = {
   state: { run: stateOf },
@@ -244,6 +253,24 @@ const REQUESTS: Record<string, RpcRequest> = {
       const { session } = ctx;
       if (session.id === null || !session.rename(title)) throw new Error("this conversation is not a saved session, so it has no title");
       return stateOf(ctx);
+    },
+  },
+
+  // The user steps in with one worker of the swarm: a message to it while it works, or its end.
+  steer_worker: {
+    run(ctx, msg) {
+      const [swarm, name] = [swarmOf(ctx), required(msg, "name")];
+      swarm.tell(name, required(msg, "content"));
+      return workerLine(swarm, name);
+    },
+  },
+
+  stop_worker: {
+    slow: true, // until its process has exited
+    async run(ctx, msg) {
+      const [swarm, name] = [swarmOf(ctx), required(msg, "name")];
+      await swarm.stopWorker(name, true);
+      return workerLine(swarm, name);
     },
   },
 

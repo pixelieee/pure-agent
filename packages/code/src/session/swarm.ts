@@ -80,6 +80,8 @@ interface Worker extends WorkerInfo {
   asked: Set<string>;
   /** It was told to stop; it reports once its process has exited. */
   stopping?: boolean;
+  /** The user told it to stop, not the lead. */
+  byUser?: boolean;
   /** Aborts when its process has exited: nobody needs an answer to its questions any more. */
   gone?: AbortController;
 }
@@ -219,8 +221,7 @@ export class Swarm implements Background {
     if (!message.trim()) throw new ToolError("The message is empty.");
     this.bind(ctx);
     if (w.process) {
-      if (w.stopping) throw new ToolError(`${name} is being stopped. Send this again once its notice has come.`);
-      w.process.steer(message);
+      this.steer(w, message);
       return `Sent. ${name} reads it at its next step.`;
     }
     if (w.failures >= MAX_FAILURES)
@@ -234,10 +235,23 @@ export class Swarm implements Background {
     return `Sent. ${name} goes on from its earlier work; its final message will reach you as a notice.`;
   }
 
-  /** Stop a worker's task. Its conversation is kept. */
-  async stopWorker(name: string): Promise<string> {
+  private steer(w: Worker, message: string): void {
+    if (w.stopping) throw new ToolError(`${w.name} is being stopped. Send this again once its notice has come.`);
+    w.process!.steer(message);
+  }
+
+  /** A message from the user to a worker at work. Only the lead gives new tasks: it has to be there for their reports. */
+  tell(name: string, message: string): void {
+    const w = this.find(name);
+    if (!w.process) throw new ToolError(`${name} is not working. Ask the agent to go on with it.`);
+    this.steer(w, message);
+  }
+
+  /** Stop a worker's task. Its conversation is kept. `byUser`: the lead's report says so, or it might start it again. */
+  async stopWorker(name: string, byUser = false): Promise<string> {
     const w = this.find(name);
     if (!w.process) return `${name} was not working.`;
+    w.byUser ||= byUser;
     const { ended } = w.process;
     this.halt([w]);
     await ended;
@@ -309,6 +323,7 @@ export class Swarm implements Background {
     w.process = process;
     w.state = "working";
     w.stopping = false;
+    w.byUser = false;
     w.gone = new AbortController();
     w.doing = undefined;
     w.tasks++;
@@ -385,7 +400,9 @@ export class Swarm implements Background {
     const how = stopped
       ? this.overBudget
         ? "was stopped: the swarm's token budget is used up"
-        : "was stopped"
+        : w.byUser
+          ? "was stopped by the user"
+          : "was stopped"
       : end.stop === "error"
         ? `failed: ${quoted(end.error ?? "")}`
         : end.stop === "end_turn"

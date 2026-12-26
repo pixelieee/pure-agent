@@ -519,6 +519,34 @@ describe("--rpc requests", () => {
     await worker.close();
   });
 
+  test("steer_worker and stop_worker: the user steps in with one worker, and the lead is told who stopped it", async () => {
+    const seen = [];
+    const isLead = (b) => b.tools.some((t) => t.name === "stop");
+    api.reply = (b) => {
+      const said = JSON.stringify(b.messages);
+      seen.push(said);
+      if (isLead(b)) return said.includes("Started w") ? { text: "ok" } : { tool: { id: "l1", name: "agent", input: { name: "w", task: "look" } } };
+      // The worker asks to write until it has the user's message, and then once more.
+      return { tool: { id: `t${b.messages.length}`, name: "write", input: { path: "x.txt", content: "x" } } };
+    };
+    const c = await client(["-C", tmp()]);
+    assert.equal((await c.ask({ type: "stop_worker", name: "w" })).message, "swarm mode is off");
+    await c.ask({ type: "set", swarm: true });
+    c.send({ type: "prompt", content: "go" });
+    const first = await c.event("approval_request");
+    assert.match((await c.ask({ type: "steer_worker", name: "x", content: "hi" })).message, /No worker named x\. Workers: w/);
+    const { type, name, role, state, doing } = await c.ask({ type: "steer_worker", name: "w", content: "only the docs" });
+    assert.deepEqual({ type, name, role, state, doing }, { type: "worker", name: "w", role: "general", state: "working", doing: "write" });
+    c.send({ type: "approve", id: first.id, allow: false });
+    await c.event("approval_request");
+    assert.match(seen.at(-1), /only the docs/);
+    assert.equal((await c.ask({ type: "stop_worker", name: "w" })).state, "stopped");
+    if (!c.seen.some((l) => l.agent === "agent" && l.event?.type === "done")) await c.until((l) => l.agent === "agent" && l.event?.type === "done");
+    assert.match(seen.at(-1), /Worker w was stopped by the user/);
+    assert.match((await c.ask({ type: "steer_worker", name: "w", content: "go on" })).message, /w is not working/);
+    await c.close();
+  });
+
   test("--checklist: the model gets the tool, no approval is asked, and sub-agents and other modes do without", async () => {
     const steps = [
       { text: "look", status: "done" },

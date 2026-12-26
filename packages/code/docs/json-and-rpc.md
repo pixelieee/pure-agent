@@ -157,6 +157,8 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"open","id":"3fa91c07"}` | `opened` | `busy` |
 | `{"type":"rename","title":"..."}` | `state` | Yes |
 | `{"type":"aside","content":"..."}` | `aside` | Yes; with `steer` only then |
+| `{"type":"steer_worker","name":"parser","content":"..."}` | `worker` | Yes |
+| `{"type":"stop_worker","name":"parser"}` | `worker` | Yes |
 | `{"type":"reset"}` | `state`; none without a `req` | `busy` |
 | `{"type":"providers"}` | `providers` | Yes |
 | `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
@@ -205,6 +207,12 @@ same `req`. The events of a task, and its failure, do not.
   - With `"steer":true` the message is answered at once **and** goes to the running task, as `steer` does, with a
     [notice](what-pure-sends.md#answers-while-a-task-runs) of what was answered. When the task has ended by then, the
     message starts a new one. If there is no answer, the reply is an `error`, and the task gets the message all the same.
+- **`steer_worker`, `stop_worker`.** Step in with one worker of a [swarm](subagents.md#swarm-mode), by its name. A message reaches
+  a worker at its next step; one that is not working takes none: ask the agent to go on with it. A worker that is stopped
+  keeps its conversation, and the agent is told that the user stopped it; the reply comes when its process has ended,
+  and other messages are read meanwhile. The reply is the worker as it is then:
+  `{"type":"worker","name","role","state","tasks","turns","usage"}`, with the tool it called last as `doing` while it
+  works. `state` is `working`, `done`, `stopped` or `failed`.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
 - **`providers`.** `{"type":"providers","providers":[{"name","configured","baseURLSet"}]}`: `openai`, `anthropic` and your own
