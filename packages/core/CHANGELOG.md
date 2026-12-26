@@ -13,6 +13,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   Windows looks names up on PATH only.
 - `subagent_start` events have a `role`: the name of the tool that `asTool()` made.
 - `Executor.lock`, which an executor may leave out: `edit` and `write` hold a file with it while they change it.
+- `asTool()` takes a `count`, which numbers the runs of several tools that share a name.
 - `AgentOptions.background`: work that goes on beside the agent's turns, such as workers in other processes. Its
   reports reach the model as notices, and a run whose model has ended its turn waits for the next one, or for a
   steer, while any of it is going. A run that ends for another reason stops the work; its result
