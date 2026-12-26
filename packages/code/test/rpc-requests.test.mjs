@@ -5,52 +5,11 @@ import path from "node:path";
 import { describe, test } from "node:test";
 import { stubServer } from "../../../test/helpers.mjs";
 import { SessionStore } from "../dist/session/store.js";
-import { api, baseURL, start, tmp, toolThenDone } from "./cli-harness.mjs";
-
-/**
- * `pure --rpc` with its `ready` line read. `ask` sends a line with a `req` and returns the line that answers it.
- * The process is killed after 30 s, so a reply that never comes fails the test that waits for it.
- */
-async function client(args = [], env = {}) {
-  const p = start(["--rpc", ...args], env);
-  const limit = setTimeout(() => p.child.kill(), 30_000);
-  void p.exited.then(() => clearTimeout(limit));
-  const next = async () => {
-    const { value } = await p.lines.next();
-    assert.ok(value, `pure ended before the line that the test waits for. stderr: ${p.stderr()}`);
-    return JSON.parse(value);
-  };
-  const ready = await next();
-  const send = (msg) => p.child.stdin.write(`${JSON.stringify(msg)}\n`);
-  let n = 0;
-  const seen = [];
-  const until = async (match) => {
-    for (;;) {
-      const line = await next();
-      seen.push(line);
-      if (match(line)) return line;
-    }
-  };
-  const event = (...types) => until((l) => types.includes(l.event?.type)).then((l) => l.event);
-  return {
-    ready,
-    send,
-    seen,
-    event,
-    until,
-    ask: (msg) => {
-      const req = ++n;
-      send({ ...msg, req });
-      return until((l) => l.req === req);
-    },
-    run: async (content, more) => (send({ type: "prompt", content, ...more }), event("done")),
-    close: async () => (p.child.stdin.end(), assert.equal(await p.exited, 0, p.stderr())),
-    /** Everything it has written, on both streams. */
-    output: () => JSON.stringify([ready, ...seen]) + p.stderr(),
-  };
-}
+import { api, baseURL, client, start, tmp, toolThenDone } from "./cli-harness.mjs";
 
 const user = (content) => ({ type: "user", content });
+/** A picture, as far as pure looks at it: the first bytes are a PNG's. */
+const data = Buffer.from("\x89PNG\r\n\x1a\n and more", "latin1").toString("base64");
 const usage = { input_tokens: 5, output_tokens: 2 };
 const says = (text) => ({ type: "model_response", message: { role: "assistant", content: [{ type: "text", text }], usage } });
 const done = { type: "done", result: "", stopReason: "end_turn", turns: 1, usage: {} };
@@ -600,7 +559,6 @@ describe("--rpc requests", () => {
       return { text: "seen" };
     };
     const c = await client(["-C", tmp()]);
-    const data = Buffer.from("a picture").toString("base64");
     await c.run("what is it?", { images: [{ media_type: "image/png", data }] });
     const picture = { type: "image", source: { type: "base64", media_type: "image/png", data } };
     assert.deepEqual(c.seen.find((l) => l.event?.type === "user").event.content, [picture, { type: "text", text: "what is it?" }]);
@@ -654,6 +612,22 @@ describe("--rpc requests", () => {
     await worker.close();
   });
 
+  test("set swarm: off is said also when the word that it is on still waited (#266)", async () => {
+    let last;
+    api.reply = (body) => ((last = JSON.stringify(body.messages)), { text: "ok" });
+    // No folder is made before a worker needs one, so a missing temporary directory does not stop `set` halfway.
+    const none = path.join(tmp(), "none");
+    const c = await client(["-C", tmp()], { TMPDIR: none, TEMP: none, TMP: none });
+    const { swarm, mode } = await c.ask({ type: "set", swarm: true, mode: "plan" });
+    assert.deepEqual([swarm, mode], [true, "plan"]);
+    c.send({ type: "prompt", content: "/skill:none" });
+    await c.until((l) => l.type === "error" && /no skill named none/.test(l.message));
+    assert.equal((await c.ask({ type: "set", swarm: false })).swarm, false);
+    await c.run("go");
+    assert.ok(last.indexOf("The user turned on swarm mode.") < last.indexOf("Swarm mode is off now"), last);
+    await c.close();
+  });
+
   test("steer_worker and stop_worker: the user steps in with one worker, and the lead is told who stopped it", async () => {
     const seen = [];
     const isLead = (b) => b.tools.some((t) => t.name === "stop");
@@ -682,7 +656,39 @@ describe("--rpc requests", () => {
     await c.close();
   });
 
-  test("--checklist: the model gets the tool, no approval is asked, and sub-agents and other modes do without", async () => {
+  test("pictures go along with steer and aside (#265)", async () => {
+    const bodies = [];
+    api.reply = (body) => {
+      bodies.push(body);
+      if (JSON.stringify(body.messages.at(-1)).includes("side question")) return { text: "a cat" };
+      if (JSON.stringify(body.messages.at(-1)).includes("quick first reply")) return { status: 400, error: "no" };
+      return toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } })(body);
+    };
+    const c = await client(["-C", tmp()]);
+    c.send({ type: "prompt", content: "go" });
+    await c.event("approval_request");
+    const picture = { type: "image", source: { type: "base64", media_type: "image/png", data } };
+    const images = [{ media_type: "image/png", data }];
+    assert.equal((await c.ask({ type: "aside", content: "what is it?", images })).text, "a cat");
+    assert.deepEqual(
+      bodies
+        .at(-1)
+        .messages.at(-1)
+        .content.find((b) => b.type === "image")?.source,
+      picture.source,
+    );
+    assert.equal((await c.ask({ type: "aside", content: "", images, steer: true })).steered, true);
+    c.send({ type: "steer", content: "and this", images });
+    c.send({ type: "approve", id: "t1", allow: false });
+    await c.event("done");
+    assert.deepEqual(
+      c.seen.filter((l) => l.event?.type === "user" && l.event.steer).map((l) => l.event.content),
+      [[picture], [picture, { type: "text", text: "and this" }]],
+    );
+    await c.close();
+  });
+
+  test("--checklist: the model gets the tool, no approval is asked, and other modes do without", async () => {
     const steps = [
       { text: "look", status: "done" },
       { text: "fix", status: "active" },
@@ -705,6 +711,21 @@ describe("--rpc requests", () => {
     const p = start(["--checklist", "go"]);
     assert.equal(await p.exited, 2);
     assert.match(p.stderr(), /--checklist needs --rpc/);
+  });
+
+  test("--checklist: a sub-agent does not get the tool (#263)", async () => {
+    const bodies = [];
+    api.reply = (body) => {
+      bodies.push(body);
+      const input = { agent: "general", task: "look around" }; // it takes the tools of its caller
+      return bodies.length === 1 ? { tool: { id: "t1", name: "agent", input } } : { text: "done" };
+    };
+    const c = await client(["-C", tmp(), "--checklist"]);
+    await c.run("go");
+    const [lead, sub] = bodies.map((b) => b.tools.map((t) => t.name));
+    assert.ok(lead.includes("checklist") && lead.includes("agent"));
+    assert.ok(sub.includes("read") && !sub.includes("agent") && !sub.includes("checklist"));
+    await c.close();
   });
 
   test("aside with steer: an answer that comes late starts a task, but not after a stop or in another conversation (#262)", async () => {

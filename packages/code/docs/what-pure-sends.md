@@ -296,7 +296,8 @@ You summarize a conversation between a user and a coding agent. The conversation
 
 1. `This conversation was compacted. A summary of the earlier part:\n\n<summary>`
 2. `The user's messages from the summarized part, newest first, quoted exactly:` followed by one
-   `<user_message>…</user_message>` block per message, so your own words are never paraphrased.
+   `<user_message>…</user_message>` block per message, so your own words are never paraphrased. A notice that came with a
+   message is left out.
 3. One notice per skill the model had loaded: `The skill <name>, as loaded earlier:\n\n<skill text>`, and
    `Skills loaded earlier and not repeated here: <names>. Load one again with the skill tool when it is needed.`
    for those over the budget.
@@ -331,8 +332,8 @@ end_turn.)`.
 
 ### Swarm mode
 
-`/swarm` and `--swarm` replace the `agent` tool with `agent`, `send` and `stop` (source:
-`packages/code/src/session/swarm-tools.ts`) and add one `swarm` notice:
+`/swarm`, `--swarm` and `set` with `swarm` ([`--rpc`](json-and-rpc.md#requests)) replace the `agent` tool with `agent`,
+`send` and `stop` (source: `packages/code/src/session/swarm-tools.ts`) and add one `swarm` notice:
 
 ```text
 The user turned on swarm mode. The agent tool now starts workers that run beside you: it returns at once, and each worker's final message reaches you later as a notice. Split the task into parts that don't depend on each other and give each to a worker; do small or tightly coupled work yourself. When you have nothing to do until a worker reports, end your turn: its report wakes you. Don't poll, sleep or repeat a worker's work. Workers share this directory, so give workers that edit at the same time different files. Check the result before you say the task is done.
@@ -343,9 +344,10 @@ prompt is added to its system prompt, and its first message is the `task` the le
 instruction files. When a worker's task ends, the lead gets a `swarm` notice: `Worker <name> finished (<n> turns).
 Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`
 or `<report` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
-`was stopped by the user` (`stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`; `It did not read your last message.` is added when so.
+`was stopped by the user` (`stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`;
+`It did not read your last message.` is added when so, or `the user's last message to it` for one from `steer_worker`.
 
-When a conversation that had a swarm goes on without `--swarm`, the model gets one more `swarm` notice:
+When a conversation that had a swarm goes on without one, the model gets one more `swarm` notice:
 
 ```text
 Swarm mode is off now. Workers from before can't be reached, and nothing runs beside you: go by the tools and descriptions you have now.
@@ -394,7 +396,8 @@ An `--rpc` client can have a message answered at once, before the running task g
 The user sent this message while the main task continues. Give a quick first reply, one to three short sentences: answer what this conversation already shows, or say what you will do about it. Don't do what it asks here, and don't say that it is done: the main task gets the message next. Tools are off here: a tool call will not run. Don't write tool calls or their output as text.
 ```
 
-The task then gets the message after another `reply` notice, which is saved with it:
+The task then gets the message after another `reply` notice, which is saved with it. A notice tag in the answer is escaped
+(`&lt;notice`). Without an answer, the message goes alone:
 
 ```text
 You already replied to the message below while you worked, and the user has read the reply:

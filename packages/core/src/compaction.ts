@@ -2,7 +2,16 @@
 // summary, the user's own words and the recent part kept verbatim. This file holds the pure parts: the limits,
 // the cut point, the prompts, what a new epoch opens with and the checks on a summary. compactor.ts runs them
 // and makes the model calls.
-import { estimateTokens, noticeBlock, type Content, type ContentBlock, type ModelMessage, type TextBlock, type Usage } from "@pure-agent/ai";
+import {
+  estimateTokens,
+  isNotice,
+  noticeBlock,
+  type Content,
+  type ContentBlock,
+  type ModelMessage,
+  type TextBlock,
+  type Usage,
+} from "@pure-agent/ai";
 import type { LogEvent } from "./types.js";
 
 /** How an agent compacts. Overflow recovery runs whenever compaction is not `false`. */
@@ -175,7 +184,8 @@ export function quotePrompts(log: readonly LogEvent[], cut: number, budget: numb
   for (let i = cut - 1; i >= 0; i--) {
     const e = log[i]!;
     if (e.type !== "user") continue;
-    const text = textOf(e.content).trim();
+    // A notice that came with the message is not the user's words.
+    const text = textOf(blocksOf(e.content).filter((b) => !isNotice(b))).trim();
     if (!text) continue;
     if (budget <= 0) {
       unquoted++;

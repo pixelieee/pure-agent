@@ -8,10 +8,13 @@ import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("../scripts/check-pr-size.mjs", import.meta.url));
 
+// In a git hook GIT_DIR names the real repository, and these commands would change that one.
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+
 /** A repo where main moved on after the PR branched: old base → main (+300 lines), PR (+5 lines). */
 function repo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-size-"));
-  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", env }).trim();
   git("init", "-q", "-b", "main");
   git("config", "user.name", "t");
   git("config", "user.email", "t@example.com");
@@ -32,7 +35,7 @@ function repo() {
   return { dir, git, oldBase };
 }
 
-const run = (dir, base) => execFileSync(process.execPath, [script], { cwd: dir, encoding: "utf8", env: { ...process.env, BASE: base, LABELS: "" } });
+const run = (dir, base) => execFileSync(process.execPath, [script], { cwd: dir, encoding: "utf8", env: { ...env, BASE: base, LABELS: "" } });
 
 describe("check-pr-size", () => {
   test("on GitHub's merge commit, counts only the PR even when the event's base sha is stale", (t) => {
