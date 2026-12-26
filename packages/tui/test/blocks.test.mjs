@@ -101,6 +101,8 @@ describe("tui blocks", () => {
     ])
       assert.doesNotMatch(rows.join(""), /\x1b(?!\[[0-9;]*m)/, "only style sequences");
     assert.equal(safe("a\tb\r\nc​"), "a    b\nc\\u200b");
+    assert.equal(safe("a\u3164b\u2800c\u{e0061}"), "a\\u3164b\\u2800c\\u{e0061}", "what shows nothing is written out");
+    assert.equal(safe("❤️ 한글 中文"), "❤️ 한글 中文");
   });
 
   test("thinking is one muted line until expanded", () => {

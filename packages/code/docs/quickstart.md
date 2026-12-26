@@ -101,7 +101,7 @@ Run this command?
   $ npm test
 
 ❯ 1. Yes
-  2. Yes, always for 'npm test' this session
+  2. Yes, always for 'npm test …' this session
   3. No, tell pure why
 ```
 

@@ -1,6 +1,6 @@
 // What a message of --rpc says: its text, and pictures beside it.
 import type { ImageBlock } from "@pure-agent/ai";
-import type { RpcMessage } from "./rpc-requests.js";
+import type { RpcMessage } from "./rpc-message.js";
 
 /** Pictures in one message. The Claude API takes only smaller ones when a request has more. */
 const MOST = 20;

@@ -14,8 +14,12 @@ The format is Claude Code's, so most hooks written for it work as they are.
 | `.pure/config.json` in the project | Only after you approve it with `/hooks approve`, or with `--trust-hooks` for one run |
 | `.claude/settings.json` in the project | Never. `/hooks` lists them so you can copy the ones you want |
 
-An approval belongs to one hook in one project, and it is bound to a hash of the hook and of the script
-files it names inside the project. If the hook or one of those scripts changes, it waits for approval again.
+An approval belongs to one hook in one project, and it is bound to a hash of the hook and of the files that its
+command names inside the repository. If the hook or one of those files changes, it waits for approval again. `/hooks`
+lists the files. pure finds them in the text of the command, so later changes to anything else that the hook runs are not
+noticed: a script that a listed one starts, what `npm test` runs, a name with a `*` in it, a
+file outside the repository, also when a link in it leads there. A project's hook with a command of more than 10,000
+characters, or one that names too much to check, is ignored with a warning.
 Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pure says so when it starts.
 
 `--no-hooks` runs no hooks at all. Hooks also never run inside a pure started by a hook (`PURE_HOOK_DEPTH`).
@@ -42,13 +46,14 @@ Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pu
 |---|---|
 | `matcher` | Which calls: a tool name, `a\|b`, or a regular expression matched against the whole name. Claude Code's names (`Bash`, `Read`, `Edit`, `MultiEdit`, `Write`, `Glob`, `Grep`, `LS`) are read as pure's (`shell`, `read`, `edit`, `write`, `glob`, `grep`, `ls`) when the matcher is a name or a list; a regular expression is used as written. For `SessionStart` it matches `startup`, `resume` or `compact` (after a compaction); for `PreCompact` and `PostCompact`, `manual` or `auto`; for `SessionEnd`, the reason |
 | `type` | `command`. Other types are reported and skipped |
-| `command` | A string runs in a shell (`sh`, or PowerShell on Windows); a list runs the program directly |
+| `command` | A string runs in a shell (`sh`, or PowerShell on Windows); a list runs the program directly: a path, or a name on PATH |
 | `shell` | `sh`, `bash`, `powershell` or `cmd`, for a string command |
 | `timeout` | Seconds, 1 to 600. Default 60 |
 | `onFailure` | `continue` (default) ignores a hook that fails; `block` treats a failure as a refusal |
 | `name` | Shown when the hook fails or refuses |
 
-Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` set to it.
+Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` set to it. Programs are looked up on
+PATH only, also by `cmd` and in npm scripts on Windows: write `./tool` (`.\tool` in `cmd`) for one in the project directory.
 
 ## Events
 
@@ -100,5 +105,9 @@ prompt.
 
 ## /hooks
 
-`/hooks` lists every hook with its file and whether it runs, waits for approval, or is only listed.
-`/hooks approve` approves the project's waiting hooks.
+`/hooks` lists every hook with its file, whether it runs, waits for approval, or is only listed, and all of its fields: the
+whole command, with characters that show nothing written out (`\u200b`), and for a project's hook the files that its
+approval covers, or that there are none.
+`/hooks approve` approves the project's waiting hooks that `/hooks` listed. If one was not listed yet, or a script has
+changed since, it lists them and approves none; if `.pure/config.json` has changed since pure started, it approves none. A client of [`--rpc`](json-and-rpc.md#requests) does both with
+`hooks` and `approve_hooks`.

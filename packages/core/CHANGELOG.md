@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Added
 
+- `findProgram` and `resolveProgram`: the program that a name stands for on PATH. `pathOnlyEnv`: an environment in which
+  Windows looks names up on PATH only.
 - `subagent_start` events have a `role`: the name of the tool that `asTool()` made.
 - `AgentOptions.background`: work that goes on beside the agent's turns, such as workers in other processes. Its
   reports reach the model as notices, and a run whose model has ended its turn waits for the next one, or for a
@@ -20,6 +22,9 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
+- Programs are looked up on PATH only, in its absolute entries: the program of a `commandHook()` list, the shells, and what
+  `LocalExecutor` uses to stop a command. One in the working directory needs its path (`./tool`). On Windows, a `cmd.exe`
+  that a hook starts looks names up the same way.
 - Every tool call has an id that no other call of its conversation had, also before a reset or a compaction. An id that a
   model API sends again, or that is not made of letters, digits, `_` and `-`, is replaced (`call_3_0`) before the response
   goes into the log.

@@ -167,8 +167,18 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"steer_worker","name":"parser","content":"..."}` | `worker` | Yes |
 | `{"type":"stop_worker","name":"parser"}` | `worker` | Yes |
 | `{"type":"reset"}` | `state`; none without a `req` | `busy` |
+| `{"type":"compact","focus":"the failing tests"}` | `compacted` | `busy` |
 | `{"type":"providers"}` | `providers` | Yes |
 | `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
+| `{"type":"settings"}` | `settings` | Yes |
+| `{"type":"save_settings","settings":{"mode":"plan","swarm.workers":8}}` | `settings` | Yes |
+| `{"type":"instructions"}` | `instructions` | Yes |
+| `{"type":"skills","reload":true}` | `skills` | Yes |
+| `{"type":"hooks"}` | `hooks` | Yes |
+| `{"type":"approve_hooks","ids":["5d41…"]}` | `hooks` | Yes |
+| `{"type":"mcp"}` | `mcp` | Yes |
+| `{"type":"approve_mcp","ids":["9a0c…"]}` | `mcp` | Yes |
+| `{"type":"reconnect_mcp","name":"docs"}` | `mcp` | Yes |
 
 ```json
 {"type":"state","req":1}
@@ -247,6 +257,15 @@ same `req`. The events of a task, and its failure, do not.
   works. `state` is `working`, `done`, `stopped` or `failed`.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
+- **`compact`.** Summarize the conversation and go on from the summary, as [`/compact`](slash-commands.md#compact) does; `focus`,
+  which may be left out, says what the summary should keep. The reply is `{"type":"compacted","before":120345,"after":21002,"state":{...}}`:
+  the size of the conversation in tokens before and after, and the `state` line, whose `context` stays that of the last
+  request until the next one.
+  - It takes one model request, which can take minutes: keep the input open until the reply comes. When the input is closed,
+    the summary has 3 seconds more; then it is given up, and the conversation stays as it was. The messages that you send meanwhile, `interrupt` too, are read after it.
+  - The reply is an `error`, and the conversation goes on as it was, when there is nothing to summarize, a `PreCompact` hook
+    refuses or the summary fails. It is `busy` also while an `aside` with `steer` is still to be answered, as its message may
+    start a task.
 - **`providers`.** `{"type":"providers","providers":[{"name","configured","baseURLSet"}]}`: `openai`, `anthropic` and your own
   providers; whether each can be used (its key is there, or it needs none), and whether a base URL is set for it.
 - **`setup`.** Set a provider up and switch to it, as [`/provider`](slash-commands.md#provider) and the first-run setup do.
@@ -266,6 +285,92 @@ same `req`. The events of a task, and its failure, do not.
   on, less what [Keys and logs](permissions-and-security.md#keys-and-logs) says is taken out. For an
   `anthropic` endpoint that can't be reached, the error names its host. What was saved is said on stderr. The next start
   may still use something else: a key in the environment, `PURE_PROVIDER` and a project's own settings win.
+- **`settings`.** Your [settings](configuration.md#settings-files), read anew. For each field, `value` is what the next pure
+  started in this directory uses, with this environment and no flags. This process keeps what it started with: `state` has
+  its model, effort and mode, and `set` changes them.
+
+  ```json
+  {"type":"settings","file":"/home/me/.pure/config.json","projectFile":"/home/me/project/.pure/config.json","settings":{"effort":{"value":"low","source":"environment","variable":"PURE_EFFORT","user":"max"},"mode":{"value":"plan","source":"user","user":"plan"},"swarm.tokens":{"value":null,"source":"default"}},"problems":[]}
+  ```
+
+  - The fields are `provider`, `model`, `effort`, `mode`, `thinking`, `toolOutput`, `compaction.auto`,
+    `compaction.reserveTokens`, `repeatGuard`, `protectedPaths`, `shell`, `swarm.workers` and `swarm.tokens`; the example
+    shows three.
+  - `source` is `user`, `project`, `environment` (`variable` names it) or `default`. `user` is what your file says, also when
+    something else wins; it is left out when your file says nothing.
+  - `value` is `null` for a `provider` and `model` when none is set up, for `swarm.tokens` without a limit, and for
+    `compaction.reserveTokens` when it goes by the window.
+  - `problems` lists what is wrong in the two files, as pure says on stderr when it starts, and the values at which the next
+    pure would stop, such as a model whose provider has no key. Keys and base URLs are never in the
+    reply; `providers` says which are set.
+  - `mode` is where the TUI starts. `--rpc` starts in `ask` all the same, so that no file makes it run more unasked: a client
+    that wants your default sends it with `set`. With `"source":"project"` it comes with the repository, which may say `auto`:
+    show it before you use it, or use `user`.
+- **`save_settings`.** Change fields of `~/.pure/config.json`, by the names above; the reply is `settings` after it. All other
+  fields stay, also those that pure does not know. Values are checked as in the file, and when one is refused, none is saved.
+  - `null` removes a field, which puts its default back. `"repeatGuard":false` turns the guard off, `null` on again.
+  - Another `provider` needs its `model` in the same message, or `"model":null` for the provider's default.
+  - What the next pure would stop at is refused, such as a `provider` without its endpoint, or an unknown `effort`.
+  - `shell` is the full path of a file that exists, or a name that is looked for on `PATH`.
+  - A file that does not hold a JSON object is left as it is, and the reply is an `error`.
+- **`instructions`.** The [instruction files](instructions.md) as the next task will have them, in the order in which the model
+  reads them:
+  `{"type":"instructions","off":false,"files":[{"path","source","bytes","truncated"}],"skipped":[{"path","reason","bytes"}]}`.
+  - `source` is `user` or `project`. `bytes` is the size of the whole file, and `truncated` is there, as `true`, when the
+    model gets only its beginning.
+  - `reason` is `empty`, `shadowed` (a `CLAUDE.md` beside an `AGENTS.md`), `budget` (over the size for all files together, so
+    only named to the model), `too-large`, `outside-root` (a link out of the repository) or `unreadable`.
+  - `off` is `true` with `--no-context-files`.
+- **`skills`.** The [skills](skills.md):
+  `{"type":"skills","skills":[{"name","description","source","path","modelInvocable","userInvocable"}],"loadable":true,"problems":[]}`.
+  With `"reload":true` they are looked for again first, as `/skills reload` does, and the model hears of changes before its
+  next turn.
+  - `source` is `project`, `user`, or `path` for one from the `skills.paths` setting; `path` is the skill's directory.
+  - `userInvocable`: a `prompt` that starts with `/skill:<name>` runs it. `modelInvocable`: the model may load it by itself.
+  - `loadable` is `false` when the conversation began without a skill that the model may invoke. If one is there now, it can
+    load it after a `reset`.
+  - `problems` says which files were skipped or have something that does not count, and why.
+- **`hooks`.** The [hooks](hooks.md), as `/hooks` lists them, each with all that an approval covers:
+
+  ```json
+  {"type":"hooks","hooks":[{"source":"project","file":"/home/me/project/.pure/config.json","event":"PreToolUse","matcher":"shell","command":"sh check.sh","timeout":30,"id":"5d41…","scripts":["/home/me/project/check.sh"],"status":"pending"}]}
+  ```
+
+  - `source` is `user`, `project`, or `claude` for Claude Code's, which are listed and never run. `status` is `runs`,
+    `pending` (waits for approval) or `listed`.
+  - `command` is a string or a list of strings. `matcher`, `shell`, `timeout`, `onFailure` and `name` are there when the hook
+    has them.
+  - Your own hooks are listed with their whole commands too. A client that shows or keeps the list shows a key that is written
+    in one.
+  - Only a project's hook has an `id` and its `scripts`: the files in the project that the command names. The id is the hash of
+    the hook and of the content of these files. When `scripts` is empty, say so: the approval then covers the command only, and
+    a later change to what it runs is not noticed. One without an `id` names too much to check by now, and can't be approved.
+- **`approve_hooks`.** Approve the project's hooks with these ids, as `/hooks approve` does for all of them: they run from now on,
+  and at later starts. **An approval lets a repository's program run as you**, so show the user the whole hook, and send only the
+  ids of what was shown. All are refused when one of the hooks or its scripts has changed since. After a change of a script, ask for
+  `hooks` again and show them again; after a change of `.pure/config.json`, pure has to start again first, and the `error` says so.
+  Values come as the files have them, also with control characters and characters that show nothing or turn the direction of
+  the text: a client has to make those visible.
+- **`mcp`.** The [MCP servers](mcp.md):
+
+  ```json
+  {"type":"mcp","servers":[{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly","cwd":"/home/me/project"}}]}
+  ```
+
+  - `state` is `connecting`, `ready`, `failed`, `disconnected` (its next call connects again), `pending` (waits for approval) or
+    `off`. `error` says why it is not connected; marks such as `<args[1]>` or `<headers.Authorization>` stand in it for values of
+    the declaration, in the forms that pure knows: a server that writes a key in another way can still repeat it.
+  - `tools` has the names that the server gives them; in calls they are `mcp__<server>__<tool>`.
+  - `source` is `user` or `project`. Only a project's server has an `id`, the hash of its declaration, and the `declaration`:
+    all of what it runs and with what, as the repository has it, and with `cwd` as the full path that it runs in. A key that stands in
+    the file is in it too, so do not log it. A later change to the program itself is not noticed.
+    For an HTTP server `host` is where its `url` leads, which can be written to look like another host: show it too. `droppedEnv` names the variables that a project may not set; they do not count.
+  - What is wrong in the files is said on stderr when pure starts.
+- **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
+  same holds as for `approve_hooks`, with `.mcp.json` as the file; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
+  The reply comes when each has connected or failed, and other messages are read meanwhile.
+- **`reconnect_mcp`.** Connect one server again, at once also when it has just failed. The reply is `mcp` too, with the `error` when it failed; it is an `error` line for
+  a server that is not there, is off or waits for approval.
 
 ### Output
 
@@ -282,7 +387,9 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `"req" must be a string or a number` | Any other `req`; the message is not carried out |
 | `no provider is set up` | `prompt` with no provider to use (see `needsSetup` above) |
 | `nothing is running` | `steer`, `approve`, `answer`, `interrupt`, or `aside` with `steer`, with no task running |
-| `busy` | `set` with `model` or `effort`, `open`, `reset` or `setup` while a task runs |
+| `busy` | `set` with `model` or `effort`, `open`, `reset`, `compact` or `setup` while a task runs |
+| `bad value for "<field>"` | `save_settings` with a value that the settings file does not take |
+| `not approved: ...` | `approve_hooks` or `approve_mcp` for something that has changed since it was listed, or is not there |
 | `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |
 | `unknown type: <type>` | Anything else |
 
@@ -295,7 +402,7 @@ answer with the same `id`. A typical sequence:
 
 ```json
 {"seq":2,"agent":"agent","time":1796974550863,"event":{"type":"tool_call","id":"call_1_0","name":"shell","input":{"command":"echo hi"}}}
-{"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"approval_request","id":"call_1_0","name":"shell","input":{"command":"echo hi"},"permission":"exec","always":"echo hi"}}
+{"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"approval_request","id":"call_1_0","name":"shell","input":{"command":"echo hi"},"permission":"exec","always":"echo …"}}
 ```
 
 ```json
@@ -312,8 +419,9 @@ answer with the same `id`. A typical sequence:
 
 | The call | `always` | What is not asked again |
 |---|---|---|
-| A command | Its program and subcommand: `git diff` | Commands that start with it, unless they chain or redirect |
-| A command that chains, redirects or starts an interpreter, or has an option right after the program (`git -C dir status`) | The whole command, which may be long | This command as written |
+| A command of the [list](usage.md#approvals) | Its program and subcommand, and `…`: `git diff …` | The same command with other arguments |
+| A chain of commands, in bash | The rule of each, once: `git diff …, echo …, cat …, node --version` | Chains made only of these; those with `…` with other arguments too |
+| Any other command | The whole command, which may be long | This command as written |
 | An edit or a write (`permission` is `write`) | `accept-edits` | Edits and writes: the mode becomes `accept-edits` |
 | Any other tool | The tool's name | Calls of this tool |
 

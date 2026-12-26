@@ -4,7 +4,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveModel } from "@pure-agent/ai";
-import type { Content, ContextUsage, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
+import { type Content, type ContextUsage, type Envelope, findProgram, type Permission, type Run, type ToolCall } from "@pure-agent/core";
 import {
   ALT_SCREEN,
   Pager,
@@ -45,6 +45,7 @@ import {
   Terminal,
   Transcript,
   truncate,
+  stringWidth,
   type ApprovalAnswer,
   type InputEvent,
   type Key,
@@ -56,11 +57,13 @@ import {
   type TerminalOptions,
   type ThinkingView,
   wordWrap,
+  wrap,
 } from "@pure-agent/tui";
 import { COMMANDS, findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import type { ProviderSetup } from "../../config/configure-provider.js";
 import { envHelp } from "../../config/credentials.js";
+import { thinkingView } from "../../config/settings.js";
 import { Approvals } from "../approvals.js";
 import { taskIn } from "../permission-mode.js";
 import { BtwPanel, type SideAnswer } from "./btw-panel.js";
@@ -132,6 +135,8 @@ export interface InteractiveOptions {
   read?: (path: string) => string | undefined;
   /** The shell commands run in ("bash", "PowerShell"), for colouring them. */
   shell?: string;
+  /** It is surely bash (see isBash), so an "always" can take commands apart. */
+  bash: boolean;
   /** The start card, drawn live (and again on resize) until the first output commits it. */
   header?: (columns: number, rows: number) => string[];
   /** How thinking shows, from the config (PURE_THINKING wins). */
@@ -195,12 +200,6 @@ const VIEW_NAMES: Record<string, keyof ViewSettings> = {
   colors: "scheme",
   scheme: "scheme",
 };
-
-/** A /view thinking value or PURE_THINKING value; `show` is the old name for full. */
-export function thinkingView(v: string | undefined): ThinkingView | undefined {
-  const name = v?.trim().toLowerCase() === "show" ? "full" : v?.trim().toLowerCase();
-  return THINKING_VIEWS.find((x) => x === name);
-}
 
 /**
  * The status line's context share: the part of the window in use, "~" while it is an estimate, yellow from 20,000
@@ -269,11 +268,11 @@ export class Interactive {
 
   constructor(
     private readonly host: Host,
-    opts: InteractiveOptions = {},
+    opts: InteractiveOptions = { bash: false },
   ) {
     const env = opts.env ?? process.env;
     const platform = opts.platform ?? process.platform;
-    this.approvals = new Approvals((answer) => this.run?.run.send(answer), "ask", opts.onMode);
+    this.approvals = new Approvals((answer) => this.run?.run.send(answer), opts.bash, "ask", opts.onMode);
     this.settle = opts.settle ?? 500;
     this.modes = MODES.filter((m) => m !== "yolo" || opts.yolo);
     this.mode = opts.mode ?? "ask";
@@ -315,7 +314,7 @@ export class Interactive {
     this.completer = new Completer(this.editor, {
       look: this.look,
       commands: () => commands,
-      files: opts.cwd === undefined ? undefined : () => repoFiles(opts.cwd!),
+      files: opts.cwd === undefined ? undefined : () => repoFiles(opts.cwd!, { git: findProgram("git") }),
       onUpdate: () => this.draw(),
     });
     this.header = opts.header ?? null;
@@ -463,6 +462,7 @@ export class Interactive {
           new ApprovalPrompt(e, this.look, {
             hunks: this.transcript.hunksOf(e.name, e.input),
             shell: this.shell,
+            bash: this.approvals.bash,
             ...(env.agent.includes("/") ? { from: env.agent.slice(env.agent.indexOf("/") + 1) } : {}),
           }),
         );
@@ -607,7 +607,10 @@ export class Interactive {
   private commandRows(line: string): string[] {
     if (line.includes("\x1b")) return [`  ${line}`];
     const indent = " ".repeat(2 + (line.length - line.trimStart().length));
-    return wordWrap(line.trimStart(), Math.max(20, this.width - indent.length)).map((r) => indent + r);
+    const [text, width] = [line.trimStart(), Math.max(20, this.width - indent.length)];
+    // Characters that a terminal may draw apart, and so wider than the words are counted: no row may run past the edge.
+    const apart = stringWidth(text, true) !== stringWidth(text);
+    return (apart ? wrap(text, width, true) : wordWrap(text, width)).map((r) => indent + r);
   }
 
   private get pickerRows(): number {
