@@ -83,7 +83,7 @@ To send text that starts with /, double it: //text sends /text. "/ " and paths l
 Ctrl+C interrupts the task.
 Without a terminal (or with --json), write/exec calls not covered by --allow are denied.
 Exit status for one task: 0 finished, 1 error or stopped early (max turns, refusal, max tokens), 130 interrupted.
-With --rpc they are sent as approval_request events.
+With --rpc they are sent as approval_request events, unless the mode the client set decides.
 
 Providers and credentials (without --provider, the first one whose credentials are set is used):
   anthropic          ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or a profile from \`ant auth login\`;

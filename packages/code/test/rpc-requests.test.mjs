@@ -344,6 +344,32 @@ describe("--rpc requests", () => {
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, "config.json"), "utf8")), { mode: "auto" });
   });
 
+  test("modes: after --yolo, a mode that is set protects the protected paths again (#258)", async () => {
+    const cwd = tmp();
+    const paths = [".git/one", ".git/two", ".git/three"];
+    let tool;
+    api.reply = () => {
+      const t = tool;
+      tool = undefined;
+      return t ? { tool: t } : { text: "done" };
+    };
+    const c = await client(["-C", cwd, "--yolo"]);
+    const write = async (i) => {
+      tool = { id: `t${i}`, name: "write", input: { path: paths[i], content: "x" } };
+      c.send({ type: "prompt", content: "go" });
+      const first = await c.event("approval_request", "tool_result");
+      if (first.type === "approval_request") c.send({ type: "approve", id: first.id, allow: false });
+      await c.event("done");
+      return [first.type, fs.existsSync(path.join(cwd, paths[i]))];
+    };
+    assert.deepEqual(await write(0), ["tool_result", true]);
+    await c.ask({ type: "set", mode: "plan" });
+    assert.deepEqual(await write(1), ["tool_result", false]);
+    await c.ask({ type: "set", mode: "auto" });
+    assert.deepEqual(await write(2), ["approval_request", false]);
+    await c.close();
+  });
+
   test("modes: a change during a task counts from its next call; yolo is not offered", async () => {
     const cwd = tmp();
     const write = (id) => ({ tool: { id, name: "write", input: { path: `${id}.txt`, content: id } } });
