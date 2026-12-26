@@ -84,7 +84,8 @@ packages/code/src/
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
 │                     (the workers and their limits), swarm-mode.ts (turning it on and off), worker.ts (one
 │                     worker process), swarm-tools.ts (the lead's tools), swarm-files.ts (the workers on disk),
-│                     swarm-report.ts and swarm-earlier.ts (what the lead is told of a worker)
+│                     swarm-report.ts and swarm-earlier.ts (what the lead is told of a worker),
+│                     worker-activity.ts (what a worker does now, and when it is silent for long)
 ├─ commands/          one file per slash command, index.ts (the registry), parse.ts (matching,
 │                     completion, parsing a line), types.ts, shared.ts, format.ts
 └─ modes/
@@ -103,7 +104,8 @@ packages/code/src/
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
                      reply (rpc-settings.ts: those about the settings, rpc-agents.ts: about agents,
-                     rpc-extensions.ts: about instruction files, skills, hooks and MCP servers),
+                     rpc-extensions.ts: about instruction files, skills, hooks and MCP servers, rpc-workers.ts:
+                     about a swarm's workers),
                      rpc-message.ts: what they share; rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
                      messages answered before the task gets them
 ```

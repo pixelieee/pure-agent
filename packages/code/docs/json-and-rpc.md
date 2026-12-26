@@ -268,13 +268,15 @@ same `req`. The events of a task, and its failure, do not.
   keeps its conversation, and the agent is told that the user stopped it; the reply comes when its process has ended,
   and other messages are read meanwhile. The reply is the worker as it is then:
   `{"type":"worker",...}` with the fields of `workers`.
-- **`workers`, `open_worker`.** The workers of this conversation and what each did, also after `open` and while swarm mode is off:
+- **`workers`, `open_worker`.** The workers of this conversation, in the order in which they were started, and what each did, also after
+  `open` and while swarm mode is off:
 
   ```json
   {"type":"workers","workers":[{"name":"parser","role":"general","title":"Fix the date parser","state":"done","began":1798340000000,"ended":1798340085000,"tasks":1,"turns":6,"usage":{"inputTokens":5210,"outputTokens":1804,"cacheReadTokens":22016,"cacheWriteTokens":0}}]}
   ```
 
-  `state` is `working`, `done`, `stopped` or `failed`. `began` and `ended` are the times of its last task in ms since 1970; there is no `ended`
+  `state` is `working`, `done`, `stopped` or `failed`. `began` and `ended` are the times of its last task in ms since 1970
+  (`began` is 0 for a worker that an older version kept); there is no `ended`
   while it works, but `doing`, the tool that runs, with its command or file as `detail`, and `since`, when that began. While its
   model writes there are no `doing` and `detail`. `title` is there when the lead gave one. `open_worker` answers
   `{"type":"worker_opened","name","events":[...]}` with events as `open` has them. Their `id`s are the worker's own, without the

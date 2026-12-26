@@ -3,8 +3,11 @@ import { editsOf, outputText, type Envelope, type ToolCall } from "@pure-agent/c
 import { c, safe } from "../common/terminal-text.js";
 
 const oneLine = (s: string, max = 100) => {
-  const line = safe(s).replace(/\s+/g, " ").trim();
-  return line.length > max ? line.slice(0, max) + "…" : line;
+  // Cut first: the text can be a whole file, and this runs at each event.
+  const text = s.trimStart();
+  const head = text.slice(0, max * 20);
+  const line = safe(head).replace(/\s+/g, " ").trim();
+  return line.length > max || head.length < text.length ? line.slice(0, max) + "…" : line;
 };
 
 /** A call's input in a line of at most `max` characters: its command, file or task. */

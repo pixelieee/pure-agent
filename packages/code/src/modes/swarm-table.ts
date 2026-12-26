@@ -1,4 +1,5 @@
 // The table of a swarm's workers: what each did and what it used. Shown when a task ends, and by /swarm.
+import { safe } from "../common/terminal-text.js";
 import { tokens } from "../config/providers.js";
 import type { WorkerInfo } from "../session/swarm-files.js";
 
@@ -22,7 +23,7 @@ export function swarmTable(workers: readonly WorkerInfo[]): string[] {
   }
   const rows = [
     ["worker", "role", "state", "turns", "new input", "cached", "output"],
-    ...workers.map((w) => cells(w.name, w.role, w.state, w)),
+    ...workers.map((w) => cells(w.name, safe(w.role), w.state, w)),
     ...(workers.length > 1 ? [cells("total", "", "", total)] : []),
   ];
   const widths = rows[0]!.map((_, i) => Math.max(...rows.map((r) => r[i]!.length)));

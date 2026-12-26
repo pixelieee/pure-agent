@@ -3,12 +3,19 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { LogEvent, Usage } from "@pure-agent/core";
+import { safe } from "../common/terminal-text.js";
 import { readLog } from "./saved-log.js";
 import { finished } from "./swarm-earlier.js";
 import type { Doing } from "./worker-activity.js";
 
 /** What a worker may be called. */
 export const WORKER_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+/** Characters of a worker's title, and of its role as read. */
+const MAX_LABEL = 80;
+
+/** A few words on one line, with nothing in them that acts on a terminal or hides. */
+export const label = (s: string): string => [...safe(s).replace(/\s+/g, " ").trim()].slice(0, MAX_LABEL).join("");
 
 /** A worker as /swarm lists it. */
 export interface WorkerInfo extends Partial<Doing> {
@@ -31,6 +38,8 @@ export interface WorkerInfo extends Partial<Doing> {
 export interface Saved extends Omit<WorkerInfo, keyof Doing> {
   /** The file of its role; undefined for a built-in one. Another agent can get the role's name. */
   roleFile?: string;
+  /** The last of its tasks whose report the lead took. */
+  reported?: number;
 }
 
 /** The workers' files in `dir`, which is made when the first is written. */
@@ -47,9 +56,11 @@ export class WorkerFiles {
     return fs.existsSync(this.file(name, "jsonl"));
   }
 
-  /** Its conversation, up to the last whole step. Throws when it can't be read. */
-  log(name: string): LogEvent[] {
-    return readLog(fs.readFileSync(this.file(name, "jsonl"), "utf8"));
+  /** Its conversation, up to the last whole step; `cut` when something after that is damaged. Throws when it can't be read. */
+  log(name: string): { log: LogEvent[]; cut: boolean } {
+    let cut = false;
+    const log = readLog(fs.readFileSync(this.file(name, "jsonl"), "utf8"), () => (cut = true));
+    return { log, cut };
   }
 
   /** The text of its role for its process; returns the file. */
@@ -63,46 +74,44 @@ export class WorkerFiles {
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
   }
 
-  save({ name, role, roleFile, title, state, began, ended, tasks, turns, usage }: Saved): void {
+  save({ name, role, roleFile, title, state, began, ended, tasks, reported, turns, usage }: Saved): void {
     try {
-      const saved: Saved = { name, role, roleFile, title, state, began, ended, tasks, turns, usage };
+      const saved: Saved = { name, role, roleFile, title, state, began, ended, tasks, reported, turns, usage };
       fs.writeFileSync(this.file(name, "json"), `${JSON.stringify(saved)}\n`, { mode: 0o600 });
     } catch {
       // Its log is what matters; without this file only a later session does not know the worker.
     }
   }
 
-  /** The workers that are kept, by when they last began. None is "working": they are of a swarm that is over. */
-  load(): Saved[] {
-    let files: string[];
-    try {
-      files = fs.readdirSync(this.dir).filter((f) => /^w-.+\.json$/.test(f));
-    } catch {
-      return [];
-    }
-    return files
-      .sort()
-      .flatMap((f) => this.read(f) ?? [])
-      .sort((a, b) => a.began - b.began);
+  /**
+   * Those of the workers `started` that are kept, in that order; files of others are left alone. None is "working": they
+   * are of a swarm that is over.
+   */
+  load(started: readonly string[]): Saved[] {
+    return started.flatMap((name) => this.read(name) ?? []);
   }
 
   /** A damaged file hides that worker; its log stays on disk. */
-  private read(f: string): Saved | undefined {
+  private read(name: string): Saved | undefined {
     try {
-      const s = JSON.parse(fs.readFileSync(path.join(this.dir, f), "utf8")) as Saved;
-      if (!WORKER_NAME.test(s.name) || f !== `w-${s.name}.json` || !this.has(s.name)) return undefined;
+      if (!WORKER_NAME.test(name) || !this.has(name)) return undefined;
+      const s = JSON.parse(fs.readFileSync(this.file(name, "json"), "utf8")) as Saved;
+      if (s.name !== name) return undefined;
       const usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
       for (const k of Object.keys(usage) as (keyof Usage)[]) usage[k] = Number(s.usage?.[k]) || 0;
+      const tasks = Number(s.tasks) || 0;
+      const title = typeof s.title === "string" ? label(s.title) : "";
       return {
-        name: s.name,
-        role: String(s.role),
+        name,
+        role: label(String(s.role)),
         ...(typeof s.roleFile === "string" ? { roleFile: s.roleFile } : {}),
-        ...(typeof s.title === "string" ? { title: s.title } : {}),
-        state: s.state === "failed" || s.state === "done" ? s.state : s.state === "working" && this.finished(s.name) ? "done" : "stopped",
+        ...(title ? { title } : {}),
+        state: s.state === "failed" || s.state === "done" ? s.state : s.state === "working" && this.finished(name, tasks) ? "done" : "stopped",
         began: Number(s.began) || 0,
         // One whose end nobody noted: when it last saved.
-        ended: Number(s.ended) || Math.round(fs.statSync(this.file(s.name, "jsonl")).mtimeMs),
-        tasks: Number(s.tasks) || 0,
+        ended: Number(s.ended) || Math.round(fs.statSync(this.file(name, "jsonl")).mtimeMs),
+        tasks,
+        ...(Number(s.reported) ? { reported: Number(s.reported) } : {}),
         turns: Number(s.turns) || 0,
         usage,
       };
@@ -112,9 +121,9 @@ export class WorkerFiles {
   }
 
   /** "working" on disk: pure itself ended without a word, and the worker with it, if it had not just finished. */
-  private finished(name: string): boolean {
+  private finished(name: string, tasks: number): boolean {
     try {
-      return finished(this.log(name));
+      return finished(this.log(name).log, tasks);
     } catch {
       return false;
     }

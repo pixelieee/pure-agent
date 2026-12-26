@@ -2,7 +2,9 @@
 // opened again, and stepping in with one of them.
 import { replay } from "../session/store.js";
 import type { Swarm } from "../session/swarm.js";
+import { startedWorkers } from "../session/swarm-earlier.js";
 import { WorkerFiles, type WorkerInfo } from "../session/swarm-files.js";
+import { swarmFolder } from "../session/swarm-mode.js";
 import type { ModeContext } from "./context.js";
 import { summarizeInput } from "./render.js";
 import { required, type RpcRequest } from "./rpc-message.js";
@@ -21,8 +23,11 @@ const workerLine = (swarm: Swarm, name: string) => ({ type: "worker", ...row(swa
 /** The conversation's workers and their files; those of an earlier swarm are there while swarm mode is off too. */
 function kept({ session }: ModeContext): { workers: WorkerInfo[]; files?: WorkerFiles } {
   if (session.swarm) return { workers: session.swarm.list(), files: session.swarm.files };
-  const files = session.swarmDir === undefined ? undefined : new WorkerFiles(session.swarmDir);
-  return { workers: files?.load() ?? [], files };
+  const dir = swarmFolder(session);
+  const files = dir === undefined ? undefined : new WorkerFiles(dir);
+  const saved = files?.load(startedWorkers(session.agent.log)) ?? [];
+  // Without what only the swarm needs of them.
+  return { workers: saved.map(({ roleFile: _file, reported: _reported, ...w }) => w), files };
 }
 
 export const WORKER_REQUESTS: Record<string, RpcRequest> = {
@@ -34,7 +39,7 @@ export const WORKER_REQUESTS: Record<string, RpcRequest> = {
       const name = required(msg, "name");
       const { workers, files } = kept(ctx);
       if (!files || !workers.some((w) => w.name === name)) throw new Error(`this conversation has no worker ${name}`);
-      const log = files.has(name) ? files.log(name) : []; // it has only just started
+      const log = files.has(name) ? files.log(name).log : []; // it has only just started
       return { type: "worker_opened", name, events: replay(log, Infinity, true) };
     },
   },
