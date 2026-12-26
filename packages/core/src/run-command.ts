@@ -145,7 +145,9 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
     const onAbort = () => stop("interrupted");
     signal?.addEventListener("abort", onAbort, { once: true });
     // The timeout is for the command. When that has ended in time, what it left in the background goes on.
-    if (timeoutMs) timers.push(setTimeout(() => (exited ? leave() : stop("timeout")), timeoutMs));
+    // It may have ended just now, so what is in the pipes is read first.
+    const onTimeout = () => (exited ? void timers.push(setTimeout(leave, LAST_WORDS_MS)) : stop("timeout"));
+    if (timeoutMs) timers.push(setTimeout(onTimeout, timeoutMs));
 
     child.on("exit", () => {
       exited = true;
