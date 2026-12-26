@@ -456,6 +456,32 @@ describe("McpHub.replace", () => {
     assert.deepEqual(steps.slice(0, 2), ["closed", "start"]);
   });
 
+  test("nor when it is replaced again before the first one has ended", async (t) => {
+    const hub = hubOf({ fx: server() });
+    await hub.start();
+    const steps = [];
+    let end;
+    const mayEnd = new Promise((resolve) => (end = resolve));
+    const { start, close } = StdioClientTransport.prototype;
+    t.mock.method(StdioClientTransport.prototype, "start", async function () {
+      steps.push("start");
+      await start.call(this);
+    });
+    t.mock.method(StdioClientTransport.prototype, "close", async function () {
+      await mayEnd;
+      await close.call(this);
+      steps.push("closed");
+    });
+    hub.replace({ fx: server({ env: { A: "1" } }) });
+    hub.replace({ fx: server({ env: { A: "2" } }) });
+    for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+    assert.deepEqual(steps, []);
+    end();
+    await hub.ready(60_000);
+    assert.deepEqual(steps.slice(0, 2), ["closed", "start"]);
+    assert.equal(hub.status()[0].state, "ready");
+  });
+
   test("a declared tool is not the tool of the server that comes in its place, which has rights of its own", async () => {
     const hub = hubOf({ fx: server({ exposure: "direct", autoApprove: "all" }) });
     await hub.start();
