@@ -468,6 +468,34 @@ describe("cli with other providers", () => {
     }
   });
 
+  test("pure does not start with a key that may be for a URL saved without one, whichever provider it would use", async () => {
+    const stub = await stubServer(() => ({ status: 401, body: {} }));
+    const home = tmp();
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ OPENAI_BASE_URL: stub.url }));
+    const own = { PURE_HOME: home, OPENAI_API_KEY: "gateway-test" };
+    const other = { ANTHROPIC_API_KEY: "other-test", ANTHROPIC_BASE_URL: stub.url };
+    const start = (model, extra) => run(["-j", "-C", tmp(), ...model, "hi"], { ...own, ...extra });
+    try {
+      // Nor does it turn to the other provider's key: that would send the task to another company.
+      const stopped = await Promise.all([start(["-m", "openai/m"]), start([], other)]);
+      assert.deepEqual(stub.requests, []);
+      for (const r of stopped) {
+        assert.equal(r.code, 2);
+        assert.match(r.err, /^pure: can't tell which endpoint OPENAI_API_KEY in your environment is for/);
+        assert.doesNotMatch(r.err, /gateway-test|other-test|127\.0\.0\.1|localhost/);
+      }
+      // A swarm worker takes the key its lead gave it. With nothing to do, it ends without a request.
+      const [worker] = await Promise.all([
+        run(["--rpc", "--worker", "-C", tmp(), "-m", "openai/m"], own),
+        start(["-m", "openai/m"], { OPENAI_BASE_URL: stub.url }),
+      ]);
+      assert.equal(worker.code, 0);
+      assert.deepEqual([...new Set(stub.requests.map((r) => r.headers.authorization))], ["Bearer gateway-test"]);
+    } finally {
+      await stub.close();
+    }
+  });
+
   test("-m openai-compatible/<id> sends a Chat Completions request to OPENAI_BASE_URL with OPENAI_API_KEY", async () => {
     const chunk = (d, extra = {}) => ({
       id: "c",

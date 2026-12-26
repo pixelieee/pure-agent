@@ -886,6 +886,81 @@ describe("automatic compaction", () => {
       ["refill"],
     );
   });
+
+  test("reset() clears cached context usage so a tiny post-reset prompt keeps its output cap", async () => {
+    const f = fake(() => say("ok"));
+    const agent = new Agent({ provider: f.provider, tools: [], system: "s", compaction: { contextWindow: 100_000, auto: false } });
+    await agent.run("x".repeat(400_000));
+    assert.equal(f.requests[0].maxTokens, 1_024);
+    agent.reset();
+    await agent.run("hi");
+    assert.equal(f.requests[1].maxTokens, 64_000);
+  });
+
+  test("reset() clears cached context usage so a tiny post-reset prompt does not trigger auto-compaction", async () => {
+    const f = fake(() => say("ok"));
+    const agent = new Agent({
+      provider: f.provider,
+      tools: [],
+      system: "s",
+      log: [{ type: "user", content: "x".repeat(120_000) }],
+      compaction: { contextWindow: 40_000 },
+    });
+    assert.ok(agent.contextUsage().tokens > agent.contextUsage().threshold);
+    agent.reset();
+    await agent.run("hi");
+    assert.equal(agent.log.filter((e) => e.type === "compaction").length, 0);
+  });
+
+  test("reset() clears the automatic compaction failure breaker for the next conversation", async () => {
+    let fail = true;
+    let turn = 0;
+    const f = fake((req) => {
+      if (isSummaryRequest(req)) return fail ? say("") : summary("SUMMARY");
+      turn++;
+      if (fail) return turn < 4 ? sized(30_000, call(`t${turn}`, "big")) : say("done");
+      if (turn === 1) return sized(100, call("n1", "big"));
+      if (turn === 2) return sized(30_000, call("n2", "small"));
+      return say("done");
+    });
+    const agent = new Agent({ provider: f.provider, tools: [small, big], compaction: { contextWindow: 40_000, keepTokens: 200 } });
+    await agent.run("go");
+    assert.equal(agent.log.filter((e) => e.type === "compaction" && !e.ok).length, 3);
+    agent.reset();
+    fail = false;
+    turn = 0;
+    await agent.run("fresh");
+    assert.equal(agent.log.filter((e) => e.type === "compaction" && e.ok && e.trigger === "auto").length, 1);
+  });
+
+  test("reset() clears rapid auto-compaction history so the next conversation is not paused on its first compaction", async () => {
+    let phase = 1;
+    let turn = 0;
+    const f = fake((req) => {
+      if (isSummaryRequest(req)) return summary("SUMMARY");
+      turn++;
+      if (phase === 1) {
+        if (turn === 1) return sized(100, call("t1", "big"));
+        if (turn <= 4) return sized(30_000, call(`t${turn}`, "big"));
+        return say("done");
+      }
+      if (turn === 1) return sized(100, call("n1", "big"));
+      if (turn === 2) return sized(30_000, call("n2", "small"));
+      return say("done");
+    });
+    const agent = new Agent({ provider: f.provider, tools: [big, small], compaction: { contextWindow: 40_000, keepTokens: 200 } });
+    const firstEvents = [];
+    await agent.run("go", { onEvent: (e) => firstEvents.push(e.event) });
+    assert.equal(agent.log.filter((e) => e.type === "compaction" && e.ok).length, 3);
+    assert.equal(firstEvents.filter((e) => e.type === "compaction_paused").length, 0);
+    agent.reset();
+    phase = 2;
+    turn = 0;
+    const nextEvents = [];
+    await agent.run("fresh", { onEvent: (e) => nextEvents.push(e.event) });
+    assert.equal(agent.log.filter((e) => e.type === "compaction" && e.ok).length, 1);
+    assert.equal(nextEvents.filter((e) => e.type === "compaction_paused").length, 0);
+  });
 });
 
 describe("thinking across a compaction", () => {
