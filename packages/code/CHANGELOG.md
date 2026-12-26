@@ -52,6 +52,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- With no provider set up, the error of a task also says how to use another one than Anthropic.
 - `/hooks` and `/mcp` show all of what waits for approval: the whole command, URL and arguments, and every other field,
   with characters that show nothing written out.
   `/hooks approve` and `/mcp approve` approve what was listed, and nothing when something was not, or has changed since.
@@ -91,6 +92,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.
+- A saved provider that can't be used, as its key is not set or its name is unknown, is said so at the start. `/status` says
+  `settings` when the saved provider was chosen, not `PURE_PROVIDER`.
+- One bad entry in `providers` no longer takes the others with it, and the warning says what is wrong with it.
 - An `mcp.json` that is not valid JSON is reported with the line and column of the problem, by `/mcp` also when there is no
   other file. A byte order mark in one is no error.
 - `/mcp reconnect` starts a server that was approved in another `pure` after this one started.

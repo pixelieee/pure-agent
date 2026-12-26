@@ -59,17 +59,19 @@ const PROVIDER_FIELDS: Record<string, (v: unknown) => boolean> = {
 };
 /** An object from a JSON file, not a list. */
 export const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-const validProviders = (v: unknown): boolean =>
-  isObject(v) &&
-  Object.entries(v).every(
-    ([name, p]) =>
-      /^[\w-]+$/.test(name) &&
-      !isBuiltin(name) &&
-      isObject(p) &&
-      p.api !== undefined &&
-      p.baseURL !== undefined &&
-      Object.entries(p).every(([k, x]) => Object.hasOwn(PROVIDER_FIELDS, k) && PROVIDER_FIELDS[k]!(x)),
-  );
+/** What is wrong with one of the user's own providers; undefined when nothing is. Never says a value: it may be a key. */
+function providerProblem(name: string, p: unknown): string | undefined {
+  if (!/^[\w-]+$/.test(name)) return "a name has letters, digits, _ and - only";
+  if (isBuiltin(name)) return "the name of a built-in provider";
+  if (!isObject(p)) return "expected an object";
+  for (const [k, x] of Object.entries(p)) {
+    if (!Object.hasOwn(PROVIDER_FIELDS, k)) return `unknown field "${k}"`;
+    if (!PROVIDER_FIELDS[k]!(x)) return `bad value for "${k}"`;
+  }
+  const missing = ["api", "baseURL"].filter((k) => p[k] === undefined);
+  return missing.length ? `it needs ${missing.map((k) => `"${k}"`).join(" and ")}` : undefined;
+}
+const validProviders = (v: unknown): boolean => isObject(v) && Object.entries(v).every(([name, p]) => !providerProblem(name, p));
 
 /** The providers in a JSON text, checked as those in the settings are; undefined if it is anything else. */
 export function parseProviders(json: string): PureConfig["providers"] {
@@ -155,7 +157,14 @@ export function readConfig(file: string, warn: (msg: string) => void = () => {})
 /** The settings in a file's object; unknown or malformed fields are left out and reported through `warn`. */
 export function usable(raw: Record<string, unknown>, warn: (msg: string) => void = () => {}): PureConfig {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(raw)) {
+  for (const [k, given] of Object.entries(raw)) {
+    let v = given;
+    if (k === "providers" && isObject(v)) {
+      // One bad entry does not take the others with it.
+      const bad = new Map(Object.entries(v).map(([name, p]) => [name, providerProblem(name, p)]));
+      for (const [name, problem] of bad) if (problem) warn(`providers.${name}: ${problem}`);
+      v = Object.fromEntries(Object.entries(v).filter(([name]) => !bad.get(name)));
+    }
     const ok = Object.hasOwn(FIELDS, k) ? FIELDS[k as keyof PureConfig] : undefined;
     if (ok?.(v)) out[k] = k === "shell" ? (v as string).trim() : v;
     else warn(ok ? `bad value for "${k}"` : `unknown setting "${k}"`);

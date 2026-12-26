@@ -19,7 +19,7 @@ The first of these that is set decides:
 2. A provider prefix on `-m`: `-m openai/gpt-6.2-sol`, `-m deepseek/deepseek-chat` (a provider of your own).
 3. `PURE_PROVIDER`.
 4. The provider saved in `~/.pure/config.json` or `.pure/config.json` (`/model` and the first-run setup
-   write it). A saved `openai` or `openai-compatible` counts only while that provider's key is set.
+   write it). It counts only while that provider exists and its key is set; else pure says at the start why it is not used.
 5. A provider prefix on `PURE_MODEL`.
 6. The credentials that are set: Anthropic's, else `OPENAI_API_KEY`.
 7. `anthropic`, which then reports the missing credentials.
@@ -193,8 +193,8 @@ front of Anthropic, gets the full request; if it answers 400 about an unknown fi
 | Error | What it means |
 |---|---|
 | `... 401` or `403` `— check OPENAI_API_KEY` (or the provider's `keyEnv`) | The key was rejected |
-| `authentication failed at <host> — ...` | Anthropic credentials were rejected; the host is named so a wrong `ANTHROPIC_BASE_URL` is easy to spot |
-| `cannot reach <host> ...` | No connection to the Anthropic endpoint |
+| `authentication failed at <host> — ...` | Anthropic credentials were rejected; the host is named so a wrong `ANTHROPIC_BASE_URL` is easy to spot. For your own provider with `"api": "anthropic"` it names the provider and its `keyEnv` |
+| `cannot reach <host> ...` | No connection to the Anthropic endpoint, or to your own provider |
 | `... — /model lists the models` | The model id does not exist on this provider |
 | `the conversation no longer fits <model>'s context window — /new starts over` | The conversation outgrew the model |
 | `no answer (nothing for 60 s)` | The request got no response, after the retries; check the network or proxy |

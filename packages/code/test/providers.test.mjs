@@ -10,6 +10,8 @@ import { stubServer } from "../../../test/helpers.mjs";
 import { loadCredentials } from "../dist/config/credentials.js";
 import { readConfig, userConfigFile } from "../dist/config/settings.js";
 import { providerKeyEnv } from "../dist/config/configure-provider.js";
+import { startProvider, whyNotSaved } from "../dist/config/providers.js";
+import { describeError } from "../dist/modes/errors.js";
 import { applySessionModel } from "../dist/modes/interactive/index.js";
 import { applyProviderSetup } from "../dist/session/setup-provider.js";
 
@@ -162,6 +164,50 @@ describe("custom providers", () => {
     assert.throws(() => selectProvider({ provider: "nope" }, {}, false, providers), /one of anthropic, .*local, corp, relay/);
     // Credentials alone never pick a custom provider.
     assert.equal(selectProvider({}, { CORP_KEY: "k" }, false, providers).provider, "anthropic");
+  });
+
+  test("a saved provider: the settings are named as the reason, and one that does not count says why", () => {
+    const start = (config, env = {}) => startProvider({}, env, { providers, ...config }, false);
+    const { why, setting } = start({ provider: "local" });
+    assert.deepEqual([why, setting], ["settings", "provider"]);
+    assert.deepEqual(start({ model: "local/qwen3" }).setting, "model");
+    assert.equal(start({ provider: "local" }, { PURE_PROVIDER: "local" }).why, "PURE_PROVIDER");
+    const reason = (provider, env = {}) => whyNotSaved({ providers, provider }, env);
+    assert.equal(reason("corp"), 'the saved provider "corp" is not used: CORP_KEY is not set');
+    assert.equal(reason("corp", { CORP_KEY: "k" }), undefined);
+    assert.equal(reason("openai"), 'the saved provider "openai" is not used: OPENAI_API_KEY is not set');
+    assert.match(reason("lcoal"), /"lcoal" is not used: it is none of anthropic, .*local, corp, relay$/);
+    assert.equal(reason(undefined), undefined);
+  });
+
+  test("an error of one with the Messages API names it and its key variable, not Anthropic's", async () => {
+    let reply;
+    const stub = await stubServer(() => reply);
+    const at = { relay: { ...providers.relay, baseURL: stub.url }, open: { api: "anthropic", baseURL: stub.url } };
+    const errorOf = async (name) => {
+      const ctx = { session: { providers: at, providerName: name, model: "m" }, interactive: false, credentials: "ANTHROPIC_API_KEY", compat: false };
+      try {
+        await createProvider(name, { RELAY_KEY: "k" }, at).client.messages.create({ model: "m", max_tokens: 1, messages: [] }, { maxRetries: 0 });
+      } catch (err) {
+        return describeError(ctx, err);
+      }
+    };
+    reply = { status: 401, error: "invalid key" };
+    assert.equal(await errorOf("relay"), "authentication failed at the relay provider — check RELAY_KEY");
+    assert.equal(await errorOf("open"), "authentication failed at the open provider — it has no keyEnv in config.json");
+    reply = { status: 400, error: "thinking: Extra inputs are not permitted" };
+    assert.match(await errorOf("relay"), /^API error 400 from the relay provider: (?!.*--compat)/);
+    await stub.close();
+    assert.match(await errorOf("relay"), /^cannot reach the relay provider \(.*\) — check its baseURL in config\.json and the network$/);
+  });
+
+  test("with nothing set up, the error names the ways to another provider too", async () => {
+    const r = await run(["-j", "-C", tmp(), "hi"], { ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "" });
+    const { message } = r.events.find((e) => (e.event ?? e).type === "error")?.event ?? r.events.find((e) => e.type === "error");
+    assert.match(
+      message,
+      /^no credentials for api\.anthropic\.com — set ANTHROPIC_API_KEY .*; for another provider, set OPENAI_API_KEY or run `pure`/,
+    );
   });
 
   test("speak the API they name, with the key from their variable; the endpoint is never shown", () => {

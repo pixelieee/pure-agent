@@ -18,8 +18,10 @@ export interface Selection {
   provider: ProviderName;
   /** Undefined only for openai-compatible without -m. */
   model?: string;
-  /** Why this provider: "--provider", "-m openai/…", "PURE_PROVIDER", "OPENAI_API_KEY", ... */
+  /** Why this provider: "--provider", "-m openai/…", "PURE_PROVIDER", "OPENAI_API_KEY", "settings", ... */
   why: string;
+  /** The setting that gave the provider, when a settings file did: its own, or a prefix on the saved model. */
+  setting?: "provider" | "model";
   /** The variable that gave the model; absent when a flag did, or nothing. */
   modelFrom?: "PURE_MODEL" | "ANTHROPIC_MODEL";
 }
@@ -76,16 +78,29 @@ export function savedDefault({ provider, model, providers }: PureConfig, env: En
   return provider && (!isProvider(provider, providers) || !hasKey(provider, env, providers)) ? {} : { provider, model };
 }
 
+/** Why the saved provider does not count now, in words for the user; undefined when it does, or when none is saved. */
+export function whyNotSaved(config: PureConfig, env: Env): string | undefined {
+  const { provider, providers } = config;
+  if (!provider || savedDefault(config, env).provider) return undefined;
+  const why = isProvider(provider, providers)
+    ? `${providers?.[provider]?.keyEnv ?? "OPENAI_API_KEY"} is not set`
+    : `it is none of ${providerNames(providers).join(", ")}`;
+  return `the saved provider "${provider}" is not used: ${why}`;
+}
+
 /** What pure starts with: selectProvider with the settings below PURE_PROVIDER and PURE_MODEL, which they rank as. */
 export function startProvider(flags: { provider?: string; model?: string }, env: Env, config: PureConfig, anthropicCredentials: boolean): Selection {
   const { provider, model } = savedDefault(config, env);
   const saved = { PURE_PROVIDER: provider, PURE_MODEL: model && (provider ? `${provider}/${model}` : model) };
-  return selectProvider(
+  const sel = selectProvider(
     flags,
     { ...env, PURE_PROVIDER: env.PURE_PROVIDER || saved.PURE_PROVIDER, PURE_MODEL: env.PURE_MODEL || saved.PURE_MODEL },
     anthropicCredentials,
     config.providers,
   );
+  if (sel.why === "PURE_PROVIDER" && !env.PURE_PROVIDER) return { ...sel, why: "settings", setting: "provider" };
+  if (sel.why.startsWith("PURE_MODEL") && !env.PURE_MODEL) return { ...sel, why: "the saved model", setting: "model" };
+  return sel;
 }
 
 /** A provider's model when none is given: the built-in default, or the one its settings name. */

@@ -127,7 +127,7 @@ function settingsOf(ctx: ModeContext) {
             : sel.why.startsWith("PURE_MODEL") && env.PURE_MODEL
               ? row("provider", sel.provider, "PURE_MODEL")
               : // Named by the saved model, as `openai/…`, or by nothing.
-                { ...byDefault("provider", sel.provider), ...(sel.why.startsWith("PURE_MODEL") ? { source: row("model", id).source } : {}) },
+                { ...byDefault("provider", sel.provider), ...(sel.setting === "model" ? { source: row("model", id).source } : {}) },
         model: sel.modelFrom ? row("model", id, variable) : byDefault("model", id),
       };
     } catch {

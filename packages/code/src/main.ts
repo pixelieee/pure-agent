@@ -35,6 +35,7 @@ import { checklistTool } from "./session/checklist.js";
 import { pureHome } from "./config/paths.js";
 import { loadConfig, parseProviders } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
+import { whyNotSaved } from "./config/providers.js";
 import { startEffort, startGuard, startModel } from "./session/start.js";
 import { Approvals, isBash } from "./modes/approvals.js";
 import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
@@ -179,9 +180,13 @@ const credentials = await credentialSource();
 const {
   provider: providerName,
   why: providerWhy,
+  setting: providerSetting,
   model,
   client: provider,
 } = check(() => startModel({ provider: opt.provider, model: opt.model }, env, config, credentials !== null));
+// Said when something else was chosen for want of it, not when a flag or a variable did.
+const notSaved = /^(-|PURE_)/.test(providerWhy) || providerSetting ? undefined : whyNotSaved(config, env);
+if (notSaved) warn(notSaved);
 // Compatible mode is an Anthropic-protocol setting: other providers ignore it.
 const compatWhy = providerName === "anthropic" ? compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) : null;
 const compat = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) !== null;

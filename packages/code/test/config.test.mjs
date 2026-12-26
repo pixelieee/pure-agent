@@ -80,8 +80,14 @@ describe("config files", () => {
     ]) {
       write(userConfigFile(home), { providers: bad });
       const w = [];
-      assert.equal(readConfig(userConfigFile(home), (m) => w.push(m)).providers, undefined, JSON.stringify(bad));
-      assert.match(w.join(""), /bad value for "providers"/);
+      assert.deepEqual(readConfig(userConfigFile(home), (m) => w.push(m)).providers, {}, JSON.stringify(bad));
+      assert.match(
+        w.join(""),
+        /: providers\.\w+: (the name of a built-in|unknown field "apiKey"|bad value for "(api|baseURL)"|it needs "baseURL").*, ignored$/,
+      );
+      assert.doesNotMatch(w.join(""), /sk-|x\.test/);
+      write(userConfigFile(home), { providers: { ...bad, ...good } });
+      assert.deepEqual(readConfig(userConfigFile(home)).providers, good, "the others stay");
     }
   });
 
