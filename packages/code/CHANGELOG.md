@@ -8,6 +8,13 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `--rpc` clients can approve a call for good, as "Yes, always" in the TUI does: `approve` takes `always`, and
+  `approval_request` says what it would cover.
+- `--rpc`: a mode that is `set` also decides about the calls that wait for an answer.
+- "Yes, always" also answers the other calls that wait and are covered, such as those of a swarm's workers. For a
+  command with an option right after the program (`git -C dir status`) it allows only that command, no longer every `git`.
+- `--rpc` clients can have the model give a conversation a short name, in place of its first prompt: `name`. It is asked only
+  then, and never replaces a name that was given.
 - `--rpc` clients can write to a swarm's worker or stop it: `steer_worker`, `stop_worker`.
 - `--rpc` clients can turn swarm mode on and off with `set` (`swarm`), and `state` says whether it is on.
 - `subagent_start` events have the `role` of the sub-agent or worker.
@@ -35,6 +42,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- In `--json`, `--rpc` and hooks the tool calls of a sub-agent have ids of their own (`#2#call_1_0`). Those of a swarm's
+  worker have them in `--json` and `--rpc` (`docs#1#call_1_0`); take the worker's name from `agent`.
 - `/provider`, the `/model` picker and `/status` say which API format each provider speaks (OpenAI Chat Completions,
   OpenAI Responses, Anthropic Messages). `/provider` adds an endpoint by picking its format first, asks it
   for its models to pick the default one from (it had to be typed), and lists `openai`
@@ -48,6 +57,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
+  it waits.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
 - The effort sent is the one shown: after a switch to a model that does not take the current level, its nearest level was
   shown but the old one was sent. Swarm workers get it too.

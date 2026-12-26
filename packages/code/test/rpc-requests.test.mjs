@@ -1,4 +1,4 @@
-// The requests of `pure --rpc` (modes/rpc-requests.ts): state, set, models, sessions, open, rename, reset, and `req`.
+// The requests of `pure --rpc` (modes/rpc-requests.ts): state, set, models, sessions, open, rename, name, reset, and `req`.
 // setup and providers are in rpc-setup.test.mjs; aside, pictures and the checklist in rpc-messages.test.mjs.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -275,7 +275,7 @@ describe("--rpc requests", () => {
       const from = c.seen.length;
       c.send({ type: "prompt", content: "go" });
       const first = await c.event("approval_request", "tool_result");
-      if (first.type === "approval_request") c.send({ type: "approve", id: "t1", allow: false });
+      if (first.type === "approval_request") c.send({ type: "approve", id: first.id, allow: false });
       await c.event("done");
       const result = c.seen.slice(from).find((l) => l.event?.type === "tool_result").event;
       return { asked: first.type === "approval_request", reason: first.reason, result };
@@ -332,7 +332,7 @@ describe("--rpc requests", () => {
     await c.close();
   });
 
-  test("modes: a change during a task counts from its next call; yolo is not offered", async () => {
+  test("modes: a change during a task counts for the call that waits and those after it; yolo is not offered", async () => {
     const cwd = tmp();
     const write = (id) => ({ tool: { id, name: "write", input: { path: `${id}.txt`, content: id } } });
     let n = 0;
@@ -344,10 +344,9 @@ describe("--rpc requests", () => {
     assert.equal((await c.ask({ type: "set", mode: "auto", effort: "low" })).message, "busy");
     assert.equal((await c.ask({ type: "state" })).mode, "ask", "a refused set changes nothing");
     assert.equal((await c.ask({ type: "set", mode: "accept-edits" })).running, true);
-    c.send({ type: "approve", id: "t1", allow: false }); // it had asked already
     await c.event("done");
     assert.equal(c.seen.filter((l) => l.event?.type === "approval_request").length, 1);
-    assert.deepEqual([fs.existsSync(path.join(cwd, "t1.txt")), fs.existsSync(path.join(cwd, "t2.txt"))], [false, true]);
+    assert.deepEqual([fs.existsSync(path.join(cwd, "t1.txt")), fs.existsSync(path.join(cwd, "t2.txt"))], [true, true]);
     await c.close();
   });
 
@@ -499,6 +498,44 @@ describe("--rpc requests", () => {
     assert.equal((await c.ask({ type: "rename", title: "never used" })).title, "never used");
     assert.equal((await c.ask({ type: "open", id: "aaaaaaaa" })).state.title, "a name");
     await c.close();
+  });
+
+  test("name: the model names a saved conversation while its task goes on, only when asked", async () => {
+    const names = [];
+    let give;
+    api.reply = (body) => {
+      if (!body.system.startsWith("You name conversations"))
+        return toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } })(body);
+      names.push(body);
+      return new Promise((ok) => (give = () => ok({ text: '"Write x.txt."' })));
+    };
+    const c = await client(["-C", tmp(), "--save"]);
+    const { session } = c.ready;
+    c.send({ type: "prompt", content: "write x" });
+    await c.event("approval_request");
+    assert.equal(names.length, 0);
+    c.send({ type: "name", req: "n" });
+    // The other lines are read meanwhile.
+    while (!give) assert.equal((await c.ask({ type: "state" })).title, "write x");
+    give();
+    assert.deepEqual(await c.until((l) => l.req === "n"), { type: "name", session, title: "Write x.txt", req: "n" });
+    assert.deepEqual(names[0].messages, [{ role: "user", content: '{"message":"write x"}' }]);
+    c.send({ type: "approve", id: "t1", allow: false });
+    await c.event("done");
+    const { title, stats } = await c.ask({ type: "state" });
+    assert.deepEqual([title, stats.turns], ["Write x.txt", 2]);
+    assert.equal((await c.ask({ type: "name" })).title, "Write x.txt");
+    assert.equal(names.length, 1);
+    await c.close();
+  });
+
+  test("name: refused for a conversation that is not saved, and without a provider", async () => {
+    const c = await client(["-C", tmp()]);
+    assert.match((await c.ask({ type: "name" })).message, /not a saved session/);
+    await c.close();
+    const none = await client(["-C", tmp()], { ANTHROPIC_API_KEY: "" });
+    assert.equal((await none.ask({ type: "name" })).message, "no provider is set up");
+    await none.close();
   });
 
   test("reset: silent without a req, the new state with one", async () => {

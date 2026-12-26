@@ -15,9 +15,9 @@ import { readLog } from "./saved-log.js";
 export interface SessionMeta {
   id: string;
   cwd: string;
-  /** The first prompt with text, on one line; or the name /rename gave it. */
+  /** The first prompt with text, on one line; or the name it was given. */
   title: string;
-  /** The title was set by /rename: saving keeps it instead of the first prompt. */
+  /** The title was set by /rename, or by `name` of --rpc: saving keeps it instead of the first prompt. */
   named?: boolean;
   model: string;
   created: number;
