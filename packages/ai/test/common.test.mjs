@@ -1,7 +1,7 @@
 // Generated tool call IDs follow both the visible history and the caller's turn count.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { callId, toMessage } from "../dist/providers/common.js";
+import { brokenArguments, callId, parseArgs, toMessage } from "../dist/providers/common.js";
 
 const draft = {
   model: "fake",
@@ -44,4 +44,17 @@ test("invalid turn numbers and unrelated IDs do not affect generated IDs (#145)"
     tool_use_id,
   }));
   assert.equal(callId([{ role: "user", content }], 0), "call_1_0");
+});
+
+test("brokenArguments tells arguments that were not JSON from an input that has such a field", () => {
+  assert.match(brokenArguments(parseArgs('{"path":"a')), /JSON/);
+  for (const input of [
+    parseArgs('{"path":"a"}'),
+    parseArgs(""),
+    { invalid_json_arguments: "{}" },
+    { invalid_json_arguments: "{", path: "a" },
+    null,
+    undefined,
+  ])
+    assert.equal(brokenArguments(input), undefined);
 });

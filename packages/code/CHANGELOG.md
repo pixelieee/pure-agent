@@ -149,6 +149,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.
+- Saving a key replaces `credentials.json` as a whole: when pure is killed meanwhile, the old file is still there, and a key
+  that another pure saves at the same time is kept.
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
 - `write` keeps the CRLF line endings of the file it replaces.
@@ -222,8 +224,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   `/etc` (`/private/etc`), a usr-merged Linux's `/bin`, `/sbin` and `/lib`, and a home or Windows folder reached
   through a symlink, junction or 8.3 short name. On Windows, `SystemRoot` and `windir` are read in any case, and
   an empty one is skipped (#203).
-- Saving a key replaces `credentials.json` as a whole: when pure is killed meanwhile, the old file is still there, and a key
-  that another pure saves at the same time is kept.
+- A model that sends broken JSON in a tool call is told so, instead of that a field is missing which it did send.
 - The token counts in `/status` and in the `stats` of `--rpc` include compactions and sub-agents, which cost tokens as well.
 
 ## [0.1.0] - 2026-12-17
