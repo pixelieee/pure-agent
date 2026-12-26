@@ -3,10 +3,11 @@
 // was shown by its hash, and is refused when that has changed.
 import { pureHome } from "../config/paths.js";
 import { enableSkill } from "../config/skills.js";
+import { readUserInstructions, saveUserInstructions } from "../config/user-instructions.js";
 import type { ModeContext } from "./context.js";
 import { canLoadSkills, hookRow, reloadSkills } from "./extensions.js";
 import { MCP_REQUESTS } from "./rpc-mcp.js";
-import { idsOf, required, type RpcRequest } from "./rpc-message.js";
+import { idsOf, required, type RpcRequest, versionFrom } from "./rpc-message.js";
 
 /** The `instructions` line: the files as the next task will have them, without their text. */
 async function instructionsOf({ session }: ModeContext) {
@@ -42,6 +43,17 @@ const hooksOf = (ctx: ModeContext) => ({ type: "hooks", hooks: ctx.hooks.defs.ma
 export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
   ...MCP_REQUESTS,
   instructions: { run: instructionsOf },
+
+  user_instructions: { run: () => ({ type: "user_instructions", ...readUserInstructions(pureHome()) }) },
+
+  save_user_instructions: {
+    run(_ctx, msg) {
+      const version = versionFrom(msg);
+      if (typeof msg.text !== "string" || version === undefined)
+        throw new Error('save_user_instructions needs a string "text", and the "version" that user_instructions gave');
+      return { type: "user_instructions", ...saveUserInstructions(pureHome(), msg.text, version) };
+    },
+  },
 
   skills: {
     run(ctx, msg) {
