@@ -141,9 +141,9 @@ Custom providers with `api: "responses"` list every model ID their `/models` end
   |---|---|
   | The connection dropped | Up to 10 times, about 40 seconds in all |
   | No response in time (see Stalls) | Twice |
-  | A 408, 409, 429 or 5xx response | Up to 3 times, after the time `Retry-After` asks for, if any. Over a minute is not waited for, and a spent quota is not retried |
+  | A 408, 409, 429 or 5xx response | Up to 10 times, after the time `Retry-After` asks for, if any. Over a minute is not waited for, and a spent quota is not retried |
   | The host refused the connection or was not found | Up to 3 times |
-  | The stream broke off | Up to 10 times |
+  | The stream broke off, or reported that the server is busy or failed | Up to 10 times |
   | The stream stalled | Twice |
 
   The retries before and after a response has started count together, so one lasting failure is not retried twice over.
