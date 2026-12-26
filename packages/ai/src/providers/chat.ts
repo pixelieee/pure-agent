@@ -4,8 +4,8 @@ import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provid
 import type { ImageBlock, ModelMessage } from "../types.js";
 import { familyOf } from "../models/index.js";
 import { imageLead, ownThinking, resultImages, resultTextWithImages, toMessage, turnStart, type Draft } from "./common.js";
-import { overflowOf, ProviderError } from "./errors.js";
-import { events, forList, json, promptCacheKey, send, warm, type HttpOptions } from "./http.js";
+import { ProviderError } from "./errors.js";
+import { endpointError, events, forList, json, promptCacheKey, send, warm, type HttpOptions } from "./http.js";
 
 /** A model as `GET /models` lists it; providers add fields beyond OpenAI's `id`. */
 interface ListedModel {
@@ -146,12 +146,7 @@ export class ChatProvider implements Provider {
       const chunk = json<Chunk>(this.http, ev.data);
       if (chunk.error) {
         const e = typeof chunk.error === "string" ? { message: chunk.error } : chunk.error;
-        const code = e.code ?? e.type;
-        const message = e.message || "the stream reported an error";
-        throw (
-          overflowOf(this.name, undefined, message, code === undefined ? undefined : String(code)) ??
-          new ProviderError(this.name, message, code === undefined ? {} : { code: String(code) })
-        );
+        throw endpointError(this.http, e.message || "the stream reported an error", { code: e.code ?? e.type });
       }
       d.id ??= chunk.id;
       if (chunk.model) d.model = chunk.model;
@@ -199,7 +194,7 @@ export class ChatProvider implements Provider {
 
   async listModels(signal: AbortSignal = new AbortController().signal): Promise<ModelInfo[]> {
     const res = await send(forList(this.http), "/models", { method: "GET" }, { signal, emit: () => {} });
-    const body = (await res.json()) as { data?: ListedModel[] };
+    const body = json<{ data?: ListedModel[] }>(this.http, await res.text(), "model list");
     return (body.data ?? []).map((m) => ({
       id: String(m.id),
       provider: this.name,
