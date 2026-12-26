@@ -92,6 +92,10 @@ When several hooks match, the ones that can refuse (`UserPromptSubmit`, `PreTool
 time in the order of the files and the lists, each on the input as rewritten so far; the first refusal
 ends the chain. The others run at the same time.
 
+Once you interrupt a task, no hook starts any more, except `SessionEnd` when the session ends. So a `PostToolUse`
+formatter does not run for a call that was still going when you interrupted. A hook that is already running is stopped,
+with the programs it started.
+
 ## /hooks
 
 `/hooks` lists every hook with its file and whether it runs, waits for approval, or is only listed.
