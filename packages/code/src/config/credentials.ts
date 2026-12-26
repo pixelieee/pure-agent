@@ -23,6 +23,9 @@ export const credentialsFile = (home: string) => path.join(home, "credentials.js
 /** What the credentials file may set: the providers' keys, and *_API_KEY and *_BASE_URL variables (/provider). */
 export const SAVED = /^[A-Z][A-Z0-9_]*_(API_KEY|BASE_URL)$/;
 
+/** Whether two names are one environment variable: on Windows case does not matter. */
+export const sameVariable = (a: string, b: string): boolean => (process.platform === "win32" ? a.toUpperCase() === b.toUpperCase() : a === b);
+
 /**
  * What the credentials file holds; empty when there is no file. Any other failure throws an error that names the file
  * and never quotes it: JSON.parse's own message would show a piece of a key.

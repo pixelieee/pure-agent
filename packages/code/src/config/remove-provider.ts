@@ -1,8 +1,8 @@
 // Forgetting a provider, the opposite of configure-provider.ts: its key, and for a provider of the user's own its entry in
 // the settings, on disk and in this process. What the environment sets is not pure's to change: it stays, and is reported.
 import { isBuiltin } from "@pure-agent/ai";
-import type { ProviderContext } from "./configure-provider.js";
-import { credentialsToChange, KEY_VARS, saveCredentials, type SetupProvider } from "./credentials.js";
+import { mayBeKeyEnvOf, type ProviderContext } from "./configure-provider.js";
+import { credentialsToChange, KEY_VARS, sameVariable, saveCredentials, type SetupProvider } from "./credentials.js";
 import { isObject, saveUserConfig, userConfigToChange, type PureConfig } from "./settings.js";
 
 /** A variable of the provider that is still set, and why: the environment sets it, or another provider uses it. */
@@ -12,9 +12,9 @@ export interface Kept {
 }
 
 const same = (a: string, b: string) => a.toUpperCase() === b.toUpperCase();
-/** Whether two names are one variable: on Windows case does not matter. */
-const sameVariable = (a: string, b: string) => (process.platform === "win32" ? same(a, b) : a === b);
 const urlOf = (key: string) => key.replace(/API_KEY$/i, "BASE_URL");
+/** The variables of the built-in providers. */
+const BUILTIN = Object.values(KEY_VARS).flatMap((key) => [key, urlOf(key)]);
 
 /** The entries of a `providers` object, whatever is in it: one that pure can't use still says which key is its. */
 function entriesOf(providers: unknown): Record<string, unknown> {
@@ -42,18 +42,22 @@ export function removeProvider(name: string, { home, shell, env, providers, type
   const vars: string[] = [];
   if (isBuiltin(name)) {
     const key = KEY_VARS[name as SetupProvider];
-    const users = usersOf(key);
+    const users = [...new Set([...usersOf(key), ...usersOf(urlOf(key))])];
     if (users.length) throw new Error(`the key of ${name} is also that of ${users.join(", ")}: remove ${users.length > 1 ? "them" : "it"} first`);
     vars.push(key, urlOf(key));
-  } else
-    for (const key of new Set(keysOf(name))) {
-      const shared = Object.values(KEY_VARS).some((variable) => same(key, variable)) || usersOf(key).length > 0;
-      if (!shared) {
+  } else {
+    const isShared = (key: string) => BUILTIN.some((variable) => same(key, variable)) || usersOf(key).length > 0;
+    const saved = Object.keys(before);
+    // Also what an earlier pure left when the key moved to another variable: no entry names that any more.
+    const left = saved.filter((variable) => mayBeKeyEnvOf(name, variable) && !isShared(variable));
+    for (const key of new Set([...keysOf(name), ...left])) {
+      if (!isShared(key)) {
         vars.push(key);
         // An address saved by hand beside the key: it is only ever used with that key.
-        if (urlOf(key) !== key && Object.keys(before).some((variable) => sameVariable(variable, urlOf(key)))) vars.push(urlOf(key));
-      } else if (env[key]) kept.push({ name: key, reason: "shared" });
+        if (urlOf(key) !== key && saved.some((variable) => sameVariable(variable, urlOf(key)))) vars.push(urlOf(key));
+      } else if (env[key] || saved.some((variable) => sameVariable(variable, key))) kept.push({ name: key, reason: "shared" });
     }
+  }
 
   const saved = Object.keys(before).filter((variable) => vars.some((v) => sameVariable(v, variable)));
   if (saved.length) saveCredentials(home, Object.fromEntries(saved.map((variable) => [variable, undefined])));

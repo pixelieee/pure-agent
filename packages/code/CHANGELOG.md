@@ -209,6 +209,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   `/etc` (`/private/etc`), a usr-merged Linux's `/bin`, `/sbin` and `/lib`, and a home or Windows folder reached
   through a symlink, junction or 8.3 short name. On Windows, `SystemRoot` and `windir` are read in any case, and
   an empty one is skipped (#203).
+- A new key for a provider of your own replaces the saved one also when it goes to another variable; the old one stayed in
+  `credentials.json`.
 
 ## [0.1.0] - 2026-12-17
 

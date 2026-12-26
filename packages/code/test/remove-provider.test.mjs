@@ -98,6 +98,38 @@ describe("--rpc: removing a provider", () => {
     assert.deepEqual(read("config.json"), {});
   });
 
+  test("a new key that went to another variable: neither is left, nor one from before", async () => {
+    for (const env of [{ X_BASE_URL: "https://elsewhere.example/v1" }, { X_API_KEY: "from-the-shell" }]) {
+      const { c, read, remove } = await start({
+        config: { providers: { x: own(), x_4: own({ keyEnv: "X_4_API_KEY" }) } },
+        credentials: { X_API_KEY: KEY, X_3_API_KEY: "left", X_4_API_KEY: "of x_4" },
+        env,
+      });
+      await c.ask({ type: "setup", provider: "x", key: "new-secret-1", save: true });
+      assert.deepEqual(read("credentials.json"), { X_2_API_KEY: "new-secret-1", X_3_API_KEY: "left", X_4_API_KEY: "of x_4" });
+      assert.deepEqual((await remove("x")).kept, []);
+      await c.close();
+      assert.deepEqual(read("credentials.json"), { X_4_API_KEY: "of x_4" });
+    }
+  });
+
+  test("a variable of openai is not taken as the key of another", async () => {
+    const { c, read, remove } = await start({
+      config: { providers: { x: own({ keyEnv: "OPENAI_BASE_URL" }) } },
+      credentials: { OPENAI_API_KEY: KEY, OPENAI_BASE_URL: URL_X },
+    });
+    assert.deepEqual((await remove("x")).kept, [{ name: "OPENAI_BASE_URL", reason: "shared" }]);
+    await c.close();
+    assert.deepEqual(read("credentials.json"), { OPENAI_API_KEY: KEY, OPENAI_BASE_URL: URL_X });
+  });
+
+  test("a shared key that is only on the disk is named too", async () => {
+    const { c, home, remove } = await start({ config: { providers: { x: own(), y: own() } } });
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ X_API_KEY: KEY })); // by another pure
+    assert.deepEqual((await remove("x")).kept, [{ name: "X_API_KEY", reason: "shared" }]);
+    await c.close();
+  });
+
   test("on Windows the case of a variable's name does not matter", { skip: process.platform !== "win32" }, async () => {
     const { c, read, remove } = await start({ config: { providers: { x: own({ keyEnv: "x_api_key" }) } }, credentials: { X_API_KEY: KEY } });
     assert.deepEqual((await remove("x")).kept, []);
@@ -210,10 +242,10 @@ describe("--rpc: removing a provider", () => {
     t.mock.method(fs, "accessSync", (file, mode) => {
       if (path.basename(file) !== "config.json") return access(file, mode);
       without = JSON.parse(fs.readFileSync(at("credentials.json"), "utf8"));
-      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" }); // else it is written in place
     });
     const env = { X_API_KEY: KEY };
-    assert.throws(() => removeProvider("x", { home, shell: {}, env, providers, typed: new Set() }), /EACCES/);
+    assert.throws(() => removeProvider("x", { home, shell: {}, env, providers, typed: new Set() }), /EIO/);
     assert.deepEqual(without, { OTHER_API_KEY: "other" }, "the key was gone at that moment");
     assert.deepEqual(JSON.parse(fs.readFileSync(at("credentials.json"), "utf8")), saved);
     assert.deepEqual([env, providers], [{ X_API_KEY: KEY }, { x: own() }]);
