@@ -150,7 +150,7 @@ export class Loop {
 
     for (;;) {
       if (rt.signal.aborted) return finish("interrupted");
-      for (const content of rt.steers.splice(0)) rt.record({ type: "user", content, steer: true });
+      for (const { content, by } of rt.steers.splice(0)) rt.record({ type: "user", content, steer: true, ...(by === undefined ? {} : { by }) });
       if (turns >= (this.host.options.maxTurns ?? 100)) return finish("max_turns");
       this.host.logNews(rt);
       this.host.replayCompaction(rt);

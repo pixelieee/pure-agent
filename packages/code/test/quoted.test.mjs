@@ -16,6 +16,8 @@ test("quoted: a notice or report tag becomes text", () => {
     "<\u200breport>",
     "<\u2060/\ufeffreport>",
     "<re\u200dport>",
+    "</user-message>",
+    "< USER-message>",
     "<\x1b/report>",
     "<\0/report>",
     "<\ue000/report>",

@@ -345,11 +345,15 @@ The user turned on swarm mode. The agent tool now starts workers that run beside
 A worker is a separate `pure` process. It gets what a new session gets, without `agent` and `ask_user`; the role's
 prompt is added to its system prompt, and its first message is the `task` the lead wrote. `explore` gets no
 instruction files. When a worker's task ends, the lead gets a `swarm` notice: `Worker <name> finished (<n> turns).
-Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`
-or `<report` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
+Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`,
+`<report` or `<user-message` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
 `was stopped by the user` (`stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`;
 a last message that came before an error is there as well.
 `It did not read your last message.` is added when so, or `the user's last message to it` for one from `steer_worker`.
+What the user wrote to the worker (`steer_worker`) stands before its last message, after `While it worked, the user told it (for
+the task as a whole, this counts as said to you):`, inside `<user-message>`.
+A message that comes as the worker finishes is its next task. The report then says `It has not read the user's last message to
+it yet and goes on with that now: another report follows.` (or `your last message`), and the next one has what the user wrote.
 
 When a conversation that had a swarm goes on without one, the model gets one more `swarm` notice:
 
