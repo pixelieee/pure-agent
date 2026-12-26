@@ -14,8 +14,8 @@ const OUTPUT_KEPT = 10_000_000;
 const QUIET_MS = 100;
 /** The same when the time is up or the user interrupts, and something keeps writing. */
 const LAST_WORDS_MS = 250;
-/** How long to wait for a command to be gone after it was killed. */
-const KILL_MS = 5_000;
+/** How long to wait for a command to be gone with all it started. On a busy Windows it takes a second or two. */
+const KILL_MS = 10_000;
 
 const LEFT_RUNNING = "(a background process that the command started is still running; what it prints from here on is not shown)";
 
@@ -33,7 +33,7 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
   return new Promise((resolve) => {
     const child = spawn(program, args, { cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env });
     const pid = child.pid;
-    if (pid !== undefined) track(pid);
+    if (pid !== undefined) track(pid, program);
     let killed: string | undefined;
     let exited = false;
     let done = false;
@@ -61,6 +61,12 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
     const stdout = collect(child.stdout);
     const stderr = collect(child.stderr);
 
+    /** While what the command started is being killed: its end alone is not the end of that. */
+    let killing: Promise<void> | undefined;
+    const settle = (exitCode: number | null, note?: string) => {
+      if (killing) void killing.then(() => finish(exitCode, note));
+      else finish(exitCode, note);
+    };
     const finish = (exitCode: number | null, note = "") => {
       if (done) return;
       done = true;
@@ -89,7 +95,7 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
         if (killed) stream.destroy();
         else (stream as Socket).unref();
       }
-      finish(child.exitCode, killed ? "" : LEFT_RUNNING);
+      settle(child.exitCode, killed ? "" : LEFT_RUNNING);
     };
 
     let quiet: NodeJS.Timeout | undefined;
@@ -107,7 +113,7 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
       // After the command has ended its pid may be another process's: nothing to kill, only to stop waiting.
       if (exited) return void timers.push(setTimeout(leave, LAST_WORDS_MS));
       killed = why;
-      if (pid !== undefined) killTree(pid, () => child.kill("SIGKILL"));
+      if (pid !== undefined) killing = killTree(pid, () => child.kill("SIGKILL"));
       else child.kill("SIGKILL");
       timers.push(
         setTimeout(() => {
@@ -127,6 +133,6 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
       waitForQuiet();
     });
     child.on("error", (err) => finish(null, err.message));
-    child.on("close", (code) => finish(code));
+    child.on("close", (code) => settle(code));
   });
 }

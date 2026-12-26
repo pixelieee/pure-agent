@@ -1,7 +1,10 @@
 // Ending a process with everything it started, and doing so for the commands still running when this process exits.
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { findProgram } from "./programs.js";
+import path from "node:path";
+import { machineShell, shellAt } from "./find-shell.js";
+import { findProgram, isFile } from "./programs.js";
+import { endWindowsTree, type Step } from "./windows-tree.js";
 
 const IS_WINDOWS = process.platform === "win32";
 
@@ -49,21 +52,52 @@ function parentPairs(): [number, number][] {
   return pairs;
 }
 
-/** Kill a live process and everything it started: taskkill /T on Windows, the ps tree elsewhere. */
-export function killTree(pid: number, fallback: () => void, sync = false): void {
-  if (IS_WINDOWS) {
-    const args = ["/pid", String(pid), "/T", "/F"];
-    const taskkill = findProgram("taskkill");
-    if (!taskkill) return fallback();
-    if (sync) {
-      spawnSync(taskkill, args, { stdio: "ignore", windowsHide: true });
-      return;
-    }
-    spawn(taskkill, args, { stdio: "ignore", windowsHide: true })
-      .on("error", fallback)
-      .on("exit", (code) => code !== 0 && fallback());
-    return;
+/**
+ * Programs that run while a tree is ended; their output is numbers and ASCII words. The limit is only for one that hangs:
+ * on a busy machine taskkill can take many seconds, and one that is stopped half-way leaves part of the tree.
+ */
+const HELPER = { encoding: "latin1", windowsHide: true, timeout: 30_000, maxBuffer: 16_000_000 } as const;
+
+/** MSYS2's `ps`, beside the bash that ran the command, or else beside the one that this machine uses. */
+function msysPs(shell: string | undefined): string | undefined {
+  const bashes = [...(shell ? [shellAt(shell)] : []), machineShell()].filter((s) => s.name === "bash" && path.isAbsolute(s.path));
+  // Git for Windows: bin\bash.exe starts usr\bin\bash.exe, and the other programs are there.
+  const folders = bashes.flatMap((s) => [path.dirname(s.path), path.join(path.dirname(s.path), "..", "usr", "bin")]);
+  return folders.map((dir) => path.join(dir, "ps.exe")).find(isFile);
+}
+
+/** The steps that end a tree on Windows; undefined without taskkill. */
+function windowsSteps(pid: number): Generator<Step, boolean, string> | undefined {
+  const taskkill = findProgram("taskkill");
+  return taskkill ? endWindowsTree(pid, process.pid, { taskkill, ps: msysPs(running.get(pid)) }, () => running.has(pid)) : undefined;
+}
+
+/**
+ * Kill a live child of this process and everything it started. Resolves when that is done, and never rejects.
+ * `fallback` is called when the child could not be killed this way. The child is one given to `track`.
+ */
+export async function killTree(pid: number, fallback: () => void): Promise<void> {
+  if (!IS_WINDOWS) return killPosixTree(pid, fallback);
+  const steps = windowsSteps(pid);
+  if (!steps) return fallback();
+  let step = steps.next();
+  while (!step.done) {
+    const [program, args] = step.value;
+    // A failure has its output too: taskkill fails when one of several processes is gone already.
+    step = steps.next(await new Promise<string>((resolve) => execFile(program, args, HELPER, (_, stdout) => resolve(stdout ?? ""))));
   }
+  if (!step.value) fallback();
+}
+
+/** The same, done on return: for when this process exits. */
+function killTreeSync(pid: number): void {
+  if (!IS_WINDOWS) return killPosixTree(pid, () => {});
+  const steps = windowsSteps(pid);
+  let step = steps?.next();
+  while (steps && step && !step.done) step = steps.next(spawnSync(...step.value, HELPER).stdout ?? "");
+}
+
+function killPosixTree(pid: number, fallback: () => void): void {
   const signal = (p: number, sig: NodeJS.Signals) => {
     try {
       process.kill(p, sig);
@@ -86,14 +120,18 @@ export function killTree(pid: number, fallback: () => void, sync = false): void 
   }
 }
 
-/** Shells (and hook commands) still running. If the agent's process exits, they are killed with it. */
-export const running = new Set<number>();
+/**
+ * Commands (and hook commands) still running, by pid, with the shell that runs each if it is known. If this process
+ * exits, they are killed with it.
+ */
+export const running = new Map<number, string | undefined>();
 let cleanupInstalled = false;
-export function track(pid: number): void {
-  running.add(pid);
+/** Add a command that was just started. Whoever adds it deletes it from `running` once it has exited. */
+export function track(pid: number, shell?: string): void {
+  running.set(pid, shell);
   if (cleanupInstalled) return;
   cleanupInstalled = true;
   process.once("exit", () => {
-    for (const p of running) killTree(p, () => {}, true);
+    for (const p of running.keys()) killTreeSync(p);
   });
 }

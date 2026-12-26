@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { envVar, findPrograms, isFile, resolveProgram } from "./programs.js";
+import { machineShell, shellAt } from "./find-shell.js";
+import { resolveProgram } from "./programs.js";
 import { runCommand } from "./run-command.js";
 import { ToolError, type DirEntry, type ExecOptions, type ExecResult, type Executor } from "./types.js";
 
@@ -38,52 +39,6 @@ export interface LocalExecutorOptions {
    */
   shell?: string;
 }
-
-/** A shell exec() runs commands in: its executable, and its name as the model is told it. */
-export interface Shell {
-  path: string;
-  name: "bash" | "PowerShell";
-}
-
-// path.win32.basename splits on both / and \, so a Windows path names its program on any platform.
-const isPowerShell = (p: string) => /^(pwsh|powershell)(\.exe)?$/i.test(path.win32.basename(p));
-const shellAt = (p: string): Shell => ({ path: p, name: isPowerShell(p) ? "PowerShell" : "bash" });
-
-/**
- * The shell for this machine, found as pi finds it. POSIX: /bin/bash. Windows: Git for Windows' bash in
- * Program Files, then a bash.exe on PATH (MSYS2, Cygwin), then Windows PowerShell. The WSL launcher
- * (System32\bash.exe, or WindowsApps\bash.exe from the Microsoft Store) is skipped: it runs Linux, where the working
- * directory has another path.
- */
-export function findShell(
-  env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
-  lookup?: (exe: string) => string | readonly string[] | undefined,
-  exists: (p: string) => boolean = isFile,
-): Shell {
-  if (platform !== "win32") return { path: "/bin/bash", name: "bash" };
-  const pf = envVar(env, "ProgramFiles");
-  const pf86 = envVar(env, "ProgramFiles(x86)");
-  const local = envVar(env, "LOCALAPPDATA");
-  const installed = [pf, pf86, local && path.win32.join(local, "Programs")]
-    .filter((d): d is string => !!d)
-    .map((d) => path.win32.join(d, "Git", "bin", "bash.exe"));
-  const rawWinRoot = envVar(env, "SystemRoot") ?? envVar(env, "windir");
-  const winRoot = rawWinRoot && path.win32.normalize(rawWinRoot).replace(/\\+$/, "").toLowerCase();
-  const wsl = (p: string) => {
-    const norm = path.win32.normalize(p).toLowerCase();
-    if (/\\(windows\\(system32|sysnative)|microsoft\\windowsapps)\\bash\.exe$/.test(norm)) return true;
-    return !!winRoot && (norm === `${winRoot}\\system32\\bash.exe` || norm === `${winRoot}\\sysnative\\bash.exe`);
-  };
-  const foundInstalled = installed.find((p) => exists(p));
-  if (foundInstalled) return { path: foundInstalled, name: "bash" };
-  const raw = lookup ? lookup("bash.exe") : findPrograms("bash.exe", { env, platform, exists });
-  const candidates = Array.isArray(raw) ? raw : raw ? [raw] : [];
-  const onEnvPath = candidates.find((p) => !!p && !wsl(p));
-  return onEnvPath ? { path: onEnvPath, name: "bash" } : { path: "powershell.exe", name: "PowerShell" };
-}
-
-let machineShell: Shell | undefined;
 
 function childEnv(pass: boolean | string[] = false): NodeJS.ProcessEnv | undefined {
   if (pass === true) return undefined; // spawn's default: process.env as it is
@@ -130,7 +85,7 @@ export class LocalExecutor implements Executor {
   constructor(cwd: string = process.cwd(), options: LocalExecutorOptions = {}) {
     this.passSecrets = options.passSecrets ?? false;
     const explicit = options.shell?.trim();
-    const shell = explicit ? shellAt(explicit) : (machineShell ??= findShell());
+    const shell = explicit ? shellAt(explicit) : machineShell();
     this.shell = shell.name;
     this.shellPath = shell.path;
     // The native realpath, like fsp.realpath in resolve(): on Windows the JS one keeps 8.3 short
