@@ -132,6 +132,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `ANTHROPIC_CUSTOM_HEADERS` applies to Anthropic only, not to a provider of your own with `"api": "anthropic"`.
 - A saved provider that can't be used, as its key is not set or its name is unknown, is said so at the start. `/status` says
   `settings` when the saved provider was chosen, not `PURE_PROVIDER`.
+- Each warning about a settings file, a skill or an MCP server is one line, whatever names it quotes.
 - One bad entry in `providers` no longer takes the others with it, and the warning says what is wrong with it. pure does not
   start with a model of such a provider (`-m corp/c1`), instead of sending it to another one.
 - A project whose `provider` is not the one you saved is named at the start.
@@ -143,6 +144,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A command that prints without end (`yes`) no longer crashes pure after a few seconds. The live output of a command, also in
   `--json` and `--rpc`, stops after a million characters.
 - The error of an MCP server has marks such as `<args[1]>` in place of the values that its declaration gives.
+- On Windows, Git's bash gets a command as it is written. One of more than about 8,000 characters was cut without an error,
+  such as a long here-document; two backslashes became one; of `ls` and `pwd` on two lines, only `ls` ran.
 - `server &` in a command no longer holds the task up until the timeout, two minutes by default. The server
   keeps running while pure does; once pure has ended, it ends at the next line that it prints, unless its output goes to a file.
 - A server that is busy or fails for a moment no longer ends the task on OpenAI-style endpoints: pure sends the turn again also when the error comes inside the stream, and up to 10 times instead of 3 (about 40 seconds).
@@ -223,6 +226,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   `/etc` (`/private/etc`), a usr-merged Linux's `/bin`, `/sbin` and `/lib`, and a home or Windows folder reached
   through a symlink, junction or 8.3 short name. On Windows, `SystemRoot` and `windir` are read in any case, and
   an empty one is skipped (#203).
+- A model that sends broken JSON in a tool call is told so, instead of that a field is missing which it did send.
 - The token counts in `/status` and in the `stats` of `--rpc` include compactions and sub-agents, which cost tokens as well.
 
 ## [0.1.0] - 2026-12-17
