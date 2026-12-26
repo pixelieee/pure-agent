@@ -28,6 +28,23 @@ describe("read", () => {
     assert.equal(await read.run({ path: "empty.txt" }, ctx), "(empty file)");
     assert.equal(await read.run({ path: "newline.txt" }, ctx), "1\t");
   });
+  test("write keeps the CRLF of a file whose lines all end in it, and says so", async () => {
+    for (const [old, content, now, kept] of [
+      ["a\r\nb\r\n", "one\ntwo\n", "one\r\ntwo\r\n", true],
+      ["\r\n", "\none", "\r\none", true],
+      [BOM + "a\r\n", "one\n", BOM + "one\r\n", true],
+      ["a\r\n", "one\r\ntwo\n", "one\r\ntwo\n", false], // sent with its own CRLF: as given
+      ["a\r\nb\n", "one\n", "one\n", false], // the old file mixed them
+      ["\na\r\n", "one\n", "one\n", false],
+      ["a\n", "one\n", "one\n", false],
+      ["a", "one\n", "one\n", false],
+    ]) {
+      fs.writeFileSync(at("endings.txt"), old);
+      const said = await write.run({ path: "endings.txt", content }, ctx);
+      assert.equal(fs.readFileSync(at("endings.txt"), "utf8"), now, JSON.stringify(old));
+      assert.equal(said.includes("CRLF line endings kept"), kept, said);
+    }
+  });
   test("a BOM is not shown in line 1, and edit and write keep it in the file", async () => {
     fs.writeFileSync(at("bom.txt"), Buffer.from([...BOM_BYTES, ...Buffer.from("hello\nworld\n")]));
     assert.equal(await read.run({ path: "bom.txt" }, ctx), "1\thello\n2\tworld");
