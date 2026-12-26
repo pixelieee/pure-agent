@@ -1,6 +1,7 @@
 // Whether a provider can be reached with its key: its model list is asked for, and a failure is put into one of a few
 // kinds that a front end can act on. For --rpc's `check_provider`.
 import { AnthropicProvider, createProvider, hasKey, type CustomProviders, type Env, type Provider, type ProviderName } from "@pure-agent/ai";
+import { withoutAddress } from "../common/without-address.js";
 
 /**
  * What a check found.
@@ -61,14 +62,6 @@ function addressOf(name: ProviderName, { env, providers }: CheckContext): string
   return name === "anthropic" ? env.ANTHROPIC_BASE_URL : env.OPENAI_BASE_URL;
 }
 
-/** `text` without the address or a part of it that may be private: its host, or its path. */
-function withoutAddress(text: string, address: string | undefined): string {
-  if (!address || !URL.canParse(address)) return text;
-  const { host, hostname, pathname } = new URL(address);
-  const parts = [address, address.replace(/\/+$/, ""), host, hostname, pathname.replace(/\/+$/, "")].filter((s) => s.length > 1);
-  return parts.reduce((said, part) => said.replaceAll(part, "[address]"), text);
-}
-
 /** Ask the provider `name` for its models. Never throws; `signal` ends the wait, as a timeout does. */
 export async function checkProvider(
   name: ProviderName,
@@ -86,6 +79,9 @@ export async function checkProvider(
     const { status, message } = err as { status?: number; message: string };
     const code = codeOf(err);
     const words = code && status === undefined && !message.includes(code) ? `${message} (${code})` : message;
-    return { result: kindOf(status, code, message), message: withoutAddress(words, addressOf(name, ctx)).slice(0, QUOTED) };
+    const address = addressOf(name, ctx);
+    const shown = address ? withoutAddress(words, address) : words;
+    const unsaid = `${name}: ${status ?? code ?? "an answer that is no model list"} (its words may hold parts of the address, so they are not shown)`;
+    return { result: kindOf(status, code, message), message: (shown ?? unsaid).slice(0, QUOTED) };
   }
 }
