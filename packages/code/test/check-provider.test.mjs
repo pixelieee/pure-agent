@@ -93,6 +93,33 @@ describe("checking a provider", () => {
     }
   });
 
+  test("nor any part of an address that may be private, in whatever form", async () => {
+    const quote = async (address, words) => {
+      const stub = await stubServer(() => (typeof words === "string" ? error(401, words) : words));
+      try {
+        const at = new URL(stub.url);
+        const url = address.replace("HOST", at.host);
+        const said = await check(url);
+        assert.equal(said.result, typeof words === "string" ? "key_refused" : "wrong_address");
+        return said.message;
+      } finally {
+        await stub.close();
+      }
+    };
+    const path = "http://HOST/team%20blue/tok-5f2c9a/v1";
+    assert.equal(await quote(path, "no route tok-5f2c9a here"), "x: 401 no route [address] here");
+    assert.equal(await quote(path, "for TEAM BLUE and team%20blue"), "x: 401 for [address] and [address]");
+    assert.equal(await quote(path, String.raw`{"url":"\/team%20blue\/tok-5f2c9a\/v1\/models"}`), 'x: 401 {"url":"[address]\\/models"}');
+    // A page that is cut within the token.
+    const page = `<html>${"a".repeat(200 - 6 - 6)}tok-5f2c9a</html>`;
+    assert.match(await quote(path, { body: page }), /a\[address\]$/);
+    for (const [address, words] of [
+      ["http://HOST/v1?token=T-77", "the token T-77 is unknown"],
+      ["http://me:pass-88@HOST/v1", `Basic ${Buffer.from("me:pass-88").toString("base64")} is refused`],
+    ])
+      assert.equal(await quote(address, words), "x: 401 (its words may hold parts of the address, so they are not shown)");
+  });
+
   test("--rpc: check_provider answers for each provider, and does not switch to it", async () => {
     const stub = await stubServer((r) => (r.headers.authorization === `Bearer ${KEY}` ? models : error(401, "bad key")));
     try {

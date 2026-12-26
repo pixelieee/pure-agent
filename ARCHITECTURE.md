@@ -71,7 +71,8 @@ packages/code/src/
 ├─ common/            terminal-text.ts (colours, control characters made visible), json-lines.ts, blocks.ts,
 │                     replace-file.ts (a file is written whole or not at all), quoted.ts (a model's words in a
 │                     notice), read-text.ts (without a byte order mark), json-problem.ts (where a text stops
-│                     being JSON)
+│                     being JSON),
+│                     without-address.ts (an endpoint's words without its address)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
 │                     hooks.ts, hook-scripts.ts (the files a hook names), mcp.ts, skills.ts, paths.ts

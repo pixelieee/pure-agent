@@ -310,6 +310,7 @@ same `req`. The events of a task, and its failure, do not.
   | `failed` | It answered with another error, such as a rate limit |
 
   All but `ok` and `no_key` may have a `message` with the original words, less the key and the address.
+  When the address has a user name, a password or a query, the endpoint's words are left out: they could quote those.
 - **`settings`.** Your [settings](configuration.md#settings-files), read anew. For each field, `value` is what the next pure
   started in this directory uses, with this environment and no flags. This process keeps what it started with: `state` has
   its model, effort and mode, and `set` changes them.
