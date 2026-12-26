@@ -42,13 +42,14 @@ Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pu
 |---|---|
 | `matcher` | Which calls: a tool name, `a\|b`, or a regular expression matched against the whole name. Claude Code's names (`Bash`, `Read`, `Edit`, `MultiEdit`, `Write`, `Glob`, `Grep`, `LS`) are read as pure's (`shell`, `read`, `edit`, `write`, `glob`, `grep`, `ls`) when the matcher is a name or a list; a regular expression is used as written. For `SessionStart` it matches `startup`, `resume` or `compact` (after a compaction); for `PreCompact` and `PostCompact`, `manual` or `auto`; for `SessionEnd`, the reason |
 | `type` | `command`. Other types are reported and skipped |
-| `command` | A string runs in a shell (`sh`, or PowerShell on Windows); a list runs the program directly |
+| `command` | A string runs in a shell (`sh`, or PowerShell on Windows); a list runs the program directly: a path, or a name on PATH |
 | `shell` | `sh`, `bash`, `powershell` or `cmd`, for a string command |
 | `timeout` | Seconds, 1 to 600. Default 60 |
 | `onFailure` | `continue` (default) ignores a hook that fails; `block` treats a failure as a refusal |
 | `name` | Shown when the hook fails or refuses |
 
-Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` set to it.
+Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` set to it. Programs are looked up on
+PATH only, also by `cmd` on Windows: write `./tool` (`.\tool` in `cmd`) for one in the project directory.
 
 ## Events
 

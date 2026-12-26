@@ -2,7 +2,7 @@
 // The diff comes from git (no shell for the reviewer), the reviewer starts with an empty context (it doesn't
 // review its own reasoning), and the findings come back to the conversation as a notice, so the cache holds.
 import { execFile } from "node:child_process";
-import { ToolError, toolsByName, type Agent, type JSONSchema, type Tool } from "@pure-agent/core";
+import { resolveProgram, ToolError, toolsByName, type Agent, type JSONSchema, type Tool } from "@pure-agent/core";
 
 export type ReviewTarget = { kind: "uncommitted" } | { kind: "base"; branch: string } | { kind: "commit"; rev: string };
 
@@ -45,7 +45,7 @@ function git(cwd: string, args: string[]): Promise<string> {
   const fixed = ["--no-pager", "-c", "core.quotepath=off", "-c", "diff.noprefix=false", "-c", "color.ui=false"];
   return new Promise((resolve, reject) => {
     const child = execFile(
-      "git",
+      resolveProgram("git"),
       [...fixed, ...args],
       { cwd, maxBuffer: 256 * 1024 * 1024, encoding: "utf8", windowsHide: true },
       (err, stdout, stderr) =>

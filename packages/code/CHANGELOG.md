@@ -42,6 +42,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- Programs are looked up on PATH only: those of hooks and MCP servers, the `shell` setting, and the git behind `@` and
+  `/review`. A hook or a server that is a program in the project needs its path, such as `./tool`; so does a program that a
+  hook runs through `cmd.exe` (`.\tool`).
 - In `--json`, `--rpc` and hooks the tool calls of a sub-agent have ids of their own (`#2#call_1_0`). Those of a swarm's
   worker have them in `--json` and `--rpc` (`docs#1#call_1_0`); take the worker's name from `agent`.
 - `/provider`, the `/model` picker and `/status` say which API format each provider speaks (OpenAI Chat Completions,

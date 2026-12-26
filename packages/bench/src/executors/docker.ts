@@ -1,11 +1,11 @@
 // DockerExecutor: the agent runs on the host; its tools act inside a container (mini-swe-agent style).
 // The container is the sandbox, so resolve() allows any path in it.
 import { randomUUID } from "node:crypto";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type SpawnSyncOptions } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { DirEntry, ExecResult, Executor } from "@pure-agent/core";
-import { ToolError } from "@pure-agent/core";
+import { findProgram, resolveProgram, ToolError } from "@pure-agent/core";
 
 /** Run the docker CLI. Output is decoded once at the end, so multi-byte characters split across chunks survive. */
 export function docker(
@@ -13,7 +13,13 @@ export function docker(
   opts: { input?: string; timeoutMs?: number; signal?: AbortSignal; strictUtf8?: boolean } = {},
 ): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn("docker", args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    let program: string;
+    try {
+      program = resolveProgram("docker");
+    } catch (err) {
+      return resolve({ stdout: "", stderr: (err as Error).message, exitCode: null });
+    }
+    const child = spawn(program, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let killed: string | undefined;
@@ -55,11 +61,17 @@ export const LABEL = "pure-bench=1";
 /** Label of the containers this process starts, so an interrupt removes exactly those. */
 export const RUN_LABEL = `pure-bench.run=${randomUUID()}`;
 
+/** Run a program found on PATH, and wait for it; nothing when it is not there. */
+function runFound(name: string, args: string[], options: SpawnSyncOptions): { stdout?: unknown } {
+  const program = findProgram(name);
+  return program ? spawnSync(program, args, options) : {};
+}
+
 /**
  * Remove this run's containers. Called on SIGINT, when dispose() never runs: --rm alone doesn't
  * help, because the containers keep running (sleep). Synchronous, so it finishes before exit.
  */
-export function removeRunContainers(run: typeof spawnSync = spawnSync): void {
+export function removeRunContainers(run: (name: string, args: string[], options: SpawnSyncOptions) => { stdout?: unknown } = runFound): void {
   const ps = run("docker", ["ps", "-aq", "--filter", `label=${RUN_LABEL}`], { encoding: "utf8", windowsHide: true });
   const ids = String(ps.stdout ?? "")
     .split(/\s+/)

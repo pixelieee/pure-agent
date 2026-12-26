@@ -6,6 +6,11 @@ All notable changes to `@pure-agent/mcp` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A server's `command` is looked up on PATH only, and so is the program that a script's first line names. One in the server's
+  directory needs its path (`./server`). A name that is not on PATH is an error that says so.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

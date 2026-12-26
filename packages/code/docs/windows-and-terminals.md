@@ -37,6 +37,9 @@ shell it has in its system prompt. Commands run hidden, without a console window
 To choose the shell, set `shell` in `~/.pure/config.json` to a path, or to a name on PATH such as `pwsh`
 ([settings](configuration.md)).
 
+pure looks programs up on PATH only: the shell, git, and the commands of [hooks](hooks.md) and [MCP servers](mcp.md). One
+in the project needs its path, such as `./tool`.
+
 ### Keys and paths
 
 - Set a key for your account with `setx OPENAI_API_KEY "<your key>"`, then open a new terminal; for one

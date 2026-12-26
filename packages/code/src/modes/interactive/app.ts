@@ -4,7 +4,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveModel } from "@pure-agent/ai";
-import type { Content, ContextUsage, Envelope, Permission, Run, ToolCall } from "@pure-agent/core";
+import { type Content, type ContextUsage, type Envelope, findProgram, type Permission, type Run, type ToolCall } from "@pure-agent/core";
 import {
   ALT_SCREEN,
   Pager,
@@ -315,7 +315,7 @@ export class Interactive {
     this.completer = new Completer(this.editor, {
       look: this.look,
       commands: () => commands,
-      files: opts.cwd === undefined ? undefined : () => repoFiles(opts.cwd!),
+      files: opts.cwd === undefined ? undefined : () => repoFiles(opts.cwd!, { git: findProgram("git") }),
       onUpdate: () => this.draw(),
     });
     this.header = opts.header ?? null;

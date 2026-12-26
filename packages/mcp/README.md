@@ -35,7 +35,7 @@ await hub.close();
 
 | Topic | What it does |
 |---|---|
-| Transports | stdio (`command`, `args`, `env`, `cwd`) and streamable HTTP (`url`, `headers`). Not SSE. |
+| Transports | stdio (`command`, a path or a name on PATH, `args`, `env`, `cwd`) and streamable HTTP (`url`, `headers`). Not SSE. |
 | Protocol | `protocol: "auto"` (default): stdio tries the 2025 handshake, then the 2026-07-28 probe; HTTP probes first, then falls back. `"legacy"` or `"2026-07-28"` pins one. |
 | Startup | `start()` connects every enabled server in parallel. A server that fails is reported in `status()` and never fails the others. |
 | Names | `mcp__<server>__<tool>`, other characters replaced by `_`. Over 64 characters, or taken, it is cut and given `_` and 8 hex digits of a hash. |
