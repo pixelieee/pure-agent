@@ -159,7 +159,7 @@ export class McpHub implements DeferredTools {
   async ready(ms: number): Promise<void> {
     let timer: NodeJS.Timeout | undefined;
     const all = async () => {
-      for (let last; last !== this.replaced; ) {
+      for (let last: Promise<void> | undefined; last !== this.replaced; ) {
         last = this.replaced;
         await Promise.all([this.start(), last]);
       }
