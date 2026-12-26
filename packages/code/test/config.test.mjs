@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
+import { inRepo } from "../dist/common/repo-root.js";
 import { loadConfig, readConfig, readConfigs, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -66,13 +67,29 @@ describe("config files", () => {
       }
   });
 
-  test("a project's skill directories are added to the user's, before them", () => {
+  test("a project's skill directories are added to the user's, after them", () => {
     const [home, cwd] = [tmp(), tmp()];
     write(userConfigFile(home), { skills: { paths: ["~/mine", "both"] } });
     write(path.join(cwd, ".pure", "config.json"), { skills: { paths: ["theirs", "both"] } });
-    assert.deepEqual(loadConfig(home, cwd).skills, { paths: ["theirs", "both", "~/mine"] });
+    assert.deepEqual(loadConfig(home, cwd).skills, { paths: ["~/mine", "both", "theirs"] });
     write(path.join(cwd, ".pure", "config.json"), { skills: {} });
     assert.deepEqual(loadConfig(home, cwd).skills, { paths: ["~/mine", "both"] });
+  });
+
+  test("a project's skill directories are those of its repository", () => {
+    const [home, root] = [tmp(), tmp()];
+    fs.mkdirSync(path.join(root, ".git"));
+    const cwd = path.join(root, "pkg");
+    const good = ["skills", "./a/../b", "../shared", "..", path.join(root, "abs"), "..names/x"];
+    const bad = ["../..", "../../x", "~", "~/x", tmp(), "//host/share", "\\\\host\\share", "/\\host/share", path.parse(root).root];
+    write(userConfigFile(home), { skills: { paths: ["~/mine", "//host/mine"] } });
+    write(path.join(cwd, ".pure", "config.json"), { skills: { paths: [...good, ...bad] } });
+    const warnings = [];
+    assert.deepEqual(loadConfig(home, cwd, (w) => warnings.push(w)).skills.paths, ["~/mine", "//host/mine", ...good]);
+    assert.equal(warnings.length, bad.length);
+    assert.match(warnings[0], /"skills\.paths" can only name directories of the repository: "\.\.\/\.\." is ignored$/);
+    assert.equal(inRepo(cwd, "../shared", path.join(root, "me")), false, "a repository that holds the home directory");
+    assert.equal(inRepo(cwd, "a", path.join(root, "me")), true);
   });
 
   test("the shell is read from the user file only", () => {
