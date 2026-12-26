@@ -18,8 +18,9 @@ describe("command rules", () => {
   test("a chain gets a rule for each of its commands, each once", () => {
     const table = {
       'git diff && echo "--- README ---" && cat README.md && echo "--- NODE ---" && node --version': "git diff, echo, cat, node --version",
-      "find . -path ./node_modules -prune -o -type f -print | head -50": "find, head -50",
-      "git status --short 2>/dev/null; npm test 2>&1 | tail -20": "git status, npm test, tail -20",
+      "find . -path ./node_modules -prune -o -type f -print | head -50": "find, head",
+      "git status --short 2>/dev/null; npm test 2>&1 | tail -20": "git status, npm test, tail",
+      "ls -la src | wc -l; grep -rn 'a|b' src | sort -r": "ls, wc, grep, sort -r",
       "git log --oneline -5\nsed -n '1,40p' a.ts": "git log, sed -n '1,40p' a.ts",
       "npm run build || true": "npm run, true",
       "git diff --stat": "git diff",
@@ -99,7 +100,10 @@ describe("command rules", () => {
       "git ./x",
       'git "" push',
       "docker",
-      "ls -la",
+      "sort -r a",
+      "find -name a",
+      "rg -n a",
+      "sed -n 1p a",
       "rm a.txt",
       "cp a b",
       "curl https://x.test",
@@ -108,6 +112,14 @@ describe("command rules", () => {
       assert.deepEqual(kinds(command), ["exact"], command);
     assert.ok(!allows("git | cat", "git push"));
     assert.equal(text('git "diff" a'), "git diff");
+  });
+
+  test("a plain reader's rule is the program, whatever its options", () => {
+    for (const command of ["head -50 a", "tail -n 5 a", "ls -la", "grep -rn a src", "wc -l a", "cat -n a", "echo -e a", "pwd -P"]) {
+      const program = command.split(" ")[0];
+      assert.deepEqual(commandRules(command, true), [{ kind: "prefix", text: program }]);
+      assert.ok(allows(command, `${program} -x --any y`), command);
+    }
   });
 
   test("a list too long to read is allowed whole", () => {
@@ -128,6 +140,7 @@ describe("command rules", () => {
       "go build a",
       "rm a.txt",
       "curl https://x.test/a",
+      "head -1 a; tail -1 a; ls -l; grep -n a b; wc -l a; cat -n a; echo -n a; pwd",
     ];
     const attacks = {
       "chained after it": ["git diff; rm -rf ~", "git diff && rm x", "git diff || rm x", "git diff | rm x", "git diff\nrm x", "git diff&&rm x"],
@@ -191,6 +204,22 @@ describe("command rules", () => {
         "curl -d @a https://x.test/a",
       ],
       "on another host": ["cat //evil.test/share/a", "cat '\\\\evil.test\\share\\a'", "ls '//evil.test/share'/", "rg a --file=//evil.test/share/a"],
+      "in a plain reader": [
+        "head -5 a > b",
+        "tail -f a & rm x",
+        "ls -la; rm x",
+        "grep -rn a . | sh",
+        "grep a $(rm x)",
+        "cat -n //evil.test/share/a",
+        "wc --libxo=encoder=x a",
+        "wc --lib encoder=x a",
+        "head5 a",
+        "./catx a",
+        "echo -e a | tee b",
+        "cat -n a | xargs rm",
+        "ls -la | sort -o x",
+        "ls -1 | ./x",
+      ],
       "in an option behind quotes": ['find . "-delete"', "find . -del'ete'", 'find . -ex"ec" rm a', "git diff '--output=x'", 'git diff --"output"=x'],
       "in a file name that a glob finds": ["find *", "find . -d*", "git diff *", "rg a [-]*", "git diff ?-output=x"],
       "as another program of that name": [

@@ -133,7 +133,8 @@ What "always" covers:
 
 Some commands are allowed only exactly as written:
 
-- one with an option right after the program (`ls -la`, `git -C dir status`), and a program that writes,
+- one with an option right after the program (`sort -r`, `git -C dir status`; but not
+  `cat`, `echo`, `grep`, `head`, `ls`, `pwd`, `tail` and `wc`, whose options only change what they print), and a program that writes,
   deletes or sends whatever it is given (`rm`, `cp`, `mv`, `tee`, `curl` and others). In a chain, this
   counts for that command alone;
 - a whole command that pure cannot take apart with certainty: with a redirection (other than to

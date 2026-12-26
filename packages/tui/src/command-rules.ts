@@ -37,6 +37,11 @@ const READERS = set(
   "echo cat head tail wc grep egrep fgrep rg sort cut tr nl comm diff cmp ls pwd stat du df which basename dirname realpath " +
     "readlink tree find jq true false column tac rev fold paste md5sum sha1sum sha256sum",
 );
+/**
+ * Of these, the ones whose rule is the program whatever option comes first: no option of theirs writes, runs or loads
+ * anything, by the manuals of GNU, FreeBSD, OpenBSD and busybox (but `wc --libxo`, see RISKY).
+ */
+const HARMLESS = set("echo cat head tail ls grep wc pwd");
 /** What else may stand after a pipe. Any other program might run or apply what it reads. */
 const FILTERS = set("uniq sed");
 /** Always as written: they write, delete or send whatever their arguments name, which the first words do not say. */
@@ -71,6 +76,7 @@ const RISKY: Record<string, { short?: RegExp; long?: string[] }> = {
   tree: { short: /^-[^-]*o/ },
   yq: { short: /^-[^-]*i/, long: ["inplace"] },
   printf: { short: /^-v/ },
+  wc: { long: ["libxo"] }, // BSD and macOS: its encoders are libraries
   go: { short: /^--?(exec|toolexec|vettool|overlay)/ },
 };
 
@@ -135,8 +141,7 @@ function ruleOf({ words, text, piped }: ShellPart): CommandRule | undefined {
   if (isRisky(program, words.slice(1)) || words.some((w) => NETWORK_PATH.test(w.text))) return undefined;
   if (EXACT.has(program)) return exact;
   const prefix = (prefixText: string): CommandRule => ({ kind: "prefix", text: prefixText });
-  // echo takes any text, also `--- a heading ---`.
-  if (program === "echo") return prefix(first.text);
+  if (HARMLESS.has(program)) return prefix(first.text);
   if (second?.text.startsWith("-")) return exact;
   if (READERS.has(program)) return prefix(first.text);
   const subcommand = second && !second.glob && /^[a-z][\w-]*$/i.test(second.text) ? second.text : undefined;
