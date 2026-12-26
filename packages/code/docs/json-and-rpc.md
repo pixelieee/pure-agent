@@ -115,8 +115,10 @@ the session and exits.
 {"type":"ready","provider":"openai","model":"gpt-6.3-astra","effort":"high","session":null,"cwd":"/home/me/project","tools":["read","write","edit","shell"]}
 ```
 
-`session` is the id of the saved session in use, or `null`: `--rpc` saves a conversation only with `-c`, `--resume` or
-`--session <file>` (a file has no id), and after an `open` ([Sessions](sessions.md#what-is-saved)).
+`session` is the id of the saved session in use, or `null`. Start with `pure --rpc --save` to have conversations saved
+as the TUI saves them: from the first task on, at each step, and listed by `sessions`. Without `--save`, `--rpc` saves only
+with `-c`, `--resume` or `--session <file>` (a file has no id), and after an `open`
+([Sessions](sessions.md#what-is-saved)).
 
 ### Input
 
@@ -176,7 +178,8 @@ same `req`. The events of a task, and its failure, do not.
   `model_response`; each task ends with its `done` or `failure`. The model and effort stay as they are. Not with `--session`
   or `--no-session`.
 - **`rename`.** Name the session, as [`/rename`](slash-commands.md#rename) does.
-- **`reset`.** Start a new conversation. After a saved one, it is a new saved session, and the old one stays.
+- **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
+  stays.
 
 ### Output
 

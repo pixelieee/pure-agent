@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `pure --rpc --save` saves its conversations as sessions, as the TUI does, so that `sessions` lists them and `open` or
+  `pure -c` continues them.
 - `--rpc` clients can set the permission mode, also while a task runs: `set` takes `mode` (`ask`, `accept-edits`, `plan` or
   `auto`). It starts as `ask`, as before, whatever the `mode` setting says.
 - `--rpc` clients can ask for the session's state, the models and the saved sessions, and change model or effort, continue

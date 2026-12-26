@@ -8,6 +8,7 @@ pure saves every interactive conversation, so you can quit and continue later.
 |---|---|
 | `pure` (TUI or `--plain`) | Yes, under `~/.pure/sessions/` |
 | `pure "task"`, `pure --json "task"` | Yes, as a new session (or the one `-c`/`--resume` continues). `--json` gives its id as `sessionId` on `done` |
+| `pure --rpc --save` | Yes, as in the TUI |
 | `pure --rpc` | Only with `--session <file>`, `-c` or `--resume`, or after an [`open`](json-and-rpc.md#requests) |
 | Any mode with `--session <file>` | Yes, to that file |
 | Any mode with `--no-session` | No. With `-c` or `--resume` it continues that session without saving over it |
