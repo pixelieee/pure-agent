@@ -19,10 +19,14 @@ The first of these that is set decides:
 2. A provider prefix on `-m`: `-m openai/gpt-6.2-sol`, `-m deepseek/deepseek-chat` (a provider of your own).
 3. `PURE_PROVIDER`.
 4. The provider saved in `~/.pure/config.json` or `.pure/config.json` (`/model` and the first-run setup
-   write it). A saved `openai` or `openai-compatible` counts only while that provider's key is set.
+   write it). It counts only while that provider exists and its key is set; else pure says at the start why it is not used. A project's
+   that is not yours is said at the start too.
 5. A provider prefix on `PURE_MODEL`.
 6. The credentials that are set: Anthropic's, else `OPENAI_API_KEY`.
 7. `anthropic`, which then reports the missing credentials.
+
+When one of 1, 2, 3 or 5, or the saved model, names a provider of your own whose entry has a mistake, pure says so and does not start:
+nothing goes to another provider.
 
 Only a provider name counts as a prefix. A gateway id such as `openai/vendor/glm-5.4` keeps everything
 after `openai/`. `--provider` and a different prefix on `-m` together are an error.
@@ -88,7 +92,8 @@ ignored with a warning.
 
 Gemini works through Google's Chat Completions endpoint, as in the example. It lists its models as `models/<id>`; pure
 shows and sends the plain id, and takes both. Gemini signs its tool calls (`extra_content`) and refuses a call that comes
-back without the signature, so pure keeps it with the call in the session and sends it back.
+back without the signature, so pure keeps it with the call in the session and sends it back, to that host only. This has
+been tested with a local server that answers in its format, not yet with Google's endpoint itself.
 
 Providers may share a `keyEnv`, also `OPENAI_API_KEY`: they then use the same key, so replacing the OpenAI key in
 `/provider` replaces it for all of them. Type a key for one of them there, and it gets a variable of its own.
@@ -198,8 +203,8 @@ front of Anthropic, gets the full request; if it answers 400 about an unknown fi
 | Error | What it means |
 |---|---|
 | `... 401` or `403` `— check OPENAI_API_KEY` (or the provider's `keyEnv`) | The key was rejected |
-| `authentication failed at <host> — ...` | Anthropic credentials were rejected; the host is named so a wrong `ANTHROPIC_BASE_URL` is easy to spot |
-| `cannot reach <host> ...` | No connection to the Anthropic endpoint |
+| `authentication failed at <host> — ...` | Anthropic credentials were rejected; the host is named so a wrong `ANTHROPIC_BASE_URL` is easy to spot. For your own provider with `"api": "anthropic"` it names the provider and its `keyEnv` |
+| `cannot reach <host> ...` | No connection to the Anthropic endpoint, or to your own provider |
 | `... — /model lists the models` | The model id does not exist on this provider |
 | `the conversation no longer fits <model>'s context window — /new starts over` | The conversation outgrew the model |
 | `no answer (nothing for 60 s)` | The request got no response, after the retries; check the network or proxy |

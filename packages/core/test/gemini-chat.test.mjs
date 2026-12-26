@@ -6,7 +6,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { AnthropicProvider, ChatProvider } from "@pure-agent/ai";
+import { AnthropicProvider, ChatProvider, estimateTokens } from "@pure-agent/ai";
 import { Agent, LocalExecutor, fromJSONL, toJSONL } from "@pure-agent/core";
 import { stubServer } from "../../../test/helpers.mjs";
 
@@ -67,6 +67,25 @@ describe("Gemini over Chat Completions", () => {
       assert.deepEqual(sent(stub.requests.at(-1)), [extra, undefined]);
     }));
 
+  test("another host is sent the call without it, and the first one gets it again", () =>
+    afterTwoCalls(async (agent, stub) => {
+      const other = await stubServer(() => ({ sse: answer("done") }));
+      try {
+        const log = fromJSONL(toJSONL(agent.log));
+        assert.doesNotMatch(toJSONL(log), /127\.0\.0\.1/);
+        for (const { url } of [other, stub]) await new Agent({ provider: provider(url), executor: exec, model: "m", log }).run("and now?");
+        assert.deepEqual(sent(other.requests[0]), [undefined, undefined]);
+        assert.deepEqual(sent(stub.requests.at(-1)), [extra, undefined]);
+      } finally {
+        await other.close();
+      }
+    }));
+
+  test("the estimate of the context counts it", () => {
+    const call = { type: "tool_use", id: "1", name: "read", input: {} };
+    assert.equal(estimateTokens([{ ...call, signature: "x".repeat(4000) }]) - estimateTokens([call]), 1000);
+  });
+
   test("only this API gets it: Anthropic is sent the call without the signature", () =>
     afterTwoCalls(async (agent) => {
       const messages = agent.history;
@@ -79,18 +98,21 @@ describe("Gemini over Chat Completions", () => {
       assert.equal(body.messages.flatMap((m) => m.content).filter((b) => b.type === "tool_use").length, 2);
     }));
 
-  test("one that is too large is left out", async () => {
-    const huge = { google: { thought_signature: "x".repeat(300_000) } };
-    const stub = await stubServer((_, n) => ({ sse: n === 1 ? [call("call_1", "a.txt", { extra_content: huge }), ...end] : answer("done") }));
-    try {
-      const agent = new Agent({ provider: provider(stub.url), executor: exec, model: "gemini-3.8-flash" });
-      await agent.run("read it");
-      assert.deepEqual(sent(stub.requests[1]), [undefined]);
-      assert.ok(toJSONL(agent.log).length < 100_000);
-    } finally {
-      await stub.close();
-    }
-  });
+  for (const [what, huge] of [
+    ["large", { google: { thought_signature: "x".repeat(300_000) } }],
+    ["deep", JSON.parse(`${"[".repeat(5000)}${"]".repeat(5000)}`)],
+  ])
+    test(`one that is too ${what} is left out`, async () => {
+      const stub = await stubServer((_, n) => ({ sse: n === 1 ? [call("call_1", "a.txt", { extra_content: huge }), ...end] : answer("done") }));
+      try {
+        const agent = new Agent({ provider: provider(stub.url), executor: exec, model: "gemini-3.8-flash" });
+        await agent.run("read it");
+        assert.deepEqual(sent(stub.requests[1]), [undefined]);
+        assert.ok(toJSONL(agent.log).length < 100_000);
+      } finally {
+        await stub.close();
+      }
+    });
 
   test("a host that refuses the field is asked again without it", async () => {
     const stub = await stubServer((r) => {
@@ -98,9 +120,14 @@ describe("Gemini over Chat Completions", () => {
       return { sse: r.body.messages.some((m) => m.role === "tool") ? answer("done") : twoCalls };
     });
     try {
-      const r = await new Agent({ provider: provider(stub.url), executor: exec, model: "other" }).run("read both");
-      assert.equal(r.result, "done");
+      const p = provider(stub.url);
+      const ask = (model) => new Agent({ provider: p, executor: exec, model }).run("read both");
+      assert.equal((await ask("other")).result, "done");
       assert.equal(stub.requests.length, 3);
+      await ask("other");
+      assert.equal(stub.requests.length, 5, "it is not sent to that model again");
+      await ask("third");
+      assert.equal(stub.requests.length, 8, "but to another one of the host");
     } finally {
       await stub.close();
     }
@@ -123,6 +150,38 @@ describe("Gemini over Chat Completions", () => {
       } finally {
         await stub.close();
       }
+    }
+  });
+
+  test("requests that are refused at the same time are all sent again", async () => {
+    let refuse;
+    const allThere = new Promise((ok) => (refuse = ok));
+    let waiting = 0;
+    const stub = await stubServer(async (r) => {
+      if (!r.body.reasoning_effort) return { sse: answer("fine") };
+      if (++waiting === 3) refuse();
+      await allThere;
+      return refusal("Invalid reasoning_effort");
+    });
+    try {
+      const p = provider(stub.url);
+      const ask = () => new Agent({ provider: p, executor: exec, model: "m", tools: [], effort: "high" }).run("x");
+      assert.deepEqual(
+        (await Promise.all([ask(), ask(), ask()])).map((r) => r.result),
+        ["fine", "fine", "fine"],
+      );
+    } finally {
+      await stub.close();
+    }
+  });
+
+  test("a refusal about max_tokens is not one of the effort", async () => {
+    const stub = await stubServer(() => refusal("max_tokens must be greater than the thinking budget"));
+    try {
+      await assert.rejects(new Agent({ provider: provider(stub.url), executor: exec, model: "m", tools: [] }).run("x"), /max_tokens must/);
+      assert.equal(stub.requests.length, 1);
+    } finally {
+      await stub.close();
     }
   });
 

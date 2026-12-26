@@ -1,5 +1,6 @@
 // OpenAI Chat Completions over fetch: for OpenAI-compatible hosts (DeepSeek, Kimi, GLM, Qwen,
 // Gemini, vLLM, Ollama, ...). Thinking arrives as `reasoning_content` (or `reasoning`) and goes back the same way.
+import { createHash } from "node:crypto";
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
 import type { ImageBlock, ModelMessage } from "../types.js";
 import { familyOf } from "../models/index.js";
@@ -54,33 +55,47 @@ const plainId = (http: HttpOptions, id: string): string => (hostOf(http) === GEM
 
 /** A call's `extra_content` is kept up to this many characters of JSON; Gemini's signatures are a few hundred to some thousands. */
 const MAX_EXTRA = 256 * 1024;
+/** And up to this many levels of lists and objects in one another. */
+const MAX_LEVELS = 32;
+
+const deeper = (value: unknown, levels: number): boolean =>
+  typeof value === "object" && value !== null && (levels === 0 || Object.values(value).some((v) => deeper(v, levels - 1)));
 
 /**
  * A call's `extra_content` as state for the log. Gemini puts a thought signature there and refuses the next request when it
- * does not come back unchanged. What is in it is the host's matter, so all of it is kept.
+ * does not come back unchanged. What is in it is the host's matter, so all of it is kept, for `host` (see hostMark) only:
+ * another one may refuse the field.
  */
-function extraState(extra: unknown): string | undefined {
-  if (!extra || typeof extra !== "object") return undefined;
+function extraState(extra: unknown, host: string): string | undefined {
+  if (!extra || typeof extra !== "object" || deeper(extra, MAX_LEVELS)) return undefined;
   const state = JSON.stringify(extra);
-  return state.length <= MAX_EXTRA ? state : undefined;
+  return state.length <= MAX_EXTRA ? `${host}:${state}` : undefined;
 }
 
-/** What a refusal of the effort says: the field's name, or in Gemini's words the level or the budget it stands for. */
-const EFFORT_REFUSED = /reasoning_effort|thinking[ _](?:level|budget)/i;
+/** A host in the log: enough to know it again, and not its name, which may be private. */
+function hostMark(baseURL: string): string {
+  const host = URL.canParse(baseURL) ? new URL(baseURL).host : baseURL;
+  return createHash("sha256").update(host).digest("hex").slice(0, 12);
+}
+
+/** Whether a refusal is about the effort: it has the field's name, or in Gemini's words the level or the budget it stands for. */
+const refusesEffort = (said: string): boolean => /reasoning_effort|thinking[ _](?:level|budget)/i.test(said) && !/max_(?:\w+_)?tokens/i.test(said);
+/** Whether a refusal is about thinking that was sent back. Some hosts ask for what is missing: less of it would not help. */
+const refusesThinking = (said: string): boolean => /reasoning_content/.test(said) && !/passed back|missing|required/i.test(said);
 
 /** What goes back to the host beside text and calls. */
 export interface SentBack {
   /** The model's thinking: all of it, or only that of the current turn. Default "all". */
   thinking?: "all" | "turn";
-  /** The `extra_content` that calls came with. Default true. */
-  extra?: boolean;
+  /** Calls go back with the `extra_content` that they got from this host (see hostMark); without a host, none does. */
+  host?: string;
 }
 
 /**
  * pure's conversation as Chat Completions messages. The model's thinking goes back with every message, so that a request
  * starts with the one before it and the host's prompt cache holds.
  */
-export function toChatMessages(req: ModelRequest, { thinking = "all", extra = true }: SentBack = {}): ChatMessage[] {
+export function toChatMessages(req: ModelRequest, { thinking = "all", host }: SentBack = {}): ChatMessage[] {
   const out: ChatMessage[] = [{ role: "system", content: req.system }];
   const start = thinking === "all" ? -1 : turnStart(req.messages);
   req.messages.forEach((m, i) => {
@@ -114,12 +129,12 @@ export function toChatMessages(req: ModelRequest, { thinking = "all", extra = tr
       if (b.type === "text") text += b.text;
       else if (b.type === "thinking" && i > start && ownState(b, PROTOCOL) !== undefined) reasoning += b.thinking;
       else if (b.type === "tool_use") {
-        const state = extra && ownState(b, PROTOCOL);
+        const state = host ? ownState(b, PROTOCOL) : undefined;
         calls.push({
           id: b.id,
           type: "function",
           function: { name: b.name, arguments: JSON.stringify(wellFormed(b.input ?? {})) },
-          ...(state ? { extra_content: JSON.parse(state) } : {}),
+          ...(state?.startsWith(`${host}:`) ? { extra_content: JSON.parse(state.slice(state.indexOf(":") + 1)) } : {}),
         });
       }
     }
@@ -133,25 +148,27 @@ export function toChatMessages(req: ModelRequest, { thinking = "all", extra = tr
   return out;
 }
 
+type Optional = SentBack & { effort?: ModelRequest["effort"] };
+
 export class ChatProvider implements Provider {
   readonly name: string;
   private readonly http: HttpOptions;
   private readonly effort: boolean;
-  /** The models and levels whose `reasoning_effort` was refused. */
+  /** What was refused, each with its model: levels of `reasoning_effort`, and fields by name. Behind a relay, models differ. */
   private readonly refused = new Set<string>();
-  /** What goes back: all there is, until a host refuses some of it. For `extra_content` that is not the one it came from. */
-  private readonly back: Required<SentBack> = { thinking: "all", extra: true };
+  private readonly host: string;
 
   constructor(options: ChatProviderOptions) {
     this.name = options.name ?? "openai-compatible";
     this.http = { ...options, provider: this.name };
     this.effort = options.reasoningEffort !== false;
+    this.host = hostMark(options.baseURL);
   }
 
-  body(req: ModelRequest) {
+  body(req: ModelRequest, optional = this.optional(req)) {
     return {
       model: plainId(this.http, req.model),
-      messages: toChatMessages(req, this.back),
+      messages: toChatMessages(req, optional),
       ...(req.tools.length
         ? {
             tools: req.tools.map((t) => ({
@@ -162,36 +179,50 @@ export class ChatProvider implements Provider {
           }
         : {}),
       max_tokens: req.maxTokens,
-      ...(this.sendsEffort(req) ? { reasoning_effort: req.effort } : {}),
+      ...(optional.effort ? { reasoning_effort: optional.effort } : {}),
       ...promptCacheKey(this.http, req.cacheKey),
       stream: true,
       stream_options: { include_usage: true },
     };
   }
 
-  private sendsEffort(req: ModelRequest): boolean {
-    return this.effort && !this.refused.has(`${req.model} ${req.effort}`);
-  }
-
   /** Send the request; one that is refused for a field that can go is sent again without it. */
   private async ask(req: ModelRequest, ctx: SampleContext): Promise<Response> {
-    for (;;)
+    for (;;) {
+      const sent = this.optional(req);
       try {
-        return await send(this.http, "/chat/completions", { body: this.body(req) }, ctx);
+        return await send(this.http, "/chat/completions", { body: this.body(req, sent) }, ctx);
       } catch (err) {
-        if (!(err instanceof ProviderError && err.status === 400 && this.leaveOut(req, err.message))) throw err;
+        if (!(err instanceof ProviderError && err.status === 400 && this.leaveOut(req, sent, err.message))) throw err;
       }
+    }
   }
 
-  /** Stop sending the field that a refusal is about. False when it is about none that is sent and can go. */
-  private leaveOut(req: ModelRequest, refusal: string): boolean {
-    if (this.sendsEffort(req) && EFFORT_REFUSED.test(refusal)) this.refused.add(`${req.model} ${req.effort}`);
-    else if (this.back.extra && /extra_content/.test(refusal)) this.back.extra = false;
-    // Some hosts ask for thinking that is missing ("must be passed back"): less of it would not help.
-    else if (this.back.thinking === "all" && /reasoning_content/.test(refusal) && !/passed back|missing|required/i.test(refusal))
-      this.back.thinking = "turn";
-    else return false;
-    return true;
+  /** The optional fields of a request: all, less what was refused. */
+  private optional({ model, effort }: ModelRequest): Optional {
+    const taken = (field: string) => !this.refused.has(`${model} ${field}`);
+    return {
+      effort: this.effort && taken(effort) ? effort : undefined,
+      host: taken("extra_content") ? this.host : undefined,
+      thinking: taken("reasoning_content") ? "all" : "turn",
+    };
+  }
+
+  /**
+   * Stop sending the field that a refusal is about. False when the request, which had these, has none that can go. (Another
+   * one may have learnt the same meanwhile: this one is sent again all the same.)
+   */
+  private leaveOut({ model }: ModelRequest, sent: Optional, refusal: string): boolean {
+    const field =
+      sent.effort && refusesEffort(refusal)
+        ? sent.effort
+        : sent.host && /extra_content/.test(refusal)
+          ? "extra_content"
+          : sent.thinking === "all" && refusesThinking(refusal)
+            ? "reasoning_content"
+            : undefined;
+    if (field) this.refused.add(`${model} ${field}`);
+    return field !== undefined;
   }
 
   async sample(req: ModelRequest, ctx: SampleContext): Promise<ModelMessage> {
@@ -236,7 +267,7 @@ export class ChatProvider implements Provider {
         const call = entry.call;
         if (tc.function?.name) call.name += tc.function.name;
         if (tc.function?.arguments) call.args += tc.function.arguments;
-        call.state ??= extraState(tc.extra_content);
+        call.state ??= extraState(tc.extra_content, this.host);
       }
       if (choice?.finish_reason) finished = true;
       if (choice?.finish_reason === "length") d.stop = "max_tokens";
