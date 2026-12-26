@@ -19,6 +19,14 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   meanwhile is not overwritten.
 - `/mcp reload`, and `reload_mcp` over `--rpc`, read the declarations of the MCP servers again: new servers start, and those that
   are gone, turned off or changed close. A project's server that was edited can now be approved without starting pure again.
+- `~/.pure/mcp.json` can name environment variables: `${NAME}` and `${NAME:-default}` stand for their values, so a key need not
+  be in the file. A project's `.mcp.json` gets no values. A `${` that is meant as it stands, as in a script in `args`, is
+  written `$${`.
+- MCP files written for other programs work: a key that pure does not know is ignored with a warning and the server still
+  starts, `"disabled": true` turns a server off, and `"type": "streamable-http"` is `http`. One that limits the tools, such as
+  `disabledTools`, or that is nearly one of pure's, such as `enable`, keeps the server from starting.
+- A server in your own files that can't be started as it is declared is listed by `/mcp` with the reason, and keeps its name: a
+  project's server can't take it.
 - `mcp` of `--rpc` has what your own servers run, with only the names of their `env` and `headers`, and what is wrong in the
   files.
 - `--rpc` tells how each MCP server is, at the start and at every change, in `mcp_state` lines.

@@ -82,7 +82,7 @@ export const mcp: SlashCommand = {
       const def = m.set.defs.find((d) => d.name === name);
       if (!def) return out.print(c.red(`no MCP server named "${safe(name)}"`));
       const status = m.set.status(def);
-      if (status !== "starts") return out.print(c.red(notStarted(name, status)));
+      if (status !== "starts") return out.print(c.red(safe(notStarted(def, status))));
       return m.hub.enable(name).then(
         () => out.note(`${name}: connected`),
         (err: Error) => out.note(`${name}: ${safe(err.message)}`, "warning"),

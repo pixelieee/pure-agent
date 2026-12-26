@@ -39,6 +39,11 @@ export interface McpServerStatus {
 export interface McpHubOptions {
   /** Each server's scope (default "user"). */
   scopes?: Record<string, McpScope>;
+  /**
+   * Values in a server's declaration that came from elsewhere, such as environment variables, by server and by the name that is
+   * put in place of each in error texts.
+   */
+  secrets?: Record<string, Record<string, string>>;
   /** Working directory for stdio servers without their own. Default: this process's. */
   cwd?: string;
   /** Saves an output over 20,000 characters and returns its path; without it, long output is only cut. */
@@ -46,6 +51,9 @@ export interface McpHubOptions {
   /** How this client introduces itself. */
   client?: { name: string; version: string };
 }
+
+/** What goes with the declarations of the servers. */
+type AboutServers = Pick<McpHubOptions, "scopes" | "secrets">;
 
 const INSTRUCTIONS = 2000;
 
@@ -75,12 +83,18 @@ export class McpHub implements DeferredTools {
     servers: Record<string, McpServerConfig>,
     private readonly opts: McpHubOptions = {},
   ) {
-    for (const [name, config] of Object.entries(servers)) this.servers.set(name, this.connection(name, config, opts.scopes?.[name]));
+    for (const [name, config] of Object.entries(servers)) this.servers.set(name, this.connection(name, config, opts));
   }
 
-  private connection(name: string, config: McpServerConfig, scope: McpScope = "user"): Connection {
+  private connection(name: string, config: McpServerConfig, about: AboutServers): Connection {
     const { cwd, client = { name: "pure-agent", version: "0.1.0" } } = this.opts;
-    const conn = new Connection(name, config, { scope, cwd, client, changed: () => this.changed() });
+    const conn = new Connection(name, config, {
+      scope: about.scopes?.[name] ?? "user",
+      secrets: about.secrets?.[name],
+      cwd,
+      client,
+      changed: () => this.changed(),
+    });
     const problems = checkServer(name, config);
     if (problems.length) {
       conn.state = "failed";
@@ -95,15 +109,17 @@ export class McpHub implements DeferredTools {
    * stay as they are. The tools are right at once. `closed` has the names of the closed servers; `done` resolves when
    * every server has closed, connected or failed, and never rejects.
    */
-  replace(servers: Record<string, McpServerConfig>, scopes: Record<string, McpScope> = {}): { closed: string[]; done: Promise<void> } {
+  replace(servers: Record<string, McpServerConfig>, about: AboutServers = {}): { closed: string[]; done: Promise<void> } {
     const before = this.servers;
     const fresh: Connection[] = [];
     this.servers = new Map();
     for (const [name, config] of Object.entries(servers)) {
       const old = before.get(name);
-      const scope = scopes[name] ?? "user";
-      const same = old?.scope === scope && (old.state === "disabled") === (config.enabled === false) && sameServer(name, old.config, config);
-      const conn = same ? old : this.connection(name, config, scope);
+      const same =
+        old?.scope === (about.scopes?.[name] ?? "user") &&
+        (old.state === "disabled") === (config.enabled === false) &&
+        sameServer(name, old.config, config);
+      const conn = same ? old : this.connection(name, config, about);
       this.servers.set(name, conn);
       if (!same) fresh.push(conn);
     }

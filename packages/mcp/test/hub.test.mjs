@@ -432,8 +432,8 @@ describe("McpHub.replace", () => {
   test("one that was declared off and then enabled is on: only turning it off closes it", async () => {
     const hub = hubOf({ fx: server({ enabled: false }) }, { scopes: { fx: "project" } });
     await hub.enable("fx");
-    assert.deepEqual(hub.replace({ fx: server() }, { fx: "project" }).closed, []);
-    assert.deepEqual(hub.replace({ fx: server() }, { fx: "user" }).closed, ["fx"], "from another file it is another server");
+    assert.deepEqual(hub.replace({ fx: server() }, { scopes: { fx: "project" } }).closed, []);
+    assert.deepEqual(hub.replace({ fx: server() }, { scopes: { fx: "user" } }).closed, ["fx"], "from another file it is another server");
     const { closed, done } = hub.replace({ fx: server({ enabled: false }) });
     assert.deepEqual([closed, states(hub)], [["fx"], { fx: "disabled" }]);
     await done;

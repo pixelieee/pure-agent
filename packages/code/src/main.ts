@@ -287,8 +287,9 @@ if (pendingMcp)
     `${pendingMcp} MCP server${pendingMcp === 1 ? "" : "s"} in .mcp.json ${pendingMcp === 1 ? "is" : "are"} not approved and won't start · ${interactiveTTY ? "/mcp reviews them" : "--trust-project-mcp starts them for this run"}`,
   );
 const mcpOutput = path.join(pureHome(), "mcp-output");
-const hub = new McpHub(hubServers(mcpDefs).servers, {
-  scopes: hubServers(mcpDefs).scopes,
+const { servers, ...about } = hubServers(mcpDefs);
+const hub = new McpHub(servers, {
+  ...about,
   cwd: projectDir,
   // An output over 20,000 characters is cut; all of it goes here, for the model to read.
   spill: async (text, where) => {
