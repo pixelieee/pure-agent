@@ -215,6 +215,7 @@ A tool's result is what the tool returned. pure writes the result itself when a 
 | `tool_search` finds nothing, or not all | `No deferred tool matches "add".` or `No deferred tool named <name>.`, and when MCP servers give no tools `These sources have no tools now: mcp:<server> (<reason>)` |
 | An MCP tool that does not exist | `Unknown deferred tool: <name>. tool_search finds the available ones.` |
 | The input does not match the schema | `Invalid input: <what is wrong>` |
+| The arguments are not valid JSON | `Invalid input: the arguments are not valid JSON (<the parser's words>). Send the call again.` |
 | The response was cut off inside this call | `Tool input was cut off at max_tokens. Retry with a smaller input.` |
 | A hook refused the call | `Blocked by a hook: <the hook's reason>` |
 | You denied it without typing a reason | `Permission denied by the user. Don't retry it; ask how to proceed.` |

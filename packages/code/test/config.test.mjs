@@ -43,7 +43,7 @@ describe("config files", () => {
       readConfig(userConfigFile(home), (w) => warnings.push(w)),
       {},
     );
-    assert.match(warnings.at(-1), /not valid JSON/);
+    assert.match(warnings.at(-1), /config\.json is not valid JSON \(line \d+, column \d+\); it is ignored$/);
     assert.deepEqual(
       readConfig(path.join(home, "missing.json"), () => assert.fail("a missing file is not an error")),
       {},
