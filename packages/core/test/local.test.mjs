@@ -23,6 +23,13 @@ const ps = exec.shell === "PowerShell";
 const powershell = IS_WINDOWS ? new LocalExecutor(dir, { shell: "powershell.exe" }) : undefined;
 const code = async (command, e = powershell) => (await e.exec(command)).exitCode;
 
+test("bash gets a command without a space as it is written", { skip: ps }, async () => {
+  assert.equal((await exec.exec("echo\npwd")).stdout.split("\n").filter(Boolean).length, 1, "the second line runs");
+  assert.equal((await exec.exec("echo';'pwd")).exitCode, 127, "quotes stay");
+  assert.equal((await exec.exec("cat<<E\nhi\nE")).stdout, "hi\n");
+  assert.equal((await exec.exec("exit\t3")).exitCode, 3);
+});
+
 describe("exit codes", () => {
   test("a native command's exit code comes through", { skip: !IS_WINDOWS }, async () => {
     assert.equal(await code("cmd /c exit 5"), 5);

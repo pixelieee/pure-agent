@@ -131,3 +131,12 @@ export function pathOnlyEnv<T extends Record<string, string | undefined>>(env: T
   const others = Object.entries(env).filter(([name]) => name.toLowerCase() !== PATH_ONLY.toLowerCase());
   return Object.fromEntries([...others, [PATH_ONLY, "1"]]) as T;
 }
+
+/**
+ * The arguments with which bash or sh runs `command`. On Windows the command gets a space in front: spawn() puts only an
+ * argument with a space, a tab or a quote in quotes, and Git's bash takes any other apart, at a line break for one.
+ */
+export const shellArgs = (command: string, platform: NodeJS.Platform = process.platform): string[] => [
+  "-c",
+  platform === "win32" ? ` ${command}` : command,
+];
