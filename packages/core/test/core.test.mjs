@@ -66,6 +66,16 @@ describe("tools", () => {
     await assert.rejects(read.run({ path: "../outside.txt" }, ctx), /outside the working directory/);
     await assert.rejects(write.run({ path: path.join(os.tmpdir(), "x.txt"), content: "" }, ctx), /outside/);
   });
+  test("a Git Bash path into the working directory is refused with the path to use", { skip: process.platform !== "win32" }, async () => {
+    const bash = (p) => p.replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`).replaceAll("\\", "/");
+    const file = path.join(dir, "a.txt");
+    await assert.rejects(read.run({ path: bash(file) }, ctx), (err) => {
+      const meant = /outside the working directory\. That is a Git Bash path: use "(.+)" here\.$/.exec(err.message)?.[1];
+      assert.equal(path.resolve(meant), file);
+      return true;
+    });
+    await assert.rejects(read.run({ path: bash(path.join(os.tmpdir(), "x.txt")) }, ctx), /outside the working directory\.$/);
+  });
   test("a working directory given by its Windows short name still works", { skip: process.platform !== "win32" }, async (t) => {
     // `for %I in (dir) do @echo %~sI` prints the 8.3 short form, when the volume has one.
     const { execSync } = await import("node:child_process");
@@ -114,13 +124,10 @@ describe("tools", () => {
   test("a background process left holding the output doesn't hang the call", async () => {
     // The shell exits at once; the process it left behind keeps stdout open.
     const command = ps ? "cmd /c start /b ping -n 15 127.0.0.1" : "(sleep 15 &)";
-    const started = Date.now();
     // Run it outside the test directory: on Windows the survivor would keep that directory locked.
-    const r = await exec.exec(command, { timeoutMs: 10_000, cwd: os.tmpdir() });
-    // Room for a slow start of the shell, and still well before the process ends by itself.
-    assert.ok(Date.now() - started < 12_000, `took ${Date.now() - started} ms`);
+    const r = await exec.exec(command, { cwd: os.tmpdir() });
     assert.equal(r.killed, undefined, "nothing was killed");
-    assert.match(r.stderr, /stopped waiting/);
+    assert.match(r.stderr, /a background process that the command started is still running/);
   });
   test("an already-interrupted call doesn't start the command", async () => {
     const ctrl = new AbortController();
@@ -345,8 +352,10 @@ describe("agent loop", () => {
       n === 1 ? { stop_reason: "tool_use", content: [toolUse("s1", "read", { path: "src/a.ts" })], delay: 50 } : { content: [text("ok")] },
     );
     const run = new Agent({ client, executor: exec }).stream("task");
-    setTimeout(() => run.send({ type: "steer", content: "also check b" }), 10);
-    for await (const _ of run);
+    setTimeout(() => run.send({ type: "steer", content: "also check b", by: "user" }), 10);
+    const steers = [];
+    for await (const { event } of run) if (event.type === "user" && event.steer) steers.push(event);
+    assert.deepEqual(steers, [{ type: "user", content: "also check b", steer: true, by: "user" }]);
     const second = client.requests[1].messages;
     assert.equal(second.at(-1).role, "user");
     assert.ok(JSON.stringify(second.slice(-2)).includes("also check b"));

@@ -15,7 +15,7 @@ Enter runs. Commands work in the TUI and in `--plain` mode. They are not availab
 | `/tools` | List the tools the agent can use | Yes |
 | `/skills [reload]` | List the [skills](skills.md), or look for them again | Yes |
 | `/skill:<name> [text]` | Run a skill: your text with its instructions | Waits |
-| `/mcp [approve \| reconnect <name>]` | List the MCP servers, approve this project's, or connect one again ([MCP servers](mcp.md)) | Yes |
+| `/mcp [approve \| reconnect <name> \| reload]` | List the MCP servers, approve this project's, connect one again, or read their files again ([MCP servers](mcp.md)) | Yes |
 | `/hooks [approve]` | List the hooks, or approve this project's ([Hooks](hooks.md)) | Yes |
 | `/review [--base <branch> \| --commit <rev>] [focus]` | Review uncommitted changes, a branch or a commit with a fresh read-only agent; the findings join the conversation | Waits |
 | `/compact [focus]` | Summarize the conversation to free context; the text after it says what to keep | Waits |
@@ -149,7 +149,7 @@ approvals   writes and commands ask first
 | `model` | Provider and model, and the effort (`effort not sent` in compatible mode) |
 | `via` | Where requests go: `api.openai.com`, a variable's name (`$OPENAI_BASE_URL`), `providers.<name> in config.json`, or for Anthropic the base URL's scheme, host and path; then why this provider was chosen. Never a private URL |
 | `session` | Tasks and model turns in this conversation, and the saved session's id |
-| `tokens` | Input (cache reads and writes included) and output tokens, over the conversation |
+| `tokens` | Input (cache reads and writes included) and output tokens, over the conversation, with its compactions and the sub-agents of its finished tasks, but without `/review` and `/btw` |
 | `cache` | The share of input tokens read from the provider's prompt cache |
 | `context` | The size of the last request, against the model's context window when known |
 | `AGENTS.md` | The [instruction files](instructions.md) in use, and how many were over the budget |

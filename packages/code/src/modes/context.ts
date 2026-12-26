@@ -5,13 +5,14 @@ import type { AskUser, Permission, Run, Tool, ToolCall } from "@pure-agent/core"
 import type { CliOptions } from "../cli/args.js";
 import type { PureConfig } from "../config/settings.js";
 import type { AgentSession } from "../session/agent-session.js";
+import type { AgentSet } from "../session/agent-set.js";
 import type { LineInput } from "./interactive/lines.js";
 import { jsonLine } from "../common/json-lines.js";
 import type { Approvals } from "./approvals.js";
 import type { PrettyRenderer } from "./render.js";
 import type { McpHub } from "@pure-agent/mcp";
 import type { HookSet } from "../config/hooks.js";
-import type { McpSet } from "../config/mcp.js";
+import type { McpDefs, McpSet } from "../config/mcp.js";
 import type { SkillsResult } from "../config/skills.js";
 
 export type ModeName = "rpc" | "json" | "pretty";
@@ -64,8 +65,12 @@ export interface ModeContext {
   hooks: HookSet;
   /** Skills found at startup or at the last /skills reload, with their problems; reload() looks again. */
   skills: SkillsResult & { reload(): SkillsResult };
-  /** MCP servers: what is declared and approved, and the live connections. */
-  mcp: { set: McpSet; hub: McpHub };
+  /** What a sub-agent or a swarm's worker can be. */
+  agents: AgentSet;
+  /** MCP servers: what is declared and approved, and the live connections. load() reads the files again (see reloadMcp). `since`: when servers were last started, by Date.now(). */
+  mcp: { set: McpSet; hub: McpHub; load(): McpDefs; since: number };
+  /** Tools whose names start like this may be others now: the user's "always" for them no longer counts. */
+  forgetTools: (prefix: string) => void;
 }
 
 /** No provider is set up: Anthropic is what is left when there is none, and it has no credentials either. */

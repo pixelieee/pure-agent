@@ -133,12 +133,13 @@ in the session log as a `notice` event (or as the `hook`, `instructions` or `cat
 | `source` | When | Text |
 |---|---|---|
 | `limits` | Start of a one-shot run (`pure "task"`, `pure --json`, a task on stdin) or of a swarm worker's task | `This task may use up to <n> model turns[ and <time>]. At the limit you get one last turn without tools, to say what was done and what remains.` |
-| `limits` | The last allowed turn, or 90% of `--timeout` gone | `This is the last turn: <the turn limit is reached \| the time limit is near>, and tools are unavailable. Reply with what was done and what remains.` |
+| `limits` | The last allowed turn, or 90% of `--timeout` gone (up to 10 seconds earlier while workers are busy) | `This is the last turn: <the turn limit is reached \| the time limit is near>, and tools are unavailable.[ Some of the work beside you has not stopped yet, and its report is missing here: say so.] Reply with what was done and what remains.` |
 | `headless` | Start of a one-shot run without a terminal on both ends, or with `--json` | `Nobody is watching this run: no one can answer a question or approve an action. Where you would ask, pick the most reasonable option, say which, and go on.` |
 | `hook` | A hook returned context, or a Stop hook kept the run going | The hook's text, unchanged; over 10,000 characters it ends with `[hook context cut at 10000 characters]` |
 | `hook` | The repeat guard counted identical calls | See [Repeat guard](#repeat-guard) |
 | `instructions` | An instruction file changed, appeared or disappeared since the last task | See below |
 | `skills` | `/skills reload` changed the skills the model may load | See below |
+| `interrupt` | The model's answer was interrupted, by you or a swarm's lead, or the time limit cut it off, after it had said something | `Your answer was interrupted here.` or `The time limit cut your answer off here.` What it had said stands before it |
 | `tools` | The set of MCP tools changed | See below |
 | `review` | `/review` finished | The review as shown to you; see [/review](#review) |
 | `compaction` | The conversation was compacted | See [Compaction](#compaction) |
@@ -211,12 +212,14 @@ A tool's result is what the tool returned. pure writes the result itself when a 
 | Case | Result text |
 |---|---|
 | The tool does not exist | `Unknown tool: <name>` |
+| `tool_search` finds nothing, or not all | `No deferred tool matches "add".` or `No deferred tool named <name>.`, and when MCP servers give no tools `These sources have no tools now: mcp:<server> (<reason>)` |
 | An MCP tool that does not exist | `Unknown deferred tool: <name>. tool_search finds the available ones.` |
 | The input does not match the schema | `Invalid input: <what is wrong>` |
+| The arguments are not valid JSON | `Invalid input: the arguments are not valid JSON (<the parser's words>). Send the call again.` |
 | The response was cut off inside this call | `Tool input was cut off at max_tokens. Retry with a smaller input.` |
 | A hook refused the call | `Blocked by a hook: <the hook's reason>` |
 | You denied it without typing a reason | `Permission denied by the user. Don't retry it; ask how to proceed.` |
-| You denied it and typed a reason | Your reason, unchanged |
+| You denied it and typed a reason | `The user refused this call, so it did not run. Their reason: <your reason>` |
 | Plan mode denied it | `plan mode: propose the change instead` |
 | Nobody can approve (a one-shot run) | `Nobody can approve this in a non-interactive run, so it was denied. Don't retry it; continue without it, or say what is needed (run again with --allow).` |
 | Nobody can approve a protected path | `<path> is a protected path (<name>), and nobody can approve writing it in a non-interactive run, so it was denied. Don't try it another way, such as with the shell; say what change is needed instead (or run again with --allow protected).` |
@@ -342,11 +345,15 @@ The user turned on swarm mode. The agent tool now starts workers that run beside
 A worker is a separate `pure` process. It gets what a new session gets, without `agent` and `ask_user`; the role's
 prompt is added to its system prompt, and its first message is the `task` the lead wrote. `explore` gets no
 instruction files. When a worker's task ends, the lead gets a `swarm` notice: `Worker <name> finished (<n> turns).
-Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`
-or `<report` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
+Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`,
+`<report` or `<user-message` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
 `was stopped by the user` (`stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`;
 a last message that came before an error is there as well.
 `It did not read your last message.` is added when so, or `the user's last message to it` for one from `steer_worker`.
+What the user wrote to the worker (`steer_worker`) stands before its last message, after `While it worked, the user told it (for
+the task as a whole, this counts as said to you):`, inside `<user-message>`.
+A message that comes as the worker finishes is its next task. The report then says `It has not read the user's last message to
+it yet and goes on with that now: another report follows.` (or `your last message`), and the next one has what the user wrote.
 
 When a conversation that had a swarm goes on without one, the model gets one more `swarm` notice:
 

@@ -8,7 +8,6 @@ import {
   createProvider,
   fitEffort,
   hasKey,
-  isNotice,
   resolveModel,
   splitModel,
   type CustomProviders,
@@ -16,13 +15,15 @@ import {
   type Env,
   type Provider,
   type ProviderName,
-  type TextBlock,
 } from "@pure-agent/ai";
 import {
+  addUsage,
   Agent,
   coreTools,
-  skillText,
+  emptyUsage,
+  spentBy,
   toJSONL,
+  usageOf,
   type AgentOptions,
   type CompactionRecord,
   type Content,
@@ -32,17 +33,22 @@ import {
   type Run,
   type Skill,
   type Tool,
+  type Usage,
 } from "@pure-agent/core";
 import { replaceFile } from "../common/replace-file.js";
 import { cacheKey, readModelCache, writeModelCache, type ModelEntry } from "./model-cache.js";
 import { cutNotice, settled } from "./saved-log.js";
 import { SideQuestions } from "./side-questions.js";
+import { withSkill } from "./skill-prompt.js";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 import type { Swarm } from "./swarm.js";
 import { type MakeSwarm, SwarmMode } from "./swarm-mode.js";
 
 /** A provider's answer about its models: its list, or the cached one when it gave none. */
 type Answer = { list: ModelEntry[]; failed?: boolean };
+
+/** All input tokens, those read from and written to the prompt cache included. */
+const inputOf = (u: Usage): number => u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens;
 
 export interface AgentSessionOptions {
   /** What every agent of the session is made with: system prompt, tools, executor or cwd, gate, limits. */
@@ -73,6 +79,8 @@ export interface AgentSessionOptions {
    * `exposure: "direct"` that are connected by then (McpHub.directTools). Later ones stay deferred.
    */
   direct?: () => Tool[];
+  /** What the next task's agent has otherwise than the one before, such as MCP tools once there are some. Asked before each. */
+  renew?: () => Partial<AgentOptions> | undefined;
   /** Makes the swarm for /swarm, --swarm and --rpc. Absent: the session has no swarm mode. */
   swarm?: MakeSwarm;
   /** The prompts come from another agent, not a person (a swarm's worker): "/skill:name" in one is plain text. */
@@ -99,7 +107,8 @@ export class AgentSession {
   private readonly swarmMode?: SwarmMode;
   private readonly worker: boolean;
   private readonly base: AgentSessionOptions["agent"];
-  private readonly env: Env;
+  /** The session's keys and base URLs; /provider adds to them. */
+  readonly env: Env;
   private readonly modelCache?: string;
   private readonly sessionOnly = new Set<string>();
   /** The user's own providers; /provider adds to them. */
@@ -121,6 +130,7 @@ export class AgentSession {
   private busy = 0;
   /** AgentSessionOptions.direct, until the first task takes it. */
   private direct?: () => Tool[];
+  private readonly renew: AgentSessionOptions["renew"];
 
   constructor(o: AgentSessionOptions) {
     this.base = {
@@ -130,6 +140,7 @@ export class AgentSession {
     };
     this.env = o.env;
     this.direct = o.direct;
+    this.renew = o.renew;
     if (o.swarm) this.swarmMode = new SwarmMode(o.swarm, (text) => this.notify(text));
     this.worker = o.worker === true;
     this.modelCache = o.modelCache;
@@ -178,14 +189,12 @@ export class AgentSession {
   }
 
   /**
-   * Before the first task (or the rpc `ready` line): add the direct tools to this agent and to every agent the
-   * session makes later. Once; later calls do nothing.
+   * Before the first task: add the direct tools to this agent and to every agent the
+   * session makes later. Once; with none there yet, later tasks try again until the model has answered, or `last`.
    */
-  declareDirect(): void {
-    const take = this.direct;
-    if (!take) return;
-    this.direct = undefined;
-    const tools = take();
+  private declareDirect(last = false): void {
+    const tools = this.direct?.() ?? [];
+    if (last || tools.length) this.direct = undefined;
     if (!tools.length) return;
     this.base.tools = [...(this.base.tools ?? coreTools), ...tools];
     this.agent = this.agent.continueWith({ tools: this.base.tools });
@@ -202,7 +211,7 @@ export class AgentSession {
   startSwarm(): Swarm {
     if (this.swarm) return this.swarm;
     if (!this.swarmMode) throw new Error("this session has no swarm mode");
-    this.declareDirect(); // or it would put the plain tools back later
+    this.declareDirect(true); // or it would put the plain tools back later
     const { file, id, store } = this;
     const { swarm, tools } = this.swarmMode.start(file ? `${path.resolve(file)}.swarm` : id ? path.join(store.dir, `${id}.swarm`) : undefined);
     const own = (this.base.tools ?? coreTools).filter((t) => !tools.some((x) => x.name === t.name));
@@ -245,6 +254,7 @@ export class AgentSession {
     let saved = 0;
     for await (const env of run) {
       yield env;
+      if (env.event.type === "model_response") this.direct = undefined;
       if (env.agent !== agent.name || !due(env.event) || agent !== this.agent) continue;
       const { log } = agent;
       // The log may be ahead of the events: calls answered together are all in it by the first one's event, and saved once.
@@ -262,10 +272,15 @@ export class AgentSession {
   /** Start a task on the current agent. The conversation is saved as far as the returned run's events are read. */
   stream(content: Content): Run {
     this.declareDirect();
+    const other = this.renew?.();
+    if (other) {
+      Object.assign(this.base, other);
+      this.agent = this.agent.continueWith(other);
+    }
     this.fitAgent();
     const news = this.swarmMode?.notice(this.agent.log);
     if (news) this.agent.notice(news, "swarm");
-    const run = this.agent.stream(this.worker ? content : this.invokeSkill(content));
+    const run = this.agent.stream(this.withSkill(content));
     this.busy++;
     const over = () => void this.busy--;
     run.result.then(over, over);
@@ -309,15 +324,8 @@ export class AgentSession {
   }
 
   /** "/skill:name args" as the user's first text: the skill's instructions go with it. Throws for an unknown skill. */
-  private invokeSkill(content: Content): Content {
-    const blocks = typeof content === "string" ? [{ type: "text" as const, text: content }] : content;
-    const first = blocks.find((b) => b.type === "text" && !isNotice(b)) as TextBlock | undefined;
-    const m = first && /^\/skill:(\S+)\s*([\s\S]*)$/.exec(first.text.trim());
-    if (!m) return content;
-    const skill = this.agent.skills.find((s) => s.name === m[1]) as (Skill & { userInvocable?: boolean }) | undefined;
-    if (!skill) throw new Error(`no skill named ${m[1]} · /skills lists them`);
-    if (skill.userInvocable === false) throw new Error(`the skill ${m[1]} is for the model only`);
-    return [...blocks, { type: "text", text: skillText(skill, m[2]) }];
+  withSkill(content: Content): Content {
+    return this.worker ? content : withSkill(content, this.agent.skills);
   }
 
   /** A /rename before the session's first save: applied when it is saved. */
@@ -466,20 +474,19 @@ export class AgentSession {
    * writes), and the size of the last request, which is how full the context is.
    */
   stats(): { tasks: number; turns: number; input: number; output: number; cacheRead: number; context: number } {
-    const n = { tasks: 0, turns: 0, input: 0, output: 0, cacheRead: 0, context: 0 };
+    const spent = emptyUsage();
+    const n = { tasks: 0, turns: 0, context: 0 };
     for (const e of this.agent.log) {
-      if (e.type === "done") n.tasks++;
+      spentBy(e, spent);
+      if (e.type === "done") {
+        n.tasks++;
+        for (const child of e.children ?? []) addUsage(child.usage, spent);
+      }
       if (e.type !== "model_response") continue;
-      const u = e.message.usage;
-      const read = u.cache_read_input_tokens ?? 0;
-      const input = u.input_tokens + read + (u.cache_creation_input_tokens ?? 0);
       n.turns++;
-      n.input += input;
-      n.output += u.output_tokens;
-      n.cacheRead += read;
-      n.context = input + u.output_tokens;
+      n.context = inputOf(usageOf(e.message)) + e.message.usage.output_tokens;
     }
-    return n;
+    return { ...n, input: inputOf(spent), output: spent.outputTokens, cacheRead: spent.cacheReadTokens };
   }
 
   /** Keep model and effort changes in memory while the session has temporary provider settings. */
@@ -577,8 +584,8 @@ export class AgentSession {
     return createProvider(this.providerName, this.env, this.providers) ?? this.agent.provider;
   }
 
-  /** What the lists say about the current model, once they are in. */
-  modelInfo(): ModelEntry | undefined {
-    return this.known.find((m) => m.provider === this.providerName && m.id === this.agent.model);
+  /** What the lists say about a model, the current one by default, once they are in. */
+  modelInfo(provider = this.providerName, id = this.agent.model): ModelEntry | undefined {
+    return this.known.find((m) => m.provider === provider && m.id === id);
   }
 }

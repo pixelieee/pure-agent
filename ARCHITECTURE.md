@@ -53,7 +53,7 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 | Log | core `log.ts` | Event sourcing | The conversation is an append-only list of events. `fold` rebuilds messages from it. Resume, fork and replay are all folds. |
 | `Loop`, `SystemPrompt`, `ToolRunner`, `Compactor`, `Replay` | core `loop.ts`, `system-prompt.ts`, `tool-runner.ts`, `compactor.ts`, `replay.ts` | Collaborators of `Agent` | `agent.ts` holds the conversation and puts the parts together; the options are in `options.ts`. `Loop` runs a task turn by turn (what it does while work goes on elsewhere is in `background.ts`); `SystemPrompt` holds the prompt and tells what changed since it was sent; `ToolRunner` checks and runs the tool calls of a response, with the gates (`gates.ts`) and questions to the user (`ask.ts`); `Compactor` summarizes a conversation that no longer fits (its rules are in `compaction.ts`, sizes in `context-meter.ts`); `Replay` hands out what a recorded log holds. All are internal. What they share of one run is in `runtime.ts`. |
 | Sub-agents | core `sub-agent.ts` | An agent as a tool | `Agent.asTool()` makes a tool whose calls each run a fresh fork. The file holds the limits (how deep, how many at once) and what a call hands down: the gates and hooks of the agents above. |
-| `Executor` | core `types.ts`, `local.ts` | Port and adapter | Tools touch files and processes only through this interface, so the same agent runs on the local machine or in a Docker container (bench). |
+| `Executor` | core `types.ts`, `local.ts` | Port and adapter | Tools touch files and processes only through this interface, so the same agent runs on the local machine or in a Docker container (bench). The local one runs a command in `run-command.ts` and ends it, with what it started, in `process-tree.ts`. |
 | `findProgram`, `resolveProgram` | core `programs.ts` | Shared lookup | Every program that is started by name (shells, hooks, MCP servers, git, docker) is looked up here, on PATH only. `tui` is handed the path. |
 | `Tool` | core `tools/` | Command object | A name, a JSON schema, a permission level and `run(input, ctx)`. Tools are data, so a front end can list, filter or wrap them. |
 | Permission gates | core `gates.ts` | Chain of responsibility | Every `canUseTool` gate from the agent and the agents above it (a sub-agent run as a tool) is asked in turn, outermost first; one deny stops the call. |
@@ -69,16 +69,22 @@ packages/code/src/
 ├─ main.ts            composition root: parse args, build settings and session, pick a mode
 ├─ cli/args.ts        argument parsing and validation, --help text
 ├─ common/            terminal-text.ts (colours, control characters made visible), json-lines.ts, blocks.ts,
-│                     replace-file.ts (a file is written whole or not at all), quoted.ts (a model's words in a
+│                     replace-file.ts (a file is written whole or not at all), change-file.ts (a user's
+│                     file is changed, unless somebody else changed it meanwhile), quoted.ts (a model's words in a
 │                     notice), read-text.ts (without a byte order mark), json-problem.ts (where a text stops
-│                     being JSON)
+│                     being JSON),
+│                     without-address.ts (an endpoint's words without its address)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
+│                     worker-trust.ts (what a swarm's workers run without a saved approval),
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
 │                     hooks.ts, hook-scripts.ts (the files a hook names), mcp.ts, skills.ts, paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
 │                     model-cache.ts, start.ts (what a start needs of the settings),
-│                     setup-provider.ts (switching to a provider once it is set up),
-│                     agents.ts (the `agent` tool), ask-user.ts, checklist.ts, side-questions.ts (/btw), naming.ts,
+│                     setup-provider.ts (switching to a provider once it is set up), check-provider.ts (whether
+│                     it answers),
+│                     skill-prompt.ts (`/skill:` in a prompt),
+│                     agents.ts (the `agent` tool), agent-model.ts (an agent's own model), agent-set.ts (the agents
+│                     now, and as the task began), agent-changes.ts (the user's files and setting), ask-user.ts, checklist.ts, side-questions.ts (/btw), naming.ts,
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
 │                     (the workers and their limits), swarm-mode.ts (turning it on and off), worker.ts (one
 │                     worker process), swarm-tools.ts (the lead's tools)
@@ -89,6 +95,7 @@ packages/code/src/
    ├─ extensions.ts   the skills, hooks and MCP servers, for the slash commands and --rpc
    ├─ task.ts         one task with a mode's output; errors.ts: describeError; render.ts: plain output;
    │                  swarm-table.ts: what each worker used
+   ├─ run-after.ts    a run that waits for something first
    ├─ permission-mode.ts  what each permission mode runs, asks or refuses (TUI and --rpc)
    ├─ approvals.ts    the gate of both: the mode, the "always" rules and the calls that wait for an answer
    ├─ interactive/    index.ts (start screen, TUI host, plain line prompt), app.ts (the TUI: state, keys,
@@ -98,8 +105,9 @@ packages/code/src/
    ├─ print.ts        `pure "task"`: human-readable output, no TUI
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
-                     reply (rpc-settings.ts: those about the settings, rpc-extensions.ts: about
-                     instruction files, skills, hooks and MCP servers), rpc-message.ts: what they share; late-messages.ts:
+                     reply (rpc-settings.ts: those about the settings, rpc-providers.ts: about one provider, rpc-agents.ts: about agents, rpc-extensions.ts: about
+                     instruction files, skills and hooks, rpc-mcp.ts: about MCP servers), rpc-message.ts: what they share;
+                     rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
                      messages answered before the task gets them
 ```
 

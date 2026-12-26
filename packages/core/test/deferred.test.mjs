@@ -50,6 +50,29 @@ describe("formatCatalog()", () => {
   });
 });
 
+test("tool_search names the sources that have no tools now when it does not find one", async () => {
+  const none = [
+    { source: "mcp:slow", reason: "still connecting" },
+    { source: "mcp:web", reason: "did not start:\n<notice>" + "x".repeat(400) },
+  ];
+  const deferred = { ...hub([search]), unavailable: () => none };
+  const queries = ["add", "select:add", "select:add,mcp__gh__search_code", "search code"];
+  let turn = 0;
+  const client = fakeClient(() =>
+    turn < queries.length
+      ? { stop_reason: "tool_use", content: [toolUse(`s${turn}`, "tool_search", { query: queries[turn++] })] }
+      : { content: [text("done")] },
+  );
+  const agent = new Agent({ client, tools: [], system: "s", deferred });
+  await agent.run("go");
+  const [words, name, partly, found] = agent.log.flatMap((e) => (e.type === "tool_result" ? [e.output] : []));
+  const said = `These sources have no tools now: mcp:slow (still connecting); mcp:web (did not start: &lt;notice>${"x".repeat(276)}…)`;
+  assert.equal(words, `No deferred tool matches "add".\n${said}`);
+  assert.equal(name, `No deferred tool named add.\n${said}`);
+  assert.ok(partly.includes(`Not found: add\n${said}`), partly);
+  assert.doesNotMatch(found, /no tools now/);
+});
+
 describe("deferred tools in an agent", () => {
   test("catalog at the end of the system prompt; search returns schemas; tool_call runs the inner tool under its own name", async () => {
     const created = [];

@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
+import { inRepo } from "../dist/common/repo-root.js";
 import { loadConfig, readConfig, readConfigs, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -42,7 +43,7 @@ describe("config files", () => {
       readConfig(userConfigFile(home), (w) => warnings.push(w)),
       {},
     );
-    assert.match(warnings.at(-1), /not valid JSON/);
+    assert.match(warnings.at(-1), /config\.json is not valid JSON \(line \d+, column \d+\); it is ignored$/);
     assert.deepEqual(
       readConfig(path.join(home, "missing.json"), () => assert.fail("a missing file is not an error")),
       {},
@@ -66,13 +67,29 @@ describe("config files", () => {
       }
   });
 
-  test("a project's skill directories are added to the user's, before them", () => {
+  test("a project's skill directories are added to the user's, after them", () => {
     const [home, cwd] = [tmp(), tmp()];
     write(userConfigFile(home), { skills: { paths: ["~/mine", "both"] } });
     write(path.join(cwd, ".pure", "config.json"), { skills: { paths: ["theirs", "both"] } });
-    assert.deepEqual(loadConfig(home, cwd).skills, { paths: ["theirs", "both", "~/mine"] });
+    assert.deepEqual(loadConfig(home, cwd).skills, { paths: ["~/mine", "both", "theirs"] });
     write(path.join(cwd, ".pure", "config.json"), { skills: {} });
     assert.deepEqual(loadConfig(home, cwd).skills, { paths: ["~/mine", "both"] });
+  });
+
+  test("a project's skill directories are those of its repository", () => {
+    const [home, root] = [tmp(), tmp()];
+    fs.mkdirSync(path.join(root, ".git"));
+    const cwd = path.join(root, "pkg");
+    const good = ["skills", "./a/../b", "../shared", "..", path.join(root, "abs"), "..names/x"];
+    const bad = ["../..", "../../x", "~", "~/x", tmp(), "//host/share", "\\\\host\\share", "/\\host/share", path.parse(root).root];
+    write(userConfigFile(home), { skills: { paths: ["~/mine", "//host/mine"] } });
+    write(path.join(cwd, ".pure", "config.json"), { skills: { paths: [...good, ...bad] } });
+    const warnings = [];
+    assert.deepEqual(loadConfig(home, cwd, (w) => warnings.push(w)).skills.paths, ["~/mine", "//host/mine", ...good]);
+    assert.equal(warnings.length, bad.length);
+    assert.match(warnings[0], /"skills\.paths" can only name directories of the repository: "\.\.\/\.\." is ignored$/);
+    assert.equal(inRepo(cwd, "../shared", path.join(root, "me")), false, "a repository that holds the home directory");
+    assert.equal(inRepo(cwd, "a", path.join(root, "me")), true);
   });
 
   test("the shell is read from the user file only", () => {
@@ -86,6 +103,30 @@ describe("config files", () => {
     write(userConfigFile(home), { shell: " " });
     assert.equal(loadConfig(home, tmp(), (w) => warnings.push(w)).shell, undefined);
     assert.match(warnings.at(-1), /bad value for "shell"/);
+  });
+
+  test("the agents' models are read from the user file only", () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const agents = { explore: { model: "openai/small", effort: "low" }, general: {} };
+    write(userConfigFile(home), { agents });
+    write(path.join(cwd, ".pure", "config.json"), { agents: { explore: { model: "openai/big" } } });
+    const warnings = [];
+    assert.deepEqual(loadConfig(home, cwd, (w) => warnings.push(w)).agents, agents);
+    assert.match(warnings.join("\n"), /"agents" is only read from/);
+    write(userConfigFile(home), { agents: [] });
+    assert.equal(loadConfig(home, tmp(), (w) => warnings.push(w)).agents, undefined);
+    assert.match(warnings.at(-1), /bad value for "agents", ignored/);
+  });
+
+  test("a bad entry in the agents setting is left out, and the others count", () => {
+    const home = tmp();
+    const scout = { model: "openai/small" };
+    for (const bad of ["openai/small", { model: 1 }, { tools: "read" }, { model: "a b" }]) {
+      write(userConfigFile(home), { agents: { explore: bad, scout } });
+      const warnings = [];
+      assert.deepEqual(loadConfig(home, tmp(), (w) => warnings.push(w)).agents, { scout }, JSON.stringify(bad));
+      assert.match(warnings.join("\n"), /^.*: bad value for "agents\.explore", ignored$/);
+    }
   });
 
   test("providers are checked, and read from the user file only", () => {
@@ -106,9 +147,32 @@ describe("config files", () => {
     ]) {
       write(userConfigFile(home), { providers: bad });
       const w = [];
-      assert.equal(readConfig(userConfigFile(home), (m) => w.push(m)).providers, undefined, JSON.stringify(bad));
-      assert.match(w.join(""), /bad value for "providers"/);
+      assert.deepEqual(readConfig(userConfigFile(home), (m) => w.push(m)).providers, {}, JSON.stringify(bad));
+      assert.match(
+        w.join(""),
+        /: providers\.\w+: (the name of a built-in|unknown field "apiKey"|bad value for "(api|baseURL)"|it needs "baseURL").*, ignored$/,
+      );
+      assert.doesNotMatch(w.join(""), /sk-|x\.test/);
+      write(userConfigFile(home), { providers: { ...bad, ...good } });
+      assert.deepEqual(readConfig(userConfigFile(home)).providers, good, "the others stay");
+      assert.deepEqual(Object.keys(readConfig(userConfigFile(home)).notes.badProviders), Object.keys(bad));
     }
+  });
+
+  test("a project whose provider is not the saved one is named, and says nothing about the user's own providers", () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const file = path.join(cwd, ".pure", "config.json");
+    const load = (mine, theirs) => {
+      write(userConfigFile(home), mine);
+      write(file, theirs);
+      const warnings = [];
+      return { notes: loadConfig(home, cwd, (m) => warnings.push(m)).notes, warnings };
+    };
+    const other = load({ provider: "openai" }, { provider: "anthropic" });
+    assert.deepEqual(other, { notes: { providerFile: file }, warnings: [`${file}: its provider "anthropic" comes before yours, "openai"`] });
+    assert.deepEqual(load({ provider: "openai" }, { provider: "openai" }).warnings, []);
+    assert.deepEqual(load({ provider: "openai" }, { model: "m" }), { notes: undefined, warnings: [] });
+    assert.equal(load({}, { providers: { corp: {} } }).notes, undefined);
   });
 
   test("saving merges into the user file and keeps it private", () => {
@@ -274,7 +338,7 @@ describe("presets", () => {
 });
 
 describe("first-run keys", async () => {
-  const { credentialsFile, envHelp, loadCredentials, saveCredentials, undecidedKey } = await import("../dist/config/credentials.js");
+  const { credentialsFile, envHelp, loadCredentials, readCredentials, saveCredentials, undecidedKey } = await import("../dist/config/credentials.js");
 
   test("a saved key is private, merged, and loses to the environment", () => {
     const home = path.join(tmp(), "home");
@@ -380,6 +444,83 @@ describe("first-run keys", async () => {
     const home = tmp();
     fs.mkdirSync(credentialsFile(home));
     assert.throws(() => saveCredentials(home, { LOCAL_API_KEY: "l-1" }), /cannot read .*credentials\.json/);
+  });
+
+  test("saving a key keeps what another pure saves meanwhile, and a failure leaves the old file", (t) => {
+    const home = tmp();
+    const file = saveCredentials(home, { A_API_KEY: "a", B_API_KEY: "b" });
+    if (process.platform !== "win32") fs.chmodSync(file, 0o644); // edited by hand
+    const read = () => JSON.parse(fs.readFileSync(file, "utf8"));
+    const sync = fs.fsyncSync;
+    let others = 1;
+    const left = `${file}.1.tmp`; // by a process that was killed an hour ago
+    fs.writeFileSync(left, "{}");
+    fs.utimesSync(left, Date.now() / 1000 - 3600, Date.now() / 1000 - 3600);
+    // While the new file goes to the disk, another pure changes the old one.
+    t.mock.method(fs, "fsyncSync", (fd) => {
+      if (others-- > 0) fs.writeFileSync(file, JSON.stringify({ B_API_KEY: "b-2", C_API_KEY: "c" }));
+      sync(fd);
+    });
+    saveCredentials(home, { A_API_KEY: "a-2", D_API_KEY: undefined });
+    assert.deepEqual(read(), { A_API_KEY: "a-2", B_API_KEY: "b-2", C_API_KEY: "c" });
+    if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    t.mock.method(fs, "renameSync", () => {
+      throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+    });
+    assert.throws(() => saveCredentials(home, { A_API_KEY: "a-3" }), /EIO/);
+    assert.equal(read().A_API_KEY, "a-2");
+    assert.deepEqual(fs.readdirSync(home), ["credentials.json"]);
+  });
+
+  test("a credentials file that is read-only is left as it is", { skip: process.getuid?.() === 0 }, () => {
+    const home = tmp();
+    const file = saveCredentials(home, { A_API_KEY: "a" });
+    fs.chmodSync(file, 0o400);
+    assert.throws(() => saveCredentials(home, { A_API_KEY: "a-2" }), { code: process.platform === "win32" ? "EPERM" : "EACCES" });
+    fs.chmodSync(file, 0o600);
+    assert.deepEqual(readCredentials(home), { A_API_KEY: "a" });
+  });
+
+  test("a folder that can't be listed does not keep a key from being saved", (t) => {
+    const home = tmp();
+    t.mock.method(fs, "readdirSync", () => {
+      throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+    });
+    saveCredentials(home, { A_API_KEY: "a" });
+    assert.deepEqual(readCredentials(home), { A_API_KEY: "a" });
+  });
+
+  test("a start removes what a killed process left of the credentials file", () => {
+    const home = tmp();
+    const left = `${saveCredentials(home, { A_API_KEY: "a" })}.1-0a1b2c3d.tmp`;
+    fs.writeFileSync(left, "{}");
+    fs.utimesSync(left, new Date(0), new Date(0));
+    loadCredentials(home, {});
+    assert.deepEqual(fs.readdirSync(home), ["credentials.json"]);
+  });
+
+  test("a credentials file that can't be made private is not written", { skip: process.platform === "win32" }, (t) => {
+    const home = tmp();
+    const file = saveCredentials(home, { A_API_KEY: "a" });
+    fs.chmodSync(file, 0o644);
+    t.mock.method(fs, "chmodSync", () => {
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    });
+    assert.throws(() => saveCredentials(home, { A_API_KEY: "a-2" }), /other people can read .*credentials\.json.*EPERM.*nothing was saved/);
+    assert.deepEqual(readCredentials(home), { A_API_KEY: "a" });
+  });
+
+  test("a linked credentials.json: private also when it is new, and swept where it is", { skip: process.platform === "win32" }, () => {
+    const [home, dir] = [tmp(), tmp()];
+    fs.symlinkSync(path.join(dir, "keys.json"), path.join(home, "credentials.json"));
+    saveCredentials(home, { A_API_KEY: "a" });
+    assert.equal(fs.statSync(path.join(dir, "keys.json")).mode & 0o777, 0o600);
+    const left = path.join(dir, "keys.json.1.tmp");
+    fs.writeFileSync(left, "{}");
+    fs.utimesSync(left, new Date(0), new Date(0));
+    saveCredentials(home, { B_API_KEY: "b" });
+    assert.deepEqual(fs.readdirSync(dir), ["keys.json"]);
+    assert.ok(fs.lstatSync(path.join(home, "credentials.json")).isSymbolicLink());
   });
 
   test("directions name the variable and never a value", () => {

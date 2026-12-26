@@ -43,8 +43,8 @@ describe("http transport", () => {
       const log = [];
       await send(opts(stub.url), "/x", { body: {} }, ctx(log));
       assert.deepEqual(log, [
-        { type: "retry", reason: "retrying (2/4) after 503 busy" },
-        { type: "retry", reason: "retrying (3/4) after 429 slow" },
+        { type: "retry", reason: "retrying (2/11) after 503 busy" },
+        { type: "retry", reason: "retrying (3/11) after 429 slow" },
       ]);
     } finally {
       await stub.close();
@@ -133,7 +133,7 @@ describe("http transport", () => {
     }
   });
 
-  test("each kind of failure has its own retries, up to the total; a stream's error says how many it took", async () => {
+  test("retries of all kinds count together; a stream's error says how many it took", async () => {
     // The connection drops `drops` times, then come `busy` 429s, then a stream that is cut.
     const run = async (drops, busy) => {
       let n = 0;
@@ -159,9 +159,9 @@ describe("http transport", () => {
     const ok = await run(5, 3);
     assert.match(ok.err.message, /the stream broke off/);
     assert.deepEqual([ok.n, ok.err.retries], [9, 8]);
-    assert.deepEqual(ok.log, ["2/11", "3/11", "4/11", "5/11", "6/11", "7/9", "8/9", "9/9"]);
-    const busy = await run(1, 4);
-    assert.deepEqual([busy.n, busy.err.status, busy.err.retryable], [5, 429, undefined]);
+    assert.deepEqual(ok.log, ["2/11", "3/11", "4/11", "5/11", "6/11", "7/11", "8/11", "9/11"]);
+    const busy = await run(1, 14);
+    assert.deepEqual([busy.n, busy.err.status, busy.err.retryable], [11, 429, undefined]);
     const all = await run(9, 3);
     assert.deepEqual([all.n, all.err.status], [11, 429]);
   });

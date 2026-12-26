@@ -127,6 +127,19 @@ describe("chat provider", () => {
     }
   });
 
+  test("arguments that are not valid JSON are answered with that", async () => {
+    const broken = '{"path":"a.txt"';
+    const call = delta({ tool_calls: [{ function: { arguments: broken, name: "read" }, id: "c1", index: 0, type: "function" }] });
+    const stub = await stubServer((_, n) => ({ sse: n === 1 ? [call, ...finish("tool_calls")] : answer("Sorry.") }));
+    try {
+      await new Agent({ provider: provider(stub.url), executor: exec }).run("read it");
+      const { content } = stub.requests[1].body.messages.find((m) => m.role === "tool");
+      assert.match(content, /^Invalid input: the arguments are not valid JSON \(.+\)\. Send the call again\.$/);
+    } finally {
+      await stub.close();
+    }
+  });
+
   test("request shape: system, tools, effort, max tokens, auth; reasoning goes back within the turn only", async () => {
     const stub = await stubServer((_, n) => ({ sse: n === 1 ? readCall("a.txt") : answer("done") }));
     try {
@@ -187,7 +200,7 @@ describe("chat provider", () => {
       assert.equal(r.result, "ok");
       assert.deepEqual(
         events.filter((e) => e.type === "retry").map((e) => e.reason),
-        ["retrying (2/4) after 503 busy"],
+        ["retrying (2/11) after 503 busy"],
       );
     } finally {
       await stub.close();
@@ -375,7 +388,7 @@ describe("chat provider", () => {
     for (const [requests, message, answer, o] of [
       [11, /cannot connect \(ECONNRESET\)/, (req) => req.socket.resetAndDestroy(), {}],
       [3, /no answer/, () => {}, { idleTimeoutMs: 50 }],
-      [4, /503 busy/, (_, res) => res.writeHead(503).end("busy"), {}],
+      [11, /503 busy/, (_, res) => res.writeHead(503).end("busy"), {}],
     ]) {
       let n = 0;
       const server = http.createServer((req, res) => (n++, answer(req, res)));

@@ -57,9 +57,11 @@ import {
   type TerminalOptions,
   type ThinkingView,
   wordWrap,
+  restyle,
+  stripAnsi,
   wrap,
 } from "@pure-agent/tui";
-import { COMMANDS, findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
+import { findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import type { ProviderSetup } from "../../config/configure-provider.js";
 import { envHelp } from "../../config/credentials.js";
@@ -70,6 +72,7 @@ import { BtwPanel, type SideAnswer } from "./btw-panel.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
 import { type FormHost, ProviderForm, type ProviderChoice } from "./provider-form.js";
 import { Setup, type SetupResult } from "./setup.js";
+import { menuEntries, type MenuSkill } from "./slash-menu.js";
 
 export interface Host {
   /** Start a task on the current agent. */
@@ -87,8 +90,8 @@ export interface Host {
   models?(only?: string): Promise<ModelChoice[]>;
   /** Effort levels of the current model when known; undefined when effort is not sent. */
   efforts?(): string[] | undefined;
-  /** Keep the /view choices for the next start. */
-  saveView?(view: ViewSettings): void;
+  /** Keep the /view choices that were changed for the next start. */
+  saveView?(changed: Partial<ViewSettings>): void;
   /** First run: use the key the user gave; returns lines saying where it went. */
   setup?(r: Extract<SetupResult, { kind: "key" }>): Promise<string[]>;
   /** /provider: the providers to list, where keys are saved, and applying what the form got (lines to print; `pick`: choose a model next). */
@@ -131,6 +134,8 @@ export interface InteractiveOptions {
   historyFile?: string;
   /** The working directory, for @file mentions. */
   cwd?: string;
+  /** The skills now, for the slash menu. */
+  skills?: () => readonly MenuSkill[];
   /** The text of a file in the working directory, for edit cards with real line numbers. */
   read?: (path: string) => string | undefined;
   /** The shell commands run in ("bash", "PowerShell"), for colouring them. */
@@ -310,10 +315,9 @@ export class Interactive {
       glyphs: look.glyphs,
       history: new History(opts.historyFile ? loadHistory(opts.historyFile) : []),
     });
-    const commands = COMMANDS.map((c) => ({ name: c.name, args: c.args, description: c.summary, ...(c.aliases ? { aliases: c.aliases } : {}) }));
     this.completer = new Completer(this.editor, {
       look: this.look,
-      commands: () => commands,
+      commands: () => menuEntries(opts.skills?.() ?? []),
       files: opts.cwd === undefined ? undefined : () => repoFiles(opts.cwd!, { git: findProgram("git") }),
       onUpdate: () => this.draw(),
     });
@@ -488,6 +492,11 @@ export class Interactive {
     this.prompts = this.prompts.filter((q) => q instanceof QuestionPrompt || this.approvals.waits(q.request.id));
   }
 
+  /** See Approvals.forgetTools; the event of each refusal takes its prompt away. */
+  forgetTools(prefix: string): void {
+    this.approvals.forgetTools(prefix);
+  }
+
   private interrupt(): void {
     this.run?.run.send({ type: "interrupt" });
   }
@@ -605,9 +614,11 @@ export class Interactive {
 
   /** A printed line of a command, indented and word-wrapped with its own indent kept on every row. */
   private commandRows(line: string): string[] {
-    if (line.includes("\x1b")) return [`  ${line}`];
-    const indent = " ".repeat(2 + (line.length - line.trimStart().length));
-    const [text, width] = [line.trimStart(), Math.max(20, this.width - indent.length)];
+    const styled = line.includes("\x1b");
+    const said = styled ? stripAnsi(line) : line; // a colour can start before the indent
+    const indent = " ".repeat(2 + (said.length - said.trimStart().length));
+    const [text, width] = [said.trimStart(), Math.max(20, this.width - indent.length)];
+    if (styled) return restyle(line, (plain) => wordWrap(plain.trimStart(), width)).map((r) => indent + r);
     // Characters that a terminal may draw apart, and so wider than the words are counted: no row may run past the edge.
     const apart = stringWidth(text, true) !== stringWidth(text);
     return (apart ? wrap(text, width, true) : wordWrap(text, width)).map((r) => indent + r);
@@ -729,7 +740,7 @@ export class Interactive {
     this.savedScheme = next.scheme;
     this.savedTheme = next.theme;
     if (!changed.length) return;
-    this.host.saveView?.(next);
+    this.host.saveView?.(Object.fromEntries(changed.map((k) => [k, next[k]])));
     const shown = (k: keyof ViewSettings) => (k === "scheme" ? (findScheme(next.scheme)?.label ?? next.scheme) : next[k]);
     this.note(changed.map((k) => `${VIEW_ROWS[k].label.toLowerCase()}: ${shown(k)}`).join(" · "));
   }

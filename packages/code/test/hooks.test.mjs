@@ -101,8 +101,65 @@ describe("approval", () => {
     assert.notEqual(hookHash({ ...defs[0], timeout: 9 }, project), before);
     if (process.platform !== "win32") assert.equal(fs.statSync(approvals.file).mode & 0o777, 0o600);
 
-    const trusted = hookSet(defs, { home, projectDir: project, approvals, trustProject: true });
+    const trusted = hookSet(defs, { home, projectDir: project, approvals, trust: true });
     assert.equal(trusted.status(defs[0]), "runs");
+  });
+
+  test("revoke() takes an approval back, also one of --trust-hooks; what is edited later waits then", () => {
+    const [home, project] = [tmp(), tmp()];
+    const hooks = (...commands) => ({ Stop: [{ hooks: commands.map((command) => ({ type: "command", command })) }] });
+    write(path.join(project, "a.sh"), "one");
+    const defs = parseHooks(hooks("sh a.sh", "exit 0"), "project", "p", () => {});
+    const approvals = new HookApprovals(path.join(home, "a.json"));
+    const set = hookSet(defs, { home, projectDir: project, approvals });
+    const states = (s) => defs.map((d) => s.status(d));
+    approvals.approve(
+      project,
+      defs.map((d) => set.id(d)),
+    );
+    approvals.approve("/another", ["x"]);
+    set.revoke([set.id(defs[1])]);
+    assert.deepEqual(states(set), ["runs", "pending"]);
+    assert.equal(approvals.has("/another", "x"), true);
+    assert.throws(() => set.revoke(["x"]), /not taken back: this is not, or no longer, here/);
+
+    const trusting = hookSet(defs, { home, projectDir: project, approvals: new HookApprovals(path.join(home, "b.json")), trust: true });
+    trusting.revoke([trusting.id(defs[1])]);
+    assert.deepEqual(states(trusting), ["runs", "pending"]);
+    write(path.join(project, "a.sh"), "two");
+    assert.deepEqual(states(trusting), ["pending", "pending"]);
+  });
+
+  test("revoke() leaves no approval of an earlier version, which would run again when it comes back", () => {
+    const [home, project] = [tmp(), tmp()];
+    const script = path.join(project, "a.sh");
+    write(script, "one");
+    const defs = parseHooks({ Stop: [{ hooks: [{ type: "command", command: "sh a.sh" }] }] }, "project", "p", () => {});
+    const approvals = new HookApprovals(path.join(home, "a.json"));
+    const set = hookSet(defs, { home, projectDir: project, approvals });
+    approvals.approve(project, [set.id(defs[0])]);
+    write(script, "two");
+    assert.equal(set.status(defs[0]), "pending");
+    approvals.approve(project, [set.id(defs[0])]);
+    set.revoke([set.id(defs[0])]);
+    write(script, "one");
+    assert.equal(set.status(defs[0]), "pending");
+  });
+
+  test("an approval holds for the directory, however Windows spells it, and so does taking it back", { skip: process.platform !== "win32" }, () => {
+    const file = path.join(tmp(), "a.json");
+    const approvals = new HookApprovals(file);
+    write(file, JSON.stringify({ version: 1, projects: { "C:\\Work\\App": ["old"], "D:\\other": ["o"] } }));
+    approvals.approve("c:\\work\\app", ["new"]);
+    assert.deepEqual(
+      ["old", "new"].map((h) => approvals.has("C:\\work\\App", h)),
+      [true, true],
+    );
+    approvals.keep("C:\\WORK\\App", []);
+    assert.deepEqual(
+      [approvals.has("C:\\Work\\App", "old"), approvals.has("c:\\work\\app", "new"), approvals.has("D:\\other", "o")],
+      [false, false, true],
+    );
   });
 
   test("approve() takes the ids of what was shown, and refuses them all when one has changed since", () => {
@@ -121,7 +178,7 @@ describe("approval", () => {
     assert.throws(() => set.approve([b, a]), /is not, or no longer, what waits for approval/);
     assert.throws(() => set.approve([hookHash(defs[0], project)]), /is not, or no longer/, "a user's hook takes no approval");
     write(file, hooks("sh a.sh"));
-    assert.throws(() => set.approve([b]), /config\.json has changed since pure started/);
+    assert.throws(() => set.approve([b]), /config\.json has changed since pure read it/);
     assert.deepEqual(states(), ["runs", "pending", "pending"]);
     set.approve([set.id(defs[1])]);
     assert.deepEqual(states(), ["runs", "runs", "pending"]);
@@ -171,6 +228,8 @@ describe("approval", () => {
       "tools/index.mjs",
       "hooks/mod.py",
       "..odd.sh",
+      "~+/b.sh",
+      "bin/a.sh",
     ])
       write(path.join(project, f), "x");
     write(path.join(project, "lib", "package.json"), { main: "go" });
@@ -186,6 +245,13 @@ describe("approval", () => {
       ["%CLAUDE_PROJECT_DIR%/.claude/hooks/guard.sh", guard],
       ["$(git rev-parse --show-toplevel)/.claude/hooks/guard.sh", guard],
       ["cd .claude/hooks && ./guard.sh", guard],
+      ["~+/a.sh", ["a.sh"]],
+      ["cd ~+/lib && node .", ["lib/go.js", "lib/package.json"]],
+      ["sh /proc/self/cwd/a.sh", ["a.sh"]],
+      ["sh /proc/$$/cwd/a.sh", ["a.sh"]],
+      ["cd bin && sh ~+/a.sh", ["a.sh", "bin/a.sh"]],
+      ["cd bin && sh /proc/self/cwd/a.sh", ["a.sh", "bin/a.sh"]],
+      ['sh "~+/b.sh"', ["b.sh", "~+/b.sh"]], // in quotes it is a folder of that name
       ["./a.sh; echo done", ["a.sh"]],
       ["(./a.sh)", ["a.sh"]],
       ["./a.sh|cat", ["a.sh"]],
@@ -216,6 +282,14 @@ describe("approval", () => {
       ["node -e \"process.exit('a/b'.split('/').length)\"", []],
     ])
       assert.deepEqual(found(command), files, JSON.stringify(command));
+  });
+
+  test("Windows: a path as Git Bash writes it is found", { skip: process.platform !== "win32" }, () => {
+    const project = tmp();
+    write(path.join(project, "a.sh"), "x");
+    const bash = project.replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`).replaceAll("\\", "/");
+    for (const command of [`${bash}/a.sh`, `sh "${bash}/a.sh"`, `cd ${bash} && ./a.sh`, `/cygdrive${bash}/a.sh`])
+      assert.deepEqual(scriptsOf(command, project), [path.join(project, "a.sh")], command);
   });
 
   test("a project's hook that is too long, or names too much, to check is ignored with a warning", () => {
@@ -256,6 +330,8 @@ describe("approval", () => {
       set.defs.map((d) => set.status(d)),
       ["pending", "runs"],
     );
+    await runCommand(ctx, out, "hooks", "approve");
+    assert.match(lines.at(-1), /^nothing to approve: the hooks that wait name too much to check/);
   });
 
   test("Windows: the files of a project on a drive that stands for another directory are covered", { skip: process.platform !== "win32" }, (t) => {

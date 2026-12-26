@@ -148,7 +148,10 @@ export function parseArgs(argv: string[] = process.argv.slice(2)) {
 
 export type CliOptions = ReturnType<typeof parseArgs>["opt"];
 
-/** Flags a swarm's workers run with too: what they may see and load. Approvals are the lead's to give, so --allow is not one. */
+/**
+ * Flags a swarm's workers run with too: what they may see and load. Approvals are the lead's to give, so --allow is not one,
+ * nor are --trust-hooks and --trust-project-mcp: see config/worker-trust.ts.
+ */
 const FOR_WORKERS = [
   "cwd",
   "preset",
@@ -159,11 +162,9 @@ const FOR_WORKERS = [
   "max-turns",
   "no-thinking",
   "no-hooks",
-  "trust-hooks",
   "no-context-files",
   "mcp-config",
   "no-mcp",
-  "trust-project-mcp",
   "compat",
   "no-compat",
 ] as const satisfies readonly (keyof CliOptions)[];
@@ -254,6 +255,13 @@ export function parsePassEnv(flags: readonly string[] | undefined, env: Record<s
     .filter(Boolean);
   for (const name of names) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`--pass-env takes variable names (got "${name}")`);
   return names;
+}
+
+/** PURE_MCP_WAIT, in milliseconds: how long after the start the first task of --rpc still waits for the MCP servers. */
+export function parseMcpWait({ PURE_MCP_WAIT: value = "" }: Record<string, string | undefined>): number {
+  const seconds = value.trim() ? Number(value) : 10;
+  if (!(seconds >= 0 && seconds <= 3600)) throw new Error("PURE_MCP_WAIT must be a number of seconds, 0 to 3600");
+  return seconds * 1000;
 }
 
 /** Whether --allow names "protected" (writes to protected paths run like other writes; "all" and -y don't include it). */

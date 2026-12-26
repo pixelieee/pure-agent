@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { replaceFile } from "../dist/common/replace-file.js";
+import { replaceFile, sweepTemporary } from "../dist/common/replace-file.js";
 
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-replace-")));
 const bytes = (s) => Buffer.from(s, "utf8");
@@ -32,8 +32,9 @@ describe("replaceFile", () => {
     fs.symlinkSync("a", path.join(dir, "link"));
     replaceFile(path.join(dir, "link"), bytes("two"), { mode: 0o600 });
     fs.symlinkSync("new", path.join(dir, "dangling"));
-    replaceFile(path.join(dir, "dangling"), bytes("three"));
+    replaceFile(path.join(dir, "dangling"), bytes("three"), { mode: 0o600 });
     assert.equal(fs.readFileSync(path.join(dir, "new"), "utf8"), "three");
+    assert.equal(fs.statSync(path.join(dir, "new")).mode & 0o777, 0o600);
     assert.equal(fs.readFileSync(file, "utf8"), "two");
     assert.equal(fs.statSync(file).mode & 0o777, 0o664);
     assert.ok(fs.lstatSync(path.join(dir, "link")).isSymbolicLink());
@@ -42,7 +43,6 @@ describe("replaceFile", () => {
   test("the new content is never readable by more people than the file", { skip: process.platform === "win32" }, (t) => {
     const file = path.join(tmp(), "a");
     fs.writeFileSync(file, "one", { mode: 0o600 });
-    fs.writeFileSync(`${file}.${process.pid}.tmp`, "left over", { mode: 0o644 });
     const modes = [];
     const flush = fs.fsyncSync;
     t.mock.method(fs, "fsyncSync", (fd) => (modes.push(fs.fstatSync(fd).mode & 0o777), flush(fd)));
@@ -89,6 +89,37 @@ describe("replaceFile", () => {
     replaceFile(file, bytes("two"), { orInPlace: true });
     assert.equal(fs.readFileSync(file, "utf8"), "two");
     assert.deepEqual(fs.readdirSync(dir), ["a"]);
+  });
+
+  test("a link to nothing: the file that is made has the mode asked for", (t) => {
+    const file = path.join(tmp(), "a");
+    // On any system, also one where the user may make no links.
+    t.mock.method(fs, "lstatSync", () => ({ isFile: () => false }));
+    const written = t.mock.method(fs, "writeFileSync", () => {});
+    replaceFile(file, bytes("one"), { mode: 0o600 });
+    assert.deepEqual(written.mock.calls[0].arguments, [file, bytes("one"), { mode: 0o600 }]);
+  });
+
+  test("two processes with one pid do not share a temporary file", (t) => {
+    const file = path.join(tmp(), "a");
+    const moved = t.mock.method(fs, "renameSync");
+    replaceFile(file, bytes("one"));
+    replaceFile(file, bytes("two"));
+    const [one, two] = moved.mock.calls.map((c) => c.arguments[0]);
+    assert.notEqual(one, two);
+  });
+
+  test("the sweep takes the old temporary files of one file, and does not mind a folder that can't be listed", () => {
+    const dir = tmp();
+    const names = ["a.json.1.tmp", "a.json.12-0a1b2c3d.tmp", "b.json.1.tmp", "a.json", "a.json.tmp", "a.json.backup.2024.tmp", "a.json.2024-12.tmp"];
+    for (const name of names) {
+      fs.writeFileSync(path.join(dir, name), "");
+      fs.utimesSync(path.join(dir, name), new Date(0), new Date(0));
+    }
+    sweepTemporary(dir, "a.json");
+    assert.deepEqual(fs.readdirSync(dir), ["a.json", "a.json.2024-12.tmp", "a.json.backup.2024.tmp", "a.json.tmp", "b.json.1.tmp"]);
+    sweepTemporary(path.join(dir, "a.json"));
+    sweepTemporary(path.join(dir, "none"));
   });
 
   test("a full disk never costs the old content", (t) => {
