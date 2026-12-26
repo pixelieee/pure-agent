@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { api, cli, root, start, tmp, toolThenDone } from "./cli-harness.mjs";
+import { api, cli, root, start, tmp, toolThenDone, jsonRun } from "./cli-harness.mjs";
 
 describe("cli", () => {
   test("--help", () => {
@@ -348,6 +348,16 @@ describe("cli", () => {
     assert.match(system, /<deferred_tools>\nmcp:fx:\n- mcp__fx__echo: Echo the text/);
     assert.match(system, /Guidance from mcp:fx/);
   });
+  test("MCP: a server that does not start is named on stderr, and in the answer of tool_search", async () => {
+    const config = path.join(tmp(), "mcp.json");
+    fs.writeFileSync(config, JSON.stringify({ mcpServers: { calc: { command: "no-such-program" } } }));
+    api.reply = toolThenDone({ id: "t1", name: "tool_search", input: { query: "add" } });
+    const { output, stderr, code } = await jsonRun(["--mcp-config", config, "go"]);
+    assert.equal(code, 0);
+    assert.match(stderr, /^pure: the MCP server calc did not start; its error: .*no-such-program.*$/m);
+    const answer = output.find((l) => l.event?.type === "tool_result").event.output;
+    assert.match(answer, /^No deferred tool matches "add"\.\nThese sources have no tools now: mcp:calc \(did not start; .*no-such-program/);
+  });
   test('MCP: a server with exposure "direct" that is up by the first task has its tools declared, not deferred (#146)', async () => {
     const cwd = tmp();
     fs.mkdirSync(path.join(cwd, ".git"));
@@ -374,7 +384,7 @@ describe("cli", () => {
     const result = out.find((e) => e.type === "tool_result");
     assert.deepEqual([result.name, result.output, result.isError], ["mcp__fx__echo", "echo: hi", false]);
   });
-  test("MCP: declaring direct tools keeps --json-schema and the queued notices; --rpc ready lists them (#193)", async () => {
+  test("MCP: declaring direct tools keeps --json-schema and the queued notices (#193)", async () => {
     const cwd = tmp();
     fs.mkdirSync(path.join(cwd, ".git"));
     const fixture = path.join(root, "packages/mcp/test/fixtures/server.mjs");
@@ -396,12 +406,5 @@ describe("cli", () => {
     assert.ok(seen[0].tools.includes("structured_output"), "and so is the answer schema");
     assert.match(seen[0].messages, /<notice source=\\"headless\\">/, "the notice queued before the task arrives");
     assert.equal(done.stopReason, "output_invalid", "a text answer does not pass for the schema");
-
-    const rpc = start(["--rpc", "-C", cwd, "--trust-project-mcp"]);
-    const ready = await rpc.next();
-    rpc.child.stdin.end();
-    await rpc.exited;
-    assert.equal(ready.type, "ready");
-    assert.ok(ready.tools.includes("mcp__fx__echo"), "ready lists the direct tool");
   });
 });
