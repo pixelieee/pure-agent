@@ -67,15 +67,18 @@ export function loadAgents(o: { cwd: string; home: string; userHome?: string }):
       return dir;
     }
   };
+  // An empty HOME or a relative one would name a folder of the project, whose agents are not the user's.
+  const hasHome = path.isAbsolute(userHome);
   const realHome = real(userHome);
   const dirs: { dir: string; source: AgentDef["source"] }[] = [];
   // The home directory's own .agents is the user's, also for a directory below it that is in no repository.
-  for (let dir = path.resolve(o.cwd); path.relative(real(dir), realHome) !== ""; ) {
+  for (let dir = path.resolve(o.cwd); !hasHome || path.relative(real(dir), realHome) !== ""; ) {
     dirs.push({ dir: path.join(dir, ".agents", "agents"), source: "project" });
     if (fs.existsSync(path.join(dir, ".git")) || path.dirname(dir) === dir) break;
     dir = path.dirname(dir);
   }
-  dirs.push({ dir: path.join(o.home, "agents"), source: "user" }, { dir: path.join(userHome, ".agents", "agents"), source: "user" });
+  dirs.push({ dir: path.join(o.home, "agents"), source: "user" });
+  if (hasHome) dirs.push({ dir: path.join(userHome, ".agents", "agents"), source: "user" });
   const agents: AgentDef[] = [];
   const diagnostics: string[] = [];
   const taken = new Map<string, string>(BUILTIN_AGENTS.map((a) => [a.name, "built in"]));
