@@ -45,8 +45,8 @@ A file that is not valid JSON starts nothing; pure says so when it starts, and `
 | `protocol` | `auto` (default), `legacy` (the 2025 handshake) or `2026-07-28` |
 
 Any other field is ignored, with a warning when pure starts. Two kinds keep the server from starting instead, since without them
-it would do more than was meant: fields that limit its tools in other programs (`disabledTools`, `includeTools`, ...), and
-fields that are nearly one of these (`enable`). `autoApprove` as a list of tools is ignored: each tool asks.
+it could do more than was meant: fields that limit it in other programs (`disabledTools`, `includeTools`, `readOnly`, ...), and
+fields that are nearly one of these (`enable`). `disabled`, and `isActive` or `active`, turn a server off as `enabled` does. `autoApprove` as a list of tools is ignored: each tool asks.
 
 In your own files, `${NAME}` in `command`, `args`, `env`, `url` and `headers` stands for the value of that environment
 variable, so that a key need not be in the file: `"headers": { "Authorization": "Bearer ${DOCS_TOKEN}" }`.

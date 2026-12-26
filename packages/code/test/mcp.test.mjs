@@ -188,6 +188,47 @@ describe("MCP declarations", () => {
     assert.match(lines.join("\n"), /the MCP server b can't be started as it is declared: "disabledTools"/);
   });
 
+  test("a key that limits a server in another program keeps it from starting, unless it limits nothing", () => {
+    const { home, repo } = project();
+    const started = (extra) => {
+      write(path.join(home, "mcp.json"), { a: { command: "a", ...extra } });
+      const { defs } = loadMcp({ home, projectDir: repo, env: {} });
+      return defs[0].config.enabled !== false;
+    };
+    for (const extra of [
+      { disabledTools: ["*"] },
+      { excludeTools: ["*"] },
+      { tools: [] },
+      { available_tools: ["read"] },
+      { toolFilter: { allow: ["read"] } },
+      { tool_allowlist: ["read"] },
+      { readOnly: true },
+      { sandboxEnabled: true },
+      { isActive: false },
+      { active: false, enabled: true },
+      { isActive: "no" },
+    ])
+      assert.equal(started(extra), false, JSON.stringify(extra));
+    for (const extra of [
+      { tools: ["*"] },
+      { disabledTools: [] },
+      { excludeTools: [] },
+      { tools: {} },
+      { readOnly: false },
+      { isActive: true },
+      { alwaysAllow: ["x"] },
+    ])
+      assert.equal(started(extra), true, JSON.stringify(extra));
+  });
+
+  test("a faulty variable is reported by its field, without the text around it, which may hold a key", () => {
+    const { home, repo } = project();
+    write(path.join(home, "mcp.json"), { a: { url: "https://a.test", headers: { Authorization: "Bearer ${ key-1" } } });
+    const { defs, diagnostics } = loadMcp({ home, projectDir: repo, env: {} });
+    assert.match(defs[0].why, /^a "\$\{" in "headers" is no variable that can be filled in/);
+    assert.doesNotMatch(JSON.stringify([defs, diagnostics]), /key-1/);
+  });
+
   test("a file that is not valid JSON is reported by its place, without its text", () => {
     const { home, repo } = project();
     const file = path.join(home, "mcp.json");
