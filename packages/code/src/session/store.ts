@@ -90,27 +90,84 @@ export class SessionStore {
   save(id: string, log: readonly LogEvent[], model: string, created: number, midTask = false): boolean {
     if (!log.length) return true;
     const bytes = Buffer.from(toJSONL(log), "utf8");
-    if (this.changed(id)) return this.seen.get(id)?.hash === fingerprint(bytes).hash && this.holds(id, bytes);
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    replaceFile(this.file(id), bytes, { mode: 0o600, orInPlace: !midTask });
-    this.seen.set(id, fingerprint(bytes));
-    if (!this.swept) sweepTemporary(this.dir);
-    this.swept = true;
-    const prev = this.meta(id);
-    const turns = log.filter((e) => e.type === "user" && !e.steer).length;
-    if (midTask && prev?.turns === turns && prev.model === model) return true;
-    const meta: SessionMeta = {
-      id,
-      cwd: path.resolve(this.cwd),
-      title: prev?.named ? prev.title : firstPrompt(log),
-      ...(prev?.named ? { named: true } : {}),
-      model,
-      created,
-      updated: Date.now(),
-      turns,
-    };
-    this.writeMeta(meta, !midTask);
-    return true;
+    const token = this.acquireLock(id);
+    if (!token) return false;
+    try {
+      if (this.changed(id)) return this.seen.get(id)?.hash === fingerprint(bytes).hash && this.holds(id, bytes);
+      replaceFile(this.file(id), bytes, { mode: 0o600, orInPlace: !midTask });
+      this.seen.set(id, fingerprint(bytes));
+      if (!this.swept) sweepTemporary(this.dir);
+      this.swept = true;
+      const prev = this.meta(id);
+      const turns = log.filter((e) => e.type === "user" && !e.steer).length;
+      if (midTask && prev?.turns === turns && prev.model === model) return true;
+      const meta: SessionMeta = {
+        id,
+        cwd: path.resolve(this.cwd),
+        title: prev?.named ? prev.title : firstPrompt(log),
+        ...(prev?.named ? { named: true } : {}),
+        model,
+        created,
+        updated: Date.now(),
+        turns,
+      };
+      this.writeMeta(meta, !midTask);
+      return true;
+    } finally {
+      this.releaseLock(id, token);
+    }
+  }
+
+  private lockPath(id: string): string {
+    return path.join(this.dir, `${id}.lock`);
+  }
+
+  /**
+   * Acquire an exclusive per-session lock so fingerprint verification and replacement are serialized.
+   * Never steals or removes an existing lock: a held or abandoned lock returns undefined so the caller forks cleanly
+   * to a new session id rather than risking concurrent overwrites.
+   */
+  private acquireLock(id: string): string | undefined {
+    const lock = this.lockPath(id);
+    const token = `${process.pid}:${randomBytes(8).toString("hex")}\n`;
+    let fd: number;
+    try {
+      fd = fs.openSync(lock, "wx", 0o600);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") return undefined;
+      throw err;
+    }
+    let closed = false;
+    try {
+      fs.writeFileSync(fd, token, "utf8");
+      closed = true;
+      fs.closeSync(fd);
+    } catch (writeErr) {
+      if (!closed) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // Best-effort cleanup after write failure.
+        }
+      }
+      try {
+        fs.unlinkSync(lock);
+      } catch {
+        // Already gone.
+      }
+      throw writeErr;
+    }
+    return token;
+  }
+
+  private releaseLock(id: string, token: string): void {
+    const lock = this.lockPath(id);
+    try {
+      if (fs.readFileSync(lock, "utf8") === token) fs.unlinkSync(lock);
+    } catch {
+      // Already gone or replaced.
+    }
   }
 
   private writeMeta(meta: SessionMeta, orInPlace: boolean): void {

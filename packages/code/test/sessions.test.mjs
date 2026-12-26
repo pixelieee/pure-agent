@@ -132,6 +132,59 @@ describe("session store", () => {
     assert.equal(b.save("abc12345", start, "openai/m", 1), true);
   });
 
+  test("interleaved concurrent saves never silently overwrite a completed conversation", () => {
+    const home = tmp();
+    const start = [user("start"), answer("ok"), done];
+    new SessionStore(home, home).save("abc12345", start, "openai/m", 1);
+    const a = new SessionStore(home, home);
+    const b = new SessionStore(home, home);
+    a.load("abc12345");
+    b.load("abc12345");
+    const logA = [...start, user("from A"), answer("ok"), done];
+    const logB = [...start, user("from B"), answer("ok"), done];
+    let bSaved;
+    const realOpen = fs.openSync;
+    fs.openSync = function (file, flags, mode) {
+      if (bSaved === undefined && String(file).endsWith(".tmp")) {
+        bSaved = "running";
+        bSaved = b.save("abc12345", logB, "openai/m", 1);
+      }
+      return realOpen.call(this, file, flags, mode);
+    };
+    let aSaved;
+    try {
+      aSaved = a.save("abc12345", logA, "openai/m", 1);
+    } finally {
+      fs.openSync = realOpen;
+    }
+    assert.equal(aSaved, true);
+    assert.equal(bSaved, false, "concurrent saver must see the lock and fork instead of being overwritten");
+    assert.equal(fs.existsSync(path.join(a.dir, "abc12345.lock")), false, "lock file is removed after save");
+    const texts = new SessionStore(home, home)
+      .load("abc12345")
+      .filter((e) => e.type === "user")
+      .map((e) => e.content);
+    assert.deepEqual(texts, ["start", "from A"]);
+  });
+
+  test("an existing save lock is never stolen and forces conflict even for a retry of the same log", () => {
+    const home = tmp();
+    const start = [user("start"), answer("ok"), done];
+    const seed = new SessionStore(home, home);
+    seed.save("abc12345", start, "openai/m", 1);
+    const lock = path.join(seed.dir, "abc12345.lock");
+
+    // Even an old lock file is never stolen, so a stalled live writer can never lose mutual exclusion.
+    const heldToken = `${process.pid}:0123456789abcdef\n`;
+    fs.writeFileSync(lock, heldToken);
+    fs.utimesSync(lock, new Date(0), new Date(0));
+    const a = new SessionStore(home, home);
+    a.load("abc12345");
+    assert.equal(a.save("abc12345", [...start, user("blocked")], "openai/m", 1), false);
+    assert.equal(a.save("abc12345", start, "openai/m", 1), false, "same log must not report false success while locked");
+    assert.equal(fs.readFileSync(lock, "utf8"), heldToken);
+  });
+
   test("project folders and ids", () => {
     assert.notEqual(projectDir("/h", "/a/app"), projectDir("/h", "/b/app"));
     assert.match(path.basename(projectDir("/h", "/a/my app")), /^my-app-[0-9a-f]{8}$/);
