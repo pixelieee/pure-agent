@@ -389,6 +389,57 @@ describe("--rpc requests", () => {
     await c.close();
   });
 
+  test("--save: a conversation started over --rpc is saved at each step, listed, and opened by the next process", async () => {
+    const cwd = tmp();
+    api.reply = toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } });
+    const c = await client(["-C", cwd, "--save"]);
+    const { session } = c.ready;
+    assert.match(session, /^[0-9a-f]{8}$/);
+    assert.deepEqual((await c.ask({ type: "sessions" })).sessions, [], "nothing is written before the first task");
+    c.send({ type: "prompt", content: "write\n x.txt" });
+    await c.event("approval_request");
+    const list = async (from) => (await from.ask({ type: "sessions" })).sessions.map((s) => [s.id, s.title]);
+    assert.deepEqual(await list(c), [[session, "write x.txt"]], "saved while the task runs");
+    c.send({ type: "approve", id: "t1", allow: true });
+    await c.event("done");
+    const second = (await c.ask({ type: "reset" })).session;
+    assert.notEqual(second, session);
+    api.reply = () => ({ text: "hello" });
+    c.send({ type: "prompt", content: "another one" });
+    await c.close(); // with its input closed, it finishes the task and saves it
+
+    const next = await client(["-C", cwd, "--save"]);
+    assert.deepEqual(
+      (await list(next)).sort(),
+      [
+        [session, "write x.txt"],
+        [second, "another one"],
+      ].sort(),
+    );
+    const { state, events } = await next.ask({ type: "open", id: session });
+    assert.deepEqual([state.session, state.title, state.stats.tasks], [session, "write x.txt", 1]);
+    const types = events.map((e) => e.type).filter((t) => t !== "instructions" && t !== "notice");
+    assert.deepEqual(types, ["user", "tool_call", "model_response", "approval", "tool_result", "text", "model_response", "done"]);
+    await next.close();
+  });
+
+  test("--save: not with --no-session or --session; without it nothing is saved", async () => {
+    const cwd = tmp();
+    for (const [args, name] of [
+      [["--no-session"], "--no-session"],
+      [["--session", "s.jsonl"], "--session <file>"],
+    ]) {
+      const p = start(["--rpc", "--save", ...args, "-C", cwd]);
+      assert.equal(await p.exited, 2);
+      assert.equal(p.stderr(), `pure: --save and ${name} don't go together\n`);
+    }
+    api.reply = () => ({ text: "hello" });
+    const c = await client(["-C", cwd]);
+    await c.run("hi");
+    assert.deepEqual((await c.ask({ type: "sessions" })).sessions, []);
+    await c.close();
+  });
+
   test("rename: names the saved session; one that is not saved has no title", async () => {
     const cwd = tmp();
     saved(cwd, "aaaaaaaa", [user("first prompt")]);
