@@ -19,7 +19,7 @@ Both are JSON objects with these optional fields:
 | `effort` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | `high` |
 | `preset` | `core`, `code` ([presets](#presets)) | `code` |
 | `theme` | `dark`, `light` | From `COLORFGBG`, else `dark` |
-| `mode` | `ask`, `accept-edits`, `plan`, `auto` | `ask` |
+| `mode` | `ask`, `accept-edits`, `plan`, `auto`; for the TUI, `--rpc` ignores it | `ask` |
 | `thinking` | `full`, `brief`, `hide` (what `/view` saves) | `full` |
 | `scheme` | a colour scheme: `pure`, `classic`, `one-dark`, `dracula`, `tokyo-night`, `catppuccin`, `github`, `nord`, `gruvbox`, `rose-pine`, `monokai` (what `/view` saves; `PURE_SCHEME` wins) | `pure` |
 | `toolOutput` | `brief`, `full` (what `/view` saves) | `brief` |

@@ -6,6 +6,7 @@ import path from "node:path";
 import { API_NAMES, EFFORT_LEVELS, hasKey, splitModel, type ContentBlock, type CustomProvider, type Effort } from "@pure-agent/ai";
 import type { AsideResult } from "@pure-agent/core";
 import { BASE_URL, configureKey, PROVIDER_NAME, type ProviderSetup } from "../config/configure-provider.js";
+import { KEY_VARS } from "../config/credentials.js";
 import { pureHome } from "../config/paths.js";
 import type { ModelEntry } from "../session/model-cache.js";
 import { applyProviderSetup, useProvider } from "../session/setup-provider.js";
@@ -75,12 +76,13 @@ const listed = (m: ModelEntry) => ({
 });
 
 /**
- * Every provider's models. The lists at hand may lack one that was just set up or switched to: that one is waited for, or the client
- * could not offer its models.
+ * Every provider's models. The lists at hand may lack the current provider's, or those of one set up in this process: these
+ * are waited for, or the client could not offer their models. Another one may never answer, so it is not.
  */
-async function allModels({ session }: ModeContext): Promise<ModelEntry[]> {
+async function allModels({ session, typed }: ModeContext): Promise<ModelEntry[]> {
   const models = await session.models();
-  const names = new Set([session.providerName, "openai", ...Object.keys(session.providers)]);
+  const setUp = (name: string) => typed.has(name === "openai" ? KEY_VARS.openai : `providers.${name}`);
+  const names = new Set([session.providerName, ...["openai", ...Object.keys(session.providers)].filter(setUp)]);
   const missing = [...names].filter((name) => !models.some((m) => m.provider === name));
   return [...models, ...(await Promise.all(missing.map((name) => session.modelsOf(name, models)))).flat()];
 }
@@ -133,7 +135,8 @@ function setupOf(ctx: ModeContext, msg: RpcMessage): ProviderSetup {
 const REQUESTS: Record<string, RpcRequest> = {
   state: { run: stateOf },
 
-  // For this process only: the user's settings keep their defaults. A mode counts from the next call, also of a running task.
+  // For this process only: the user's settings keep their defaults. A mode decides about each call that is checked
+  // after it; core checks the calls of a model turn together, so those let through before still run.
   set: {
     run(ctx, msg) {
       const model = modelId(msg);
@@ -148,7 +151,10 @@ const REQUESTS: Record<string, RpcRequest> = {
       if (model !== undefined || effort !== undefined) idle(ctx);
       if (model !== undefined) ctx.session.switchModel(model);
       if (effort !== undefined) ctx.session.setEffort(effort as Effort);
-      if (mode) ctx.permissionMode = mode;
+      if (mode) {
+        ctx.permissionMode = mode;
+        ctx.bypass.on = false; // no mode of --rpc is yolo: after --yolo, protected paths are protected again
+      }
       return stateOf(ctx);
     },
   },
@@ -179,14 +185,19 @@ const REQUESTS: Record<string, RpcRequest> = {
       const use = (name: string, save: boolean) => useProvider(session, name, save, r.model);
       const deps = { home: pureHome(), shell, env, providers: session.providers, typed };
       let lines: string[];
+      let unsaved: string | undefined;
       if (r.name === "anthropic") {
         // Saving also writes a key given earlier for this process only, as for the others.
         const key = r.key ?? (r.save && typed.has("ANTHROPIC_API_KEY") ? env.ANTHROPIC_API_KEY : undefined);
         lines = key ? configureKey(r.name, key, r.save, deps) : [];
         session.forgetModels(r.name, r.save);
-        lines.push(...use(r.name, r.save).lines);
-      } else lines = applyProviderSetup(r, { ...deps, useProvider: use, forgetModels: (name, save) => session.forgetModels(name, save) }).lines;
+        const used = use(r.name, r.save);
+        lines.push(...used.lines);
+        unsaved = used.unsaved;
+      } else
+        ({ lines, unsaved } = applyProviderSetup(r, { ...deps, useProvider: use, forgetModels: (name, save) => session.forgetModels(name, save) }));
       for (const line of lines) session.notify(line);
+      if (unsaved) throw new Error(`${r.name} is in use, but not saved as the default: ${unsaved}`);
       return stateOf(ctx);
     },
   },
