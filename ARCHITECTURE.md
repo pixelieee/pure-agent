@@ -69,7 +69,8 @@ packages/code/src/
 ├─ main.ts            composition root: parse args, build settings and session, pick a mode
 ├─ cli/args.ts        argument parsing and validation, --help text
 ├─ common/            terminal-text.ts (colours, control characters made visible), json-lines.ts, blocks.ts,
-│                     replace-file.ts (a file is written whole or not at all), quoted.ts (a model's words in a
+│                     replace-file.ts (a file is written whole or not at all), change-file.ts (a user's
+│                     file is changed, unless somebody else changed it meanwhile), quoted.ts (a model's words in a
 │                     notice), read-text.ts (without a byte order mark), json-problem.ts (where a text stops
 │                     being JSON)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
@@ -100,7 +101,7 @@ packages/code/src/
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
                      reply (rpc-settings.ts: those about the settings, rpc-extensions.ts: about
-                     instruction files, skills, hooks and MCP servers), rpc-message.ts: what they share;
+                     instruction files, skills and hooks, rpc-mcp.ts: about MCP servers), rpc-message.ts: what they share;
                      rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
                      messages answered before the task gets them
 ```

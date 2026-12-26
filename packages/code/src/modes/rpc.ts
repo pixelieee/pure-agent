@@ -7,7 +7,7 @@
 //     {"type":"interrupt"}
 //     state, set, models, sessions, open, rename, name, reset, providers, setup, aside,
 //     steer_worker, stop_worker, settings, save_settings, instructions, skills, hooks, approve_hooks,
-//     mcp, reload_mcp, approve_mcp, reconnect_mcp, compact: requests with one reply each (rpc-requests.ts)
+//     mcp, reload_mcp, save_mcp, remove_mcp, approve_mcp, reconnect_mcp, compact: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, {"type":"mcp_state",...} for the MCP servers,
 //   and {"type":"error","message"}.

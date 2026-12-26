@@ -183,6 +183,8 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"approve_hooks","ids":["5d41…"]}` | `hooks` | Yes |
 | `{"type":"mcp"}` | `mcp` | Yes |
 | `{"type":"reload_mcp"}` | `mcp` | Yes |
+| `{"type":"save_mcp","name":"docs","server":{"enabled":false},"version":"c41f…"}` | `mcp` | Yes |
+| `{"type":"remove_mcp","name":"docs","version":"c41f…"}` | `mcp` | Yes |
 | `{"type":"approve_mcp","ids":["9a0c…"]}` | `mcp` | Yes |
 | `{"type":"reconnect_mcp","name":"docs"}` | `mcp` | Yes |
 
@@ -360,7 +362,7 @@ same `req`. The events of a task, and its failure, do not.
 - **`mcp`.** The [MCP servers](mcp.md):
 
   ```json
-  {"type":"mcp","file":"/home/me/.pure/mcp.json","servers":[{"name":"docs","source":"user","file":"/home/me/.pure/mcp.json","transport":"http","state":"ready","tools":["search"],"declaration":{"url":"https://docs.example.com/mcp"},"envNames":[],"headerNames":["Authorization"]},{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly","cwd":"/home/me/project"}}],"problems":[]}
+  {"type":"mcp","file":"/home/me/.pure/mcp.json","version":"c41f…","servers":[{"name":"docs","source":"user","file":"/home/me/.pure/mcp.json","transport":"http","state":"ready","tools":["search"],"declaration":{"url":"https://docs.example.com/mcp"},"envNames":[],"headerNames":["Authorization"]},{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly","cwd":"/home/me/project"}}],"problems":[]}
   ```
 
   - `state` is `connecting`, `ready`, `failed`, `disconnected` (its next call connects again), `pending` (waits for approval) or
@@ -379,6 +381,20 @@ same `req`. The events of a task, and its failure, do not.
 - **`reload_mcp`.** Read the files again and go by them, as `/mcp reload` does. The reply is `mcp`, at once: the servers that start
   are `connecting` in it, and [`mcp_state`](#output) lines tell the rest. What closes, and what goes on, is in
   [MCP servers](mcp.md#changing-servers-while-pure-runs). It changes this process only: send it to each pure that is to know.
+- **`save_mcp`.** Add a server to `~/.pure/mcp.json`, or change the one with this `name`. The reply is as for `reload_mcp`.
+  - `server` has the fields to change, as in the [file](mcp.md#fields): one that it does not name stays as it is, and
+    `null` removes one. `env`, `headers` and `timeouts` are changed by name in the same way, so a client needs no value that it was
+    not shown: `{"env":{"API_KEY":"new","OLD":null}}`.
+  - `{"enabled":false}` turns a server off: it closes, and its tools go. `{"enabled":null}` turns it on.
+  - `version` is that of the `mcp` line that the client goes by, `null` when there was no file. If the file has another one by
+    now, nothing is saved, and the `error` says so: send `reload_mcp`, and show the servers again. Without a `version` the change
+    is made to the file as it is.
+  - It is an `error`, and nothing is saved, when the file is not valid JSON, when the server could not be used, or when the
+    `url` leads to another host and its `headers` are not given again (or `null`): a key does not go to a new address unasked.
+  - Only your own file is written. A server from a `--mcp-config` file is an `error`. One that you save with the
+    name of a project's counts in its place.
+- **`remove_mcp`.** Take a server out of `~/.pure/mcp.json`, also one that `problems` names. If the project declares one with that
+  name, it is listed again, and waits for approval if it was not approved. The reply and `version` are as for `save_mcp`.
 - **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
   same holds as for `approve_hooks`, with `.mcp.json` as the file, and `reload_mcp` reads it again after a change; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
   The reply comes when each has connected or failed, and other messages are read meanwhile.

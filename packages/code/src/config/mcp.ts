@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { checkServer, type McpScope, type McpServerConfig, serverHash } from "@pure-agent/mcp";
+import { versionIn } from "../common/change-file.js";
 import { jsonProblem } from "../common/json-problem.js";
 import { readText } from "../common/read-text.js";
 import { checkIds, type HookApprovals } from "./hooks.js";
@@ -23,6 +24,8 @@ export interface McpDef {
 export interface McpDefs {
   defs: McpDef[];
   diagnostics: string[];
+  /** The user's mcp.json as it was read (see versionOf); null when there is none. */
+  version: string | null;
 }
 
 /** The user's own servers. */
@@ -92,9 +95,11 @@ const projectServers = (projectDir: string, diagnostics: string[]): McpDef[] =>
 
 /**
  * Every declared server: the user's file, then --mcp-config files (both user scope), then the project's. On a name
- * clash the user's declaration wins; the project may still turn it off, or make a direct one deferred.
+ * clash the user's declaration wins; the project may still turn it off, or make a direct one deferred. `off`: none of them.
  */
-export function loadMcp(o: { home: string; projectDir: string; files?: string[] }): McpDefs {
+export function loadMcp(o: { home: string; projectDir: string; files?: string[]; off?: boolean }): McpDefs {
+  const version = versionIn(userMcpFile(o.home)); // first: when the file changes meanwhile, this is too old, never too new
+  if (o.off) return { defs: [], diagnostics: [], version };
   const diagnostics: string[] = [];
   const user = [userMcpFile(o.home), ...(o.files ?? []).map((f) => path.resolve(f))].flatMap((f) => readFile(f, "user", diagnostics));
   for (const f of o.files ?? []) if (!fs.existsSync(f)) diagnostics.push(`${f}: no such file (--mcp-config)`);
@@ -108,7 +113,7 @@ export function loadMcp(o: { home: string; projectDir: string; files?: string[] 
       mine.config = { ...mine.config, ...(enabled === false ? { enabled } : {}), ...(exposure === "deferred" ? { exposure } : {}) };
     }
   }
-  return { defs: [...byName.values()], diagnostics };
+  return { defs: [...byName.values()], diagnostics, version };
 }
 
 export type McpStatus = "starts" | "pending" | "off";

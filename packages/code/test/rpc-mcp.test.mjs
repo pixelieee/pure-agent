@@ -13,6 +13,7 @@ const place = () => {
 };
 const declare = (file, mcpServers) => fs.writeFileSync(file, JSON.stringify({ mcpServers }));
 const isState = (name, state) => (l) => l.type === "mcp_state" && l.name === name && l.state === state;
+const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const row = (line, name) => line.servers.find((s) => s.name === name);
 
 describe("--rpc reload_mcp", () => {
@@ -78,6 +79,72 @@ describe("--rpc reload_mcp", () => {
     await c.ask({ type: "reload_mcp" });
     await c.until(isState("fx", "ready"));
     assert.equal(await asks(), true);
+    await c.close();
+  });
+});
+
+describe("--rpc save_mcp and remove_mcp", () => {
+  test("add, change, turn off and on, and remove a server, without its keys in any line", async () => {
+    const { cwd, env, mine } = place();
+    const c = await client(["-C", cwd], env);
+    const empty = await c.ask({ type: "mcp" });
+    assert.deepEqual([empty.file, empty.version, empty.servers], [mine, null, []]);
+
+    const added = await c.ask({ type: "save_mcp", name: "fx", server: { ...server, env: { A_KEY: "secret-1" } }, version: empty.version });
+    assert.equal(row(added, "fx").state, "connecting", "the reply does not wait for it");
+    assert.deepEqual([row(added, "fx").declaration, row(added, "fx").envNames], [server, ["A_KEY"]]);
+    await c.until(isState("fx", "ready"));
+
+    const stale = await c.ask({ type: "save_mcp", name: "fx", server: { enabled: false }, version: empty.version });
+    assert.match(stale.message, /mcp\.json has changed since it was read; nothing was saved/);
+
+    const off = await c.ask({ type: "save_mcp", name: "fx", server: { enabled: false }, version: added.version });
+    assert.deepEqual([row(off, "fx").state, row(off, "fx").tools], ["off", []]);
+    assert.deepEqual(read(mine).mcpServers.fx, { ...server, env: { A_KEY: "secret-1" }, enabled: false });
+    await c.ask({ type: "save_mcp", name: "fx", server: { enabled: null } });
+    await c.until(isState("fx", "ready"));
+
+    assert.deepEqual((await c.ask({ type: "remove_mcp", name: "fx" })).servers, []);
+    assert.deepEqual(read(mine), { mcpServers: {} });
+    assert.match((await c.ask({ type: "remove_mcp", name: "fx" })).message, /no MCP server named "fx"/);
+    assert.doesNotMatch(c.output(), /secret-/);
+    await c.close();
+  });
+
+  test("a project's file is never written, nor one of --mcp-config, and what the project declares still waits for approval", async () => {
+    const { home, cwd, env, mine, theirs } = place();
+    declare(theirs, { fx: server });
+    const given = path.join(home, "given.json");
+    declare(given, { extra: { ...server, enabled: false } });
+    const before = [theirs, given].map((f) => fs.readFileSync(f, "utf8"));
+    const c = await client(["-C", cwd, "--mcp-config", given], env);
+    assert.match((await c.ask({ type: "remove_mcp", name: "fx" })).message, /no MCP server named "fx"/);
+    for (const type of ["save_mcp", "remove_mcp"])
+      assert.match((await c.ask({ type, name: "extra", server: { enabled: null } })).message, /extra is declared in .*given\.json: change it there/);
+
+    // One of the user's with the same name counts before it; without that, the project's waits as before.
+    assert.equal(row(await c.ask({ type: "save_mcp", name: "fx", server: { ...server, enabled: false } }), "fx").source, "user");
+    const back = row(await c.ask({ type: "remove_mcp", name: "fx" }), "fx");
+    assert.deepEqual([back.source, back.state], ["project", "pending"]);
+    assert.deepEqual(read(mine), { mcpServers: {} });
+    assert.deepEqual(
+      [theirs, given].map((f) => fs.readFileSync(f, "utf8")),
+      before,
+    );
+    await c.close();
+  });
+
+  test("a line that says no change, or no version, changes nothing", async () => {
+    const { cwd, env, mine } = place();
+    const c = await client(["-C", cwd], env);
+    for (const [line, error] of [
+      [{ type: "save_mcp", server }, /needs a non-empty string "name"/],
+      [{ type: "save_mcp", name: "fx" }, /needs an object "server"/],
+      [{ type: "save_mcp", name: "fx", server: {} }, /needs an object "server"/],
+      [{ type: "save_mcp", name: "fx", server, version: 3 }, /takes as "version" what the list gave/],
+    ])
+      assert.match((await c.ask(line)).message, error);
+    assert.equal(fs.existsSync(mine), false);
     await c.close();
   });
 });
