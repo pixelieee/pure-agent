@@ -81,10 +81,13 @@ the Anthropic SDK retries by its own rules (twice by default). After that an ada
 | Failure | Retries | Wait before each |
 |---|---|---|
 | The connection dropped, the system's own connect timeout, or a name lookup that may work later | 10 | 0.5 s, doubling to 8 s, with jitter: about 40 s in all |
-| 408, 409, 429 or 5xx | 3 | The same, or what `Retry-After` says; over a minute is not retried |
+| 408, 409, 429 or 5xx | 10 | The same, or what `Retry-After` says; over a minute is not retried |
 | The host refused, was not found, or took over `connectTimeoutMs` | 3 | The same |
 | No answer within `idleTimeoutMs` | 2 | The same |
 | Any mix | 10 | |
+
+An error inside a stream that says the same (`server_error`, `overloaded_error`, `rate_limit_exceeded`, a status as its
+code) is `retryable`; a spent quota is not.
 
 `maxRetries` replaces the 10 and the 3; the 2 only gets smaller. By default `listModels` stops after 3, as someone is
 waiting for it. A `retryable` error says how many were made (`retries`, and in `timeouts` those after no answer), and

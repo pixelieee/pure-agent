@@ -137,6 +137,25 @@ describe("an endpoint's error of an unexpected shape keeps its words", () => {
     assert.ok(long.err instanceof ContextOverflowError);
   });
 
+  test("an error in a stream is retryable when it would be before the stream", async () => {
+    const busy = [{ code: "server_error" }, { type: "overloaded_error" }, { code: "rate_limit_exceeded" }, { code: 502 }, { code: "503" }];
+    const lasting = [{ code: "insufficient_quota", type: "rate_limit_error" }, { code: "invalid_prompt" }, { code: 400 }, { code: null }, {}];
+    for (const [errors, retryable] of [
+      [busy, true],
+      [lasting, undefined],
+    ])
+      for (const error of errors.map((e) => ({ message: "no", ...e })))
+        for (const [make, event] of [
+          [chat, { error }],
+          [responses, { type: "response.failed", response: { error } }],
+          [responses, { type: "error", error }],
+        ]) {
+          const { err } = await failure(make, { sse: [event] });
+          assert.ok(err instanceof ProviderError);
+          assert.equal(err.retryable, retryable, JSON.stringify(event));
+        }
+  });
+
   test("responses: `error` counts when it says something", async () => {
     for (const [event, message, code] of [
       [{ message: "top", code: "c", error: { type: "server_error" } }, "top", "c"],
