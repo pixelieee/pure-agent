@@ -57,6 +57,8 @@ import {
   type TerminalOptions,
   type ThinkingView,
   wordWrap,
+  restyle,
+  stripAnsi,
   wrap,
 } from "@pure-agent/tui";
 import { findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
@@ -88,8 +90,8 @@ export interface Host {
   models?(only?: string): Promise<ModelChoice[]>;
   /** Effort levels of the current model when known; undefined when effort is not sent. */
   efforts?(): string[] | undefined;
-  /** Keep the /view choices for the next start. */
-  saveView?(view: ViewSettings): void;
+  /** Keep the /view choices that were changed for the next start. */
+  saveView?(changed: Partial<ViewSettings>): void;
   /** First run: use the key the user gave; returns lines saying where it went. */
   setup?(r: Extract<SetupResult, { kind: "key" }>): Promise<string[]>;
   /** /provider: the providers to list, where keys are saved, and applying what the form got (lines to print; `pick`: choose a model next). */
@@ -612,9 +614,11 @@ export class Interactive {
 
   /** A printed line of a command, indented and word-wrapped with its own indent kept on every row. */
   private commandRows(line: string): string[] {
-    if (line.includes("\x1b")) return [`  ${line}`];
-    const indent = " ".repeat(2 + (line.length - line.trimStart().length));
-    const [text, width] = [line.trimStart(), Math.max(20, this.width - indent.length)];
+    const styled = line.includes("\x1b");
+    const said = styled ? stripAnsi(line) : line; // a colour can start before the indent
+    const indent = " ".repeat(2 + (said.length - said.trimStart().length));
+    const [text, width] = [said.trimStart(), Math.max(20, this.width - indent.length)];
+    if (styled) return restyle(line, (plain) => wordWrap(plain.trimStart(), width)).map((r) => indent + r);
     // Characters that a terminal may draw apart, and so wider than the words are counted: no row may run past the edge.
     const apart = stringWidth(text, true) !== stringWidth(text);
     return (apart ? wrap(text, width, true) : wordWrap(text, width)).map((r) => indent + r);
@@ -736,7 +740,7 @@ export class Interactive {
     this.savedScheme = next.scheme;
     this.savedTheme = next.theme;
     if (!changed.length) return;
-    this.host.saveView?.(next);
+    this.host.saveView?.(Object.fromEntries(changed.map((k) => [k, next[k]])));
     const shown = (k: keyof ViewSettings) => (k === "scheme" ? (findScheme(next.scheme)?.label ?? next.scheme) : next[k]);
     this.note(changed.map((k) => `${VIEW_ROWS[k].label.toLowerCase()}: ${shown(k)}`).join(" · "));
   }

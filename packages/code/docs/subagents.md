@@ -106,7 +106,8 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
 - **Hooks run in workers too.** For hooks a worker's task is a session of its own: `SessionStart`, `UserPromptSubmit`,
   `Stop` and `SessionEnd` run for each.
 - **Workers share your directory.** The lead is told to give workers that edit at the same time different files;
-  nothing enforces it.
+  nothing enforces it. Two that `edit` one file do so one after the other, so neither change is lost; a `write`
+  replaces the whole file, and a shell command waits for nobody.
 
 | Limit | Value |
 |---|---|

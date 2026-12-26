@@ -5,7 +5,7 @@
 //     {"type":"approve","id":"toolu_…","allow":true}   ("always":true remembers it; with a "req", the state is its reply)
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}
-//     state, set, models, sessions, open, rename, name, reset, providers, setup, aside,
+//     state, set, models, sessions, open, rename, name, reset, providers, setup, check_provider, aside,
 //     steer_worker, stop_worker, settings, save_settings, instructions, user_instructions,
 //     save_user_instructions, skills, enable_skill, hooks, enable_hook, approve_hooks, revoke_hooks, mcp, reload_mcp, save_mcp, remove_mcp, approve_mcp, revoke_mcp, reconnect_mcp, agents, set_agent, save_agent, remove_agent, compact: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
@@ -166,7 +166,9 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
         error((err as Error).message);
         continue;
       }
-      if (current) current.send({ type: "steer", content });
+      // To a worker, its lead writes as well as the user.
+      const by = ctx.opt.worker && (msg.by === "user" || msg.by === "lead") ? { by: msg.by } : {};
+      if (current) current.send({ type: "steer", content, ...by });
       else if (msg.type === "prompt" && needsSetup(ctx)) error("no provider is set up");
       else if (msg.type === "prompt") begin(taskIn(approvals.mode, content));
       else error("nothing is running");

@@ -1,10 +1,9 @@
 // The user's settings over --rpc: `settings` says for each field what the next start of pure uses and why, and
 // `save_settings` changes single fields of ~/.pure/config.json. This process keeps what it started with (`set` changes that).
 // Keys and base URLs are no settings here: `setup` takes them, and nothing shows them.
-import fs from "node:fs";
 import path from "node:path";
 import { isProvider, resolveModel, type Env } from "@pure-agent/ai";
-import { findShell } from "@pure-agent/core";
+import { findProgram, findShell } from "@pure-agent/core";
 import { loadCredentials } from "../config/credentials.js";
 import { pureHome } from "../config/paths.js";
 import { defaultModel, savedDefault, startProvider } from "../config/providers.js";
@@ -183,12 +182,12 @@ function changesOf(ctx: ModeContext, msg: RpcMessage, saved: Record<string, unkn
   return changes;
 }
 
-/** A relative path would be another program in each directory. */
+/** The shell has to be there, looked for as when a command runs. A relative path would be another program in each directory. */
 function checkShell(shell: string): void {
   const p = shell.trim();
-  if (!/[\\/:]/.test(p)) return; // a name, looked for on PATH
-  if (path.resolve(p) !== path.normalize(p)) throw new Error('"shell" is a full path, or the name of a program on PATH');
-  if (!fs.statSync(p, { throwIfNoEntry: false })?.isFile()) throw new Error(`"shell": there is no file ${p}`);
+  const named = !/[\\/:]/.test(p);
+  if (!named && path.resolve(p) !== path.normalize(p)) throw new Error('"shell" is a full path, or the name of a program on PATH');
+  if (!findProgram(p)) throw new Error(`"shell": there is no ${named ? `program ${p} on PATH` : `program at ${p}`}`);
 }
 
 /** A provider and its model belong together: neither may be left with the other one's. And pure has to start with them. */

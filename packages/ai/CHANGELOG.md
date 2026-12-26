@@ -12,6 +12,9 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   `api.openai.com` (only there, at most 64 characters), so requests of one conversation find their cached prefix more
   often.
 - `API_NAMES` and `apiOf(name, providers)`: the API format a provider speaks, for display.
+- `createProvider(name, env, providers, { maxRetries })`: how often a request is sent again, instead of the provider's own
+  number.
+- `brokenArguments(input)`: why the arguments of a tool call were not valid JSON.
 
 ### Changed
 
@@ -42,6 +45,7 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 - Reading a non-OK HTTP error response body in `send()` now times out at `idleTimeoutMs` (cancelling the stalled
   body so retryable 408/409/429/5xx responses retry instead of hanging forever) and honours `signal` aborts
   immediately (#220).
+- `AnthropicProvider.listModels()` throws when a web page answers, instead of returning an empty list.
 
 ## [0.1.0] - 2026-12-17
 
