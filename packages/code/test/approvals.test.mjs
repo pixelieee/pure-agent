@@ -204,6 +204,16 @@ describe("approvals", () => {
     assert.deepEqual(after(always), [yes("own")], "always, for the session's own tool of that name");
   });
 
+  test("a hook's question goes on waiting in a new mode, also when a worker's call with its id was let ask and never did", () => {
+    const { a, sent } = setup();
+    assert.equal(a.gate("exec", fetch("same"), undefined, "w1"), "ask");
+    assert.equal(a.gate("exec", fetch("same"), "a protected path", "w1"), "ask");
+    a.ask({ ...fetch("same"), reason: "a protected path" });
+    a.mode = "auto";
+    a.settle();
+    assert.deepEqual([sent, a.waits("same")], [[], true]);
+  });
+
   test("a denial, and an answer to a call that does not wait, make no rule", () => {
     const { a, sent } = setup([shell("1", "ls"), shell("2", "ls")]);
     a.answer("1", { allow: false, always: true, reason: "no" });

@@ -69,6 +69,8 @@ export class Approvals {
    * where the mode would ask. No rule covers a call that a hook asks about (`hookAsk`), nor one of a worker (`from`) that asks each time.
    */
   gate(permission: Permission, call: Pick<ToolCall, "name" | "input"> & { id?: string }, hookAsk?: string, from?: string): ReturnType<typeof decide> {
+    // What a call before it left under this id, of a worker that ended before it could ask, is not about this one.
+    if (call.id !== undefined) this.workers.delete(call.id);
     const decision = decide(this.#mode, permission, hookAsk);
     if (decision !== "ask" || hookAsk) return decision;
     if (from !== undefined && asksEachTime(call.name, from)) {
@@ -143,9 +145,9 @@ export class Approvals {
    */
   forgetTools(prefix: string): void {
     for (const name of [...this.tools]) if (name.startsWith(prefix)) this.tools.delete(name);
-    for (const { request: { id, name } } of [...this.waiting.values()])
-      if (name.startsWith(prefix))
-        this.answer(id, { allow: false, reason: "The server of this tool was closed or changed. The user did not decide about the call." });
+    for (const { request } of [...this.waiting.values()])
+      if (request.name.startsWith(prefix))
+        this.answer(request.id, { allow: false, reason: "The server of this tool was closed or changed. The user did not decide about the call." });
   }
 
   /** Refuse every waiting call. */
