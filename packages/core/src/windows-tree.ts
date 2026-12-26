@@ -20,6 +20,8 @@ interface Row {
   ppid: number;
   pgid: number;
   winpid: number;
+  /** When it started, as `ps` writes it. */
+  start: string;
 }
 
 /** Looks after the first kill. More than one only when new processes appear meanwhile. */
@@ -31,26 +33,34 @@ const HELPER_MS = 30_000;
 /** Processes for one taskkill: the length of a command line is limited. */
 const AT_ONCE = 200;
 
-/** "      PID    PPID    PGID     WINPID   TTY ...", each line with an optional state letter before it. */
+/** "      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND", each line with an optional state letter before it. */
 const tableOf = (ps: string): Row[] =>
   ps.split("\n").flatMap((line) => {
-    const m = /^\s*[A-Z]?\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s/.exec(line);
-    return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), pgid: Number(m[3]), winpid: Number(m[4]) }] : [];
+    const m = /^\s*[A-Z]?\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+\S+\s+\d+\s+(\d\S*|\S+\s+\d+)\s/.exec(line);
+    return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), pgid: Number(m[3]), winpid: Number(m[4]), start: m[5]! }] : [];
   });
 
-/** The processes of one tree in MSYS2's table, by its own pids. */
+/**
+ * The processes of one tree in MSYS2's table, by its own pids, each with its start: a pid with another start is another
+ * process's by now. The Windows pid does not tell that, as a program started with `exec` gets a new one.
+ */
 class Members {
-  private readonly pids = new Set<number>();
+  private readonly pids = new Map<number, string>();
   /** Groups that a member leads. A group led by another process may hold processes that are not ours. */
   private readonly groups = new Set<number>();
 
   /** Add the rows for the Windows pids in `known`, and all below or in a group of a member. */
   grow(table: readonly Row[], known: ReadonlySet<number> = new Set()): void {
+    for (const { pid, start } of table) {
+      if (!this.pids.has(pid) || this.pids.get(pid) === start) continue;
+      this.pids.delete(pid);
+      this.groups.delete(pid);
+    }
     for (let before = -1; before !== this.pids.size; ) {
       before = this.pids.size;
       for (const row of table) {
         if (!known.has(row.winpid) && !this.pids.has(row.ppid) && !this.groups.has(row.pgid)) continue;
-        this.pids.add(row.pid);
+        this.pids.set(row.pid, row.start);
         if (row.pid === row.pgid) this.groups.add(row.pgid);
       }
     }

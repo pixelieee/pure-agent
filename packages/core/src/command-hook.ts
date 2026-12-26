@@ -144,7 +144,7 @@ function runCommand(
       windowsHide: true,
     });
     const pid = child.pid;
-    if (pid !== undefined) track(pid, program);
+    if (pid !== undefined) track(pid, spec.shell === "bash" && !Array.isArray(spec.command) ? program : undefined);
     let stdout = "";
     let stderr = "";
     // Decode as a stream: a multi-byte character can be split across two chunks (#116).

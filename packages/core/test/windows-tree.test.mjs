@@ -8,7 +8,10 @@ const ROOT = 100;
 const ps = (...rows) =>
   [
     "      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND",
-    ...rows.map((r) => `${r.map((n) => String(n).padStart(8)).join("")}  ?         197610 02:10:03 /usr/bin/bash`),
+    ...rows.map(([pid, ppid, pgid, winpid, start = "02:10:03"]) => {
+      const numbers = [pid, ppid, pgid, winpid].map((n) => String(n).padStart(8)).join("");
+      return `${numbers}  ?         197610 ${start} /usr/bin/bash`;
+    }),
   ].join("\n");
 const killed = (...pairs) =>
   pairs.map(([p, of]) => `SUCCESS: The process with PID ${p} (child process of PID ${of}) has been terminated.\r\n`).join("");
@@ -54,6 +57,22 @@ test("what taskkill did not find is ended by its Windows pid; others are left al
     ps(...foreign),
   ]);
   assert.deepEqual(r, { kills: [[ROOT], [102, 103]], ended: true });
+});
+
+test("a pid that another process has by now does not count; one that a program was started in with exec does", () => {
+  const [reused, below, exec] = [
+    [52, 1, 52, 900, "02:10:09"],
+    [60, 52, 52, 901, "02:10:09"],
+    [53, 1, 51, 203],
+  ];
+  const r = run([ps(shell, script, server), killed([101, ROOT], [ROOT, SELF]), ps(reused, below, exec), killed([203, 5]), ps(reused, below)]);
+  assert.deepEqual(r, { kills: [[ROOT], [203]], ended: true });
+});
+
+test("the start of a process of an earlier day", () => {
+  const old = [53, 52, 51, 103, "Dec 26"];
+  const r = run([ps(shell, script, old), killed([101, ROOT], [ROOT, SELF]), ps(old), killed([103, 5]), ps()]);
+  assert.deepEqual(r.kills, [[ROOT], [103]]);
 });
 
 test("nothing is left: one kill", () => {

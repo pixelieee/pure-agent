@@ -181,7 +181,10 @@ function killPosixTree(pid: number, fallback: () => void): void {
  */
 export const running = new Map<number, string | undefined>();
 let cleanupInstalled = false;
-/** Add a command that was just started. Whoever adds it deletes it from `running` once it has exited, not before. */
+/**
+ * Add a command that was just started, with the shell that runs it, if one does. Whoever adds it deletes it from `running`
+ * once it has exited, not before.
+ */
 export function track(pid: number, shell?: string): void {
   running.set(pid, shell);
   if (cleanupInstalled) return;

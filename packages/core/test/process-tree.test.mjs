@@ -11,7 +11,7 @@ import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { Agent, LocalExecutor, commandHook } from "@pure-agent/core";
 import { bashArgs } from "../dist/find-shell.js";
-import { runStep, underWay } from "../dist/process-tree.js";
+import { running, runStep, underWay } from "../dist/process-tree.js";
 import { fakeClient } from "../../../test/helpers.mjs";
 
 const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-tree-")));
@@ -80,6 +80,17 @@ test("an interrupt ends a program that the scripts of a hook started", bash, asy
   ctrl.abort();
   await assert.rejects(hook, /stopped/);
   await closed;
+});
+
+test("the program of a hook without a shell does not pass for one", { timeout: 40_000 }, async () => {
+  const ctrl = new AbortController();
+  const connected = once(server, "connection");
+  const run = commandHook({ command: [process.execPath, "silent.cjs", String(server.address().port)] });
+  const hook = run({ event: "UserPromptSubmit", agent: "agent", cwd: dir, prompt: "x" }, ctrl.signal);
+  await connected;
+  assert.deepEqual([...running.values()], [undefined]);
+  ctrl.abort();
+  await assert.rejects(hook, /stopped/);
 });
 
 test("an interrupted run ends when the programs of its hook have ended", bash, async () => {
