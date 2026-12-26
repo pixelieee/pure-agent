@@ -115,6 +115,17 @@ export interface Caller {
   nesting: Nesting;
 }
 
+/** How an agent looks as a tool. */
+export interface AsToolOptions {
+  name: string;
+  description: string;
+  /**
+   * The number of the run that starts, for its path (`agent/<name>#<number>`). By default the tool counts its own runs from
+   * 1; give one count to the tools that take each other's place under one name, so that no two runs have the same path.
+   */
+  count?: () => number;
+}
+
 /** What agentTool() uses of the agent it runs. */
 export interface SubAgentHost {
   readonly tools: readonly Tool[];
@@ -125,8 +136,9 @@ export interface SubAgentHost {
 }
 
 /** The tool that runs an agent (see Agent.asTool). */
-export function agentTool(host: SubAgentHost, opts: { name: string; description: string }): Tool<{ task: string }> {
+export function agentTool(host: SubAgentHost, opts: AsToolOptions): Tool<{ task: string }> {
   let calls = 0;
+  const count = opts.count ?? (() => ++calls);
   const { tools } = host;
   return {
     name: opts.name,
@@ -147,7 +159,7 @@ export function agentTool(host: SubAgentHost, opts: { name: string; description:
       if (depth > maxDepth) throw new ToolError(nestingError(depth - 1, maxDepth));
       // Only the top level's sub-agents take a slot: one waiting on its own child would otherwise hold it forever.
       const release = depth === 1 ? await limiter.acquire(ctx.signal) : () => {};
-      const path = `${ctx.agent}/${opts.name}#${++calls}`;
+      const path = `${ctx.agent}/${opts.name}#${count()}`;
       const event = (e: AgentEvent) => ctx.emit({ seq: 0, agent: path, time: Date.now(), event: e });
       let detach = () => {};
       try {
