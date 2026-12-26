@@ -62,12 +62,18 @@ export function clusterWidth(g: string): number {
   return w;
 }
 
-/** Cells of a cluster in a terminal that draws its characters one by one, as many do; never less than its own width. */
+/** Characters that are not assigned yet, and circled numbers (U+3248 on), which older tables have as wide. */
+const MAYBE_WIDE = /^[\p{Cn}\u3248-\u324f]$/u;
+
+/**
+ * The most cells that a cluster takes where a terminal draws its characters one by one, as many do. A terminal with older
+ * tables than ours gives a cell to a mark that it does not know, and two to some others.
+ */
 const apartWidth = (g: string): number =>
-  Math.max(
-    clusterWidth(g),
-    Array.from(g).reduce((n, ch) => n + codePointWidth(ch.codePointAt(0)!), 0),
-  );
+  Array.from(g).reduce((n, ch) => n + (MAYBE_WIDE.test(ch) ? 2 : Math.max(1, codePointWidth(ch.codePointAt(0)!))), 0);
+
+/** With `apart`, a cluster of more cells is taken apart; up to here (a letter with marks, most emoji) it stays whole. */
+const WHOLE = 4;
 
 /** CSI, OSC (hyperlinks, titles), and two-character escape sequences. */
 export const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()#][0-9A-Za-z]|[0-~])/g;
@@ -94,8 +100,8 @@ export function stringWidth(s: string, apart = false): number {
  * can cut it at a cell boundary without breaking a sequence or a cluster. Tabs become the spaces
  * they stand for, so output never depends on the terminal's own tab stops.
  *
- * Terminals differ in which characters they join. With `apart`, a cluster that some draw wider comes as its characters, so
- * that a row fits in all of them.
+ * Terminals differ in which characters they join, and in their tables. With `apart`, each cluster has the most cells that
+ * one may take, and a long one comes as its characters, so that a row fits in all of them.
  */
 export function tokens(s: string, apart = false): { text: string; width: number; esc: boolean }[] {
   const out: { text: string; width: number; esc: boolean }[] = [];
@@ -103,14 +109,10 @@ export function tokens(s: string, apart = false): { text: string; width: number;
   let col = 0;
   const plain = (end: number) => {
     for (const g of graphemes(s.slice(last, end))) {
-      const width = g === "\t" ? TAB - (col % TAB) : clusterWidth(g);
-      if (apart && g.length > 1 && apartWidth(g) > width) {
-        for (const text of g) out.push({ text, width: codePointWidth(text.codePointAt(0)!), esc: false });
-        col += apartWidth(g);
-        continue;
-      }
-      out.push({ text: g === "\t" ? " ".repeat(width) : g, width, esc: false });
+      const width = g === "\t" ? TAB - (col % TAB) : apart ? apartWidth(g) : clusterWidth(g);
       col += width;
+      if (apart && g !== "\t" && width > WHOLE) for (const text of g) out.push({ text, width: apartWidth(text), esc: false });
+      else out.push({ text: g === "\t" ? " ".repeat(width) : g, width, esc: false });
     }
   };
   for (const m of s.matchAll(ANSI)) {

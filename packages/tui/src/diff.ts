@@ -5,7 +5,7 @@ import { lineDiff, safe, type Look } from "./blocks.js";
 import { Highlighter, languageOf } from "./highlight.js";
 import { wrap } from "./layout.js";
 import type { BgToken } from "./theme.js";
-import { stringWidth, truncate } from "./width.js";
+import { graphemes, stringWidth, truncate } from "./width.js";
 
 export interface DiffRow {
   op: " " | "+" | "-";
@@ -67,7 +67,13 @@ export function parseUnified(text: string): { file: string; rows: DiffRow[] }[] 
   return out.filter((h) => h.rows.length);
 }
 
-/** The middle of `a` and `b` that differs, cut at word edges: [common prefix length, common suffix length]. */
+/** The places in a string between two characters as a user sees them, its start and end included. */
+function edges(s: string): Set<number> {
+  let at = 0;
+  return new Set([0, ...graphemes(s).map((g) => (at += g.length))]);
+}
+
+/** The middle of `a` and `b` that differs, cut at word edges and never inside a character: [common prefix length, common suffix length]. */
 function changedSpan(a: string, b: string): [number, number] {
   let p = 0;
   while (p < a.length && p < b.length && a[p] === b[p]) p++;
@@ -75,6 +81,9 @@ function changedSpan(a: string, b: string): [number, number] {
   let s = 0;
   while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
   while (s > 0 && /\w/.test(a[a.length - s]) && (/\w/.test(a[a.length - 1 - s] ?? "") || /\w/.test(b[b.length - 1 - s] ?? ""))) s--;
+  const [inA, inB] = [edges(a), edges(b)];
+  while (!inA.has(p) || !inB.has(p)) p--;
+  while (!inA.has(a.length - s) || !inB.has(b.length - s)) s--;
   return [p, s];
 }
 
