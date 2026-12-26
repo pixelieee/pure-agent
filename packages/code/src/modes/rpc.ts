@@ -68,7 +68,8 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     },
   };
 
-  const servers = ctx.mcp.hub.ready(mcpWait);
+  let waiting = true;
+  const servers = ctx.mcp.hub.ready(mcpWait).then(() => void (waiting = false));
   const none = needsSetup(ctx);
   emit({
     type: "ready",
@@ -95,7 +96,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
   const begin = (task: Content): void => {
     stopping = false;
     const start = () => {
-      session.withSkill(task); // one that is not there is said now, not after the wait
+      if (waiting) session.withSkill(task); // one that is not there is said now, not after the wait
       return runAfter(servers, () => session.stream(task));
     };
     const mine = runTask(ctx, task, out, start).then((end) => {
