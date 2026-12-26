@@ -4,8 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { Agent, coreTools } from "@pure-agent/core";
-import { agentTool, BUILTIN_AGENTS, loadAgents } from "../dist/session/agents.js";
+import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings } from "../dist/session/agents.js";
 import { agentModel } from "../dist/session/agent-model.js";
+import { AgentSet } from "../dist/session/agent-set.js";
 import { api, baseURL, client, jsonRun } from "./cli-harness.mjs";
 import { fakeClient, stubServer, text, toolUse } from "../../../test/helpers.mjs";
 
@@ -21,6 +22,7 @@ describe("agent files", () => {
     fs.writeFileSync(path.join(dir, "fast.md"), "---\ndescription: d\ncolor: red\n---\n");
     fs.writeFileSync(path.join(dir, "explore.md"), "---\ndescription: mine\n---\n");
     fs.writeFileSync(path.join(dir, "odd.md"), "---\ndescription: d\ntools: read, teleport\n---\n");
+    fs.writeFileSync(path.join(dir, "rows.md"), "---\ntools:\n  - read\n  - ls\ndescription: d\n---\n");
     const r = loadAgents({ cwd, home: tmp(), userHome: tmp() });
     assert.deepEqual(r.agents, [
       {
@@ -36,6 +38,7 @@ describe("agent files", () => {
     assert.match(d, /"explore" is already built in/);
     assert.match(d, /"color" not supported, skipped/);
     assert.match(d, /unknown tool teleport, skipped/);
+    assert.match(d, /rows\.md: "tools" is one line, with commas between the names, .*skipped/);
   });
 
   test("without a home directory a project's agent stays the project's", () => {
@@ -137,6 +140,20 @@ describe("an agent's own model", () => {
     assert.throws(() => of({ model: "anthropic/m" }), /The agent scout can't use .*no credentials for anthropic/);
   });
 
+  test("the setting goes before the file, and says nothing of a project's agent", () => {
+    const defs = [
+      { name: "explore", source: "builtin" },
+      { name: "mine", source: "user", model: "local/a", effort: "low" },
+      { name: "theirs", source: "project", file: "x/theirs.md" },
+    ];
+    const r = withSettings(defs, { explore: { effort: "max" }, mine: { model: "local/b" }, theirs: { model: "local/c" }, gone: {} });
+    assert.deepEqual(r.agents, [{ ...defs[0], effort: "max" }, { ...defs[1], model: "local/b" }, defs[2]]);
+    assert.match(
+      r.diagnostics.join("\n"),
+      /for theirs doesn't count here: this project has its own theirs \(x\/theirs\.md\)\n.* has gone, and there is no agent/,
+    );
+  });
+
   test("a sub-agent and a swarm's worker are run on it; the session's own agent is not", async () => {
     const home = tmp();
     fs.mkdirSync(path.join(home, "agents"));
@@ -145,10 +162,8 @@ describe("an agent's own model", () => {
     agent("scout", "second/m-2");
     agent("lost", "nokey/m-3");
     const second = { api: "anthropic", baseURL };
-    fs.writeFileSync(
-      path.join(home, "config.json"),
-      JSON.stringify({ providers: { second, nokey: { ...second, keyEnv: "PURE_TEST_NO_SUCH_KEY" } } }),
-    );
+    const settings = { providers: { second, nokey: { ...second, keyEnv: "PURE_TEST_NO_SUCH_KEY" } }, agents: { scout: { model: "second/m-3" } } };
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify(settings));
     for (const swarm of [false, true]) {
       const asked = [];
       const call = (id, who) => ({
@@ -162,7 +177,7 @@ describe("an agent's own model", () => {
       const r = await jsonRun(["-m", "claude-main", "-C", tmp(), ...(swarm ? ["--swarm"] : []), "go"], { PURE_HOME: home });
       assert.equal(r.code, 0, r.stderr);
       const models = (own) => [...new Set(asked.filter(([is]) => is === own).map(([, model]) => model))];
-      assert.deepEqual([models(true), models(false)], [["m-2"], ["claude-main"]]);
+      assert.deepEqual([models(true), models(false)], [["m-3"], ["claude-main"]]);
       const results = r.output.flatMap((l) => (l.event?.type === "tool_result" && l.agent === "agent" ? [l.event] : []));
       assert.match(results[1].output, /The agent lost can't use its model nokey\/m-3: the nokey provider needs PURE_TEST_NO_SUCH_KEY/);
       assert.equal(results[1].isError, true);
@@ -209,6 +224,45 @@ describe("the agent tool", () => {
     assert.deepEqual(paths, ["agent/scout#1", "agent/scout#2"]);
   });
 
+  test("an agent that was offered starts with its changes, but not another one that has its name since", async () => {
+    const scout = { name: "scout", description: "d", tools: ["read"], prompt: "I am scout.", source: "user", file: "a/scout.md" };
+    const steps = [[scout], [{ ...scout, prompt: "I am new." }], [{ ...scout, source: "project", file: "b/scout.md" }], []];
+    let now = [scout];
+    let tasks = 0;
+    const started = [];
+    const client = fakeClient((_, p) => {
+      if (!p.tools.some((t) => t.name === "agent"))
+        return (started.push(JSON.stringify(p.system).match(/I am \w+/)[0]), { content: [text("found")] });
+      if (!steps.length) return { content: [text("done")] };
+      now = steps.shift();
+      agents.reload();
+      return { content: [toolUse(`t${++tasks}`, "agent", { agent: "scout", task: "look" })], stop_reason: "tool_use" };
+    });
+    const agents = new AgentSet(
+      () => ({ agents: now, diagnostics: [] }),
+      () => undefined,
+    );
+    let session;
+    const tool = agentTool(
+      agents,
+      () => session,
+      () => "base",
+    );
+    session = new Agent({ client, tools: [...coreTools, tool], system: "base" });
+    await session.run("go");
+    const outputs = session.log.flatMap((e) => (e.type === "tool_result" ? [e.output] : []));
+    assert.deepEqual(outputs.slice(0, 2), ["found", "found"]);
+    assert.match(outputs[2], /The agent scout is another one now\. The next task has the agents as they are then/);
+    assert.match(outputs[3], /The agent scout is gone\./);
+    // The next task offers the one that has the name now.
+    now = [{ ...scout, prompt: "I am other.", source: "project", file: "b/scout.md" }];
+    steps.push(now);
+    agents.reload();
+    agents.offer();
+    await session.run("again");
+    assert.deepEqual(started, ["I am scout", "I am new", "I am other"]);
+  });
+
   test("an agent whose effort changes during a task goes on counting its runs", async () => {
     const def = { name: "scout", description: "d", tools: ["read"], source: "user" };
     let runs = 0;
@@ -221,10 +275,9 @@ describe("the agent tool", () => {
     const levels = ["low", "high"];
     const own = () => ({ label: "anthropic/m", effort: levels[0], options: { effort: levels.shift() } });
     const tool = agentTool(
-      [def],
+      new AgentSet(() => ({ agents: [def], diagnostics: [] }), own),
       () => session,
       () => "base",
-      own,
     );
     session = new Agent({ client, tools: [...coreTools, tool], system: "base" });
     const r = await session.run("go");
@@ -245,8 +298,13 @@ describe("the agent tool", () => {
       return { content: [text("done")] };
     });
     let session;
+    const found = { agents: BUILTIN_AGENTS, diagnostics: [] };
+    const agents = new AgentSet(
+      () => found,
+      () => undefined,
+    );
     const tool = agentTool(
-      BUILTIN_AGENTS,
+      agents,
       () => session,
       () => "base",
     );

@@ -1,0 +1,45 @@
+// Changing a file of the user's that an editor, or another pure, may change at the same time: the change goes by what the
+// file holds at the last moment, and a version says which text somebody has read.
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { readText } from "./read-text.js";
+import { replaceFile } from "./replace-file.js";
+
+/** The text of a file; undefined when there is none. Throws the file system's error. */
+export function textOf(file: string): string | undefined {
+  try {
+    return readText(file);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw err;
+  }
+}
+
+/** Stands for a text, to tell whether a file still has it; null for no file. */
+export const versionOf = (text: string | undefined): string | null => (text === undefined ? null : createHash("sha256").update(text).digest("hex"));
+
+/** versionOf() of what a file has now; null also for one that can't be read. */
+export function versionIn(file: string): string | null {
+  try {
+    return versionOf(textOf(file));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Put `change(text)` in place of the file's text, whole or not at all; `text` is undefined when there is no file, and then
+ * one private to the user is made. `change` is called again when the file has changed meanwhile. Throws a message for the
+ * user when `version` is given and is not that of the text any more, and what `change` throws; nothing is written then.
+ */
+export function changeFile(file: string, change: (text: string | undefined) => string, version?: string | null): void {
+  for (let saved = false; !saved; ) {
+    const text = textOf(file);
+    if (version !== undefined && versionOf(text) !== version)
+      throw new Error(`${file} has changed since it was read; nothing was saved: read it again, then try again`);
+    const data = Buffer.from(change(text), "utf8");
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    saved = replaceFile(file, data, { mode: 0o600, orInPlace: true, still: () => textOf(file) === text });
+  }
+}

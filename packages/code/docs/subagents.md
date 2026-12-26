@@ -39,8 +39,21 @@ provider is not there, or has no key) is not started on another one: the call is
 Each start uses the provider as it is set up at that moment. Once the provider's model list is there (`/model` and `--rpc`'s
 `models` get it), the agent gets the nearest effort that its model takes, and compaction goes by the model's window; without
 the list, as in most one-shot runs, the effort is sent as it is written.
+
+For the built-in agents, and for your own without touching their files, the same goes into `agents` in
+[`~/.pure/config.json`](configuration.md), by name; it wins over the file:
+
+```json
+{ "agents": { "explore": { "model": "openai/gpt-6.3-astra", "effort": "low" }, "general": { "effort": "medium" } } }
+```
+
+A client of `--rpc` can [show and change](json-and-rpc.md#requests) all of this: `agents`, `set_agent`, `save_agent` and
+`remove_agent`. A task goes by the agents that it began with: one that has changed starts as it is now, but when another
+file has its name since, the call is an error until the next task. A swarm's worker keeps its role in the same way, for as long as it is there.
+
 In a project's `.agents/agents/` both keys are ignored with a warning, and the agent runs on the main agent's model: a
-repository does not choose which provider gets your work, or what it costs.
+repository does not choose which provider gets your work, or what it costs. `agents` in a project's `.pure/config.json` is
+ignored too, and yours says nothing about a project's agent: when it has the name of one of yours, a warning says so.
 
 ## Limits
 
