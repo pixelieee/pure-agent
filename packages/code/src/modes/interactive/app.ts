@@ -613,7 +613,7 @@ export class Interactive {
     const said = styled ? stripAnsi(line) : line; // a colour can start before the indent
     const indent = " ".repeat(2 + (said.length - said.trimStart().length));
     const [text, width] = [said.trimStart(), Math.max(20, this.width - indent.length)];
-    if (styled) return restyle(line, () => wordWrap(text, width)).map((r) => indent + r);
+    if (styled) return restyle(line, (plain) => wordWrap(plain.trimStart(), width)).map((r) => indent + r);
     // Characters that a terminal may draw apart, and so wider than the words are counted: no row may run past the edge.
     const apart = stringWidth(text, true) !== stringWidth(text);
     return (apart ? wrap(text, width, true) : wordWrap(text, width)).map((r) => indent + r);
