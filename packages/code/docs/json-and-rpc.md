@@ -283,7 +283,8 @@ same `req`. The events of a task, and its failure, do not.
     something else wins; it is left out when your file says nothing.
   - `value` is `null` for a `provider` and `model` when none is set up, for `swarm.tokens` without a limit, and for
     `compaction.reserveTokens` when it goes by the window.
-  - `problems` lists what is wrong in the two files, as pure says on stderr when it starts. Keys and base URLs are never in the
+  - `problems` lists what is wrong in the two files, as pure says on stderr when it starts, and the values at which the next
+    pure would stop, such as a model whose provider has no key. Keys and base URLs are never in the
     reply; `providers` says which are set.
   - `mode` is where the TUI starts. `--rpc` starts in `ask` all the same, so that no file makes it run more unasked: a client
     that wants your default sends it with `set`. With `"source":"project"` it comes with the repository, which may say `auto`:
@@ -292,6 +293,8 @@ same `req`. The events of a task, and its failure, do not.
   fields stay, also those that pure does not know. Values are checked as in the file, and when one is refused, none is saved.
   - `null` removes a field, which puts its default back. `"repeatGuard":false` turns the guard off, `null` on again.
   - Another `provider` needs its `model` in the same message, or `"model":null` for the provider's default.
+  - What the next pure would stop at is refused, such as a `provider` without its endpoint, or an unknown `effort`.
+  - `shell` is the full path of a file that exists, or a name that is looked for on `PATH`.
   - A file that does not hold a JSON object is left as it is, and the reply is an `error`.
 
 ### Output

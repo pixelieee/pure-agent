@@ -1,7 +1,9 @@
 // The user's settings over --rpc: `settings` says for each field what the next start of pure uses and why, and
 // `save_settings` changes single fields of ~/.pure/config.json. This process keeps what it started with (`set` changes that).
 // Keys and base URLs are no settings here: `setup` takes them, and nothing shows them.
-import { EFFORT_LEVELS, isProvider, resolveModel, type Effort } from "@pure-agent/ai";
+import fs from "node:fs";
+import path from "node:path";
+import { isProvider, resolveModel, type Env } from "@pure-agent/ai";
 import { findShell } from "@pure-agent/core";
 import { loadCredentials } from "../config/credentials.js";
 import { pureHome } from "../config/paths.js";
@@ -12,11 +14,12 @@ import {
   readConfigs,
   saveUserConfig,
   thinkingView,
+  usable,
   userConfigFile,
-  userConfigToChange,
   type PureConfig,
 } from "../config/settings.js";
-import { REPEAT_GUARD_DEFAULTS, repeatGuard } from "../session/repeat-guard.js";
+import { REPEAT_GUARD_DEFAULTS } from "../session/repeat-guard.js";
+import { startEffort, startGuard, startModel } from "../session/start.js";
 import { SWARM_DEFAULTS } from "../session/swarm.js";
 import type { ModeContext } from "./context.js";
 import type { RpcMessage, RpcRequest } from "./rpc-message.js";
@@ -60,15 +63,39 @@ function fieldOf(config: PureConfig, name: Name): unknown {
   return sub ? (v as Record<string, unknown> | undefined)?.[sub] : v;
 }
 
+/** The environment of the next start: without the keys that were given to this process only. */
+function nextEnv(ctx: ModeContext, home: string, { providers }: PureConfig): Env {
+  const env: Env = { ...ctx.shell };
+  loadCredentials(home, env);
+  // Names are in upper case there, and a provider may write its variable in any case.
+  if (process.platform === "win32") for (const { keyEnv } of Object.values(providers ?? {})) if (keyEnv) env[keyEnv] ??= env[keyEnv.toUpperCase()];
+  return env;
+}
+
+/** Whether the next start finds credentials for Anthropic. */
+const anthropicAt = (ctx: ModeContext, env: Env) => ctx.credentials !== null || !!env.ANTHROPIC_API_KEY;
+
+/** What `f` throws, for the user; undefined when it does not. */
+function problemOf(f: () => unknown): string | undefined {
+  try {
+    f();
+    return undefined;
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
 /** The `settings` line. Read anew each time: another pure, or an editor, may have changed the files. */
 function settingsOf(ctx: ModeContext) {
   const [home, { cwd }] = [pureHome(), ctx.session.agent.executor];
   const problems: string[] = [];
   const { user, project } = readConfigs(home, cwd, (msg) => problems.push(msg));
   const config: PureConfig = { ...user, ...project };
-  // The next start's environment: without the keys that were given to this process only.
-  const env = { ...ctx.shell };
-  loadCredentials(home, env);
+  const env = nextEnv(ctx, home, user);
+  const credentials = anthropicAt(ctx, env);
+  // What the next start would stop at.
+  for (const check of [() => startEffort(undefined, env, config), () => startGuard(config), () => startModel({}, env, config, credentials)])
+    problems.push(...[problemOf(check)].filter((p) => p !== undefined));
 
   const row = (name: Name, value: unknown, variable?: string): Shown => {
     const saved = fieldOf(user, name);
@@ -86,7 +113,6 @@ function settingsOf(ctx: ModeContext) {
 
   const model = (): Pick<Record<Name, Shown>, "provider" | "model"> => {
     const none = { provider: byDefault("provider", null), model: byDefault("model", null) };
-    const credentials = ctx.credentials !== null || !!env.ANTHROPIC_API_KEY;
     try {
       const sel = startProvider({}, env, config, credentials);
       if (sel.provider === "anthropic" && !credentials) return none;
@@ -100,12 +126,12 @@ function settingsOf(ctx: ModeContext) {
             ? row("provider", sel.provider)
             : sel.why.startsWith("PURE_MODEL") && env.PURE_MODEL
               ? row("provider", sel.provider, "PURE_MODEL")
-              : byDefault("provider", sel.provider),
+              : // Named by the saved model, as `openai/…`, or by nothing.
+                { ...byDefault("provider", sel.provider), ...(sel.why.startsWith("PURE_MODEL") ? { source: row("model", id).source } : {}) },
         model: sel.modelFrom ? row("model", id, variable) : byDefault("model", id),
       };
-    } catch (err) {
-      problems.push((err as Error).message); // PURE_PROVIDER names a provider that is gone
-      return none;
+    } catch {
+      return none; // PURE_PROVIDER names a provider that is gone: among the problems
     }
   };
   const thinking = thinkingView(env.PURE_THINKING);
@@ -127,12 +153,11 @@ function settingsOf(ctx: ModeContext) {
   return { type: "settings", file: userConfigFile(home), projectFile: projectConfigFile(cwd), settings, problems };
 }
 
-/** What the user's file gets for the fields of a `save_settings` line. Throws when one can't be saved. */
-function changesOf(ctx: ModeContext, msg: RpcMessage): PureConfig {
+/** What the user's file, which holds `saved`, gets for the fields of a `save_settings` line. Throws when one can't be saved. */
+function changesOf(ctx: ModeContext, msg: RpcMessage, saved: Record<string, unknown>): PureConfig {
   const wanted = msg.settings;
   if (!isObject(wanted) || !Object.keys(wanted).length) throw new Error('save_settings needs an object "settings" with the fields to change');
   const home = pureHome();
-  const saved = userConfigToChange(home);
   const changes: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(wanted)) {
     if (!(NAMES as readonly string[]).includes(name)) throw new Error(`no setting "${name}" to save here: it is one of ${NAMES.join(", ")}`);
@@ -149,21 +174,38 @@ function changesOf(ctx: ModeContext, msg: RpcMessage): PureConfig {
     changes[key] = Object.keys(next).length ? next : undefined;
   }
   // The file takes these, and the next start would stop at them.
-  const { effort, repeatGuard: guard } = changes as PureConfig;
-  if (effort !== undefined && !EFFORT_LEVELS.includes(effort as Effort)) throw new Error(`effort is one of ${EFFORT_LEVELS.join(", ")}`);
-  if (guard) repeatGuard(guard);
-  if ("provider" in changes || "model" in changes) checkModel(readConfigs(home, ctx.session.agent.executor.cwd).user, changes);
+  if ("effort" in changes) startEffort(undefined, {}, changes);
+  if ("repeatGuard" in changes) startGuard(changes);
+  if (changes.shell !== undefined) checkShell(changes.shell as string);
+  if ("provider" in changes || "model" in changes) checkModel(ctx, usable(saved), changes);
   return changes;
 }
 
-/** A provider and its model belong together: neither may be left with the other one's. */
-function checkModel(user: PureConfig, changes: PureConfig): void {
+/** A relative path would be another program in each directory. */
+function checkShell(shell: string): void {
+  const p = shell.trim();
+  if (!/[\\/:]/.test(p)) return; // a name, looked for on PATH
+  if (path.resolve(p) !== path.normalize(p)) throw new Error('"shell" is a full path, or the name of a program on PATH');
+  if (!fs.statSync(p, { throwIfNoEntry: false })?.isFile()) throw new Error(`"shell": there is no file ${p}`);
+}
+
+/** A provider and its model belong together: neither may be left with the other one's. And pure has to start with them. */
+function checkModel(ctx: ModeContext, user: PureConfig, changes: PureConfig): void {
   if ("provider" in changes && changes.provider !== user.provider && !("model" in changes))
     throw new Error('another "provider" needs its "model" too, or null for the provider\'s default');
-  const { provider, model, providers } = { ...user, ...changes };
-  if (!provider) return;
-  if (!isProvider(provider, providers)) throw new Error(`there is no provider ${provider}: setup adds one`);
-  if (!model && !defaultModel(provider, providers)) throw new Error(`${provider} has no default model: "model" needs an id`);
+  const next: PureConfig = { ...user, ...changes };
+  const { provider, model, providers } = next;
+  if (provider && !isProvider(provider, providers)) throw new Error(`there is no provider ${provider}: setup adds one`);
+  if (provider && !model && !defaultModel(provider, providers)) throw new Error(`${provider} has no default model: "model" needs an id`);
+  const home = pureHome();
+  const env = nextEnv(ctx, home, user);
+  const at = (config: PureConfig, vars: Env) => problemOf(() => startModel({}, vars, config, anthropicAt(ctx, vars)));
+  const { project } = readConfigs(home, ctx.session.agent.executor.cwd);
+  // By itself, as another shell or directory has it; and here, unless it did not start here before either.
+  const problem =
+    at(next, { ...env, PURE_PROVIDER: undefined, PURE_MODEL: undefined }) ??
+    (at({ ...user, ...project }, env) ? undefined : at({ ...next, ...project }, env));
+  if (problem) throw new Error(`pure would not start with these: ${problem}`);
 }
 
 /** The requests about the settings. Also while a task runs: they touch the file only. */
@@ -172,7 +214,7 @@ export const SETTINGS_REQUESTS: Record<string, RpcRequest> = {
 
   save_settings: {
     run(ctx, msg) {
-      saveUserConfig(pureHome(), changesOf(ctx, msg));
+      saveUserConfig(pureHome(), (saved) => changesOf(ctx, msg, saved));
       return settingsOf(ctx);
     },
   },
