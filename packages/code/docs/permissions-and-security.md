@@ -105,7 +105,8 @@ the mode cannot change while a call waits: every key goes to the approval prompt
 `.pure/config.json` in the working directory is read like your own settings, and it comes with the
 repository. It can only make `mode` stricter than yours, in the order `plan`, `ask`, `accept-edits`, `auto`; another value
 is ignored, with a warning when pure starts. An `--rpc` client learns from
-[`settings`](json-and-rpc.md#requests) whether the mode is yours or the repository's. A project file cannot set
+[`settings`](json-and-rpc.md#requests) whether the mode is yours or the repository's.
+Its `skills.paths` can only name directories of the repository. A project file cannot set
 `providers`, `protectedPaths`, `shell`, `swarm`, `agents`, `--allow`, `--pass-env` or keys, and its
 [agent files](subagents.md#agents) no model. Its hooks run only after you approve them; see [Hooks](hooks.md).
 
