@@ -73,7 +73,7 @@ packages/code/src/
 │                     hooks.ts, mcp.ts, skills.ts, paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
 │                     setup-provider.ts (switching to a provider once it is set up),
-│                     agents.ts (the `agent` tool), ask-user.ts, side-questions.ts (/btw),
+│                     agents.ts (the `agent` tool), ask-user.ts, checklist.ts, side-questions.ts (/btw),
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
 │                     (swarm mode: workers and limits), worker.ts (one worker process), swarm-tools.ts (the
 │                     lead's tools)

@@ -103,6 +103,7 @@ Choose one with `--preset core`, or `"preset": "core"` in a settings file.
 | `--rpc` | stdio JSON-lines protocol |
 | `--session <file>` | Load the conversation from this `.jsonl` file and save it back at each step |
 | `--save` | With `--rpc`: save the conversation as a [session](sessions.md#what-is-saved). The other modes do so anyway. Not with `--no-session` or `--session` |
+| `--checklist` | With `--rpc`: give the model the [`checklist`](json-and-rpc.md#checklist) tool |
 | `-c, --continue` | Continue the latest saved session of this directory |
 | `--resume <id>` | Continue a saved session: id, id prefix, or number from `/resume` |
 | `--max-turns <n>` | Max model turns per task (default 100) |
