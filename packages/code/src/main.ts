@@ -47,6 +47,7 @@ import { selectProvider } from "./config/providers.js";
 import { loadConfig, parseProviders } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
 import { repeatGuard } from "./session/repeat-guard.js";
+import { Approvals } from "./modes/approvals.js";
 import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
 import { printPortrait } from "./modes/interactive/banner.js";
 import { runInteractive } from "./modes/interactive/index.js";
@@ -436,7 +437,7 @@ const ctx: ModeContext = (context = {
   session,
   allowed,
   bypass,
-  permissionMode: "ask",
+  approvals: new Approvals((answer) => context?.current?.send(answer)),
   compat,
   credentials,
   typed: new Set(),

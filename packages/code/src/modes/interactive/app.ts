@@ -12,7 +12,6 @@ import {
   ApprovalPrompt,
   QuestionPrompt,
   type QuestionAnswer,
-  commandPrefix,
   Completer,
   createTheme,
   detectColorLevel,
@@ -36,7 +35,6 @@ import {
   findScheme,
   THINKING_VIEWS,
   pickTheme,
-  ruleAllows,
   Screen,
   sessionPicker,
   phaseLine,
@@ -63,7 +61,8 @@ import { COMMANDS, findCommand, type CommandOutput, type CommandUI } from "../..
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import type { ProviderSetup } from "../../config/configure-provider.js";
 import { envHelp } from "../../config/credentials.js";
-import { decide, taskIn } from "../permission-mode.js";
+import { Approvals } from "../approvals.js";
+import { taskIn } from "../permission-mode.js";
 import { BtwPanel, type SideAnswer } from "./btw-panel.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
 import { type FormHost, ProviderForm, type ProviderChoice } from "./provider-form.js";
@@ -214,17 +213,15 @@ function contextShare(u: ContextUsage | undefined): Pick<StatusInfo, "context" |
 }
 
 export class Interactive {
-  #mode: Mode = "ask";
-  private readonly onMode?: (mode: Mode) => void;
+  private readonly approvals: Approvals;
   /** The modes Shift+Tab goes through: yolo only when pure was started with --yolo. */
   private readonly modes: readonly Mode[];
 
   get mode(): Mode {
-    return this.#mode;
+    return this.approvals.mode;
   }
   set mode(m: Mode) {
-    this.#mode = m;
-    this.onMode?.(m);
+    this.approvals.mode = m;
   }
   private readonly term: Terminal;
   private readonly screen: Screen;
@@ -255,8 +252,6 @@ export class Interactive {
   private pager: Pager | null = null;
   /** Enter on the empty input stopped the task so the queue goes now (see keymap.ts). */
   private sendingNow = false;
-  private rules: { prefix: string; exact: boolean }[] = [];
-  private allowedTools = new Set<string>();
   private readonly completer: Completer;
   private ended = false;
   private overlay: Overlay | null = null;
@@ -278,7 +273,7 @@ export class Interactive {
   ) {
     const env = opts.env ?? process.env;
     const platform = opts.platform ?? process.platform;
-    this.onMode = opts.onMode;
+    this.approvals = new Approvals((answer) => this.run?.run.send(answer), "ask", opts.onMode);
     this.settle = opts.settle ?? 500;
     this.modes = MODES.filter((m) => m !== "yolo" || opts.yolo);
     this.mode = opts.mode ?? "ask";
@@ -354,17 +349,9 @@ export class Interactive {
     return Math.max(10, this.term.columns - 1);
   }
 
-  /**
-   * The approval gate, for the agent's canUseTool: what the mode says (see decide), but a call the session's "always"
-   * rules cover runs where the mode would ask. "ask" raises an approval_request, which the prompt answers.
-   */
-  gate(permission: Permission, call: ToolCall, hookAsk?: string): ReturnType<typeof decide> {
-    const decision = decide(this.mode, permission, hookAsk);
-    if (decision !== "ask" || hookAsk) return decision;
-    if (this.allowedTools.has(call.name)) return true;
-    const command = (call.input as { command?: unknown })?.command;
-    if (call.name === "shell" && typeof command === "string" && this.rules.some((r) => ruleAllows(r, command))) return true;
-    return "ask";
+  /** The approval gate, for the agent's canUseTool (see Approvals). "ask" raises an approval_request, which the prompt answers. */
+  gate(permission: Permission, call: ToolCall, hookAsk?: string): ReturnType<Approvals["gate"]> {
+    return this.approvals.gate(permission, call, hookAsk);
   }
 
   /** Lines from outside a command (a swarm worker ended, the swarm's table): muted, in the transcript. */
@@ -447,6 +434,7 @@ export class Interactive {
     } finally {
       this.run = null;
       this.prompts = [];
+      this.approvals.clear();
       // Queued messages and steers the run did not take (it was interrupted): together, the next task.
       const rest = this.pending.map((p) => p.text).join("\n\n");
       this.transcript.queuedNext = !this.sendingNow && this.pending.some((p) => p.kind === "queue");
@@ -469,20 +457,21 @@ export class Interactive {
       if (i >= 0) this.pending.splice(i, 1);
     }
     if (e.type === "approval_request") {
-      // Asked just before a switch to plan mode: refused like the calls after it.
-      const now = decide(this.mode, e.permission, e.reason);
-      if (typeof now === "object") this.run?.run.send({ type: "approve", id: e.id, allow: false, reason: now.deny });
-      else
+      // Asked just before a switch to another mode: decided like the calls after it.
+      if (this.approvals.ask(e))
         this.prompts.push(
           new ApprovalPrompt(e, this.look, {
-            hunks: this.transcript.hunks(e.id),
+            hunks: this.transcript.hunksOf(e.name, e.input),
             shell: this.shell,
             ...(env.agent.includes("/") ? { from: env.agent.slice(env.agent.indexOf("/") + 1) } : {}),
           }),
         );
     }
     // Settled without the user: a sub-agent or worker that asked was stopped.
-    if (e.type === "approval") this.prompts = this.prompts.filter((p) => p.request.id !== e.id);
+    if (e.type === "approval") {
+      this.approvals.drop(e.id);
+      this.prompts = this.prompts.filter((p) => p.request.id !== e.id);
+    }
     // Questions are asked in plan mode too: answering one changes nothing on disk.
     if (e.type === "question_request") this.prompts.push(new QuestionPrompt(e, this.look));
     this.draw();
@@ -494,14 +483,9 @@ export class Interactive {
   }
 
   private answer(p: ApprovalPrompt, a: ApprovalAnswer): void {
-    this.prompts.shift();
-    const { name, input, permission } = p.request;
-    if (a.always) {
-      if (name === "shell") this.rules.push(commandPrefix(String((input as { command?: unknown })?.command ?? "")));
-      else if (permission === "write" && this.mode === "ask") this.mode = "accept-edits";
-      else this.allowedTools.add(name);
-    }
-    this.run?.run.send({ type: "approve", id: p.request.id, allow: a.allow, ...(a.reason ? { reason: a.reason } : {}) });
+    this.approvals.answer(p.request.id, a);
+    // "always" may have answered others that waited too.
+    this.prompts = this.prompts.filter((q) => q instanceof QuestionPrompt || this.approvals.waits(q.request.id));
   }
 
   private interrupt(): void {

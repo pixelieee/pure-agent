@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Added
 
+- `alwaysOf`: what "always" covers for a call that asks, or undefined when only a one-time yes is possible.
+- `commandPrefix` takes a command with an option right after the program (`git -C dir status`) only as written.
 - `ApprovalPrompt` takes `from`: who asks, shown beside the question. The cards of calls with a `name` and a `task`, or a
   `to` and a `message`, show the name first.
 - `ModelChoice.group`: the heading over a provider's models in the model picker.
@@ -16,6 +18,7 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Changed
 
+- `Transcript.hunksOf(name, input)`, the change that an edit or a write makes, takes the place of `hunks(id)`.
 - `ModelPicker` still filters on multiple words but no longer offers them as a free-text model id (#227).
 - `editHunks` shows an edit call's several replacements together, numbered by the file's lines; the old flat form
   still shows.
