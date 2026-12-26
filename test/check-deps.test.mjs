@@ -61,6 +61,27 @@ describe("check-deps", () => {
     ]);
   });
 
+  test("comments inside an import hide nothing, whatever they hold", () => {
+    const text = [
+      "import {",
+      '  a, // first; it\'s from "./comment.js"',
+      "  /* second; */ b,",
+      '} from "@pure-agent/tui";',
+      'import /* why; */ "./side.js";',
+      'const c = import(/* lazy; */ "./lazy.js", { with: { type: "json" } });',
+      'export const url = "https://example.com/*";',
+      "export { d } from // note",
+      '  "./d.js";',
+      "/* end */",
+    ].join("\n");
+    assert.deepEqual(importsOf(text), [
+      { spec: "@pure-agent/tui", line: 4 },
+      { spec: "./side.js", line: 5 },
+      { spec: "./lazy.js", line: 6 },
+      { spec: "./d.js", line: 9 },
+    ]);
+  });
+
   test("allows what the table allows", () => {
     const root = repo({
       "packages/ai/src/index.ts": 'import Anthropic from "@anthropic-ai/sdk";\nexport * from "./types.js";\n',

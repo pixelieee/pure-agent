@@ -23,16 +23,24 @@ export function parseRule(markdown) {
   return allowed;
 }
 
+const COMMENT = String.raw`\/\/[^\n]*|\/\*[\s\S]*?\*\/`;
+/** Spaces and comments, as may stand between the words of an import. */
+const GAP = `(?:\\s|${COMMENT})*`;
+/** What stands between `import` and `from`: names and comments, which may hold any character. No string, no `;`. */
+const NAMES = `(?:${COMMENT}|[^;"'\`/])*?`;
+const SPEC = `["']([^"']+)["']`;
+const IMPORTS = [
+  new RegExp(`^[ \\t]*(?:import|export)\\b${NAMES}\\bfrom${GAP}${SPEC}`, "gm"), // import … from "x", export … from "x"
+  new RegExp(`^[ \\t]*import${GAP}${SPEC}`, "gm"), // import "x"
+  new RegExp(`\\bimport\\(${GAP}${SPEC}`, "g"), // import("x"), import("x", { with: … }), typeof import("x")
+];
+
 /** Module specifiers a TypeScript file imports or re-exports, with their line numbers. */
 export function importsOf(text) {
   const out = [];
   const lineAt = (i) => text.slice(0, i).split("\n").length;
-  const patterns = [
-    /^[ \t]*(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/gm, // import … from "x", export … from "x"
-    /^[ \t]*import\s*["']([^"']+)["']/gm, // import "x"
-    /\bimport\(\s*["']([^"']+)["']\s*\)/g, // import("x"), typeof import("x")
-  ];
-  for (const re of patterns) for (const m of text.matchAll(re)) out.push({ spec: m[1], line: lineAt(m.index + m[0].indexOf(m[1])) });
+  // The specifier is the last thing in a match, before its quote; a comment may name it earlier.
+  for (const re of IMPORTS) for (const m of text.matchAll(re)) out.push({ spec: m[1], line: lineAt(m.index + m[0].lastIndexOf(m[1])) });
   return out.sort((a, b) => a.line - b.line);
 }
 
