@@ -1,6 +1,7 @@
 // Which shell commands run in plan mode: those that surely only read files in the working directory.
 import { readCommands } from "@pure-agent/tui";
-import { contentStaysInside, staysInside } from "../common/links.js";
+import { staysInside } from "../common/links.js";
+import { PATTERN, patternStays } from "../common/patterns.js";
 import { projectPrograms } from "../common/project-programs.js";
 import type { HookDef } from "../config/hooks.js";
 
@@ -34,15 +35,15 @@ export function planCommands(o: {
   return (command) =>
     readCommands(command)?.every(
       ([name, ...words]) =>
-        !(extraOptions && (name.text === "rg" || name.text === "grep")) &&
-        !ownProgram(name.text) &&
-        words.every((word) => (word.glob ? patternStays : staysInside)(o.cwd, word.text)),
+        !(extraOptions && (name.text === "rg" || name.text === "grep")) && !ownProgram(name.text) && words.every((word) => wordStays(o.cwd, word)),
     ) ?? false;
 }
 
-/** A pattern may stand for anything in its folder; one among the folders of a path is not followed. */
-function patternStays(cwd: string, pattern: string): boolean {
-  const end = Math.max(pattern.lastIndexOf("/"), pattern.lastIndexOf("\\")) + 1;
-  const dir = pattern.slice(0, end);
-  return !/[*?[]/.test(dir) && contentStaysInside(cwd, dir || ".");
+/**
+ * Whether a word stays in the working directory, should it be a path. A pattern may stand only in the last part of one. In
+ * quotes it is text for bash, but a program made for Windows may expand it itself.
+ */
+function wordStays(cwd: string, { text, glob }: { text: string; glob: boolean }): boolean {
+  if (glob) return !/[\\/]/.test(text.slice(text.search(PATTERN))) && patternStays(cwd, text);
+  return staysInside(cwd, text) && (process.platform !== "win32" || !PATTERN.test(text) || patternStays(cwd, text));
 }

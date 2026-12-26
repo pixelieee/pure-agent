@@ -1,5 +1,6 @@
 // Which programs on PATH are the project's own, as those in `node_modules/.bin` under `npm run`.
 import fs from "node:fs";
+import path from "node:path";
 import { inside, projectRoot } from "./repo-root.js";
 
 const WINDOWS = process.platform === "win32";
@@ -17,16 +18,18 @@ function pathFolders(env: Record<string, string | undefined>): string[] | undefi
 }
 
 /**
- * A check whether a name on PATH may be a program of the project around `cwd`, whatever else on PATH has that name;
- * undefined when PATH does not tell.
+ * A check whether a name on PATH may be a program of the project around `cwd`, or of a `node_modules/.bin` above it, whatever
+ * else on PATH has that name; undefined when PATH does not tell.
  */
 export function projectPrograms(cwd: string, env: Record<string, string | undefined>): ((name: string) => boolean) | undefined {
   const folders = pathFolders(env);
   if (!folders) return undefined;
   const root = projectRoot(cwd);
+  const ofProject = (folder: string) =>
+    inside(root, folder) || (/[\\/]node_modules[\\/]\.bin[\\/]?$/i.test(folder) && inside(path.resolve(folder, "../.."), cwd));
   /** Those of the project, by their text or by where they lead. Looked up at the first call: a folder may be on a slow drive. */
   let own: string[] | undefined;
-  return (name) => (own ??= folders.filter((folder) => inside(root, folder) || inside(root, real(folder)))).some((folder) => has(folder, name));
+  return (name) => (own ??= folders.filter((folder) => ofProject(folder) || ofProject(real(folder)))).some((folder) => has(folder, name));
 }
 
 function real(folder: string): string {

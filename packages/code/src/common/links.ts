@@ -9,8 +9,30 @@ const MAX_LINKS = 40;
 /** The status of the thing at `p` itself, of a link too; undefined when there is none. */
 const statusOf = (p: string): fs.Stats | undefined => fs.lstatSync(p, { throwIfNoEntry: false });
 
-/** Whether Git Bash may still follow a link for a name that is not there: it also tries `x.exe`, and reads some `x.lnk` as a link. */
-const linkBeside = (p: string): boolean => WINDOWS && (statusOf(`${p}.exe`)?.isSymbolicLink() || statusOf(`${p}.lnk`) !== undefined);
+/** How the files begin that Git Bash and its kin read as links, while Windows and node see plain files. */
+const LINK_STARTS = ["!<symlink>", "IntxLNK\x01"];
+
+/** Whether Git Bash may read the plain file `p` as a link. Throws when its start cannot be read. */
+function isLinkFile(p: string): boolean {
+  if (!WINDOWS) return false;
+  if (/\.lnk$/i.test(p)) return true;
+  const start = Buffer.alloc(16);
+  const file = fs.openSync(p, "r");
+  try {
+    const text = start.toString("latin1", 0, fs.readSync(file, start));
+    return LINK_STARTS.some((s) => text.startsWith(s));
+  } finally {
+    fs.closeSync(file);
+  }
+}
+
+/** Whether Git Bash may still follow a link for a name that is not there: it also tries `x.exe` and `x.lnk`. */
+function linkBeside(p: string): boolean {
+  if (!WINDOWS) return false;
+  if (statusOf(`${p}.lnk`) || statusOf(`${p}.exe.lnk`)) return true;
+  const program = statusOf(`${p}.exe`);
+  return program !== undefined && (!program.isFile() || isLinkFile(`${p}.exe`));
+}
 
 /** The name that some programs on Windows open for `part`: without a stream (`a.txt:x`), and without the dots and spaces at its end. */
 function shortened(part: string): string {
@@ -47,32 +69,23 @@ export function staysInside(root: string, p: string): boolean {
       // Windows goes up from a folder that is not there too, and a name of dots and spaces may go up.
       if (!status) return !linkBeside(next) && parts.every((p) => p === "" || p === "." || (p !== ".." && !(WINDOWS && shortened(p) === "")));
       if (!status.isSymbolicLink()) {
-        if (!status.isFile() && !status.isDirectory()) return false;
+        if (!status.isDirectory() && (!status.isFile() || parts.length || isLinkFile(next))) return false;
         at = next;
         continue;
       }
       if (++links > MAX_LINKS) return false;
       const target = fs.readlinkSync(next);
+      // A `..` behind a name: Windows takes that name out, other systems go up from where it leads.
+      const steps = split(target);
+      if (steps.some((step, i) => step === ".." && steps.slice(0, i).some((s) => s !== "" && s !== "." && s !== ".."))) return false;
       if (path.isAbsolute(target)) {
         if (/^[\\/]{2}/.test(target) || !inside(root, target)) return false;
         at = root;
         parts.unshift(...split(path.relative(root, target)));
-      } else parts.unshift(...split(target));
+      } else parts.unshift(...steps);
     }
     return true;
   } catch {
     return false;
-  }
-}
-
-/** Whether everything that lies directly in the folder `dir` (relative to `root`) stays in `root` too. */
-export function contentStaysInside(root: string, dir: string): boolean {
-  if (!staysInside(root, dir)) return false;
-  try {
-    return fs
-      .readdirSync(path.join(root, dir), { withFileTypes: true })
-      .every((entry) => entry.isFile() || entry.isDirectory() || staysInside(root, path.join(dir, entry.name)));
-  } catch {
-    return true; // not a folder: a pattern finds nothing in it
   }
 }
