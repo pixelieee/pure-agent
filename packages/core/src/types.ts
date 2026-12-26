@@ -229,6 +229,8 @@ export interface RunResult {
 export type LogEvent =
   | { type: "user"; content: Content; steer?: boolean }
   | { type: "model_response"; message: ModelMessage }
+  /** The text of an answer that an interrupt or the run's timeout cut off, as far as it had come; no `model_response` follows. */
+  | { type: "partial_response"; text: string }
   | { type: "tool_result"; id: string; name: string; output: ToolOutput; isError: boolean }
   /** Context the harness added for the model; fold() appends it to the last user message as a notice block. */
   | { type: "notice"; content: string; source?: string }
