@@ -108,7 +108,8 @@ export class Approvals {
     this.reply(id, { ...answer, ...(!answer.allow && reason?.trim() ? { reason: refusal(reason) } : {}) });
   }
 
-  private reply(id: string, { allow, always, reason }: ApprovalAnswer): void {
+  /** The same for an answer whose reason is in the words for the model already, as a worker gets it from its lead. */
+  reply(id: string, { allow, always, reason }: ApprovalAnswer): void {
     const request = this.waiting.get(id);
     if (!request) return;
     this.waiting.delete(id);
