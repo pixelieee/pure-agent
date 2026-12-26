@@ -5,6 +5,7 @@
 import path from "node:path";
 import { isBuiltin, type CustomProviders } from "@pure-agent/ai";
 import { changeJson } from "../common/change-file.js";
+import { jsonProblem } from "../common/json-problem.js";
 import { readText } from "../common/read-text.js";
 import { inRepo } from "../common/repo-root.js";
 
@@ -165,12 +166,19 @@ export const projectConfigFile = (cwd: string) => path.join(cwd, ".pure", "confi
 
 /** The object in a settings file, empty when there is no file. Undefined, and why through `warn`, when it can't be used. */
 function objectIn(file: string, warn: (msg: string) => void): Record<string, unknown> | undefined {
+  let text: string;
+  try {
+    text = readText(file);
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    if (code === "ENOENT") return {};
+    return void warn(`${file} cannot be read (${code}); it is ignored`);
+  }
   let raw: unknown;
   try {
-    raw = JSON.parse(readText(file));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
-    return void warn(`${file} is not valid JSON; it is ignored`);
+    raw = JSON.parse(text);
+  } catch {
+    return void warn(`${file} is ${jsonProblem(text)}; it is ignored`);
   }
   return isObject(raw) ? raw : void warn(`${file} should hold a JSON object; it is ignored`);
 }

@@ -182,7 +182,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
     steer(message) {
       unread.push(message);
       // Not "prompt": one that arrives after the end must not start a task; it is left in `unread` instead.
-      write({ type: "steer", content: message.text });
+      write({ type: "steer", content: message.text, by: message.byUser ? "user" : "lead" });
     },
     approve: (id, allow, reason) => write({ type: "approve", id, allow, ...(reason ? { reason } : {}) }),
     stop,

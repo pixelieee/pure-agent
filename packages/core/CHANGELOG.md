@@ -11,7 +11,9 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - `DeferredTools.unavailable()`: sources that give no tools now, and why. `tool_search` names them when it does not find a tool.
 - `findProgram` and `resolveProgram`: the program that a name stands for on PATH. `pathOnlyEnv`: an environment in which
   Windows looks names up on PATH only.
+- A `steer` input may say who wrote it, as `by`; its `user` event has the same.
 - `subagent_start` events have a `role`: the name of the tool that `asTool()` made.
+- `Executor.lock`, which an executor may leave out: `edit` and `write` hold a file with it while they change it.
 - `asTool()` takes a `count`, which numbers the runs of several tools that share a name.
 - `AgentOptions.background`: work that goes on beside the agent's turns, such as workers in other processes. Its
   reports reach the model as notices, and a run whose model has ended its turn waits for the next one, or for a
@@ -34,6 +36,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - The tool calls of each sub-agent, and of any run with a `path`, have ids of their own in events, `canUseTool`, hooks and
   the result's `denied` (`#2#call_1_0`): some model APIs number the calls of each conversation alike. The log and what the
   model gets do not have the `#2#`.
+- A run with `limitNotices` stops its background work before its last turn, which then has the reports that came in time, and
+  is told when some work had not stopped. Before, the work was stopped after it. `Background.active` says whether there is any.
 - After a compaction, the quotes of the user's messages leave out notices that came with a message.
 - A turn whose stream broke off is sent again up to ten times, waiting half a second at first and up to ten seconds
   between tries, instead of twice with no wait. A stream that stalled or a request that got no answer is still sent
@@ -49,9 +53,13 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Fixed
 
+- Two agents in different processes that `edit` one file at the same time no longer write over each other's change: the second
+  waits, and goes by the file as it is then.
 - A lasting failure is no longer retried by the provider and by the agent loop on top: the provider's retries
   (`ProviderError.retries`, `timeouts`) count towards the loop's ten. A connection that keeps dropping takes 11 requests instead of
   44, and an endpoint that never answers 3 instead of 12, each of which waits a minute or two.
+- On Windows, Git's bash gets a command as it is written. One of more than about 8,000 characters was cut without an error,
+  such as a long here-document; two backslashes became one; of `ls` and `pwd` on two lines, only `ls` ran.
 - Tool outputs, summaries and other texts that are cut to a length no longer end or start with half a character.
 - A command that prints without end no longer crashes the process. `LocalExecutor` keeps the first and last five million
   characters of each output, and `ExecResult.printed` says how many there were. The `tool_output` events of one call stop after
@@ -79,6 +87,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - `Agent.reset()` also clears the cached context size and the history of automatic compaction. Before, the next
   conversation could start with the old size, which cut its output cap or compacted it at once, or with automatic
   compaction still stopped (#246).
+- A call whose arguments are not valid JSON is answered with that and where the JSON breaks, instead of `input.path is required`.
 - Windows: a path in Git Bash's form (`/c/work/a.txt`), as `pwd` prints it there, is still refused by the file tools, but the
   error names the path to use.
 
