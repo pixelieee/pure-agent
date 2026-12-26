@@ -6,6 +6,10 @@ All notable changes to `@pure-agent/bench` (the `pure-bench` command) are record
 
 ## [Unreleased]
 
+### Changed
+
+- `docker` is looked up on PATH only.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added
