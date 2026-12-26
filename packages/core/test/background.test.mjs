@@ -191,13 +191,52 @@ describe("background work", () => {
     assert.deepEqual([r.stopReason, r.structured, client.requests.length], ["end_turn", { n: 1 }, 3]);
   });
 
-  test("near the time limit the wait ends, and the last turn sums up", async () => {
+  test("near the time limit the work is stopped, and the last turn sums up with its report", async () => {
     const bg = work();
-    const client = fakeClient((n, p) => ({ content: [text(n === 1 ? "waiting" : last(p))] }));
+    const client = fakeClient((n, p) => ({ content: [text(n === 1 ? "waiting" : JSON.stringify(p.messages))] }));
     const r = await new Agent({ client, tools: [], background: bg, limitNotices: true, timeout: 2_000 }).run("go");
     assert.equal(r.stopReason, "timeout");
-    assert.match(r.result, /This is the last turn/);
+    assert.match(r.result, /was stopped.*This is the last turn/s);
     assert.equal(bg.stopped, 1);
+    assert.equal(r.children.length, 1);
+  });
+
+  test("at the turn limit too, and work that does not stop does not take the last turn's time", async () => {
+    const bg = work();
+    const look = { name: "look", description: "", permission: "read", inputSchema: { type: "object", properties: {} }, run: async () => "seen" };
+    const client = fakeClient((n, p) => ({ content: [n === 1 ? toolUse("c1", "look", {}) : text(JSON.stringify(p.messages))] }));
+    const r = await new Agent({ client, tools: [look], background: bg, limitNotices: true, maxTurns: 2 }).run("go");
+    assert.equal(r.stopReason, "max_turns");
+    assert.match(r.result, /was stopped.*This is the last turn/s);
+  });
+
+  test("work is stopped early enough for the last turn to keep its time, and only while there is any", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"] });
+    /** A run of 100 s whose first turn calls a tool that ends at `seconds`; returns what the second turn is sent. */
+    const at = async (seconds, background) => {
+      const began = Date.now();
+      const run = async () => (t.mock.timers.setTime(began + seconds * 1_000), "seen");
+      const look = { name: "look", description: "", permission: "read", inputSchema: { type: "object", properties: {} }, run };
+      const client = fakeClient((n, p) => ({ content: [n === 1 ? toolUse("c1", "look", {}) : text(JSON.stringify(p.messages))] }));
+      const r = await new Agent({ client, tools: [look], background, limitNotices: true, timeout: 100_000 }).run("go");
+      return r.result;
+    };
+    assert.match(await at(80, work()), /was stopped.*This is the last turn.*unavailable\. Reply/s);
+    const idle = { active: false, take: () => undefined, wait: async () => false, stop: async () => {} };
+    assert.doesNotMatch(await at(80, idle), /This is the last turn/);
+    // The last turn is due: nothing is left to wait with.
+    let asked = 0;
+    const stuck = { ...idle, active: true, stop: async () => (++asked === 1 ? new Promise(() => {}) : undefined) };
+    assert.match(await at(90, stuck), /This is the last turn.*Some of the work beside you has not stopped yet/);
+    assert.equal(asked, 2);
+  });
+
+  test("a steer that comes while the work stops is part of the last turn", async () => {
+    let run;
+    const background = { ...work(), stop: async () => run.send({ type: "steer", content: "in French" }) };
+    const client = fakeClient((_, p) => ({ content: [text(JSON.stringify(p.messages))] }));
+    run = new Agent({ client, tools: [], background, limitNotices: true, maxTurns: 1 }).stream("go");
+    assert.match((await run.result).result, /in French.*This is the last turn/s);
   });
 
   test("work whose wait rejects when it is woken does not fail the run", async () => {
