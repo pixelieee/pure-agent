@@ -20,6 +20,11 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `mcp` of `--rpc` has what your own servers run, with only the names of their `env` and `headers`, and what is wrong in the
   files.
 - `--rpc` tells how each MCP server is, at the start and at every change, in `mcp_state` lines.
+- Your own agents (`~/.pure/agents/*.md`) can have a `model`, with its provider, and an `effort`, for sub-agents and for a
+  swarm's workers. In a project's agent files both are ignored with a warning; before, such a file was skipped.
+- `--rpc` clients can list the agents that a sub-agent or a worker can be (`agents`), give one another model or effort
+  (`set_agent`), and write or delete your own in `~/.pure/agents` (`save_agent`, `remove_agent`).
+- The `agents` setting (user file only) gives a built-in agent, or one of your own, a `model` and an `effort` by name.
 - `--rpc` clients can compact the conversation, as `/compact` does: `compact`, with an optional `focus`.
 - `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own
   beside it, and `save_settings` changes single fields of `~/.pure/config.json`. It takes only values that pure starts with.
@@ -119,6 +124,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- An agent's file that can't be read is skipped with a warning.
+- An agent's file with its `tools` as a YAML list is skipped with a warning; before, the agent had no tools.
 - Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.
 - A saved provider that can't be used, as its key is not set or its name is unknown, is said so at the start. `/status` says
   `settings` when the saved provider was chosen, not `PURE_PROVIDER`.
@@ -141,6 +148,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
+- `write` keeps the CRLF line endings of the file it replaces.
 - A swarm worker that ends with an error after its last message, as when it can't save its conversation, counts as failed;
   the lead still gets that message. The ids of its calls are the same in every event of `--json` and `--rpc`.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
@@ -148,6 +156,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   goes on under a new id. Before, two saves at the same moment could cost the turns of one of them.
 - The effort sent is the one shown: after a switch to a model that does not take the current level, its nearest level was
   shown but the old one was sent. Swarm workers get it too.
+- After an interrupt the model still knows what it had said until then, so "use the port you just said" works.
 - The model lists are asked for again when the current provider failed to answer (offline, a wrong key), or was not asked
   before a switch to it. Before, they stayed as they were until `pure` was restarted.
 - A name given with `/rename` before a conversation's first save no longer goes to the session that `/resume` then opens.

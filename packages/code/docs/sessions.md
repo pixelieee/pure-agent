@@ -115,6 +115,7 @@ standard tools.
 |---|---|---|
 | `user` | `content`, `steer?` | A prompt, or a steer (`steer: true`) delivered while a task ran. `content` is a string or an array of content blocks |
 | `model_response` | `message` | One model turn, in the Anthropic Messages format, whichever provider produced it: `content` blocks of type `text`, `thinking` or `tool_use`, plus `stop_reason` and `usage`. A `tool_use` block may have a `signature`: what the provider wants back with the call |
+| `partial_response` | `text` | An answer that an interrupt or the time limit cut off, as far as it had come, in place of `model_response` |
 | `tool_result` | `id`, `name`, `output`, `isError` | What a tool returned to the model |
 | `approval` | `id`, `allow`, `reason?` | The answer to an approval request |
 | `done` | `result`, `stopReason`, `turns`, `usage` | The end of a task |

@@ -200,7 +200,7 @@ an error result; any other exception is a bug.
 | `stream(input, { signal? })` | Start a task; returns a `Run`: an async iterable of envelopes, plus `send(input)` and `result` |
 | `fork(overrides)` | A new agent with the same options, the same executor and provider, and an empty log; pass `log` to carry a conversation over. It answers in text: the output schema is not inherited |
 | `continueWith(overrides)` | The same conversation on a new configuration (model, effort, tools) for the next task: a fork with this log and output schema that takes over the notices not yet sent. A session that has started does not start again: no `SessionStart` hook runs, new ones included |
-| `asTool({ name, description })` | This agent as a tool another agent can call (a sub-agent); its permission is the highest of its tools |
+| `asTool({ name, description, count? })` | This agent as a tool another agent can call (a sub-agent); its permission is the highest of its tools. `count` gives the number of a run for its path, when several tools share a name |
 | `notice(text, source?)` | Add context for the model's next turn without touching what was already sent (see below) |
 | `end(reason?)` | End the session: run `SessionEnd` hooks |
 | `compact({ instructions?, signal? })` | Summarize the conversation and start a new epoch; resolves with the `compaction` record, throws when it fails |
@@ -237,7 +237,7 @@ an error result; any other exception is a bug.
 | `Run` | `AsyncIterable<Envelope>`, `send(input)`, `result` |
 | `Input` | `steer` (a message at the next step), `notice` (`content`, `source?`), `approve` (`id`, `allow`, `reason?`), `interrupt` |
 | `Envelope` | `{ seq, agent, time, event }` |
-| `LogEvent` | Durable: `user`, `model_response`, `tool_result`, `notice`, `hook`, `approval`, `retry` and `failure` (with `time`; never shown to the model), `done` |
+| `LogEvent` | Durable: `user`, `model_response`, `partial_response` (the text of an answer that was cut off), `tool_result`, `notice`, `hook`, `approval`, `retry` and `failure` (with `time`; never shown to the model), `done` |
 | `LiveEvent` | Progress: `text`, `thinking`, `tool_call`, `approval_request`, `fallback` |
 | `RunResult`, `StopReason` | `end_turn`, `max_tokens`, `max_turns`, `refusal`, `interrupted`, `blocked` |
 | `fold`, `apply`, `toJSONL`, `fromJSONL` | Rebuild messages from a log; read and write logs as JSON Lines |
@@ -265,6 +265,7 @@ The event format is documented for users in [JSON and RPC](../code/docs/json-and
 
 The file tools keep encoding, BOM, line endings and the final newline, and refuse files that are not UTF-8. `edit`
 matches a snippet whether its lines end in LF or CRLF, and each line keeps its own ending, also in a file that mixes them.
+`write` keeps CRLF when every line of the old file ended in it, and says so, but not for a script that starts with `#!`; over a file that mixes them it writes what it is given.
 
 ### Executors
 
