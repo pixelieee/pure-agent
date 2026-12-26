@@ -13,6 +13,9 @@ function decoded(part: string): string {
   }
 }
 
+/** Only letters: it may stand in the text as a word. */
+const isWord = (part: string) => /^[a-z]+$/i.test(part);
+
 /** The parts of an address that a text may quote, the longest first. */
 function partsOf(address: string): string[] {
   const { host, hostname, pathname } = new URL(address);
@@ -28,11 +31,16 @@ function partsOf(address: string): string[] {
     path,
     ...path.split("/").filter((s) => s.length >= MIN_PART),
   ];
-  return [...new Set(parts.flatMap((p) => [p, decoded(p)]))].filter((p) => p.length > 1).sort((a, b) => b.length - a.length);
+  // A host such as `model` is one only where it stands as an address (see withoutAddress).
+  const all = isWord(hostname) ? [...parts.filter((p) => p.toLowerCase() !== hostname), `//${hostname}`] : parts;
+  return [...new Set(all.flatMap((p) => [p, decoded(p)]))].filter((p) => p.length > 1).sort((a, b) => b.length - a.length);
 }
 
-/** Finds a part in any case, and as JSON may write it (`\/`). */
-const finds = (part: string) => new RegExp(part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("/", "\\\\?/"), "gi");
+/** Finds a part in any case, and as JSON may write it (`\/`); a word only as a whole one. */
+function finds(part: string): RegExp {
+  const source = part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("/", "\\\\?/");
+  return new RegExp(isWord(part) ? `\\b${source}\\b` : source, "gi");
+}
 
 /**
  * `text` without the address, its host and its path. Undefined when nothing of the text can be shown: a user name, a
@@ -40,10 +48,12 @@ const finds = (part: string) => new RegExp(part.replace(/[.*+?^${}()|[\]\\]/g, "
  */
 export function withoutAddress(text: string, address: string): string | undefined {
   if (!URL.canParse(address)) return undefined;
-  const { username, password, search } = new URL(address);
+  const { username, password, search, hostname } = new URL(address);
   if (username || password || search) return undefined;
   const parts = partsOf(address);
-  const said = parts.reduce((t, part) => t.replace(finds(part), "[address]"), text);
+  // The system's own words name a host after the code: "getaddrinfo ENOTFOUND model".
+  const known = isWord(hostname) ? text.replace(new RegExp(`\\b(E[A-Z_]{4,}) ${hostname}\\b`, "gi"), "$1 [address]") : text;
+  const said = parts.reduce((t, part) => t.replace(finds(part), "[address]"), known);
   if (text.length < MAY_BE_CUT) return said;
   const end = said.toLowerCase();
   for (const part of parts.map((p) => p.toLowerCase()))
