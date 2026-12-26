@@ -2,7 +2,9 @@
 // always wins over a saved key.
 import fs from "node:fs";
 import path from "node:path";
-import { replaceFile, sweepTemporary } from "../common/replace-file.js";
+import { changeFile } from "../common/change-file.js";
+import { readText } from "../common/read-text.js";
+import { sweepTemporary } from "../common/replace-file.js";
 
 export const KEY_VARS = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY" } as const;
 export type SetupProvider = keyof typeof KEY_VARS;
@@ -27,7 +29,7 @@ export const SAVED = /^[A-Z][A-Z0-9_]*_(API_KEY|BASE_URL)$/;
 /** The text of the credentials file; undefined when there is none. */
 function textOf(file: string): string | undefined {
   try {
-    return fs.readFileSync(file, "utf8");
+    return readText(file);
   } catch (err) {
     const { code } = err as NodeJS.ErrnoException;
     if (code === "ENOENT") return undefined;
@@ -109,11 +111,23 @@ export function shellEnv(env: Vars): Vars {
   return process.platform === "win32" ? Object.fromEntries(Object.entries(env).map(([name, v]) => [name.toUpperCase(), v])) : { ...env };
 }
 
+/** Remove the temporary files that a killed process left beside the credentials file, where a link leads: they have keys in them. */
+function sweepLeft(home: string): void {
+  let file = credentialsFile(home);
+  try {
+    file = fs.realpathSync.native(file);
+  } catch {
+    // None yet.
+  }
+  sweepTemporary(path.dirname(file), path.basename(file));
+}
+
 /**
  * Put saved keys (and endpoints) into `env` where it has none; the environment always wins. An endpoint and its key
  * are used together or not at all. `warn` hears why saved ones are not used.
  */
 export function loadCredentials(home: string, env: Vars, warn: (msg: string) => void = () => {}): void {
+  sweepLeft(home);
   let saved: Record<string, unknown>;
   try {
     saved = readCredentials(home);
@@ -131,18 +145,20 @@ export function loadCredentials(home: string, env: Vars, warn: (msg: string) => 
   for (const [name, v] of Object.entries(saved)) if (SAVED.test(name) && !apart.has(name) && typeof v === "string" && v && !env[name]) env[name] = v;
 }
 
-/** The file with its text, to be changed. Throws a message for the user when it can't be read: a new file would lose the keys in it. */
-function toChange(file: string): { text: string | undefined; saved: Record<string, unknown> } {
+/** What the file holds, for a change of it. Throws as saveCredentials() does. */
+export function credentialsToChange(home: string): Record<string, unknown> {
   try {
-    const text = textOf(file);
-    return { text, saved: parse(file, text) };
+    return readCredentials(home);
   } catch (err) {
     throw new Error(`${(err as Error).message}; nothing was saved, so the keys in it are not lost: fix or move the file, then try again`);
   }
 }
 
-/** What the file holds, for a change of it. Throws as saveCredentials() does. */
-export const credentialsToChange = (home: string): Record<string, unknown> => toChange(credentialsFile(home)).saved;
+/** Take the rights of other people from the file (POSIX). The owner's stay: one that is read-only for the user is not written. */
+function keepPrivate(file: string): void {
+  const stats = process.platform === "win32" ? undefined : fs.statSync(file, { throwIfNoEntry: false });
+  if (stats?.isFile() && stats.mode & 0o077) fs.chmodSync(file, stats.mode & 0o700);
+}
 
 /**
  * Save keys (and endpoints) by variable, readable only by the user (0600; on Windows the file sits in the user's
@@ -151,13 +167,10 @@ export const credentialsToChange = (home: string): Record<string, unknown> => to
  */
 export function saveCredentials(home: string, vars: Vars): string {
   const file = credentialsFile(home);
-  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  sweepTemporary(home); // one that a killed process left has keys in it
-  for (let done = false; !done; ) {
-    const { text, saved } = toChange(file);
-    if (text !== undefined) fs.chmodSync(file, 0o600); // the new file takes the mode of the old one
-    const data = Buffer.from(JSON.stringify({ ...saved, ...vars }, null, 2) + "\n", "utf8");
-    done = replaceFile(file, data, { mode: 0o600, orInPlace: true, still: () => textOf(file) === text });
-  }
+  credentialsToChange(home); // a file that can't be read: says so for the user
+  sweepLeft(home);
+  keepPrivate(file); // before, as the new file takes the mode of the old one
+  changeFile(file, (text) => JSON.stringify({ ...parse(file, text), ...vars }, null, 2) + "\n");
+  keepPrivate(file); // another program may have made it meanwhile
   return file;
 }
