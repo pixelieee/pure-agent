@@ -342,7 +342,7 @@ const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
       command: process.execPath,
       args: [
         fileURLToPath(import.meta.url),
-        ...workerArgs(opt, { model: session.label, effort: session.effort, session: file, tools: role.tools, prompt }),
+        ...workerArgs(opt, { model: session.label, effort: session.effortUsed, session: file, tools: role.tools, prompt }),
         ...(role.lean && !opt["no-context-files"] ? ["--no-context-files"] : []),
       ],
       // The keys are in the environment already.

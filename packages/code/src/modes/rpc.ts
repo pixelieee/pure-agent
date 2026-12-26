@@ -16,6 +16,8 @@ import { requestOf, type RpcMessage } from "./rpc-requests.js";
 import { runTask } from "./task.js";
 
 const CLOSED = "The client closed its input.";
+/** How long the replies that wait for the network may still take once the input is closed and the session has ended. */
+const LATE_REPLIES_MS = 3000;
 
 export async function runRpc(ctx: ModeContext): Promise<never> {
   const { session } = ctx;
@@ -47,7 +49,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     type: "ready",
     provider: session.providerName,
     model: session.model,
-    effort: session.effort,
+    effort: session.effortUsed,
     session: session.id,
     cwd: session.agent.executor.cwd,
     tools: session.agent.tools.map((t) => t.name),
@@ -138,7 +140,8 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   pendingApprovals.clear();
   pendingQuestions.clear();
   await running;
-  await slow;
   await ctx.session.end("exit");
+  // A one-shot client (`echo ... | pure --rpc`) still reads; a model endpoint that never answers must not hold the exit.
+  await Promise.race([slow, new Promise((done) => setTimeout(done, LATE_REPLIES_MS))]);
   process.exit(0);
 }

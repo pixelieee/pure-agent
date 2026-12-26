@@ -14,7 +14,7 @@
   "scripts": {
     "build": "tsc -b packages/ai packages/core packages/tui packages/team packages/mcp packages/code packages/bench",
     "clean": "tsc -b --clean packages/ai packages/core packages/tui packages/team packages/mcp packages/code packages/bench",
-    "check": "biome check && npm run build && node scripts/check-deps.mjs",
+    "check": "biome check && npm run build && node scripts/check-deps.mjs && node scripts/check-leftovers.mjs",
     "format": "biome format --write",
     "test": "npm run build && node --test --test-timeout=60000 packages/*/test/*.test.mjs test/*.test.mjs",
     "test:live": "npm run build && node test/live/run.mjs"

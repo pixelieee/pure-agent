@@ -75,7 +75,7 @@ reviews; risk does (next section), as at Anthropic, whose size-based router flag
 - **High-risk paths get a stricter pass.** The maintainer delegated merging to the agent, so instead of a human
   approval these PRs get a second, separate review at high effort plus a security review, and the PR description
   says which high-risk path it touches and why:
-  - `.github/**`, `REVIEW.md`, `CONTRIBUTING.md`, `scripts/check-pr-size.mjs`, `scripts/check-pins.mjs`, `scripts/check-pr-title.mjs` (the rules that judge changes);
+  - `.github/**`, `REVIEW.md`, `CONTRIBUTING.md`, `scripts/check-pr-size.mjs`, `scripts/check-pins.mjs`, `scripts/check-pr-title.mjs`, `scripts/check-leftovers.mjs` (the rules that judge changes);
   - the kernel's public API and event format: `packages/core/src/index.ts`, `types.ts`, `log.ts`;
   - permissions, credentials or sandbox code, and anything that publishes a release;
   - anything that weakens CI ([GitHub][gh-agents]).

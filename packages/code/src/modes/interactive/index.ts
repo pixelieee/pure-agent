@@ -10,7 +10,6 @@ import {
   DEFAULT_MODELS,
   EFFORT_LEVELS,
   endpointLabel,
-  fitEffort,
   hasKey,
   isBuiltin,
   type CustomProvider,
@@ -258,7 +257,7 @@ export function interactiveInfo(session: ModeContext["session"], unset = false) 
   const model = session.modelInfo();
   return {
     model: unset ? "no model yet" : session.label,
-    effort: session.effortOff || unset ? undefined : fitEffort(session.effort, model?.efforts),
+    effort: session.effortOff || unset ? undefined : session.effortUsed,
     preferredEffort: session.effort,
     contextWindow: model?.contextWindow,
     usage: session.agent.contextUsage(),
@@ -276,12 +275,11 @@ export function applySessionModel(ctx: Pick<ModeContext, "session">, spec: strin
   if (!switchModel(ctx, out, spec)) return lines;
   const { session } = ctx;
   const levels = session.modelInfo()?.efforts;
-  const current = fitEffort(session.effort, levels);
-  if (level && !session.effortOff && level !== current && EFFORT_LEVELS.includes(level as Effort)) {
+  if (level && !session.effortOff && level !== session.effortUsed && EFFORT_LEVELS.includes(level as Effort)) {
     const used = session.setEffort(level as Effort);
     if (used !== level && levels) out.print(c.gray(`${session.model} takes ${levels.join(", ")}: using ${used}`));
   }
-  lines.push(`using ${session.label} (${fitEffort(session.effort, levels)}) for this session only`);
+  lines.push(`using ${session.label} (${session.effortUsed}) for this session only`);
   return lines;
 }
 

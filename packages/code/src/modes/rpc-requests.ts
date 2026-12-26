@@ -2,7 +2,7 @@
 // The lines that drive a task (prompt, steer, approve, answer, interrupt) are in rpc.ts. A client writes these lines, so
 // every field is checked here.
 import path from "node:path";
-import { EFFORT_LEVELS, fitEffort, type Effort } from "@pure-agent/ai";
+import { EFFORT_LEVELS, splitModel, type Effort } from "@pure-agent/ai";
 import type { ModelEntry } from "../session/agent-session.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
 import type { ModeContext } from "./context.js";
@@ -41,7 +41,7 @@ function stateOf(ctx: ModeContext) {
     type: "state",
     provider: session.providerName,
     model: session.model,
-    effort: fitEffort(session.effort, model?.efforts),
+    effort: session.effortUsed,
     mode: ctx.permissionMode,
     session: session.id,
     title: session.title,
@@ -61,6 +61,13 @@ const listed = (m: ModelEntry) => ({
   efforts: m.efforts ?? (m.reasoning === false ? [] : undefined),
 });
 
+/** The models for the client. The lists at hand may lack the current provider's, after a switch to it: they are waited for. */
+async function allModels({ session }: ModeContext): Promise<ModelEntry[]> {
+  const models = await session.models();
+  const { providerName } = session;
+  return models.some((m) => m.provider === providerName) ? models : [...models, ...(await session.modelsOf(providerName, models))];
+}
+
 const REQUESTS: Record<string, RpcRequest> = {
   state: { run: stateOf },
 
@@ -74,6 +81,7 @@ const REQUESTS: Record<string, RpcRequest> = {
       // All checked before anything changes; switchModel throws before it does.
       if (effort !== undefined && !EFFORT_LEVELS.includes(effort as Effort)) throw new Error(`effort is one of ${EFFORT_LEVELS.join(", ")}`);
       if (model !== undefined && /\s/.test(model)) throw new Error("a model id has no spaces");
+      if (model !== undefined && !splitModel(model, ctx.session.providers).model) throw new Error(`"model" needs an id after "${model}"`);
       const mode = SAFE_MODES.find((m) => m === wanted);
       if (wanted !== undefined && !mode) throw new Error(`mode is one of ${SAFE_MODES.join(", ")}`);
       if (model !== undefined || effort !== undefined) idle(ctx);
@@ -84,7 +92,7 @@ const REQUESTS: Record<string, RpcRequest> = {
     },
   },
 
-  models: { slow: true, run: async ({ session }) => ({ type: "models", models: (await session.models()).map(listed) }) },
+  models: { slow: true, run: async (ctx) => ({ type: "models", models: (await allModels(ctx)).map(listed) }) },
 
   sessions: {
     run({ session }, msg) {

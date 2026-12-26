@@ -16,6 +16,7 @@ Node 20 or later. Run everything from the repository root.
 | One test by name | `node --test --test-name-pattern="Shift\+Enter" packages/tui/test/editor.test.mjs` |
 | Run pure on a real model (about a minute; uses your provider and key) | `npm run test:live` |
 | Check the dependency rule | `node scripts/check-deps.mjs` |
+| Check for leftovers | `node scripts/check-leftovers.mjs` |
 | Check action and image pins | `node scripts/check-pins.mjs` |
 | Run Pure Code from source | `node packages/code/dist/main.js` |
 
@@ -37,6 +38,20 @@ code                ← core, ai, tui, mcp
   which provider a user picked. `tui` knows nothing about agents or models.
 - Only `code` reads `process.argv`, the user's settings files or the terminal.
 - `scripts/check-deps.mjs` enforces this in CI, reading the table in ARCHITECTURE.md.
+
+## Nothing left behind
+
+- **A replacement deletes what it replaces**, in the same pull request: code, tests, docs, and options that never shipped.
+  Git keeps the old version.
+- **No compatibility code for what never shipped.** Change the format and delete the old one.
+- **"Never shipped" means not in the latest `v*` tag**, whatever `main` has. Look from the repository root:
+  `git tag -l "v*" --sort=-v:refname` (no tag listed: `git fetch --tags` first), then `git grep -e "<name>" <tag>`.
+  Search for the flag, setting, file or format the code handles, not for the code's own name: newer code that reads or
+  guards against what a released version wrote has users too, and stays.
+- **Docs describe what is, not what was.** Rewrite the page; no second version beside it. History goes in the changelog.
+- **Look before you add.** Search the package for a helper that already does it.
+- `scripts/check-leftovers.mjs` enforces part of this in CI: unreached files, unused exports, files over 600 lines, dead links
+  and names in the docs. `agent.ts` and `app.ts` were longer when the limit came: their numbers in the script may only go down.
 
 ## Code style
 
