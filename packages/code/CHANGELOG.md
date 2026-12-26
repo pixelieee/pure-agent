@@ -66,6 +66,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- The approval of a project's hook also covers scripts written as `/c/project/x.sh`, `~+/x.sh` or `/proc/self/cwd/x.sh`.
 - When you refuse a call with a reason, the model is also told that you refused it and that it did not run. The same for
   `approve` with a `reason` over `--rpc`.
 - A project's `skills.paths` can only name directories of its repository, and they are searched after yours.
