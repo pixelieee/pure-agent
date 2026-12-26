@@ -527,6 +527,35 @@ describe("--rpc: setting up a provider", () => {
     }
   });
 
+  test("Anthropic credentials that are no key count: a token, or a header in ANTHROPIC_CUSTOM_HEADERS", async () => {
+    api.reply = () => ({ text: "hello" });
+    const { env } = bare();
+    for (const own of [{ ANTHROPIC_AUTH_TOKEN: KEY }, { ANTHROPIC_CUSTOM_HEADERS: `x-team: a\nAuthorization: Bearer ${KEY}` }]) {
+      const c = await client(["-C", tmp()], { ...env, ANTHROPIC_BASE_URL: baseURL, ...own });
+      assert.deepEqual([c.ready.provider, "needsSetup" in c.ready], ["anthropic", false]);
+      assert.equal((await c.ask({ type: "providers" })).providers[1].configured, true);
+      assert.equal((await c.run("hi")).result, "hello");
+      assert.equal((await c.ask({ type: "setup", provider: "anthropic", model: "claude-a", save: false })).model, "claude-a", "without a key");
+      await c.close();
+      assert.doesNotMatch(c.output(), new RegExp(KEY));
+    }
+  });
+
+  test("setup anthropic: a key given for this process is written once it is saved", async () => {
+    const { home, env } = bare();
+    const c = await client(["-C", tmp()], env);
+    const setup = { type: "setup", provider: "anthropic", model: "claude-a" };
+    await c.ask({ ...setup, key: KEY, save: false });
+    assert.equal(read(home, "credentials.json"), undefined);
+    assert.equal((await c.ask({ ...setup, save: true })).type, "state");
+    await c.close();
+    assert.deepEqual(read(home, "credentials.json"), { ANTHROPIC_API_KEY: KEY });
+    const next = await client(["-C", tmp()], env);
+    assert.deepEqual([next.ready.provider, "needsSetup" in next.ready], ["anthropic", false]);
+    await next.close();
+    assert.doesNotMatch(c.output() + next.output(), new RegExp(KEY));
+  });
+
   test("openai: a key goes to no address it was not given for, and null means the official API", async (t) => {
     const { home, env } = bare();
     const stub = await stubServer(() => ({ body: { data: [{ id: "gpt-x" }] } }));

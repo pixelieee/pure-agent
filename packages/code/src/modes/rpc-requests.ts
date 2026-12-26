@@ -179,7 +179,9 @@ const REQUESTS: Record<string, RpcRequest> = {
       const deps = { home: pureHome(), shell, env, providers: session.providers, typed };
       let lines: string[];
       if (r.name === "anthropic") {
-        lines = r.key ? configureKey(r.name, r.key, r.save, deps) : [];
+        // Saving also writes a key given earlier for this process only, as for the others.
+        const key = r.key ?? (r.save && typed.has("ANTHROPIC_API_KEY") ? env.ANTHROPIC_API_KEY : undefined);
+        lines = key ? configureKey(r.name, key, r.save, deps) : [];
         session.forgetModels(r.name, r.save);
         lines.push(...use(r.name, r.save).lines);
       } else lines = applyProviderSetup(r, { ...deps, useProvider: use, forgetModels: (name, save) => session.forgetModels(name, save) }).lines;

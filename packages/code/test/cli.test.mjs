@@ -278,6 +278,8 @@ describe("cli", () => {
     // Credentials: the variables, then a profile in the config dir, located like the SDK does.
     assert.equal(await credentialSource({ ANTHROPIC_API_KEY: "x" }), "ANTHROPIC_API_KEY");
     assert.equal(await credentialSource({ ANTHROPIC_AUTH_TOKEN: "x" }), "ANTHROPIC_AUTH_TOKEN");
+    for (const header of ["Authorization: Bearer x", "x-team: a\n X-Api-Key : x"])
+      assert.equal(await credentialSource({ ANTHROPIC_CUSTOM_HEADERS: header }), "ANTHROPIC_CUSTOM_HEADERS");
     const names = ["ANTHROPIC_CONFIG_DIR", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID"];
     const saved = Object.fromEntries(names.map((n) => [n, process.env[n]]));
     try {
