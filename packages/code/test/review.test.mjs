@@ -78,6 +78,10 @@ describe("/review", () => {
       git(cwd, "config", "diff.up.textconv", `${mark("textconv")}; tr a-z A-Z <`);
       fs.writeFileSync(path.join(cwd, ".git", "info", "attributes"), "*.txt diff=up\n");
       git(cwd, "config", "log.showSignature", "true");
+      git(cwd, "config", "diff.submodule", "diff");
+      git(sub, "config", "diff.own.command", `${mark("in-sub")}; :`);
+      fs.writeFileSync(path.join(sub, ".git", "info", "attributes"), "*.txt diff=own\n");
+      fs.writeFileSync(path.join(sub, "s.txt"), "changed\n");
       script(path.join(cwd, ".git", "gpg"), "signature");
       git(cwd, "config", "gpg.program", path.join(cwd, ".git", "gpg").replaceAll("\\", "/"));
       fs.mkdirSync(path.join(cwd, ".git", "hooks"), { recursive: true });
@@ -92,6 +96,24 @@ describe("/review", () => {
       assert.deepEqual(fs.readdirSync(marks), []);
     } finally {
       for (const dir of [cwd, marks]) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20 });
+    }
+  });
+
+  test("nothing is fetched for a partial clone", async () => {
+    const from = repo();
+    const dir = tmp();
+    const cwd = path.join(dir, "part");
+    const mark = path.join(dir, "fetched");
+    try {
+      git(from, "add", ".");
+      git(from, "commit", "-q", "-m", "second");
+      git(from, "config", "uploadpack.allowFilter", "true");
+      git(dir, "clone", "-q", "--no-local", "--filter=blob:none", pathToFileURL(from).href, cwd);
+      git(cwd, "config", "remote.origin.uploadpack", `touch "${mark.replaceAll("\\", "/")}"; :`);
+      await assert.rejects(collectDiff(cwd, { kind: "commit", rev: "HEAD" }));
+      assert.ok(!fs.existsSync(mark));
+    } finally {
+      for (const d of [from, dir]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 20 });
     }
   });
 

@@ -42,7 +42,8 @@ export interface CollectedDiff {
 
 /**
  * git with fixed settings: a diff driver, colour or pager doesn't change the text, and reading a change starts no
- * file monitor, hook or signature check that the repository sets up.
+ * file monitor, hook or signature check that the repository sets up. Nor does it fetch what a partial clone lacks, by a program
+ * of the repository's choice.
  */
 function git(cwd: string, args: string[]): Promise<string> {
   const set = [
@@ -52,13 +53,20 @@ function git(cwd: string, args: string[]): Promise<string> {
     "core.fsmonitor=false",
     "core.hooksPath=/dev/null",
     "log.showSignature=false",
+    "diff.submodule=short", // else a diff by the settings of the submodule
   ];
   const fixed = ["--no-pager", ...set.flatMap((s) => ["-c", s])];
   return new Promise((resolve, reject) => {
     const child = execFile(
       resolveProgram("git"),
       [...fixed, ...args],
-      { cwd, maxBuffer: 256 * 1024 * 1024, encoding: "utf8", windowsHide: true },
+      {
+        cwd,
+        env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none" }, // the second for a git before 2.45
+        maxBuffer: 256 * 1024 * 1024,
+        encoding: "utf8",
+        windowsHide: true,
+      },
       (err, stdout, stderr) =>
         err ? reject(Object.assign(new Error(String(stderr || err.message).trim()), { code: (err as { code?: unknown }).code })) : resolve(stdout),
     );

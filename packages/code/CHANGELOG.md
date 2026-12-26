@@ -43,7 +43,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 ### Changed
 
 - `@` and `/review` read a repository with fixed git settings: no file monitor, hooks, text conversion or signature check
-  of its own.
+  of its own, and `/review` fetches nothing in a partial clone.
 - Programs are looked up on PATH only: those of hooks and MCP servers, the `shell` setting, and the git behind `@` and
   `/review`. A hook or a server that is a program in the project needs its path, such as `./tool`; so does a program that a
   hook runs through `cmd.exe` (`.\tool`).
