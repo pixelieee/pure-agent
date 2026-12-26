@@ -42,7 +42,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   then, and never replaces a name that was given.
 - `--rpc` clients can write to a swarm's worker or stop it: `steer_worker`, `stop_worker`.
 - `--rpc` clients can turn swarm mode on and off with `set` (`swarm`), and `state` says whether it is on.
-- `user` events of a swarm's worker say who wrote a message to it: `by` is `user` or `lead`.
+- `user` events with a message to a swarm's worker at work (`steer`) say who wrote it: `by` is `user` or `lead`.
 - `subagent_start` events have the `role` of the sub-agent or worker.
 - `--rpc`: `prompt`, `steer` and `aside` take pictures (`images`).
 - `--rpc --checklist` gives the model a `checklist` tool, so that a client can show the steps of a task and how far each is.
@@ -145,7 +145,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
 - What the user tells a swarm's worker (`steer_worker`) reaches the lead with the worker's report. Before, the lead did not
-  learn of it, and could undo what the worker had done.
+  learn of it, and could undo what the worker had done. When a worker finishes and goes on with a message that it had not
+  read, its report says so.
 - A swarm worker that ends with an error after its last message, as when it can't save its conversation, counts as failed;
   the lead still gets that message. The ids of its calls are the same in every event of `--json` and `--rpc`.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
