@@ -1,5 +1,6 @@
 // A command reaches bash as it is written (bash-command.ts).
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -31,6 +32,13 @@ test("bash gets a long command whole", { skip }, async () => {
 
 test("the variable that carries a command is not left in its environment", { skip }, async () => {
   assert.deepEqual(lines(await exec.exec('echo "${PURE_COMMAND-none}"; env | grep -c ^PURE_COMMAND')), ["none", "0"]);
+});
+
+test("a shell that does not get its command fails", { skip }, () => {
+  const { args } = bashCommand("exit 0", "bash.exe", "win32");
+  const r = spawnSync(exec.shellPath, args, { encoding: "utf8", windowsHide: true });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /the shell did not get its command/);
 });
 
 test("only a bash or sh of Windows itself gets the command by a variable", () => {

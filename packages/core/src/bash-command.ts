@@ -5,8 +5,8 @@ import path from "node:path";
 import { envVar } from "./programs.js";
 
 const VARIABLE = "PURE_COMMAND";
-/** Runs what is in the variable, which the command itself no longer sees. */
-const RUN = `eval "unset ${VARIABLE};$${VARIABLE}"`;
+/** Runs what is in the variable, which the command itself no longer sees. Fails in a shell that did not get the variable. */
+const RUN = `eval "unset ${VARIABLE};\${${VARIABLE}?the shell did not get its command}"`;
 
 export interface BashCommand {
   args: string[];
