@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- The menu that opens at `/` offers your skills as `/skill:<name>`, and a misspelt skill name gets a suggestion.
 - `~/.pure/mcp.json` can name environment variables: `${NAME}` and `${NAME:-default}` stand for their values, so a key need not
   be in the file. A project's `.mcp.json` gets no values. A `${` that is meant as it stands, as in a script in `args`, is
   written `$${`.

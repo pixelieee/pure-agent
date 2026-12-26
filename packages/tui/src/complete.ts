@@ -1,5 +1,5 @@
 // Menus that open under the input box while typing: the slash-command menu for a line that is `/`
-// plus a name, and the file list for an `@` word at the cursor. The completer sits in front of the
+// plus a name (`/model`, `/skill:deploy`), and the file list for an `@` word at the cursor. The completer sits in front of the
 // editor: while a menu is open it takes the list keys (↑↓, Ctrl+P/N, PgUp/PgDn), Tab, Enter and
 // Esc; every other key goes to the editor, and the menu follows the text.
 import type { Look } from "./blocks.js";
@@ -91,7 +91,7 @@ export class Completer {
     const ed = this.editor;
     if (ed.text !== this.dismissed) this.dismissed = null;
     if (ed.mode !== "prompt" || this.dismissed !== null) return this.close();
-    const slash = ed.cursor === ed.text.length ? /^\/([\w-]*)$/.exec(ed.text) : null;
+    const slash = ed.cursor === ed.text.length ? /^\/([\w-]*(?::[^\s/]*)?)$/.exec(ed.text) : null;
     const at = slash || !this.opts.files ? null : /(?:^|\s)@([^\s@"]*)$/.exec(ed.text.slice(0, ed.cursor));
     if (at && /\S/.test(ed.text[ed.cursor] ?? " ")) return this.close();
     const m = slash ?? at;
