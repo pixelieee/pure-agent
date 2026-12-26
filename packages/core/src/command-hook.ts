@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import type { Hook, HookInput, HookResult } from "./hooks.js";
-import { killTree, running, track } from "./local.js";
+import { killTree, running, track } from "./process-tree.js";
 import { pathOnlyEnv, resolveProgram } from "./programs.js";
 
 const IS_WINDOWS = process.platform === "win32";
