@@ -720,6 +720,35 @@ describe("AgentSession", () => {
     assert.equal(writes.callCount(), 2, "the prompt, and the step");
   });
 
+  test("a step that may change something is saved when it begins and when it is complete, one that only reads once", async (t) => {
+    const saves = async (name) => {
+      // A call that changes something takes until the step has been saved.
+      let begun;
+      const saved = new Promise((ok) => (begun = ok));
+      const reads = name === "look";
+      const run = async () => (reads || (await saved), "ok");
+      const tool = { name, description: "", inputSchema: { type: "object" }, permission: reads ? "read" : "exec", run };
+      const { session, api } = make({ agent: { cwd: tmp(), tools: [tool] } });
+      const answer = api.sample;
+      let turns = 0;
+      api.sample = async (req) => {
+        const m = await answer(req);
+        const content = ["a", "b", "c"].map((id) => ({ type: "tool_use", id, name, input: {} }));
+        return ++turns > 1 ? m : { ...m, stop_reason: "tool_use", content };
+      };
+      session.newSession();
+      const save = session.store.save.bind(session.store);
+      const { mock } = t.mock.method(session.store, "save", (...args) => {
+        if (mock.callCount() === 1) begun();
+        return save(...args);
+      });
+      for await (const _ of session.stream("go"));
+      return mock.callCount();
+    };
+    assert.equal(await saves("look"), 2, "the prompt, and the step");
+    assert.equal(await saves("change"), 3, "the prompt, the step's beginning, and its end");
+  });
+
   test("a save that fails during a task is quiet; the one at the end tells", async () => {
     const { session } = make();
     session.newSession();

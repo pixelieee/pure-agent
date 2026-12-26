@@ -23,6 +23,7 @@ import {
   coreTools,
   skillText,
   toJSONL,
+  type AgentEvent,
   type AgentOptions,
   type CompactionRecord,
   type Content,
@@ -242,9 +243,12 @@ export class AgentSession {
    * on with the conversation must know that the call was made (see readLog).
    */
   private async *saving(run: Run, agent: Agent): AsyncGenerator<Envelope> {
-    const due = (e: { type: string }) => e.type === "user" || e.type === "model_response" || e.type === "tool_result";
-    const onlyReads = (name: string) => agent.tools.find((t) => t.name === name)?.permission === "read";
+    // An answer without calls ends the task, which saves it.
+    const calling = (e: AgentEvent) => e.type === "model_response" && e.message.content.some((b) => b.type === "tool_use");
+    const due = (e: AgentEvent) => e.type === "user" || e.type === "tool_result" || calling(e);
+    const changes = (name: string) => (agent.tools.find((t) => t.name === name)?.permission ?? "read") !== "read";
     let saved = 0;
+    let savedStep = 0;
     for await (const env of run) {
       yield env;
       if (env.agent !== agent.name || !due(env.event) || agent !== this.agent) continue;
@@ -253,11 +257,12 @@ export class AgentSession {
       const n = log.filter(due).length;
       if (n === saved) continue;
       const { calls, open } = lastCalls(log);
-      // Not yet: a step that only reads can be done again. Not here: an answer without calls ends the task, which saves it.
-      if (open.length ? calls.every((c) => onlyReads(c.name)) : env.event.type === "model_response") continue;
+      const step = log.filter(calling).length;
+      // Between its beginning and its end a step is not saved again; one that only reads can be done again, and waits for its end.
+      if (open.length && (step === savedStep || !calls.some((c) => changes(c.name)))) continue;
       try {
         if (this.write(log, true)) this.nameSaved();
-        saved = n;
+        [saved, savedStep] = [n, step];
       } catch {
         // A full disk, or on Windows a reader of the file (an editor, a scanner): the next one does it, or save() at the end.
       }
