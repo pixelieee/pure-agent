@@ -106,7 +106,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.
 - A saved provider that can't be used, as its key is not set or its name is unknown, is said so at the start. `/status` says
   `settings` when the saved provider was chosen, not `PURE_PROVIDER`.
-- One bad entry in `providers` no longer takes the others with it, and the warning says what is wrong with it.
+- One bad entry in `providers` no longer takes the others with it, and the warning says what is wrong with it. pure does not
+  start with a model of such a provider (`-m corp/c1`), instead of sending it to another one.
+- A project whose `provider` is not the one you saved is named at the start.
 - A hook's text in the transcript is shown without its control characters and wrapped.
 - An `mcp.json` that is not valid JSON is reported with the line and column of the problem, by `/mcp` also when there is no
   other file. A byte order mark in one is no error.

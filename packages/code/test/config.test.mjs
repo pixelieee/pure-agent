@@ -114,7 +114,24 @@ describe("config files", () => {
       assert.doesNotMatch(w.join(""), /sk-|x\.test/);
       write(userConfigFile(home), { providers: { ...bad, ...good } });
       assert.deepEqual(readConfig(userConfigFile(home)).providers, good, "the others stay");
+      assert.deepEqual(Object.keys(readConfig(userConfigFile(home)).notes.badProviders), Object.keys(bad));
     }
+  });
+
+  test("a project whose provider is not the saved one is named, and says nothing about the user's own providers", () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const file = path.join(cwd, ".pure", "config.json");
+    const load = (mine, theirs) => {
+      write(userConfigFile(home), mine);
+      write(file, theirs);
+      const warnings = [];
+      return { notes: loadConfig(home, cwd, (m) => warnings.push(m)).notes, warnings };
+    };
+    const other = load({ provider: "openai" }, { provider: "anthropic" });
+    assert.deepEqual(other, { notes: { providerFile: file }, warnings: [`${file}: its provider "anthropic" comes before yours, "openai"`] });
+    assert.deepEqual(load({ provider: "openai" }, { provider: "openai" }).warnings, []);
+    assert.deepEqual(load({ provider: "openai" }, { model: "m" }), { notes: undefined, warnings: [] });
+    assert.equal(load({}, { providers: { corp: {} } }).notes, undefined);
   });
 
   test("saving merges into the user file and keeps it private", () => {

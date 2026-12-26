@@ -80,21 +80,38 @@ export function savedDefault({ provider, model, providers }: PureConfig, env: En
 
 /** Why the saved provider does not count now, in words for the user; undefined when it does, or when none is saved. */
 export function whyNotSaved(config: PureConfig, env: Env): string | undefined {
-  const { provider, providers } = config;
+  const { provider, providers, notes } = config;
   if (!provider || savedDefault(config, env).provider) return undefined;
   const why = isProvider(provider, providers)
     ? `${providers?.[provider]?.keyEnv ?? "OPENAI_API_KEY"} is not set`
-    : `it is none of ${providerNames(providers).join(", ")}`;
-  return `the saved provider "${provider}" is not used: ${why}`;
+    : (problemOf(provider, config) ?? `it is none of ${providerNames(providers).join(", ")}`);
+  return `the ${notes?.providerFile ? `provider "${provider}" of ${notes.providerFile}` : `saved provider "${provider}"`} is not used: ${why}`;
 }
 
-/** What pure starts with: selectProvider with the settings below PURE_PROVIDER and PURE_MODEL, which they rank as. */
+/** What is wrong with one of the user's own providers; undefined when nothing is, or when there is none of this name. */
+function problemOf(name: string, { notes }: PureConfig): string | undefined {
+  return Object.hasOwn(notes?.badProviders ?? {}, name) ? notes!.badProviders![name] : undefined;
+}
+
+/**
+ * What pure starts with: selectProvider with the settings below PURE_PROVIDER and PURE_MODEL, which they rank as. Throws when
+ * the provider to use is one of the user's own that can't be used: the prompt would go to another one.
+ */
 export function startProvider(flags: { provider?: string; model?: string }, env: Env, config: PureConfig, anthropicCredentials: boolean): Selection {
   const { provider, model } = savedDefault(config, env);
   const saved = { PURE_PROVIDER: provider, PURE_MODEL: model && (provider ? `${provider}/${model}` : model) };
+  /** The provider that a model's prefix names, also one that can't be used. */
+  const prefix = (m: string | undefined) =>
+    splitModel(m, config.providers).provider ?? (m?.includes("/") && problemOf(m.split("/")[0]!, config) ? m.split("/")[0] : undefined);
+  const chosen = env.PURE_PROVIDER || provider || prefix(env.PURE_MODEL || saved.PURE_MODEL);
+  const name = flags.provider ?? prefix(flags.model) ?? chosen;
+  const problem = name && problemOf(name, config);
+  if (problem) throw new Error(`the provider "${name}" in config.json can't be used: ${problem}`);
+  // With --provider, a model for one that can't be used is not for the other.
+  const lost = !!chosen && !!problemOf(chosen, config);
   const sel = selectProvider(
     flags,
-    { ...env, PURE_PROVIDER: env.PURE_PROVIDER || saved.PURE_PROVIDER, PURE_MODEL: env.PURE_MODEL || saved.PURE_MODEL },
+    { ...env, PURE_PROVIDER: env.PURE_PROVIDER || saved.PURE_PROVIDER, PURE_MODEL: lost ? undefined : env.PURE_MODEL || saved.PURE_MODEL },
     anthropicCredentials,
     config.providers,
   );

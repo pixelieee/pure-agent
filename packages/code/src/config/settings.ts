@@ -49,6 +49,16 @@ export interface PureConfig {
   swarm?: { workers?: number; tokens?: number };
   /** Compaction: `auto` (default true) compacts before a request past the window less `reserveTokens`. */
   compaction?: { auto?: boolean; reserveTokens?: number };
+  /** No setting: what reading the files found out. */
+  notes?: ConfigNotes;
+}
+
+/** What is known of the settings files besides the settings. */
+export interface ConfigNotes {
+  /** The user's own providers that can't be used, and why. */
+  badProviders?: Record<string, string>;
+  /** The project's settings file, when `provider` is from there. */
+  providerFile?: string;
 }
 
 const PROVIDER_FIELDS: Record<string, (v: unknown) => boolean> = {
@@ -83,7 +93,10 @@ export function parseProviders(json: string): PureConfig["providers"] {
   }
 }
 
-const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
+/** The name of a setting. */
+export type SettingName = Exclude<keyof PureConfig, "notes">;
+
+const FIELDS: { [K in SettingName]: (v: unknown) => boolean } = {
   provider: (v) => typeof v === "string" && /^[\w-]+$/.test(v),
   model: (v) => typeof v === "string" && v.length > 0 && !/\s/.test(v),
   effort: (v) => typeof v === "string" && /^[a-z]+$/.test(v),
@@ -130,7 +143,7 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
 };
 
 /** Whether `value` is one that a settings file may give this field. */
-export const isSetting = (key: keyof PureConfig, value: unknown): boolean => FIELDS[key](value);
+export const isSetting = (key: SettingName, value: unknown): boolean => FIELDS[key](value);
 
 /** A `thinking` value as typed for /view or PURE_THINKING; `show` is the old name for full. */
 export function thinkingView(v: string | undefined): PureConfig["thinking"] {
@@ -163,9 +176,11 @@ export function usable(raw: Record<string, unknown>, warn: (msg: string) => void
       // One bad entry does not take the others with it.
       const bad = new Map(Object.entries(v).map(([name, p]) => [name, providerProblem(name, p)]));
       for (const [name, problem] of bad) if (problem) warn(`providers.${name}: ${problem}`);
+      const badProviders = Object.fromEntries([...bad].flatMap(([name, problem]) => (problem ? [[name, problem]] : [])));
+      if (Object.keys(badProviders).length) out.notes = { badProviders };
       v = Object.fromEntries(Object.entries(v).filter(([name]) => !bad.get(name)));
     }
-    const ok = Object.hasOwn(FIELDS, k) ? FIELDS[k as keyof PureConfig] : undefined;
+    const ok = Object.hasOwn(FIELDS, k) ? FIELDS[k as SettingName] : undefined;
     if (ok?.(v)) out[k] = k === "shell" ? (v as string).trim() : v;
     else warn(ok ? `bad value for "${k}"` : `unknown setting "${k}"`);
   }
@@ -198,13 +213,20 @@ export function readConfigs(home: string, cwd: string, warn: (msg: string) => vo
     warn(`${projectConfigFile(cwd)}: "mode" can only be stricter than yours (${mine}), ignored`);
     delete project.mode;
   }
+  delete project.notes; // about providers of its own, which do not count
+  if (project.provider) {
+    project.notes = { providerFile: projectConfigFile(cwd) };
+    if (user.provider && user.provider !== project.provider)
+      warn(`${projectConfigFile(cwd)}: its provider "${project.provider}" comes before yours, "${user.provider}"`);
+  }
   return { user, project };
 }
 
 /** The settings in effect: the project's over the user's, but both files' `skills.paths`, the project's first. */
 export function mergeConfigs({ user, project }: { user: PureConfig; project: PureConfig }): PureConfig {
   const paths = [...new Set([...(project.skills?.paths ?? []), ...(user.skills?.paths ?? [])])];
-  return { ...user, ...project, ...(paths.length ? { skills: { paths } } : {}) };
+  const notes = { ...user.notes, ...project.notes };
+  return { ...user, ...project, ...(paths.length ? { skills: { paths } } : {}), ...(Object.keys(notes).length ? { notes } : {}) };
 }
 
 /** The settings in effect, without the hooks. */

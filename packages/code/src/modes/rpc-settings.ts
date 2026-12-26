@@ -18,6 +18,7 @@ import {
   usable,
   userConfigFile,
   type PureConfig,
+  type SettingName,
 } from "../config/settings.js";
 import { REPEAT_GUARD_DEFAULTS } from "../session/repeat-guard.js";
 import { startEffort, startGuard, startModel } from "../session/start.js";
@@ -55,7 +56,7 @@ interface Shown {
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-const split = (name: Name) => name.split(".") as [key: keyof PureConfig, sub?: string];
+const split = (name: Name) => name.split(".") as [key: SettingName, sub?: string];
 
 /** The field `name` in one file's settings. */
 function fieldOf(config: PureConfig, name: Name): unknown {

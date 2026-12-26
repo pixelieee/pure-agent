@@ -178,6 +178,28 @@ describe("custom providers", () => {
     assert.equal(reason("openai"), 'the saved provider "openai" is not used: OPENAI_API_KEY is not set');
     assert.match(reason("lcoal"), /"lcoal" is not used: it is none of anthropic, .*local, corp, relay$/);
     assert.equal(reason(undefined), undefined);
+    const notes = { providerFile: "p/.pure/config.json" };
+    assert.match(
+      whyNotSaved({ providers, provider: "nope", notes }, {}),
+      /^the provider "nope" of p\/\.pure\/config\.json is not used: it is none of/,
+    );
+    const bad = { badProviders: { broken: 'bad value for "api"' } };
+    assert.equal(whyNotSaved({ provider: "broken", notes: bad }, {}), 'the saved provider "broken" is not used: bad value for "api"');
+  });
+
+  test("a model of a provider that can't be used starts no other one with it", () => {
+    const config = { providers, notes: { badProviders: { broken: 'bad value for "api"' } } };
+    const start = (flags, env = {}, more = {}) => startProvider(flags, env, { ...config, ...more }, true);
+    const stops = /^Error: the provider "broken" in config\.json can't be used: bad value for "api"$/;
+    assert.throws(() => start({ model: "broken/m" }), stops);
+    assert.throws(() => start({ provider: "broken" }), stops);
+    assert.throws(() => start({}, { PURE_MODEL: "broken/m" }), stops);
+    assert.throws(() => start({ model: "m" }, {}, { model: "broken/m" }), stops);
+    // Another one that is named is used, without the model of this one.
+    assert.deepEqual(start({ provider: "local" }, {}, { model: "broken/m" }).model, startProvider({ provider: "local" }, {}, config, true).model);
+    assert.notEqual(start({ provider: "anthropic" }, {}, { model: "broken/m" }).model, "broken/m");
+    assert.deepEqual([start({ model: "local/broken/m" }).provider, start({ model: "local/broken/m" }).model], ["local", "broken/m"]);
+    assert.equal(start({}, { PURE_PROVIDER: "local", PURE_MODEL: "broken/m" }).model, "broken/m", "an id with a slash");
   });
 
   test("an error of one with the Messages API names it and its key variable, not Anthropic's", async () => {
@@ -198,7 +220,7 @@ describe("custom providers", () => {
     reply = { status: 400, error: "thinking: Extra inputs are not permitted" };
     assert.match(await errorOf("relay"), /^API error 400 from the relay provider: (?!.*--compat)/);
     await stub.close();
-    assert.match(await errorOf("relay"), /^cannot reach the relay provider \(.*\) — check its baseURL in config\.json and the network$/);
+    assert.match(await errorOf("relay"), /^cannot reach the relay provider \(.*\) — check its base URL and the network$/);
   });
 
   test("with nothing set up, the error names the ways to another provider too", async () => {
@@ -208,6 +230,8 @@ describe("custom providers", () => {
       message,
       /^no credentials for api\.anthropic\.com — set ANTHROPIC_API_KEY .*; for another provider, set OPENAI_API_KEY or run `pure`/,
     );
+    const anthropic = await run(["-j", "-P", "anthropic", "-C", tmp(), "hi"], { ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "k" });
+    assert.match(JSON.stringify(anthropic.events), /; or use OpenAI, whose key is set: `-P openai`/);
   });
 
   test("speak the API they name, with the key from their variable; the endpoint is never shown", () => {

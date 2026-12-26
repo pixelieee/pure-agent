@@ -19,10 +19,14 @@ The first of these that is set decides:
 2. A provider prefix on `-m`: `-m openai/gpt-6.2-sol`, `-m deepseek/deepseek-chat` (a provider of your own).
 3. `PURE_PROVIDER`.
 4. The provider saved in `~/.pure/config.json` or `.pure/config.json` (`/model` and the first-run setup
-   write it). It counts only while that provider exists and its key is set; else pure says at the start why it is not used.
+   write it). It counts only while that provider exists and its key is set; else pure says at the start why it is not used. A project's
+   that is not yours is said at the start too.
 5. A provider prefix on `PURE_MODEL`.
 6. The credentials that are set: Anthropic's, else `OPENAI_API_KEY`.
 7. `anthropic`, which then reports the missing credentials.
+
+When one of 1, 2, 3 or 5, or the saved model, names a provider of your own whose entry has a mistake, pure says so and does not start:
+nothing goes to another provider.
 
 Only a provider name counts as a prefix. A gateway id such as `openai/vendor/glm-5.4` keeps everything
 after `openai/`. `--provider` and a different prefix on `-m` together are an error.

@@ -1,11 +1,14 @@
 // Errors from a run, in words the user can act on: which variable or host to check, and what to try.
-import { anthropicFailure, isContextOverflow, ProviderError } from "@pure-agent/ai";
+import { anthropicFailure, type Env, isContextOverflow, ProviderError } from "@pure-agent/ai";
 import { apiHost, suggestCompat } from "../config/endpoint.js";
 import type { ModeContext } from "./context.js";
 
 const FIX_CREDENTIALS = "set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), or run `ant auth login`";
-/** With no provider set up, Anthropic is only the one that is left. */
-const OTHER_PROVIDERS = "for another provider, set OPENAI_API_KEY or run `pure` in a terminal, which asks for one";
+/** With no provider set up, Anthropic is only the one that is left; with OpenAI's key set, the settings or a flag chose it. */
+const otherProviders = (env: Env) =>
+  env.OPENAI_API_KEY
+    ? "or use OpenAI, whose key is set: `-P openai`"
+    : "for another provider, set OPENAI_API_KEY or run `pure` in a terminal, which asks for one";
 
 /** A 400 that means the conversation outgrew the model, from a provider of the user's that does not type it. */
 const TOO_LONG = /context_length_exceeded|context (window|length)|maximum context|prompt is too long|input (is )?too long/i;
@@ -32,7 +35,11 @@ export function isTransient(err: unknown): boolean {
   );
 }
 
-export function describeError(ctx: Pick<ModeContext, "session" | "interactive" | "credentials" | "compat">, err: unknown): string {
+export function describeError(
+  ctx: Pick<ModeContext, "session" | "interactive" | "credentials" | "compat">,
+  err: unknown,
+  env: Env = process.env,
+): string {
   const { interactive, credentials } = ctx;
   const own = ctx.session.providers?.[ctx.session.providerName];
   const status = (err as { status?: number })?.status;
@@ -62,13 +69,12 @@ export function describeError(ctx: Pick<ModeContext, "session" | "interactive" |
           : FIX_CREDENTIALS;
     return `authentication failed at ${host} — ${fix}`;
   }
-  if (kind === "connection")
-    return `cannot reach ${host} (${message}) — check ${own ? "its baseURL in config.json" : "ANTHROPIC_BASE_URL"} and the network`;
+  if (kind === "connection") return `cannot reach ${host} (${message}) — check ${own ? "its base URL" : "ANTHROPIC_BASE_URL"} and the network`;
   if (kind === "rate_limit") return "rate limited — try again shortly";
   // Another endpoint rejecting a field it doesn't know: the full request was sent.
   if (kind === "bad_request" && !own && suggestCompat(status, message, ctx.compat))
     return `API error 400 from ${host}: ${message} — this endpoint may not accept Anthropic-only fields; try --compat (or PURE_COMPAT=1)`;
   if (kind === "bad_request" || kind === "api") return `API error ${status ?? ""} from ${host}: ${message}`;
-  if (kind === "no_credentials") return `no credentials for ${host} — ${FIX_CREDENTIALS}; ${OTHER_PROVIDERS}`;
+  if (kind === "no_credentials") return `no credentials for ${host} — ${FIX_CREDENTIALS}; ${otherProviders(env)}`;
   return err instanceof Error ? err.message : String(err);
 }
