@@ -587,9 +587,15 @@ describe("cli interactive", () => {
 
   test("a coloured line of a command wraps between words and keeps its indent", async () => {
     const line = "\x1b[36mread\x1b[39m \x1b[90mReads a text file with its line numbers, from any line on\x1b[39m";
-    const t = setup({ cols: 40, hostOver: { command: async (_name, _arg, out) => (out.print(line), true) } });
+    const t = setup({
+      cols: 40,
+      hostOver: {
+        command: async (_name, _arg, out) => (out.print(line), out.print("\x1b[90m    a server that says no in more than one row\x1b[39m"), true),
+      },
+    });
     await t.type("/tools\r");
     assert.match(await t.screen(), /\n {2}read Reads a text file with its line\n {2}numbers, from any line on\n/);
+    assert.match(await t.screen(), /\n {6}a server that says no in more\n {6}than one row\n/, "also when the colour starts before the indent");
   });
 
   test("/view picker saves a background-only change on Enter", async () => {
