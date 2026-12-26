@@ -333,7 +333,8 @@ same `req`. The events of a task, and its failure, do not.
   - Your own hooks are listed with their whole commands too. A client that shows or keeps the list shows a key that is written
     in one.
   - Only a project's hook has an `id` and its `scripts`: the files in the project that the command names. The id is the hash of
-    the hook and of the content of these files.
+    the hook and of the content of these files. When `scripts` is empty, say so: the approval then covers the command only, and
+    a later change to what it runs is not noticed.
 - **`approve_hooks`.** Approve the project's hooks with these ids, as `/hooks approve` does for all of them: they run from now on,
   and at later starts. **An approval lets a repository's program run as you**, so show the user the whole hook, and send only the
   ids of what was shown. All are refused when one of the hooks or its scripts has changed since. After a change of a script, ask for
@@ -343,7 +344,7 @@ same `req`. The events of a task, and its failure, do not.
 - **`mcp`.** The [MCP servers](mcp.md):
 
   ```json
-  {"type":"mcp","servers":[{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly"}}]}
+  {"type":"mcp","servers":[{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly","cwd":"/home/me/project"}}]}
   ```
 
   - `state` is `connecting`, `ready`, `failed`, `disconnected` (its next call connects again), `pending` (waits for approval) or
@@ -351,7 +352,8 @@ same `req`. The events of a task, and its failure, do not.
     the declaration, in the forms that pure knows: a server that writes a key in another way can still repeat it.
   - `tools` has the names that the server gives them; in calls they are `mcp__<server>__<tool>`.
   - `source` is `user` or `project`. Only a project's server has an `id`, the hash of its declaration, and the `declaration`:
-    all of what it runs and with what, as the repository has it. A key that stands in the file is in it too, so do not log it.
+    all of what it runs and with what, as the repository has it, and with `cwd` as the full path that it runs in. A key that stands in
+    the file is in it too, so do not log it. A later change to the program itself is not noticed.
     For an HTTP server `host` is where its `url` leads, which can be written to look like another host: show it too. `droppedEnv` names the variables that a project may not set; they do not count.
   - What is wrong in the files is said on stderr when pure starts.
 - **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
@@ -390,7 +392,7 @@ answer with the same `id`. A typical sequence:
 
 ```json
 {"seq":2,"agent":"agent","time":1796974550863,"event":{"type":"tool_call","id":"call_1_0","name":"shell","input":{"command":"echo hi"}}}
-{"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"approval_request","id":"call_1_0","name":"shell","input":{"command":"echo hi"},"permission":"exec","always":"echo hi"}}
+{"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"approval_request","id":"call_1_0","name":"shell","input":{"command":"echo hi"},"permission":"exec","always":"echo …"}}
 ```
 
 ```json
@@ -407,8 +409,9 @@ answer with the same `id`. A typical sequence:
 
 | The call | `always` | What is not asked again |
 |---|---|---|
-| A command | Its program and subcommand: `git diff` | Commands that start with it, unless they chain or redirect |
-| A command that chains, redirects or starts an interpreter, or has an option right after the program (`git -C dir status`) | The whole command, which may be long | This command as written |
+| A command of the [list](usage.md#approvals) | Its program and subcommand, and `…`: `git diff …` | The same command with other arguments |
+| A chain of commands, in bash | The rule of each, once: `git diff …, echo …, cat …, node --version` | Chains made only of these; those with `…` with other arguments too |
+| Any other command | The whole command, which may be long | This command as written |
 | An edit or a write (`permission` is `write`) | `accept-edits` | Edits and writes: the mode becomes `accept-edits` |
 | Any other tool | The tool's name | Calls of this tool |
 

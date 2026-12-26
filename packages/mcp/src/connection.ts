@@ -4,6 +4,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { ToolError } from "@pure-agent/core";
 import { type McpScope, type McpServerConfig, seconds } from "./config.js";
 import { serverEnv } from "./env.js";
+import { launch } from "./launch.js";
 import { maskOf } from "./mask.js";
 import type { CallResult } from "./result.js";
 
@@ -184,7 +185,8 @@ export class Connection {
     } else {
       const { env, dropped } = serverEnv(c.env, this.opts.scope);
       this.dropped = dropped;
-      const stdio = new StdioClientTransport({ command: c.command!, args: c.args ?? [], env, cwd: c.cwd ?? this.opts.cwd, stderr: "pipe" });
+      const cwd = c.cwd ?? this.opts.cwd;
+      const stdio = new StdioClientTransport({ ...launch(c.command!, c.args ?? [], env, cwd ?? process.cwd()), cwd, stderr: "pipe" });
       this.stderr = "";
       this.stderrCut = false;
       stdio.stderr?.on("data", (d: Buffer) => {

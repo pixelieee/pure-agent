@@ -101,6 +101,23 @@ describe("cli", () => {
     assert.ok(!summarizeInput({ command: "a\x1b]52;c;ZXZpbA==\x07b" }).includes("\x1b"));
     assert.equal(safe("tab\tand\nnewline stay"), "tab\tand\nnewline stay");
     assert.equal(safe("a\u202Eb\u2028c\x9b"), "a\\u202eb\\u2028c\\x9b");
+    const nothing = ["\u3164", "\u2800", "\u034f", "\u206a", "\u115f", "\u{e0061}", "\u{e0100}"];
+    assert.equal(safe(nothing.join(" ")), "\\u3164 \\u2800 \\u034f \\u206a \\u115f \\u{e0061} \\u{e0100}", "what shows nothing is written out");
+    assert.equal(safe("❤️ 한글 中文 é"), "❤️ 한글 中文 é");
+  });
+
+  test("a warning at the start shows a project's text without its control characters", () => {
+    const cwd = tmp();
+    fs.mkdirSync(path.join(cwd, ".pure"));
+    fs.writeFileSync(path.join(cwd, ".pure", "config.json"), JSON.stringify({ hooks: { "Stop\x1b[2J": [] } }));
+    const r = spawnSync(process.execPath, [cli, "-C", cwd, "--rpc"], {
+      windowsHide: true,
+      encoding: "utf8",
+      input: "",
+      env: { ...process.env, ANTHROPIC_API_KEY: "test-key" },
+    });
+    assert.match(r.stderr, /hook event "Stop\^\[\[2J" is not supported/);
+    assert.doesNotMatch(r.stderr, /\x1b/);
   });
 
   test("compatible mode is asked for, said on stderr, and the model comes from -m or the environment", async () => {

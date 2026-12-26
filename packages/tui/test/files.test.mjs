@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { describe, test } from "node:test";
 import { Completer, createTheme, Editor, gitignore, glyphs, KeyDecoder, repoFiles, stripAnsi } from "../dist/index.js";
 
@@ -42,12 +42,12 @@ const EXPECTED = [
   "sub/secret.txt",
 ];
 
-let git = true;
-try {
-  execFileSync("git", ["--version"], { stdio: "ignore" });
-} catch {
-  git = false;
-}
+const windows = process.platform === "win32";
+const git = (process.env.PATH ?? "")
+  .split(delimiter)
+  .filter(isAbsolute)
+  .map((dir) => join(dir, windows ? "git.exe" : "git"))
+  .find(existsSync);
 
 describe("tui files", () => {
   test("gitignore: globs, anchors, directories, negation, **", () => {
@@ -63,7 +63,7 @@ describe("tui files", () => {
     const root = tree(FILES);
     try {
       assert.deepEqual((await repoFiles(root)).sort(), EXPECTED);
-      assert.equal((await repoFiles(root, 3)).length, 3);
+      assert.equal((await repoFiles(root, { max: 3 })).length, 3);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -72,10 +72,68 @@ describe("tui files", () => {
   test("inside git: ls-files with untracked files, ignores applied", { skip: !git && "git not installed" }, async () => {
     const root = tree(FILES);
     try {
-      execFileSync("git", ["init", "-q"], { cwd: root });
-      execFileSync("git", ["add", "src/editor.ts"], { cwd: root });
-      assert.deepEqual((await repoFiles(root)).sort(), EXPECTED);
+      execFileSync(git, ["init", "-q"], { cwd: root });
+      execFileSync(git, ["add", "src/editor.ts"], { cwd: root });
+      assert.deepEqual((await repoFiles(root, { git })).sort(), EXPECTED);
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("inside git: a file monitor of the repository is not started", { skip: !git && "git not installed" }, async () => {
+    const root = tree(FILES);
+    const mark = join(root, ".git", "started").replaceAll("\\", "/");
+    try {
+      execFileSync(git, ["init", "-q"], { cwd: root });
+      execFileSync(git, ["add", "src/editor.ts"], { cwd: root });
+      execFileSync(git, ["config", "core.fsmonitor", `touch "${mark}"; :`], { cwd: root });
+      assert.deepEqual((await repoFiles(root, { git })).sort(), EXPECTED);
+      assert.ok(!existsSync(mark));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("inside git: nothing is fetched for a partial clone", { skip: !git && "git not installed" }, async (t) => {
+    const root = tree({ "kept/a.txt": "", "left/b.txt": "" });
+    const mark = join(root, ".git", "fetched").replaceAll("\\", "/");
+    const run = (...args) =>
+      execFileSync(git, ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8" }).trim();
+    try {
+      run("init", "-q");
+      run("add", ".");
+      run("commit", "-q", "-m", "first");
+      try {
+        run("sparse-checkout", "set", "--cone", "--sparse-index", "kept");
+      } catch {
+        return t.skip("this git has no sparse index");
+      }
+      const left = run("rev-parse", "HEAD:left");
+      rmSync(join(root, ".git", "objects", left.slice(0, 2), left.slice(2)), { force: true });
+      run("config", "core.repositoryformatversion", "1");
+      run("config", "extensions.partialClone", "origin");
+      run("config", "remote.origin.url", "ssh://host.invalid/x");
+      run("config", "core.sshCommand", `touch "${mark}"; false`);
+      assert.ok((await repoFiles(root, { git })).includes("kept/a.txt")); // git 2.56 may add a broken name for the missing tree
+      assert.ok(!existsSync(mark));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("without `git` no program is started: the directory is walked", async () => {
+    const root = tree(FILES);
+    const name = windows ? "git.exe" : "git";
+    const { PATH, NoDefaultCurrentDirectoryInExePath: only } = process.env;
+    try {
+      if (windows) copyFileSync(join(process.env.SystemRoot, "System32", "attrib.exe"), join(root, name));
+      else writeFileSync(join(root, name), "#!/bin/sh\nprintf 'other\\0'\n", { mode: 0o755 });
+      delete process.env.NoDefaultCurrentDirectoryInExePath; // a shell that sets it would hide the difference
+      if (!windows) process.env.PATH = `:${PATH}`;
+      assert.deepEqual((await repoFiles(root)).sort(), [...EXPECTED, name].sort());
+    } finally {
+      if (only !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = only;
+      process.env.PATH = PATH;
       rmSync(root, { recursive: true, force: true });
     }
   });

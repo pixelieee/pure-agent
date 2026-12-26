@@ -27,12 +27,17 @@ function list({ mcp, out }: CommandContext): void {
     const state = mcpState(mcp, d);
     const label = state === "pending" ? "not approved" : state === "ready" ? `${s?.tools ?? 0} tool${s?.tools === 1 ? "" : "s"}` : state;
     out.print(`  ${safe(d.name).padEnd(20)} ${(d.config.url ? "http" : "stdio").padEnd(6)} ${(STATE[state] ?? c.gray)(label)}`);
+    if (state === "pending" && d.config.cwd) out.print(c.gray(`    runs in ${safe(tilde(d.config.cwd))}`));
     if (s?.error && state !== "ready") out.print(c.gray(`    ${safe(s.error).slice(0, 200)}`));
-    if (s?.droppedEnv) out.print(c.gray(`    not set for a project server: ${s.droppedEnv.join(", ")}`));
+    if (s?.droppedEnv) out.print(c.gray(`    not set for a project server: ${s.droppedEnv.map(safe).join(", ")}`));
   }
   for (const d of mcp.set.diagnostics) out.print(c.yellow(safe(d)));
   if (mcp.set.defs.some((d) => mcp.set.status(d) === "pending"))
-    out.print(c.gray("/mcp approve starts the project's servers from now on; editing one's declaration needs approving again"));
+    out.print(
+      c.gray(
+        "/mcp approve starts the project's servers from now on; editing one's declaration needs approving again, a change to the program it runs does not",
+      ),
+    );
 }
 
 export const mcp: SlashCommand = {
@@ -51,7 +56,7 @@ export const mcp: SlashCommand = {
       for (const n of names)
         await m.hub.enable(n).then(
           () => out.note(`${n}: connected`),
-          (err: Error) => out.note(`${n}: ${err.message}`, "warning"),
+          (err: Error) => out.note(`${n}: ${safe(err.message)}`, "warning"),
         );
       return;
     }
@@ -59,7 +64,7 @@ export const mcp: SlashCommand = {
       if (!m.set.defs.some((d) => d.name === name)) return out.print(c.red(`no MCP server named "${safe(name)}"`));
       return m.hub.reconnect(name).then(
         () => out.note(`${name}: connected`),
-        (err: Error) => out.note(`${name}: ${err.message}`, "warning"),
+        (err: Error) => out.note(`${name}: ${safe(err.message)}`, "warning"),
       );
     }
     out.print(c.red(`unknown argument "${safe(arg)}" · /mcp lists the servers, /mcp approve, /mcp reconnect <name>`));

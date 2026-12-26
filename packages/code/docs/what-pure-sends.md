@@ -373,6 +373,10 @@ new untracked files, and the diff in a `<diff>` block. A diff over 100,000 bytes
 `git diff --stat` instead, and the reviewer gets a `diff` tool that returns the diff from memory, at most 25,000
 characters a call, by line and, inside a longer line, by column.
 
+git reads the change with fixed settings: no external diff or text conversion, no hooks, no file monitor and no
+fetching: in a partial clone, fetch what the change needs first. A submodule counts as its commit.
+Clean filters (`filter.<name>.clean` or `.process`, as Git LFS uses) still run, also those of a submodule.
+
 The findings are shown to you and added to the main conversation as a `review` notice, in the same text.
 
 ## /btw

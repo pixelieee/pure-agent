@@ -61,7 +61,10 @@ function readFile(file: string, scope: McpScope, diagnostics: string[]): McpDef[
       const { headers: _, ...rest } = config;
       config = rest;
     }
-    out.push({ name, config, scope, file, hash: serverHash(name, config) });
+    const hash = serverHash(name, config);
+    // The declaration is the repository's, so its paths start from there, wherever in it pure was started.
+    if (scope === "project" && config.command) config.cwd = path.resolve(path.dirname(file), config.cwd ?? "");
+    out.push({ name, config, scope, file, hash });
   }
   return out;
 }

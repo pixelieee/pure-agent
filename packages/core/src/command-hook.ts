@@ -5,13 +5,14 @@ import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import type { Hook, HookInput, HookResult } from "./hooks.js";
 import { killTree, running, track } from "./local.js";
+import { pathOnlyEnv, resolveProgram } from "./programs.js";
 
 const IS_WINDOWS = process.platform === "win32";
 /** Bytes kept of stdout and of stderr each. */
 const CAPTURE = 1024 * 1024;
 
 export interface CommandHookSpec {
-  /** A string runs in `shell`; an array runs the program directly, without a shell. */
+  /** A string runs in `shell`; an array runs the program directly, without a shell: a path, or a name on PATH. */
   command: string | string[];
   /** Default: the hook input's cwd. */
   cwd?: string;
@@ -128,9 +129,16 @@ function runCommand(
   const [cmd, args] = argv(spec);
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(new Error("interrupted"));
-    const child = spawn(cmd, args, {
+    const env = pathOnlyEnv({ ...process.env, ...spec.env });
+    let program: string;
+    try {
+      program = resolveProgram(cmd, { env, cwd });
+    } catch (err) {
+      return reject(new Error(`could not start: ${(err as Error).message}`));
+    }
+    const child = spawn(program, args, {
       cwd,
-      env: spec.env ? { ...process.env, ...spec.env } : process.env,
+      env,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });

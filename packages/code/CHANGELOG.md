@@ -18,8 +18,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `--rpc` clients can approve a call for good, as "Yes, always" in the TUI does: `approve` takes `always`, and
   `approval_request` says what it would cover.
 - `--rpc`: a mode that is `set` also decides about the calls that wait for an answer.
-- "Yes, always" also answers the other calls that wait and are covered, such as those of a swarm's workers. For a
-  command with an option right after the program (`git -C dir status`) it allows only that command, no longer every `git`.
+- "Yes, always" also answers the other calls that wait and are covered, such as those of a swarm's workers.
+- "Yes, always" for a command that chains others (`git diff && echo a && cat b`) makes a rule for each of them, and
+  another chain runs unasked when each of its commands is covered. In bash only, and only when pure understands the whole
+  command.
 - `--rpc` clients can have the model give a conversation a short name, in place of its first prompt: `name`. It is asked only
   then, and never replaces a name that was given.
 - `--rpc` clients can write to a swarm's worker or stop it: `steer_worker`, `stop_worker`.
@@ -49,6 +51,25 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- `@` and `/review` read a repository with fixed git settings: no file monitor, hooks, text conversion or signature check
+  of its own, and `/review` fetches nothing in a partial clone.
+- The approval of a project's hook covers every file of the repository that its command names, however the command is written:
+  behind a quoted variable, in a chain, without its extension, as an option's value. `/hooks` lists them, and says when there
+  are none. Approved hooks that name a file need approving once more after this update.
+- A project's MCP servers run in the repository root, or in their `cwd` from there, wherever in it pure was started. `/mcp` shows
+  the directory of one that waits for approval.
+- More characters that show nothing are written out in the output of pure, such as `\u3164`; so are the control characters in
+  its warnings and in the errors of MCP servers.
+- "Yes, always" allows only the commands of a short list with other arguments: plain readers such as `cat` and `grep`, git's
+  reading subcommands, and the usual test, build and check commands ([the list](docs/usage.md#approvals)). Every other
+  command is allowed only as written. So these ask again when an argument changes: `git add`, `git commit`, `git clone`,
+  `git config`, `npm exec`, `uv run` (also `uv run pytest`), `poetry run`, `docker run`, `make`, `rm`, `cp`, `curl`,
+  `tsc` without `--noEmit`, a test command with a file that is not named as a test, and in PowerShell `Get-Content`.
+  `npm run build` allows that script, no longer every `npm run`. The prompt marks what may have other arguments:
+  `npm test …, npm ci`.
+- Programs are looked up on PATH only: those of hooks and MCP servers, the `shell` setting, and the git behind `@` and
+  `/review`. A hook or a server that is a program in the project needs its path, such as `./tool`; so does a program that a
+  hook runs through `cmd.exe` (`.\tool`).
 - In `--json`, `--rpc` and hooks the tool calls of a sub-agent have ids of their own (`#2#call_1_0`). Those of a swarm's
   worker have them in `--json` and `--rpc` (`docs#1#call_1_0`); take the worker's name from `agent`.
 - `/provider`, the `/model` picker and `/status` say which API format each provider speaks (OpenAI Chat Completions,
