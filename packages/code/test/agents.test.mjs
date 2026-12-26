@@ -6,8 +6,8 @@ import { describe, test } from "node:test";
 import { Agent, coreTools } from "@pure-agent/core";
 import { agentTool, BUILTIN_AGENTS, loadAgents } from "../dist/session/agents.js";
 import { agentModel } from "../dist/session/agent-model.js";
-import { api, baseURL, jsonRun } from "./cli-harness.mjs";
-import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
+import { api, baseURL, client, jsonRun } from "./cli-harness.mjs";
+import { fakeClient, stubServer, text, toolUse } from "../../../test/helpers.mjs";
 
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-agents-")));
 
@@ -68,6 +68,22 @@ describe("agent files", () => {
     const at = loadAgents({ cwd: below, home, userHome });
     assert.deepEqual(of(at), of(r).slice(1));
     assert.equal(at.diagnostics.length, 2);
+    // The same by another name of the home directory.
+    const link = path.join(tmp(), "home");
+    fs.symlinkSync(userHome, link, "junction");
+    for (const cwd of [link, path.join(link, "notes")]) assert.deepEqual(loadAgents({ cwd, home, userHome }), at);
+  });
+
+  test("a file that can't be read is skipped with a warning", () => {
+    const home = tmp();
+    fs.mkdirSync(path.join(home, "agents", "folder.md"), { recursive: true });
+    fs.writeFileSync(path.join(home, "agents", "mine.md"), "---\ndescription: d\n---\n");
+    const r = loadAgents({ cwd: tmp(), home, userHome: tmp() });
+    assert.deepEqual(
+      r.agents.map((a) => a.name),
+      ["mine"],
+    );
+    assert.match(r.diagnostics.join("\n"), /^.*folder\.md: cannot read it \(.*\), skipped$/);
   });
 });
 
@@ -139,6 +155,69 @@ describe("an agent's own model", () => {
 });
 
 describe("the agent tool", () => {
+  test("an agent uses its provider as it is set up when it starts", async (t) => {
+    const home = tmp();
+    const asked = [];
+    const chat = async (name) => {
+      const stub = await stubServer((req) => {
+        if (req.method === "POST") asked.push([name, req.headers.authorization]);
+        return { sse: [{ choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }] }, "[DONE]"] };
+      });
+      t.after(() => stub.close());
+      return stub;
+    };
+    const [first, second] = [await chat("first"), await chat("second")];
+    fs.mkdirSync(path.join(home, "agents"));
+    fs.writeFileSync(path.join(home, "agents", "scout.md"), "---\ndescription: d\nmodel: far/m\n---\nI am scout.");
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ providers: { far: { api: "chat", baseURL: first.url, keyEnv: "FAR_KEY" } } }));
+    const paths = [];
+    api.reply = (b) =>
+      b.messages.at(-1).content.some?.((c) => c.type === "tool_result")
+        ? { text: "ok" }
+        : { tool: { id: `t${b.messages.length}`, name: "agent", input: { agent: "scout", task: "look" } } };
+    const c = await client(["-C", tmp(), "-m", "claude-main"], { PURE_HOME: home, FAR_KEY: "one" });
+    const run = async () => {
+      c.send({ type: "prompt", content: "go" });
+      paths.push((await c.event("subagent_start")).path);
+      await c.until((l) => l.agent === "agent" && l.event?.type === "done");
+    };
+    await run();
+    const set = { type: "setup", provider: "far", api: "chat", baseURL: second.url, key: "two", save: false };
+    assert.equal((await c.ask(set)).type, "state");
+    await run();
+    await c.close();
+    assert.deepEqual(asked, [
+      ["first", "Bearer one"],
+      ["second", "Bearer two"],
+    ]);
+    assert.deepEqual(paths, ["agent/scout#1", "agent/scout#2"]);
+  });
+
+  test("an agent whose effort changes during a task goes on counting its runs", async () => {
+    const def = { name: "scout", description: "d", tools: ["read"], source: "user" };
+    let runs = 0;
+    const client = fakeClient((_, p) => {
+      if (!p.tools.some((t) => t.name === "agent")) return { content: [text("found")] };
+      if (++runs > 2) return { content: [text("done")] };
+      return { content: [toolUse(`t${runs}`, "agent", { agent: "scout", task: "look" })], stop_reason: "tool_use" };
+    });
+    let session;
+    const levels = ["low", "high"];
+    const own = () => ({ label: "anthropic/m", effort: levels[0], options: { effort: levels.shift() } });
+    const tool = agentTool(
+      [def],
+      () => session,
+      () => "base",
+      own,
+    );
+    session = new Agent({ client, tools: [...coreTools, tool], system: "base" });
+    const r = await session.run("go");
+    assert.deepEqual(
+      r.children.map((c) => c.path),
+      ["agent/scout#1", "agent/scout#2"],
+    );
+  });
+
   test("explore gets only its read tools, never the agent tool, and its own system prompt", async () => {
     let child;
     const client = fakeClient((n, params) => {
