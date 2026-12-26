@@ -105,10 +105,9 @@ packages/code/src/
    ├─ print.ts        `pure "task"`: human-readable output, no TUI
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
-                     reply (rpc-settings.ts: those about the settings, rpc-providers.ts: about one provider,
-                     rpc-agents.ts: about agents,
-                     rpc-extensions.ts: about instruction files, skills, hooks and MCP servers),
-                     rpc-message.ts: what they share; rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
+                     reply (rpc-settings.ts: those about the settings, rpc-providers.ts: about one provider, rpc-agents.ts: about agents, rpc-extensions.ts: about
+                     instruction files, skills and hooks, rpc-mcp.ts: about MCP servers), rpc-message.ts: what they share;
+                     rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
                      messages answered before the task gets them
 ```
 

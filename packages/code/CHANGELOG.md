@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `save_mcp` and `remove_mcp` over `--rpc`: add, change, turn off and remove servers in your `mcp.json`. A change that was made
+  meanwhile is not overwritten.
 - `/mcp reload`, and `reload_mcp` over `--rpc`, read the declarations of the MCP servers again: new servers start, and those that
   are gone, turned off or changed close. A project's server that was edited can now be approved without starting pure again.
 - The menu that opens at `/` offers your skills as `/skill:<name>`, and a misspelt skill name gets a suggestion.

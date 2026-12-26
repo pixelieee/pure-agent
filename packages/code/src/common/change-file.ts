@@ -43,3 +43,24 @@ export function changeFile(file: string, change: (text: string | undefined) => s
     saved = replaceFile(file, data, { mode: 0o600, orInPlace: true, still: () => textOf(file) === text });
   }
 }
+
+/**
+ * The same for a file that holds a JSON object, which `change` gets as it is, with the fields that pure does not know or
+ * cannot use; empty when there is no file. One that can't be read as such is left alone: a new file would lose what is in it.
+ */
+export function changeJson(file: string, change: (was: Record<string, unknown>) => Record<string, unknown>, version?: string | null): void {
+  changeFile(file, (text) => `${JSON.stringify(change(objectIn(file, text)), null, 2)}\n`, version);
+}
+
+function objectIn(file: string, text: string | undefined): Record<string, unknown> {
+  if (text === undefined) return {};
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    // Said below.
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    throw new Error(`${file} does not hold a JSON object; nothing was saved, so nothing in it is lost: fix or move it, then try again`);
+  return raw as Record<string, unknown>;
+}

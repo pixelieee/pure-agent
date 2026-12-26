@@ -2,12 +2,11 @@
 // in the project. A project file overrides the user file, within limits (readConfigs, mergeConfigs); environment variables and flags override
 // both. Only settings live here, never keys: provider, model, effort, preset, theme and mode, and the user's own
 // providers (each names the variable that holds its key).
-import fs from "node:fs";
 import path from "node:path";
 import { isBuiltin, type CustomProviders } from "@pure-agent/ai";
+import { changeJson } from "../common/change-file.js";
 import { jsonProblem } from "../common/json-problem.js";
 import { readText } from "../common/read-text.js";
-import { replaceFile } from "../common/replace-file.js";
 import { inRepo } from "../common/repo-root.js";
 
 /** Presets are named after the package whose layer they run: @pure-agent/core, @pure-agent/code. */
@@ -281,33 +280,6 @@ export function loadConfig(home: string, cwd: string, warn: (msg: string) => voi
   return merged;
 }
 
-/** The text of a file; undefined when there is none. */
-function textOf(file: string): string | undefined {
-  try {
-    return readText(file);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw err;
-  }
-}
-
-/**
- * The user file as it is, to be changed: with the fields that pure does not know or cannot use. Empty when there is no
- * file. Throws a message for the user when it can't be read: a new file would lose the settings in it.
- */
-function toChange(file: string, text: string | undefined): Record<string, unknown> {
-  if (text === undefined) return {};
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    // Said below.
-  }
-  if (!isObject(raw))
-    throw new Error(`${file} does not hold a JSON object; nothing was saved, so nothing in it is lost: fix or move it, then try again`);
-  return raw;
-}
-
 /**
  * Merge settings into the user file: other fields are kept, and one that is undefined in the patch is removed. A `patch`
  * that goes by what the file holds, with all of its fields, is a function; it is called again when another pure has
@@ -315,13 +287,5 @@ function toChange(file: string, text: string | undefined): Record<string, unknow
  * can't be read, or when `patch` throws.
  */
 export function saveUserConfig(home: string, patch: PureConfig | ((saved: Record<string, unknown>) => PureConfig)): void {
-  const file = userConfigFile(home);
-  for (let saved = false; !saved; ) {
-    const text = textOf(file);
-    const was = toChange(file, text);
-    const next = { ...was, ...(typeof patch === "function" ? patch(was) : patch) };
-    fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-    const data = Buffer.from(JSON.stringify(next, null, 2) + "\n", "utf8");
-    saved = replaceFile(file, data, { mode: 0o600, orInPlace: true, still: () => textOf(file) === text });
-  }
+  changeJson(userConfigFile(home), (was) => ({ ...was, ...(typeof patch === "function" ? patch(was) : patch) }));
 }
