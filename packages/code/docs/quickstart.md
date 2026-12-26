@@ -149,7 +149,8 @@ and without a valid one pure exits 1.
 
 A one-shot task tells the model its limits: `--max-turns` (100 by default) and `--timeout 30m` if you set one.
 At the limit it gets one last turn without tools to say what it did and what remains; that is the answer, and
-pure exits 3. With `--swarm`, workers that are still busy are stopped before that turn, and report to it.
+pure exits 3. With `--swarm`, workers that are still busy are stopped before that turn, up to 10 seconds earlier (a quarter of
+a `--timeout` under 40 seconds), and report to it; the answer says so when one has not stopped by then.
 
 Exit status: `0` finished; `1` failed, or stopped by a refusal, `max_tokens` or a hook; `2` bad arguments; `3` stopped at
 `--max-turns` or `--timeout`, with what it got done (`pure -c` goes on); `75` a failure that may go away if you try again later

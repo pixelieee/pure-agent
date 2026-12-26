@@ -15,6 +15,8 @@ export interface BackgroundReport {
 }
 
 export interface Background {
+  /** Whether anything is going on. Left out, it counts as yes until wait() says no. */
+  readonly active?: boolean;
   /** What came in since the last call, or undefined. Asked before each model turn; what it returns is delivered. */
   take(): BackgroundReport | undefined;
   /**
@@ -26,15 +28,18 @@ export interface Background {
   /**
    * The run is ending, for whatever reason: stop what is still going, since nothing would take it in, and settle once
    * it has stopped. The run's result waits for this, up to 10 seconds, and counts the reports that are left; the model
-   * gets them in the next run. A run that ends with a last turn (AgentOptions.limitNotices) asks before that turn, which
-   * then has the reports, and once more after it. An error thrown here is dropped: say what the user must know in a
-   * report.
+   * gets them in the next run. A run that ends with a last turn (AgentOptions.limitNotices) asks before that turn, early
+   * enough that the wait takes none of its time, and once more after it. The turn has the reports that came by then, and
+   * is told when something had not stopped. An error thrown here is dropped: say what the user must know in a report.
    */
   stop(): Promise<void>;
 }
 
 /** How long a run that ends waits for its background work to stop. */
 const BACKGROUND_STOP_MS = 10_000;
+
+/** How long before the last turn of a run of `timeout` ms its background work is stopped: a quarter of a short limit. */
+export const stopTime = (timeout: number): number => Math.min(BACKGROUND_STOP_MS, timeout / 4);
 
 /** The model ended its turn: wait for a report, a steer, or the time `until`. False: there is nothing to go on with. */
 export async function waitForBackground(rt: Runtime, until?: number): Promise<boolean> {
@@ -66,19 +71,21 @@ export async function waitForBackground(rt: Runtime, until?: number): Promise<bo
 /**
  * The run is ending: stop its background work, count what it reports, and log the report: the model sees it in
  * its last turn if that is still to come, else in the next run, also when that is in a resumed conversation.
- * Nothing here may change the run's outcome: not an error, nor work that has not stopped after `ms`.
+ * Nothing here may change the run's outcome: not an error, nor work that has not stopped after `ms`. Returns whether all
+ * of it has stopped.
  */
-export async function stopBackground(rt: Runtime, ms = BACKGROUND_STOP_MS): Promise<void> {
+export async function stopBackground(rt: Runtime, ms = BACKGROUND_STOP_MS): Promise<boolean> {
   const background = rt.background();
-  if (!background) return;
+  if (!background) return true;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, Math.min(ms, BACKGROUND_STOP_MS));
+  const late = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), Math.max(0, Math.min(ms, BACKGROUND_STOP_MS)));
   });
+  let stopped = false;
   try {
-    await Promise.race([background.stop(), late]).catch(() => {});
+    stopped = await Promise.race([background.stop().then(() => true), late]).catch(() => false);
     const report = background.take();
-    if (!report) return;
+    if (!report) return stopped;
     rt.childRuns.push(...(report.children ?? []));
     rt.record({ type: "notice", ...checkNotice(report) });
   } catch {
@@ -86,4 +93,5 @@ export async function stopBackground(rt: Runtime, ms = BACKGROUND_STOP_MS): Prom
   } finally {
     clearTimeout(timer);
   }
+  return stopped;
 }

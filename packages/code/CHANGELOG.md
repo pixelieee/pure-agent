@@ -143,7 +143,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
 - With `--swarm`, workers that are still busy near `--timeout`, or at `--max-turns`, are stopped before the lead's last turn,
-  so that its answer says how far they came. Before, they were stopped after it.
+  so that its answer says how far they came, or that one had not stopped in time. Before, they were stopped after it.
 - A swarm worker that ends with an error after its last message, as when it can't save its conversation, counts as failed;
   the lead still gets that message. The ids of its calls are the same in every event of `--json` and `--rpc`.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
