@@ -323,8 +323,8 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       },
       info: () => interactiveInfo(session, unset()),
       // Each provider's heading says which API format it speaks, and a built-in one's where its requests go.
-      models: async () =>
-        (await session.models()).map((m) => {
+      models: async (only) =>
+        (await (only ? session.modelsOf(only) : session.models())).map((m) => {
           const where = isBuiltin(m.provider) ? (endpointLabel(m.provider, env) ?? apiHost(env)) : undefined;
           return { ...m, group: [m.provider, API_NAMES[apiOf(m.provider, session.providers)], where].filter(Boolean).join(" · ") };
         }),

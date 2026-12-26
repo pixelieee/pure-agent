@@ -79,8 +79,8 @@ export interface Host {
   replay?(): { type: string }[] | undefined;
   /** Saved sessions of this directory for /resume, and the one in use. */
   sessions?(): { list: SessionChoice[]; current?: string };
-  /** Models to offer in /model (every provider with a key). */
-  models?(): Promise<ModelChoice[]>;
+  /** Models to offer in /model: every provider's with a key, or those of `only`, waiting for its list when none is at hand. */
+  models?(only?: string): Promise<ModelChoice[]>;
   /** Effort levels of the current model when known; undefined when effort is not sent. */
   efforts?(): string[] | undefined;
   /** Keep the /view choices for the next start. */
@@ -646,7 +646,7 @@ export class Interactive {
     };
     this.overlay = loading;
     this.draw();
-    const models = await this.host.models!();
+    const models = await this.host.models!(target);
     if (this.overlay !== loading) return;
     const info = this.host.info();
     const slash = info.model.indexOf("/");

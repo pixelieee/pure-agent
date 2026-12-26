@@ -31,7 +31,11 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `/provider` rejects empty model ids and ids containing whitespace from an endpoint's list before saving, so
   an invalid default cannot cause other saved providers to disappear (#227).
 - The model picker leaves the current model's effort unchanged when `/model` rejects a selection (#227).
-- Picking a provider with no default `model` in first-run setup or `/provider` now filters the model picker to that provider (preventing other providers from shadowing same-named ids or clamping effort) and rebuilds the active provider client when editing the current endpoint; `/provider`'s model list picker also rejects free-text ids containing spaces, restores a typed fallback id on Esc, and aborts in-flight model fetches on Ctrl+C (#227).
+- After first-run setup, or `/provider` for a provider with no default `model`, the model picker shows that provider's
+  models only, and waits for its list when just other providers' lists are cached. A typed id goes to that provider;
+  before, another provider with a model of the same name could get it (#227).
+- In `/provider`, the model list no longer takes a typed id with spaces, Esc brings back an id you typed, and Ctrl+C
+  stops a model list that is still loading (#227).
 - Saving a key no longer overwrites a `credentials.json` that is there but can't be read or is not valid JSON, which
   lost every saved key: it stops with a message that names the file, and a start warns that the file is not used.
 - A saved `OPENAI_BASE_URL` is no longer combined with an `OPENAI_API_KEY` from the environment, which sent that key

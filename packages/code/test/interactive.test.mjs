@@ -942,6 +942,25 @@ describe("cli interactive", () => {
     assert.deepEqual(ran, [["model", "relay/test-model"]]);
   });
 
+  test("the picker after /provider asks for the chosen provider's own list (#227)", async () => {
+    const asked = [];
+    const t = setup({
+      rows: 30,
+      hostOver: {
+        models: async (only) => (asked.push(only), only === "relay" ? [{ id: "qwen", provider: "relay" }] : MODELS),
+        configureProvider: async (r) => ({ lines: [`${r.name}: now pick its model`], pick: true }),
+      },
+    });
+    await t.type("/provider\r");
+    await t.type("2"); // relay
+    await t.type("\r\r");
+    await t.type("1"); // save -> pick: true
+    const s = await t.screen();
+    assert.match(s, /qwen/);
+    assert.doesNotMatch(s, /no list from relay/);
+    assert.equal(asked.at(-1), "relay");
+  });
+
   test("/provider: switching providers uses the requested effort and the new model limits (#227)", async (t) => {
     const corp = await stubServer(() => ({ body: { data: [{ id: "test-model", effort: { supported_levels: ["low"] } }] } }));
     t.after(() => corp.close());
