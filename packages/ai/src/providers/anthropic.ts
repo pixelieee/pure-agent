@@ -5,6 +5,7 @@ import { overflowOf } from "./errors.js";
 import { fitEffort, type ContentBlock, type Message, type ModelMessage } from "../types.js";
 import { ANTHROPIC_EFFORTS } from "../models/anthropic.js";
 import { isForeign } from "./common.js";
+import { redactValue } from "./redact.js";
 
 export interface AnthropicProviderOptions {
   /** Default: `new Anthropic()`, which reads ANTHROPIC_API_KEY and friends. */
@@ -61,6 +62,14 @@ export class AnthropicProvider implements Provider {
   constructor(options: AnthropicProviderOptions = {}) {
     this.client = options.client ?? new Anthropic();
     this.compat = options.compat === true;
+    // The SDK prints stream data that it can't parse. A logger of the caller's own is theirs.
+    if (this.client.logger === console) {
+      const print =
+        (level: "error" | "warn" | "info" | "debug") =>
+        (...args: unknown[]) =>
+          console[level](...(this.redact(args) as unknown[]));
+      this.client.logger = { error: print("error"), warn: print("warn"), info: print("info"), debug: print("debug") };
+    }
   }
 
   async sample(req: ModelRequest, { signal, emit }: SampleContext): Promise<ModelMessage> {
@@ -85,8 +94,9 @@ export class AnthropicProvider implements Provider {
       if (err instanceof Anthropic.APIError) {
         const type = apiErrorType(err);
         const overflow = overflowOf(this.name, err.status, err.message, type, { strict413: true });
-        if (overflow) throw Object.assign(overflow, { cause: err });
+        if (overflow) throw this.redact(Object.assign(overflow, { cause: err }));
       }
+      this.redact(err);
       // Failures before the stream connects (credentials, config, HTTP errors) are final.
       // Once connected (HTTP 200), a dropped connection, empty/truncated stream, parse error or
       // transient mid-stream SSE error (`overloaded_error` / `api_error`) retries the turn.
@@ -108,6 +118,11 @@ export class AnthropicProvider implements Provider {
       }
       throw err;
     }
+  }
+
+  /** The endpoint's error text may quote the key or token it was sent. Errors are changed in place. */
+  private redact(value: unknown): unknown {
+    return redactValue(value, [this.client.apiKey, this.client.authToken]);
   }
 
   /** The request body. Field order is kept stable: it is part of the prompt-cache prefix. */
@@ -144,6 +159,15 @@ export class AnthropicProvider implements Provider {
   }
 
   async listModels(signal?: AbortSignal): Promise<ModelInfo[]> {
+    try {
+      return await this.list(signal);
+    } catch (err) {
+      this.redact(err);
+      throw err;
+    }
+  }
+
+  private async list(signal?: AbortSignal): Promise<ModelInfo[]> {
     const out: ModelInfo[] = [];
     for await (const m of this.client.models.list({ limit: 100 }, { signal })) {
       if (m.lifecycle === "retired") continue;

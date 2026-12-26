@@ -13,6 +13,7 @@ import type { Content } from "@pure-agent/core";
 import { emit, type ModeContext, needsSetup } from "./context.js";
 import { readLines } from "../common/json-lines.js";
 import { jsonOutput } from "./json.js";
+import { LateMessages } from "./late-messages.js";
 import { decide, PLAN_NOTE, taskIn } from "./permission-mode.js";
 import { requestOf, type RpcMessage } from "./rpc-requests.js";
 import { runTask } from "./task.js";
@@ -66,10 +67,12 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   let running: Promise<unknown> | null = null;
   const begin = (task: Content) => (running = runTask(ctx, task, out).finally(() => (running = null)));
   /** Give a message to the task, or start one with it when the task has ended meanwhile. */
-  const tell = (message: ContentBlock[]) => {
+  const late = new LateMessages((message: ContentBlock[]) => {
     if (ctx.current) ctx.current.send({ type: "steer", content: message });
-    else if (!inputClosed) void begin(ctx.permissionMode === "plan" ? [...message, { type: "text", text: PLAN_NOTE }] : message);
-  };
+    else if (inputClosed) return false;
+    else void begin(ctx.permissionMode === "plan" ? [...message, { type: "text", text: PLAN_NOTE }] : message);
+    return true;
+  });
   /** The requests whose reply waits for the network. */
   let slow: Promise<unknown> = Promise.resolve();
   for await (const line of readLines(process.stdin)) {
@@ -94,7 +97,8 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
     const error = (message: string) => reply({ type: "error", message });
     const request = requestOf(msg.type);
     if (request) {
-      const answered = (async () => request.run(ctx, msg, tell))().then(
+      if (request.leaves && !ctx.current) late.drop();
+      const answered = (async () => request.run(ctx, msg, late))().then(
         (line) => line && reply(line),
         (err: Error) => error(err.message),
       );
@@ -135,6 +139,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
         });
       }
     } else if (msg.type === "interrupt") {
+      late.drop();
       if (current) current.send({ type: "interrupt" });
       else error("nothing is running");
     } else {

@@ -4,8 +4,8 @@ import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provid
 import { EFFORT_LEVELS, fitEffort, type Effort, type ImageBlock, type ModelMessage } from "../types.js";
 import { contextWindowOf, effortsOf, familyOf, reasoningModel } from "../models/index.js";
 import { imageLead, ownThinking, resultImages, resultTextWithImages, toMessage, type Draft } from "./common.js";
-import { overflowOf, ProviderError } from "./errors.js";
-import { events, forList, json, promptCacheKey, send, warm, type HttpOptions } from "./http.js";
+import { ProviderError } from "./errors.js";
+import { endpointError, events, forList, json, promptCacheKey, send, warm, type HttpOptions } from "./http.js";
 
 export interface ResponsesProviderOptions extends Omit<HttpOptions, "provider" | "baseURL"> {
   /** Default "openai". */
@@ -76,6 +76,8 @@ interface Event {
   item?: Item;
   message?: string;
   code?: string;
+  /** Some hosts put the message and code of an `error` event in here, as in the body of an HTTP error. */
+  error?: string | { message?: string; code?: string } | null;
   response?: {
     id?: string;
     model?: string;
@@ -213,9 +215,9 @@ export class ResponsesProvider implements Provider {
         }
         case "response.failed":
         case "error": {
-          const err = e.response?.error ?? e;
-          const message = err.message ?? "the response failed";
-          throw overflowOf(this.name, undefined, message, err.code) ?? new ProviderError(this.name, message, { code: err.code });
+          const nested = typeof e.error === "string" ? { message: e.error, code: e.code } : e.error;
+          const err = e.response?.error ?? (nested?.message ? nested : e);
+          throw endpointError(this.http, err.message ?? "the response failed", { code: err.code });
         }
       }
     }
@@ -232,7 +234,7 @@ export class ResponsesProvider implements Provider {
   /** Models from /models, newest first. Only the built-in OpenAI provider filters for text models. */
   async listModels(signal: AbortSignal = new AbortController().signal): Promise<ModelInfo[]> {
     const res = await send(forList(this.http), "/models", { method: "GET" }, { signal, emit: () => {} });
-    const body = (await res.json()) as { data?: { id: string; created?: number }[] };
+    const body = json<{ data?: { id: string; created?: number }[] }>(this.http, await res.text(), "model list");
     const other = /audio|realtime|transcribe|tts|image|embedding|moderation|whisper|dall-e|davinci|babbage|search|sora|healthcare|live/;
     const openai = this.name === "openai";
     return (body.data ?? [])
