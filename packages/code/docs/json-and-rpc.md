@@ -299,7 +299,8 @@ same `req`. The events of a task, and its failure, do not.
     something else wins; it is left out when your file says nothing.
   - `value` is `null` for a `provider` and `model` when none is set up, for `swarm.tokens` without a limit, and for
     `compaction.reserveTokens` when it goes by the window.
-  - `problems` lists what is wrong in the two files, as pure says on stderr when it starts. Keys and base URLs are never in the
+  - `problems` lists what is wrong in the two files, as pure says on stderr when it starts, and the values at which the next
+    pure would stop, such as a model whose provider has no key. Keys and base URLs are never in the
     reply; `providers` says which are set.
   - `mode` is where the TUI starts. `--rpc` starts in `ask` all the same, so that no file makes it run more unasked: a client
     that wants your default sends it with `set`. With `"source":"project"` it comes with the repository, which may say `auto`:
@@ -308,6 +309,8 @@ same `req`. The events of a task, and its failure, do not.
   fields stay, also those that pure does not know. Values are checked as in the file, and when one is refused, none is saved.
   - `null` removes a field, which puts its default back. `"repeatGuard":false` turns the guard off, `null` on again.
   - Another `provider` needs its `model` in the same message, or `"model":null` for the provider's default.
+  - What the next pure would stop at is refused, such as a `provider` without its endpoint, or an unknown `effort`.
+  - `shell` is the full path of a file that exists, or a name that is looked for on `PATH`.
   - A file that does not hold a JSON object is left as it is, and the reply is an `error`.
 - **`instructions`.** The [instruction files](instructions.md) as the next task will have them, in the order in which the model
   reads them:
@@ -323,7 +326,8 @@ same `req`. The events of a task, and its failure, do not.
   next turn.
   - `source` is `project`, `user`, or `path` for one from the `skills.paths` setting; `path` is the skill's directory.
   - `userInvocable`: a `prompt` that starts with `/skill:<name>` runs it. `modelInvocable`: the model may load it by itself.
-  - `loadable` is `false` when the conversation began without skills: the model can load them after a `reset`.
+  - `loadable` is `false` when the conversation began without a skill that the model may invoke. If one is there now, it can
+    load it after a `reset`.
   - `problems` says which files were skipped or have something that does not count, and why.
 - **`hooks`.** The [hooks](hooks.md), as `/hooks` lists them, each with all that an approval covers:
 
@@ -335,29 +339,33 @@ same `req`. The events of a task, and its failure, do not.
     `pending` (waits for approval) or `listed`.
   - `command` is a string or a list of strings. `matcher`, `shell`, `timeout`, `onFailure` and `name` are there when the hook
     has them.
+  - Your own hooks are listed with their whole commands too. A client that shows or keeps the list shows a key that is written
+    in one.
   - Only a project's hook has an `id` and its `scripts`: the files in the project that the command names. The id is the hash of
     the hook and of the content of these files.
 - **`approve_hooks`.** Approve the project's hooks with these ids, as `/hooks approve` does for all of them: they run from now on,
   and at later starts. **An approval lets a repository's program run as you**, so show the user the whole hook, and send only the
-  ids of what was shown. All are refused when one of the hooks or its scripts has changed since: ask for `hooks` again and show
-  them again.
+  ids of what was shown. All are refused when one of the hooks or its scripts has changed since. After a change of a script, ask for
+  `hooks` again and show them again; after a change of `.pure/config.json`, pure has to start again first, and the `error` says so.
+  Values come as the files have them, also with control characters and characters that show nothing or turn the direction of
+  the text: a client has to make those visible.
 - **`mcp`.** The [MCP servers](mcp.md):
 
   ```json
-  {"type":"mcp","servers":[{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast","DB_TOKEN":null},"autoApprove":"readOnly"}}]}
+  {"type":"mcp","servers":[{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly"}}]}
   ```
 
   - `state` is `connecting`, `ready`, `failed`, `disconnected` (its next call connects again), `pending` (waits for approval) or
-    `off`. `error` says why it is not connected.
+    `off`. `error` says why it is not connected;
+    marks such as `<args[1]>` or `<headers.Authorization>` stand in it for values of the declaration.
   - `tools` has the names that the server gives them; in calls they are `mcp__<server>__<tool>`.
   - `source` is `user` or `project`. Only a project's server has an `id`, the hash of its declaration, and the `declaration`:
-    what it runs and with what. In it, `null` stands for a value whose name looks like a credential, and `…@` and `?…` in a
-    `url` for a login and a query. `droppedEnv` names the variables that a project may not set; they do not count.
+    all of what it runs and with what, as the repository has it. `droppedEnv` names the variables that a project may not set; they do not count.
   - What is wrong in the files is said on stderr when pure starts.
 - **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
-  same holds as for `approve_hooks`; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
+  same holds as for `approve_hooks`, with `.mcp.json` as the file; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
   The reply comes when each has connected or failed, and other messages are read meanwhile.
-- **`reconnect_mcp`.** Connect one server again. The reply is `mcp` too, with the `error` when it failed; it is an `error` line for
+- **`reconnect_mcp`.** Connect one server again, at once also when it has just failed. The reply is `mcp` too, with the `error` when it failed; it is an `error` line for
   a server that is not there, is off or waits for approval.
 
 ### Output

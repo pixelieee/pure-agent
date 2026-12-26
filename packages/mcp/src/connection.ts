@@ -4,6 +4,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { ToolError } from "@pure-agent/core";
 import { type McpScope, type McpServerConfig, seconds } from "./config.js";
 import { serverEnv } from "./env.js";
+import { maskOf } from "./mask.js";
 import type { CallResult } from "./result.js";
 
 /** Where a server is: "disconnected" keeps its last tool list, and the next call reconnects. */
@@ -58,6 +59,9 @@ export class Connection {
   private pending?: Promise<void>;
   private closing?: Promise<void>;
   private stderr = "";
+  private stderrCut = false;
+  /** Takes the declaration's own values, which may be keys, out of a text. */
+  private readonly mask: (text: string, cut?: boolean) => string;
   private failures: number[] = [];
   private nextAttempt = 0;
   private streak = 0;
@@ -68,6 +72,7 @@ export class Connection {
     private readonly opts: ConnectionOptions,
   ) {
     this.state = config.enabled === false ? "disabled" : "connecting";
+    this.mask = maskOf(config);
   }
 
   get transport(): "stdio" | "http" {
@@ -78,10 +83,13 @@ export class Connection {
     return this.session?.client;
   }
 
-  /** Connect, or join the attempt in progress. Rejects with a message fit for the model. */
-  connect(): Promise<void> {
+  /**
+   * Connect, or join the attempt in progress. Rejects with a message fit for the model. After a failure it refuses for a
+   * while, except with `now`: the user asks for it, and may have mended the cause.
+   */
+  connect(now = false): Promise<void> {
     if (this.state === "disabled" || this.state === "closed") return Promise.reject(new ToolError(`The MCP server ${this.name} is ${this.state}.`));
-    this.pending ??= this.open().finally(() => {
+    this.pending ??= this.open(now).finally(() => {
       this.pending = undefined;
     });
     return this.pending;
@@ -91,7 +99,8 @@ export class Connection {
     if (this.state === "closed") throw new ToolError(`The MCP server ${this.name} is closed.`);
   }
 
-  private async open(): Promise<void> {
+  /** Throws while a server that failed is given time. */
+  private checkWait(): void {
     const now = Date.now();
     this.failures = this.failures.filter((t) => now - t < GUARD_MS);
     if (this.failures.length >= GUARD_FAILURES)
@@ -100,6 +109,10 @@ export class Connection {
       );
     if (now < this.nextAttempt)
       throw new ToolError(`The MCP server ${this.name} is unavailable (${this.error}); retrying in ${Math.ceil((this.nextAttempt - now) / 1000)} s.`);
+  }
+
+  private async open(now: boolean): Promise<void> {
+    if (!now) this.checkWait();
     this.set("connecting");
     const c = this.config;
     const first: Mode =
@@ -127,8 +140,8 @@ export class Connection {
       this.ensureOpen();
       this.failures.push(Date.now());
       this.nextAttempt = Date.now() + Math.min(BACKOFF_MS[1], BACKOFF_MS[0] * 2 ** this.streak++);
-      const tail = this.stderr.trim().split("\n").slice(-3).join(" | ");
-      this.error = `${message(err)}${tail ? ` (stderr: ${tail})` : ""}`;
+      const tail = this.mask(this.stderr, this.stderrCut).trim().split("\n").slice(-3).join(" | ");
+      this.error = `${this.mask(message(err))}${tail ? ` (stderr: ${tail})` : ""}`;
       // Keep the last good tool list: the server may come back.
       this.set(this.tools.length ? "disconnected" : "failed");
       throw new ToolError(`The MCP server ${this.name} is unavailable: ${this.error}`);
@@ -167,8 +180,11 @@ export class Connection {
       this.dropped = dropped;
       const stdio = new StdioClientTransport({ command: c.command!, args: c.args ?? [], env, cwd: c.cwd ?? this.opts.cwd, stderr: "pipe" });
       this.stderr = "";
+      this.stderrCut = false;
       stdio.stderr?.on("data", (d: Buffer) => {
-        this.stderr = (this.stderr + d.toString("utf8")).slice(-STDERR_TAIL);
+        const text = this.stderr + d.toString("utf8");
+        this.stderrCut ||= text.length > STDERR_TAIL;
+        this.stderr = text.slice(-STDERR_TAIL);
       });
       transport = stdio;
     }
@@ -194,7 +210,7 @@ export class Connection {
         throw new ToolError(`The MCP server ${this.name} did not answer within ${callMs / 1000} s; the call was cancelled.`);
       if (err instanceof SdkError && (err.code === SdkErrorCode.ConnectionClosed || err.code === SdkErrorCode.NotConnected))
         throw new ToolError(`The MCP server ${this.name} disconnected during the call; it may or may not have run. Check before calling it again.`);
-      throw new ToolError(`The MCP server ${this.name} returned an error: ${message(err)}`);
+      throw new ToolError(`The MCP server ${this.name} returned an error: ${this.mask(message(err))}`);
     }
   }
 
