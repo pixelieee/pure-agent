@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Added
 
+- `alwaysOf`: what "always" covers for a call that asks, or undefined when only a one-time yes is possible.
+- `commandPrefix` takes a command with an option right after the program (`git -C dir status`) only as written.
 - `ApprovalPrompt` takes `from`: who asks, shown beside the question. The cards of calls with a `name` and a `task`, or a
   `to` and a `message`, show the name first.
 - `ModelChoice.group`: the heading over a provider's models in the model picker.
@@ -16,6 +18,15 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Changed
 
+- `ApprovalPrompt` shows the whole command, change or input: long lines wrap, with a mark on each row that goes on. What is too
+  long for the screen shows its start and, but for a change, its end, and how many lines are hidden. Its rows fit in a
+  terminal that draws the characters of a cluster one by one, or has older tables of widths. It names the file that a path
+  with `..` comes to, and writes out characters that show nothing.
+- `diffView` takes `whole`, to wrap long lines instead of cutting them; `highlight` takes `plainComments`.
+- A wrapped row opens again only the styles that are still on: a long line with many colours took much time and memory.
+- A number keeps its colour together with the marks that follow it (`1️⃣`), and a diff that changes one emoji into another
+  no longer cuts them in two.
+- `Transcript.hunksOf(name, input)`, the change that an edit or a write makes, takes the place of `hunks(id)`.
 - `ModelPicker` still filters on multiple words but no longer offers them as a free-text model id (#227).
 - `editHunks` shows an edit call's several replacements together, numbered by the file's lines; the old flat form
   still shows.

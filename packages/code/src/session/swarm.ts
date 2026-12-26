@@ -74,6 +74,8 @@ type Saved = Omit<WorkerInfo, "doing">;
 
 interface Worker extends WorkerInfo {
   failures: number;
+  /** Stands before the ids of its calls here: two workers', and two tasks', can be the same. */
+  prefix: string;
   process?: WorkerProcess;
   /** Turns and tokens of the task it is on. */
   now: { turns: number; usage: Usage };
@@ -100,6 +102,9 @@ function lastOf(unread: readonly WorkerMessage[]): string {
   const [user, lead] = [unread.some((m) => m.byUser), unread.some((m) => !m.byUser)];
   return [...(lead ? ["your last message"] : []), ...(user ? ["the user's last message to it"] : [])].join(" and ");
 }
+
+/** The tasks that workers were given in this process, over all swarms. */
+let tasks = 0;
 
 export class Swarm implements Background {
   private readonly workers = new Map<string, Worker>();
@@ -206,6 +211,7 @@ export class Swarm implements Background {
       turns: 0,
       usage: zero(),
       failures: 0,
+      prefix: "",
       now: { turns: 0, usage: zero() },
       asked: new Set(),
     };
@@ -302,7 +308,7 @@ export class Swarm implements Background {
     ctx.attach((input) => {
       if (input.type !== "approve") return;
       for (const w of this.workers.values())
-        if (w.asked.delete(input.id)) w.process?.approve(input.id.slice(w.name.length + 1), input.allow === true, input.reason);
+        if (w.asked.delete(input.id)) w.process?.approve(input.id.slice(w.prefix.length), input.allow === true, input.reason);
     });
   }
 
@@ -325,6 +331,7 @@ export class Swarm implements Background {
     if (role.prompt) fs.writeFileSync((prompt = this.file(w.name, "prompt.md")), role.prompt, { mode: 0o600 });
     const process = startWorker({ ...this.o.launch(role, this.file(w.name, "jsonl"), prompt), task, onEvent: (env) => this.event(w, env) });
     w.process = process;
+    w.prefix = `${w.name}#${++tasks}#`;
     w.state = "working";
     w.stopping = false;
     w.byUser = false;
@@ -338,9 +345,8 @@ export class Swarm implements Background {
   }
 
   private event(w: Worker, env: Envelope): void {
-    // Two workers' calls can have the same id, so each carries its worker's name here.
     let e = env.event;
-    if ("id" in e && typeof e.id === "string") e = { ...e, id: `${w.name}:${e.id}` };
+    if ("id" in e && typeof e.id === "string") e = { ...e, id: w.prefix + e.id };
     if (e.type === "tool_call") w.doing = e.name;
     if (e.type === "model_response") {
       const u = e.message.usage;
@@ -359,7 +365,7 @@ export class Swarm implements Background {
 
   /** A worker's write or command: the session's own rules first, then the user. */
   private async decide(w: Worker, e: Extract<Envelope["event"], { type: "approval_request" }>, below: string): Promise<void> {
-    const id = e.id.slice(w.name.length + 1);
+    const id = e.id.slice(w.prefix.length);
     const process = w.process;
     // A question on screen goes when the worker does: its answer would allow nothing, or something else.
     const signal = AbortSignal.any([this.lead!.signal, w.gone!.signal]);
@@ -472,6 +478,7 @@ export class Swarm implements Background {
           turns: Number(s.turns) || 0,
           usage,
           failures: 0,
+          prefix: "",
           now: { turns: 0, usage: zero() },
           asked: new Set(),
         });
