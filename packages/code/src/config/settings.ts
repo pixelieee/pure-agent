@@ -47,6 +47,11 @@ export interface PureConfig {
    * together in a conversation (input not read from the cache, and output; default no limit). User file only.
    */
   swarm?: { workers?: number; tokens?: number };
+  /**
+   * The model (`provider/model`) and the effort of built-in agents and of the user's own, by name; they go before the
+   * agent's file (session/agents.ts). What they say is checked when the agent is used. User file only.
+   */
+  agents?: Record<string, { model?: string; effort?: string }>;
   /** Compaction: `auto` (default true) compacts before a request past the window less `reserveTokens`. */
   compaction?: { auto?: boolean; reserveTokens?: number };
 }
@@ -114,6 +119,11 @@ const FIELDS: { [K in keyof PureConfig]-?: (v: unknown) => boolean } = {
           ? Number.isInteger(x) && (x as number) >= 1
           : false,
     ),
+  agents: (v) =>
+    isObject(v) &&
+    Object.values(v).every(
+      (a) => isObject(a) && Object.entries(a).every(([k, x]) => (k === "model" || k === "effort") && typeof x === "string" && /^\S+$/.test(x)),
+    ),
   compaction: (v) =>
     isObject(v) &&
     Object.entries(v).every(([k, x]) =>
@@ -177,8 +187,8 @@ export function readConfigs(home: string, cwd: string, warn: (msg: string) => vo
   const same = path.resolve(projectConfigFile(cwd)) === path.resolve(userConfigFile(home));
   const project = same ? {} : readConfig(projectConfigFile(cwd), warn);
   // A project's file can't point the user's keys elsewhere, lift the protection of its own config, or pick
-  // the program every command runs through, or spend more of the user's tokens at once.
-  for (const key of ["providers", "protectedPaths", "shell", "swarm"] as const)
+  // the program every command runs through, or spend more of the user's tokens at once, or with another model.
+  for (const key of ["providers", "protectedPaths", "shell", "swarm", "agents"] as const)
     if (project[key]) {
       warn(`${projectConfigFile(cwd)}: "${key}" is only read from ${userConfigFile(home)}, ignored`);
       delete project[key];

@@ -36,8 +36,16 @@ file is skipped with a warning, rather than run without it. A name that is taken
 
 `model` and `effort` hold for a [swarm's](#swarm-mode) worker with this role too. An agent whose model can't be used (its
 provider is not there, or has no key) is not started on another one: the call is an error that names the agent and says why.
+For the built-in agents, and for your own without touching their files, the same goes into `agents` in
+[`~/.pure/config.json`](configuration.md), by name; it wins over the file:
+
+```json
+{ "agents": { "explore": { "model": "openai/gpt-6.3-astra", "effort": "low" }, "general": { "effort": "medium" } } }
+```
+
 In a project's `.agents/agents/` both keys are ignored with a warning, and the agent runs on the main agent's model: a
-repository does not choose which provider gets your work, or what it costs.
+repository does not choose which provider gets your work, or what it costs. `agents` in a project's `.pure/config.json` is
+ignored too, and yours says nothing about a project's agent: when it has the name of one of yours, a warning says so.
 
 ## Limits
 

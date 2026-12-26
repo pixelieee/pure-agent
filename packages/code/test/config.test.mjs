@@ -88,6 +88,21 @@ describe("config files", () => {
     assert.match(warnings.at(-1), /bad value for "shell"/);
   });
 
+  test("the agents' models are read from the user file only", () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const agents = { explore: { model: "openai/small", effort: "low" }, general: {} };
+    write(userConfigFile(home), { agents });
+    write(path.join(cwd, ".pure", "config.json"), { agents: { explore: { model: "openai/big" } } });
+    const warnings = [];
+    assert.deepEqual(loadConfig(home, cwd, (w) => warnings.push(w)).agents, agents);
+    assert.match(warnings.join("\n"), /"agents" is only read from/);
+    for (const bad of [[], { explore: "openai/small" }, { explore: { model: 1 } }, { explore: { tools: "read" } }, { explore: { model: "a b" } }]) {
+      write(userConfigFile(home), { agents: bad });
+      assert.equal(loadConfig(home, tmp(), (w) => warnings.push(w)).agents, undefined, JSON.stringify(bad));
+      assert.match(warnings.at(-1), /bad value for "agents"/);
+    }
+  });
+
   test("providers are checked, and read from the user file only", () => {
     const home = tmp();
     const cwd = tmp();

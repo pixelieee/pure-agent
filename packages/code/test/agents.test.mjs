@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { Agent, coreTools } from "@pure-agent/core";
-import { agentTool, BUILTIN_AGENTS, loadAgents } from "../dist/session/agents.js";
+import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings } from "../dist/session/agents.js";
 import { agentModel } from "../dist/session/agent-model.js";
 import { api, baseURL, jsonRun } from "./cli-harness.mjs";
 import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
@@ -105,6 +105,20 @@ describe("an agent's own model", () => {
     assert.throws(() => of({ model: "anthropic/m" }), /The agent scout can't use .*no credentials for anthropic/);
   });
 
+  test("the setting goes before the file, and says nothing of a project's agent", () => {
+    const defs = [
+      { name: "explore", source: "builtin" },
+      { name: "mine", source: "user", model: "local/a", effort: "low" },
+      { name: "theirs", source: "project", file: "x/theirs.md" },
+    ];
+    const r = withSettings(defs, { explore: { effort: "max" }, mine: { model: "local/b" }, theirs: { model: "local/c" }, gone: {} });
+    assert.deepEqual(r.agents, [{ ...defs[0], effort: "max" }, { ...defs[1], model: "local/b" }, defs[2]]);
+    assert.match(
+      r.diagnostics.join("\n"),
+      /for theirs doesn't count here: this project has its own theirs \(x\/theirs\.md\)\n.* has gone, and there is no agent/,
+    );
+  });
+
   test("a sub-agent and a swarm's worker are run on it; the session's own agent is not", async () => {
     const home = tmp();
     fs.mkdirSync(path.join(home, "agents"));
@@ -113,10 +127,8 @@ describe("an agent's own model", () => {
     agent("scout", "second/m-2");
     agent("lost", "nokey/m-3");
     const second = { api: "anthropic", baseURL };
-    fs.writeFileSync(
-      path.join(home, "config.json"),
-      JSON.stringify({ providers: { second, nokey: { ...second, keyEnv: "PURE_TEST_NO_SUCH_KEY" } } }),
-    );
+    const settings = { providers: { second, nokey: { ...second, keyEnv: "PURE_TEST_NO_SUCH_KEY" } }, agents: { scout: { model: "second/m-3" } } };
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify(settings));
     for (const swarm of [false, true]) {
       const asked = [];
       const call = (id, who) => ({
@@ -130,7 +142,7 @@ describe("an agent's own model", () => {
       const r = await jsonRun(["-m", "claude-main", "-C", tmp(), ...(swarm ? ["--swarm"] : []), "go"], { PURE_HOME: home });
       assert.equal(r.code, 0, r.stderr);
       const models = (own) => [...new Set(asked.filter(([is]) => is === own).map(([, model]) => model))];
-      assert.deepEqual([models(true), models(false)], [["m-2"], ["claude-main"]]);
+      assert.deepEqual([models(true), models(false)], [["m-3"], ["claude-main"]]);
       const results = r.output.flatMap((l) => (l.event?.type === "tool_result" && l.agent === "agent" ? [l.event] : []));
       assert.match(results[1].output, /The agent lost can't use its model nokey\/m-3: the nokey provider needs PURE_TEST_NO_SUCH_KEY/);
       assert.equal(results[1].isError, true);

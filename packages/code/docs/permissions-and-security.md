@@ -106,7 +106,8 @@ the mode cannot change while a call waits: every key goes to the approval prompt
 repository. It can only make `mode` stricter than yours, in the order `plan`, `ask`, `accept-edits`, `auto`; another value
 is ignored, with a warning when pure starts. An `--rpc` client learns from
 [`settings`](json-and-rpc.md#requests) whether the mode is yours or the repository's. A project file cannot set
-`providers`, `protectedPaths`, `shell`, `swarm`, `--allow`, `--pass-env` or keys. Its hooks run only after you approve them; see [Hooks](hooks.md).
+`providers`, `protectedPaths`, `shell`, `swarm`, `agents`, `--allow`, `--pass-env` or keys, and its
+[agent files](subagents.md#agents) no model. Its hooks run only after you approve them; see [Hooks](hooks.md).
 
 ## What is confined
 

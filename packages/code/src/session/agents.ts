@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { EFFORT_LEVELS, type Effort } from "@pure-agent/ai";
 import { toolsByName, ToolError, type Agent, type Tool, type ToolContext } from "@pure-agent/core";
+import type { PureConfig } from "../config/settings.js";
 import { decodeText, parseFrontmatter } from "../config/skills.js";
 import { AGENT_MODEL, type AgentModel } from "./agent-model.js";
 
@@ -22,6 +23,7 @@ export interface AgentDef {
   model?: string;
   /** One of EFFORT_LEVELS; undefined: the session's. Never from a project's file. */
   effort?: string;
+  /** Where it comes from; a project's comes with the repository. */
   source: "builtin" | "project" | "user";
   file?: string;
   /** Leave out the project's instruction files and skills (explore: it only reads). */
@@ -142,6 +144,25 @@ export function loadAgents(o: { cwd: string; home: string; userHome?: string }):
     }
   }
   return { agents, diagnostics };
+}
+
+/**
+ * These agents with what the user's `agents` setting says of them, which goes before their files. Only for built-in agents
+ * and the user's own: a project may have one of the same name, and that is not the one that the user chose a model for.
+ */
+export function withSettings(
+  agents: readonly AgentDef[],
+  settings: NonNullable<PureConfig["agents"]> = {},
+): { agents: AgentDef[]; diagnostics: string[] } {
+  const diagnostics: string[] = [];
+  for (const name of Object.keys(settings)) {
+    const agent = agents.find((a) => a.name === name);
+    if (!agent) diagnostics.push(`the "agents" setting has ${name}, and there is no agent of that name`);
+    else if (agent.source === "project")
+      diagnostics.push(`the "agents" setting for ${name} doesn't count here: this project has its own ${name} (${agent.file})`);
+  }
+  const own = (a: AgentDef) => (a.source !== "project" && Object.hasOwn(settings, a.name) ? { ...a, ...settings[a.name] } : a);
+  return { agents: agents.map(own), diagnostics };
 }
 
 /**
