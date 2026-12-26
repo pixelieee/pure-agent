@@ -132,6 +132,66 @@ describe("session store", () => {
     assert.equal(b.save("abc12345", start, "openai/m", 1), true);
   });
 
+  test("a save by another pure while this one writes is not overwritten", () => {
+    const home = tmp();
+    const start = [user("start"), answer("ok"), done];
+    new SessionStore(home, home).save("abc12345", start, "openai/m", 1);
+    const logB = [...start, user("from B"), answer("ok"), done];
+    /** Have `a` save `log`, and another pure save logB between its check and the moment its file takes its place. */
+    const saveWhileBSaves = (log) => {
+      const [a, b] = [new SessionStore(home, home), new SessionStore(home, home)];
+      a.load("abc12345");
+      b.load("abc12345");
+      const realOpen = fs.openSync;
+      let bSaved;
+      fs.openSync = function (file, ...rest) {
+        if (String(file).endsWith(".tmp")) {
+          fs.openSync = realOpen;
+          bSaved = b.save("abc12345", logB, "openai/m", 1);
+        }
+        return realOpen.call(this, file, ...rest);
+      };
+      try {
+        return { a: a.save("abc12345", log, "openai/m", 1), b: bSaved };
+      } finally {
+        fs.openSync = realOpen;
+      }
+    };
+    assert.deepEqual(saveWhileBSaves([...start, user("from A"), answer("ok"), done]), { a: false, b: true });
+    const store = new SessionStore(home, home);
+    assert.deepEqual(
+      store
+        .load("abc12345")
+        .filter((e) => e.type === "user")
+        .map((e) => e.content),
+      ["start", "from B"],
+    );
+    assert.deepEqual(fs.readdirSync(store.dir).sort(), ["abc12345.jsonl", "abc12345.meta.json"], "nothing is left behind");
+  });
+
+  test("a save with nothing new needs no new session when another pure saves meanwhile", () => {
+    const home = tmp();
+    const start = [user("start"), answer("ok"), done];
+    new SessionStore(home, home).save("abc12345", start, "openai/m", 1);
+    const [a, b] = [new SessionStore(home, home), new SessionStore(home, home)];
+    a.load("abc12345");
+    b.load("abc12345");
+    const realOpen = fs.openSync;
+    fs.openSync = function (file, ...rest) {
+      if (String(file).endsWith(".tmp")) {
+        fs.openSync = realOpen;
+        b.save("abc12345", [...start, user("from B")], "openai/m", 1);
+      }
+      return realOpen.call(this, file, ...rest);
+    };
+    try {
+      assert.equal(a.save("abc12345", start, "openai/m", 1), true);
+    } finally {
+      fs.openSync = realOpen;
+    }
+    assert.equal(new SessionStore(home, home).load("abc12345").length, 4, "what the other one saved is kept");
+  });
+
   test("project folders and ids", () => {
     assert.notEqual(projectDir("/h", "/a/app"), projectDir("/h", "/b/app"));
     assert.match(path.basename(projectDir("/h", "/a/my app")), /^my-app-[0-9a-f]{8}$/);

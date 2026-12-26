@@ -6,6 +6,7 @@ import https from "node:https";
 import { Readable, type Duplex } from "node:stream";
 import tls from "node:tls";
 import type { SampleContext } from "../provider.js";
+import { wellFormed } from "../well-formed.js";
 import { ContextOverflowError, ProviderError, overflowOf } from "./errors.js";
 import { redactKey } from "./redact.js";
 
@@ -365,7 +366,7 @@ export async function send(
     let wait: number | undefined;
     const before = { retries: attempt - 1, timeouts: failures.timeout };
     try {
-      const body = init.body === undefined ? undefined : JSON.stringify(init.body);
+      const body = init.body === undefined ? undefined : JSON.stringify(wellFormed(init.body));
       res = await request(url, { method: init.method ?? "POST", headers, body }, ctx.signal, opts.connectTimeoutMs ?? 30_000, idleTimeout(opts));
     } catch (err) {
       if (ctx.signal.aborted) throw err;

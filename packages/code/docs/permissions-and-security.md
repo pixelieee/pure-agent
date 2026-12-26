@@ -82,7 +82,7 @@ The TUI's starting mode is:
 1. `yolo` with `--yolo`;
 2. `auto` with `--yes`, or with `--allow` covering both `write` and `exec`;
 3. `accept-edits` with `--allow write`;
-4. else the `mode` setting from the settings files;
+4. else the `mode` setting: yours, or the project's when that one is stricter;
 5. else `ask`.
 
 `yolo` is in the Shift+Tab cycle only when pure started with `--yolo`, and a settings file can't choose it.
@@ -103,10 +103,10 @@ the mode cannot change while a call waits: every key goes to the approval prompt
 ### Settings from a repository
 
 `.pure/config.json` in the working directory is read like your own settings, and it comes with the
-repository. It can set `mode`, including `auto`. Before you run pure in a repository you do not trust,
-check that file, and check the mode on the status line when the session starts. An `--rpc` client learns from
+repository. It can only make `mode` stricter than yours, in the order `plan`, `ask`, `accept-edits`, `auto`; another value
+is ignored, with a warning when pure starts. An `--rpc` client learns from
 [`settings`](json-and-rpc.md#requests) whether the mode is yours or the repository's. A project file cannot set
-`--allow`, `--pass-env` or keys. Its hooks run only after you approve them; see [Hooks](hooks.md).
+`providers`, `protectedPaths`, `shell`, `swarm`, `--allow`, `--pass-env` or keys. Its hooks run only after you approve them; see [Hooks](hooks.md).
 
 ## What is confined
 
@@ -166,7 +166,7 @@ Removed, matched without regard to case:
 | Ends in `PASSWORD` | `DB_PASSWORD`, `PGPASSWORD` |
 | Starts with `ANTHROPIC_` or `OPENAI_` | `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` |
 
-Kept: everything else, for example `MAX_TOKENS`, `TOKENIZERS_PARALLELISM`, `OPENAI_BASE_URL` and
+Kept: everything else, for example `MAX_TOKENS`, `TOKENIZERS_PARALLELISM` and
 `GOOGLE_APPLICATION_CREDENTIALS` (a file path; the key file itself stays readable).
 
 To let commands see some of them, name them:
