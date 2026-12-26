@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `plan` mode runs commands that surely only read files in the working directory, such as `ls`, `grep` and `find`, so that a
+  plan can be made from what is there.
 - `--rpc` clients can compact the conversation, as `/compact` does: `compact`, with an optional `focus`.
 - `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own
   beside it, and `save_settings` changes single fields of `~/.pure/config.json`. It takes only values that pure starts with.

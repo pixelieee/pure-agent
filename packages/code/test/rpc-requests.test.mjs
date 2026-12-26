@@ -297,9 +297,12 @@ describe("--rpc requests", () => {
     assert.doesNotMatch(JSON.stringify(bodies), /Plan mode is on/);
 
     await c.ask({ type: "set", mode: "plan" });
-    for (const tool of [write, shell, hook]) {
+    const reads = await call({ name: "shell", input: { command: "cat a.txt" } });
+    assert.deepEqual([reads.asked, reads.result.isError], [false, false], "a command that only reads");
+    for (const tool of [write, { name: "shell", input: { command: "mkdir b" } }, hook]) {
       const { asked, result } = await call(tool);
-      assert.deepEqual([asked, result.isError, result.output], [false, true, "plan mode: propose the change instead"]);
+      assert.deepEqual([asked, result.isError], [false, true]);
+      assert.match(result.output, /^plan mode: propose the change instead/);
     }
     assert.match(JSON.stringify(bodies.at(-1).messages), /Plan mode is on/);
     await c.close();

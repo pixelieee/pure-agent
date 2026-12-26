@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Added
 
+- `onlyReads(command, bash)`: whether a shell command surely only reads files in the working directory.
 - `exact`: text that the user decides about, with every character in sight.
 - `alwaysOf`: what "always" covers for a call that asks, or undefined when only a one-time yes is possible.
 - `commandRules`, `rulesAllow`: the "always" rules for shell commands, one for each command of a bash chain, with other

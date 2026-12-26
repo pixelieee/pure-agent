@@ -39,7 +39,15 @@ describe("approvals", () => {
     assert.deepEqual(after("accept-edits"), [[yes("w")], ["s", "p"]]);
     assert.deepEqual(after("auto"), [[yes("s"), yes("w")], ["p"]]);
     const deny = (id) => ({ type: "approve", id, allow: false, reason: "plan mode: propose the change instead" });
-    assert.deepEqual(after("plan"), [[deny("s"), deny("w"), deny("p")], []]);
+    assert.deepEqual(after("plan"), [[yes("s"), deny("w"), deny("p")], []]);
+  });
+
+  test("plan mode runs a command that only reads; not another, one that a hook asks about, or another tool's", () => {
+    const { a } = setup([], { mode: "plan" });
+    assert.equal(gate(a, shell("1", "grep -rn x src | head -5")), true);
+    assert.match(gate(a, shell("2", "npm test")).deny, /^plan mode: propose the change instead \(only commands known to just read/);
+    assert.equal(typeof gate(a, shell("3", "cat .git/config", { reason: "a hook" })), "object");
+    assert.equal(typeof gate(a, { ...fetch("4"), input: { command: "ls" } }), "object");
   });
 
   test("always, a command: its prefix from then on, for the calls that wait too, whoever made them", () => {

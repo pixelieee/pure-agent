@@ -89,6 +89,7 @@ node packages/tui/examples/pickers.mjs     # model, effort and session pickers
 | `Editor`, `History`, `loadHistory`, `appendHistory` | The multi-line input box: readline keys, history, paste chips, shell mode |
 | `Completer`, `repoFiles`, `gitignore` | The slash-command menu and the `@` file list |
 | `ApprovalPrompt`, `alwaysOf`, `commandRules`, `rulesAllow` | The approval prompt and its "always" rules |
+| `onlyReads` | Whether a shell command surely only reads files in the working directory |
 | `exact` | Text that the user decides about, with every character in sight |
 | `Picker`, `ModelPicker`, `EffortPicker`, `sessionPicker`, `ListState`, `renderList`, `fuzzy` | Pickers and lists with fuzzy filtering |
 

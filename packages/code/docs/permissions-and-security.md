@@ -69,13 +69,20 @@ sets one of the first four with [`set`](json-and-rpc.md#requests).
 |---|---|---|
 | `ask` | Ask | Ask |
 | `accept-edits` | Run | Ask |
-| `plan` | Denied | Denied |
+| `plan` | Denied | Those that only read run, others are denied |
 | `auto` | Run | Run |
 | `yolo` | Run, protected paths too | Run |
 
 In `plan` mode pure adds a note to each prompt asking the model to investigate and propose a plan, and
 denies edits and commands with the reason "plan mode: propose the change instead". `--allow` still
 applies in plan mode, because it is checked first.
+
+A command runs in `plan` mode when pure can tell that it only reads files in the working directory: each command in it is
+`cat`, `cut`, `diff`, `echo`, `find`, `grep`, `head`, `ls`, `pwd`, `rg`, `sed -n` with line numbers, `sort`, `tail`, `tr`,
+`uniq` or `wc`, with options that neither write nor run anything. They may be chained and piped into each other. Any other
+program, a redirection (also `2>/dev/null`), a path outside the working directory, a variable or a subshell is denied, and so
+is `git`: a repository's configuration can name programs for it to run. Outside bash only a single command of plain words is
+understood. A command that a hook asks about is denied.
 
 The TUI's starting mode is:
 

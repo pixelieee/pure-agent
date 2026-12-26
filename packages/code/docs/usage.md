@@ -213,11 +213,11 @@ the mode; every mode but `ask` is drawn as a coloured pill.
 |---|---|---|---|
 | `ask` | Run | Ask | Ask |
 | `accept-edits` | Run | Run | Ask |
-| `plan` | Run | Denied | Denied |
+| `plan` | Run | Denied | Those that only read run, others are denied |
 | `auto` | Run | Run | Run |
 
 In `plan` mode pure tells the model to investigate and propose a plan, and denies edits and commands
-with the reason "plan mode: propose the change instead". See
+with the reason "plan mode: propose the change instead". Commands such as `ls`, `grep` and `find` run, on files in the working directory. See
 [Permissions and security](permissions-and-security.md) for how the starting mode is chosen.
 
 ## While a task runs

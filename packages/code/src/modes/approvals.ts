@@ -1,7 +1,7 @@
 // The approvals of one front end: its permission mode, the "always" rules the user has given it, and the calls that wait
 // for an answer. The TUI and --rpc both decide by this, for the agent's own calls, its sub-agents' and its workers'.
 import type { Envelope, Input, Permission, ToolCall } from "@pure-agent/core";
-import { type Always, alwaysOf, type ApprovalAnswer, type CommandRule, commandRules, type Mode, rulesAllow } from "@pure-agent/tui";
+import { type Always, alwaysOf, type ApprovalAnswer, type CommandRule, commandRules, type Mode, onlyReads, rulesAllow } from "@pure-agent/tui";
 import { decide } from "./permission-mode.js";
 
 /** A call that waits for the user. */
@@ -60,10 +60,10 @@ export class Approvals {
    * where the mode would ask. No rule covers a call that a hook asks about (`hookAsk`).
    */
   gate(permission: Permission, call: Pick<ToolCall, "name" | "input">, hookAsk?: string): ReturnType<typeof decide> {
-    const decision = decide(this.#mode, permission, hookAsk);
+    const command = commandOf(call);
+    const decision = decide(this.#mode, permission, hookAsk, command !== undefined && onlyReads(command, this.bash));
     if (decision !== "ask" || hookAsk) return decision;
     if (this.tools.has(call.name)) return true;
-    const command = commandOf(call);
     return command !== undefined && rulesAllow(this.rules, command, this.bash) ? true : "ask";
   }
 
