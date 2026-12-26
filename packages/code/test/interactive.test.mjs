@@ -371,7 +371,8 @@ describe("cli interactive", () => {
     await t.type("n");
     await t.type("use npm");
     await t.type("\r");
-    assert.deepEqual(run.sent, [{ type: "approve", id: "t1", allow: false, reason: "use npm" }]);
+    const reason = "The user refused this call, so it did not run. Their reason: use npm";
+    assert.deepEqual(run.sent, [{ type: "approve", id: "t1", allow: false, reason }]);
     await t.type(ESC);
     await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
     assert.deepEqual(run.sent.at(-1), { type: "interrupt" });
