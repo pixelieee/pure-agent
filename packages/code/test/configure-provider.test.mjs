@@ -286,7 +286,7 @@ describe("saving a provider whose key was typed for the session only", () => {
   });
 });
 
-describe("avoiding credentials.json and *_BASE_URL collisions", () => {
+describe("avoiding credentials.json and *_BASE_URL collisions (#244)", () => {
   test("does not reuse or overwrite an unloaded saved key pair in credentials.json", () => {
     const saved = { RELAY_BASE_URL: "https://saved.test/v1", RELAY_API_KEY: "saved-key" };
     const t = setup({ env: { RELAY_BASE_URL: "https://shell.test/v1" }, saved });
@@ -381,6 +381,12 @@ describe("avoiding credentials.json and *_BASE_URL collisions", () => {
     );
     assert.equal(t.providers.other, undefined);
     assert.equal(t.env.OTHER_API_KEY, undefined);
+
+    // A saved URL without a key is never loaded: only the file shows that the name is taken.
+    const orphan = setup({ saved: { RELAY_BASE_URL: "https://old.test/v1" } });
+    orphan.add("relay", { key: "session-key", save: false });
+    assert.equal(orphan.providers.relay.keyEnv, "RELAY_2_API_KEY");
+    assert.deepEqual(orphan.file(), { RELAY_BASE_URL: "https://old.test/v1" });
 
     const valid = setup({ saved: { RELAY_BASE_URL: "https://saved.test/v1", RELAY_API_KEY: "saved-key" } });
     valid.add("relay", { key: "session-key", save: false });
