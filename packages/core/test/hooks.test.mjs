@@ -498,6 +498,23 @@ describe("an interrupted run", () => {
     assert.deepEqual(client.requests[0].messages, [{ role: "user", content: [text("two"), noticeBlock("repo facts", "hook")] }]);
   });
 
+  test("continueWith() knows whether SessionStart ran; a fork starts its own session", async () => {
+    const sources = [];
+    const hooks = [{ event: "SessionStart", run: (i) => void sources.push(i.source) }];
+    const agent = new Agent({ client: fakeClient(() => ({ content: [text("ok")] })), tools: [], hooks, system: "s" });
+    const ctrl = new AbortController();
+    ctrl.abort();
+    await agent.run("one", { signal: ctrl.signal });
+    const next = agent.continueWith();
+    await next.run("two");
+    assert.deepEqual(sources, ["startup"]);
+    await next.continueWith().run("three");
+    assert.deepEqual(sources, ["startup"]);
+    await next.fork().run("four");
+    await next.fork({ log: next.log }).run("five");
+    assert.deepEqual(sources, ["startup", "startup", "resume"]);
+  });
+
   // A hook in the shell, whose child writes its pid to a file and stays.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pure-hooks-"));
   after(() => {

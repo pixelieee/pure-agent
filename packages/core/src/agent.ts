@@ -652,10 +652,13 @@ export class Agent {
   /**
    * The same conversation on a new configuration (another model, effort or set of tools), for the next task: a
    * fork with this agent's log, output schema and background work that takes over the notices waiting for the next turn.
+   * A session that has started here does not start again there: no SessionStart hook runs, new ones included.
    */
   continueWith(overrides: AgentOptions = {}): Agent {
     const next = this.fork({ log: this.entries, output: this.options.output, background: this.options.background, ...overrides });
     next.notices.push(...this.notices.splice(0));
+    next.started = this.started;
+    next.resumed = this.resumed;
     return next;
   }
 
