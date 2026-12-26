@@ -402,7 +402,7 @@ same `req`. The events of a task, and its failure, do not.
 - **`save_mcp`.** Add a server to `~/.pure/mcp.json`, or change the one with this `name`. The reply is as for `reload_mcp`.
   - `server` has the fields to change, as in the [file](mcp.md#fields): one that it does not name stays as it is, and
     `null` removes one. `env`, `headers` and `timeouts` are changed by name in the same way, so a client needs no value that it was
-    not shown: `{"env":{"API_KEY":"new","OLD":null}}`.
+    not shown: `{"env":{"API_KEY":"new","OLD":null}}`. A value may name a variable, as in the file: `"${API_KEY}"`.
   - `{"enabled":false}` turns a server off: it closes, and its tools go. `{"enabled":null}` turns it on.
   - `version` is that of the `mcp` line that the client goes by, `null` when there was no file. If the file has another one by
     now, nothing is saved, and the `error` says so: send `reload_mcp`, and show the servers again. Without a `version` the change
