@@ -43,6 +43,9 @@ For the built-in agents, and for your own without touching their files, the same
 { "agents": { "explore": { "model": "openai/gpt-6.3-astra", "effort": "low" }, "general": { "effort": "medium" } } }
 ```
 
+A client of `--rpc` can [show and change](json-and-rpc.md#requests) all of this: `agents`, `set_agent`, `save_agent` and
+`remove_agent`.
+
 In a project's `.agents/agents/` both keys are ignored with a warning, and the agent runs on the main agent's model: a
 repository does not choose which provider gets your work, or what it costs. `agents` in a project's `.pure/config.json` is
 ignored too, and yours says nothing about a project's agent: when it has the name of one of yours, a warning says so.

@@ -30,6 +30,7 @@ import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
 import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
 import { loadSkills } from "./config/skills.js";
 import { agentModel } from "./session/agent-model.js";
+import { AgentSet } from "./session/agent-set.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } from "./session/agents.js";
 import { safe } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
@@ -261,13 +262,19 @@ if (skills.diagnostics.length)
   );
 
 // Sub-agents: the agent tool, unless --tools chose the tools or the preset is core. Built-ins, then .agents/agents/*.md files.
+const agents = new AgentSet(
+  () => {
+    const files = loadAgents({ cwd: projectDir, home: pureHome() });
+    const { agents, diagnostics } = withSettings([...BUILTIN_AGENTS, ...files.agents], loadConfig(pureHome(), projectDir).agents);
+    return { agents, diagnostics: [...files.diagnostics, ...diagnostics] };
+  },
+  (def) => agentModel(def, session, { anthropic: () => credentials !== null || !!env.ANTHROPIC_API_KEY, compaction: config.compaction }),
+);
 const withFiles = periphery && !opt.worker;
-const agentFiles = withFiles ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
-const { agents, diagnostics: agentSettings } = withSettings([...BUILTIN_AGENTS, ...agentFiles.agents], config.agents);
-for (const d of [...agentFiles.diagnostics, ...(withFiles ? agentSettings : [])]) warn(d);
-/** The model of an agent that has its own. */
-const ownModel = (def: AgentDef) =>
-  agentModel(def, session, { anthropic: () => credentials !== null || !!env.ANTHROPIC_API_KEY, compaction: config.compaction });
+if (withFiles) for (const d of agents.diagnostics) warn(d);
+/** Workers do whole tasks: `general` first, so it is the default. */
+const rolesOf = (defs: readonly AgentDef[]) =>
+  [...defs.filter((a) => a.name === "general"), ...defs.filter((a) => a.name !== "general")].filter((a) => withFiles || a.source === "builtin");
 
 // MCP servers: ~/.pure/mcp.json and --mcp-config files start; the project's .mcp.json once approved (/mcp), or with
 // --trust-project-mcp for this run. They connect in the background; their tools reach the model as deferred tools.
@@ -307,14 +314,12 @@ const mcpWait = check(() => parseMcpWait(process.env));
 let session: AgentSession;
 /** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model unless their role has its own. */
 const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
-  // Workers do whole tasks: `general` first, so it is the default.
-  const roles = [...agents.filter((a) => a.name === "general"), ...agents.filter((a) => a.name !== "general")];
   const swarm = new Swarm({
     dir,
-    roles,
+    roles: () => rolesOf(agents.list),
     ...config.swarm,
     launch: (role, file, prompt) => {
-      const { label: model, effort } = ownModel(role) ?? { label: session.label, effort: session.effortUsed };
+      const { label: model, effort } = agents.own(role) ?? { label: session.label, effort: session.effortUsed };
       return {
         command: process.execPath,
         args: [
@@ -333,7 +338,7 @@ const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
     },
     note: (text) => context!.swarmNote(text),
   });
-  return { swarm, tools: swarmTools(swarm, roles) };
+  return { swarm, tools: swarmTools(swarm, () => rolesOf(agents.offered)) };
 };
 // The repeat guard: built in (not a configured hook, so --no-hooks keeps it); `repeatGuard: false` turns it off.
 const guard = check(() => startGuard(config));
@@ -362,7 +367,6 @@ try {
                     agents,
                     () => session.agent,
                     () => system ?? defaultSystemPrompt(session.agent.executor),
-                    ownModel,
                   ),
                 ]),
             ...(canAsk ? [askUserTool] : []),
@@ -428,6 +432,7 @@ const ctx: ModeContext = (context = {
   lines: new LineInput(onInterrupt),
   hooks,
   skills: { ...skills, reload: findSkills },
+  agents,
   mcp: { set: mcpDefs, hub },
 });
 if (interactiveTTY) {

@@ -10,7 +10,8 @@ import { EFFORT_LEVELS, type Effort } from "@pure-agent/ai";
 import { toolsByName, ToolError, type Agent, type Tool, type ToolContext } from "@pure-agent/core";
 import type { PureConfig } from "../config/settings.js";
 import { decodeText, parseFrontmatter } from "../config/skills.js";
-import { AGENT_MODEL, type AgentModel } from "./agent-model.js";
+import { AGENT_MODEL } from "./agent-model.js";
+import type { AgentSet } from "./agent-set.js";
 
 export interface AgentDef {
   name: string;
@@ -49,6 +50,9 @@ export const BUILTIN_AGENTS: AgentDef[] = [
     source: "builtin",
   },
 ];
+
+/** A name that an agent can have. */
+export const AGENT_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
 const KNOWN = ["name", "description", "tools", "model", "effort"];
 
@@ -94,7 +98,7 @@ export function loadAgents(o: { cwd: string; home: string; userHome?: string }):
         continue;
       }
       const name = (fm.name || path.basename(f, ".md")).trim();
-      if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(name)) {
+      if (!AGENT_NAME.test(name)) {
         diagnostics.push(`${file}: bad name "${name}" (lowercase letters, digits, - and _), skipped`);
         continue;
       }
@@ -167,23 +171,16 @@ export function withSettings(
 
 /**
  * The `agent` tool. `parent()` is the agent of the session now (it changes with /model); `system` is the
- * system prompt the session's agents start from. `own` gives the model of an agent that has one, and throws when it can't
- * be used. Read-only agents run in parallel; the others one at a time.
+ * system prompt the session's agents start from. Read-only agents run in parallel; the others one at a time.
  */
-export function agentTool(
-  defs: readonly AgentDef[],
-  parent: () => Agent,
-  system: () => string,
-  own: (def: AgentDef) => AgentModel | undefined = () => undefined,
-): Tool<{ agent: string; task: string }> {
-  const byName = new Map(defs.map((d) => [d.name, d]));
-  // One asTool() per agent, its model and parent, so each run gets its own path (explore#1, explore#2, …).
+export function agentTool(agents: AgentSet, parent: () => Agent, system: () => string): Tool<{ agent: string; task: string }> {
+  // One asTool() per agent as it is now and parent, so each run gets its own path (explore#1, explore#2, …).
   const made = new WeakMap<Agent, Map<string, Tool<{ task: string }>>>();
   let writer: Promise<unknown> = Promise.resolve();
   const toolOf = (def: AgentDef): Tool<{ task: string }> => {
     const p = parent();
-    const model = own(def);
-    const key = [def.name, model?.label, model?.effort].join(" ");
+    const model = agents.own(def);
+    const key = JSON.stringify([def.name, def.tools, def.prompt, model?.label, model?.effort]);
     let m = made.get(p);
     if (!m) made.set(p, (m = new Map()));
     let t = m.get(key);
@@ -211,29 +208,32 @@ export function agentTool(
     }
     return t;
   };
-  const listing = defs.map((d) => `- ${d.name}: ${d.description}`).join("\n");
   return {
     name: "agent",
-    description: [
-      "Start a sub-agent for a self-contained task. It starts with an empty context: put everything it needs in the task. You see only its final answer.",
-      "Use one to keep a long search or a side task out of your own context, or several read-only ones at once for independent questions. At most 4 run at once; sub-agents can't start their own.",
-      "Agents:",
-      listing,
-    ].join("\n"),
+    get description() {
+      return [
+        "Start a sub-agent for a self-contained task. It starts with an empty context: put everything it needs in the task. You see only its final answer.",
+        "Use one to keep a long search or a side task out of your own context, or several read-only ones at once for independent questions. At most 4 run at once; sub-agents can't start their own.",
+        "Agents:",
+        ...agents.offered.map((d) => `- ${d.name}: ${d.description}`),
+      ].join("\n");
+    },
     // Starting one needs no approval of its own: what it does is approved call by call, as yours is.
     permission: "read",
     spawns: true,
-    inputSchema: {
-      type: "object",
-      properties: {
-        agent: { type: "string", enum: defs.map((d) => d.name), description: "Which agent" },
-        task: { type: "string", description: "The complete task, with all the context it needs" },
-      },
-      required: ["agent", "task"],
+    get inputSchema() {
+      return {
+        type: "object" as const,
+        properties: {
+          agent: { type: "string" as const, enum: agents.offered.map((d) => d.name), description: "Which agent" },
+          task: { type: "string" as const, description: "The complete task, with all the context it needs" },
+        },
+        required: ["agent", "task"],
+      };
     },
     async run({ agent, task }, ctx: ToolContext) {
-      const def = byName.get(agent);
-      if (!def) throw new ToolError(`No agent named ${agent}. Agents: ${defs.map((d) => d.name).join(", ")}`);
+      const def = agents.get(agent);
+      if (!def) throw new ToolError(`No agent named ${agent}. Agents: ${agents.list.map((d) => d.name).join(", ")}`);
       const tool = toolOf(def);
       if (tool.permission === "read") return tool.run({ task }, ctx);
       // Agents that can change things run one at a time.

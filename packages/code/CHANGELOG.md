@@ -11,6 +11,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `--rpc` tells how each MCP server is, at the start and at every change, in `mcp_state` lines.
 - Your own agents (`~/.pure/agents/*.md`) can have a `model`, with its provider, and an `effort`, for sub-agents and for a
   swarm's workers. In a project's agent files both are ignored with a warning; before, such a file was skipped.
+- `--rpc` clients can list the agents that a sub-agent or a worker can be (`agents`), give one another model or effort
+  (`set_agent`), and write or delete your own in `~/.pure/agents` (`save_agent`, `remove_agent`).
 - The `agents` setting (user file only) gives a built-in agent, or one of your own, a `model` and an `effort` by name.
 - `--rpc` clients can compact the conversation, as `/compact` does: `compact`, with an optional `focus`.
 - `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own

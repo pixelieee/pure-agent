@@ -18,7 +18,7 @@ function setup(script, opts = {}) {
   const inputs = [];
   const ctx = { agent: "agent", signal: new AbortController().signal, emit: (e) => events.push(e), attach: (f) => (inputs.push(f), () => {}) };
   const launch = (_role, file) => ({ command: process.execPath, args: ["-e", script, file], env: process.env });
-  const swarm = new Swarm({ dir, roles: [GENERAL], launch, gate: () => "ask", ...opts });
+  const swarm = new Swarm({ dir, roles: () => [GENERAL], launch, gate: () => "ask", ...opts });
   return { swarm, dir, ctx, events, send: (i) => inputs.forEach((f) => f(i)) };
 }
 const LEAD = { id: "l1", name: "agent", input: { name: "a", task: "x" } };

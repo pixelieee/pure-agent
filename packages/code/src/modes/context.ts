@@ -5,6 +5,7 @@ import type { AskUser, Permission, Run, Tool, ToolCall } from "@pure-agent/core"
 import type { CliOptions } from "../cli/args.js";
 import type { PureConfig } from "../config/settings.js";
 import type { AgentSession } from "../session/agent-session.js";
+import type { AgentSet } from "../session/agent-set.js";
 import type { LineInput } from "./interactive/lines.js";
 import { jsonLine } from "../common/json-lines.js";
 import type { Approvals } from "./approvals.js";
@@ -64,6 +65,8 @@ export interface ModeContext {
   hooks: HookSet;
   /** Skills found at startup or at the last /skills reload, with their problems; reload() looks again. */
   skills: SkillsResult & { reload(): SkillsResult };
+  /** What a sub-agent or a swarm's worker can be. */
+  agents: AgentSet;
   /** MCP servers: what is declared and approved, and the live connections. */
   mcp: { set: McpSet; hub: McpHub };
 }

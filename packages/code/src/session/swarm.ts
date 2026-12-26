@@ -44,8 +44,8 @@ export type SwarmGate = (
 export interface SwarmOptions {
   /** Where the workers' logs are kept; made when the first worker starts. */
   dir: string;
-  /** What a worker can be; the first is the default. */
-  roles: readonly AgentDef[];
+  /** What a worker can be; the first is the default. Asked at each start. */
+  roles(): readonly AgentDef[];
   /** The process for a worker's task: `file` is its session log, `prompt` a file with its role's text. */
   launch(role: AgentDef, file: string, prompt?: string): Omit<WorkerStart, "task" | "onEvent">;
   gate: SwarmGate;
@@ -196,8 +196,9 @@ export class Swarm implements Background {
   start(name: string, task: string, role: string | undefined, ctx: ToolContext): string {
     if (!NAME.test(name)) throw new ToolError("A worker's name is lowercase letters, digits, - and _, at most 32 characters.");
     if (this.workers.has(name)) throw new ToolError(`There is a worker ${name} already. Use send for a follow-up, or another name.`);
-    const def = role === undefined ? this.o.roles[0]! : this.o.roles.find((r) => r.name === role);
-    if (!def) throw new ToolError(`No role named ${role}. Roles: ${this.o.roles.map((r) => r.name).join(", ")}`);
+    const roles = this.o.roles();
+    const def = role === undefined ? roles[0]! : roles.find((r) => r.name === role);
+    if (!def) throw new ToolError(`No role named ${role}. Roles: ${roles.map((r) => r.name).join(", ")}`);
     if (!task.trim()) throw new ToolError("The task is empty: say what the worker is to do.");
     // Its record is damaged or missing: a new worker must not go on with that conversation.
     if (fs.existsSync(this.file(name, "jsonl"))) throw new ToolError(`An earlier worker was named ${name}. Use another name.`);
@@ -324,7 +325,7 @@ export class Swarm implements Background {
   }
 
   private run(w: Worker, task: string): void {
-    const role = this.o.roles.find((r) => r.name === w.role);
+    const role = this.o.roles().find((r) => r.name === w.role);
     if (!role) throw new ToolError(`${w.name}'s role ${w.role} is gone. Start another worker.`);
     fs.mkdirSync(this.o.dir, { recursive: true, mode: 0o700 });
     let prompt: string | undefined;

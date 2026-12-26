@@ -6,6 +6,7 @@ import { describe, test } from "node:test";
 import { Agent, coreTools } from "@pure-agent/core";
 import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings } from "../dist/session/agents.js";
 import { agentModel } from "../dist/session/agent-model.js";
+import { AgentSet } from "../dist/session/agent-set.js";
 import { api, baseURL, jsonRun } from "./cli-harness.mjs";
 import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
 
@@ -162,8 +163,13 @@ describe("the agent tool", () => {
       return { content: [text("done")] };
     });
     let session;
+    const found = { agents: BUILTIN_AGENTS, diagnostics: [] };
+    const agents = new AgentSet(
+      () => found,
+      () => undefined,
+    );
     const tool = agentTool(
-      BUILTIN_AGENTS,
+      agents,
       () => session,
       () => "base",
     );
