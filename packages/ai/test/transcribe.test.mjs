@@ -128,23 +128,29 @@ describe("transcribe", () => {
   });
 
   test("the wait for an answer begins when the upload is through", async () => {
-    // The host rests after every piece, so the upload takes longer than the limit.
+    // The host rests after every MB, so the upload takes longer than the limit, and what the system holds for it much less.
+    const MB = 1024 * 1024;
     let taken = 0;
-    const large = new Uint8Array(8 * 1024 * 1024);
+    let rests = 0;
+    const large = new Uint8Array(32 * MB);
     const server = net.createServer((socket) => {
       socket.on("data", (piece) => {
         taken += piece.length;
-        socket.pause();
+        if (socket.writableEnded) return;
         if (taken > large.length) socket.end('HTTP/1.1 200 OK\r\ncontent-length: 14\r\n\r\n{"text":"all"}');
-        else setTimeout(() => socket.resume(), 1);
+        else if (taken > (rests + 1) * MB) {
+          rests++;
+          socket.pause();
+          setTimeout(() => socket.resume(), 50);
+        }
       });
     });
     await new Promise((done) => server.listen(0, "127.0.0.1", done));
     try {
-      const provider = new ChatProvider({ baseURL: `http://127.0.0.1:${server.address().port}/v1`, idleTimeoutMs: 400 });
+      const provider = new ChatProvider({ baseURL: `http://127.0.0.1:${server.address().port}/v1`, idleTimeoutMs: 1000 });
       const began = Date.now();
       assert.equal(await provider.transcribe(recording({ data: large }), signal), "all");
-      assert.ok(Date.now() - began > 400, "the upload took longer than the limit");
+      assert.ok(Date.now() - began > 1000, "the upload took longer than the limit");
     } finally {
       server.close();
     }
