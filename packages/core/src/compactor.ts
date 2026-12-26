@@ -73,6 +73,13 @@ export class Compactor {
 
   constructor(private readonly host: CompactorHost) {}
 
+  /** Clear automatic compaction history when the conversation is cleared. */
+  reset(): void {
+    this.autoFailures = 0;
+    this.lastAuto = undefined;
+    this.rapidAutos = 0;
+  }
+
   /**
    * Before a request: compact when the conversation is past the threshold. Fails open (the request goes as it
    * is); three failures in a row stop it until a manual or overflow compaction succeeds, and three compactions
