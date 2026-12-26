@@ -328,6 +328,7 @@ describe("swarm mode", () => {
     assert.equal(await swarm.wait(never), true);
     const r = swarm.take();
     assert.match(r.content, /Worker w failed: save failed: ENOSPC \(1 turn\)\./);
+    assert.match(r.content, /<report from="w">\nunsaved work\n<\/report>/, "its edits are in the files: the lead hears of them");
     assert.match(r.content, /It did not read your last message\./);
     assert.equal(r.children[0].stopReason, "error");
     assert.equal(r.children[0].usage.inputTokens, 1);
@@ -367,7 +368,7 @@ describe("swarm mode", () => {
     assert.equal(end.denied[0].id, call.id.replace("call_1_0", "call_2_0"));
   });
 
-  test("an empty worker error fails even with exit 0, and malformed nested fields do not crash the parent", async () => {
+  test("an empty worker error fails even with exit 0", async () => {
     const errScript = `${CHILD} on((m) => {
       if (m.type === "prompt") {
         say({ type: "user", content: m.content });
@@ -382,17 +383,22 @@ describe("swarm mode", () => {
     const errRes = errRun.swarm.take();
     assert.equal(errRes.children[0].stopReason, "error");
     assert.match(errRes.content, /Worker e failed: the worker's process ended early \(exit 0\)/);
+  });
 
-    const badScript = `${CHILD}
-      say({ type: "model_response", message: null });
-      say({ type: "model_response", message: { role: "assistant", content: null } });
-      say({ type: "approval_request", name: "shell", input: {}, permission: "exec" });
-      say({ type: "approval_request", id: 42, name: "shell", input: {}, permission: "exec" });
-      say({ type: "done", stopReason: "end_turn", turns: 1, result: "ok", usage, denied: {} });
-      process.stdin.on("end", () => process.exit(0)).resume();`;
-    const badRun = setup(badScript);
-    badRun.swarm.start("b", "go", undefined, badRun.ctx);
-    assert.equal(await badRun.swarm.wait(never), true);
-    assert.equal(badRun.swarm.take().children[0].stopReason, "end_turn");
+  test("a worker whose event lacks what is read from it fails, and pure goes on", async () => {
+    const bad = [
+      { type: "model_response", message: null },
+      { type: "model_response", message: { role: "assistant", content: null, usage: {} } },
+      { type: "approval_request", id: 42, name: "shell", input: {}, permission: "exec" },
+      { type: "done", stopReason: "end_turn", turns: 1, result: "ok", denied: {} },
+    ];
+    const { swarm, ctx } = setup(`${CHILD} on((m) => {
+      if (m.type === "prompt") say(${JSON.stringify(bad)}[Number(m.content)]);
+    }); process.stdin.on("end", () => process.exit(0));`);
+    for (const i of bad.keys()) {
+      swarm.start(`w${i}`, String(i), undefined, ctx);
+      assert.equal(await swarm.wait(never), true);
+      assert.match(swarm.take().content, new RegExp(`Worker w${i} failed: the worker wrote a line that is not an event`));
+    }
   });
 });
