@@ -28,7 +28,10 @@ export interface WorkerInfo {
 }
 
 /** One that is kept beside its log. */
-type Saved = Omit<WorkerInfo, "doing">;
+export interface Saved extends Omit<WorkerInfo, "doing"> {
+  /** The file of its role; undefined for a built-in one. Another agent can get the role's name. */
+  roleFile?: string;
+}
 
 /** The workers' files in `dir`, which is made when the first is written. */
 export class WorkerFiles {
@@ -60,9 +63,9 @@ export class WorkerFiles {
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
   }
 
-  save({ name, role, title, state, began, ended, tasks, turns, usage }: Saved): void {
+  save({ name, role, roleFile, title, state, began, ended, tasks, turns, usage }: Saved): void {
     try {
-      const saved: Saved = { name, role, title, state, began, ended, tasks, turns, usage };
+      const saved: Saved = { name, role, roleFile, title, state, began, ended, tasks, turns, usage };
       fs.writeFileSync(this.file(name, "json"), `${JSON.stringify(saved)}\n`, { mode: 0o600 });
     } catch {
       // Its log is what matters; without this file only a later session does not know the worker.
@@ -93,6 +96,7 @@ export class WorkerFiles {
       return {
         name: s.name,
         role: String(s.role),
+        ...(typeof s.roleFile === "string" ? { roleFile: s.roleFile } : {}),
         ...(typeof s.title === "string" ? { title: s.title } : {}),
         state: s.state === "failed" || s.state === "done" ? s.state : s.state === "working" && this.finished(s.name) ? "done" : "stopped",
         began: Number(s.began) || 0,

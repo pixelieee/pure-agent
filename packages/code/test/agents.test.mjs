@@ -6,6 +6,7 @@ import { describe, test } from "node:test";
 import { Agent, coreTools } from "@pure-agent/core";
 import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings } from "../dist/session/agents.js";
 import { agentModel } from "../dist/session/agent-model.js";
+import { AgentSet } from "../dist/session/agent-set.js";
 import { api, baseURL, client, jsonRun } from "./cli-harness.mjs";
 import { fakeClient, stubServer, text, toolUse } from "../../../test/helpers.mjs";
 
@@ -21,6 +22,7 @@ describe("agent files", () => {
     fs.writeFileSync(path.join(dir, "fast.md"), "---\ndescription: d\ncolor: red\n---\n");
     fs.writeFileSync(path.join(dir, "explore.md"), "---\ndescription: mine\n---\n");
     fs.writeFileSync(path.join(dir, "odd.md"), "---\ndescription: d\ntools: read, teleport\n---\n");
+    fs.writeFileSync(path.join(dir, "rows.md"), "---\ntools:\n  - read\n  - ls\ndescription: d\n---\n");
     const r = loadAgents({ cwd, home: tmp(), userHome: tmp() });
     assert.deepEqual(r.agents, [
       {
@@ -36,6 +38,7 @@ describe("agent files", () => {
     assert.match(d, /"explore" is already built in/);
     assert.match(d, /"color" not supported, skipped/);
     assert.match(d, /unknown tool teleport, skipped/);
+    assert.match(d, /rows\.md: "tools" is one line, with commas between the names, .*skipped/);
   });
 
   test("without a home directory a project's agent stays the project's", () => {
@@ -221,6 +224,45 @@ describe("the agent tool", () => {
     assert.deepEqual(paths, ["agent/scout#1", "agent/scout#2"]);
   });
 
+  test("an agent that was offered starts with its changes, but not another one that has its name since", async () => {
+    const scout = { name: "scout", description: "d", tools: ["read"], prompt: "I am scout.", source: "user", file: "a/scout.md" };
+    const steps = [[scout], [{ ...scout, prompt: "I am new." }], [{ ...scout, source: "project", file: "b/scout.md" }], []];
+    let now = [scout];
+    let tasks = 0;
+    const started = [];
+    const client = fakeClient((_, p) => {
+      if (!p.tools.some((t) => t.name === "agent"))
+        return (started.push(JSON.stringify(p.system).match(/I am \w+/)[0]), { content: [text("found")] });
+      if (!steps.length) return { content: [text("done")] };
+      now = steps.shift();
+      agents.reload();
+      return { content: [toolUse(`t${++tasks}`, "agent", { agent: "scout", task: "look" })], stop_reason: "tool_use" };
+    });
+    const agents = new AgentSet(
+      () => ({ agents: now, diagnostics: [] }),
+      () => undefined,
+    );
+    let session;
+    const tool = agentTool(
+      agents,
+      () => session,
+      () => "base",
+    );
+    session = new Agent({ client, tools: [...coreTools, tool], system: "base" });
+    await session.run("go");
+    const outputs = session.log.flatMap((e) => (e.type === "tool_result" ? [e.output] : []));
+    assert.deepEqual(outputs.slice(0, 2), ["found", "found"]);
+    assert.match(outputs[2], /The agent scout is another one now\. The next task has the agents as they are then/);
+    assert.match(outputs[3], /The agent scout is gone\./);
+    // The next task offers the one that has the name now.
+    now = [{ ...scout, prompt: "I am other.", source: "project", file: "b/scout.md" }];
+    steps.push(now);
+    agents.reload();
+    agents.offer();
+    await session.run("again");
+    assert.deepEqual(started, ["I am scout", "I am new", "I am other"]);
+  });
+
   test("an agent whose effort changes during a task goes on counting its runs", async () => {
     const def = { name: "scout", description: "d", tools: ["read"], source: "user" };
     let runs = 0;
@@ -233,10 +275,9 @@ describe("the agent tool", () => {
     const levels = ["low", "high"];
     const own = () => ({ label: "anthropic/m", effort: levels[0], options: { effort: levels.shift() } });
     const tool = agentTool(
-      [def],
+      new AgentSet(() => ({ agents: [def], diagnostics: [] }), own),
       () => session,
       () => "base",
-      own,
     );
     session = new Agent({ client, tools: [...coreTools, tool], system: "base" });
     const r = await session.run("go");
@@ -257,8 +298,13 @@ describe("the agent tool", () => {
       return { content: [text("done")] };
     });
     let session;
+    const found = { agents: BUILTIN_AGENTS, diagnostics: [] };
+    const agents = new AgentSet(
+      () => found,
+      () => undefined,
+    );
     const tool = agentTool(
-      BUILTIN_AGENTS,
+      agents,
       () => session,
       () => "base",
     );

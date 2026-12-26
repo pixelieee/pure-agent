@@ -69,7 +69,8 @@ packages/code/src/
 ├─ main.ts            composition root: parse args, build settings and session, pick a mode
 ├─ cli/args.ts        argument parsing and validation, --help text
 ├─ common/            terminal-text.ts (colours, control characters made visible), json-lines.ts, blocks.ts,
-│                     replace-file.ts (a file is written whole or not at all), quoted.ts (a model's words in a
+│                     replace-file.ts (a file is written whole or not at all), change-file.ts (a user's
+│                     file is changed, unless somebody else changed it meanwhile), quoted.ts (a model's words in a
 │                     notice), read-text.ts (without a byte order mark), json-problem.ts (where a text stops
 │                     being JSON)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
@@ -78,7 +79,8 @@ packages/code/src/
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
 │                     model-cache.ts, start.ts (what a start needs of the settings),
 │                     setup-provider.ts (switching to a provider once it is set up),
-│                     agents.ts (the `agent` tool), ask-user.ts, checklist.ts, side-questions.ts (/btw), naming.ts,
+│                     agents.ts (the `agent` tool), agent-model.ts (an agent's own model), agent-set.ts (the agents
+│                     now, and as the task began), agent-changes.ts (the user's files and setting), ask-user.ts, checklist.ts, side-questions.ts (/btw), naming.ts,
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
 │                     (the workers and their limits), swarm-mode.ts (turning it on and off), worker.ts (one
 │                     worker process), swarm-tools.ts (the lead's tools), swarm-files.ts (the workers on disk),
@@ -100,9 +102,9 @@ packages/code/src/
    ├─ print.ts        `pure "task"`: human-readable output, no TUI
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
-                     reply (rpc-settings.ts: those about the settings, rpc-extensions.ts: about
-                     instruction files, skills, hooks and MCP servers), rpc-message.ts: what they share;
-                     rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
+                     reply (rpc-settings.ts: those about the settings, rpc-agents.ts: about agents,
+                     rpc-extensions.ts: about instruction files, skills, hooks and MCP servers),
+                     rpc-message.ts: what they share; rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
                      messages answered before the task gets them
 ```
 
