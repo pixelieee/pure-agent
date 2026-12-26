@@ -7,6 +7,7 @@ import {
   credentialsToChange,
   KEY_VARS,
   loadCredentials,
+  readCredentials,
   SAVED,
   saveCredentials,
   type SetupProvider,
@@ -72,6 +73,30 @@ export function providerKeyEnv(name: string, used: Iterable<string> = []): strin
   }
 }
 
+function readSavedCredentials(home: string, failClosed: boolean): Record<string, unknown> {
+  if (failClosed) return credentialsToChange(home);
+  try {
+    return readCredentials(home);
+  } catch {
+    return {};
+  }
+}
+
+function hasEnvVar(vars: Record<string, unknown>, target: string): boolean {
+  const upper = target.toUpperCase();
+  return Object.entries(vars).some(([name, value]) => Boolean(value) && name.toUpperCase() === upper);
+}
+
+function baseUrlKeyVars(...sources: Record<string, unknown>[]): string[] {
+  const keys: string[] = [];
+  for (const source of sources) {
+    for (const [name, value] of Object.entries(source)) {
+      if (value && /^.+_BASE_URL$/i.test(name)) keys.push(name.replace(/_BASE_URL$/i, "_API_KEY"));
+    }
+  }
+  return keys;
+}
+
 /**
  * Apply a completed /provider form. Throws, and changes nothing, when a new provider's name is taken. Saving a provider
  * also saves what was typed for it earlier for this session only.
@@ -100,10 +125,23 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
     // A saved provider may deliberately share a variable. Replacing its key must leave the other users alone.
     const current = was?.keyEnv?.toUpperCase();
     const shared = current && (BUILTIN_KEY_ENVS.has(current) || used.some((k) => k.toUpperCase() === current));
-    // Nor can a typed key stay in a variable that the credentials file can't set (RELAY_KEY), or that the shell sets:
-    // the next start would use the shell's.
-    const move = !was?.keyEnv || shared || !SAVED.test(was.keyEnv) || shell[was.keyEnv];
-    const keyEnv = r.key && move ? providerKeyEnv(r.name, [...used, ...Object.keys(env)]) : was?.keyEnv;
+    const savedCredentials = r.key ? readSavedCredentials(home, r.save) : {};
+    const pairedUrl = current?.endsWith("_API_KEY") ? current.replace(/_API_KEY$/, "_BASE_URL") : undefined;
+    const paired = pairedUrl ? [savedCredentials, env, shell].some((source) => hasEnvVar(source, pairedUrl)) : false;
+    // Nor can a typed key stay in a variable that the credentials file can't set (RELAY_KEY), or that the shell sets
+    // or pairs with a *_BASE_URL: the next start would use the shell's or pair the new key with another endpoint.
+    const move = !was?.keyEnv || shared || !SAVED.test(was.keyEnv) || hasEnvVar(shell, was.keyEnv) || paired;
+    let keyEnv = was?.keyEnv;
+    if (r.key && move) {
+      const avoid = [
+        ...used,
+        ...Object.keys(env),
+        ...Object.keys(shell),
+        ...Object.keys(savedCredentials),
+        ...baseUrlKeyVars(savedCredentials, env, shell),
+      ];
+      keyEnv = providerKeyEnv(r.name, avoid);
+    }
     spec = {
       api: r.api ?? was?.api ?? "chat",
       baseURL: r.baseURL ?? was?.baseURL ?? "",

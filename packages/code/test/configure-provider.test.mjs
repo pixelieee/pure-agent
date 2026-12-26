@@ -285,3 +285,113 @@ describe("saving a provider whose key was typed for the session only", () => {
     assert.deepEqual(t.file(), {});
   });
 });
+
+describe("avoiding credentials.json and *_BASE_URL collisions (#244)", () => {
+  test("does not reuse or overwrite an unloaded saved key pair in credentials.json", () => {
+    const saved = { RELAY_BASE_URL: "https://saved.test/v1", RELAY_API_KEY: "saved-key" };
+    const t = setup({ env: { RELAY_BASE_URL: "https://shell.test/v1" }, saved });
+    assert.equal(t.env.RELAY_API_KEY, undefined);
+    t.add("relay", { key: "new-key" });
+    const { keyEnv } = t.providers.relay;
+    assert.notEqual(keyEnv, "RELAY_API_KEY");
+    assert.deepEqual(t.file(), { ...saved, [keyEnv]: "new-key" });
+    const next = t.restart({ RELAY_BASE_URL: "https://shell.test/v1" });
+    assert.equal(next[keyEnv], "new-key");
+    assert.equal(next.RELAY_API_KEY, undefined);
+  });
+
+  test("does not resurrect an orphaned *_BASE_URL in credentials.json", () => {
+    const t = setup({ saved: { DEEPSEEK_BASE_URL: "https://old-untrusted.test/v1" } });
+    t.add("deepseek", { key: "new-key" });
+    const { keyEnv } = t.providers.deepseek;
+    assert.notEqual(keyEnv, "DEEPSEEK_API_KEY");
+    assert.deepEqual(t.file(), { DEEPSEEK_BASE_URL: "https://old-untrusted.test/v1", [keyEnv]: "new-key" });
+    const next = t.restart();
+    assert.equal(next.DEEPSEEK_BASE_URL, undefined);
+    assert.equal(next[keyEnv], "new-key");
+  });
+
+  test("avoids *_API_KEY when shell or env has a matching *_BASE_URL", () => {
+    const fromShell = setup({ env: { FOO_BASE_URL: "https://shell.test/v1" } });
+    fromShell.add("foo", { key: "k-1" });
+    assert.notEqual(fromShell.providers.foo.keyEnv, "FOO_API_KEY");
+    assert.equal(fromShell.restart({ FOO_BASE_URL: "https://shell.test/v1" })[fromShell.providers.foo.keyEnv], "k-1");
+
+    const fromEnvOnly = setup();
+    fromEnvOnly.env.FOO_BASE_URL = "https://session.test/v1";
+    fromEnvOnly.add("foo", { key: "k-2" });
+    assert.notEqual(fromEnvOnly.providers.foo.keyEnv, "FOO_API_KEY");
+  });
+
+  test("moves an existing custom provider off its keyEnv when paired with a saved or shell *_BASE_URL", () => {
+    const foo = { api: "chat", baseURL: RELAY, keyEnv: "FOO_API_KEY" };
+
+    const withSavedUrl = setup({ providers: { foo }, saved: { FOO_BASE_URL: "https://old.test/v1", FOO_API_KEY: "old-key" } });
+    withSavedUrl.edit("foo", { key: "new-key" });
+    assert.equal(withSavedUrl.config().foo.keyEnv, "FOO_2_API_KEY");
+    assert.deepEqual(withSavedUrl.file(), { FOO_BASE_URL: "https://old.test/v1", FOO_API_KEY: "old-key", FOO_2_API_KEY: "new-key" });
+    assert.equal(withSavedUrl.restart().FOO_2_API_KEY, "new-key");
+
+    const withOrphanUrl = setup({ providers: { foo }, saved: { FOO_BASE_URL: "https://old.test/v1" } });
+    withOrphanUrl.edit("foo", { key: "new-key" });
+    assert.equal(withOrphanUrl.config().foo.keyEnv, "FOO_2_API_KEY");
+    assert.deepEqual(withOrphanUrl.restart(), { FOO_2_API_KEY: "new-key" });
+
+    const withShellUrl = setup({ env: { FOO_BASE_URL: "https://shell.test/v1" }, providers: { foo } });
+    withShellUrl.edit("foo", { key: "new-key" });
+    assert.equal(withShellUrl.config().foo.keyEnv, "FOO_2_API_KEY");
+    assert.equal(withShellUrl.restart({ FOO_BASE_URL: "https://shell.test/v1" }).FOO_2_API_KEY, "new-key");
+  });
+
+  test("matches existing keys and *_BASE_URL variables case-insensitively", () => {
+    const savedKey = setup({ saved: { Relay_Api_Key: "saved-key" } });
+    savedKey.add("relay", { key: "k-1" });
+    assert.equal(savedKey.providers.relay.keyEnv, "RELAY_2_API_KEY");
+
+    const savedUrl = setup({ saved: { relay_base_url: "https://old.test/v1" } });
+    savedUrl.add("relay", { key: "k-2" });
+    assert.equal(savedUrl.providers.relay.keyEnv, "RELAY_2_API_KEY");
+
+    const shellUrl = setup({ env: { relay_base_url: "https://shell.test/v1" } });
+    shellUrl.add("relay", { key: "k-3" });
+    assert.equal(shellUrl.providers.relay.keyEnv, "RELAY_2_API_KEY");
+
+    const foo = { api: "chat", baseURL: RELAY, keyEnv: "FOO_API_KEY" };
+    const existingShellUrl = setup({ env: { foo_base_url: "https://shell.test/v1" }, providers: { foo } });
+    existingShellUrl.edit("foo", { key: "k-4" });
+    assert.equal(existingShellUrl.config().foo.keyEnv, "FOO_2_API_KEY");
+
+    const existingShellKey = setup({ env: { Foo_Api_Key: "shell-key" }, providers: { foo } });
+    existingShellKey.edit("foo", { key: "k-5" });
+    assert.equal(existingShellKey.config().foo.keyEnv, "FOO_2_API_KEY");
+  });
+
+  test("session-only setup ignores a corrupt credentials.json while save: true still fails closed", () => {
+    const t = setup();
+    fs.writeFileSync(credentialsFile(t.home), '{ "OPENAI_API_KEY": "sk-half');
+    t.add("relay", { key: "session-key", save: false });
+    assert.equal(t.providers.relay.keyEnv, "RELAY_API_KEY");
+    assert.equal(t.env.RELAY_API_KEY, "session-key");
+    assert.equal(t.config(), undefined);
+    assert.equal(fs.readFileSync(credentialsFile(t.home), "utf8"), '{ "OPENAI_API_KEY": "sk-half');
+
+    assert.throws(
+      () => t.add("other", { key: "saved-key", save: true }),
+      (err) => /credentials\.json.*nothing was saved.*fix or move the file/.test(err.message) && !/sk-half/.test(err.message),
+    );
+    assert.equal(t.providers.other, undefined);
+    assert.equal(t.env.OTHER_API_KEY, undefined);
+
+    // A saved URL without a key is never loaded: only the file shows that the name is taken.
+    const orphan = setup({ saved: { RELAY_BASE_URL: "https://old.test/v1" } });
+    orphan.add("relay", { key: "session-key", save: false });
+    assert.equal(orphan.providers.relay.keyEnv, "RELAY_2_API_KEY");
+    assert.deepEqual(orphan.file(), { RELAY_BASE_URL: "https://old.test/v1" });
+
+    const valid = setup({ saved: { RELAY_BASE_URL: "https://saved.test/v1", RELAY_API_KEY: "saved-key" } });
+    valid.add("relay", { key: "session-key", save: false });
+    assert.equal(valid.providers.relay.keyEnv, "RELAY_2_API_KEY");
+    valid.edit("relay", {});
+    assert.deepEqual(valid.file(), { RELAY_BASE_URL: "https://saved.test/v1", RELAY_API_KEY: "saved-key", RELAY_2_API_KEY: "session-key" });
+  });
+});
