@@ -171,6 +171,8 @@ describe("approval", () => {
       "tools/index.mjs",
       "hooks/mod.py",
       "..odd.sh",
+      "~+/b.sh",
+      "bin/a.sh",
     ])
       write(path.join(project, f), "x");
     write(path.join(project, "lib", "package.json"), { main: "go" });
@@ -189,6 +191,10 @@ describe("approval", () => {
       ["~+/a.sh", ["a.sh"]],
       ["cd ~+/lib && node .", ["lib/go.js", "lib/package.json"]],
       ["sh /proc/self/cwd/a.sh", ["a.sh"]],
+      ["sh /proc/$$/cwd/a.sh", ["a.sh"]],
+      ["cd bin && sh ~+/a.sh", ["a.sh", "bin/a.sh"]],
+      ["cd bin && sh /proc/self/cwd/a.sh", ["a.sh", "bin/a.sh"]],
+      ['sh "~+/b.sh"', ["b.sh", "~+/b.sh"]], // in quotes it is a folder of that name
       ["./a.sh; echo done", ["a.sh"]],
       ["(./a.sh)", ["a.sh"]],
       ["./a.sh|cat", ["a.sh"]],

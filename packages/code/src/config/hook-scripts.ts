@@ -54,8 +54,6 @@ function wordsOf(command: string | string[]): Set<string> {
 }
 
 const PROJECT = "(?:CLAUDE_PROJECT_DIR|PURE_PROJECT_DIR|PWD|CD)";
-/** The working directory as bash and Linux name it too; a hook's is the project. */
-const WORKING_DIR = /^(?:~\+|\/proc\/self\/cwd)(?=[\\/]|$)/;
 /** `/c/x` for `C:/x`, as Git Bash writes it; Cygwin has `/cygdrive/c/x`. */
 const DRIVE = /^(?:\/cygdrive)?\/([A-Za-z])(?=\/)/;
 const PROJECT_DIR = new RegExp(`\\$(?:env:)?${PROJECT}\\b|\\$\\{(?:env:)?${PROJECT}(?::?[-=?+][^}]*)?\\}|%${PROJECT}%`, "gi");
@@ -68,12 +66,10 @@ function pathsIn(word: string, projectDir: string): string[] {
   const value = word.slice(word.indexOf("=") + 1);
   const parts = [word, value, ...value.split(":"), ...(/^-\w/.test(word) ? [word.slice(2)] : [])]; // PATH=./bin:$PATH
   return parts.flatMap((part) => {
-    const p = part
-      .replace(PROJECT_DIR, () => projectDir)
-      .replace(/^@|^file:\/\/(?:\/(?=[A-Za-z]:))?/, "")
-      .replace(WORKING_DIR, () => projectDir);
+    const p = part.replace(PROJECT_DIR, () => projectDir).replace(/^@|^file:\/\/(?:\/(?=[A-Za-z]:))?/, "");
     if (!p || p.startsWith("-")) return [];
-    const rest = p.replace(/^(?:\$(?:\w+:)?\w+|\$\{[^}]*\}|%\w+%)/, "");
+    // Bash and Linux name the working directory with ~+ and /proc/self/cwd too. As given it is still looked for: in quotes ~+ is a name.
+    const rest = p.replace(/^(?:\$(?:\w+:)?\w+|\$\{[^}]*\}|%\w+%|(?:~\+|\/proc\/(?:self|thread-self|\$\$)\/cwd)(?=[\\/]|$))/, "");
     const behind = rest !== p || rest.length > 1; // a lone slash, as in split("/"), is not the project
     const drive = process.platform === "win32" && DRIVE.test(p) ? [p.replace(DRIVE, "$1:")] : [];
     return [p, ...drive, ...(behind && /^[\\/]/.test(rest) ? [`.${rest}`] : []), ...(/^\w+(?:\.\w+)+$/.test(p) ? [p.replaceAll(".", "/")] : [])];
