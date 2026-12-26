@@ -114,7 +114,7 @@ describe("--rpc agents", () => {
     write(file, '{ "agents": ');
     const broken = await c.ask({ type: "agents" });
     assert.deepEqual([rows(broken).explore.model, rows(broken).general.effort], ["second/m-2", "low"]);
-    assert.match(broken.problems.join("\n"), /^.*config\.json is not valid JSON; it is ignored$/);
+    assert.match(broken.problems.join("\n"), /^.*config\.json is not valid JSON \(line \d+, column \d+\); it is ignored$/);
     write(file, JSON.stringify({ ...config, theme: 1, agents: { ...own, general: { tools: "read" } } }));
     const partly = await c.ask({ type: "agents" });
     assert.deepEqual([rows(partly).explore.model, rows(partly).general.effort], ["second/m-2", undefined]);

@@ -5,9 +5,9 @@ const ODD = "\\p{C}\\p{M}\\p{Default_Ignorable_Code_Point}";
 /** What a reader sees as no more than space. */
 const GAP = `[\\s${ODD}]*`;
 const HIDDEN = `[${ODD}]*`;
-const NAMES = ["notice", "report"].map((name) => [...name].join(HIDDEN)).join("|");
-/** The `<` of a notice or report tag. */
+const NAMES = ["notice", "report", "user-message"].map((name) => [...name].join(HIDDEN)).join("|");
+/** The `<` of one of these tags. */
 const TAG = new RegExp(`<(?=${GAP}(?:/${GAP})?(?:${NAMES})\\b)`, "giu");
 
-/** The text with its notice and report tags made harmless: it can't end the notice it stands in, nor start one of its own. */
+/** The text with the tags of notices made harmless: it can't end the notice it stands in, nor start one of its own. */
 export const quoted = (s: string): string => s.replace(TAG, "&lt;");
