@@ -3,8 +3,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { findShell } from "@pure-agent/core";
 import { SessionStore } from "../dist/session/store.js";
 import { api, client, tmp } from "./cli-harness.mjs";
+
+/** The shell tool runs bash here: "always" then takes chains apart. Else it is Windows PowerShell. */
+const bash = findShell().name === "bash";
 
 const shell = (command) => ({ name: "shell", input: { command } });
 const write = (file) => ({ name: "write", input: { path: file, content: "x" } });
@@ -62,9 +66,10 @@ describe("--rpc approvals", () => {
 
   test("approve always: the request says what it covers, and what it covers is not asked again in this process", async () => {
     const c = await client(["-C", tmp()]);
-    assert.deepEqual(await call(c, shell("echo hi"), always), { always: "echo hi", mode: "ask" });
+    assert.deepEqual(await call(c, shell("echo hi"), always), { always: "echo …", mode: "ask" });
     assert.equal(await call(c, shell("echo hi there")), undefined);
-    assert.deepEqual((await call(c, shell("echo hi; echo x"))).always, "echo hi; echo x");
+    if (bash) assert.equal(await call(c, shell("echo hi; echo x 2>/dev/null")), undefined);
+    assert.equal((await call(c, shell("echo hi > x"))).always, "echo hi > x");
     assert.equal((await call(c, shell("git -C dir status"))).always, "git -C dir status");
     // A hook's ask offers no "always", and one sent all the same makes no rule.
     assert.deepEqual(await call(c, write(".git/one"), always), { always: undefined, mode: "ask" });
@@ -72,7 +77,7 @@ describe("--rpc approvals", () => {
     assert.equal(await call(c, write("b.txt")), undefined);
     assert.notEqual(await call(c, write(".git/two")), undefined);
     assert.equal(c.seen.filter((l) => l.type === "state" && l.req === undefined).length, 0, "no reply without a req");
-    const last = { tool: { id: "t2", ...shell("echo bye") } };
+    const last = { tool: { id: "t2", ...shell("git --version") } };
     let n = 0;
     api.reply = () => (n++ ? { text: "ok" } : last);
     c.send({ type: "prompt", content: "go" });
@@ -106,7 +111,7 @@ describe("--rpc approvals", () => {
       );
       assert.deepEqual(
         asked.map((e) => e.always),
-        [command, command],
+        ["echo …", "echo …"],
       );
       // One message, and neither waits any more.
       c.send(last === "always" ? { type: "approve", id: asked[1].id, allow: true, always: true } : { type: "set", mode: "auto" });
@@ -124,7 +129,7 @@ describe("--rpc approvals", () => {
     const cwd = tmp();
     new SessionStore(process.env.PURE_HOME, cwd).save("aaaaaaaa", [{ type: "user", content: "before" }], "anthropic/x", 1);
     const c = await client(["-C", cwd]);
-    assert.deepEqual(await call(c, shell("echo hi"), always), { always: "echo hi", mode: "ask" });
+    assert.deepEqual(await call(c, shell("echo hi"), always), { always: "echo …", mode: "ask" });
     assert.deepEqual(await call(c, write("a.txt"), always), { always: "accept-edits", mode: "accept-edits" });
     for (const change of [{ type: "reset" }, { type: "open", id: "aaaaaaaa" }]) {
       const reply = await c.ask(change);

@@ -249,7 +249,7 @@ describe("cli interactive", () => {
     const s = await t.screen();
     assert.match(
       s,
-      /Run this command\?\n {2}\$ git diff --stat\n\n❯ 1\. Yes\n {2}2\. Yes, always for 'git diff' this session\n {2}3\. No, tell pure why/,
+      /Run this command\?\n {2}\$ git diff --stat\n\n❯ 1\. Yes\n {2}2\. Yes, always for 'git diff …' this session\n {2}3\. No, tell pure why/,
     );
     assert.doesNotMatch(s, /❯ *\n─+\n/, "no input box");
     assert.doesNotMatch(s, /enter queue/, "the busy keys give way to the prompt's own");
@@ -258,6 +258,17 @@ describe("cli interactive", () => {
     assert.equal(t.ui.gate("exec", { id: "x", name: "shell", input: { command: "git diff HEAD" } }), true);
     assert.equal(t.ui.gate("exec", { id: "x", name: "shell", input: { command: "git diff; rm -rf /" } }), "ask");
     assert.match(await t.screen(), /enter queue for after/, "the box is back, busy");
+  });
+
+  test("approval: always for a chain covers another chain of the same commands", async () => {
+    const t = setup({ options: { bash: true } });
+    await t.type("check\r");
+    t.runs[0].push({ ...ASK, input: { command: "git diff --stat && echo a" } });
+    assert.match(await t.screen(), /2\. Yes, always for 'git diff …, echo …' this session/);
+    await t.type("a");
+    const gate = (command) => t.ui.gate("exec", { id: "x", name: "shell", input: { command } });
+    assert.deepEqual([gate("echo b; git diff"), gate("echo b; git push")], [true, "ask"]);
+    t.runs[0].end();
   });
 
   test("approval: always answers the other calls that wait and are covered; the rest are still asked", async () => {

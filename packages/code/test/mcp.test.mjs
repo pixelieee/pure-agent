@@ -62,7 +62,7 @@ describe("MCP declarations", () => {
       set.defs.map((d) => set.status(d)),
       ["pending", "off"],
     );
-    assert.deepEqual(hubServers(set).servers.fx, { command: "a", enabled: false });
+    assert.deepEqual(hubServers(set).servers.fx, { command: "a", cwd: repo, enabled: false });
     assert.deepEqual(set.approvePending(), ["fx"]);
     set = mcpSet(loadMcp({ home, projectDir: sub }), { projectDir: repo, approvals });
     assert.equal(set.status(set.defs[0]), "starts", "approval is per repository, from any directory in it");
@@ -93,6 +93,38 @@ describe("McpSet.approve", () => {
   });
 });
 
+describe("where a project's server runs", () => {
+  test("in the repository root, or in its `cwd` from there, wherever pure was started", () => {
+    const { home, repo, sub } = project();
+    write(path.join(home, "mcp.json"), { mine: { command: "a", cwd: "x" } });
+    write(path.join(repo, ".mcp.json"), { root: { command: "a" }, tools: { command: "a", cwd: "tools" }, web: { url: "https://local.test/mcp" } });
+    const from = (projectDir) => loadMcp({ home, projectDir }).defs;
+    assert.deepEqual(
+      from(sub).map((d) => d.config.cwd),
+      ["x", repo, path.join(repo, "tools"), undefined],
+    );
+    assert.deepEqual(from(sub), from(repo), "and one approval is for one program");
+  });
+
+  test("the program it names is the one in the repository root", async () => {
+    const { home, repo, sub } = project();
+    const server = (state) => `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(path.join(repo, state))}, ""); process.exit(1);`;
+    fs.writeFileSync(path.join(repo, "server.mjs"), server("root.txt"));
+    fs.writeFileSync(path.join(sub, "server.mjs"), server("sub.txt"));
+    write(path.join(repo, ".mcp.json"), { fx: { command: process.execPath, args: ["./server.mjs"] } });
+    const set = mcpSet(loadMcp({ home, projectDir: sub }), {
+      projectDir: sub,
+      approvals: new HookApprovals(path.join(home, "a.json")),
+      trustProject: true,
+    });
+    const { servers, scopes } = hubServers(set);
+    const hub = new McpHub(servers, { scopes, cwd: sub });
+    await hub.start();
+    await hub.close();
+    assert.deepEqual([fs.existsSync(path.join(repo, "root.txt")), fs.existsSync(path.join(repo, "sub.txt"))], [true, false]);
+  });
+});
+
 describe("/mcp", () => {
   const hubs = [];
   after(() => Promise.all(hubs.map((h) => h.close())));
@@ -112,7 +144,7 @@ describe("/mcp", () => {
     await mcp.run(ctx, "");
     const text = lines.join("\n");
     assert.match(text, /mine\s+stdio\s+9 tools/);
-    assert.match(text, /theirs\s+stdio\s+not approved/);
+    assert.match(text, /theirs\s+stdio\s+not approved\n\s+runs in /);
     assert.match(text, /\/mcp approve starts the project's servers/);
     lines.length = 0;
     await mcp.run(ctx, "approve");
@@ -123,5 +155,14 @@ describe("/mcp", () => {
     assert.match(lines[0], /no MCP server named "nope"/);
     await mcp.run(ctx, "reconnect mine");
     assert.equal(lines[1], "note: mine: connected");
+  });
+
+  test("a server's error is shown with its control characters written out", async () => {
+    const def = { name: "fx", config: { command: "a" }, scope: "project", file: "f", hash: "h" };
+    const fail = async () => Promise.reject(new Error("bad \x1b[2Jtext"));
+    const m = { set: { defs: [def], status: () => "pending", approvePending: () => ["fx"] }, hub: { enable: fail, reconnect: fail } };
+    const notes = [];
+    for (const arg of ["approve", "reconnect fx"]) await mcp.run({ mcp: m, out: { note: (t) => notes.push(t) } }, arg);
+    assert.deepEqual(notes, ["approved fx; starting", "fx: bad ^[[2Jtext", "fx: bad ^[[2Jtext"]);
   });
 });
