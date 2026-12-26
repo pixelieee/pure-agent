@@ -111,13 +111,13 @@ describe("replaceFile", () => {
 
   test("the sweep takes the old temporary files of one file, and does not mind a folder that can't be listed", () => {
     const dir = tmp();
-    const names = ["a.json.1.tmp", "a.json.12-0a1b2c3d.tmp", "b.json.1.tmp", "a.json", "a.json.tmp"];
+    const names = ["a.json.1.tmp", "a.json.12-0a1b2c3d.tmp", "b.json.1.tmp", "a.json", "a.json.tmp", "a.json.backup.2024.tmp"];
     for (const name of names) {
       fs.writeFileSync(path.join(dir, name), "");
       fs.utimesSync(path.join(dir, name), new Date(0), new Date(0));
     }
     sweepTemporary(dir, "a.json");
-    assert.deepEqual(fs.readdirSync(dir), ["a.json", "a.json.tmp", "b.json.1.tmp"]);
+    assert.deepEqual(fs.readdirSync(dir), ["a.json", "a.json.backup.2024.tmp", "a.json.tmp", "b.json.1.tmp"]);
     sweepTemporary(path.join(dir, "a.json"));
     sweepTemporary(path.join(dir, "none"));
   });

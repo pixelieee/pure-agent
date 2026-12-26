@@ -145,6 +145,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A command that prints without end (`yes`) no longer crashes pure after a few seconds. The live output of a command, also in
   `--json` and `--rpc`, stops after a million characters.
 - The error of an MCP server has marks such as `<args[1]>` in place of the values that its declaration gives.
+- On Windows, Git's bash gets a command as it is written. One of more than about 8,000 characters was cut without an error,
+  such as a long here-document; two backslashes became one; of `ls` and `pwd` on two lines, only `ls` ran.
 - `server &` in a command no longer holds the task up until the timeout, two minutes by default. The server
   keeps running while pure does; once pure has ended, it ends at the next line that it prints, unless its output goes to a file.
 - A server that is busy or fails for a moment no longer ends the task on OpenAI-style endpoints: pure sends the turn again also when the error comes inside the stream, and up to 10 times instead of 3 (about 40 seconds).
@@ -156,6 +158,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `write` keeps the CRLF line endings of the file it replaces.
 - A swarm worker that ends with an error after its last message, as when it can't save its conversation, counts as failed;
   the lead still gets that message. The ids of its calls are the same in every event of `--json` and `--rpc`.
+- What a worker or a side question says always stays inside its notice, as text.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
 - A save looks once more, right before it replaces the log, whether another `pure` saved the session meanwhile, and then
   goes on under a new id. Before, two saves at the same moment could cost the turns of one of them.
@@ -207,6 +210,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   its place. A log whose end is missing can be continued; it could not be read, or was sent with a call left open.
 - Quitting in the middle of a task saves the conversation; what the task had done was lost.
 - The plain prompt's slash menu shows every command again; it had cut `/exit` off.
+- `save_settings` over `--rpc` takes a `shell` only when it is there: a name on PATH, or a path, on Windows also without `.exe`.
+- `/hooks approve` says so when the only hooks that wait name too much to check.
 - `--rpc` ends an input line at `\n` only, and `--json` and `--rpc` escape U+2028 and U+2029 in their output. Before,
   one of those characters in a message broke its line in two, and the message was lost.
 - `--rpc` stops the task and saves the session when it finds, writing its next line, that the client is gone. It crashed
