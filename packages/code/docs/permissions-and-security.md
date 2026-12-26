@@ -89,11 +89,12 @@ The TUI's starting mode is:
 Leaving it puts protected paths back. It is how other agents' "skip all approvals" modes behave (Claude Code's
 `bypassPermissions`, Codex's and Gemini CLI's yolo): use it in a container or a checkout you can throw away.
 
-"Yes, always" in the approval prompt adds a rule for the rest of the session: a command prefix such as
-`git diff`, all edits (by switching to `accept-edits`), or one tool. Commands that chain, redirect or
-start an interpreter, or have an option right after the program (`git -C dir status`), are only ever allowed exactly as
-written. Calls that already wait and are covered run too, those of
-sub-agents and workers included. See [Using the TUI](usage.md#approvals). An `--rpc` client can give the same answer with
+"Yes, always" in the approval prompt adds a rule for the rest of the session: a command such as `git diff` with other
+arguments, all edits (by switching to `accept-edits`), or one tool. Only the commands of a
+[short list](usage.md#approvals), with their usual options, are allowed with other arguments; every other command
+is allowed only exactly as written. A bash command that chains others gets a rule for each of them, if pure understands all
+of it. Calls that already wait and are covered run too, those of sub-agents and workers included. The rules save questions;
+they are no sandbox: see [what they do not limit](usage.md#approvals). An `--rpc` client can give the same answer with
 [`"always": true`](json-and-rpc.md#approvals).
 
 When an `--rpc` client sets another mode, the calls that wait for an answer are decided again by that mode. In the TUI
@@ -103,7 +104,8 @@ the mode cannot change while a call waits: every key goes to the approval prompt
 
 `.pure/config.json` in the working directory is read like your own settings, and it comes with the
 repository. It can set `mode`, including `auto`. Before you run pure in a repository you do not trust,
-check that file, and check the mode on the status line when the session starts. A project file cannot set
+check that file, and check the mode on the status line when the session starts. An `--rpc` client learns from
+[`settings`](json-and-rpc.md#requests) whether the mode is yours or the repository's. A project file cannot set
 `--allow`, `--pass-env` or keys. Its hooks run only after you approve them; see [Hooks](hooks.md).
 
 ## What is confined

@@ -8,18 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  createProvider,
-  EFFORT_LEVELS,
-  hasKey,
-  isProvider,
-  resolveModel,
-  useEnvProxy,
-  type Effort,
-  type JSONSchema,
-  type Provider,
-  type ProviderName,
-} from "@pure-agent/ai";
+import { useEnvProxy, type JSONSchema } from "@pure-agent/ai";
 import { agentsMd, checkSchema, defaultSystemPrompt, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
 import {
   allowsProtected,
@@ -40,14 +29,14 @@ import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
 import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
 import { loadSkills } from "./config/skills.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents } from "./session/agents.js";
+import { safe } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistTool } from "./session/checklist.js";
 import { pureHome } from "./config/paths.js";
-import { selectProvider } from "./config/providers.js";
 import { loadConfig, parseProviders } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
-import { repeatGuard } from "./session/repeat-guard.js";
-import { Approvals } from "./modes/approvals.js";
+import { startEffort, startGuard, startModel } from "./session/start.js";
+import { Approvals, isBash } from "./modes/approvals.js";
 import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
 import { printPortrait } from "./modes/interactive/banner.js";
 import { runInteractive } from "./modes/interactive/index.js";
@@ -63,7 +52,6 @@ import { Swarm } from "./session/swarm.js";
 import { swarmTools } from "./session/swarm-tools.js";
 import { packageVersion } from "./version.js";
 
-const EFFORTS = EFFORT_LEVELS;
 /** The variable that takes the session's own providers, as in the settings, to a swarm's workers. */
 const WORKER_PROVIDERS = "PURE_WORKER_PROVIDERS";
 
@@ -95,7 +83,7 @@ if (opt.banner) await printPortrait().then(() => process.exit(0));
 const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "pretty";
 // Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
 // Keys saved by the first-run setup (only when the user chose to); the environment wins.
-const warn = (msg: string) => void process.stderr.write(`pure: ${msg}\n`);
+const warn = (msg: string) => void process.stderr.write(`pure: ${safe(msg)}\n`);
 const undecided = opt.worker ? undefined : undecidedKey(pureHome(), process.env);
 if (undecided) fail(undecided);
 const shell = shellEnv(process.env);
@@ -104,11 +92,6 @@ const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), warn);
 // A worker's lead may use a provider that no settings file has, or has otherwise: one set for that session only.
 if (opt.worker) config.providers = { ...config.providers, ...parseProviders(process.env[WORKER_PROVIDERS] ?? "{}") };
 delete process.env[WORKER_PROVIDERS];
-const effort = (opt.effort ?? (process.env.PURE_EFFORT || config.effort) ?? "high") as Effort;
-if (!EFFORTS.includes(effort))
-  fail(
-    `${opt.effort ? "--effort" : process.env.PURE_EFFORT ? "PURE_EFFORT" : "effort in the config file"} must be one of ${EFFORTS.join(", ")} (got "${effort}")`,
-  );
 /** The value, or exit with its error. */
 const check = <T>(f: () => T): T => {
   try {
@@ -117,6 +100,7 @@ const check = <T>(f: () => T): T => {
     fail((err as Error).message);
   }
 };
+const effort = check(() => startEffort(opt.effort, process.env, config));
 const maxTurns = check(() => parseMaxTurns(opt["max-turns"]));
 const timeout = opt.timeout === undefined ? undefined : check(() => parseTimeout(opt.timeout!));
 // A one-shot run (a task argument, or one piped in) has nobody watching: the model is told its limits.
@@ -192,33 +176,12 @@ const env = process.env;
 useEnvProxy(); // HTTPS_PROXY etc., where Node supports it
 /** Where Anthropic credentials come from (see endpoint.ts); checked once at startup. */
 const credentials = await credentialSource();
-let providerName: ProviderName;
-let provider: Provider | undefined;
-let model: string;
-let providerWhy: string;
-try {
-  // The config's provider and model rank below PURE_PROVIDER and PURE_MODEL, and count only while the
-  // provider's key is there (a key given for one session in the setup is gone next time).
-  const providers = config.providers;
-  if (config.provider && (!isProvider(config.provider, providers) || !hasKey(config.provider, env, providers)))
-    delete config.provider, delete config.model;
-  const saved = {
-    PURE_PROVIDER: config.provider,
-    PURE_MODEL: config.model && (config.provider ? `${config.provider}/${config.model}` : config.model),
-  };
-  const sel = selectProvider(
-    { provider: opt.provider, model: opt.model },
-    { ...env, PURE_PROVIDER: env.PURE_PROVIDER || saved.PURE_PROVIDER, PURE_MODEL: env.PURE_MODEL || saved.PURE_MODEL },
-    credentials !== null,
-    providers,
-  );
-  if (!sel.model) fail(`the ${sel.provider} provider needs a model: -m <id>`);
-  [providerName, providerWhy] = [sel.provider, sel.why];
-  model = sel.provider === "anthropic" ? resolveModel(sel.model) : sel.model;
-  provider = createProvider(sel.provider, env, providers);
-} catch (err) {
-  fail((err as Error).message);
-}
+const {
+  provider: providerName,
+  why: providerWhy,
+  model,
+  client: provider,
+} = check(() => startModel({ provider: opt.provider, model: opt.model }, env, config, credentials !== null));
 // Compatible mode is an Anthropic-protocol setting: other providers ignore it.
 const compatWhy = providerName === "anthropic" ? compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) : null;
 const compat = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) !== null;
@@ -361,7 +324,7 @@ const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
   return { swarm, tools: swarmTools(swarm, roles) };
 };
 // The repeat guard: built in (not a configured hook, so --no-hooks keeps it); `repeatGuard: false` turns it off.
-const guard = config.repeatGuard === false ? [] : check(() => repeatGuard(config.repeatGuard || undefined));
+const guard = check(() => startGuard(config));
 // Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
 const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome(), off: () => bypass.on })];
 try {
@@ -437,7 +400,7 @@ const ctx: ModeContext = (context = {
   session,
   allowed,
   bypass,
-  approvals: new Approvals((answer) => context?.current?.send(answer)),
+  approvals: new Approvals((answer) => context?.current?.send(answer), isBash(session.agent.executor.shell, config.shell)),
   compat,
   credentials,
   typed: new Set(),
