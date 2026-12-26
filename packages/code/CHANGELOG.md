@@ -51,6 +51,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - On Windows, the `shell` tool runs Git Bash when it is installed, and Windows PowerShell only without it.
 - The `edit` tool takes several replacements in one call (see `@pure-agent/core`); the approval preview shows each
   one, clipped on its own. Hook scripts see `tool_input.edits` in place of `old_text` and `new_text`.
+- The approval prompt shows the whole command, or the whole change of an edit: long lines wrap, and a command that is too long
+  for the window shows its start, its end and how many lines are hidden. The question names the file that a path with `..`
+  comes to. Characters that show nothing are written out (`\u3164`).
 
 ### Fixed
 
