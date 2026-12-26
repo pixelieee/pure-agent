@@ -52,6 +52,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   stops a model list that is still loading (#227).
 - `SessionStart` hooks run again with the next prompt when an interrupt stopped them during the first one, also after a
   change of model or effort. Before, the conversation went on without their context.
+- When an endpoint quotes your API key in its error text, `pure` shows and saves `[API key]` in its place.
 - Saving a key no longer overwrites a `credentials.json` that is there but can't be read or is not valid JSON, which
   lost every saved key: it stops with a message that names the file, and a start warns that the file is not used.
 - A saved `OPENAI_BASE_URL` is no longer combined with an `OPENAI_API_KEY` from the environment, which sent that key
