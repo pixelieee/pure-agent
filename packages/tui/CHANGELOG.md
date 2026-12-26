@@ -18,6 +18,7 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Changed
 
+- `safe` also writes out the characters that show nothing which it left before, such as `\u3164`, but for variation selectors.
 - `ApprovalPrompt` shows the whole command, change or input: long lines wrap, with a mark on each row that goes on. What is too
   long for the screen shows its start and, but for a change, its end, and how many lines are hidden. Its rows fit in a
   terminal that draws the characters of a cluster one by one, or has older tables of widths. It names the file that a path

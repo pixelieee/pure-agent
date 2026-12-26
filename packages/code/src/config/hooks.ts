@@ -1,13 +1,16 @@
 // Hooks from settings files, in Claude Code's shape:
 //   "hooks": { "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "./check.sh" }] }] }
 // User hooks (~/.pure/config.json) run. Project hooks (.pure/config.json) run only once the user approved each
-// one: approval is bound to a hash of the hook and of the script it runs, so an edit needs approving again.
+// one: approval is bound to a hash of the hook and of the files it names (hook-scripts.ts), so an edit needs approving again.
 // Hooks in .claude/settings.json are listed (/hooks) but never run: a repository written for another tool
 // doesn't get to run code here.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { commandHook, HOOK_EVENTS, type CommandHookSpec, type Hook, type HookEvent } from "@pure-agent/core";
+import { scriptsOf } from "./hook-scripts.js";
+
+export { scriptsOf };
 
 export type HookSource = "user" | "project" | "claude";
 
@@ -125,44 +128,19 @@ export function loadHooks(home: string, projectDir: string, warn: (msg: string) 
   ];
 }
 
-const inside = (root: string, p: string): boolean => {
-  const rel = path.relative(root, p);
-  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
-};
-
-/** Files inside the project that a command names (its scripts), so editing one needs approving again. */
-export function scriptsOf(command: string | string[], projectDir: string): string[] {
-  const words = Array.isArray(command) ? command : (command.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((w) => w.replace(/^["']|["']$/g, ""));
-  const root = fs.existsSync(projectDir) ? fs.realpathSync.native(projectDir) : projectDir;
-  const files = new Set<string>();
-  for (const word of words) {
-    const expanded = word.replace(/\$\{?(CLAUDE_PROJECT_DIR|PURE_PROJECT_DIR)\}?/g, projectDir);
-    if (!expanded || expanded.startsWith("-")) continue;
-    const p = path.resolve(projectDir, expanded);
-    try {
-      const real = fs.realpathSync.native(p);
-      if (inside(root, real) && fs.statSync(real).isFile()) files.add(real);
-    } catch {
-      // not a file
-    }
-  }
-  return [...files].sort();
-}
-
-/** What an approval is bound to: the hook as configured, and the content of the scripts it runs. */
+/** What an approval is bound to: the hook as configured, and the content of the files it names. */
 export function hookHash(def: HookDef, projectDir: string): string {
-  const h = createHash("sha256");
+  const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
   const { event, matcher, command, shell, timeout, onFailure } = def;
-  h.update(JSON.stringify({ event, matcher, command, shell, timeout, onFailure }));
-  for (const file of scriptsOf(command, projectDir)) {
-    h.update(`\0${path.relative(projectDir, file)}\0`);
+  const files = scriptsOf(command, projectDir).map((file) => {
     try {
-      h.update(fs.readFileSync(file));
+      return [path.relative(projectDir, file), sha256(fs.readFileSync(file))];
     } catch {
-      h.update("(unreadable)");
+      return [path.relative(projectDir, file)]; // unreadable
     }
-  }
-  return h.digest("hex");
+  });
+  const hook = JSON.stringify({ event, matcher, command, shell, timeout, onFailure });
+  return sha256(files.length ? JSON.stringify([hook, files]) : hook);
 }
 
 /**
@@ -202,6 +180,8 @@ export interface HookSet {
   defs: HookDef[];
   /** Whether a definition runs now: user hooks do, project hooks once approved, Claude Code ones never. */
   status(def: HookDef): HookStatus;
+  /** The files an approval of this hook covers, relative to the project: an edit to another one is not noticed. */
+  covers(def: HookDef): string[];
   /** Approve the pending project hooks; returns how many. */
   approvePending(): number;
   /** The hooks for the agent: every user and project hook, each checking its approval when it fires. */
@@ -250,6 +230,7 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
   return {
     defs,
     status,
+    covers: (def) => scriptsOf(def.command, o.projectDir).map((file) => path.relative(o.projectDir, file)),
     hooks,
     approvePending() {
       const pending = defs.filter((d) => status(d) === "pending").map((d) => hookHash(d, o.projectDir));

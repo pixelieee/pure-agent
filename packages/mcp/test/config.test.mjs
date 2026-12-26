@@ -15,6 +15,8 @@ describe("declarations", () => {
     assert.match(checkServer("ok", null).join(), /expected an object/);
     assert.equal(checkServer("x".repeat(33), { command: "c" }).length, 1);
     assert.equal(checkServer("trailing_", { command: "c" }).length, 1);
+    assert.deepEqual(checkServer("env", { command: "c", env: { A_1: "x=y", "ProgramFiles(x86)": "" } }), []);
+    for (const name of ["A=B", "=C:", "A\0B", ""]) assert.match(checkServer("env", { command: "c", env: { [name]: "v" } }).join(), /a name in "env"/);
   });
 
   test("mcpToolName: sanitized; over 64 or taken, cut with a stable hash", () => {

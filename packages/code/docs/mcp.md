@@ -12,7 +12,7 @@ are declared in Claude Code's `mcpServers` format.
 | `.mcp.json` at the repository root (the directory holding `.git`) | Only after you approve it with `/mcp approve`, or with `--trust-project-mcp` for one run |
 
 An approval is bound to a hash of the server's declaration: editing it in `.mcp.json` makes it wait for
-approval again. Approvals are kept in `~/.pure/mcp-approvals.json`, by repository. When project servers wait,
+approval again. An edit of the program or script that it runs is not noticed. Approvals are kept in `~/.pure/mcp-approvals.json`, by repository. When project servers wait,
 pure says so when it starts. If a project declares a server with the same name as one of yours, yours is used;
 the project can only turn it off (`"enabled": false`) or change its `exposure`.
 
@@ -33,7 +33,7 @@ the project can only turn it off (`"enabled": false`) or change its `exposure`.
 
 | Field | Meaning |
 |---|---|
-| `command`, `args`, `env`, `cwd` | A stdio server: the program pure starts, in the project directory unless `cwd` says otherwise |
+| `command`, `args`, `env`, `cwd` | A stdio server: the program pure starts, in the project directory unless `cwd` says otherwise. A project's server runs in the repository root, wherever in it pure was started, and its `cwd` starts from there |
 | `url`, `headers` | A streamable HTTP server. `headers` are read from your own files only; a project's are ignored |
 | `type` | `stdio` or `http`, optional. SSE servers are not supported |
 | `enabled` | `false` declares the server without starting it |
@@ -79,7 +79,7 @@ agent files without `tools:` get the same ones as the main agent.
 
 | | |
 |---|---|
-| `/mcp` | The servers: state, tool count, errors, and which wait for approval |
+| `/mcp` | The servers: state, tool count, errors, and which wait for approval, with the directory they run in |
 | `/mcp approve` | Approve this project's waiting servers and start them |
 | `/mcp reconnect <name>` | Connect a server again |
 | `--mcp-config <file>` | Also start the servers in this file |

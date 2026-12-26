@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { aliasMatcher, HookApprovals, hookHash, hookSet, loadHooks, parseHooks } from "../dist/config/hooks.js";
+import { hooks as hooksCommand } from "../dist/commands/hooks.js";
+import { aliasMatcher, HookApprovals, hookHash, hookSet, loadHooks, parseHooks, scriptsOf } from "../dist/config/hooks.js";
 import { loadConfig } from "../dist/config/settings.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { SessionStore } from "../dist/session/store.js";
@@ -100,6 +101,93 @@ describe("approval", () => {
 
     const trusted = hookSet(defs, { home, projectDir: project, approvals, trustProject: true });
     assert.equal(trusted.status(defs[0]), "runs");
+  });
+
+  test("the files a command names are found, however it is written", () => {
+    const repo = tmp();
+    const project = path.join(repo, "app");
+    fs.mkdirSync(path.join(repo, ".git"));
+    for (const f of ["a.sh", "b.sh", "guard.js", "my dir/c d.sh", ".claude/hooks/guard.sh", "tools/index.mjs", "hooks/mod.py", "..odd.sh"])
+      write(path.join(project, f), "x");
+    write(path.join(project, "lib", "package.json"), { main: "go" });
+    write(path.join(project, "lib", "go.js"), "x");
+    write(path.join(repo, "shared.sh"), "x");
+    const found = (command) => scriptsOf(command, project).map((f) => path.relative(project, f).replaceAll("\\", "/"));
+    const guard = [".claude/hooks/guard.sh"];
+    for (const [command, files] of [
+      ['"$CLAUDE_PROJECT_DIR"/.claude/hooks/guard.sh', guard],
+      ['"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.sh"', guard],
+      [`\${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/guard.sh`, guard],
+      ["$env:CLAUDE_PROJECT_DIR/.claude/hooks/guard.sh", guard],
+      ["%CLAUDE_PROJECT_DIR%/.claude/hooks/guard.sh", guard],
+      ["$(git rev-parse --show-toplevel)/.claude/hooks/guard.sh", guard],
+      ["cd .claude/hooks && ./guard.sh", guard],
+      ["./a.sh; echo done", ["a.sh"]],
+      ["(./a.sh)", ["a.sh"]],
+      ["./a.sh|cat", ["a.sh"]],
+      ["sh <a.sh", ["a.sh"]],
+      ["& {./a.sh}", ["a.sh"]],
+      ['sh "./a".sh', ["a.sh"]],
+      ["FOO=1 ./a.sh &&./b.sh", ["a.sh", "b.sh"]],
+      [
+        ["sh", "-c", "./a.sh && ./b.sh"],
+        ["a.sh", "b.sh"],
+      ],
+      ["sh my\\ dir/c\\ d.sh", ["my dir/c d.sh"]],
+      [["sh", "my dir/c d.sh"], ["my dir/c d.sh"]],
+      ["node ./guard", ["guard.js"]],
+      ["node --require=./guard.js -e 0", ["guard.js"]],
+      ["node -r./guard.js -e 0", ["guard.js"]],
+      ["node tools", ["tools/index.mjs"]],
+      ["node ./lib", ["lib/go.js", "lib/package.json"]],
+      ["python -m hooks.mod", ["hooks/mod.py"]],
+      ["./..odd.sh", ["..odd.sh"]],
+      ["../shared.sh", ["../shared.sh"]],
+      ["npx prettier --check .", []],
+      ["./hooks/*.sh", []],
+      ["npm test", []],
+    ])
+      assert.deepEqual(found(command), files, JSON.stringify(command));
+  });
+
+  test("an edit to a script named behind a quoted variable needs approving again, also in a new process", () => {
+    const home = tmp();
+    const project = tmp();
+    const script = path.join(project, ".claude", "hooks", "guard.sh");
+    write(script, "exit 0");
+    write(path.join(project, ".pure", "config.json"), {
+      hooks: { Stop: [{ hooks: [{ type: "command", command: '"$CLAUDE_PROJECT_DIR"/.claude/hooks/guard.sh' }] }] },
+    });
+    const open = () => hookSet(loadHooks(home, project), { home, projectDir: project, approvals: new HookApprovals(path.join(home, "a.json")) });
+    const first = open();
+    assert.equal(first.approvePending(), 1);
+    assert.equal(open().status(first.defs[0]), "runs");
+    write(script, "exit 1");
+    assert.equal(open().status(first.defs[0]), "pending");
+  });
+
+  test("what is approved is each file by itself: text moved from one to another changes it", () => {
+    const project = tmp();
+    const def = { source: "project", file: "f", event: "Stop", command: "node a.js b.js" };
+    write(path.join(project, "a.js"), "one\0b.js\0two");
+    write(path.join(project, "b.js"), "three");
+    const before = hookHash(def, project);
+    write(path.join(project, "a.js"), "one");
+    write(path.join(project, "b.js"), "two\0b.js\0three");
+    assert.notEqual(hookHash(def, project), before);
+  });
+
+  test("/hooks says which files an approval covers, or that it covers none", async () => {
+    const project = tmp();
+    write(path.join(project, "a.sh"), "x");
+    const group = (command, matcher = "") => ({ matcher, hooks: [{ type: "command", command }] });
+    const defs = parseHooks({ PreToolUse: [group("./a.sh"), group("npm test", "a|\x1b]0;x")] }, "project", "p", () => {});
+    const set = hookSet(defs, { home: tmp(), projectDir: project, approvals: new HookApprovals(path.join(tmp(), "a.json")) });
+    const lines = [];
+    await hooksCommand.run({ hooks: set, out: { print: (...l) => lines.push(...l) } }, "");
+    assert.match(lines[2], /approval covers a\.sh$/);
+    assert.match(lines[4], /names no file of the project: a later change to what it runs is not noticed/);
+    assert.doesNotMatch(lines.join(""), /\x1b/);
   });
 
   test("user hooks run; Claude Code hooks are listed and never run", async () => {

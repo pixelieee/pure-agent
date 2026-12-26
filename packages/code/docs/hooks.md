@@ -14,8 +14,10 @@ The format is Claude Code's, so most hooks written for it work as they are.
 | `.pure/config.json` in the project | Only after you approve it with `/hooks approve`, or with `--trust-hooks` for one run |
 | `.claude/settings.json` in the project | Never. `/hooks` lists them so you can copy the ones you want |
 
-An approval belongs to one hook in one project, and it is bound to a hash of the hook and of the script
-files it names inside the project. If the hook or one of those scripts changes, it waits for approval again.
+An approval belongs to one hook in one project, and it is bound to a hash of the hook and of the files that its
+command names inside the repository. If the hook or one of those files changes, it waits for approval again. `/hooks`
+lists the files. pure finds them in the text of the command, so later changes to anything else that the hook runs are not
+noticed: a script that a listed one starts, what `npm test` runs, a name with a `*` in it.
 Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pure says so when it starts.
 
 `--no-hooks` runs no hooks at all. Hooks also never run inside a pure started by a hook (`PURE_HOOK_DEPTH`).
@@ -100,5 +102,6 @@ prompt.
 
 ## /hooks
 
-`/hooks` lists every hook with its file and whether it runs, waits for approval, or is only listed.
+`/hooks` lists every hook with its file and whether it runs, waits for approval, or is only listed; for a project's hook
+also the files that its approval covers, or that there are none.
 `/hooks approve` approves the project's waiting hooks.

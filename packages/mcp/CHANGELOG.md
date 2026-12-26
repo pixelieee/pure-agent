@@ -6,6 +6,10 @@ All notable changes to `@pure-agent/mcp` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `checkServer` refuses a name in `env` that is empty or has a `=` or a NUL in it.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

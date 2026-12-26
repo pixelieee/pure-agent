@@ -42,6 +42,13 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- The approval of a project's hook covers every file of the repository that its command names, however the command is written:
+  behind a quoted variable, in a chain, without its extension, as an option's value. `/hooks` lists them, and says when there
+  are none. Approved hooks that name a file need approving once more after this update.
+- A project's MCP servers run in the repository root, or in their `cwd` from there, wherever in it pure was started. `/mcp` shows
+  the directory of one that waits for approval.
+- More characters that show nothing are written out in the output of pure, such as `\u3164`; so are the control characters in
+  its warnings and in the errors of MCP servers.
 - In `--json`, `--rpc` and hooks the tool calls of a sub-agent have ids of their own (`#2#call_1_0`). Those of a swarm's
   worker have them in `--json` and `--rpc` (`docs#1#call_1_0`); take the worker's name from `agent`.
 - `/provider`, the `/model` picker and `/status` say which API format each provider speaks (OpenAI Chat Completions,

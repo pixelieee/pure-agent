@@ -21,19 +21,25 @@ export function summarizeInput(input: unknown): string {
  * Characters that draw as nothing or as a blank cell: whitespace (Unicode blanks included),
  * format characters, combining marks, filler letters that render empty (Hangul fillers, braille
  * blank, Khmer inherent vowels), and characters a font may draw as nothing (unassigned,
- * private use, U+FFFC, U+1D159).
+ * private use, U+FFFC, U+1D159). Not control and direction-changing characters and zero-width spaces: those are always
+ * written out, however many there are.
  */
-const BLANK = String.raw`[\s\p{Cf}\p{Mn}\p{Me}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufffc\u{1d159}\p{Cn}\p{Co}]`;
-const BLANK_RUN = new RegExp(BLANK + "{9,}", "gu");
-const ALL_BLANK = new RegExp("^" + BLANK + "*$", "u");
+const BLANK = String.raw`(?![\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff])[\s\p{Cf}\p{Mn}\p{Me}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufffc\u{1d159}\p{Cn}\p{Co}]`;
+const BLANK_RUN = new RegExp(`(?:${BLANK}){9,}`, "gu");
+const ALL_BLANK = new RegExp(`^(?:${BLANK})*$`, "u");
 /** Any one character repeated many times, so filler we don't know about can't hide a command either. */
 const REPEATED = /(.)\1{31,}/gu;
 
-/** Shorten padding inside one line of a shell command so the rest of the line stays on screen. */
+/** One line of a shell command, safe for the terminal, its padding shortened so the rest of the line stays on screen. */
 export function shortenPadding(line: string): string {
-  return line
-    .replace(BLANK_RUN, (run) => c.gray(` (${[...run].length} blanks) `))
-    .replace(REPEATED, (run, ch: string) => ch + c.gray(` (×${[...run].length}) `));
+  const shown = (s: string) => safe(s).replace(REPEATED, (run, ch: string) => ch + c.gray(` (×${[...run].length}) `));
+  let out = "";
+  let at = 0;
+  for (const m of line.matchAll(BLANK_RUN)) {
+    out += shown(line.slice(at, m.index)) + c.gray(` (${[...m[0]].length} blanks) `);
+    at = m.index + m[0].length;
+  }
+  return out + shown(line.slice(at));
 }
 
 /** What a write/exec call will do, shown before asking for approval. */
@@ -71,7 +77,7 @@ export function previewCall(call: ToolCall): string {
     // or repeated characters inside a line.
     const lines: string[] = [];
     let blank = 0;
-    for (const l of String(o.command).split("\n")) {
+    for (const l of String(raw.command).split("\n")) {
       if (ALL_BLANK.test(l)) {
         blank++;
         continue;
