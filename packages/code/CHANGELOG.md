@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `--rpc` clients can compact the conversation, as `/compact` does: `compact`, with an optional `focus`.
 - `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own
   beside it, and `save_settings` changes single fields of `~/.pure/config.json`. It takes only values that pure starts with.
 - `--rpc` clients can list the instruction files with those that were skipped and why (`instructions`), and list the skills or

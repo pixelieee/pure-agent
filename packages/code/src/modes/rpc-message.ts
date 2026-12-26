@@ -10,8 +10,11 @@ export type RpcMessage = Record<string, unknown>;
 export interface RpcRequest {
   /** The reply waits for the network: the lines after it are read meanwhile. */
   slow?: boolean;
-  /** The reply; undefined for none. Throws an error with a message for the client. `late` takes messages to the task. */
-  run(ctx: ModeContext, msg: RpcMessage, late: LateMessages): object | undefined | Promise<object | undefined>;
+  /**
+   * The reply; undefined for none. Throws an error with a message for the client. `late` takes messages to the
+   * task; `gone` is aborted when nobody waits for the reply any more.
+   */
+  run(ctx: ModeContext, msg: RpcMessage, late: LateMessages, gone: AbortSignal): object | undefined | Promise<object | undefined>;
 }
 
 /** A string field that must be there. Throws when it is not, or is blank. */

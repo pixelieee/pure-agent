@@ -167,6 +167,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"steer_worker","name":"parser","content":"..."}` | `worker` | Yes |
 | `{"type":"stop_worker","name":"parser"}` | `worker` | Yes |
 | `{"type":"reset"}` | `state`; none without a `req` | `busy` |
+| `{"type":"compact","focus":"the failing tests"}` | `compacted` | `busy` |
 | `{"type":"providers"}` | `providers` | Yes |
 | `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
 | `{"type":"settings"}` | `settings` | Yes |
@@ -256,6 +257,15 @@ same `req`. The events of a task, and its failure, do not.
   works. `state` is `working`, `done`, `stopped` or `failed`.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
+- **`compact`.** Summarize the conversation and go on from the summary, as [`/compact`](slash-commands.md#compact) does; `focus`,
+  which may be left out, says what the summary should keep. The reply is `{"type":"compacted","before":120345,"after":21002,"state":{...}}`:
+  the size of the conversation in tokens before and after, and the `state` line, whose `context` stays that of the last
+  request until the next one.
+  - It takes one model request, which can take minutes: keep the input open until the reply comes. When the input is closed,
+    the summary has 3 seconds more; then it is given up, and the conversation stays as it was. The messages that you send meanwhile, `interrupt` too, are read after it.
+  - The reply is an `error`, and the conversation goes on as it was, when there is nothing to summarize, a `PreCompact` hook
+    refuses or the summary fails. It is `busy` also while an `aside` with `steer` is still to be answered, as its message may
+    start a task.
 - **`providers`.** `{"type":"providers","providers":[{"name","configured","baseURLSet"}]}`: `openai`, `anthropic` and your own
   providers; whether each can be used (its key is there, or it needs none), and whether a base URL is set for it.
 - **`setup`.** Set a provider up and switch to it, as [`/provider`](slash-commands.md#provider) and the first-run setup do.
@@ -377,7 +387,7 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `"req" must be a string or a number` | Any other `req`; the message is not carried out |
 | `no provider is set up` | `prompt` with no provider to use (see `needsSetup` above) |
 | `nothing is running` | `steer`, `approve`, `answer`, `interrupt`, or `aside` with `steer`, with no task running |
-| `busy` | `set` with `model` or `effort`, `open`, `reset` or `setup` while a task runs |
+| `busy` | `set` with `model` or `effort`, `open`, `reset`, `compact` or `setup` while a task runs |
 | `bad value for "<field>"` | `save_settings` with a value that the settings file does not take |
 | `not approved: ...` | `approve_hooks` or `approve_mcp` for something that has changed since it was listed, or is not there |
 | `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |

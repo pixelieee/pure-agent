@@ -31,3 +31,26 @@ export async function* readLines(stream: Readable): AsyncGenerator<string> {
   const rest = parts.join("") + decoder.end();
   if (rest) yield rest;
 }
+
+/** The same lines, read as they come and not only when the next one is asked for: `ended` settles when there are no more to come. */
+export function readAhead(source: AsyncIterable<string>): { lines: AsyncGenerator<string>; ended: Promise<void> } {
+  const read: string[] = [];
+  let over = false;
+  let wake = () => {};
+  const ended = (async () => {
+    for await (const line of source) {
+      read.push(line);
+      wake();
+    }
+    over = true;
+    wake();
+  })();
+  async function* lines(): AsyncGenerator<string> {
+    for (;;) {
+      if (read.length) yield read.shift()!;
+      else if (over) return;
+      else await new Promise<void>((resolve) => (wake = resolve));
+    }
+  }
+  return { lines: lines(), ended };
+}

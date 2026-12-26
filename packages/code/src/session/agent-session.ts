@@ -281,13 +281,13 @@ export class AgentSession {
 
   /**
    * /compact: summarize the conversation so far and go on from the summary, the user's messages and its recent
-   * part; saved at once. `focus` says what the summary should keep. Throws with a message for the user.
+   * part; saved at once. `focus` says what the summary should keep; `signal` gives it up. Throws with a message for the user.
    */
-  async compact(focus?: string): Promise<CompactionRecord> {
+  async compact(focus?: string, signal?: AbortSignal): Promise<CompactionRecord> {
     if (!this.agent.log.some((e) => e.type === "model_response")) throw new Error("nothing to compact yet");
     this.fitAgent();
     this.busy++;
-    const rec = await this.agent.compact(focus?.trim() ? { instructions: focus.trim() } : {}).finally(() => this.busy--);
+    const rec = await this.agent.compact({ ...(focus?.trim() ? { instructions: focus.trim() } : {}), signal }).finally(() => this.busy--);
     this.save();
     return rec;
   }

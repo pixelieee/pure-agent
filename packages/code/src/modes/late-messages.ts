@@ -16,12 +16,14 @@ interface Era {
   /** Settles when they no longer count. */
   over: Promise<void>;
   end: () => void;
+  /** How many have not had their turn yet. */
+  waiting: number;
 }
 
 function newEra(): Era {
   let end!: () => void;
   const over = new Promise<void>((resolve) => (end = resolve));
-  return { last: Promise.resolve(), over, end };
+  return { last: Promise.resolve(), over, end, waiting: 0 };
 }
 
 /** What `ask` gives, or an error after `ms`; its signal is aborted then. */
@@ -59,6 +61,7 @@ export class LateMessages {
    */
   async pass(plain: ContentBlock[], ask: (signal: AbortSignal) => Promise<{ answer: AsideResult; message: ContentBlock[] }>): Promise<Passed> {
     const { era } = this;
+    era.waiting++;
     const before = era.last;
     let done!: () => void;
     era.last = new Promise<void>((resolve) => (done = resolve));
@@ -72,8 +75,14 @@ export class LateMessages {
     }
     await Promise.race([before, era.over]);
     const steered = era === this.era && this.give(message);
+    era.waiting--;
     done();
     return { ...said, steered };
+  }
+
+  /** Whether a message is still on its way: it may start a task at any time. */
+  get waiting(): boolean {
+    return this.era.waiting > 0;
   }
 
   /** The user stopped the work or left the conversation: what was sent before goes to no task. */
