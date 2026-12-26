@@ -31,12 +31,13 @@ import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
 import { enabledSkills, loadSkills } from "./config/skills.js";
 import { parseWorkerTrust, WORKER_TRUST, type WorkerTrust } from "./config/worker-trust.js";
 import { agentModel } from "./session/agent-model.js";
+import { AgentSet } from "./session/agent-set.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } from "./session/agents.js";
 import { safe } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistTool } from "./session/checklist.js";
 import { pureHome } from "./config/paths.js";
-import { loadConfig, parseProviders } from "./config/settings.js";
+import { loadConfig, parseProviders, readAgentSettings } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
 import { whyNotSaved } from "./config/providers.js";
 import { startEffort, startGuard, startModel } from "./session/start.js";
@@ -88,7 +89,12 @@ if (opt.banner) await printPortrait().then(() => process.exit(0));
 const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "pretty";
 // Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
 // Keys saved by the first-run setup (only when the user chose to); the environment wins.
-const warn = (msg: string) => void process.stderr.write(`pure: ${safe(msg)}\n`);
+const warned = new Set<string>();
+/** Each problem once: a file that is read again has the same ones. */
+const warn = (msg: string) => {
+  if (!warned.has(msg)) process.stderr.write(`pure: ${safe(msg)}\n`);
+  warned.add(msg);
+};
 const undecided = opt.worker ? undefined : undecidedKey(pureHome(), process.env);
 if (undecided) fail(undecided);
 const shell = shellEnv(process.env);
@@ -276,12 +282,24 @@ if (skills.diagnostics.length)
 
 // Sub-agents: the agent tool, unless --tools chose the tools or the preset is core. Built-ins, then .agents/agents/*.md files.
 const withFiles = periphery && !opt.worker;
-const agentFiles = withFiles ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
-const { agents, diagnostics: agentSettings } = withSettings([...BUILTIN_AGENTS, ...agentFiles.agents], config.agents);
-for (const d of [...agentFiles.diagnostics, ...(withFiles ? agentSettings : [])]) warn(d);
-/** The model of an agent that has its own. */
-const ownModel = (def: AgentDef) =>
-  agentModel(def, session, { anthropic: () => credentials !== null || !!env.ANTHROPIC_API_KEY, compaction: config.compaction });
+let agentFiles = withFiles;
+let agentSettings = config.agents;
+const agents = new AgentSet(
+  () => {
+    const problems: string[] = [];
+    agentSettings = readAgentSettings(pureHome(), agentSettings, (msg) => problems.push(msg));
+    const files = agentFiles ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
+    const { agents, diagnostics } = withSettings([...BUILTIN_AGENTS, ...files.agents], agentSettings);
+    return { agents, diagnostics: [...problems, ...files.diagnostics, ...diagnostics] };
+  },
+  (def) => agentModel(def, session, { anthropic: () => credentials !== null || !!env.ANTHROPIC_API_KEY, compaction: config.compaction }),
+);
+// Without the agent tool nothing here needs the files; a client that asks for the agents gets them all the same.
+agentFiles = true;
+if (withFiles) for (const d of agents.diagnostics) warn(d);
+/** Workers do whole tasks: `general` first, so it is the default. */
+const rolesOf = (defs: readonly AgentDef[]) =>
+  [...defs.filter((a) => a.name === "general"), ...defs.filter((a) => a.name !== "general")].filter((a) => withFiles || a.source === "builtin");
 
 // MCP servers: ~/.pure/mcp.json and --mcp-config files start; the project's .mcp.json once approved (/mcp), or with
 // --trust-project-mcp for this run. They connect in the background; their tools reach the model as deferred tools.
@@ -320,14 +338,13 @@ const mcpWait = check(() => parseMcpWait(process.env));
 let session: AgentSession;
 /** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model unless their role has its own. */
 const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
-  // Workers do whole tasks: `general` first, so it is the default.
-  const roles = [...agents.filter((a) => a.name === "general"), ...agents.filter((a) => a.name !== "general")];
   const swarm = new Swarm({
     dir,
-    roles,
+    offered: () => rolesOf(agents.offered),
+    roles: () => rolesOf(agents.list),
     ...config.swarm,
     launch: (role, file, prompt) => {
-      const { label: model, effort } = ownModel(role) ?? { label: session.label, effort: session.effortUsed };
+      const { label: model, effort } = agents.own(role) ?? { label: session.label, effort: session.effortUsed };
       return {
         command: process.execPath,
         args: [
@@ -350,7 +367,7 @@ const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
     },
     note: (text) => context!.swarmNote(text),
   });
-  return { swarm, tools: swarmTools(swarm, roles) };
+  return { swarm, tools: swarmTools(swarm, () => rolesOf(agents.offered)) };
 };
 // The repeat guard: built in (not a configured hook, so --no-hooks keeps it); `repeatGuard: false` turns it off.
 const guard = check(() => startGuard(config));
@@ -382,7 +399,6 @@ try {
                     agents,
                     () => session.agent,
                     () => system ?? defaultSystemPrompt(session.agent.executor),
-                    ownModel,
                   ),
                 ]),
             ...(canAsk ? [askUserTool] : []),
@@ -454,6 +470,7 @@ const ctx: ModeContext = (context = {
   lines: new LineInput(onInterrupt),
   hooks,
   skills: { ...skills, reload: findSkills },
+  agents,
   mcp: { set: mcpDefs, hub, load: readMcp, since: Date.now() },
   forgetTools: (prefix) => ctx.approvals.forgetTools(prefix),
 });
