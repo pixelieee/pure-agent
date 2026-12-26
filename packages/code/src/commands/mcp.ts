@@ -70,7 +70,7 @@ export const mcp: SlashCommand = {
       for (const n of names)
         await m.hub.enable(n).then(
           () => out.note(`${n}: connected`),
-          (err: Error) => out.note(`${n}: ${safe(err.message)}`, "warning"),
+          (err: Error) => out.note(`${n}: ${oneLine(err.message)}`, "warning"),
         );
       return;
     }
@@ -81,7 +81,7 @@ export const mcp: SlashCommand = {
       if (status !== "starts") return out.print(c.red(safe(notStarted(def, status))));
       return m.hub.enable(name).then(
         () => out.note(`${name}: connected`),
-        (err: Error) => out.note(`${name}: ${safe(err.message)}`, "warning"),
+        (err: Error) => out.note(`${name}: ${oneLine(err.message)}`, "warning"),
       );
     }
     out.print(c.red(`unknown argument "${safe(arg)}" · /mcp lists the servers, /mcp approve, /mcp reconnect <name>`));

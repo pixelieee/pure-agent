@@ -15,7 +15,14 @@ export const c = {
 };
 
 /** `safe` text on one line: a warning may quote a name from a file, which can have line breaks. */
-export const oneLine = (s: string) => safe(s.trim().replace(/\s*[\r\n]\s*/g, " "));
+export const oneLine = (s: string) =>
+  safe(
+    s
+      .split(/[\r\n]/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join(" "),
+  );
 
 /**
  * Text from the model or a tool, made safe for the terminal: control characters other than newline
