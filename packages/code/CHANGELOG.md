@@ -48,6 +48,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A key typed in `/provider` for a provider whose `keyEnv` does not end in `_API_KEY` (`RELAY_KEY`), or is set in
   the environment, was not used at the next start. It now gets a variable of its own, and `keyEnv` changes with it.
   Where the environment still wins (`OPENAI_API_KEY`), `/provider` says so.
+- A key typed in `/provider` no longer lands in a variable that `credentials.json` already holds, or whose `*_BASE_URL`
+  is saved there or set in the environment. Before, it could overwrite another endpoint's saved key, bring an unused
+  saved URL back into use, or not be used at the next start (#244).
 - An approval or a question that comes up while you type no longer takes those keys as its answer: it waits until the
   keyboard has rested for half a second.
 - A conversation is saved at each step of a task, not only when the task ends: if pure is killed or its terminal is
