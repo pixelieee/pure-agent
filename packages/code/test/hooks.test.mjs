@@ -130,6 +130,17 @@ describe("approval", () => {
     assert.deepEqual(states(trusting), ["pending", "pending"]);
   });
 
+  test("a project's hook that its file turns off is off; an approval of it does not cover it turned on", () => {
+    const project = tmp();
+    const [on, off] = [true, false].map(
+      (enabled) => parseHooks({ Stop: [{ hooks: [{ type: "command", command: "exit 0", enabled }] }] }, "project", "p", () => {})[0],
+    );
+    const set = hookSet([on, off], { home: tmp(), projectDir: project, approvals: new HookApprovals(path.join(tmp(), "a.json")) });
+    assert.deepEqual([set.status(on), set.status(off)], ["pending", "off"]);
+    assert.notEqual(set.id(on), set.id(off));
+    assert.throws(() => set.enable(set.id(on), false), /this hook is not, or no longer, in/, "only the user's own are written");
+  });
+
   test("approve() takes the ids of what was shown, and refuses them all when one has changed since", () => {
     const [home, project] = [tmp(), tmp()];
     const file = path.join(project, ".pure", "config.json");
@@ -141,10 +152,10 @@ describe("approval", () => {
     const set = hookSet(defs, { home, projectDir: project, approvals: new HookApprovals(path.join(home, "a.json")) });
     const states = () => defs.map((d) => set.status(d));
     const [mine, a, b] = defs.map((d) => set.id(d));
-    assert.equal(mine, undefined);
     write(path.join(project, "a.sh"), "two");
     assert.throws(() => set.approve([b, a]), /is not, or no longer, what waits for approval/);
-    assert.throws(() => set.approve([hookHash(defs[0], project)]), /is not, or no longer/, "a user's hook takes no approval");
+    for (const id of [mine, hookHash(defs[0], project)])
+      assert.throws(() => set.approve([id]), /is not, or no longer/, "a user's hook takes no approval");
     write(file, hooks("sh a.sh"));
     assert.throws(() => set.approve([b]), /config\.json has changed since pure read it/);
     assert.deepEqual(states(), ["runs", "pending", "pending"]);

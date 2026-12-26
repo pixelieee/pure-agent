@@ -181,6 +181,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"skills","reload":true}` | `skills` | Yes |
 | `{"type":"enable_skill","name":"deploy","enabled":false}` | `skills` | Yes |
 | `{"type":"hooks"}` | `hooks` | Yes |
+| `{"type":"enable_hook","id":"77b2…","enabled":false}` | `hooks` | Yes |
 | `{"type":"approve_hooks","ids":["5d41…"]}` | `hooks` | Yes |
 | `{"type":"revoke_hooks","ids":["5d41…"]}` | `hooks` | Yes |
 | `{"type":"mcp"}` | `mcp` | Yes |
@@ -350,15 +351,19 @@ same `req`. The events of a task, and its failure, do not.
   {"type":"hooks","hooks":[{"source":"project","file":"/home/me/project/.pure/config.json","event":"PreToolUse","matcher":"shell","command":"sh check.sh","timeout":30,"id":"5d41…","scripts":["/home/me/project/check.sh"],"status":"pending"}]}
   ```
 
-  - `source` is `user`, `project`, or `claude` for Claude Code's, which are listed and never run. `status` is `runs`,
+  - `source` is `user`, `project`, or `claude` for Claude Code's, which are listed and never run. `status` is `runs`, `off`,
     `pending` (waits for approval) or `listed`.
   - `command` is a string or a list of strings. `matcher`, `shell`, `timeout`, `onFailure` and `name` are there when the hook
     has them.
   - Your own hooks are listed with their whole commands too. A client that shows or keeps the list shows a key that is written
     in one.
-  - Only a project's hook has an `id` and its `scripts`: the files in the project that the command names. The id is the hash of
+  - The `id` of one of your own hooks names it for `enable_hook`.
+  - Only a project's hook has its `scripts`: the files in the project that the command names. Its `id` is the hash of
     the hook and of the content of these files. When `scripts` is empty, say so: the approval then covers the command only, and
     a later change to what it runs is not noticed. One without an `id` names too much to check by now, and can't be approved.
+- **`enable_hook`.** Turn the hook of your own with this `id` off, or on again, at once: its `status` is `off`, and its entry in
+  `~/.pure/config.json` has `"enabled": false`. Another pure that runs already goes on as it was. It is an `error` when the file has
+  no such hook any more, and for a project's hook: `revoke_hooks` turns that one off.
 - **`approve_hooks`.** Approve the project's hooks with these ids, as `/hooks approve` does for all of them: they run from now on,
   and at later starts. **An approval lets a repository's program run as you**, so show the user the whole hook, and send only the
   ids of what was shown. All are refused when one of the hooks or its scripts has changed since. After a change of a script, ask for

@@ -11,6 +11,7 @@ import { commandHook, HOOK_EVENTS, type CommandHookSpec, type Hook, type HookEve
 import { changeFile } from "../common/change-file.js";
 import { readText } from "../common/read-text.js";
 import { scriptsOf } from "./hook-scripts.js";
+import { isObject, saveUserConfig, userConfigFile } from "./settings.js";
 
 export { scriptsOf };
 
@@ -29,6 +30,8 @@ export interface HookDef {
   timeout?: number;
   onFailure?: "continue" | "block";
   name?: string;
+  /** Written as `"enabled": false`: it does not run. */
+  enabled?: false;
 }
 
 /** Claude Code's tool names and pure's. Hook input always carries pure's names and keys. */
@@ -51,7 +54,6 @@ export function aliasMatcher(matcher: string): string {
 
 const EVENTS = new Set<string>([...HOOK_EVENTS, "SubagentStop"]);
 const SHELLS = new Set(["sh", "bash", "powershell", "cmd"]);
-const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** The hooks in one settings object's "hooks" field; what can't be used is reported through `warn`. */
 export function parseHooks(raw: unknown, source: HookSource, file: string, warn: (msg: string) => void): HookDef[] {
@@ -94,6 +96,7 @@ export function parseHooks(raw: unknown, source: HookSource, file: string, warn:
         if (h.onFailure !== undefined && h.onFailure !== "continue" && h.onFailure !== "block")
           return warn(`${at}: onFailure should be "continue" or "block"; ignored`);
         if (h.name !== undefined && typeof h.name !== "string") return warn(`${at}: name should be a string; ignored`);
+        if (h.enabled !== undefined && typeof h.enabled !== "boolean") return warn(`${at}: enabled should be true or false; ignored`);
         out.push({
           source,
           file,
@@ -104,6 +107,7 @@ export function parseHooks(raw: unknown, source: HookSource, file: string, warn:
           ...(h.timeout !== undefined ? { timeout: h.timeout as number } : {}),
           ...(h.onFailure ? { onFailure: h.onFailure as "continue" | "block" } : {}),
           ...(h.name ? { name: h.name as string } : {}),
+          ...(h.enabled === false ? { enabled: false } : {}),
         });
       });
     });
@@ -152,7 +156,7 @@ function filesOf(command: string | string[], projectDir: string): string[] | und
  */
 export function hookHash(def: HookDef, projectDir: string): string {
   const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
-  const { event, matcher, command, shell, timeout, onFailure } = def;
+  const { event, matcher, command, shell, timeout, onFailure, enabled } = def;
   const found = filesOf(command, projectDir);
   if (!found) return randomUUID();
   const files = found.map((file) => {
@@ -162,8 +166,35 @@ export function hookHash(def: HookDef, projectDir: string): string {
       return [path.relative(projectDir, file)]; // unreadable
     }
   });
-  const hook = JSON.stringify({ event, matcher, command, shell, timeout, onFailure });
+  const hook = JSON.stringify({ event, matcher, command, shell, timeout, onFailure, enabled });
   return sha256(files.length ? JSON.stringify([hook, files]) : hook);
+}
+
+/** Names a hook of the user's own by what it is, on or off; two that are the same have one name. */
+const ownId = ({ event, matcher, command, shell, timeout, onFailure, name }: HookDef): string =>
+  createHash("sha256").update(JSON.stringify({ event, matcher, command, shell, timeout, onFailure, name })).digest("hex");
+
+/** Write `"enabled": false` to the user's hook with this id, or take it out. Throws when the file has no such hook, or as saveUserConfig does. */
+function saveEnabled(home: string, id: string, enabled: boolean): void {
+  const file = userConfigFile(home);
+  saveUserConfig(home, ({ hooks }) => {
+    let found = false;
+    const change = (event: string, group: Record<string, unknown>) => (entry: unknown) => {
+      const [def] = parseHooks({ [event]: [{ ...group, hooks: [entry] }] }, "user", file, () => {});
+      if (!def || ownId(def) !== id) return entry;
+      found = true;
+      const { enabled: _, ...rest } = entry as Record<string, unknown>;
+      return enabled ? rest : { ...rest, enabled: false };
+    };
+    const inGroup = (event: string) => (group: unknown) =>
+      isObject(group) && Array.isArray(group.hooks) ? { ...group, hooks: group.hooks.map(change(event, group)) } : group;
+    const next = Object.entries(isObject(hooks) ? hooks : {}).map(([event, groups]) => [
+      event,
+      Array.isArray(groups) ? groups.map(inGroup(event)) : groups,
+    ]);
+    if (!found) throw new Error(`not saved: this hook is not, or no longer, in ${file}`);
+    return { hooks: Object.fromEntries(next) };
+  });
 }
 
 /**
@@ -239,22 +270,24 @@ export function checkIds(ids: string[], listed: string[], file: string, now: str
   if (!ids.every((id) => now.includes(id))) throw new Error(`not approved: ${file} has changed since pure read it; ${again}`);
 }
 
-export type HookStatus = "runs" | "pending" | "listed";
+export type HookStatus = "runs" | "pending" | "listed" | "off";
 
 export interface HookSet {
   defs: HookDef[];
-  /** Whether a definition runs now: user hooks do, project hooks once approved, Claude Code ones never. */
+  /** Whether a definition runs now: user hooks do, project hooks once approved, unless they are off; Claude Code ones never. */
   status(def: HookDef): HookStatus;
   /** The ids in the last list that /hooks showed: it approves no others. */
   shown: string[];
   /** The files an approval of this hook covers, relative to the project: an edit to another one is not noticed. */
   covers(def: HookDef): string[];
-  /** What an approval of a project hook is bound to, now; undefined for any other hook, and for one with too much to check. */
+  /** What names a hook: a project's by what its approval is bound to now, undefined when there is too much to check; Claude Code's has none. */
   id(def: HookDef): string | undefined;
   /** Approve the project hooks with these ids, all or none. Throws when one has changed since its id was given. */
   approve(ids: string[]): void;
   /** The project hooks with these ids do not run any more, until they are approved again. Throws for an id that is not here. */
   revoke(ids: string[]): void;
+  /** Turn the user's hook with this id off or on, here and in the config.json. Throws when it is not there. */
+  enable(id: string, enabled: boolean): void;
   /** The hooks for the agent: every user and project hook, each checking its approval when it fires. */
   hooks: Hook[];
 }
@@ -276,7 +309,11 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
     const hash = hookHash(def, o.projectDir);
     return trusted(hash) || o.approvals.has(o.projectDir, hash);
   };
-  const status = (def: HookDef): HookStatus => (def.source === "claude" ? "listed" : def.source === "user" || approved(def) ? "runs" : "pending");
+  const status = (def: HookDef): HookStatus => {
+    if (def.source === "claude") return "listed";
+    if (def.enabled === false) return "off";
+    return def.source === "user" || approved(def) ? "runs" : "pending";
+  };
   const env = { PURE_PROJECT_DIR: o.projectDir, CLAUDE_PROJECT_DIR: o.projectDir, PURE_HOOK_DEPTH: "1" };
   const count = new Map<string, number>();
   const hooks = defs
@@ -295,21 +332,21 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
           // As in Claude Code: Stop hooks are for the main agent, SubagentStop ones for sub-agents.
           const nested = input.agent.includes("/");
           if (event === "Stop" && nested !== (def.event === "SubagentStop")) return undefined;
-          if (def.source === "project" && !approved(def)) return undefined;
+          if (status(def) !== "runs") return undefined;
           const spec: CommandHookSpec = { command: def.command, cwd: o.projectDir, env, fields: o.fields?.() ?? {} };
           if (def.shell) spec.shell = def.shell;
           return commandHook(spec)(input, signal);
         },
       };
     });
-  const id = (def: HookDef) => (def.source === "project" && filesOf(def.command, o.projectDir) ? hookHash(def, o.projectDir) : undefined);
-  const idsOf = (list: HookDef[]) => list.flatMap((d) => id(d) ?? []);
+  const projectId = (def: HookDef) => (def.source === "project" && filesOf(def.command, o.projectDir) ? hookHash(def, o.projectDir) : undefined);
+  const idsOf = (list: HookDef[]) => list.flatMap((d) => projectId(d) ?? []);
   return {
     defs,
     status,
     covers: (def) => (filesOf(def.command, o.projectDir) ?? []).map((file) => path.relative(o.projectDir, file)),
     hooks,
-    id,
+    id: (def) => (def.source === "user" ? ownId(def) : projectId(def)),
     shown: [],
     approve(ids) {
       checkIds(ids, idsOf(defs), path.join(o.projectDir, ".pure", "config.json"), idsOf(loadHooks(o.home, o.projectDir)));
@@ -318,6 +355,14 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
     revoke(ids) {
       const rest = takeBack(o, ids, idsOf(defs), trusted);
       trusted = (hash) => rest.has(hash);
+    },
+    enable(id, enabled) {
+      saveEnabled(o.home, id, enabled);
+      for (const def of defs)
+        if (def.source === "user" && ownId(def) === id) {
+          if (enabled) delete def.enabled;
+          else def.enabled = false;
+        }
     },
   };
 }

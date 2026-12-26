@@ -159,8 +159,9 @@ describe("--rpc hooks", () => {
       return c.seen.slice(from).some((l) => l.event?.type === "hook" && l.event.event === "UserPromptSubmit");
     };
 
-    const [own, theirs] = await list();
+    const [{ id: ownId, ...own }, theirs] = await list();
     assert.deepEqual(own, { source: "user", file: mine, event: "Stop", command: "exit 0", status: "runs" });
+    assert.match((await approve(ownId)).message, /^not approved: /, "nothing to approve");
     const { id } = theirs;
     assert.match(id, /^[0-9a-f]{64}$/);
     const shown = { source: "project", file, event: "UserPromptSubmit", command, timeout: 20, scripts: [script] };
@@ -302,5 +303,36 @@ describe("--rpc mcp", () => {
     assert.equal(db(await next.ask({ type: "reconnect_mcp", name: "db" })).state, "ready", "at once");
     await next.close();
     assert.doesNotMatch(JSON.stringify(failed.error), /secret-/);
+  });
+});
+
+describe("--rpc enable_hook", () => {
+  test("a hook of the user's is turned off and on, here and in the file, which keeps the rest", async () => {
+    const { home, cwd, env } = place();
+    const hook = (text) => ({ type: "command", command: [process.execPath, "-e", `console.log("${text}")`], timeout: 20 });
+    const settings = (more) => ({
+      effort: "low",
+      hooks: { UserPromptSubmit: [{ hooks: [{ ...hook("one"), extra: 1, ...more }, hook("two")] }], Other: 5 },
+    });
+    const file = write(path.join(home, "config.json"), JSON.stringify(settings()));
+    const read = () => JSON.parse(fs.readFileSync(file, "utf8"));
+    const bodies = [];
+    api.reply = (body) => (bodies.push(JSON.stringify(body.messages.at(-1))), { text: "ok" });
+    const c = await client(["-C", cwd], env);
+    const heard = async () => (await c.run("go"), ["one", "two"].filter((t) => bodies.at(-1).includes(t)));
+    const [{ id }] = (await c.ask({ type: "hooks" })).hooks;
+    const enable = (enabled, which = id) => c.ask({ type: "enable_hook", id: which, enabled });
+
+    assert.deepEqual(await heard(), ["one", "two"]);
+    const off = (await enable(false)).hooks;
+    assert.deepEqual([off.map((h) => h.status), off[0].id], [["off", "runs"], id], "its id stays");
+    assert.deepEqual(read(), settings({ enabled: false }));
+    assert.deepEqual(await heard(), ["two"]);
+    assert.equal((await enable(true)).hooks[0].status, "runs");
+    assert.deepEqual(read(), settings());
+    assert.deepEqual(await heard(), ["one", "two"]);
+    assert.match((await enable(false, "0".repeat(64))).message, /not saved: this hook is not, or no longer, in/);
+    assert.match((await enable("no")).message, /needs "enabled", true or false/);
+    await c.close();
   });
 });

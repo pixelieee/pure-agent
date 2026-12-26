@@ -5,8 +5,8 @@ import { hookRow } from "../modes/extensions.js";
 import { approveShown, details } from "./shared.js";
 import type { CommandContext, SlashCommand } from "./types.js";
 
-const STATUS: Record<HookStatus, (s: string) => string> = { runs: c.green, pending: c.yellow, listed: c.gray };
-const LABEL: Record<HookStatus, string> = { runs: "runs", pending: "not approved", listed: "not run" };
+const STATUS: Record<HookStatus, (s: string) => string> = { runs: c.green, pending: c.yellow, listed: c.gray, off: c.gray };
+const LABEL: Record<HookStatus, string> = { runs: "runs", pending: "not approved", listed: "not run", off: "off" };
 
 /** Every hook, whole: what is approved is what was shown here. */
 function list(ctx: CommandContext): void {
