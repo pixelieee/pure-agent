@@ -30,7 +30,7 @@ For each `write` or `exec` call, in this order:
 | TUI | The permission mode and the session's "always" rules decide; otherwise the approval prompt asks |
 | `--plain`, or `pure "task"` in a terminal | `Allow? [y/N/a=always]`; `a` allows every call of that permission for the session |
 | `pure "task"` without a terminal, `--json` | Denied |
-| `--rpc` | The permission mode the client has set (`ask` to begin with) decides; where it asks, an `approval_request` event, which the client answers. After the client closes stdin, pending requests are denied, and a later request is denied and stops the task |
+| `--rpc` | The permission mode the client has set (`ask` to begin with) and its ["always" answers](json-and-rpc.md#approvals) decide, by the TUI's rules; where they ask, an `approval_request` event, which the client answers. After the client closes stdin, pending requests are denied, and a later request is denied and stops the task |
 
 A denial goes back to the model as the tool's result, with your reason if you gave one, so the model can
 change course.
@@ -91,7 +91,13 @@ Leaving it puts protected paths back. It is how other agents' "skip all approval
 
 "Yes, always" in the approval prompt adds a rule for the rest of the session: a command prefix such as
 `git diff`, all edits (by switching to `accept-edits`), or one tool. Commands that chain, redirect or
-start an interpreter are only ever allowed exactly as written. See [Using the TUI](usage.md#approvals).
+start an interpreter, or have an option right after the program (`git -C dir status`), are only ever allowed exactly as
+written. Calls that already wait and are covered run too, those of
+sub-agents and workers included. See [Using the TUI](usage.md#approvals). An `--rpc` client can give the same answer with
+[`"always": true`](json-and-rpc.md#approvals).
+
+When an `--rpc` client sets another mode, the calls that wait for an answer are decided again by that mode. In the TUI
+the mode cannot change while a call waits: every key goes to the approval prompt until it is answered.
 
 ### Settings from a repository
 

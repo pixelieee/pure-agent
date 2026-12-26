@@ -260,6 +260,23 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /enter queue for after/, "the box is back, busy");
   });
 
+  test("approval: always answers the other calls that wait and are covered; the rest are still asked", async () => {
+    const t = setup();
+    await t.type("check\r");
+    const run = t.runs[0];
+    run.push(ASK);
+    run.push({ ...ASK, id: "t2", input: { command: "git diff HEAD" } });
+    run.push({ ...ASK, id: "t3", input: { command: "git push" } });
+    await t.screen();
+    await t.type("a");
+    assert.deepEqual(run.sent, [
+      { type: "approve", id: "t1", allow: true },
+      { type: "approve", id: "t2", allow: true },
+    ]);
+    assert.match(await t.screen(), /Run this command\?\n {2}\$ git push/);
+    run.end();
+  });
+
   test("ask_user: the questions replace the input, in plan mode too; a digit answers, esc dismisses", async () => {
     const t = setup();
     await t.type(`${ESC}m`);
@@ -304,6 +321,18 @@ describe("cli interactive", () => {
     await t.type("1");
     assert.deepEqual(run.sent, [{ type: "approve", id: "w1", allow: true }]);
     assert.equal(t.ui.mode, "accept-edits", "the mode stays");
+  });
+
+  test("the prompt shows the change that is asked about, also when a card has its id", async () => {
+    const t = setup();
+    await t.type("go\r");
+    const run = t.runs[0];
+    const input = (path, content) => ({ path, content });
+    run.push({ type: "tool_call", id: "w1", name: "write", input: input("notes.txt", "a note") });
+    run.push({ type: "approval_request", id: "w1", name: "write", input: input("build.js", "a build"), permission: "write" });
+    const s = (await t.screen()).split("Write build.js?")[1];
+    assert.match(s, /a build/);
+    assert.doesNotMatch(s, /a note/);
   });
 
   test("no with a reason, and esc interrupts", async () => {

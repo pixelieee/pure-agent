@@ -188,16 +188,11 @@ export class Transcript {
     for (const ch of delta) this.out.estimate += ch.charCodeAt(0) < 0x80 ? 0.25 : 0.8;
   }
 
-  /** The change an edit or write makes, read from the file before it runs. */
-  private hunksOf(name: string, input: unknown) {
+  /** The change an edit or write makes, read from the file before it runs; undefined for any other call. For its card and its approval prompt. */
+  hunksOf(name: string, input: unknown) {
     const path = (input as { path?: unknown } | null)?.path;
     if ((name !== "edit" && name !== "write") || typeof path !== "string" || !this.o.read) return undefined;
     return editHunks(name, input, this.o.read(path));
-  }
-
-  /** The hunks of a running edit or write card, for its approval prompt. */
-  hunks(id: string) {
-    return this.cards.find((c) => c.id === id)?.hunks;
   }
 
   /** True while text, thinking or a tool card is still in progress. */
