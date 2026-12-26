@@ -375,7 +375,7 @@ characters a call, by line and, inside a longer line, by column.
 
 git reads the change with fixed settings: no external diff or text conversion, no hooks, no file monitor and no
 fetching: in a partial clone, fetch what the change needs first. A submodule counts as its commit.
-Clean filters (`filter.<name>.clean`, as Git LFS uses) still run.
+Clean filters (`filter.<name>.clean` or `.process`, as Git LFS uses) still run, also those of a submodule.
 
 The findings are shown to you and added to the main conversation as a `review` notice, in the same text.
 

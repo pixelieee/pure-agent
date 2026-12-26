@@ -80,6 +80,12 @@ const DIFF = ["diff", ...PLAIN];
 const untrackedFiles = async (cwd: string): Promise<string[]> =>
   (await git(cwd, ["ls-files", "--others", "--exclude-standard"])).split("\n").filter(Boolean);
 
+/** Promise.all, but it fails only once every git has ended: none is left running in the directory. */
+async function ended<T extends readonly Promise<unknown>[] | []>(all: T) {
+  await Promise.allSettled(all);
+  return Promise.all(all);
+}
+
 /** Collect the change to review. Throws with a message for the user. */
 export async function collectDiff(cwd: string, target: ReviewTarget): Promise<CollectedDiff> {
   try {
@@ -94,11 +100,7 @@ export async function collectDiff(cwd: string, target: ReviewTarget): Promise<Co
   );
   if (target.kind === "uncommitted") {
     const base = hasHead ? "HEAD" : (await git(cwd, ["hash-object", "-t", "tree", "--stdin"])).trim();
-    const [diff, stat, untracked] = await Promise.all([
-      git(cwd, [...DIFF, base, "--"]),
-      git(cwd, [...DIFF, "--stat", base, "--"]),
-      untrackedFiles(cwd),
-    ]);
+    const [diff, stat, untracked] = await ended([git(cwd, [...DIFF, base, "--"]), git(cwd, [...DIFF, "--stat", base, "--"]), untrackedFiles(cwd)]);
     if (!diff.trim() && !untracked.length)
       throw new Error("Nothing to review: no uncommitted changes. Use /review --base <branch> or --commit <rev>.");
     return { label: "uncommitted changes", diff, stat, untracked };
@@ -119,7 +121,7 @@ export async function collectDiff(cwd: string, target: ReviewTarget): Promise<Co
         throw err;
       },
     );
-    const [diff, stat, untracked] = await Promise.all([git(cwd, [...DIFF, mb, "--"]), git(cwd, [...DIFF, "--stat", mb, "--"]), untrackedFiles(cwd)]);
+    const [diff, stat, untracked] = await ended([git(cwd, [...DIFF, mb, "--"]), git(cwd, [...DIFF, "--stat", mb, "--"]), untrackedFiles(cwd)]);
     if (!diff.trim() && !untracked.length) throw new Error(`Nothing to review: no changes against ${target.branch}.`);
     return { label: `changes against ${target.branch}`, diff, stat, untracked };
   }
@@ -130,7 +132,7 @@ export async function collectDiff(cwd: string, target: ReviewTarget): Promise<Co
     },
   );
   const show = ["show", ...PLAIN, "--first-parent"];
-  const [diff, stat, subject] = await Promise.all([
+  const [diff, stat, subject] = await ended([
     git(cwd, [...show, "--format=", sha, "--"]),
     git(cwd, [...show, "--stat", "--format=", sha, "--"]),
     git(cwd, ["log", "-1", "--format=%s", sha, "--"]),

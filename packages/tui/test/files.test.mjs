@@ -94,6 +94,29 @@ describe("tui files", () => {
     }
   });
 
+  test("inside git: nothing is fetched for a partial clone", { skip: !git && "git not installed" }, async () => {
+    const root = tree({ "kept/a.txt": "", "left/b.txt": "" });
+    const mark = join(root, ".git", "fetched").replaceAll("\\", "/");
+    const run = (...args) =>
+      execFileSync(git, ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8" }).trim();
+    try {
+      run("init", "-q");
+      run("add", ".");
+      run("commit", "-q", "-m", "first");
+      run("sparse-checkout", "set", "--cone", "--sparse-index", "kept");
+      const left = run("rev-parse", "HEAD:left");
+      rmSync(join(root, ".git", "objects", left.slice(0, 2), left.slice(2)), { force: true });
+      run("config", "core.repositoryformatversion", "1");
+      run("config", "extensions.partialClone", "origin");
+      run("config", "remote.origin.url", "ssh://host.invalid/x");
+      run("config", "core.sshCommand", `touch "${mark}"; false`);
+      assert.deepEqual(await repoFiles(root, { git }), ["kept/a.txt"]);
+      assert.ok(!existsSync(mark));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("without `git` no program is started: the directory is walked", async () => {
     const root = tree(FILES);
     const name = windows ? "git.exe" : "git";
