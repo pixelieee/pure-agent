@@ -444,6 +444,60 @@ describe("an interrupted run", () => {
     assert.deepEqual(log, []);
   });
 
+  test("leaves SessionStart to the next run when it is aborted before the hook returned", async () => {
+    const client = fakeClient(() => ({ content: [text("ok")] }));
+    const old = new Agent({ client, tools: [], system: "s" });
+    await old.run("zero");
+    // Microtasks between the start of the run and the interrupt; -1: aborted before the call; "hook": while the hook runs.
+    for (const when of [-1, 0, 1, 2, 3, "hook"])
+      for (const source of ["startup", "resume"]) {
+        const label = `${when} ${source}`;
+        const ctrl = new AbortController();
+        const sources = [];
+        const run = (i, signal) => {
+          sources.push(i.source);
+          if (when !== "hook" || signal.aborted || ctrl.signal.aborted) return { context: "repo facts" };
+          setImmediate(() => ctrl.abort());
+          return new Promise(() => {});
+        };
+        const agent = new Agent({
+          client,
+          tools: [],
+          hooks: [{ event: "SessionStart", run }],
+          system: "s",
+          ...(source === "resume" ? { log: old.log } : {}),
+        });
+        if (when === -1) ctrl.abort();
+        const first = agent.run("one", { signal: ctrl.signal });
+        for (let i = 0; i < when; i++) await null;
+        if (when !== "hook") ctrl.abort();
+        assert.equal((await first).stopReason, "interrupted", label);
+        await agent.run("two");
+        await agent.run("three");
+        assert.equal(hookRecords(agent).length, 1, label); // its context is in the log, once
+        assert.ok(sources.length >= 1 && sources.length <= 2 && sources.every((s) => s === source), `${label}: ${sources}`);
+      }
+  });
+
+  test("runs every SessionStart hook again when one had failed and the other was stopped", async () => {
+    let calls = 0;
+    const failing = () => {
+      throw new Error("boom");
+    };
+    const slow = () => {
+      if (++calls > 1) return { context: "repo facts" };
+      setImmediate(() => ctrl.abort());
+      return new Promise(() => {});
+    };
+    const hooks = [failing, slow].map((run) => ({ event: "SessionStart", run }));
+    const client = fakeClient(() => ({ content: [text("ok")] }));
+    const agent = new Agent({ client, tools: [], hooks, system: "s" });
+    const ctrl = new AbortController();
+    await agent.run("one", { signal: ctrl.signal });
+    await agent.run("two");
+    assert.deepEqual(client.requests[0].messages, [{ role: "user", content: [text("two"), noticeBlock("repo facts", "hook")] }]);
+  });
+
   // A hook in the shell, whose child writes its pid to a file and stays.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pure-hooks-"));
   after(() => {

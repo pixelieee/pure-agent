@@ -896,9 +896,10 @@ export class Agent {
     const prelude: HookRecord[] = [];
     if (!rt.nested) {
       if (!this.started) {
-        this.started = true;
         const source = this.resumed ? "resume" : "startup";
         prelude.push(...(await this.fire({ event: "SessionStart", source }, rt, { id: "session" })).records);
+        // Interrupted before any of them gave context: the next run starts the session, and they all run again.
+        this.started = !rt.signal.aborted || prelude.some((r) => r.context !== undefined);
       }
       const id = `prompt:${this.entries.filter((e) => e.type === "user").length}`;
       const submit = await this.fire({ event: "UserPromptSubmit", prompt: input }, rt, { id });
