@@ -323,7 +323,7 @@ same `req`. The events of a task, and its failure, do not.
   - `null` removes a field, which puts its default back. `"repeatGuard":false` turns the guard off, `null` on again.
   - Another `provider` needs its `model` in the same message, or `"model":null` for the provider's default.
   - What the next pure would stop at is refused, such as a `provider` without its endpoint, or an unknown `effort`.
-  - `shell` is the full path of a file that exists, or a name that is looked for on `PATH`.
+  - `shell` is the full path of a program, on Windows also without its `.exe`, or the name of one on `PATH`. It has to be there.
   - A file that does not hold a JSON object is left as it is, and the reply is an `error`.
 - **`instructions`.** The [instruction files](instructions.md) as the next task will have them, in the order in which the model
   reads them:

@@ -249,16 +249,17 @@ describe("responses provider", () => {
       response: { id: "resp_2", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [], usage },
     });
     const failed = ev("response.failed", {
-      response: { id: "resp_3", status: "failed", error: { code: "server_error", message: "The model failed." } },
+      response: { id: "resp_3", status: "failed", error: { code: "invalid_prompt", message: "The prompt was refused." } },
     });
     const stub = await stubServer((_, n) => ({ sse: n === 1 ? textTurn("cut", incomplete) : [created, failed] }));
     try {
       const r = await new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("x");
       assert.equal(r.stopReason, "max_tokens");
       await assert.rejects(new Agent({ provider: provider(stub.url), executor: exec, tools: [] }).run("y"), {
-        message: "openai: The model failed.",
-        code: "server_error",
+        message: "openai: The prompt was refused.",
+        code: "invalid_prompt",
       });
+      assert.equal(stub.requests.length, 2, "a failure that will not pass is not sent again");
     } finally {
       await stub.close();
     }
