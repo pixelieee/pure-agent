@@ -12,7 +12,7 @@ import {
   type SetupProvider,
 } from "./credentials.js";
 import { tilde } from "./paths.js";
-import { readConfig, saveUserConfig, userConfigFile } from "./settings.js";
+import { isObject, readConfig, saveUserConfig, userConfigFile } from "./settings.js";
 
 /** What a new provider may be called. */
 export const PROVIDER_NAME = /^[A-Za-z][\w-]*$/;
@@ -198,7 +198,9 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
     const before = names.length ? credentialsToChange(home) : {};
     if (kept && names.length) saveCredentials(home, kept);
     try {
-      if (toSave) saveUserConfig(home, { providers: { ...savedProviders, [r.name]: toSave } });
+      // Beside those in the file as it is then: also what another pure adds meanwhile, and what this one can't use.
+      if (toSave)
+        saveUserConfig(home, ({ providers: all }) => ({ providers: { ...(isObject(all) ? (all as CustomProviders) : {}), [r.name]: toSave } }));
     } catch (err) {
       // The settings still have the old endpoint, which must not get the new key.
       if (names.length) saveCredentials(home, Object.fromEntries(names.map((name) => [name, before[name] as string | undefined])));

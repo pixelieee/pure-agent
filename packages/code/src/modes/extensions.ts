@@ -19,6 +19,9 @@ export function hookRow({ hooks, session }: Pick<ModeContext, "hooks" | "session
   return { ...def, ...(id ? { id, scripts: scriptsOf(def.command, session.agent.executor.cwd) } : {}), status: hooks.status(def) };
 }
 
+/** Where an address leads: written, a host may look like another one (`https://good.example@evil.example`, or its letters). */
+const hostOf = (url: string | undefined): { host?: string } => (url && URL.canParse(url) ? { host: new URL(url).host } : {});
+
 /**
  * An MCP server, to show it. `id` and `declaration` are there for a project's, which came with the repository: every value
  * counts for what runs. What one of the user's own runs may hold keys, and needs no approval.
@@ -36,7 +39,7 @@ export function serverRow(mcp: ModeContext["mcp"], def: McpDef) {
     tools: mcp.hub.toolNames(def.name),
     ...(error ? { error } : {}),
     ...(dropped.length ? { droppedEnv: dropped } : {}),
-    ...(def.scope === "project" ? { id: def.hash, declaration: def.config } : {}),
+    ...(def.scope === "project" ? { id: def.hash, declaration: def.config, ...hostOf(def.config.url) } : {}),
   };
 }
 

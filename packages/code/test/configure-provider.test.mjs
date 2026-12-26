@@ -366,6 +366,31 @@ describe("avoiding credentials.json and *_BASE_URL collisions (#244)", () => {
     assert.equal(existingShellKey.config().foo.keyEnv, "FOO_2_API_KEY");
   });
 
+  test("saving a provider keeps the others in the file, also one that pure can't use", () => {
+    const t = setup();
+    const file = path.join(t.home, "config.json");
+    const odd = { apy: "chat", baseUrl: RELAY };
+    const read = fs.readFileSync;
+    const inFile = () => JSON.parse(read(file, "utf8")).providers;
+    fs.writeFileSync(file, JSON.stringify({ providers: { odd } }));
+    t.add("relay", { key: "k-1" });
+    assert.deepEqual(inFile().odd, odd);
+    assert.deepEqual(Object.keys(inFile()), ["odd", "relay"]);
+    // Another pure adds one between this one's look at the file and its save.
+    let reads = 0;
+    fs.readFileSync = (...args) => {
+      const text = read(...args);
+      if (args[0] === file && ++reads === 2) fs.writeFileSync(file, JSON.stringify({ providers: { ...inFile(), theirs: odd } }));
+      return text;
+    };
+    try {
+      t.add("mine", { key: "k-2" });
+    } finally {
+      fs.readFileSync = read;
+    }
+    assert.deepEqual(Object.keys(inFile()), ["odd", "relay", "theirs", "mine"]);
+  });
+
   test("session-only setup ignores a corrupt credentials.json while save: true still fails closed", () => {
     const t = setup();
     fs.writeFileSync(credentialsFile(t.home), '{ "OPENAI_API_KEY": "sk-half');

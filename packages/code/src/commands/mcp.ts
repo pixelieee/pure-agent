@@ -37,7 +37,7 @@ function list({ mcp, out }: CommandContext): void {
             ? `approved, not started · /mcp reconnect ${s.name}`
             : s.state;
     out.print(`  ${safe(s.name).padEnd(20)} ${s.transport.padEnd(6)} ${(STATE[s.state] ?? c.gray)(label)}`);
-    if (s.state === "pending" && s.declaration) details(out, s.declaration);
+    if (s.state === "pending" && s.declaration) details(out, { ...s.declaration, host: s.host });
     if (s.error) out.print(c.gray(`    ${safe(s.error).slice(0, 200)}`));
     if (s.droppedEnv) details(out, { "not set for a project server": s.droppedEnv.join(", ") });
   }

@@ -128,7 +128,7 @@ describe("/mcp", () => {
     const file = path.join(repo, ".mcp.json");
     const long = `--flag=${"x".repeat(200)}`;
     write(path.join(home, "mcp.json"), { mine: { command: "mine", args: ["own-arg"], enabled: false } });
-    const web = { url: "http://127.0.0.1:1/mcp", autoApprove: "all", enabled: true };
+    const web = { url: "http://docs.test@127.0.0.1:1/mcp", autoApprove: "all", enabled: true };
     write(file, {
       db: { command: "no-such-program", args: ["a b", long], env: { MODE: "fast", DB_TOKEN: "t-1", PATH: "/x" }, autoApprove: "readOnly" },
       web,
@@ -148,7 +148,13 @@ describe("/mcp", () => {
     assert.deepEqual(states(), ["off", "pending", "pending"]);
     for (const part of ["command: no-such-program", `args: ["a b","${long}"]`, 'env: {"MODE":"fast","DB_TOKEN":"t-1","PATH":"/x"}'])
       assert.ok(first.includes(part), part);
-    for (const part of ["autoApprove: readOnly", "url: http://127.0.0.1:1/mcp", "autoApprove: all", "not set for a project server: PATH"])
+    for (const part of [
+      "autoApprove: readOnly",
+      "url: http://docs.test@127.0.0.1:1/mcp",
+      "host: 127.0.0.1:1",
+      "autoApprove: all",
+      "not set for a project server: PATH",
+    ])
       assert.ok(first.includes(part), part);
     assert.doesNotMatch(first, /own-arg/);
 
