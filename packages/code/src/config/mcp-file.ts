@@ -1,7 +1,7 @@
 // Changing the user's own mcp.json: adding a server, changing or removing one. A project's .mcp.json is never written.
-import { checkServer } from "@pure-agent/mcp";
 import { changeJson } from "../common/change-file.js";
-import { userMcpFile } from "./mcp.js";
+import { problemsIn, userMcpFile } from "./mcp.js";
+import { inOurWords } from "./mcp-foreign.js";
 import { isObject } from "./settings.js";
 
 /** `was` with the fields of `patch`: null removes one, and an object changes the fields it names (RFC 7396). */
@@ -20,6 +20,17 @@ const serversIn = (file: string, raw: Record<string, unknown>): Record<string, u
   return mcpServers;
 };
 
+/** Keys by which other programs turn a server on and off: they would still count beside `enabled`. */
+const SWITCHES = ["disabled", "isActive", "active"];
+
+/** What is wrong with an entry as it would be saved. What the client gives has to be in pure's words; what was there need not. */
+function problemsOf(name: string, next: Record<string, unknown>, patch: Record<string, unknown>): string[] {
+  const given = Object.fromEntries(Object.entries(next).filter(([key]) => Object.hasOwn(patch, key)));
+  const kept = Object.fromEntries(Object.entries(next).filter(([key]) => !Object.hasOwn(patch, key)));
+  const { config, problems } = inOurWords(kept, () => {});
+  return [...problems, ...problemsIn(name, { ...(config as object), ...given }, "user", process.env)];
+}
+
 const originOf = (url: unknown): string | undefined => (typeof url === "string" && URL.canParse(url) ? new URL(url).origin : undefined);
 
 /**
@@ -28,6 +39,7 @@ const originOf = (url: unknown): string | undefined => (typeof url === "string" 
  */
 function checkHeaders(was: unknown, next: Record<string, unknown>, patch: Record<string, unknown>): void {
   if (!isObject(next.headers) || next.url === undefined) return;
+  if (isObject(was) && was.url === next.url) return;
   if (isObject(was) && originOf(was.url) !== undefined && originOf(was.url) === originOf(next.url)) return;
   const given = isObject(patch.headers) ? patch.headers : {};
   const kept = Object.keys(next.headers).filter((name) => !Object.hasOwn(given, name));
@@ -47,8 +59,9 @@ export function saveServer(home: string, name: string, patch: Record<string, unk
       const servers = serversIn(file, raw);
       const was = Object.hasOwn(servers, name) ? servers[name] : undefined;
       const next = patched(was, patch);
-      const problems = checkServer(name, next);
-      if (problems.length) throw new Error(`not saved: ${problems.join("; ")}`);
+      if (Object.hasOwn(patch, "enabled")) for (const key of SWITCHES) if (!Object.hasOwn(patch, key)) delete next[key];
+      const problems = problemsOf(name, next, patch);
+      if (problems.length) throw new Error(`not saved: ${problems.map((p) => (p.startsWith("server name ") ? p : `${name}: ${p}`)).join("; ")}`);
       checkHeaders(was, next, patch);
       return { ...raw, mcpServers: { ...servers, [name]: next } };
     },

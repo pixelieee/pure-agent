@@ -48,7 +48,7 @@ function runsOf({ scope, config, declared, hash }: McpDef): ServerRuns {
 /** An MCP server, to show it: how it is, and what it runs. */
 export function serverRow(mcp: ModeContext["mcp"], def: McpDef) {
   const state = mcpState(mcp, def);
-  const error = state === "ready" ? undefined : mcp.hub.status().find((s) => s.name === def.name)?.error;
+  const error = def.why ?? (state === "ready" ? undefined : mcp.hub.status().find((s) => s.name === def.name)?.error);
   const { dropped } = serverEnv(def.config.env, def.scope, {});
   return {
     name: def.name,
@@ -75,15 +75,17 @@ export function reloadMcp(ctx: Pick<ModeContext, "mcp" | "forgetTools">): Promis
 
 /** Close the servers that are not to run by what is declared and approved now, and start those that are; see reloadMcp. */
 export function applyMcp({ mcp, forgetTools }: Pick<ModeContext, "mcp" | "forgetTools">): Promise<void> {
-  const { servers, scopes } = hubServers(mcp.set);
-  const { closed, done } = mcp.hub.replace(servers, scopes);
+  const { servers, ...about } = hubServers(mcp.set);
+  const { closed, done } = mcp.hub.replace(servers, about);
   for (const name of closed) forgetTools(toolPrefix(name));
   return done;
 }
 
 /** Why a server that does not start can't be connected again either. */
-export const notStarted = (name: string, status: Exclude<McpStatus, "starts">): string =>
-  status === "off" ? `the MCP server ${name} is turned off` : `the MCP server ${name} waits for approval`;
+export const notStarted = ({ name, why }: McpDef, status: Exclude<McpStatus, "starts">): string => {
+  if (why) return `the MCP server ${name} can't be started as it is declared: ${why}`;
+  return status === "off" ? `the MCP server ${name} is turned off` : `the MCP server ${name} waits for approval`;
+};
 
 /**
  * How a declared MCP server is: `pending` waits for the user's approval, and `off` is not started. One that still runs here after

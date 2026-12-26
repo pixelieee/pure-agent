@@ -184,14 +184,20 @@ describe("--rpc mcp", () => {
   test("a project's server starts once the client approves what it was shown, which is all of its declaration", async () => {
     const { home, cwd, env } = place();
     const mine = declare(path.join(home, "mcp.json"), {
-      mine: { command: "no-such-program", args: ["--fast"], env: { A_KEY: "secret-1" }, headers: { "X-Key": "secret-2" }, type: "stdio" },
+      mine: {
+        command: "no-such-program",
+        args: ["--fast", "${A_NAME}"],
+        env: { A_KEY: "secret-1" },
+        headers: { "X-Key": "secret-2" },
+        type: "stdio",
+      },
       bad: { command: "x", typo: "secret-3" },
     });
     const db = { ...server, env: { MODE: "fast", DB_TOKEN: "shown-3", NODE_OPTIONS: "--trace-exit" }, autoApprove: "all" };
     const web = { url: "https://me:shown-4@docs.test/mcp?key=shown-5" };
     const servers = { db, web, off: { command: "x", enabled: false } };
     const file = declare(path.join(cwd, ".mcp.json"), servers);
-    const c = await client(["-C", cwd], env);
+    const c = await client(["-C", cwd], { ...env, A_NAME: "secret-4" });
     const list = async () => Object.fromEntries((await c.ask({ type: "mcp" })).servers.map((s) => [s.name, s]));
     const approve = (...ids) => c.ask({ type: "approve_mcp", ids });
 
@@ -205,13 +211,15 @@ describe("--rpc mcp", () => {
       transport: "stdio",
       state: "failed",
       tools: [],
-      declaration: { command: "no-such-program", args: ["--fast"] },
+      declaration: { command: "no-such-program", args: ["--fast", "${A_NAME}"] },
       envNames: ["A_KEY"],
       headerNames: ["X-Key"],
     });
+    const why = `"typo" is not known here; did you mean "type"?`;
     const all = await c.ask({ type: "mcp" });
-    assert.deepEqual([all.file, all.problems], [mine, [`${mine}: bad: unknown key "typo"`]]);
+    assert.deepEqual([all.file, all.problems], [mine, [`${mine}: bad: not started: ${why}`]]);
     assert.match(error, /no-such-program/);
+    assert.deepEqual([one.bad.state, one.bad.error, one.bad.declaration], ["off", why, { command: "x" }]);
     const { id } = one.db;
     assert.match(id, /^[0-9a-f]{64}$/);
     assert.deepEqual(one.db, {
