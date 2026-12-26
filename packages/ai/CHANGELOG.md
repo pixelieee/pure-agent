@@ -36,6 +36,8 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   the whole request for it, and as it stayed in the conversation, every later request failed as well.
 - `ResponsesProvider` shows the message of an `error` stream event that holds it in `error`, instead of "the response
   failed".
+- `ChatProvider` sends the model's thinking (`reasoning_content`) back with every turn, not only within the current one: each new
+  prompt changed messages already sent, and the host's prompt cache was lost. A host that refuses it gets the current turn's only.
 - Behind an HTTPS proxy, an interrupt or the connect timeout now ends a request at once while the proxy tunnel is
   still being set up. Before, neither had any effect until the tunnel opened.
 - `AnthropicProvider` now marks mid-stream connection drops (`APIConnectionError`, with `code: "STREAM_STALLED"` on

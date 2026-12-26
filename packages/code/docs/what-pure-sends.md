@@ -453,7 +453,9 @@ At the last count:
 Messages are kept in the Anthropic Messages format and translated for other APIs. For the OpenAI-style APIs
 (OpenAI, OpenAI-compatible hosts), a tool result's images are moved into the next user message
 after the line `Images from tool result <id>:`, and the tool message shows `[image]` in their place. No other
-text is added in translation.
+text is added in translation. On Chat Completions hosts the model's thinking goes back with its messages, as
+`reasoning_content`, so that each request starts with the one before it and the host's prompt cache holds. A host that
+refuses that gets only the thinking of the current turn.
 
 Besides the text above, an Anthropic request carries `thinking` (adaptive, summarized unless
 `--no-thinking`), `output_config.effort`, `cache_control` and `fallbacks` (with its beta flag), which lets the API retry a

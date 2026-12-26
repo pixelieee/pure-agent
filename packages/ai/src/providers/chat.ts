@@ -68,10 +68,21 @@ function extraState(extra: unknown): string | undefined {
 /** What a refusal of the effort says: the field's name, or in Gemini's words the level or the budget it stands for. */
 const EFFORT_REFUSED = /reasoning_effort|thinking[ _](?:level|budget)/i;
 
-/** pure's conversation as Chat Completions messages. `extra`: with the `extra_content` that calls came with. */
-export function toChatMessages(req: ModelRequest, extra = true): ChatMessage[] {
+/** What goes back to the host beside text and calls. */
+export interface SentBack {
+  /** The model's thinking: all of it, or only that of the current turn. Default "all". */
+  thinking?: "all" | "turn";
+  /** The `extra_content` that calls came with. Default true. */
+  extra?: boolean;
+}
+
+/**
+ * pure's conversation as Chat Completions messages. The model's thinking goes back with every message, so that a request
+ * starts with the one before it and the host's prompt cache holds.
+ */
+export function toChatMessages(req: ModelRequest, { thinking = "all", extra = true }: SentBack = {}): ChatMessage[] {
   const out: ChatMessage[] = [{ role: "system", content: req.system }];
-  const start = turnStart(req.messages);
+  const start = thinking === "all" ? -1 : turnStart(req.messages);
   req.messages.forEach((m, i) => {
     if (typeof m.content === "string") return void out.push({ role: m.role, content: m.content });
     if (!Array.isArray(m.content)) return;
@@ -101,7 +112,6 @@ export function toChatMessages(req: ModelRequest, extra = true): ChatMessage[] {
     const calls: unknown[] = [];
     for (const b of m.content) {
       if (b.type === "text") text += b.text;
-      // Reasoning goes back within the turn that produced it (models like DeepSeek expect it during tool use).
       else if (b.type === "thinking" && i > start && ownState(b, PROTOCOL) !== undefined) reasoning += b.thinking;
       else if (b.type === "tool_use") {
         const state = extra && ownState(b, PROTOCOL);
@@ -129,8 +139,8 @@ export class ChatProvider implements Provider {
   private readonly effort: boolean;
   /** The models and levels whose `reasoning_effort` was refused. */
   private readonly refused = new Set<string>();
-  /** Whether `extra_content` goes back: until a host, not the one it came from, refuses the field. */
-  private extra = true;
+  /** What goes back: all there is, until a host refuses some of it. For `extra_content` that is not the one it came from. */
+  private readonly back: Required<SentBack> = { thinking: "all", extra: true };
 
   constructor(options: ChatProviderOptions) {
     this.name = options.name ?? "openai-compatible";
@@ -141,7 +151,7 @@ export class ChatProvider implements Provider {
   body(req: ModelRequest) {
     return {
       model: plainId(this.http, req.model),
-      messages: toChatMessages(req, this.extra),
+      messages: toChatMessages(req, this.back),
       ...(req.tools.length
         ? {
             tools: req.tools.map((t) => ({
@@ -176,7 +186,10 @@ export class ChatProvider implements Provider {
   /** Stop sending the field that a refusal is about. False when it is about none that is sent and can go. */
   private leaveOut(req: ModelRequest, refusal: string): boolean {
     if (this.sendsEffort(req) && EFFORT_REFUSED.test(refusal)) this.refused.add(`${req.model} ${req.effort}`);
-    else if (this.extra && /extra_content/.test(refusal)) this.extra = false;
+    else if (this.back.extra && /extra_content/.test(refusal)) this.back.extra = false;
+    // Some hosts ask for thinking that is missing ("must be passed back"): less of it would not help.
+    else if (this.back.thinking === "all" && /reasoning_content/.test(refusal) && !/passed back|missing|required/i.test(refusal))
+      this.back.thinking = "turn";
     else return false;
     return true;
   }
