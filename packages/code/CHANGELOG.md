@@ -153,6 +153,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   goes on under a new id. Before, two saves at the same moment could cost the turns of one of them.
 - The effort sent is the one shown: after a switch to a model that does not take the current level, its nearest level was
   shown but the old one was sent. Swarm workers get it too.
+- After an interrupt the model still knows what it had said until then, so "use the port you just said" works.
 - The model lists are asked for again when the current provider failed to answer (offline, a wrong key), or was not asked
   before a switch to it. Before, they stayed as they were until `pure` was restarted.
 - A name given with `/rename` before a conversation's first save no longer goes to the session that `/resume` then opens.
