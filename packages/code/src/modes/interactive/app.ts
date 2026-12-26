@@ -59,7 +59,7 @@ import {
   wordWrap,
   wrap,
 } from "@pure-agent/tui";
-import { COMMANDS, findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
+import { findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import type { ProviderSetup } from "../../config/configure-provider.js";
 import { envHelp } from "../../config/credentials.js";
@@ -70,6 +70,7 @@ import { BtwPanel, type SideAnswer } from "./btw-panel.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
 import { type FormHost, ProviderForm, type ProviderChoice } from "./provider-form.js";
 import { Setup, type SetupResult } from "./setup.js";
+import { menuEntries, type MenuSkill } from "./slash-menu.js";
 
 export interface Host {
   /** Start a task on the current agent. */
@@ -131,6 +132,8 @@ export interface InteractiveOptions {
   historyFile?: string;
   /** The working directory, for @file mentions. */
   cwd?: string;
+  /** The skills now, for the slash menu. */
+  skills?: () => readonly MenuSkill[];
   /** The text of a file in the working directory, for edit cards with real line numbers. */
   read?: (path: string) => string | undefined;
   /** The shell commands run in ("bash", "PowerShell"), for colouring them. */
@@ -312,10 +315,9 @@ export class Interactive {
       glyphs: look.glyphs,
       history: new History(opts.historyFile ? loadHistory(opts.historyFile) : []),
     });
-    const commands = COMMANDS.map((c) => ({ name: c.name, args: c.args, description: c.summary, ...(c.aliases ? { aliases: c.aliases } : {}) }));
     this.completer = new Completer(this.editor, {
       look: this.look,
-      commands: () => commands,
+      commands: () => menuEntries(opts.skills?.() ?? []),
       files: opts.cwd === undefined ? undefined : () => repoFiles(opts.cwd!, { git: findProgram("git") }),
       onUpdate: () => this.draw(),
     });

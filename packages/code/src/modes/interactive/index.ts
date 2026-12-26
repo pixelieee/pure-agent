@@ -386,6 +386,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       shell: session.agent.executor.shell,
       bash: ctx.approvals.bash,
       onlyReads: ctx.approvals.onlyReads,
+      skills: () => session.skills,
       read: (file) => {
         try {
           const p = path.resolve(session.agent.executor.cwd, file);
