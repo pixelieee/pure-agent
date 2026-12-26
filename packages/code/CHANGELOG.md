@@ -125,9 +125,6 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
-- `/view` saves only what was changed. It also wrote the other view settings, which ended the detection of the terminal's
-  background.
-- A skill whose `description:` starts on the next line, or goes on there, is read as a whole.
 - An agent's file that can't be read is skipped with a warning.
 - An agent's file with its `tools` as a YAML list is skipped with a warning; before, the agent had no tools.
 - Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.
@@ -341,12 +338,15 @@ The package was called `packages/cli` until #70.
   by column inside a line longer than a page, instead of reading `.git/pure-review.diff` (#170).
 - `/review --base` includes untracked files, uncommitted review before the first commit reads working-tree
   edits, `git diff` separates revisions with `--`, and missing merge bases report a distinct error (#171).
+- A skill whose `description:` starts on the next line, or goes on there, is read as a whole.
 - Plain mode queues questions and approvals in order and dismisses pending prompts on EOF (#162).
 - The tools now say what they skipped or cut, and their descriptions state their limits; the limits are
   listed in docs/permissions-and-security.md, and /compact's quoting and skill limits in docs/slash-commands.md.
 - `--json` now reports the forked `sessionId` on `done` after a save conflict and omits it when saving fails.
 - `SessionStart` hooks now add context after compaction even when the model or effort has changed.
 - After `-c` or `--resume`, `--rpc`'s `reset` starts a new saved session; it used to overwrite the one it cleared.
+- `/view` saves only what was changed. It also wrote the other view settings, which ended the detection of the terminal's
+  background.
 - The `/view` picker now saves the background when it is the only setting changed.
 - A cold provider connection no longer fails on a 10-second connect timeout (#43).
 - The input hint no longer runs into an IME's composition (#71).
