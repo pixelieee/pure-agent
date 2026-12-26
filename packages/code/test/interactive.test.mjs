@@ -577,11 +577,11 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /❯ Tool output +\[full\] +brief +all of it/);
     await t.type("\r");
     assert.match(await t.screen(), /thinking: full · tool output: full/);
-    assert.deepEqual(t.saved.at(-1), { scheme: "pure", theme: "dark", thinking: "full", toolOutput: "full" });
+    assert.deepEqual(t.saved.at(-1), { thinking: "full", toolOutput: "full" }, "only what was changed");
     // A scheme by name.
     await t.type("/view colours dracula\r");
     assert.match(await t.screen(), /colours: Dracula/);
-    assert.equal(t.saved.at(-1).scheme, "dracula");
+    assert.deepEqual(t.saved.at(-1), { scheme: "dracula" });
     assert.match(await t.screen(), /∴ Thinking\n {2}weighing the options/);
   });
 
@@ -592,7 +592,7 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /❯ Background +dark +\[light\]/);
     assert.deepEqual(t.saved, []);
     await t.type("\r");
-    assert.deepEqual(t.saved, [{ scheme: "pure", theme: "light", thinking: "full", toolOutput: "brief" }]);
+    assert.deepEqual(t.saved, [{ theme: "light" }]);
     assert.match(await t.screen(), /background: light/);
     await t.type("/view\r");
     await t.type("\r");

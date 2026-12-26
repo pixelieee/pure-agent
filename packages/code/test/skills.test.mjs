@@ -21,6 +21,8 @@ describe("SKILL.md parsing", () => {
     const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("---\r\nname: x\r\n---\r\n", "utf16le")]);
     assert.equal(decodeText(utf16), "---\nname: x\n---\n");
     assert.equal(parseFrontmatter("no frontmatter"), null);
+    const long = parseFrontmatter('---\ndescription:\n  Starts here\n  and: goes on\nname: a\n  b\nlicense: "M\n  IT"\nmetadata:\n  - x\n---\n');
+    assert.deepEqual(long, { description: "Starts here and: goes on", name: "a b", license: "M IT", metadata: "" }, "over several lines");
   });
 });
 
@@ -40,7 +42,7 @@ describe("loadSkills()", () => {
     skill(path.join(userHome, ".agents", "skills", "lint"), "name: lint\ndescription: user lint");
     const extra = tmp();
     skill(path.join(extra, "claude-one"), "name: claude-one\ndescription: From a path");
-    const r = loadSkills({ cwd, home, userHome, paths: [extra] });
+    const r = loadSkills({ cwd, home, userHome, paths: [extra, path.join(extra, "gone")] });
     assert.deepEqual(
       r.skills.map((s) => [s.name, s.scope, s.description, s.modelInvocable]),
       [
@@ -55,6 +57,7 @@ describe("loadSkills()", () => {
     assert.match(d, /"deploy" is also in .*pkg/);
     assert.match(d, /unknown key "colour"/);
     assert.match(d, /nodesc.*no description, skipped/);
+    assert.match(d, /skills\.paths: there is no .*gone/);
     assert.match(d, /"lint" is also in/);
     assert.doesNotMatch(d, /hidden/);
   });

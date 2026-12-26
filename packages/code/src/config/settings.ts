@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isBuiltin, type CustomProviders } from "@pure-agent/ai";
+import { jsonProblem } from "../common/json-problem.js";
 import { readText } from "../common/read-text.js";
 import { replaceFile } from "../common/replace-file.js";
 import { inRepo } from "../common/repo-root.js";
@@ -157,11 +158,19 @@ export const projectConfigFile = (cwd: string) => path.join(cwd, ".pure", "confi
 
 /** One file's settings; unknown or malformed fields are left out and reported through `warn`. */
 export function readConfig(file: string, warn: (msg: string) => void = () => {}): PureConfig {
+  let text: string;
+  try {
+    text = readText(file);
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    if (code !== "ENOENT") warn(`${file} cannot be read (${code}); it is ignored`);
+    return {};
+  }
   let raw: unknown;
   try {
-    raw = JSON.parse(readText(file));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") warn(`${file} is not valid JSON; it is ignored`);
+    raw = JSON.parse(text);
+  } catch {
+    warn(`${file} is ${jsonProblem(text)}; it is ignored`);
     return {};
   }
   if (!isObject(raw)) return (warn(`${file} should hold a JSON object; it is ignored`), {});

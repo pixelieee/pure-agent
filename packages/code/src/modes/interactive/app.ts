@@ -88,8 +88,8 @@ export interface Host {
   models?(only?: string): Promise<ModelChoice[]>;
   /** Effort levels of the current model when known; undefined when effort is not sent. */
   efforts?(): string[] | undefined;
-  /** Keep the /view choices for the next start. */
-  saveView?(view: ViewSettings): void;
+  /** Keep the /view choices that were changed for the next start. */
+  saveView?(changed: Partial<ViewSettings>): void;
   /** First run: use the key the user gave; returns lines saying where it went. */
   setup?(r: Extract<SetupResult, { kind: "key" }>): Promise<string[]>;
   /** /provider: the providers to list, where keys are saved, and applying what the form got (lines to print; `pick`: choose a model next). */
@@ -731,7 +731,7 @@ export class Interactive {
     this.savedScheme = next.scheme;
     this.savedTheme = next.theme;
     if (!changed.length) return;
-    this.host.saveView?.(next);
+    this.host.saveView?.(Object.fromEntries(changed.map((k) => [k, next[k]])));
     const shown = (k: keyof ViewSettings) => (k === "scheme" ? (findScheme(next.scheme)?.label ?? next.scheme) : next[k]);
     this.note(changed.map((k) => `${VIEW_ROWS[k].label.toLowerCase()}: ${shown(k)}`).join(" · "));
   }

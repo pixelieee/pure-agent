@@ -64,6 +64,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- A `shell` or `scheme` setting that names something which is not there, and a missing directory in `skills.paths`, are said at the
+  start. A `config.json` that is not valid JSON is reported with the line and column of the problem.
 - When you refuse a call with a reason, the model is also told that you refused it and that it did not run. The same for
   `approve` with a `reason` over `--rpc`.
 - A project's `skills.paths` can only name directories of its repository, and they are searched after yours.
@@ -117,6 +119,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- `/view` saves only what was changed. It also wrote the other view settings, which ended the detection of the terminal's
+  background.
+- A skill whose `description:` starts on the next line, or goes on there, is read as a whole.
 - Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.
 - A saved provider that can't be used, as its key is not set or its name is unknown, is said so at the start. `/status` says
   `settings` when the saved provider was chosen, not `PURE_PROVIDER`.
