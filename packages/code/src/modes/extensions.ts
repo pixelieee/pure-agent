@@ -1,7 +1,7 @@
 // What a conversation is given besides its tools, as the slash commands and --rpc both change it.
-import { isSecretName, serverEnv, type McpServerConfig, type McpState } from "@pure-agent/mcp";
+import { serverEnv, type McpState } from "@pure-agent/mcp";
 import { type HookDef, scriptsOf } from "../config/hooks.js";
-import type { McpDef } from "../config/mcp.js";
+import type { McpDef, McpStatus } from "../config/mcp.js";
 import type { ModeContext } from "./context.js";
 
 /** Whether the model can load skills now: a conversation that began without any has no tool for it. */
@@ -19,23 +19,9 @@ export function hookRow({ hooks, session }: Pick<ModeContext, "hooks" | "session
   return { ...def, ...(id ? { id, scripts: scriptsOf(def.command, session.agent.executor.cwd) } : {}), status: hooks.status(def) };
 }
 
-/** A server's address without a login or a query, which may hold a key; a mark stands where one was. */
-function shownUrl(url: string): string {
-  if (!URL.canParse(url)) return "(not a valid URL)";
-  const u = new URL(url);
-  return `${u.protocol}//${u.username || u.password ? "…@" : ""}${u.host}${u.pathname}${u.search ? "?…" : ""}`;
-}
-
-/** A project server's declaration, to show before it is approved; null for a value that looks like a credential. */
-const shownDeclaration = ({ env, url, ...rest }: McpServerConfig) => ({
-  ...rest,
-  ...(url ? { url: shownUrl(url) } : {}),
-  ...(env ? { env: Object.fromEntries(Object.entries(env).map(([name, v]) => [name, isSecretName(name) ? null : v])) } : {}),
-});
-
 /**
- * An MCP server, to show it. `id` and `declaration` are there for a project's: what one of the user's own runs may hold
- * keys, and needs no approval.
+ * An MCP server, to show it. `id` and `declaration` are there for a project's, which came with the repository: every value
+ * counts for what runs. What one of the user's own runs may hold keys, and needs no approval.
  */
 export function serverRow(mcp: ModeContext["mcp"], def: McpDef) {
   const state = mcpState(mcp, def);
@@ -50,9 +36,13 @@ export function serverRow(mcp: ModeContext["mcp"], def: McpDef) {
     tools: mcp.hub.toolNames(def.name),
     ...(error ? { error } : {}),
     ...(dropped.length ? { droppedEnv: dropped } : {}),
-    ...(def.scope === "project" ? { id: def.hash, declaration: shownDeclaration(def.config) } : {}),
+    ...(def.scope === "project" ? { id: def.hash, declaration: def.config } : {}),
   };
 }
+
+/** Why a server that does not start can't be connected again either. */
+export const notStarted = (name: string, status: Exclude<McpStatus, "starts">): string =>
+  status === "off" ? `the MCP server ${name} is turned off` : `the MCP server ${name} waits for approval`;
 
 /** How a declared MCP server is: `pending` waits for the user's approval, and `off` is not started. */
 export function mcpState({ set, hub }: ModeContext["mcp"], def: McpDef): Exclude<McpState, "disabled"> | "pending" | "off" {

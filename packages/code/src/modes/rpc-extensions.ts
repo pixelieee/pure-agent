@@ -2,7 +2,7 @@
 // and the MCP servers. Approving a project's hooks or servers lets its programs run, so an approval names what the client
 // was shown by its hash, and is refused when that has changed.
 import type { ModeContext } from "./context.js";
-import { canLoadSkills, hookRow, mcpState, reloadSkills, serverRow } from "./extensions.js";
+import { canLoadSkills, hookRow, mcpState, notStarted, reloadSkills, serverRow } from "./extensions.js";
 import { required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
 
 /** The `instructions` line: the files as the next task will have them, without their text. */
@@ -78,8 +78,8 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
       const ids = idsOf(msg);
       set.approve(ids);
       const approved = set.defs.filter((d) => d.scope === "project" && ids.includes(d.hash));
-      // Not one that the file turns off, nor one that runs already.
-      const waiting = approved.filter((d) => set.status(d) === "starts" && mcpState(ctx.mcp, d) === "off");
+      // Not one that the file turns off, nor one that runs already; for one that is connecting, wait for it.
+      const waiting = approved.filter((d) => set.status(d) === "starts" && ["off", "connecting"].includes(mcpState(ctx.mcp, d)));
       await connect(
         ctx,
         waiting.map((d) => d.name),
@@ -95,8 +95,7 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
       const def = ctx.mcp.set.defs.find((d) => d.name === name);
       if (!def) throw new Error(`no MCP server named "${name}"`);
       const status = ctx.mcp.set.status(def);
-      if (status !== "starts")
-        throw new Error(status === "off" ? `the MCP server ${name} is turned off` : `the MCP server ${name} waits for approval`);
+      if (status !== "starts") throw new Error(notStarted(name, status));
       await connect(ctx, [name]);
       return mcpOf(ctx);
     },

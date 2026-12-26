@@ -147,6 +147,21 @@ const CALL = { type: "tool_call", id: "t1", name: "shell", input: { command: "gi
 const ASK = { type: "approval_request", id: "t1", name: "shell", input: { command: "git diff --stat" }, permission: "exec" };
 
 describe("cli interactive", () => {
+  test("what waits for approval is in sight to its end, whatever characters come before it", async () => {
+    for (const filler of ["\u115f", "\u1100", "\u3164", " ", "\u200d", "\u{e0061}", "字"]) {
+      const command = `npm test ${filler.repeat(60)}; the end`;
+      const hook = { source: "project", file: "/p/.pure/config.json", event: "Stop", command };
+      const hooks = { defs: [hook], status: () => "pending", id: () => "1", shown: [] };
+      const ctx = { hooks, session: { agent: { executor: { cwd: tmpdir() } } } };
+      const t = setup({ cols: 60, rows: 60, hostOver: { command: (name, arg, out) => runCommand(ctx, out, name, arg) } });
+      await t.type("/hooks\r");
+      const screen = await t.screen();
+      assert.match(screen.replace(/\n */g, ""), /the ?end/, JSON.stringify(filler));
+      if (!/[\u1100 字]/.test(filler)) assert.match(screen, /\\u/, "a character that shows nothing is written out");
+      t.ui.exit();
+    }
+  });
+
   test("a prompt starts a task; the dock and status line are drawn", async () => {
     const t = setup();
     assert.match(await t.screen(), /❯ *\n─+\n\? for shortcuts +ask · corp\/test-model · high/);

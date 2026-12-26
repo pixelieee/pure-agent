@@ -146,11 +146,13 @@ describe("--rpc mcp", () => {
   const server = { command: process.execPath, args };
   const declare = (file, mcpServers) => write(file, JSON.stringify({ mcpServers }));
 
-  test("a project's server starts once the client approves what it was shown; credentials are not shown", async () => {
+  test("a project's server starts once the client approves what it was shown, which is all of its declaration", async () => {
     const { home, cwd, env } = place();
-    const mine = declare(path.join(home, "mcp.json"), { mine: { command: "no-such-program", args: ["--key", "secret-1"], env: { A: "secret-2" } } });
-    const db = { ...server, env: { MODE: "fast", DB_TOKEN: "secret-3", NODE_OPTIONS: "--trace-exit" }, autoApprove: "all" };
-    const web = { url: "https://me:secret-4@docs.test/mcp?key=secret-5" };
+    const mine = declare(path.join(home, "mcp.json"), {
+      mine: { command: "no-such-program", args: ["--key", "secret-1"], env: { A_KEY: "secret-2" } },
+    });
+    const db = { ...server, env: { MODE: "fast", DB_TOKEN: "shown-3", NODE_OPTIONS: "--trace-exit" }, autoApprove: "all" };
+    const web = { url: "https://me:shown-4@docs.test/mcp?key=shown-5" };
     const servers = { db, web, off: { command: "x", enabled: false } };
     const file = declare(path.join(cwd, ".mcp.json"), servers);
     const c = await client(["-C", cwd], env);
@@ -172,9 +174,9 @@ describe("--rpc mcp", () => {
       tools: [],
       droppedEnv: ["NODE_OPTIONS"],
       id,
-      declaration: { ...db, env: { MODE: "fast", DB_TOKEN: null, NODE_OPTIONS: "--trace-exit" } },
+      declaration: db,
     });
-    assert.deepEqual([one.web.state, one.web.transport, one.web.declaration], ["pending", "http", { url: "https://…@docs.test/mcp?…" }]);
+    assert.deepEqual([one.web.state, one.web.transport, one.web.declaration], ["pending", "http", web]);
     assert.equal(one.off.state, "off");
 
     // Nothing but an approval of what was shown starts it.
@@ -202,5 +204,42 @@ describe("--rpc mcp", () => {
     const next = await client(["-C", cwd], env);
     assert.equal((await next.ask({ type: "mcp" })).servers.find((s) => s.name === "db").state, "ready", "the approval lasts");
     await next.close();
+  });
+
+  test("a second approval of a server that still connects waits for it; a failed one is tried again at once", async () => {
+    const { home, cwd, env } = place();
+    const gate = path.join(cwd, "gate");
+    // It answers nothing until the gate is there, and fails while there is "broken".
+    const slow = [
+      `import fs from "node:fs"; import { pathToFileURL } from "node:url";`,
+      `if (fs.existsSync("broken")) { console.error(process.argv.at(-1)); process.exit(1); }`,
+      `if (!fs.existsSync("gate")) await new Promise((ok) => { const w = fs.watch(".", () => fs.existsSync("gate") && (w.close(), ok())); if (fs.existsSync("gate")) w.close(), ok(); });`,
+      `await import(pathToFileURL(${JSON.stringify(args[0])}));`,
+    ].join("\n");
+    const mine = write(path.join(cwd, "slow.mjs"), slow);
+    declare(path.join(cwd, ".mcp.json"), { db: { command: process.execPath, args: [mine, "--key=secret-9"], protocol: "legacy" } });
+    const c = await client(["-C", cwd], { ...env, PURE_HOME: home });
+    const db = (line) => line.servers.find((s) => s.name === "db");
+    const { id } = db(await c.ask({ type: "mcp" }));
+    c.send({ type: "approve_mcp", ids: [id], req: "a" });
+    c.send({ type: "approve_mcp", ids: [id], req: "b" });
+    assert.equal(db(await c.ask({ type: "mcp" })).state, "connecting", "neither has answered yet");
+    assert.deepEqual(
+      c.seen.filter((l) => l.req === "a" || l.req === "b"),
+      [],
+    );
+    fs.writeFileSync(gate, "");
+    for (const l of [await c.until((l) => l.type === "mcp"), await c.until((l) => l.type === "mcp")]) assert.equal(db(l).state, "ready");
+    await c.close();
+
+    fs.writeFileSync(path.join(cwd, "broken"), "");
+    const next = await client(["-C", cwd], { ...env, PURE_HOME: home });
+    const failed = db(await next.ask({ type: "reconnect_mcp", name: "db" }));
+    assert.equal(failed.state, "failed");
+    assert.match(failed.error, /<args\[1\]>/);
+    fs.rmSync(path.join(cwd, "broken"));
+    assert.equal(db(await next.ask({ type: "reconnect_mcp", name: "db" })).state, "ready", "at once");
+    await next.close();
+    assert.doesNotMatch(JSON.stringify(failed.error), /secret-/);
   });
 });

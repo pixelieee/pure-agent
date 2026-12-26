@@ -81,9 +81,9 @@ agent files without `tools:` get the same ones as the main agent.
 
 | | |
 |---|---|
-| `/mcp` | The servers: state, tool count, errors, and which wait for approval, each of those with its whole declaration. A login or a query in a URL, and the value of a variable named like a credential, are marked and not shown |
+| `/mcp` | The servers: state, tool count, errors, and which wait for approval, each of those with its whole declaration as `.mcp.json` has it. Characters that show nothing are written out (`\u200b`). In an error, marks such as `<args[1]>` stand for values of the declaration |
 | `/mcp approve` | Approve the waiting servers that `/mcp` listed and start them. If one was not listed yet, it lists them and approves none; if `.mcp.json` has changed since pure started, it approves none. Over [`--rpc`](json-and-rpc.md#requests): `mcp`, `approve_mcp`, `reconnect_mcp` |
-| `/mcp reconnect <name>` | Connect a server again |
+| `/mcp reconnect <name>` | Connect a server again, at once also when it has just failed; or start one that you approved in another pure |
 | `--mcp-config <file>` | Also start the servers in this file |
 | `--no-mcp` | Start no servers |
 | `--preset core` | Start no servers ([presets](configuration.md#presets)) |

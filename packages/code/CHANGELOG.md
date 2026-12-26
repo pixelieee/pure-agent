@@ -10,7 +10,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 - `--rpc` clients can compact the conversation, as `/compact` does: `compact`, with an optional `focus`.
 - `--rpc` clients can read and change your settings: `settings` gives each value in effect, where it comes from and your own
-  beside it, and `save_settings` changes single fields of `~/.pure/config.json`.
+  beside it, and `save_settings` changes single fields of `~/.pure/config.json`. It takes only values that pure starts with.
 - `--rpc` clients can list the instruction files with those that were skipped and why (`instructions`), and list the skills or
   look for them again (`skills`).
 - `--rpc` clients can list the hooks and the MCP servers with their tools (`hooks`, `mcp`), approve a project's (`approve_hooks`,
@@ -50,7 +50,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
-- `/hooks` and `/mcp` show all of what waits for approval: the whole command, URL and arguments, and every other field.
+- `/hooks` and `/mcp` show all of what waits for approval: the whole command, URL and arguments, and every other field,
+  with characters that show nothing written out.
   `/hooks approve` and `/mcp approve` approve what was listed, and nothing when something was not, or has changed since.
 - When a project declares an MCP server with the name of one of yours, it can turn yours off or make it `deferred`. It no
   longer changes `enabled` or `exposure` the other way.
@@ -69,9 +70,14 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
-- An `mcp.json` that is not valid JSON is reported with the line and column of the problem.
+- An `mcp.json` that is not valid JSON is reported with the line and column of the problem, by `/mcp` also when there is no
+  other file. A byte order mark in one is no error.
+- `/mcp reconnect` starts a server that was approved in another `pure` after this one started.
+- `/mcp reconnect` tries again at once after a failure. The error of an MCP server has marks such as `<args[1]>` in place of
+  the values that its declaration gives.
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
+- Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.

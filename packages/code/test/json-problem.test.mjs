@@ -3,6 +3,11 @@ import { describe, test } from "node:test";
 import { jsonProblem } from "../dist/common/json-problem.js";
 
 describe("jsonProblem()", () => {
+  test("a very long string with escapes", () => {
+    const long = `"${"\\n\\u00e9".repeat(3_000_000)}"`;
+    assert.equal(jsonProblem(`[${long} 1]`), `not valid JSON (line 1, column ${long.length + 3})`);
+  });
+
   test("the place where a text stops being JSON, and none of the text", () => {
     for (const [text, line, column] of [
       ["", 1, 1],

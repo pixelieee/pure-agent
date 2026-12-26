@@ -290,12 +290,12 @@ const REQUESTS: Record<string, RpcRequest> = {
 
   // What /compact does. The lines after it wait: a task can't start on a conversation that is being summarized.
   compact: {
-    async run(ctx, msg, late) {
+    async run(ctx, msg, late, gone) {
       const focus = optional(msg, "focus");
       if (late.waiting) throw new Error("busy");
       idle(ctx);
       if (needsSetup(ctx)) throw new Error("no provider is set up");
-      const rec = await ctx.session.compact(focus);
+      const rec = await ctx.session.compact(focus, gone);
       if (!rec.ok) throw new Error(rec.error);
       return { type: "compacted", before: rec.tokensBefore, after: rec.tokensAfter, state: stateOf(ctx) };
     },

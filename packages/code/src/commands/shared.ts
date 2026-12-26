@@ -1,8 +1,9 @@
 // What several commands use: saving a choice as the default, switching model, describing approvals.
+import { exact } from "@pure-agent/tui";
 import { pureHome } from "../config/paths.js";
 import { saveUserConfig, userConfigFile, type PureConfig } from "../config/settings.js";
 import type { ModeContext } from "../modes/context.js";
-import { c, safe } from "../common/terminal-text.js";
+import { c } from "../common/terminal-text.js";
 import type { HookSet } from "../config/hooks.js";
 import type { McpSet } from "../config/mcp.js";
 import type { CommandOutput } from "./types.js";
@@ -39,12 +40,13 @@ export function switchModel(ctx: Pick<ModeContext, "session">, out: CommandOutpu
 }
 
 /**
- * What a hook or a server runs with, a line for each field and none of it cut. Without colour: the TUI wraps such lines, and
- * cuts coloured ones at its edge. Text on several lines, and a list, are shown as JSON.
+ * What a hook or a server runs with, a line for each field and none of it cut and every character in
+ * sight. Without colour: the TUI wraps such lines, and cuts coloured ones at its edge. Text with a line break or a tab, and a
+ * list, are shown as JSON.
  */
 export function details(out: CommandOutput, fields: object): void {
   for (const [name, v] of Object.entries(fields))
-    if (v !== undefined) out.print(`    ${safe(`${name}: ${typeof v === "string" && !/[\r\n]/.test(v) ? v : JSON.stringify(v)}`)}`);
+    if (v !== undefined) out.print(`    ${exact(`${name}: ${typeof v === "string" && !/[\r\n\t]/.test(v) ? v : JSON.stringify(v)}`)}`);
 }
 
 /**

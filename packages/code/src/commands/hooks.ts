@@ -22,7 +22,7 @@ function list(ctx: CommandContext): void {
     out.print(`  ${event.padEnd(18)} ${STATUS[status](LABEL[status])}`);
     details(out, rest);
   }
-  set.shown = rows.flatMap((r) => r.id ?? []);
+  set.shown = rows.flatMap((r) => (r.status === "pending" && r.id) || []);
   if (rows.some((r) => r.status === "pending"))
     out.print(c.gray("/hooks approve runs the project's hooks from now on; editing one, or a script it runs, needs approving again"));
 }

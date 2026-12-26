@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Added
 
+- `exact`: text that the user decides about, with every character in sight.
 - `alwaysOf`: what "always" covers for a call that asks, or undefined when only a one-time yes is possible.
 - `commandPrefix` takes a command with an option right after the program (`git -C dir status`) only as written.
 - `ApprovalPrompt` takes `from`: who asks, shown beside the question. The cards of calls with a `name` and a `task`, or a

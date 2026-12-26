@@ -93,6 +93,22 @@ describe("config files", () => {
     if (process.platform !== "win32") assert.equal(fs.statSync(userConfigFile(home)).mode & 0o777, 0o600);
   });
 
+  test("a change that another pure saves meanwhile is kept, and the patch goes by it", (t) => {
+    const home = tmp();
+    const file = userConfigFile(home);
+    write(file, { swarm: { workers: 2 } });
+    const { fsyncSync } = fs;
+    let others = 2;
+    // While the new file goes to the disk, another pure replaces the old one.
+    t.mock.method(fs, "fsyncSync", (fd) => {
+      fsyncSync(fd);
+      if (others) fs.writeFileSync(file, JSON.stringify({ effort: "low", swarm: { workers: 2, tokens: others-- } }));
+    });
+    saveUserConfig(home, (saved) => ({ mode: "plan", swarm: { ...saved.swarm, workers: 8 } }));
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { effort: "low", swarm: { workers: 8, tokens: 1 }, mode: "plan" });
+    assert.deepEqual(fs.readdirSync(home), ["config.json"], "nothing is left beside it");
+  });
+
   test("saving keeps what pure does not know, and refuses to replace a file that it can't read", () => {
     const home = tmp();
     const file = userConfigFile(home);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { checkServer, cutAt, isSecretName, mcpToolName, serverEnv, serverHash, toOutput } from "@pure-agent/mcp";
+import { checkServer, cutAt, mcpToolName, serverEnv, serverHash, toOutput } from "@pure-agent/mcp";
 
 describe("declarations", () => {
   test("checkServer: names, transports, keys and value types", () => {
@@ -32,10 +32,6 @@ describe("declarations", () => {
     assert.equal(serverHash("s", { command: "a", args: ["1"] }), serverHash("s", { args: ["1"], command: "a" }));
     assert.notEqual(serverHash("s", { command: "a", args: ["1"] }), serverHash("s", { command: "a", args: ["2"] }));
     assert.notEqual(serverHash("s", { command: "a" }), serverHash("t", { command: "a" }));
-  });
-
-  test("isSecretName goes by the name", () => {
-    assert.deepEqual(["GITHUB_TOKEN", "my_api_key", "HOME", "MODE"].map(isSecretName), [true, true, false, false]);
   });
 
   test("serverEnv: secrets are not inherited; a project server may not set execution-altering variables", () => {

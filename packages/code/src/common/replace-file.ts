@@ -13,15 +13,17 @@ export interface ReplaceOptions {
    * over it in place instead of throwing. Not when the disk is full or failing.
    */
   orInPlace?: boolean;
+  /** Asked at the last moment, with the new data on the disk: false leaves the file as it is. */
+  still?: () => boolean;
 }
 
 /**
  * Write `data` beside `file`, flush it to the disk and move it into place. A link stays a link: its target is
  * replaced. Something that is not a regular file (/dev/null), or a link to nothing, is written to directly. A file
  * that may not be written is not replaced either. Throws the file system's error; the old content is then untouched,
- * unless it was being written in place.
+ * unless it was being written in place. Returns false when `still` said no.
  */
-export function replaceFile(file: string, data: Uint8Array, opts: ReplaceOptions = {}): void {
+export function replaceFile(file: string, data: Uint8Array, opts: ReplaceOptions = {}): boolean {
   let target = file;
   let old: fs.Stats | undefined;
   try {
@@ -30,7 +32,12 @@ export function replaceFile(file: string, data: Uint8Array, opts: ReplaceOptions
   } catch {
     old = fs.lstatSync(file, { throwIfNoEntry: false }); // a link to nothing; else a new file
   }
-  if (old && !old.isFile()) return fs.writeFileSync(file, data);
+  const still = opts.still ?? (() => true);
+  if (old && !old.isFile()) {
+    if (!still()) return false;
+    fs.writeFileSync(file, data);
+    return true;
+  }
   const mode = old ? old.mode & 0o777 : opts.mode;
   const tmp = `${target}.${process.pid}.tmp`;
   let made = false;
@@ -50,12 +57,18 @@ export function replaceFile(file: string, data: Uint8Array, opts: ReplaceOptions
     } finally {
       fs.closeSync(fd);
     }
+    if (!still()) {
+      fs.rmSync(tmp, { force: true });
+      return false;
+    }
     fs.renameSync(tmp, target);
   } catch (err) {
     if (made) fs.rmSync(tmp, { force: true });
     if (!opts.orInPlace || DISK.has((err as NodeJS.ErrnoException).code ?? "")) throw err;
+    if (!still()) return false;
     fs.writeFileSync(target, data, { mode: opts.mode });
   }
+  return true;
 }
 
 /** Remove what processes killed in the middle of replaceFile() left in `dir`: temporary files over ten minutes old. */

@@ -68,12 +68,14 @@ packages/code/src/
 ├─ cli/args.ts        argument parsing and validation, --help text
 ├─ common/            terminal-text.ts (colours, control characters made visible), json-lines.ts, blocks.ts,
 │                     replace-file.ts (a file is written whole or not at all), quoted.ts (a model's words in a
-│                     notice), json-problem.ts (where a text stops being JSON)
+│                     notice), read-text.ts (without a byte order mark), json-problem.ts (where a text stops
+│                     being JSON)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
 │                     hooks.ts, mcp.ts, skills.ts, paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
-│                     model-cache.ts, setup-provider.ts (switching to a provider once it is set up),
+│                     model-cache.ts, start.ts (what a start needs of the settings),
+│                     setup-provider.ts (switching to a provider once it is set up),
 │                     agents.ts (the `agent` tool), ask-user.ts, checklist.ts, side-questions.ts (/btw), naming.ts,
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
 │                     (the workers and their limits), swarm-mode.ts (turning it on and off), worker.ts (one

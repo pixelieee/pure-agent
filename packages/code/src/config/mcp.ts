@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { checkServer, type McpScope, type McpServerConfig, serverHash } from "@pure-agent/mcp";
 import { jsonProblem } from "../common/json-problem.js";
+import { readText } from "../common/read-text.js";
 import { checkIds, type HookApprovals } from "./hooks.js";
 
 export interface McpDef {
@@ -37,7 +38,7 @@ export function repoRoot(dir: string): string {
 function readFile(file: string, scope: McpScope, diagnostics: string[]): McpDef[] {
   let text: string;
   try {
-    text = fs.readFileSync(file, "utf8");
+    text = readText(file);
   } catch (err) {
     const { code } = err as NodeJS.ErrnoException;
     if (code !== "ENOENT") diagnostics.push(`${file}: cannot read it (${code})`);
