@@ -8,6 +8,6 @@ export { estimateMessages, estimateTokens, IMAGE_TOKENS } from "./estimate.js";
 export { ContextOverflowError, isContextOverflow, overflowOf, ProviderError } from "./providers/errors.js";
 export { useEnvProxy, type HttpOptions } from "./providers/http.js";
 export { ResponsesProvider, toResponsesInput, type ResponsesProviderOptions } from "./providers/responses.js";
-export { AUDIO_ENDINGS } from "./providers/transcribe.js";
+export { AUDIO_ENDINGS, audioKind } from "./providers/transcribe.js";
 export * from "./registry.js";
 export * from "./types.js";

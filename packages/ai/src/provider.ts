@@ -55,8 +55,8 @@ export interface ModelInfo {
 
 /** A recording to write down. */
 export interface Recording {
-  data: Uint8Array<ArrayBuffer>;
-  /** One of `AUDIO_ENDINGS`, such as "audio/webm". */
+  data: Uint8Array;
+  /** One of `AUDIO_ENDINGS`, such as "audio/webm"; what follows a ";" doesn't matter. */
   mediaType: string;
   /** The speech model, by the provider's own id. */
   model: string;
