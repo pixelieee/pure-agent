@@ -16,6 +16,12 @@ test("quoted: a notice or report tag becomes text", () => {
     "<\u200breport>",
     "<\u2060/\ufeffreport>",
     "<re\u200dport>",
+    "<\x1b/report>",
+    "<\0/report>",
+    "<\ue000/report>",
+    "<\ud800/report>",
+    "</re\u0301port>",
+    "</no\x08tice>",
   ])
     assert.equal(quoted(`a ${tag} b`), `a &lt;${tag.slice(1)} b`, JSON.stringify(tag));
 });

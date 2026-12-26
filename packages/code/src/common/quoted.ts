@@ -1,8 +1,10 @@
 // A model's words inside a notice.
 
-/** What a reader sees as no more than space: white space, and characters that show nothing. */
-const GAP = "[\\s\\p{Default_Ignorable_Code_Point}]*";
-const HIDDEN = "\\p{Default_Ignorable_Code_Point}*";
+/** Characters that show nothing or have no width of their own: control and other odd ones, and marks on the letter before. */
+const ODD = "\\p{C}\\p{M}\\p{Default_Ignorable_Code_Point}";
+/** What a reader sees as no more than space. */
+const GAP = `[\\s${ODD}]*`;
+const HIDDEN = `[${ODD}]*`;
 const NAMES = ["notice", "report"].map((name) => [...name].join(HIDDEN)).join("|");
 /** The `<` of a notice or report tag. */
 const TAG = new RegExp(`<(?=${GAP}(?:/${GAP})?(?:${NAMES})\\b)`, "giu");
