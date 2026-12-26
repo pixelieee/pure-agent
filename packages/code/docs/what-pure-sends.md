@@ -342,8 +342,10 @@ The user turned on swarm mode. The agent tool now starts workers that run beside
 ```
 
 When the conversation has workers from before, as after `pure -c --swarm`, the notice goes on with `This conversation has workers
-from before. None of them is running now; ...` and a paragraph for each: `Worker <name> has finished`, `failed` or `was stopped
-before it finished`, and what a report has (below), unless the lead got that report: then `you had its report`.
+from before. None of them is running now; ...` and a paragraph for each that the lead had started: `Worker <name> has finished`,
+`failed: <error>`, `was stopped before it finished` or `stopped before it finished (<reason>)`, and what a report has (below),
+unless the lead got that report: then `you had its report`. When the worker's conversation can't be read, its last task is not
+in it, or its end is missing, the paragraph says so.
 
 A worker is a separate `pure` process. It gets what a new session gets, without `agent` and `ask_user`; the role's
 prompt is added to its system prompt, and its first message is the `task` the lead wrote. `explore` gets no
@@ -351,7 +353,9 @@ instruction files. When a worker's task ends, the lead gets a `swarm` notice: `W
 Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`,
 `<report` or `<user-message` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
 `was stopped by the user` (`/swarm stop`, or `stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`;
-a last message that came before an error is there as well, and the files that its `write` and `edit` calls had changed.
+a last message that came before an error is there as well, and the files that its `write` and `edit` calls had changed:
+`With write and edit it had changed "a.ts", "b.ts"; still running then: a write of "c.ts"; a command may have changed
+others.` File names and errors are strings in quotes, of at most 200 and 2,000 characters; at most 50 files are named.
 `It did not read your last message.` is added when so, or `the user's last message to it` for one from `/swarm tell` or `steer_worker`.
 What the user wrote to the worker stands before its last message, after `While it worked, the user told it (for
 the task as a whole, this counts as said to you):`, inside `<user-message>`.

@@ -154,9 +154,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
 - When a conversation with a swarm goes on in a later session, the lead is told that its workers no longer run, how far each
-  came, and the last message of one whose report was lost, as when pure was killed. Before, it took them for running.
-- When a swarm's worker fails or is stopped, the lead is told which files it had changed and what it said last. Before, a
-  failed one left only its error.
+  came, and the last message of one whose report was lost, as when pure was killed. Before, it took them for running. Its
+  workers are the ones that this conversation started.
+- When a swarm's worker fails or is stopped, the lead is told which files it had changed, which of its `write` and
+  `edit` calls still ran, and what it said last. Before, a failed one left only its error.
 - What the user tells a swarm's worker (`steer_worker`) reaches the lead with the worker's report. Before, the lead did not
   learn of it, and could undo what the worker had done. When a worker finishes and goes on with a message that it had not
   read, its report says so.

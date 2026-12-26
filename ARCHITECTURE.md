@@ -103,7 +103,8 @@ packages/code/src/
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
                      reply (rpc-settings.ts: those about the settings, rpc-agents.ts: about agents,
-                     rpc-extensions.ts: about instruction files, skills, hooks and MCP servers),
+                     rpc-extensions.ts: about instruction files, skills, hooks and MCP servers, rpc-workers.ts:
+                     about a swarm's workers),
                      rpc-message.ts: what they share; rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
                      messages answered before the task gets them
 ```
