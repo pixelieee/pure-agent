@@ -44,8 +44,10 @@ code                ← core, ai, tui, mcp
 - **A replacement deletes what it replaces**, in the same pull request: code, tests, docs, and options that never shipped.
   Git keeps the old version.
 - **No compatibility code for what never shipped.** Change the format and delete the old one.
-- **"Never shipped" means not in the latest `v*` tag**, whatever `main` has. Look: `git tag -l "v*" --sort=-v:refname`, then `git grep <name> <tag>`.
-  What is in that tag has users.
+- **"Never shipped" means not in the latest `v*` tag**, whatever `main` has. Look from the repository root:
+  `git tag -l "v*" --sort=-v:refname` (no tag listed: `git fetch --tags` first), then `git grep -e "<name>" <tag>`.
+  Search for the flag, setting, file or format the code handles, not for the code's own name: newer code that reads or
+  guards against what a released version wrote has users too, and stays.
 - **Docs describe what is, not what was.** Rewrite the page; no second version beside it. History goes in the changelog.
 - **Look before you add.** Search the package for a helper that already does it.
 - `scripts/check-leftovers.mjs` enforces part of this in CI: unreached files, unused exports, files over 600 lines, dead links

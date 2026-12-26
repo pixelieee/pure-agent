@@ -111,10 +111,12 @@ describe("check-leftovers", () => {
   test("the command fails on a leftover, and reads new files but not ignored or deleted ones", (t) => {
     const dead = "[a](gone.md)\n";
     const root = folder(t, { ".gitignore": "runs/\n", "runs/log.md": dead, "deleted.md": dead, "tracked.md": dead, "new.md": dead });
-    execFileSync("git", ["init", "-q"], { cwd: root });
-    execFileSync("git", ["add", "tracked.md", "deleted.md"], { cwd: root, stdio: "ignore" });
+    // In a git hook GIT_DIR names the real repository, and these commands would change that one.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+    execFileSync("git", ["init", "-q"], { cwd: root, env });
+    execFileSync("git", ["add", "tracked.md", "deleted.md"], { cwd: root, env, stdio: "ignore" });
     fs.rmSync(path.join(root, "deleted.md"));
-    const run = () => spawnSync(process.execPath, [SCRIPT], { cwd: root, encoding: "utf8" });
+    const run = () => spawnSync(process.execPath, [SCRIPT], { cwd: root, env, encoding: "utf8" });
     const failed = run();
     assert.deepEqual(
       failed.stderr.split("\n").slice(0, 2).sort(),
