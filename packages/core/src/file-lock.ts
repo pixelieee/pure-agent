@@ -66,6 +66,9 @@ async function take(lock: string): Promise<Held | "taken" | "refused"> {
     await remove(lock);
     throw err;
   }
+  // A process that was held up before it wrote may have lost the lock to the next one meanwhile. One that can't be read is there.
+  const now = await fsp.readFile(lock, "utf8").catch((err) => (code(err) === "ENOENT" ? undefined : mine));
+  if (now !== mine) return "taken";
   const release = async () => {
     // One that was held for too long is the next one's now.
     if ((await fsp.readFile(lock, "utf8").catch(() => undefined)) === mine) await remove(lock);
@@ -84,7 +87,7 @@ const isThere = (file: string): Promise<boolean> =>
 /** Whether the process that made `lock` is gone, or made it too long ago. False when the lock itself is gone. */
 async function abandoned(lock: string): Promise<boolean> {
   try {
-    const age = Date.now() - (await fsp.stat(lock)).mtimeMs;
+    const age = Math.abs(Date.now() - (await fsp.stat(lock)).mtimeMs); // the clock may have been set back
     if (age > STALE_MS) return true;
     const pid = Number((await fsp.readFile(lock, "utf8")).split(" ")[0]);
     if (!pid) return age > UNWRITTEN_MS;
@@ -124,10 +127,10 @@ export async function lockFile(file: string, signal?: AbortSignal): Promise<() =
       .update(await realName(file))
       .digest("hex"),
   );
-  const until = Date.now() + STALE_MS;
+  const until = performance.now() + STALE_MS;
   let refused = 0;
   try {
-    while (Date.now() <= until) {
+    while (performance.now() <= until) {
       const got = await take(lock);
       if (typeof got !== "string") return got.release;
       if (got === "taken") refused = 0;

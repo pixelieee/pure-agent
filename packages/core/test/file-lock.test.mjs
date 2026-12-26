@@ -71,6 +71,44 @@ describe("a file that is being changed", () => {
     await release();
   });
 
+  test("an empty lock counts only while it is new, also after the clock was set back", async () => {
+    const [file, lock] = named("empty.txt");
+    const signal = AbortSignal.timeout(20_000);
+    for (const seconds of [-3, 3600]) {
+      fs.writeFileSync(lock, "");
+      fs.utimesSync(lock, Date.now() / 1000 + seconds, Date.now() / 1000 + seconds);
+      const release = await exec.lock(file, signal);
+      assert.match(fs.readFileSync(lock, "utf8"), new RegExp(`^${process.pid} `));
+      await release();
+    }
+  });
+
+  test("a process that is held up before it writes its lock notices that the next one has it", async (t) => {
+    const [file, lock] = named("slow.txt");
+    const { open } = fsp;
+    let next = `${process.pid} of the next one`;
+    t.mock.method(fsp, "open", async (...args) => {
+      const handle = await open.apply(fsp, args);
+      if (next) {
+        handle.writeFile = async () => {
+          fs.rmSync(lock);
+          fs.writeFileSync(lock, next);
+          next = undefined;
+        };
+      }
+      return handle;
+    });
+    const stop = new AbortController();
+    const waits = exec.lock(file, stop.signal);
+    waits.catch(() => {});
+    while (next) await new Promise(setImmediate);
+    await new Promise((ok) => fs.stat(lock, ok));
+    stop.abort();
+    await assert.rejects(waits, /abort/i);
+    assert.match(fs.readFileSync(lock, "utf8"), /of the next one/);
+    fs.rmSync(lock);
+  });
+
   test("letting go removes only one's own lock", async () => {
     const [file, lock] = named("late.txt");
     const release = await exec.lock(file);
