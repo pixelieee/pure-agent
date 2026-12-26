@@ -365,18 +365,22 @@ same `req`. The events of a task, and its failure, do not.
 - **`mcp`.** The [MCP servers](mcp.md):
 
   ```json
-  {"type":"mcp","servers":[{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly","cwd":"/home/me/project"}}]}
+  {"type":"mcp","file":"/home/me/.pure/mcp.json","servers":[{"name":"docs","source":"user","file":"/home/me/.pure/mcp.json","transport":"http","state":"ready","tools":["search"],"declaration":{"url":"https://docs.example.com/mcp"},"envNames":[],"headerNames":["Authorization"]},{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly","cwd":"/home/me/project"}}],"problems":[]}
   ```
 
   - `state` is `connecting`, `ready`, `failed`, `disconnected` (its next call connects again), `pending` (waits for approval) or
     `off`. `error` says why it is not connected; marks such as `<args[1]>` or `<headers.Authorization>` stand in it for values of
     the declaration, in the forms that pure knows: a server that writes a key in another way can still repeat it.
   - `tools` has the names that the server gives them; in calls they are `mcp__<server>__<tool>`.
-  - `source` is `user` or `project`. Only a project's server has an `id`, the hash of its declaration, and the `declaration`:
-    all of what it runs and with what, as the repository has it, and with `cwd` as the full path that it runs in. A key that stands in
+  - `source` is `user` or `project`. A `user` server is in your `mcp.json`, which the reply names as `file`, or in one given with
+    `--mcp-config`. Its `declaration` is what that file says, without the values of `env` and `headers`: `envNames` and
+    `headerNames` have their names. A key in an argument or a URL is not left out, so do not log it. A server that is `off`, and whose `declaration`
+    has no `"enabled":false`, was turned off by the project.
+  - Only a project's server has an `id`, the hash of its declaration. Its `declaration` is all of what it runs and with what, as the repository has it, and with `cwd` as the full path that it runs in. A key that stands in
     the file is in it too, so do not log it. A later change to the program itself is not noticed.
     For an HTTP server `host` is where its `url` leads, which can be written to look like another host: show it too. `droppedEnv` names the variables that a project may not set; they do not count.
-  - What is wrong in the files is said on stderr when pure starts.
+  - `problems` says what is wrong in the files, such as an entry that can't be used and so is no server here. pure says it on
+    stderr too when it starts.
 - **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
   same holds as for `approve_hooks`, with `.mcp.json` as the file; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
   The reply comes when each has connected or failed, and other messages are read meanwhile.
