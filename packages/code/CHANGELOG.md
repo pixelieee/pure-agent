@@ -13,6 +13,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   meanwhile is not overwritten.
 - `/mcp reload`, and `reload_mcp` over `--rpc`, read the declarations of the MCP servers again: new servers start, and those that
   are gone, turned off or changed close. A project's server that was edited can now be approved without starting pure again.
+- The menu that opens at `/` offers your skills as `/skill:<name>`, and a misspelt skill name gets a suggestion.
 - `~/.pure/mcp.json` can name environment variables: `${NAME}` and `${NAME:-default}` stand for their values, so a key need not
   be in the file. A project's `.mcp.json` gets no values. A `${` that is meant as it stands, as in a script in `args`, is
   written `$${`.
@@ -70,8 +71,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 - With `--trust-hooks`, a swarm's workers run the project's hooks that the lead trusts as they are when the worker starts.
 - On Windows an approval holds for the directory in whatever case its path is written.
-- With `--trust-project-mcp`, a swarm's workers start the project's servers that the lead trusts, no longer whatever `.mcp.json`
-  has when they start.
+- With `--trust-project-mcp`, a swarm's workers start the project's servers that the lead has.
 - A project's `skills.paths` can only name directories of its repository, and they are searched after yours.
 - With no provider set up, the error of a task also says how to use another one than Anthropic.
 - An MCP server over HTTP that has restarted goes on working: pure opens a new session when the old one is refused. One that
