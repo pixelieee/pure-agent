@@ -45,6 +45,10 @@ describe("declarations", () => {
     assert.deepEqual(project.env, { PATH: "/bin", HOME: "/h", LANG: "C", FOO: "1" });
     assert.deepEqual(project.dropped, ["NODE_OPTIONS", "path"]);
     assert.deepEqual(serverEnv({ "A=B": "1", C: "2" }, "user", {}), { env: { C: "2" }, dropped: ["A=B"] });
+    assert.deepEqual(serverEnv({ SystemRoot: "x", windir: "x", ComSpec: "x" }, "project", {}), {
+      env: {},
+      dropped: ["SystemRoot", "windir", "ComSpec"],
+    });
   });
 });
 

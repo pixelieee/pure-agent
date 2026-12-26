@@ -4,6 +4,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { ToolError } from "@pure-agent/core";
 import { type McpScope, type McpServerConfig, seconds } from "./config.js";
 import { serverEnv } from "./env.js";
+import { launch } from "./launch.js";
 import type { CallResult } from "./result.js";
 
 /** Where a server is: "disconnected" keeps its last tool list, and the next call reconnects. */
@@ -165,7 +166,8 @@ export class Connection {
     } else {
       const { env, dropped } = serverEnv(c.env, this.opts.scope);
       this.dropped = dropped;
-      const stdio = new StdioClientTransport({ command: c.command!, args: c.args ?? [], env, cwd: c.cwd ?? this.opts.cwd, stderr: "pipe" });
+      const cwd = c.cwd ?? this.opts.cwd;
+      const stdio = new StdioClientTransport({ ...launch(c.command!, c.args ?? [], env, cwd ?? process.cwd()), cwd, stderr: "pipe" });
       this.stderr = "";
       stdio.stderr?.on("data", (d: Buffer) => {
         this.stderr = (this.stderr + d.toString("utf8")).slice(-STDERR_TAIL);

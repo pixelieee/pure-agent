@@ -52,6 +52,29 @@ describe("/review", () => {
     assert.match(task, /^Review the uncommitted changes\.\n\nAlso: check naming\n\nNew files not yet in git .*\n- 新\.txt\n\n<diff>\ndiff --git/s);
   });
 
+  test("git is the one on PATH", async () => {
+    const cwd = repo();
+    const windows = process.platform === "win32";
+    const { PATH, NoDefaultCurrentDirectoryInExePath: only } = process.env;
+    const before = process.cwd();
+    try {
+      if (windows) fs.copyFileSync(path.join(process.env.SystemRoot, "System32", "whoami.exe"), path.join(cwd, "git.exe"));
+      else fs.writeFileSync(path.join(cwd, "git"), "#!/bin/sh\necho other\n", { mode: 0o755 });
+      delete process.env.NoDefaultCurrentDirectoryInExePath; // a shell that sets it would hide the difference
+      if (!windows) process.env.PATH = `:${PATH}`;
+      process.chdir(cwd);
+      const d = await collectDiff(cwd, { kind: "uncommitted" });
+      assert.deepEqual([d.diff, d.untracked], ["", [windows ? "git.exe" : "git"]]);
+      process.env.PATH = "";
+      if (!windows) await assert.rejects(collectDiff(cwd, { kind: "uncommitted" }), /git was not found/);
+    } finally {
+      process.chdir(before);
+      process.env.PATH = PATH;
+      if (only !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = only;
+      fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 20 }); // Windows holds a program for a moment after it ends
+    }
+  });
+
   test("a repository with no commits; outside git", async () => {
     const cwd = tmp();
     await assert.rejects(collectDiff(cwd, { kind: "uncommitted" }), /needs a git repository/);
