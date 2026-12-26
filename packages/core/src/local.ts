@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { machineShell, shellAt } from "./find-shell.js";
+import { bashArgs, machineShell, shellAt } from "./find-shell.js";
 import { resolveProgram } from "./programs.js";
 import { runCommand } from "./run-command.js";
 import { ToolError, type DirEntry, type ExecOptions, type ExecResult, type Executor } from "./types.js";
@@ -236,7 +236,7 @@ export class LocalExecutor implements Executor {
   }
 
   exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
-    const args = this.shell === "PowerShell" ? ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT] : ["-c", command];
+    const args = this.shell === "PowerShell" ? ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT] : bashArgs(command);
     if (opts.signal?.aborted) return Promise.resolve({ stdout: "", stderr: "", exitCode: null, killed: "interrupted" });
     const cwd = opts.cwd ?? this.cwd;
     let cmd: string;

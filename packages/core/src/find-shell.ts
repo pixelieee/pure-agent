@@ -47,6 +47,13 @@ export function findShell(
   return onEnvPath ? { path: onEnvPath, name: "bash" } : { path: "powershell.exe", name: "PowerShell" };
 }
 
+/**
+ * The arguments for bash to run a command. Given one command alone, bash runs it in its own place, and when that is a
+ * script, nothing may be left that links the processes below it to the one that pure started: on Windows a stop would
+ * then miss them (see windows-tree.ts). A comment on a line of its own keeps bash there, and changes nothing else.
+ */
+export const bashArgs = (command: string): string[] => ["-c", process.platform === "win32" ? `${command}\n#` : command];
+
 let found: Shell | undefined;
 
 /** The shell for this machine, looked for once. */

@@ -33,23 +33,40 @@ fs.writeFileSync(
 );
 fs.writeFileSync(path.join(dir, "inner"), `#!/usr/bin/env bash\n"${process.execPath}" silent.cjs "$1"\n`, { mode: 0o755 });
 fs.writeFileSync(path.join(dir, "outer"), '#!/usr/bin/env bash\n./inner "$1"\necho after\n', { mode: 0o755 });
-const command = () => `./outer ${server.address().port}; echo end`;
+/** One command alone, which bash would run in its own place, or with another after it. */
+const alone = () => `./outer ${server.address().port}`;
+const command = () => `${alone()}; echo end`;
 
-test("an interrupt ends a program that scripts started", bash, async () => {
-  const ctrl = new AbortController();
-  const connected = once(server, "connection");
-  const running = exec.exec(command(), { signal: ctrl.signal });
-  const [socket] = await connected;
-  const closed = new Promise((resolve) => socket.once("close", resolve));
-  ctrl.abort();
-  assert.equal((await running).killed, "interrupted");
-  await closed;
+for (const [what, line] of [
+  ["scripts", command],
+  ["scripts of a command alone", alone],
+])
+  test(`an interrupt ends a program that ${what} started`, bash, async () => {
+    const ctrl = new AbortController();
+    const connected = once(server, "connection");
+    const running = exec.exec(line(), { signal: ctrl.signal });
+    const [socket] = await connected;
+    const closed = new Promise((resolve) => socket.once("close", resolve));
+    ctrl.abort();
+    assert.equal((await running).killed, "interrupted");
+    await closed;
+  });
+
+test("a command means the same, however it ends", bash, async () => {
+  const says = async (line) => {
+    const { exitCode, stdout } = await exec.exec(line);
+    return [exitCode, stdout];
+  };
+  assert.deepEqual(await says("(exit 5)"), [5, ""]);
+  assert.deepEqual(await says("cat <<E\nhi\nE"), [0, "hi\n"]);
+  assert.deepEqual(await says("echo a # b"), [0, "a\n"]);
+  assert.deepEqual(await says("trap 'echo bye' EXIT; false"), [1, "bye\n"]);
 });
 
 test("an interrupt ends a program that the scripts of a hook started", bash, async () => {
   const ctrl = new AbortController();
   const connected = once(server, "connection");
-  const run = commandHook({ command: command(), shell: "bash" });
+  const run = commandHook({ command: alone(), shell: "bash" });
   const hook = run({ event: "UserPromptSubmit", agent: "agent", cwd: dir, prompt: "x" }, ctrl.signal);
   const [socket] = await connected;
   const closed = new Promise((resolve) => socket.once("close", resolve));

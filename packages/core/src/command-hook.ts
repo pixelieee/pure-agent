@@ -3,6 +3,7 @@
 // Field names are Claude Code's; tool names and input keys are pure's (shell.command, edit.edits).
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
+import { bashArgs } from "./find-shell.js";
 import type { Hook, HookInput, HookResult } from "./hooks.js";
 import { killTree, running, track } from "./process-tree.js";
 import { pathOnlyEnv, resolveProgram } from "./programs.js";
@@ -116,7 +117,7 @@ function argv(spec: CommandHookSpec): [string, string[]] {
   const shell = spec.shell ?? (IS_WINDOWS ? "powershell" : "sh");
   if (shell === "powershell") return ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", spec.command]];
   if (shell === "cmd") return ["cmd.exe", ["/d", "/s", "/c", spec.command]];
-  return [shell === "bash" ? "bash" : "/bin/sh", ["-c", spec.command]];
+  return shell === "bash" ? ["bash", bashArgs(spec.command)] : ["/bin/sh", ["-c", spec.command]];
 }
 
 /** Run a command with JSON on stdin; resolves with its exit code and output, killing it (and its children) on abort. */
