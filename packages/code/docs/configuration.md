@@ -109,6 +109,9 @@ Choose one with `--preset core`, or `"preset": "core"` in a settings file.
 | `-c, --continue` | Continue the latest saved session of this directory |
 | `--resume <id>` | Continue a saved session: id, id prefix, or number from `/resume` |
 | `--max-turns <n>` | Max model turns per task (default 100) |
+| `--timeout <duration>` | Stop a task after this long: `90s`, `30m`, `2h` |
+| `--json-schema <json\|@file>` | One task: the answer is JSON in this shape, [alone on stdout](quickstart.md#one-task-from-the-shell) |
+| `--swarm` | [Swarm mode](subagents.md#swarm-mode): the agent splits the task among workers that run at the same time |
 | `--no-thinking` | Do not ask the provider for thinking |
 | `--no-context-files` | Read no [instruction files](instructions.md) (`AGENTS.md`, `CLAUDE.md`) |
 | `--no-hooks` | Run no [hooks](hooks.md) |

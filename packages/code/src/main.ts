@@ -29,6 +29,7 @@ import { McpHub } from "@pure-agent/mcp";
 import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
 import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
 import { enabledSkills, loadSkills } from "./config/skills.js";
+import { parseWorkerTrust, WORKER_TRUST, type WorkerTrust } from "./config/worker-trust.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents } from "./session/agents.js";
 import { safe } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
@@ -38,6 +39,7 @@ import { loadConfig, parseProviders } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
 import { startEffort, startGuard, startModel } from "./session/start.js";
 import { Approvals, isBash } from "./modes/approvals.js";
+import { reportFailures } from "./modes/mcp-failures.js";
 import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
 import { printPortrait } from "./modes/interactive/banner.js";
 import { runInteractive } from "./modes/interactive/index.js";
@@ -93,6 +95,9 @@ const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), warn);
 // A worker's lead may use a provider that no settings file has, or has otherwise: one set for that session only.
 if (opt.worker) config.providers = { ...config.providers, ...parseProviders(process.env[WORKER_PROVIDERS] ?? "{}") };
 delete process.env[WORKER_PROVIDERS];
+/** What a worker's lead lets it run of the project's. */
+const leadTrusts = opt.worker ? parseWorkerTrust(process.env[WORKER_TRUST]) : undefined;
+delete process.env[WORKER_TRUST];
 /** The value, or exit with its error. */
 const check = <T>(f: () => T): T => {
   try {
@@ -209,8 +214,11 @@ const HEADLESS_DENIAL =
 /** What the modes share (see modes/context.ts); made once the session exists. */
 let context: ModeContext | undefined;
 // A hook's "ask" always goes to the person (or is denied without one), whatever --allow says.
-const canUseTool: CanUseTool = (call, tool, signal, opts) =>
-  !opts?.ask && allowed.has(tool.permission) ? true : context!.approve(call, tool, signal, opts);
+const canUseTool: CanUseTool = (call, tool, signal, opts) => {
+  // Its server was replaced while a hook looked at the call: an answer, and an "always", would be about the one there now.
+  if (!hub.serves(tool)) return { deny: "The server of this tool was closed or changed. The user did not decide about the call." };
+  return !opts?.ask && allowed.has(tool.permission) ? true : context!.approve(call, tool, signal, opts);
+};
 
 /** Ctrl+C: interrupt the running task, or quit. */
 function onInterrupt() {
@@ -238,7 +246,7 @@ const hooks = hookSet(hookDefs, {
   home: pureHome(),
   projectDir,
   approvals: new HookApprovals(path.join(pureHome(), "hook-approvals.json")),
-  trustProject: opt["trust-hooks"],
+  trust: opt["trust-hooks"] || leadTrusts?.hooks,
   fields: () => ({
     session_id: session?.id ?? "",
     transcript_path: opt.session ? path.resolve(opt.session) : session?.id ? store.file(session.id) : "",
@@ -268,7 +276,7 @@ const readMcp = () => loadMcp({ home: pureHome(), projectDir, files: opt["mcp-co
 const mcpDefs = mcpSet(readMcp(), {
   projectDir,
   approvals: new HookApprovals(path.join(pureHome(), "mcp-approvals.json")),
-  trustProject: opt["trust-project-mcp"],
+  trust: opt["trust-project-mcp"] || leadTrusts?.mcp,
 });
 for (const d of mcpDefs.diagnostics) warn(d);
 const pendingMcp = mcpDefs.defs.filter((d) => mcpDefs.status(d) === "pending").length;
@@ -312,7 +320,11 @@ const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
         ...(role.lean && !opt["no-context-files"] ? ["--no-context-files"] : []),
       ],
       // The keys are in the environment already.
-      env: { ...process.env, [WORKER_PROVIDERS]: JSON.stringify(session.providers) },
+      env: {
+        ...process.env,
+        [WORKER_PROVIDERS]: JSON.stringify(session.providers),
+        [WORKER_TRUST]: JSON.stringify({ mcp: [...mcpDefs.trusted], hooks: [...hooks.trusted] } satisfies WorkerTrust),
+      },
     }),
     gate: (call, tool, signal, o) => {
       // The worker's own hook asks for a protected path; the lead's --allow protected and yolo mode cover it here.
@@ -424,6 +436,9 @@ if (interactiveTTY) {
   ctx.approve = askOnLine(ctx);
   ctx.askUser = askQuestionsOnLine(ctx);
 }
+
+// A client of --rpc sees the state of each server.
+if (mode !== "rpc") reportFailures(hub, mcpStarted, (text) => session.notify(text));
 
 // ---------- run ----------
 

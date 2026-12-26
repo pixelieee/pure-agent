@@ -212,19 +212,22 @@ export class HookApprovals {
     }
   }
 
-  approve(projectDir: string, hashes: string[]): void {
+  approve(projectDir: string, hashes: readonly string[]): void {
     this.change(projectDir, (list) => [...new Set([...list, ...hashes])]);
   }
 
-  /** Take approvals back; one that is not there is no error. */
-  revoke(projectDir: string, hashes: string[]): void {
-    this.change(projectDir, (list) => list.filter((hash) => !hashes.includes(hash)));
+  /** Take back every approval of this project but these. */
+  keep(projectDir: string, hashes: readonly string[]): void {
+    this.change(projectDir, (list) => list.filter((hash) => hashes.includes(hash)));
   }
 
   private change(projectDir: string, change: (list: string[]) => string[]): void {
     changeFile(this.file, (text) => {
       const projects = projectsIn(text);
-      return `${JSON.stringify({ version: 1, projects: { ...projects, [projectDir]: change(approvedIn(projects, projectDir)) } }, null, 2)}\n`;
+      const key = projectKey(projectDir);
+      const others = Object.entries(projects).filter(([dir]) => projectKey(dir) !== key);
+      const all = { ...Object.fromEntries(others), [key]: change(approvedIn(projects, projectDir)) };
+      return `${JSON.stringify({ version: 1, projects: all }, null, 2)}\n`;
     });
   }
 }
@@ -239,15 +242,20 @@ function projectsIn(text = ""): Record<string, unknown> {
   }
 }
 
+/** What a project is filed under. Windows takes C:\\x and c:\\X for one directory, so an approval has to as well. */
+const projectKey = (dir: string): string => (process.platform === "win32" ? dir.toLowerCase() : dir);
+
+/** A project's approvals, under each spelling of its directory that is in the file. */
 function approvedIn(projects: Record<string, unknown>, projectDir: string): string[] {
-  const list = projects[projectDir];
-  return Array.isArray(list) ? list.filter((hash) => typeof hash === "string") : [];
+  const lists = Object.entries(projects).flatMap(([dir, list]) => (projectKey(dir) === projectKey(projectDir) && Array.isArray(list) ? list : []));
+  return [...new Set(lists.filter((hash) => typeof hash === "string"))];
 }
 
 /**
  * Take back what the user allowed for a project: the approvals of `ids`, and with `trusted`, the hashes that a flag allows
- * for this run without one. Returns what the flag still allows: of `listed`, what is there now, the rest; so what is edited
- * later waits for approval. Throws when an id is none of `listed`.
+ * for this run without one. Approvals of what is not in `listed` go too: nobody sees them, and an earlier version that comes
+ * back (another branch) would run by one. Returns what the flag still allows: of `listed`, what is there now, the rest; so
+ * what is edited later waits for approval. Throws when an id is none of `listed`.
  */
 export function takeBack(
   o: { projectDir: string; approvals: HookApprovals },
@@ -256,8 +264,9 @@ export function takeBack(
   trusted: (hash: string) => boolean,
 ): Set<string> {
   if (!ids.every((id) => listed.includes(id))) throw new Error("not taken back: this is not, or no longer, here; list it again");
-  o.approvals.revoke(o.projectDir, ids);
-  return new Set(listed.filter((hash) => trusted(hash) && !ids.includes(hash)));
+  const rest = listed.filter((hash) => !ids.includes(hash));
+  o.approvals.keep(o.projectDir, rest);
+  return new Set(rest.filter(trusted));
 }
 
 /**
@@ -282,6 +291,8 @@ export interface HookSet {
   covers(def: HookDef): string[];
   /** What names a hook: a project's by what its approval is bound to now, undefined when there is too much to check; Claude Code's has none. */
   id(def: HookDef): string | undefined;
+  /** The ids of the project hooks that run now without a saved approval. */
+  readonly trusted: readonly string[];
   /** Approve the project hooks with these ids, all or none. Throws when one has changed since its id was given. */
   approve(ids: string[]): void;
   /** The project hooks with these ids do not run any more, until they are approved again. Throws for an id that is not here. */
@@ -296,15 +307,15 @@ export interface HookSetOptions {
   home: string;
   projectDir: string;
   approvals: HookApprovals;
-  /** Run project hooks without approval, for this process only (--trust-hooks). */
-  trustProject?: boolean;
+  /** The project hooks that need no approval in this process: all, however they change (true, --trust-hooks), or those with these ids. */
+  trust?: boolean | readonly string[];
   /** Claude Code's stdin fields that pure knows at the time a hook fires (session_id, transcript_path). */
   fields?: () => Record<string, unknown>;
 }
 
 /** Turn definitions into the agent's hooks. Project hooks that aren't approved are skipped when they fire. */
 export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
-  let trusted = (_hash: string) => o.trustProject === true;
+  let trusted = (hash: string) => o.trust === true || (!!o.trust && o.trust.includes(hash));
   const approved = (def: HookDef) => {
     const hash = hookHash(def, o.projectDir);
     return trusted(hash) || o.approvals.has(o.projectDir, hash);
@@ -348,6 +359,9 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
     hooks,
     id: (def) => (def.source === "user" ? ownId(def) : projectId(def)),
     shown: [],
+    get trusted() {
+      return idsOf(defs).filter(trusted);
+    },
     approve(ids) {
       checkIds(ids, idsOf(defs), path.join(o.projectDir, ".pure", "config.json"), idsOf(loadHooks(o.home, o.projectDir)));
       o.approvals.approve(o.projectDir, ids);
