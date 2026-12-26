@@ -312,7 +312,8 @@ same `req`. The events of a task, and its failure, do not.
   next turn.
   - `source` is `project`, `user`, or `path` for one from the `skills.paths` setting; `path` is the skill's directory.
   - `userInvocable`: a `prompt` that starts with `/skill:<name>` runs it. `modelInvocable`: the model may load it by itself.
-  - `loadable` is `false` when the conversation began without skills: the model can load them after a `reset`.
+  - `loadable` is `false` when the conversation began without a skill that the model may invoke. If one is there now, it can
+    load it after a `reset`.
   - `problems` says which files were skipped or have something that does not count, and why.
 
 ### Output
