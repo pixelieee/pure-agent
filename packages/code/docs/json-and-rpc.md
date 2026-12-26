@@ -35,8 +35,8 @@ Durable events are part of the conversation log and are saved in the session fil
 | `user` | Durable | `content`, `steer?`, `by?` | The task, or a steer delivered at a step boundary. For a swarm's worker, `by` says who wrote the steer: `user` (`steer_worker`) or `lead` |
 | `thinking` | Live | `delta` | A piece of the model's thinking |
 | `text` | Live | `delta` | A piece of the model's answer |
-| `model_response` | Durable | `message` | The whole model turn, in the Anthropic Messages format (`content`, `stop_reason`, `usage`) |
-| `partial_response` | Durable | `text` | An interrupt or the time limit cut the model's answer off: its text so far, in place of `model_response`. The model sees it with the next prompt, with a `notice` that says so |
+| `model_response` | Durable | `message`, `provider`, `time` | The whole model turn, in the Anthropic Messages format (`model`, `content`, `stop_reason`, `usage`), which provider answered, and when |
+| `partial_response` | Durable | `text` | An interrupt or the time limit cut the model's answer off: its text so far, in place of `model_response`. The model sees it with the next prompt, with a `notice` that says so. The tokens it took are not known: neither the log nor a `usage` has them |
 | `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
 | `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. They stop, and say so, after 1,000,000 characters of one call. Its `tool_result` still holds what the model gets |
 | `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?`, `always?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it, or it is an MCP call of a worker; `always`: [what a lasting yes covers](#approvals) |
@@ -49,7 +49,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `retry` | Durable | `reason`, `time` | A request failed and is being sent again. In the saved session too, with the time (ms since the epoch); the model never sees it |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
 | `subagent_start` | Live | `path`, `depth`, `role`, `title?` | A [sub-agent](subagents.md) or a swarm's worker started; its events follow with `agent` set to `path`. `role` is the agent it runs as: `general`, `explore` or one of your own. `title` is what the lead calls a worker's task, in a few words |
-| `subagent_end` | Live | `path`, `stopReason`, `usage`, `error` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`). `stopReason` `"error"`: its run failed (`error` says why), and `usage` is what it spent before |
+| `subagent_end` | Live | `path`, `stopReason`, `usage`, `error` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`, with its `provider`, its `model` and the `time` it ended). `stopReason` `"error"`: its run failed (`error` says why), and `usage` is what it spent before |
 | `failure` | Durable | `message`, `retryable`, `time` | The task failed, in place of `done`; the error line below follows. Kept in the saved session, so a failed task can be told apart from one still running |
 | `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
 

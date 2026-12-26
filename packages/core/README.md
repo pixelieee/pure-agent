@@ -160,7 +160,8 @@ set on the top-level agent:
 - **Concurrency:** `maxConcurrent` (default 4) of the top level's sub-agents run at once; the rest wait.
 - **Result:** a sub-agent that stops before `end_turn` is an error result with the reason first; no text gets a
   short summary; an answer over `maxResultChars` keeps its end.
-- **Usage:** a sub-agent's usage is added to the caller's `RunResult.usage` and listed in `children`.
+- **Usage:** a sub-agent's usage is added to the caller's `RunResult.usage` and listed in `children`, with its provider, its
+  model and the time it ended.
 - **Events:** `subagent_start` and `subagent_end` bracket its events, also when the sub-agent's run fails (`stopReason: "error"`, with `error` and the usage it had). `ToolContext.depth` says how deep a call is.
 - **Live output:** a tool calls `ToolContext.output(text)` to show what it is producing while it runs; it goes out as `tool_output` live events (never to the model or the log). The shell tool streams stdout and stderr this way, through `Executor.exec`'s `onOutput`. The events of one call stop, and say so, after 1,000,000 characters.
 

@@ -11,6 +11,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `--rpc` clients can search the saved conversations of one or more directories: `search` gives a line around the words, and the
   place in the conversation.
 - `save_hook` and `remove_hook` over `--rpc` add, change and remove your own hooks; the next task goes by them.
+- Saved conversations, `--json` and `--rpc` say which provider gave each answer, and when (`provider` and `time` of
+  `model_response`); the `children` of `done` have their provider, model and time.
 - `user_instructions` and `save_user_instructions` over `--rpc` read and write your own `AGENTS.md`.
 - `"enabled": false` turns a hook off, and `enable_hook` over `--rpc` does it for your own. `hooks` gives your own hooks an `id`.
 - `skills.disabled` in your config.json turns skills off by name, and `enable_skill` over `--rpc` changes it.
