@@ -3,6 +3,7 @@
 import type { ToolUseBlock } from "@pure-agent/ai";
 import { asker } from "./ask.js";
 import { authorize, type Gate } from "./gates.js";
+import { startOf } from "./cut.js";
 import type { Hook, HookInput } from "./hooks.js";
 import { outputText } from "./log.js";
 import type { AgentOptions } from "./options.js";
@@ -19,6 +20,9 @@ function checkOutput(out: ToolOutput): ToolOutput {
     throw new Error("the tool returned something other than text or text and image blocks");
   return out.length ? out : "";
 }
+
+/** Characters of live output shown per call: a command that prints without end must not flood whoever reads the events. */
+const LIVE_OUTPUT_MAX = 1_000_000;
 
 /** What a tool runner uses of its agent. */
 export interface ToolHost {
@@ -135,8 +139,15 @@ export class ToolRunner {
     const ctx = handDown(base, this.host.gates(), this.host.hooks(), { depth, maxDepth, limiter, report: (c) => rt.childRuns.push(c) });
     /** ToolContext.output for one call: tool_output events until its result is in. */
     const finished = new Set<string>();
-    const outputFor = (callId: string) => (text: string) => {
-      if (text && !finished.has(callId)) rt.emit({ type: "tool_output", id: callId, delta: text });
+    const outputFor = (callId: string) => {
+      const show = (delta: string) => rt.emit({ type: "tool_output", id: callId, delta });
+      let left = LIVE_OUTPUT_MAX;
+      return (text: string) => {
+        if (!text || left <= 0 || finished.has(callId)) return;
+        show(startOf(text, left));
+        left -= text.length;
+        if (left <= 0) show(`\n[live output stops here, after ${LIVE_OUTPUT_MAX.toLocaleString("en-US")} characters; the call goes on]\n`);
+      };
     };
     const exec = async ({ call, tool, replayed, check }: (typeof batch)[number]) => {
       if (!replayed && rt.signal.aborted) {

@@ -4,10 +4,14 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { OutputBuffer } from "./output-buffer.js";
 import { envVar, findProgram, findPrograms, isFile, resolveProgram } from "./programs.js";
 import { ToolError, type DirEntry, type ExecOptions, type ExecResult, type Executor } from "./types.js";
 
 const IS_WINDOWS = process.platform === "win32";
+
+/** Characters kept of each of a command's two outputs (see OutputBuffer): one that prints without end must not fill the memory. */
+const OUTPUT_KEPT = 10_000_000;
 
 /**
  * PIDs of `pid` and every process below it, from one `ps` snapshot (POSIX). Commands stay in the
@@ -393,8 +397,8 @@ export class LocalExecutor implements Executor {
       });
       const pid = child.pid;
       if (pid !== undefined) track(pid);
-      let stdout = "";
-      let stderr = "";
+      const stdout = new OutputBuffer(OUTPUT_KEPT);
+      const stderr = new OutputBuffer(OUTPUT_KEPT);
       let killed: string | undefined;
       let exited = false;
       let done = false;
@@ -412,12 +416,12 @@ export class LocalExecutor implements Executor {
       };
       child.stdout.on("data", (d: Buffer) => {
         const text = outText.write(d);
-        stdout += text;
+        stdout.add(text);
         show(text);
       });
       child.stderr.on("data", (d: Buffer) => {
         const text = errText.write(d);
-        stderr += text;
+        stderr.add(text);
         show(text);
       });
       const finish = (exitCode: number | null, error?: Error) => {
@@ -429,9 +433,11 @@ export class LocalExecutor implements Executor {
         // Stop reading: a background process the command left behind may still hold the pipes.
         child.stdout.destroy();
         child.stderr.destroy();
-        stdout += outText.end();
-        stderr += errText.end();
-        resolve({ stdout, stderr: error ? `${stderr}${error.message}` : stderr, exitCode, killed });
+        stdout.add(outText.end());
+        stderr.add(errText.end());
+        if (error) stderr.add(error.message);
+        const printed = { stdout: stdout.length, stderr: stderr.length };
+        resolve({ stdout: String(stdout), stderr: String(stderr), printed, exitCode, killed });
       };
       const kill = (why: string) => {
         if (killed || done) return;
@@ -441,8 +447,11 @@ export class LocalExecutor implements Executor {
           // (the normal case when the timeout races the end of the command), then stop waiting.
           timers.push(
             setTimeout(() => {
-              stderr += errText.end();
-              stderr += `${stderr && !stderr.endsWith("\n") ? "\n" : ""}(stopped waiting: a background process the command started is still running and holding its output open)`;
+              stderr.add(errText.end());
+              const before = String(stderr);
+              stderr.add(
+                `${before && !before.endsWith("\n") ? "\n" : ""}(stopped waiting: a background process the command started is still running and holding its output open)`,
+              );
               finish(child.exitCode);
             }, 250),
           );
