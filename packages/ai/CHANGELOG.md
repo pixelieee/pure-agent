@@ -41,6 +41,7 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 - Reading a non-OK HTTP error response body in `send()` now times out at `idleTimeoutMs` (cancelling the stalled
   body so retryable 408/409/429/5xx responses retry instead of hanging forever) and honours `signal` aborts
   immediately (#220).
+- A provider of the user's own with `api: "anthropic"` is sent its own headers only.
 
 ## [0.1.0] - 2026-12-17
 
