@@ -378,7 +378,7 @@ same `req`. The events of a task, and its failure, do not.
   `~/.pure/config.json` has `"enabled": false`. Another pure that runs already goes on as it was. It is an `error` when the file has
   no such hook any more, and for a project's hook: `revoke_hooks` turns that one off.
 - **`save_hook`.** Add a hook to your own `~/.pure/config.json`, or with an `id` put it in the place of that one, whole. It is
-  given to the agent with the next task.
+  given to the agent with the next task; until then the one that it replaces goes on in a task that runs.
   - `hook` has the `event`, the `matcher`, and the other [fields](hooks.md#format) but `type`: `command`, `shell`, `timeout`,
     `onFailure`, `name`, `enabled`. One that is off stays off when `enabled` is not given.
   - A changed hook has another `id`: go by the reply. When the file no longer has the `id`, it is an `error`, and so it is for a

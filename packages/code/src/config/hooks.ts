@@ -294,8 +294,12 @@ export interface HookSet {
   approve(ids: string[]): void;
   /** The project hooks with these ids do not run any more, until they are approved again. Throws for an id that is not here. */
   revoke(ids: string[]): void;
-  /** Go by the user's own hooks as the config.json has them now: one that is gone or off runs no more, a new one is in `hooks`. */
-  refresh(): void;
+  /**
+   * Go by the user's own hooks as the config.json has them now: one that is gone or off runs no more, a new one is in `hooks`.
+   * One that was changed goes on as it was for an agent that has the list from before, so that a guard has no gap. `removed` is
+   * the id of one that was taken out: it stops, whatever else has changed in the file.
+   */
+  refresh(removed?: string): void;
   /** The hooks for the agent: every user and project hook, each checking its approval when it fires. Another list after refresh(). */
   readonly hooks: Hook[];
 }
@@ -324,6 +328,10 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
     if (def.enabled === false) return "off";
     return def.source === "user" || approved(def) ? "runs" : "pending";
   };
+  /** The user's hooks that are not in the file any more, with those that came into it at the same time. */
+  const replacedBy = new WeakMap<HookDef, HookDef[]>();
+  /** Whether one that an agent was given still runs: it does while a hook that may stand in its place does. */
+  const live = (def: HookDef): boolean => status(def) === "runs" && (defs.includes(def) || (replacedBy.get(def) ?? []).some(live));
   const env = { PURE_PROJECT_DIR: o.projectDir, CLAUDE_PROJECT_DIR: o.projectDir, PURE_HOOK_DEPTH: "1" };
   const build = (): Hook[] => {
     const count = new Map<string, number>();
@@ -343,7 +351,7 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
             // As in Claude Code: Stop hooks are for the main agent, SubagentStop ones for sub-agents.
             const nested = input.agent.includes("/");
             if (event === "Stop" && nested !== (def.event === "SubagentStop")) return undefined;
-            if (!defs.includes(def) || status(def) !== "runs") return undefined;
+            if (!live(def)) return undefined;
             const spec: CommandHookSpec = { command: def.command, cwd: o.projectDir, env, fields: o.fields?.() ?? {} };
             if (def.shell) spec.shell = def.shell;
             return commandHook(spec)(input, signal);
@@ -374,18 +382,23 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
       const rest = takeBack(o, ids, idsOf(defs), trusted);
       trusted = (hash) => rest.has(hash);
     },
-    refresh() {
+    refresh(removed) {
       if (o.none) return;
       const before = defs.filter((d) => d.source === "user");
+      const fresh: HookDef[] = [];
       // One that is still there stays the same object: the agent of a running task has it.
       const own = readHooks(userConfigFile(o.home), "user", () => {}).map((now) => {
         const i = before.findIndex((d) => ownId(d) === ownId(now));
-        if (i < 0) return now;
+        if (i < 0) {
+          fresh.push(now);
+          return now;
+        }
         const [def] = before.splice(i, 1) as [HookDef];
         if (now.enabled === false) def.enabled = false;
         else delete def.enabled;
         return def;
       });
+      for (const def of before) if (ownId(def) !== removed) replacedBy.set(def, fresh);
       defs.splice(0, defs.length, ...own, ...defs.filter((d) => d.source !== "user"));
       hooks = build();
     },

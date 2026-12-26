@@ -42,8 +42,8 @@ const skillsOf = (ctx: ModeContext) => ({
 const hooksOf = (ctx: ModeContext) => ({ type: "hooks", hooks: ctx.hooks.defs.map((def) => hookRow(ctx, def)) });
 
 /** Go by the user's changed file. */
-function refreshed(ctx: ModeContext) {
-  ctx.hooks.refresh();
+function refreshed(ctx: ModeContext, removed?: string) {
+  ctx.hooks.refresh(removed);
   return hooksOf(ctx);
 }
 
@@ -103,8 +103,9 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
 
   remove_hook: {
     run(ctx, msg) {
-      removeHook(pureHome(), required(msg, "id"));
-      return refreshed(ctx);
+      const id = required(msg, "id");
+      removeHook(pureHome(), id);
+      return refreshed(ctx, id);
     },
   },
 

@@ -410,6 +410,39 @@ describe("--rpc save_hook and remove_hook", () => {
     await c.close();
   });
 
+  test("a guard that is changed during a task guards the rest of it; one that is removed stops at once", async () => {
+    const { cwd, env } = place();
+    const c = await client(["-C", cwd], env);
+    const guard = { event: "PreToolUse", matcher: "write", command: [process.execPath, "-e", "process.exit(2)"] };
+    const [{ id }] = (await c.ask({ type: "save_hook", hook: guard })).hooks;
+    // By turns: a command that waits for approval, in which the hooks change, and a write.
+    let n = 0;
+    api.reply = () => {
+      n++;
+      if (n > 4) return { text: "ok" };
+      const call = n % 2 ? { name: "shell", input: { command: "echo" } } : { name: "write", input: { path: "x", content: "x" } };
+      return { tool: { id: `t${n}`, ...call } };
+    };
+    c.send({ type: "prompt", content: "go" });
+    /** Change the hooks while the command waits, refuse it, and say what comes of the write. */
+    const during = async (change) => {
+      const command = await c.event("approval_request");
+      assert.equal(command.name, "shell");
+      const reply = await c.ask(change);
+      c.send({ type: "approve", id: command.id, allow: false });
+      await c.event("tool_result");
+      const write = await c.event("approval_request", "tool_result");
+      if (write.type === "approval_request") c.send({ type: "approve", id: write.id, allow: false });
+      return { asked: write.type === "approval_request", hooks: reply.hooks };
+    };
+    const changed = await during({ type: "save_hook", id, hook: { ...guard, timeout: 9 } });
+    assert.deepEqual([changed.asked, changed.hooks[0].status], [false, "runs"], "the hook refused it");
+    const removed = await during({ type: "remove_hook", id: changed.hooks[0].id });
+    assert.deepEqual([removed.asked, removed.hooks], [true, []]);
+    await c.event("done");
+    await c.close();
+  });
+
   test("one that could not be used is an error to show; --no-hooks saves it and runs none", async () => {
     const { home, cwd, env } = place();
     const c = await client(["-C", cwd, "--no-hooks"], env);
