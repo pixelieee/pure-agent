@@ -347,11 +347,12 @@ same `req`. The events of a task, and its failure, do not.
   ```
 
   - `state` is `connecting`, `ready`, `failed`, `disconnected` (its next call connects again), `pending` (waits for approval) or
-    `off`. `error` says why it is not connected;
-    marks such as `<args[1]>` or `<headers.Authorization>` stand in it for values of the declaration.
+    `off`. `error` says why it is not connected; marks such as `<args[1]>` or `<headers.Authorization>` stand in it for values of
+    the declaration, in the forms that pure knows: a server that writes a key in another way can still repeat it.
   - `tools` has the names that the server gives them; in calls they are `mcp__<server>__<tool>`.
   - `source` is `user` or `project`. Only a project's server has an `id`, the hash of its declaration, and the `declaration`:
-    all of what it runs and with what, as the repository has it. `droppedEnv` names the variables that a project may not set; they do not count.
+    all of what it runs and with what, as the repository has it. A key that stands in the file is in it too, so do not log it.
+    For an HTTP server `host` is where its `url` leads, which can be written to look like another host: show it too. `droppedEnv` names the variables that a project may not set; they do not count.
   - What is wrong in the files is said on stderr when pure starts.
 - **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
   same holds as for `approve_hooks`, with `.mcp.json` as the file; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.

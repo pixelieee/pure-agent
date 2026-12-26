@@ -60,8 +60,7 @@ export class Connection {
   private closing?: Promise<void>;
   private stderr = "";
   private stderrCut = false;
-  /** Takes the declaration's own values, which may be keys, out of a text. */
-  private readonly mask: (text: string, cut?: boolean) => string;
+  private masker?: (text: string, cut?: boolean) => string;
   private failures: number[] = [];
   private nextAttempt = 0;
   private streak = 0;
@@ -72,7 +71,12 @@ export class Connection {
     private readonly opts: ConnectionOptions,
   ) {
     this.state = config.enabled === false ? "disabled" : "connecting";
-    this.mask = maskOf(config);
+  }
+
+  /** Takes the declaration's own values, which may be keys, out of a text. Made at the first error: most servers have none. */
+  private mask(text: string, cut?: boolean): string {
+    this.masker ??= maskOf(this.config, this.config.cwd ?? this.opts.cwd);
+    return this.masker(text, cut);
   }
 
   get transport(): "stdio" | "http" {
@@ -133,6 +137,8 @@ export class Connection {
       this.instructions = this.client!.getInstructions() || undefined;
       this.protocol = this.client!.getNegotiatedProtocolVersion();
       this.error = undefined;
+      this.failures = [];
+      this.nextAttempt = 0;
       this.streak = 0;
       this.set("ready");
     } catch (err) {

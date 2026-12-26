@@ -133,6 +133,8 @@ describe("McpHub over stdio", () => {
     writeFileSync(path.join(cwd, "ok"), "");
     await hub.enable("fx");
     assert.equal(hub.status()[0].state, "ready");
+    await assert.rejects(hub.get("mcp__fx__crash").run({}, ctx()), /disconnected/);
+    assert.equal(await hub.get("mcp__fx__echo").run({ text: "back" }, ctx()), "echo: back", "the failures before it was ready no longer count");
   });
 
   test("an error does not repeat the declaration's own values", async () => {
