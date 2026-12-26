@@ -55,7 +55,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 ### Fixed
 
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
-  it waits. Swarm workers' calls have ids such as `docs#1#call_1_0`, another number for each task.
+  it waits.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
 - The effort sent is the one shown: after a switch to a model that does not take the current level, its nearest level was
   shown but the old one was sent. Swarm workers get it too.
