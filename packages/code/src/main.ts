@@ -38,6 +38,7 @@ import { loadConfig, parseProviders } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
 import { startEffort, startGuard, startModel } from "./session/start.js";
 import { Approvals, isBash } from "./modes/approvals.js";
+import { reportFailures } from "./modes/mcp-failures.js";
 import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
 import { printPortrait } from "./modes/interactive/banner.js";
 import { runInteractive } from "./modes/interactive/index.js";
@@ -423,6 +424,9 @@ if (interactiveTTY) {
   ctx.approve = askOnLine(ctx);
   ctx.askUser = askQuestionsOnLine(ctx);
 }
+
+// A client of --rpc sees the state of each server.
+if (mode !== "rpc") reportFailures(hub, mcpStarted, (text) => session.notify(text));
 
 // ---------- run ----------
 
