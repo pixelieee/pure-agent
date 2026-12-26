@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isBuiltin, type CustomProviders } from "@pure-agent/ai";
+import { readText } from "../common/read-text.js";
 import { replaceFile } from "../common/replace-file.js";
 
 /** Presets are named after the package whose layer they run: @pure-agent/core, @pure-agent/code. */
@@ -141,17 +142,22 @@ export const projectConfigFile = (cwd: string) => path.join(cwd, ".pure", "confi
 export function readConfig(file: string, warn: (msg: string) => void = () => {}): PureConfig {
   let raw: unknown;
   try {
-    raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    raw = JSON.parse(readText(file));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") warn(`${file} is not valid JSON; it is ignored`);
     return {};
   }
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return (warn(`${file} should hold a JSON object; it is ignored`), {});
+  if (!isObject(raw)) return (warn(`${file} should hold a JSON object; it is ignored`), {});
+  return usable(raw, (msg) => warn(`${file}: ${msg}, ignored`));
+}
+
+/** The settings in a file's object; unknown or malformed fields are left out and reported through `warn`. */
+export function usable(raw: Record<string, unknown>, warn: (msg: string) => void = () => {}): PureConfig {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw)) {
     const ok = Object.hasOwn(FIELDS, k) ? FIELDS[k as keyof PureConfig] : undefined;
     if (ok?.(v)) out[k] = k === "shell" ? (v as string).trim() : v;
-    else warn(`${file}: ${ok ? `bad value for "${k}"` : `unknown setting "${k}"`}, ignored`);
+    else warn(ok ? `bad value for "${k}"` : `unknown setting "${k}"`);
   }
   return out as PureConfig;
 }
@@ -182,18 +188,27 @@ export function loadConfig(home: string, cwd: string, warn: (msg: string) => voi
   return merged;
 }
 
+/** The text of a file; undefined when there is none. */
+function textOf(file: string): string | undefined {
+  try {
+    return readText(file);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw err;
+  }
+}
+
 /**
  * The user file as it is, to be changed: with the fields that pure does not know or cannot use. Empty when there is no
  * file. Throws a message for the user when it can't be read: a new file would lose the settings in it.
  */
-export function userConfigToChange(home: string): Record<string, unknown> {
-  const file = userConfigFile(home);
+function toChange(file: string, text: string | undefined): Record<string, unknown> {
+  if (text === undefined) return {};
   let raw: unknown;
   try {
-    raw = JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
-    if (!(err instanceof SyntaxError)) throw err;
+    raw = JSON.parse(text);
+  } catch {
+    // Said below.
   }
   if (!isObject(raw))
     throw new Error(`${file} does not hold a JSON object; nothing was saved, so nothing in it is lost: fix or move it, then try again`);
@@ -201,11 +216,19 @@ export function userConfigToChange(home: string): Record<string, unknown> {
 }
 
 /**
- * Merge settings into the user file: other fields are kept, and one that is undefined in `patch` is removed. The file is
- * private to the user. Throws, and writes nothing, when there is a file that can't be read.
+ * Merge settings into the user file: other fields are kept, and one that is undefined in the patch is removed. A `patch`
+ * that goes by what the file holds, with all of its fields, is a function; it is called again when another pure has
+ * changed the file meanwhile. The file is private to the user. Throws, and writes nothing, when there is a file that
+ * can't be read, or when `patch` throws.
  */
-export function saveUserConfig(home: string, patch: PureConfig): void {
-  const next = { ...userConfigToChange(home), ...patch };
-  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  replaceFile(userConfigFile(home), Buffer.from(JSON.stringify(next, null, 2) + "\n", "utf8"), { mode: 0o600, orInPlace: true });
+export function saveUserConfig(home: string, patch: PureConfig | ((saved: Record<string, unknown>) => PureConfig)): void {
+  const file = userConfigFile(home);
+  for (let saved = false; !saved; ) {
+    const text = textOf(file);
+    const was = toChange(file, text);
+    const next = { ...was, ...(typeof patch === "function" ? patch(was) : patch) };
+    fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+    const data = Buffer.from(JSON.stringify(next, null, 2) + "\n", "utf8");
+    saved = replaceFile(file, data, { mode: 0o600, orInPlace: true, still: () => textOf(file) === text });
+  }
 }
