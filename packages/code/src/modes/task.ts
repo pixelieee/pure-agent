@@ -1,5 +1,5 @@
 // One task on the session's agent, its events handed to the mode's output; saved as it goes and when it ends.
-import type { Envelope, RunResult, StopReason } from "@pure-agent/core";
+import type { Content, Envelope, RunResult, StopReason } from "@pure-agent/core";
 import type { ModeContext } from "./context.js";
 import { describeError, isTransient } from "./errors.js";
 
@@ -14,7 +14,7 @@ export interface TaskOutput {
 export type TaskEnd = { stop: StopReason; result: string; structured?: unknown; saved: boolean } | { stop: "error"; transient: boolean };
 
 /** Stream one task to the mode and save the session before returning. */
-export async function runTask(ctx: ModeContext, task: string, out: TaskOutput): Promise<TaskEnd> {
+export async function runTask(ctx: ModeContext, task: Content, out: TaskOutput): Promise<TaskEnd> {
   let result: RunResult;
   let saved: boolean;
   try {

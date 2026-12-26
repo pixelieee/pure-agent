@@ -6,6 +6,7 @@ import { EFFORT_LEVELS, splitModel, type Effort } from "@pure-agent/ai";
 import type { ModelEntry } from "../session/model-cache.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
 import type { ModeContext } from "./context.js";
+import { SAFE_MODES } from "./permission-mode.js";
 
 /** A line from the client: a JSON object, its fields not checked yet. */
 export type RpcMessage = Record<string, unknown>;
@@ -41,7 +42,7 @@ function stateOf(ctx: ModeContext) {
     provider: session.providerName,
     model: session.model,
     effort: session.effortUsed,
-    mode: "ask",
+    mode: ctx.permissionMode,
     session: session.id,
     title: session.title,
     cwd: session.agent.executor.cwd,
@@ -70,19 +71,27 @@ async function allModels({ session }: ModeContext): Promise<ModelEntry[]> {
 const REQUESTS: Record<string, RpcRequest> = {
   state: { run: stateOf },
 
-  // For this session only: the user's settings keep their default model and effort.
+  // For this process only: the user's settings keep their defaults. A mode decides about each call that is checked
+  // after it; core checks the calls of a model turn together, so those let through before still run.
   set: {
     run(ctx, msg) {
       const model = optional(msg, "model");
       const effort = optional(msg, "effort");
-      if (model === undefined && effort === undefined) throw new Error('set needs "model" or "effort"');
+      const wanted = optional(msg, "mode");
+      if (model === undefined && effort === undefined && wanted === undefined) throw new Error('set needs "model", "effort" or "mode"');
       // All checked before anything changes; switchModel throws before it does.
       if (effort !== undefined && !EFFORT_LEVELS.includes(effort as Effort)) throw new Error(`effort is one of ${EFFORT_LEVELS.join(", ")}`);
       if (model !== undefined && /\s/.test(model)) throw new Error("a model id has no spaces");
       if (model !== undefined && !splitModel(model, ctx.session.providers).model) throw new Error(`"model" needs an id after "${model}"`);
-      idle(ctx);
+      const mode = SAFE_MODES.find((m) => m === wanted);
+      if (wanted !== undefined && !mode) throw new Error(`mode is one of ${SAFE_MODES.join(", ")}`);
+      if (model !== undefined || effort !== undefined) idle(ctx);
       if (model !== undefined) ctx.session.switchModel(model);
       if (effort !== undefined) ctx.session.setEffort(effort as Effort);
+      if (mode) {
+        ctx.permissionMode = mode;
+        ctx.bypass.on = false; // no mode of --rpc is yolo: after --yolo, protected paths are protected again
+      }
       return stateOf(ctx);
     },
   },

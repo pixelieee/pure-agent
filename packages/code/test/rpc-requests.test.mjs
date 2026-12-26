@@ -31,7 +31,7 @@ async function client(args = [], env = {}) {
       if (match(line)) return line;
     }
   };
-  const event = (type) => until((l) => l.event?.type === type).then((l) => l.event);
+  const event = (...types) => until((l) => types.includes(l.event?.type)).then((l) => l.event);
   return {
     ready,
     send,
@@ -110,7 +110,7 @@ describe("--rpc requests", () => {
     assert.equal(bodies.at(-1).model, "claude-b");
     assert.equal(bodies.at(-1).output_config.effort, "medium");
     for (const [msg, why] of [
-      [{}, /set needs "model" or "effort"/],
+      [{}, /set needs "model", "effort" or "mode"/],
       [{ model: "" }, /non-empty string "model"/],
       [{ model: "a b" }, /no spaces/],
       [{ model: "openai/" }, /^"model" needs an id after "openai\/"$/],
@@ -297,6 +297,95 @@ describe("--rpc requests", () => {
       assert.equal((await c.ask(msg)).message, "busy", msg.type);
     c.send({ type: "approve", id: "t1", allow: false });
     await c.event("done");
+    await c.close();
+  });
+
+  test("modes: ask to begin with, whatever the settings say; each decides as in the TUI", async () => {
+    const [home, cwd] = [tmp(), tmp()];
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ mode: "auto" }));
+    const bodies = [];
+    const c = await client(["-C", cwd], { PURE_HOME: home });
+    assert.equal((await c.ask({ type: "state" })).mode, "ask");
+    /** One task that makes this call: whether it asked, and what the model got back. A call that asks is denied. */
+    const call = async (tool) => {
+      let n = 0;
+      api.reply = (body) => (bodies.push(body), n++ === 0 ? { tool: { id: "t1", ...tool } } : { text: "done" });
+      const from = c.seen.length;
+      c.send({ type: "prompt", content: "go" });
+      const first = await c.event("approval_request", "tool_result");
+      if (first.type === "approval_request") c.send({ type: "approve", id: "t1", allow: false });
+      await c.event("done");
+      const result = c.seen.slice(from).find((l) => l.event?.type === "tool_result").event;
+      return { asked: first.type === "approval_request", reason: first.reason, result };
+    };
+    const write = { name: "write", input: { path: "a.txt", content: "a" } };
+    const shell = { name: "shell", input: { command: "echo hi" } };
+    const hook = { name: "write", input: { path: ".git/hooks/pre-commit", content: "x" } };
+    assert.equal((await call(write)).asked, true);
+
+    assert.equal((await c.ask({ type: "set", mode: "accept-edits" })).mode, "accept-edits");
+    assert.deepEqual([(await call(write)).asked, (await call(shell)).asked], [false, true]);
+    assert.equal(fs.readFileSync(path.join(cwd, "a.txt"), "utf8"), "a");
+
+    await c.ask({ type: "set", mode: "auto" });
+    assert.equal((await call(shell)).asked, false);
+    const guarded = await call(hook);
+    assert.equal(guarded.asked, true);
+    assert.match(guarded.reason, /is a protected path/);
+    assert.doesNotMatch(JSON.stringify(bodies), /Plan mode is on/);
+
+    await c.ask({ type: "set", mode: "plan" });
+    for (const tool of [write, shell, hook]) {
+      const { asked, result } = await call(tool);
+      assert.deepEqual([asked, result.isError, result.output], [false, true, "plan mode: propose the change instead"]);
+    }
+    assert.match(JSON.stringify(bodies.at(-1).messages), /Plan mode is on/);
+    await c.close();
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, "config.json"), "utf8")), { mode: "auto" });
+  });
+
+  test("modes: after --yolo, a mode that is set protects the protected paths again (#258)", async () => {
+    const cwd = tmp();
+    const paths = [".git/one", ".git/two", ".git/three"];
+    let tool;
+    api.reply = () => {
+      const t = tool;
+      tool = undefined;
+      return t ? { tool: t } : { text: "done" };
+    };
+    const c = await client(["-C", cwd, "--yolo"]);
+    const write = async (i) => {
+      tool = { id: `t${i}`, name: "write", input: { path: paths[i], content: "x" } };
+      c.send({ type: "prompt", content: "go" });
+      const first = await c.event("approval_request", "tool_result");
+      if (first.type === "approval_request") c.send({ type: "approve", id: first.id, allow: false });
+      await c.event("done");
+      return [first.type, fs.existsSync(path.join(cwd, paths[i]))];
+    };
+    assert.deepEqual(await write(0), ["tool_result", true]);
+    await c.ask({ type: "set", mode: "plan" });
+    assert.deepEqual(await write(1), ["tool_result", false]);
+    await c.ask({ type: "set", mode: "auto" });
+    assert.deepEqual(await write(2), ["approval_request", false]);
+    await c.close();
+  });
+
+  test("modes: a change during a task counts from its next call; yolo is not offered", async () => {
+    const cwd = tmp();
+    const write = (id) => ({ tool: { id, name: "write", input: { path: `${id}.txt`, content: id } } });
+    let n = 0;
+    api.reply = () => [write("t1"), write("t2"), { text: "done" }][n++];
+    const c = await client(["-C", cwd]);
+    c.send({ type: "prompt", content: "go" });
+    await c.event("approval_request");
+    assert.equal((await c.ask({ type: "set", mode: "yolo" })).message, "mode is one of ask, accept-edits, plan, auto");
+    assert.equal((await c.ask({ type: "set", mode: "auto", effort: "low" })).message, "busy");
+    assert.equal((await c.ask({ type: "state" })).mode, "ask", "a refused set changes nothing");
+    assert.equal((await c.ask({ type: "set", mode: "accept-edits" })).running, true);
+    c.send({ type: "approve", id: "t1", allow: false }); // it had asked already
+    await c.event("done");
+    assert.equal(c.seen.filter((l) => l.event?.type === "approval_request").length, 1);
+    assert.deepEqual([fs.existsSync(path.join(cwd, "t1.txt")), fs.existsSync(path.join(cwd, "t2.txt"))], [false, true]);
     await c.close();
   });
 
