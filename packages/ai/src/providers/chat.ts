@@ -146,9 +146,7 @@ export class ChatProvider implements Provider {
       const chunk = json<Chunk>(this.http, ev.data);
       if (chunk.error) {
         const e = typeof chunk.error === "string" ? { message: chunk.error } : chunk.error;
-        const code = e.code ?? e.type;
-        const message = e.message || "the stream reported an error";
-        throw endpointError(this.http, message, code === undefined ? {} : { code: String(code) });
+        throw endpointError(this.http, e.message || "the stream reported an error", { code: e.code ?? e.type });
       }
       d.id ??= chunk.id;
       if (chunk.model) d.model = chunk.model;
@@ -196,7 +194,7 @@ export class ChatProvider implements Provider {
 
   async listModels(signal: AbortSignal = new AbortController().signal): Promise<ModelInfo[]> {
     const res = await send(forList(this.http), "/models", { method: "GET" }, { signal, emit: () => {} });
-    const body = (await res.json()) as { data?: ListedModel[] };
+    const body = json<{ data?: ListedModel[] }>(this.http, await res.text(), "model list");
     return (body.data ?? []).map((m) => ({
       id: String(m.id),
       provider: this.name,

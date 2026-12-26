@@ -11,11 +11,15 @@ export const NO_KEY = "none";
 const PIECE = 12;
 /** A key shorter than this is replaced only where it stands alone, or an ordinary word would lose letters. */
 const SHORT = 8;
+/** An error text is cut here first: a body has no size limit, and the search takes time. */
+const MAX_TEXT = 64 * 1024;
 
 /** What endpoints put for the characters they leave out: `sk-abc***wxyz`, `sk-abc...wxyz`. */
 const MASK = /[*•●·…]+|\.{3,}|[xX]{4,}/g;
 
 const wordChar = (c: string | undefined): boolean => c !== undefined && /[\p{L}\p{N}_]/u.test(c);
+/** Whether a word may start at `i`. In text that is still JSON, the letter of an escape (`\n`) is not one. */
+const opens = (text: string, i: number): boolean => !wordChar(text[i - 1]) || /\\(?:[bfnrt]|u[0-9a-f]{4})$/i.test(text.slice(Math.max(0, i - 6), i));
 
 /** The shortened forms: the key's first characters, a mask, its last ones; at least three of the key's in all. */
 function withoutMasked(text: string, key: string): string {
@@ -24,7 +28,7 @@ function withoutMasked(text: string, key: string): string {
   for (const m of text.matchAll(MASK)) {
     const end = m.index + m[0].length;
     let first = Math.min(key.length, m.index - from);
-    while (first > 0 && !(text.startsWith(key.slice(0, first), m.index - first) && !wordChar(text[m.index - first - 1]))) first--;
+    while (first > 0 && !(text.startsWith(key.slice(0, first), m.index - first) && opens(text, m.index - first))) first--;
     let last = Math.min(key.length, text.length - end);
     while (last > 0 && !(text.startsWith(key.slice(-last), end) && !wordChar(text[end + last]))) last--;
     if (first + last < 3) continue;
@@ -49,36 +53,64 @@ function withoutPieces(text: string, key: string): string {
   return out + text.slice(from);
 }
 
-/** `text` with KEY_MARK for each occurrence of `key`: whole, shortened with a mask, or a long piece of it. */
-export function redactKey(text: string, key: string | null | undefined): string {
-  if (!key || key === NO_KEY) return text;
-  const whole =
-    key.length >= SHORT
-      ? text.replaceAll(key, KEY_MARK)
-      : text.split(key).reduce((before, after) => before + (wordChar(before.at(-1)) || wordChar(after[0]) ? key : KEY_MARK) + after);
+/** `text` without `key`, which is as the text has it. */
+function without(text: string, key: string): string {
+  const whole = text.replaceAll(key, (found, at: number) =>
+    key.length >= SHORT || (opens(text, at) && !wordChar(text[at + key.length])) ? KEY_MARK : found,
+  );
   return withoutPieces(withoutMasked(whole, key), key);
 }
 
 /**
- * Redact an error that another library made from an endpoint's answer, in place, so that its class stays: its strings,
- * the parsed body it carries, and its causes. Anything else thrown is left as it is.
+ * `text` with KEY_MARK for each occurrence of `key`: whole, shortened with a mask, or a long piece of it. A mark that
+ * is there already stays as it is. Text over MAX_TEXT is cut.
  */
-export function redactError(err: unknown, keys: (string | null | undefined)[]): void {
-  const clean = (text: string) => keys.reduce<string>(redactKey, text);
-  const seen = new Set<unknown>();
-  for (let e = err; e instanceof Error && !seen.has(e); e = e.cause) {
-    seen.add(e);
-    for (const name of Object.getOwnPropertyNames(e)) {
-      const value = (e as unknown as Record<string, unknown>)[name];
-      const plain = Array.isArray(value) || (typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype);
-      if (typeof value !== "string" && !plain) continue;
+export function redactKey(text: string, key: string | null | undefined): string {
+  const bare = key?.trim();
+  if (!bare || bare === NO_KEY) return text;
+  // What is cut off may have left a piece of the key at the end: that goes too.
+  const cut = text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) : text;
+  // The second form is the key inside JSON text.
+  const forms = new Set([bare, JSON.stringify(bare).slice(1, -1)]);
+  const out = [...forms].reduce(
+    (s, form) =>
+      s
+        .split(KEY_MARK)
+        .map((part) => without(part, form))
+        .join(KEY_MARK),
+    cut,
+  );
+  return cut === text ? out : out.slice(0, -bare.length);
+}
+
+type Keys = readonly (string | null | undefined)[];
+
+/**
+ * A value without the keys, for what another library made from an endpoint's answer: strings, the lists and plain
+ * objects that hold them, headers, and errors. An error is changed in place, with its causes, so that its class stays.
+ */
+export function redactValue(value: unknown, keys: Keys, seen = new Set<unknown>()): unknown {
+  if (typeof value === "string") return keys.reduce<string>(redactKey, value);
+  if (typeof value === "number") {
+    const text = redactValue(String(value), keys);
+    return text === String(value) ? value : text;
+  }
+  if (typeof value !== "object" || value === null || seen.has(value)) return value;
+  seen.add(value);
+  if (value instanceof Error) {
+    for (const name of Object.getOwnPropertyNames(value)) {
+      const own = value as unknown as Record<string, unknown>;
       try {
-        const text = typeof value === "string" ? value : JSON.stringify(value);
-        const redacted = clean(text);
-        if (redacted !== text) Object.defineProperty(e, name, { value: typeof value === "string" ? redacted : JSON.parse(redacted) });
+        const clean = redactValue(own[name], keys, seen);
+        if (clean !== own[name]) own[name] = clean;
       } catch {
-        // A frozen error, or a body that is no JSON: not made by the SDK.
+        // A frozen error: not made by the SDK.
       }
     }
+    return value;
   }
+  if (Array.isArray(value)) return value.map((v) => redactValue(v, keys, seen));
+  if (value instanceof Headers) return new Headers([...value].map(([k, v]) => [k, redactValue(v, keys) as string]));
+  if (Object.getPrototypeOf(value) !== Object.prototype) return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [redactValue(k, keys), redactValue(v, keys, seen)]));
 }

@@ -77,7 +77,7 @@ interface Event {
   message?: string;
   code?: string;
   /** Some hosts put the message and code of an `error` event in here, as in the body of an HTTP error. */
-  error?: { message?: string; code?: string } | null;
+  error?: string | { message?: string; code?: string } | null;
   response?: {
     id?: string;
     model?: string;
@@ -215,7 +215,8 @@ export class ResponsesProvider implements Provider {
         }
         case "response.failed":
         case "error": {
-          const err = e.response?.error ?? e.error ?? e;
+          const nested = typeof e.error === "string" ? { message: e.error, code: e.code } : e.error;
+          const err = e.response?.error ?? (nested?.message ? nested : e);
           throw endpointError(this.http, err.message ?? "the response failed", { code: err.code });
         }
       }
@@ -233,7 +234,7 @@ export class ResponsesProvider implements Provider {
   /** Models from /models, newest first. Only the built-in OpenAI provider filters for text models. */
   async listModels(signal: AbortSignal = new AbortController().signal): Promise<ModelInfo[]> {
     const res = await send(forList(this.http), "/models", { method: "GET" }, { signal, emit: () => {} });
-    const body = (await res.json()) as { data?: { id: string; created?: number }[] };
+    const body = json<{ data?: { id: string; created?: number }[] }>(this.http, await res.text(), "model list");
     const other = /audio|realtime|transcribe|tts|image|embedding|moderation|whisper|dall-e|davinci|babbage|search|sora|healthcare|live/;
     const openai = this.name === "openai";
     return (body.data ?? [])

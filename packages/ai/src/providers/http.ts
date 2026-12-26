@@ -6,7 +6,7 @@ import https from "node:https";
 import { Readable, type Duplex } from "node:stream";
 import tls from "node:tls";
 import type { SampleContext } from "../provider.js";
-import { ProviderError, overflowOf } from "./errors.js";
+import { ContextOverflowError, ProviderError, overflowOf } from "./errors.js";
 import { redactKey } from "./redact.js";
 
 export interface HttpOptions {
@@ -258,30 +258,44 @@ async function readErrorText(res: Response, idleMs: number, signal: AbortSignal)
   return text;
 }
 
-/** The error for an endpoint's own error text, which may quote the key: an overflow of the context window, or another failure. */
-export function endpointError(opts: HttpOptions, message: string, info: { status?: number; code?: string } = {}): ProviderError {
-  const text = redactKey(message, opts.apiKey);
-  const code = info.code && redactKey(info.code, opts.apiKey);
-  return overflowOf(opts.provider, info.status, text, code) ?? new ProviderError(opts.provider, text, { status: info.status, code });
+/** A field of an endpoint's error as text: hosts also send numbers, and objects. */
+const asText = (v: unknown): string | undefined =>
+  v === undefined || v === null ? undefined : typeof v === "string" ? v : typeof v === "object" ? JSON.stringify(v) : String(v);
+
+/**
+ * The error for an endpoint's own error text, which may quote the key: an overflow of the context window, or another
+ * failure. `message` and `code` are as the endpoint sent them, of any type. `max`: how many characters to show. The key
+ * is taken out before that cut, which could leave a piece of it.
+ */
+export function endpointError(opts: HttpOptions, message: unknown, info: { status?: number; code?: unknown; max?: number } = {}): ProviderError {
+  const prefix = info.status === undefined ? "" : `${info.status} `;
+  const text = asText(message) ?? "";
+  const code = asText(info.code);
+  // Told by the original words: a short key may be one of them.
+  const overflow = overflowOf(opts.provider, info.status, prefix + text.slice(0, info.max), code);
+  const said = prefix + redactKey(text, opts.apiKey).slice(0, info.max);
+  const shown = { status: info.status, code: code && redactKey(code, opts.apiKey) };
+  if (overflow) return new ContextOverflowError(opts.provider, said, { ...shown, tokens: overflow.tokens, limit: overflow.limit });
+  return new ProviderError(opts.provider, said, shown);
 }
 
 /** The error message and code in a JSON error body ({error: {message, code}} and variants), else the text. */
 async function errorOf(opts: HttpOptions, res: Response, signal: AbortSignal): Promise<ProviderError> {
   const text = (await readErrorText(res, idleTimeout(opts), signal)).trim();
-  // The key is taken out before the cut, which could leave a piece of it.
-  let message = redactKey(text, opts.apiKey).slice(0, 500) || res.statusText || "request failed";
+  let message = text || res.statusText || "request failed";
+  let max: number | undefined = 500;
   let code: string | undefined;
   try {
     const j = JSON.parse(text);
     const e = j.error ?? j;
-    if (typeof e === "string") message = e;
-    else if (typeof e?.message === "string") message = e.message;
+    const own = typeof e === "string" ? e : e?.message;
+    if (typeof own === "string") [message, max] = [own, undefined];
     if (typeof e?.code === "string") code = e.code;
     else if (typeof e?.type === "string") code = e.type;
   } catch {
     // not JSON: keep the text
   }
-  return endpointError(opts, `${res.status} ${message}`, { status: res.status, code });
+  return endpointError(opts, message, { status: res.status, code, max });
 }
 
 function connectError(opts: HttpOptions, err: unknown, before: Before): ProviderError {
@@ -488,11 +502,11 @@ export async function* events(
   }
 }
 
-/** Parse one SSE data payload, with a clear error if the server sent something else. */
-export function json<T>(opts: HttpOptions, data: string): T {
+/** Parse what the server sent as JSON (one SSE data payload, or `what`), with a clear error if it is something else. */
+export function json<T>(opts: HttpOptions, data: string, what = "stream data"): T {
   try {
     return JSON.parse(data) as T;
   } catch {
-    throw new ProviderError(opts.provider, `unexpected stream data: ${redactKey(data, opts.apiKey).slice(0, 200)}`);
+    throw new ProviderError(opts.provider, `unexpected ${what}: ${redactKey(data, opts.apiKey).slice(0, 200)}`);
   }
 }

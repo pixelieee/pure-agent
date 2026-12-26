@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { inspect } from "node:util";
 import { describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
-import { AnthropicProvider, ChatProvider, ContextOverflowError, ResponsesProvider } from "@pure-agent/ai";
+import { AnthropicProvider, ChatProvider, ContextOverflowError, createProvider, ProviderError, ResponsesProvider } from "@pure-agent/ai";
 import { stubServer } from "../../../test/helpers.mjs";
-import { redactKey } from "../dist/providers/redact.js";
+import { redactKey, redactValue } from "../dist/providers/redact.js";
 
 const KEY = "sk-test-Zq81mVx02LrT55bN";
 const MARK = "[API key]";
@@ -82,6 +82,110 @@ describe("no provider's errors show the key", () => {
       assert.ok((await failure(anthropic, { status: 400, body: long })).err instanceof ContextOverflowError);
     }
   });
+
+  test("anthropic: what the SDK prints about stream data that it can't parse", async (t) => {
+    const printed = [];
+    t.mock.method(console, "error", (...args) => printed.push(args));
+    const env = { ANTHROPIC_API_KEY: KEY, ANTHROPIC_AUTH_TOKEN: undefined, ANTHROPIC_BASE_URL: undefined, ANTHROPIC_LOG: undefined };
+    const before = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
+    const set = (vars) => {
+      for (const [name, value] of Object.entries(vars)) value === undefined ? delete process.env[name] : (process.env[name] = value);
+    };
+    t.after(() => set(before));
+    const step = { headers: { "content-type": "text/event-stream" }, body: `event: message_start\ndata: ${quoted}\n\n` };
+    const root = (url) => url.replace(/\/v1$/, "");
+    const relay = (url) => ({ relay: { api: "anthropic", baseURL: root(url), keyEnv: "RELAY" } });
+    for (const make of [
+      (url) => (set({ ...env, ANTHROPIC_BASE_URL: root(url) }), new AnthropicProvider()),
+      (url) => createProvider("relay", { RELAY: KEY }, relay(url)),
+    ]) {
+      await failure(make, step);
+      assert.deepEqual(printed.splice(0), [
+        ["Could not parse message into JSON:", hidden],
+        ["From chunk:", ["event: message_start", `data: ${hidden}`]],
+      ]);
+    }
+    const logger = { error() {}, warn() {}, info() {}, debug() {} };
+    assert.equal(new AnthropicProvider({ client: new Anthropic({ apiKey: KEY, logger }) }).client.logger, logger, "a caller's own logger stays");
+  });
+
+  test("chat and responses: a model list that is not JSON", async () => {
+    for (const Provider of [ChatProvider, ResponsesProvider]) {
+      const { err } = await failure((url) => new Provider({ name: "p", baseURL: url, apiKey: KEY, maxRetries: 0 }), { body: KEY }, list);
+      assert.equal(err.message, `p: unexpected model list: ${MARK}`);
+    }
+  });
+});
+
+describe("an endpoint's error of an unexpected shape keeps its words", () => {
+  const chat = (url) => new ChatProvider({ name: "p", baseURL: url, apiKey: KEY, maxRetries: 0 });
+  const responses = (url) => new ResponsesProvider({ name: "p", baseURL: url, apiKey: KEY, maxRetries: 0 });
+
+  test("a code or a message in a stream error that is not a string", async () => {
+    for (const [make, event, message, code] of [
+      [responses, { type: "error", message: "overloaded", code: 429 }, "overloaded", "429"],
+      [responses, { type: "error", message: { detail: quoted } }, JSON.stringify({ detail: hidden })],
+      [chat, { error: { message: "overloaded", code: 429 } }, "overloaded", "429"],
+      [chat, { error: { message: { detail: "overloaded" }, code: { a: 1 } } }, '{"detail":"overloaded"}', '{"a":1}'],
+      [chat, { error: { message: 5 } }, "5"],
+    ]) {
+      const { err } = await failure(make, { sse: [event] });
+      assert.ok(err instanceof ProviderError);
+      assert.deepEqual([err.message, err.code], [`p: ${message}`, code]);
+    }
+    const long = await failure(responses, { sse: [{ type: "error", message: "prompt is too long", code: 400 }] });
+    assert.ok(long.err instanceof ContextOverflowError);
+  });
+
+  test("responses: `error` counts when it says something", async () => {
+    for (const [event, message, code] of [
+      [{ message: "top", code: "c", error: { type: "server_error" } }, "top", "c"],
+      [{ code: "c", error: "a text" }, "a text", "c"],
+      [{ error: {} }, "the response failed", undefined],
+    ]) {
+      const { err } = await failure(responses, { sse: [{ type: "error", ...event }] });
+      assert.deepEqual([err.message, err.code], [`p: ${message}`, code]);
+    }
+  });
+
+  test("an overflow is told by the original words, also when one of them is the key", async () => {
+    const short = (url) => new ChatProvider({ name: "p", baseURL: url, apiKey: "token", maxRetries: 0 });
+    for (const body of ["exceeded model token limit: 262144", { error: { message: "exceeded model token limit: 262144" } }]) {
+      const { err } = await failure(short, { status: 400, body });
+      assert.ok(err instanceof ContextOverflowError);
+      assert.equal(err.message, `p: 400 exceeded model ${MARK} limit: 262144`);
+    }
+  });
+});
+
+describe("redactValue()", () => {
+  test("an error's causes, body, headers and stack, each still what it was", () => {
+    const cause = new Error(`cause ${KEY}`);
+    const err = Object.assign(new Error(`top ${KEY}`, { cause }), {
+      error: { list: [quoted, 7, null], [KEY]: true },
+      headers: new Headers({ "x-echo": KEY, "x-id": "1" }),
+      status: 401,
+    });
+    assert.equal(redactValue(err, [undefined, KEY]), err);
+    assert.equal(err.cause, cause);
+    assert.ok(!inspect(err, { depth: 10, showHidden: true }).includes(KEY));
+    assert.deepEqual(err.error, { list: [hidden, 7, null], [MARK]: true });
+    assert.deepEqual(
+      [...err.headers],
+      [
+        ["x-echo", MARK],
+        ["x-id", "1"],
+      ],
+    );
+    assert.equal(err.status, 401);
+    err.stack = "writable";
+    assert.equal(err.stack, "writable");
+  });
+
+  test("a key with a quote in it, or of digits, inside a body", () => {
+    assert.deepEqual(redactValue({ message: 'bad ab"cdefgh' }, ['ab"cdefgh']), { message: `bad ${MARK}` });
+    assert.deepEqual(redactValue({ key: 123456789012 }, ["123456789012"]), { key: MARK });
+  });
 });
 
 describe("redactKey()", () => {
@@ -104,6 +208,22 @@ describe("redactKey()", () => {
     assert.equal(redacted("model none, none"), "model none, none");
     assert.equal(redactKey("model none", "none"), "model none", "the stand-in for no key");
     assert.equal(redactKey("text", undefined), "text");
+  });
+
+  test("in JSON text: after an escape, and with a quote in the key", () => {
+    assert.equal(redacted(String.raw`{"detail":"Bad key:\nsk-test-Zq8***5bN"}`), String.raw`{"detail":"Bad key:\n${MARK}"}`);
+    assert.equal(redacted(String.raw`{"detail":"ab\"cdefgh"}`, 'ab"cdefgh'), `{"detail":"${MARK}"}`);
+  });
+
+  test("a mark stays whole when the text is redacted again, and spaces around the key do not count", () => {
+    assert.equal(redacted(redacted("Invalid key", "key"), "key"), `Invalid ${MARK}`);
+    assert.equal(redacted("Invalid abcd", " abcd\n"), `Invalid ${MARK}`);
+  });
+
+  test("a long text is cut, and leaves no piece of the key at its end", () => {
+    const pad = "- ".repeat(32 * 1024 - 4);
+    const out = redacted(`${pad}${KEY} ${"-".repeat(1000)}`);
+    assert.ok(out.length < 64 * 1024 && !out.includes(KEY.slice(0, 4)));
   });
 
   test("a short key only where it stands alone", () => {
