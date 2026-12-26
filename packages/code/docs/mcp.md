@@ -59,7 +59,9 @@ With `"exposure": "direct"`, a server's tools are declared to the model like bui
 works for servers connected before the first request; one that connects later is used as deferred. So is one that is not
 connected yet when [swarm mode](subagents.md#swarm-mode) is turned on: with `--rpc --swarm` that is each of them.
 
-Servers connect in the background when pure starts; one that fails does not stop the others. With a task on
+Servers connect in the background when pure starts; one that fails does not stop the others. pure names it with the
+reason, in the transcript or on stderr, and `tool_search` tells the model which servers have failed or are still
+connecting when it finds no tool. With a task on
 the command line or `--json`, pure waits for every server to connect or fail before the first request. With `--rpc` it waits too, but
 at most until 10 seconds after the start (`PURE_MCP_WAIT`), and [tells the client](json-and-rpc.md#output) how each server is.
 

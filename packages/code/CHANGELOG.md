@@ -55,6 +55,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- An MCP server that does not start is named with the reason when pure starts, in the transcript or on stderr, and the model
+  hears of it when it looks for a tool that is not there.
 - `--rpc` writes `ready` at once, no longer after the MCP servers: one that did not answer held it back for a minute. The first task
   waits for them instead, at most until 10 seconds after the start (`PURE_MCP_WAIT`). With `--swarm` such servers are used as deferred. `tools` in `ready` no longer has the tools of a server with
   `"exposure": "direct"`; `mcp_state` has them.
@@ -100,6 +102,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- A hook's text in the transcript is shown without its control characters and wrapped.
 - An `mcp.json` that is not valid JSON is reported with the line and column of the problem, by `/mcp` also when there is no
   other file. A byte order mark in one is no error.
 - `/mcp reconnect` starts a server that was approved in another `pure` after this one started.
