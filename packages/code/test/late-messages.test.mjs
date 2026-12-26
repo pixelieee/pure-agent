@@ -31,12 +31,16 @@ describe("LateMessages", () => {
   test("drop: what was sent before goes nowhere, and holds nothing up any more (#262)", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] }); // the first answer never times out
     const { given, late } = collect();
+    assert.equal(late.waiting, false);
     void late.pass(text("a"), never);
     const behind = late.pass(text("b"), answers("b"));
+    assert.equal(late.waiting, true);
     late.drop();
+    assert.equal(late.waiting, false);
     assert.deepEqual(await behind, { answer: "b", steered: false });
     assert.deepEqual(await late.pass(text("c"), answers("c")), { answer: "c", steered: true });
     assert.deepEqual(given, ["answered c"]);
+    assert.equal(late.waiting, false);
   });
 });
 

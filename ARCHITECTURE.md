@@ -54,6 +54,7 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 | `SystemPrompt`, `ToolRunner`, `Compactor`, `Replay` | core `system-prompt.ts`, `tool-runner.ts`, `compactor.ts`, `replay.ts` | Collaborators of `Agent` | The loop stays in `agent.ts`, the options are in `options.ts`. `SystemPrompt` holds the prompt and tells what changed since it was sent; `ToolRunner` checks and runs the tool calls of a response, with the gates (`gates.ts`) and questions to the user (`ask.ts`); `Compactor` summarizes a conversation that no longer fits (its rules are in `compaction.ts`, sizes in `context-meter.ts`); `Replay` hands out what a recorded log holds. All are internal. What they share of one run is in `runtime.ts`. |
 | Sub-agents | core `sub-agent.ts` | An agent as a tool | `Agent.asTool()` makes a tool whose calls each run a fresh fork. The file holds the limits (how deep, how many at once) and what a call hands down: the gates and hooks of the agents above. |
 | `Executor` | core `types.ts`, `local.ts` | Port and adapter | Tools touch files and processes only through this interface, so the same agent runs on the local machine or in a Docker container (bench). |
+| `findProgram`, `resolveProgram` | core `programs.ts` | Shared lookup | Every program that is started by name (shells, hooks, MCP servers, git, docker) is looked up here, on PATH only. `tui` is handed the path. |
 | `Tool` | core `tools/` | Command object | A name, a JSON schema, a permission level and `run(input, ctx)`. Tools are data, so a front end can list, filter or wrap them. |
 | Permission gates | core `gates.ts` | Chain of responsibility | Every `canUseTool` gate from the agent and the agents above it (a sub-agent run as a tool) is asked in turn, outermost first; one deny stops the call. |
 | `AgentSession` | code `session/agent-session.ts` | Facade | Owns the agent, provider, model, effort and session file (`stream`, `save`, `switchModel`, `setEffort`, `resume`, `replay`, `models`). Every mode drives it the same way, so switching models or resuming works identically in the TUI, print, JSON and RPC modes. The permission mode belongs to the front end (the TUI, or `--rpc`'s client); `modes/permission-mode.ts` says what each does, and `modes/approvals.ts` keeps it with the "always" rules and the waiting calls. |
@@ -69,12 +70,14 @@ packages/code/src/
 ├─ cli/args.ts        argument parsing and validation, --help text
 ├─ common/            terminal-text.ts (colours, control characters made visible), json-lines.ts, blocks.ts,
 │                     replace-file.ts (a file is written whole or not at all), quoted.ts (a model's words in a
-│                     notice)
+│                     notice), read-text.ts (without a byte order mark), json-problem.ts (where a text stops
+│                     being JSON)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
-│                     hooks.ts, mcp.ts, skills.ts, paths.ts
+│                     hooks.ts, hook-scripts.ts (the files a hook names), mcp.ts, skills.ts, paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
-│                     model-cache.ts, setup-provider.ts (switching to a provider once it is set up),
+│                     model-cache.ts, start.ts (what a start needs of the settings),
+│                     setup-provider.ts (switching to a provider once it is set up),
 │                     agents.ts (the `agent` tool), ask-user.ts, checklist.ts, side-questions.ts (/btw), naming.ts,
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
 │                     (the workers and their limits), swarm-mode.ts (turning it on and off), worker.ts (one
@@ -83,6 +86,7 @@ packages/code/src/
 │                     completion, parsing a line), types.ts, shared.ts, format.ts
 └─ modes/
    ├─ context.ts      ModeContext: what the modes share, including the approval each mode sets
+   ├─ extensions.ts   the skills, hooks and MCP servers, for the slash commands and --rpc
    ├─ task.ts         one task with a mode's output; errors.ts: describeError; render.ts: plain output;
    │                  swarm-table.ts: what each worker used
    ├─ permission-mode.ts  what each permission mode runs, asks or refuses (TUI and --rpc)
@@ -94,7 +98,9 @@ packages/code/src/
    ├─ print.ts        `pure "task"`: human-readable output, no TUI
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
-                     reply; late-messages.ts: messages answered before the task gets them
+                     reply (rpc-settings.ts: those about the settings, rpc-extensions.ts: about
+                     instruction files, skills, hooks and MCP servers), rpc-message.ts: what they share; late-messages.ts:
+                     messages answered before the task gets them
 ```
 
 Folders import downward only: `modes/interactive/` → `commands/` → the files directly in `modes/` → `session/` → `config/` → `common/`. `cli/` and `main.ts` sit on top. The one exception is types: `modes/context.ts` names types from `cli/` and `modes/interactive/`. `check-deps` checks packages, not these folders.

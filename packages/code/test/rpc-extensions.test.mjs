@@ -1,0 +1,245 @@
+// What the agent is given besides its tools, over --rpc (modes/rpc-extensions.ts): instruction files, skills,
+// hooks and MCP servers.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, test } from "node:test";
+import { api, client, root, tmp } from "./cli-harness.mjs";
+
+const write = (file, text) => (fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, text), file);
+/** A home, pure's own and the user's, and a repository to work in. */
+const place = () => {
+  const [home, cwd] = [tmp(), tmp()];
+  fs.mkdirSync(path.join(cwd, ".git"));
+  const user = tmp();
+  return { home, cwd, env: { PURE_HOME: home, HOME: user, USERPROFILE: user } };
+};
+
+describe("--rpc instructions", () => {
+  test("the files as the next task has them, before the first and after an edit, and the skipped ones", async () => {
+    const { home, cwd, env } = place();
+    const mine = write(path.join(home, "AGENTS.md"), "mine\n");
+    const theirs = write(path.join(cwd, "AGENTS.md"), "x".repeat(40_000));
+    const shadowed = write(path.join(cwd, "CLAUDE.md"), "other");
+    const c = await client(["-C", cwd], env);
+    const over = { path: mine, reason: "budget", bytes: 5 };
+    assert.deepEqual(await c.ask({ type: "instructions" }), {
+      type: "instructions",
+      off: false,
+      files: [{ path: theirs, source: "project", bytes: 40_000, truncated: true }],
+      skipped: [{ path: shadowed, reason: "shadowed" }, over],
+      req: 1,
+    });
+    fs.writeFileSync(theirs, "short");
+    const { files, skipped } = await c.ask({ type: "instructions" });
+    assert.deepEqual(files, [
+      { path: mine, source: "user", bytes: 5 },
+      { path: theirs, source: "project", bytes: 5 },
+    ]);
+    assert.deepEqual(skipped, [{ path: shadowed, reason: "shadowed" }]);
+    await c.close();
+  });
+
+  test("off with --no-context-files", async () => {
+    const { home, cwd, env } = place();
+    write(path.join(home, "AGENTS.md"), "mine");
+    const c = await client(["-C", cwd, "--no-context-files"], env);
+    const { off, files, skipped } = await c.ask({ type: "instructions" });
+    assert.deepEqual([off, files, skipped], [true, [], []]);
+    await c.close();
+  });
+});
+
+describe("--rpc skills", () => {
+  const skill = (root, name, text) => path.dirname(write(path.join(root, "skills", name, "SKILL.md"), `---\nname: ${name}\n${text}\n---\nDo it.\n`));
+
+  test("where each is from, who may use it, and what was skipped; reload finds new ones and tells the model", async () => {
+    const { home, cwd, env } = place();
+    const extra = tmp();
+    write(path.join(home, "config.json"), JSON.stringify({ skills: { paths: [extra] } }));
+    const agents = path.join(cwd, ".agents");
+    const deploy = skill(agents, "deploy", "description: Ship it\ndisable-model-invocation: true");
+    const mine = skill(home, "mine", "description: Mine\nuser-invocable: false");
+    const other = skill(extra, "other", "description: Other");
+    skill(home, "broken", "license: none");
+    const c = await client(["-C", cwd], env);
+    const one = await c.ask({ type: "skills" });
+    const row = (name, description, source, dir, modelInvocable, userInvocable) => ({
+      name,
+      description,
+      source,
+      path: dir,
+      modelInvocable,
+      userInvocable,
+    });
+    assert.deepEqual(one.skills, [
+      row("deploy", "Ship it", "project", deploy, false, true),
+      row("mine", "Mine", "user", mine, true, false),
+      row("other", "Other", "path", other, true, true),
+    ]);
+    assert.equal(one.loadable, true);
+    assert.match(one.problems.join("\n"), /broken.*no description, skipped/);
+
+    skill(agents, "later", "description: Came later");
+    const names = async (msg) => (await c.ask({ type: "skills", ...msg })).skills.map((s) => s.name);
+    assert.equal((await names({})).includes("later"), false);
+    assert.equal((await names({ reload: true })).includes("later"), true);
+    assert.equal((await names({})).includes("later"), true);
+    const bodies = [];
+    api.reply = (body) => (bodies.push(JSON.stringify(body)), { text: "ok" });
+    await c.run("go");
+    assert.match(bodies[0], /Came later/);
+    assert.equal((await c.ask({ type: "skills", reload: "yes" })).message, '"reload" is true or false');
+    await c.close();
+  });
+});
+
+describe("--rpc hooks", () => {
+  const command = [process.execPath, "check.mjs"];
+  const settings = (more = {}) => JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command, timeout: 20, ...more }] }] } });
+
+  test("a project's hook runs once the client approves what it was shown, and not when that has changed", async () => {
+    const { home, cwd, env } = place();
+    const file = write(path.join(cwd, ".pure", "config.json"), settings());
+    const script = write(path.join(cwd, "check.mjs"), 'console.log("first")');
+    const mine = write(path.join(home, "config.json"), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "exit 0" }] }] } }));
+    api.reply = () => ({ text: "ok" });
+    const c = await client(["-C", cwd], env);
+    const list = async () => (await c.ask({ type: "hooks" })).hooks;
+    const approve = (...ids) => c.ask({ type: "approve_hooks", ids });
+    /** Whether the hook ran in one task. */
+    const ran = async () => {
+      const from = c.seen.length;
+      await c.run("go");
+      return c.seen.slice(from).some((l) => l.event?.type === "hook" && l.event.event === "UserPromptSubmit");
+    };
+
+    const [own, theirs] = await list();
+    assert.deepEqual(own, { source: "user", file: mine, event: "Stop", command: "exit 0", status: "runs" });
+    const { id } = theirs;
+    assert.match(id, /^[0-9a-f]{64}$/);
+    const shown = { source: "project", file, event: "UserPromptSubmit", command, timeout: 20, scripts: [script] };
+    assert.deepEqual(theirs, { ...shown, id, status: "pending" });
+    assert.equal(await ran(), false);
+
+    fs.writeFileSync(script, 'console.log("second")');
+    assert.match((await approve(id)).message, /is not, or no longer, what waits for approval; list it again/);
+    assert.equal((await list())[1].status, "pending");
+    assert.equal(await ran(), false);
+
+    const { id: again } = (await list())[1];
+    assert.notEqual(again, id);
+    fs.writeFileSync(file, settings({ timeout: 21 }));
+    assert.match((await approve(again)).message, /config\.json has changed since pure started; start pure again/);
+    assert.equal(await ran(), false);
+
+    fs.writeFileSync(file, settings());
+    assert.equal((await approve(again)).hooks[1].status, "runs");
+    assert.equal(await ran(), true);
+    for (const ids of [undefined, [], "x", [1]]) assert.match((await c.ask({ type: "approve_hooks", ids })).message, /needs a list "ids"/);
+    await c.close();
+  });
+});
+
+describe("--rpc mcp", () => {
+  const args = [path.join(root, "packages/mcp/test/fixtures/server.mjs")];
+  const server = { command: process.execPath, args };
+  const declare = (file, mcpServers) => write(file, JSON.stringify({ mcpServers }));
+
+  test("a project's server starts once the client approves what it was shown, which is all of its declaration", async () => {
+    const { home, cwd, env } = place();
+    const mine = declare(path.join(home, "mcp.json"), {
+      mine: { command: "no-such-program", args: ["--key", "secret-1"], env: { A_KEY: "secret-2" } },
+    });
+    const db = { ...server, env: { MODE: "fast", DB_TOKEN: "shown-3", NODE_OPTIONS: "--trace-exit" }, autoApprove: "all" };
+    const web = { url: "https://me:shown-4@docs.test/mcp?key=shown-5" };
+    const servers = { db, web, off: { command: "x", enabled: false } };
+    const file = declare(path.join(cwd, ".mcp.json"), servers);
+    const c = await client(["-C", cwd], env);
+    const list = async () => Object.fromEntries((await c.ask({ type: "mcp" })).servers.map((s) => [s.name, s]));
+    const approve = (...ids) => c.ask({ type: "approve_mcp", ids });
+
+    const one = await list();
+    const { error, ...own } = one.mine;
+    assert.deepEqual(own, { name: "mine", source: "user", file: mine, transport: "stdio", state: "failed", tools: [] });
+    assert.match(error, /no-such-program/);
+    const { id } = one.db;
+    assert.match(id, /^[0-9a-f]{64}$/);
+    assert.deepEqual(one.db, {
+      name: "db",
+      source: "project",
+      file,
+      transport: "stdio",
+      state: "pending",
+      tools: [],
+      droppedEnv: ["NODE_OPTIONS"],
+      id,
+      declaration: { ...db, cwd },
+    });
+    assert.deepEqual([one.web.state, one.web.transport, one.web.declaration, one.web.host], ["pending", "http", web, "docs.test"]);
+    assert.equal(one.off.state, "off");
+
+    // Nothing but an approval of what was shown starts it.
+    const message = async (msg) => (await c.ask(msg)).message;
+    assert.equal(await message({ type: "reconnect_mcp", name: "db" }), "the MCP server db waits for approval");
+    assert.match((await approve(id, "0".repeat(64))).message, /is not, or no longer, what waits for approval/);
+    declare(file, { ...servers, db: { ...db, args: [...args, "--more"] } });
+    assert.match((await approve(id)).message, /\.mcp\.json has changed since pure started; start pure again/);
+    assert.deepEqual([(await list()).db.state, fs.existsSync(path.join(home, "mcp-approvals.json"))], ["pending", false]);
+
+    declare(file, servers);
+    const after = (await approve(id)).servers.find((s) => s.name === "db");
+    assert.equal(after.state, "ready");
+    assert.deepEqual(after.tools.slice(0, 2), ["echo", "big"]);
+    assert.equal((await list()).web.state, "pending", "only the one that was named");
+
+    const again = await c.ask({ type: "reconnect_mcp", name: "db" });
+    assert.equal(again.servers.find((s) => s.name === "db").state, "ready");
+    assert.equal(await message({ type: "reconnect_mcp", name: "off" }), "the MCP server off is turned off");
+    assert.equal(await message({ type: "reconnect_mcp", name: "gone" }), 'no MCP server named "gone"');
+    assert.match(await message({ type: "approve_mcp" }), /needs a list "ids"/);
+    await c.close();
+    assert.doesNotMatch(c.output(), /secret-/);
+
+    const next = await client(["-C", cwd], env);
+    assert.equal((await next.ask({ type: "mcp" })).servers.find((s) => s.name === "db").state, "ready", "the approval lasts");
+    await next.close();
+  });
+
+  test("a second approval of a server that still connects waits for it; a failed one is tried again at once", async () => {
+    const { home, cwd, env } = place();
+    const gate = path.join(cwd, "gate");
+    // It answers nothing until the gate is there, and fails while there is "broken".
+    const slow = [
+      `import fs from "node:fs"; import { pathToFileURL } from "node:url";`,
+      `if (fs.existsSync("broken")) { console.error(process.argv.at(-1)); process.exit(1); }`,
+      `if (!fs.existsSync("gate")) await new Promise((ok) => { const w = fs.watch(".", () => fs.existsSync("gate") && (w.close(), ok())); if (fs.existsSync("gate")) w.close(), ok(); });`,
+      `await import(pathToFileURL(${JSON.stringify(args[0])}));`,
+    ].join("\n");
+    const mine = write(path.join(cwd, "slow.mjs"), slow);
+    declare(path.join(cwd, ".mcp.json"), { db: { command: process.execPath, args: [mine, "--key=secret-9"], protocol: "legacy" } });
+    const c = await client(["-C", cwd], { ...env, PURE_HOME: home });
+    const db = (line) => line.servers.find((s) => s.name === "db");
+    const { id } = db(await c.ask({ type: "mcp" }));
+    c.send({ type: "approve_mcp", ids: [id], req: "a" });
+    c.send({ type: "approve_mcp", ids: [id], req: "b" });
+    assert.equal(db(await c.ask({ type: "mcp" })).state, "connecting", "neither has answered yet");
+    assert.deepEqual(
+      c.seen.filter((l) => l.req === "a" || l.req === "b"),
+      [],
+    );
+    fs.writeFileSync(gate, "");
+    for (const l of [await c.until((l) => l.type === "mcp"), await c.until((l) => l.type === "mcp")]) assert.equal(db(l).state, "ready");
+    await c.close();
+
+    fs.writeFileSync(path.join(cwd, "broken"), "");
+    const next = await client(["-C", cwd], { ...env, PURE_HOME: home });
+    const failed = db(await next.ask({ type: "reconnect_mcp", name: "db" }));
+    assert.equal(failed.state, "failed");
+    assert.match(failed.error, /<args\[1\]>/);
+    fs.rmSync(path.join(cwd, "broken"));
+    assert.equal(db(await next.ask({ type: "reconnect_mcp", name: "db" })).state, "ready", "at once");
+    await next.close();
+    assert.doesNotMatch(JSON.stringify(failed.error), /secret-/);
+  });
+});
