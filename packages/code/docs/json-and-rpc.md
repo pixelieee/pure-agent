@@ -36,6 +36,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `thinking` | Live | `delta` | A piece of the model's thinking |
 | `text` | Live | `delta` | A piece of the model's answer |
 | `model_response` | Durable | `message` | The whole model turn, in the Anthropic Messages format (`content`, `stop_reason`, `usage`) |
+| `partial_response` | Durable | `text` | An interrupt or the time limit cut the model's answer off: its text so far, in place of `model_response`. The model sees it with the next prompt, with a `notice` that says so |
 | `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
 | `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. They stop, and say so, after 1,000,000 characters of one call. Its `tool_result` still holds what the model gets |
 | `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?`, `always?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it; `always`: [what a lasting yes covers](#approvals) |
@@ -116,6 +117,13 @@ or `aside` reply still on its way then has 3 seconds.
 {"type":"ready","provider":"openai","model":"gpt-6.3-astra","effort":"high","session":null,"cwd":"/home/me/project","tools":["read","write","edit","shell"]}
 ```
 
+`ready` comes at once: it does not wait for the [MCP servers](mcp.md). How each of them is follows in lines of its own
+([`mcp_state`](#output)). The first task waits until all have connected or failed, at most until 10 seconds after the start;
+it counts as running meanwhile, so `steer` and `interrupt` work. The tools of a server that connects later are announced to the
+model before its next turn. `PURE_MCP_WAIT` sets another number of seconds.
+A prompt that is interrupted during the wait is not in the conversation: send it again if it still counts. `tools` lacks those of
+servers with `"exposure": "direct"`, which are declared when the first task starts.
+
 `session` is the id of the saved session in use, or `null`. Start with `pure --rpc --save` to have conversations saved
 as the TUI saves them: from the first task on, at each step, and listed by `sessions`. Without `--save`, `--rpc` saves only
 with `-c`, `--resume` or `--session <file>` (a file has no id), and after an `open`
@@ -179,6 +187,10 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"mcp"}` | `mcp` | Yes |
 | `{"type":"approve_mcp","ids":["9a0c…"]}` | `mcp` | Yes |
 | `{"type":"reconnect_mcp","name":"docs"}` | `mcp` | Yes |
+| `{"type":"agents"}` | `agents` | Yes |
+| `{"type":"set_agent","name":"explore","model":"openai/gpt-6.3-astra","effort":"low"}` | `agents` | Yes |
+| `{"type":"save_agent","agent":{"name":"reviewer","description":"...","prompt":"..."},"name":"critic"}` | `agents` | Yes |
+| `{"type":"remove_agent","name":"reviewer"}` | `agents` | Yes |
 
 ```json
 {"type":"state","req":1}
@@ -186,7 +198,7 @@ same `req`. The events of a task, and its failure, do not.
 ```
 
 - **`state`.** `title` is the session's name or its first prompt, and `""` before there is one. `stats` counts the
-  conversation: tasks, model turns, tokens (`input` includes cache reads and writes), and `context`, the size of the last
+  conversation: tasks, model turns, tokens (`input` includes cache reads and writes; the summaries of a compaction and the sub-agents of finished tasks count too), and `context`, the size of the last
   request and its answer. `contextWindow` is `null` while it is not known: it comes from the model lists, which are read
   for `models`. `effort` is the level the next task sends; in Anthropic-compatible mode (`--compat`) it is kept but not
   sent.
@@ -311,7 +323,7 @@ same `req`. The events of a task, and its failure, do not.
   - `null` removes a field, which puts its default back. `"repeatGuard":false` turns the guard off, `null` on again.
   - Another `provider` needs its `model` in the same message, or `"model":null` for the provider's default.
   - What the next pure would stop at is refused, such as a `provider` without its endpoint, or an unknown `effort`.
-  - `shell` is the full path of a file that exists, or a name that is looked for on `PATH`.
+  - `shell` is the full path of a program, on Windows also without its `.exe`, or the name of one on `PATH`. It has to be there.
   - A file that does not hold a JSON object is left as it is, and the reply is an `error`.
 - **`instructions`.** The [instruction files](instructions.md) as the next task will have them, in the order in which the model
   reads them:
@@ -354,25 +366,65 @@ same `req`. The events of a task, and its failure, do not.
 - **`mcp`.** The [MCP servers](mcp.md):
 
   ```json
-  {"type":"mcp","servers":[{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly","cwd":"/home/me/project"}}]}
+  {"type":"mcp","file":"/home/me/.pure/mcp.json","servers":[{"name":"docs","source":"user","file":"/home/me/.pure/mcp.json","transport":"http","state":"ready","tools":["search"],"declaration":{"url":"https://docs.example.com/mcp"},"envNames":[],"headerNames":["Authorization"]},{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly","cwd":"/home/me/project"}}],"problems":[]}
   ```
 
   - `state` is `connecting`, `ready`, `failed`, `disconnected` (its next call connects again), `pending` (waits for approval) or
     `off`. `error` says why it is not connected; marks such as `<args[1]>` or `<headers.Authorization>` stand in it for values of
     the declaration, in the forms that pure knows: a server that writes a key in another way can still repeat it.
   - `tools` has the names that the server gives them; in calls they are `mcp__<server>__<tool>`.
-  - `source` is `user` or `project`. Only a project's server has an `id`, the hash of its declaration, and the `declaration`:
-    all of what it runs and with what, as the repository has it, and with `cwd` as the full path that it runs in. A key that stands in
+  - `source` is `user` or `project`. A `user` server is in your `mcp.json`, which the reply names as `file`, or in one given with
+    `--mcp-config`. Its `declaration` is what that file says, without the values of `env` and `headers`: `envNames` and
+    `headerNames` have their names. A key in an argument or a URL is not left out, so do not log it. A server that is `off`, and whose `declaration`
+    has no `"enabled":false`, was turned off by the project.
+  - Only a project's server has an `id`, the hash of its declaration. Its `declaration` is all of what it runs and with what, as the repository has it, and with `cwd` as the full path that it runs in. A key that stands in
     the file is in it too, so do not log it. A later change to the program itself is not noticed.
     For an HTTP server `host` is where its `url` leads, which can be written to look like another host: show it too. `droppedEnv` names the variables that a project may not set; they do not count.
-  - What is wrong in the files is said on stderr when pure starts.
+  - `problems` says what is wrong in the files, such as an entry that can't be used and so is no server here. pure says it on
+    stderr too when it starts.
 - **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
   same holds as for `approve_hooks`, with `.mcp.json` as the file; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
   The reply comes when each has connected or failed, and other messages are read meanwhile.
 - **`reconnect_mcp`.** Connect one server again, at once also when it has just failed. The reply is `mcp` too, with the `error` when it failed; it is an `error` line for
   a server that is not there, is off or waits for approval.
+- **`agents`.** What a [sub-agent](subagents.md) or a swarm's worker can be, read anew:
+
+  ```json
+  {"type":"agents","agents":[{"name":"explore","description":"Reads and searches the code…","source":"built-in","tools":["read","ls","glob","grep"],"model":"openai/gpt-6.3-astra","effort":"low"},{"name":"reviewer","description":"Reviews a change","source":"user","path":"/home/me/.pure/agents/reviewer.md","prompt":"Review the change…","version":"c41f…"}],"problems":[]}
+  ```
+
+  - `source` is `built-in`, `user` or `project`; the last two have a `path`. `tools` is left out for the main agent's tools, and
+    `model` and `effort` for the session's. They are those in effect: your `agents` setting goes before the agent's file. `effort`
+    is the level asked for; the nearest that the model takes is sent.
+  - One of your own has its `prompt`, the text after the frontmatter. `version` stands for the file as it is; only an
+    agent that has one, in `~/.pure/agents`, can be saved or removed. One in `~/.agents/agents` or in the project is only listed.
+  - `problems` says which files were skipped or have something that does not count, and which agent's model can't be used now.
+    While `~/.pure/config.json` can't be read, the agents keep the models that it gave them last.
+- **`set_agent`.** Give a built-in agent, or one of yours, another `model` (`<provider>/<id>`) or `effort`, in the
+  [`agents` setting](subagents.md#agents); `null` takes it back, and the agent's file, or else the session, decides. Give at least one of the
+  two; one that is left out stays. It counts from the agent's next start, also in a task that runs. The reply is `agents`. A model
+  that can't be used, as its provider has no key, is an `error`, and so is a project's agent, which runs on the session's model.
+- **`save_agent`.** Write an agent of yours to `~/.pure/agents/<name>.md`.
+  - `agent` is all of it: `name`, `description`, `prompt`, and `tools`, `model` and `effort` when it has them. `name` beside it is
+    the present name of the one that it replaces, also when it gets another name. Without it the agent is a new one, and a
+    name that is taken is an `error`.
+  - The file is written anew: comments in the frontmatter of the old one are gone.
+  - What the `agents` setting said of it is dropped: the file has it all now. The model can start a new agent from the next task on.
+  - With the `version` from the list, nothing is saved when the file has changed since. Without one it is written over.
+- **`remove_agent`.** Delete the file of an agent of yours, and what the `agents` setting says of it. `version` is as for `save_agent`.
 
 ### Output
+
+Lines that no request asked for are the envelopes, errors, and how the MCP servers are:
+
+```json
+{"type":"mcp_state","name":"docs","state":"connecting","tools":[]}
+{"type":"mcp_state","name":"docs","state":"ready","tools":["search","read"]}
+{"type":"mcp_state","name":"db","state":"failed","tools":[],"error":"\"db-server\" is not on PATH (a program in the project needs its path, such as ./db-server)"}
+```
+
+There is one for each server right after `ready`, and one whenever its state, its tools or its error change. The fields are those
+of the server in [`mcp`](#requests), which has the rest.
 
 Envelopes, as in `--json`, for every task; `{"type":"error","message":"...","retryable":false}` for a failed
 task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad input line:

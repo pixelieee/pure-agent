@@ -227,6 +227,10 @@ describe("session store", () => {
       replay(log, 1).map((e) => e.type),
       ["user", "text", "tool_call", "model_response", "tool_result"],
     );
+    assert.deepEqual(replay([user("three"), { type: "partial_response", text: "half" }]).slice(1), [
+      { type: "text", delta: "half" },
+      { type: "partial_response", text: "half" },
+    ]);
     // Retries and a failure are in the file for diagnosis; a resumed transcript does not draw them.
     const failed = [
       user("three"),

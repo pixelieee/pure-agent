@@ -3,7 +3,7 @@
 // in every way a shell might, and takes each word that leads to a file.
 import fs from "node:fs";
 import path from "node:path";
-import { repoRoot } from "./mcp.js";
+import { repoRoot } from "../common/repo-root.js";
 
 /** What a program adds to a script's name that has none of these. */
 const EXTENSIONS = new Set(".js .cjs .mjs .jsx .json .node .ts .cts .mts .tsx .sh .py .rb .ps1 .psm1 .psd1 .vbs .wsf .cmd .bat .exe .com".split(" "));
@@ -54,6 +54,8 @@ function wordsOf(command: string | string[]): Set<string> {
 }
 
 const PROJECT = "(?:CLAUDE_PROJECT_DIR|PURE_PROJECT_DIR|PWD|CD)";
+/** `/c/x` for `C:/x`, as Git Bash writes it; Cygwin has `/cygdrive/c/x`. */
+const DRIVE = /^(?:\/cygdrive)?\/([A-Za-z])(?=\/)/;
 const PROJECT_DIR = new RegExp(`\\$(?:env:)?${PROJECT}\\b|\\$\\{(?:env:)?${PROJECT}(?::?[-=?+][^}]*)?\\}|%${PROJECT}%`, "gi");
 
 /**
@@ -66,9 +68,11 @@ function pathsIn(word: string, projectDir: string): string[] {
   return parts.flatMap((part) => {
     const p = part.replace(PROJECT_DIR, () => projectDir).replace(/^@|^file:\/\/(?:\/(?=[A-Za-z]:))?/, "");
     if (!p || p.startsWith("-")) return [];
-    const rest = p.replace(/^(?:\$(?:\w+:)?\w+|\$\{[^}]*\}|%\w+%)/, "");
+    // Bash and Linux name the working directory with ~+ and /proc/self/cwd too. As given it is still looked for: in quotes ~+ is a name.
+    const rest = p.replace(/^(?:\$(?:\w+:)?\w+|\$\{[^}]*\}|%\w+%|(?:~\+|\/proc\/(?:self|thread-self|\$\$)\/cwd)(?=[\\/]|$))/, "");
     const behind = rest !== p || rest.length > 1; // a lone slash, as in split("/"), is not the project
-    return [p, ...(behind && /^[\\/]/.test(rest) ? [`.${rest}`] : []), ...(/^\w+(?:\.\w+)+$/.test(p) ? [p.replaceAll(".", "/")] : [])];
+    const drive = process.platform === "win32" && DRIVE.test(p) ? [p.replace(DRIVE, "$1:")] : [];
+    return [p, ...drive, ...(behind && /^[\\/]/.test(rest) ? [`.${rest}`] : []), ...(/^\w+(?:\.\w+)+$/.test(p) ? [p.replaceAll(".", "/")] : [])];
   });
 }
 

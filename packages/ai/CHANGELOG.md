@@ -12,6 +12,7 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   `api.openai.com` (only there, at most 64 characters), so requests of one conversation find their cached prefix more
   often.
 - `API_NAMES` and `apiOf(name, providers)`: the API format a provider speaks, for display.
+- `brokenArguments(input)`: why the arguments of a tool call were not valid JSON.
 
 ### Changed
 
@@ -25,10 +26,12 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 
 ### Fixed
 
+- A provider of your own with `api: "anthropic"` is sent its own key and headers only, not those of `ANTHROPIC_CUSTOM_HEADERS`.
 - An endpoint's error text no longer brings the API key into an error, a `retry` event or a log: `[API key]` stands in
   its place, for every provider, also for a key that the endpoint shortened (`sk-abc***wxyz`), and in what the Anthropic SDK prints on stderr.
 - A request never holds half a surrogate pair, such as an emoji that was cut in two: U+FFFD stands in its place. Hosts refuse
   the whole request for it, and as it stayed in the conversation, every later request failed as well.
+- A server error, an overload or a rate limit that an OpenAI-style endpoint reports inside a stream is `retryable`, as the same status before the stream is. A 408, 409, 429 or 5xx is retried up to 10 times, not 3.
 - `ResponsesProvider` shows the message of an `error` stream event that holds it in `error`, instead of "the response
   failed".
 - Behind an HTTPS proxy, an interrupt or the connect timeout now ends a request at once while the proxy tunnel is

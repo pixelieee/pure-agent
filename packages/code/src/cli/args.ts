@@ -256,6 +256,13 @@ export function parsePassEnv(flags: readonly string[] | undefined, env: Record<s
   return names;
 }
 
+/** PURE_MCP_WAIT, in milliseconds: how long after the start the first task of --rpc still waits for the MCP servers. */
+export function parseMcpWait({ PURE_MCP_WAIT: value = "" }: Record<string, string | undefined>): number {
+  const seconds = value.trim() ? Number(value) : 10;
+  if (!(seconds >= 0 && seconds <= 3600)) throw new Error("PURE_MCP_WAIT must be a number of seconds, 0 to 3600");
+  return seconds * 1000;
+}
+
 /** Whether --allow names "protected" (writes to protected paths run like other writes; "all" and -y don't include it). */
 export const allowsProtected = (allow: string | undefined): boolean =>
   (allow ?? "")

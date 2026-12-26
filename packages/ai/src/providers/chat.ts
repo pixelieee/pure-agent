@@ -6,7 +6,7 @@ import { familyOf } from "../models/index.js";
 import { wellFormed } from "../well-formed.js";
 import { imageLead, ownThinking, resultImages, resultTextWithImages, toMessage, turnStart, type Draft } from "./common.js";
 import { ProviderError } from "./errors.js";
-import { endpointError, events, forList, json, promptCacheKey, send, warm, type HttpOptions } from "./http.js";
+import { events, forList, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
 
 /** A model as `GET /models` lists it; providers add fields beyond OpenAI's `id`. */
 interface ListedModel {
@@ -145,10 +145,7 @@ export class ChatProvider implements Provider {
     let finished = false;
     for await (const ev of events(this.http, res, ctx.signal, (done) => done || finished)) {
       const chunk = json<Chunk>(this.http, ev.data);
-      if (chunk.error) {
-        const e = typeof chunk.error === "string" ? { message: chunk.error } : chunk.error;
-        throw endpointError(this.http, e.message || "the stream reported an error", { code: e.code ?? e.type });
-      }
+      if (chunk.error) throw streamError(this.http, res, typeof chunk.error === "string" ? { message: chunk.error } : chunk.error);
       d.id ??= chunk.id;
       if (chunk.model) d.model = chunk.model;
       // Some hosts send usage twice (on the last choice and on a final empty chunk): the last one counts.

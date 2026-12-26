@@ -19,10 +19,14 @@ The first of these that is set decides:
 2. A provider prefix on `-m`: `-m openai/gpt-6.2-sol`, `-m deepseek/deepseek-chat` (a provider of your own).
 3. `PURE_PROVIDER`.
 4. The provider saved in `~/.pure/config.json` or `.pure/config.json` (`/model` and the first-run setup
-   write it). A saved `openai` or `openai-compatible` counts only while that provider's key is set.
+   write it). It counts only while that provider exists and its key is set; else pure says at the start why it is not used. A project's
+   that is not yours is said at the start too.
 5. A provider prefix on `PURE_MODEL`.
 6. The credentials that are set: Anthropic's, else `OPENAI_API_KEY`.
 7. `anthropic`, which then reports the missing credentials.
+
+When one of 1, 2, 3 or 5, or the saved model, names a provider of your own whose entry has a mistake, pure says so and does not start:
+nothing goes to another provider.
 
 Only a provider name counts as a prefix. A gateway id such as `openai/vendor/glm-5.4` keeps everything
 after `openai/`. `--provider` and a different prefix on `-m` together are an error.
@@ -75,7 +79,7 @@ and the environment variable that holds its key:
 |---|---|
 | `api` | `chat` (OpenAI Chat Completions; most compatible hosts), `responses` (OpenAI Responses) or `anthropic` (Messages, in compatible mode) |
 | `baseURL` | Where requests go: `http://` or `https://` |
-| `keyEnv` | The variable with the key. Leave it out for a server that needs none. End it in `_API_KEY`: shell commands see a variable whose name does not [look like a credential](permissions-and-security.md#secrets-in-the-environment), such as `RELAY_KEY` |
+| `keyEnv` | The variable with the key. It is all that this provider is sent of your environment: `ANTHROPIC_CUSTOM_HEADERS`, for instance, applies to Anthropic only. Leave it out for a server that needs none. End it in `_API_KEY`: shell commands see a variable whose name does not [look like a credential](permissions-and-security.md#secrets-in-the-environment), such as `RELAY_KEY` |
 | `model` | The model when none is given. Without it, pass `-m` |
 
 Use one with `-P <name>`, `-m <name>/<id>`, `PURE_PROVIDER`, or `/model <name>/<id>`; its models join the
@@ -136,9 +140,9 @@ Custom providers with `api: "responses"` list every model ID their `/models` end
   |---|---|
   | The connection dropped | Up to 10 times, about 40 seconds in all |
   | No response in time (see Stalls) | Twice |
-  | A 408, 409, 429 or 5xx response | Up to 3 times, after the time `Retry-After` asks for, if any. Over a minute is not waited for, and a spent quota is not retried |
+  | A 408, 409, 429 or 5xx response | Up to 10 times, after the time `Retry-After` asks for, if any. Over a minute is not waited for, and a spent quota is not retried |
   | The host refused the connection or was not found | Up to 3 times |
-  | The stream broke off | Up to 10 times |
+  | The stream broke off, or reported that the server is busy or failed | Up to 10 times |
   | The stream stalled | Twice |
 
   The retries before and after a response has started count together, so one lasting failure is not retried twice over.
@@ -193,8 +197,8 @@ front of Anthropic, gets the full request; if it answers 400 about an unknown fi
 | Error | What it means |
 |---|---|
 | `... 401` or `403` `— check OPENAI_API_KEY` (or the provider's `keyEnv`) | The key was rejected |
-| `authentication failed at <host> — ...` | Anthropic credentials were rejected; the host is named so a wrong `ANTHROPIC_BASE_URL` is easy to spot |
-| `cannot reach <host> ...` | No connection to the Anthropic endpoint |
+| `authentication failed at <host> — ...` | Anthropic credentials were rejected; the host is named so a wrong `ANTHROPIC_BASE_URL` is easy to spot. For your own provider with `"api": "anthropic"` it names the provider and its `keyEnv` |
+| `cannot reach <host> ...` | No connection to the Anthropic endpoint, or to your own provider |
 | `... — /model lists the models` | The model id does not exist on this provider |
 | `the conversation no longer fits <model>'s context window — /new starts over` | The conversation outgrew the model |
 | `no answer (nothing for 60 s)` | The request got no response, after the retries; check the network or proxy |
