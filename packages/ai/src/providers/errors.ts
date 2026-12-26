@@ -44,6 +44,29 @@ export class ContextOverflowError extends ProviderError {
   }
 }
 
+/** An HTTP status that may pass: the endpoint is busy or in trouble. */
+export const isTransientStatus = (status: number): boolean => status === 408 || status === 409 || status === 429 || status >= 500;
+
+/** How APIs name the same in an error inside a stream, where there is no status any more. A spent quota is not among them. */
+const TRANSIENT_CODES = new Set([
+  "server_error",
+  "internal_error",
+  "internal_server_error",
+  "api_error",
+  "overloaded",
+  "overloaded_error",
+  "engine_overloaded_error",
+  "server_is_overloaded",
+  "service_unavailable",
+  "slow_down",
+  "rate_limit_error",
+  "rate_limit_exceeded",
+]);
+
+/** Whether the code or type of an error in a stream, as the endpoint sent it, says that it may pass. Some hosts send a status. */
+export const isTransientCode = (code: unknown): boolean =>
+  typeof code === "string" && !/^\d+$/.test(code) ? TRANSIENT_CODES.has(code) : /^\d{3}$/.test(String(code)) && isTransientStatus(Number(code));
+
 export const isContextOverflow = (err: unknown): err is ContextOverflowError => err instanceof ContextOverflowError;
 
 /** How APIs say a request is too long: Anthropic, OpenAI, and OpenAI-compatible hosts (MiniMax, Kimi, ...). */

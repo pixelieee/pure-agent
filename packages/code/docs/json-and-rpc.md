@@ -507,7 +507,8 @@ Close stdin to end the session. pure denies pending approvals (reason "The clien
 lets the running task finish, denies any approval it asks for after that and stops it, saves the session
 if there is one, and exits with status 0.
 
-Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do.
+Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do. Only `/skill:<name> [text]` works in a prompt:
+it goes with the [skill's](skills.md) instructions.
 
 ### A minimal client
 

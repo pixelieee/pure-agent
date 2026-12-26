@@ -73,7 +73,9 @@ With `"exposure": "direct"`, a server's tools are declared to the model like bui
 works for servers connected before the first request; one that connects later is used as deferred. So is one that is not
 connected yet when [swarm mode](subagents.md#swarm-mode) is turned on: with `--rpc --swarm` that is each of them.
 
-Servers connect in the background when pure starts; one that fails does not stop the others. With a task on
+Servers connect in the background when pure starts; one that fails does not stop the others. pure names it with the
+reason, in the transcript or on stderr, and `tool_search` tells the model which servers have failed or are still
+connecting when it finds no tool. With a task on
 the command line or `--json`, pure waits for every server to connect or fail before the first request. With `--rpc` it waits too, but
 at most until 10 seconds after the start (`PURE_MCP_WAIT`), and [tells the client](json-and-rpc.md#output) how each server is.
 
@@ -87,8 +89,9 @@ at most until 10 seconds after the start (`PURE_MCP_WAIT`), and [tells the clien
   `/mcp` names any that were dropped.
 - Output over 20,000 characters is cut; the whole of it is saved under `~/.pure/mcp-output/`, and the model is
   told where. At most four images are kept per result.
-- A call that may have reached a server is never sent again on its own. When a server drops, its tools stay
-  listed and the next call reconnects.
+- A call that may have run is never sent again on its own. When a server drops or cannot be reached, its tools stay
+  listed and the next call reconnects. An HTTP server that has restarted refuses a call of the old session; when it refuses
+  a ping there too, pure opens a new session and sends that call there.
 
 Sub-agents with a fixed tool list (`explore`, and agent files with `tools:`) get no MCP tools; `general` and
 agent files without `tools:` get the same ones as the main agent.
