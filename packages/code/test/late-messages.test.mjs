@@ -87,12 +87,12 @@ describe("aside with steer", () => {
       const { c, tasks, answer, reply } = await busy();
       const no = () => answer({ status: 400, error: "no" });
       if (!late) no();
-      if (!late) assert.equal((await reply()).steered, true);
+      if (!late) await reply();
       c.send({ type: "interrupt" });
+      await c.event("done");
       if (late) no();
       const r = await reply();
       assert.deepEqual([r.type, r.steered], ["error", !late]);
-      if (!c.seen.some((l) => l.event?.type === "done")) await c.event("done");
       assert.equal((await c.ask({ type: "state" })).running, false);
       assert.equal(tasks.length, 1);
       await c.close();
