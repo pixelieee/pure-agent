@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { bashCommand, isWslBash } from "./bash-command.js";
 import { envVar, findPrograms, isFile, resolveProgram } from "./programs.js";
 import { runCommand } from "./run-command.js";
 import { ToolError, type DirEntry, type ExecOptions, type ExecResult, type Executor } from "./types.js";
@@ -68,18 +69,11 @@ export function findShell(
   const installed = [pf, pf86, local && path.win32.join(local, "Programs")]
     .filter((d): d is string => !!d)
     .map((d) => path.win32.join(d, "Git", "bin", "bash.exe"));
-  const rawWinRoot = envVar(env, "SystemRoot") ?? envVar(env, "windir");
-  const winRoot = rawWinRoot && path.win32.normalize(rawWinRoot).replace(/\\+$/, "").toLowerCase();
-  const wsl = (p: string) => {
-    const norm = path.win32.normalize(p).toLowerCase();
-    if (/\\(windows\\(system32|sysnative)|microsoft\\windowsapps)\\bash\.exe$/.test(norm)) return true;
-    return !!winRoot && (norm === `${winRoot}\\system32\\bash.exe` || norm === `${winRoot}\\sysnative\\bash.exe`);
-  };
   const foundInstalled = installed.find((p) => exists(p));
   if (foundInstalled) return { path: foundInstalled, name: "bash" };
   const raw = lookup ? lookup("bash.exe") : findPrograms("bash.exe", { env, platform, exists });
   const candidates = Array.isArray(raw) ? raw : raw ? [raw] : [];
-  const onEnvPath = candidates.find((p) => !!p && !wsl(p));
+  const onEnvPath = candidates.find((p) => !!p && !isWslBash(p, env));
   return onEnvPath ? { path: onEnvPath, name: "bash" } : { path: "powershell.exe", name: "PowerShell" };
 }
 
@@ -292,7 +286,6 @@ export class LocalExecutor implements Executor {
   }
 
   exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
-    const args = this.shell === "PowerShell" ? ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT] : ["-c", command];
     if (opts.signal?.aborted) return Promise.resolve({ stdout: "", stderr: "", exitCode: null, killed: "interrupted" });
     const cwd = opts.cwd ?? this.cwd;
     let cmd: string;
@@ -301,6 +294,9 @@ export class LocalExecutor implements Executor {
     } catch (err) {
       return Promise.resolve({ stdout: "", stderr: `could not start the shell: ${(err as Error).message}`, exitCode: null });
     }
-    return runCommand(cmd, args, { ...opts, cwd, env: childEnv(this.passSecrets) });
+    const env = childEnv(this.passSecrets);
+    if (this.shell === "PowerShell") return runCommand(cmd, ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT], { ...opts, cwd, env });
+    const bash = bashCommand(command, cmd);
+    return runCommand(cmd, bash.args, { ...opts, cwd, env: { ...(env ?? process.env), ...bash.env } });
   }
 }
