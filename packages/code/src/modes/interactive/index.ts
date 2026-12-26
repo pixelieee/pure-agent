@@ -161,7 +161,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
           return unset() ? "no model yet" : session.model.split("/").pop()!;
         },
         get note() {
-          return unset() ? undefined : session.effortOff ? "· effort not sent" : `· effort ${session.effort}`;
+          return unset() ? undefined : session.effortOff ? "· effort not sent" : `· effort ${session.effortUsed}`;
         },
       },
       (() => {

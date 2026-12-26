@@ -6,7 +6,7 @@ import path from "node:path";
 import { API_NAMES, EFFORT_LEVELS, hasKey, splitModel, type CustomProvider, type Effort } from "@pure-agent/ai";
 import { BASE_URL, configureKey, PROVIDER_NAME, type ProviderSetup } from "../config/configure-provider.js";
 import { pureHome } from "../config/paths.js";
-import type { ModelEntry } from "../session/agent-session.js";
+import type { ModelEntry } from "../session/model-cache.js";
 import { applyProviderSetup, useProvider } from "../session/setup-provider.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
 import { type ModeContext, needsSetup } from "./context.js";

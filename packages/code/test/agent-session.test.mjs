@@ -400,9 +400,67 @@ describe("AgentSession", () => {
     assert.equal(calls, 2, "an answer is kept");
     session.env.KEYED = "k"; // set after the lists were asked for
     session.switchModel("keyed/qwen");
-    assert.deepEqual(await ids(), ["keyed/qwen"]);
+    assert.deepEqual(await ids(), ["keyed/qwen", "openai/m1"]);
     await ids();
+    assert.deepEqual([stub.requests.length, calls], [1, 2]);
+  });
+
+  test("models() asks only the provider that failed again: a slow one's answer still arrives (#257)", async (t) => {
+    let answer;
+    const answered = new Promise((resolve) => (answer = resolve));
+    const stub = await stubServer(() => answered);
+    t.after(() => stub.close());
+    const { session, api } = make({ providers: { slow: { api: "chat", baseURL: stub.url } } });
+    let calls = 0;
+    api.listModels = async () => {
+      calls++;
+      throw new Error("offline");
+    };
+    t.mock.timers.enable({ apis: ["setTimeout"] }); // the wait for the slow one, up to 3 s
+    const ask = async () => {
+      const before = calls;
+      const list = session.models();
+      while (calls === before) await new Promise(setImmediate);
+      await new Promise(setImmediate);
+      t.mock.timers.tick(3000);
+      return list;
+    };
+    for (let i = 0; i < 3; i++) assert.deepEqual(await ask(), []);
+    assert.equal(calls, 3);
+    answer({ body: { data: [{ id: "late" }] } });
+    assert.deepEqual(
+      (await session.modelsOf("slow")).map((m) => m.id),
+      ["late"],
+    );
     assert.equal(stub.requests.length, 1);
+  });
+
+  test("/btw before the first task sends an effort the model takes; during a task it leaves the agent alone (#257)", async () => {
+    const { session, api } = make({ effort: "max", resume: { log: [{ type: "user", content: "earlier" }], id: "abc12345", created: 1 } });
+    api.listModels = async () => [{ id: "m1", efforts: ["low", "high"] }];
+    await session.models();
+    await session.aside("what was this?");
+    assert.equal(api.requests.at(-1).effort, "high");
+    // The lists change what the model takes while a task runs: its agent stays, as its turns are in there.
+    session.newSession();
+    const { sample } = api;
+    let release;
+    let asked;
+    const started = new Promise((resolve) => (asked = resolve));
+    api.sample = (req) => (asked(), new Promise((resolve) => (release = resolve)).then(() => sample(req)));
+    const run = session.stream("go");
+    await started;
+    const { agent } = session;
+    api.sample = sample;
+    session.forgetModels("openai", true);
+    api.listModels = async () => [{ id: "m1", efforts: ["low"] }];
+    await session.models();
+    await session.aside("and this?");
+    assert.equal(session.agent, agent);
+    release();
+    await run.result;
+    await session.aside("and now?");
+    assert.equal(api.requests.at(-1).effort, "low");
   });
 
   test("switching provider, or to a fresh one, keeps the notices waiting for the next turn (#202)", async () => {
@@ -474,6 +532,61 @@ describe("AgentSession", () => {
     assert.deepEqual([rest, session.id], [[], id]);
     assert.match(text(fork.id), /mine/);
     assert.deepEqual(notes, [`session ${id} was changed by another pure; this conversation continues as session ${fork.id}`]);
+  });
+
+  test("a log that was cut on disk is not taken for one that has our turns: they move to a new session (#257)", async () => {
+    const [home, dir] = [tmp(), tmp()];
+    const store = new SessionStore(home, dir);
+    store.save("bbbbbbbb", [{ type: "user", content: "another" }], "x", 1);
+    const { session } = make({ store });
+    const notes = [];
+    session.notify = (note) => notes.push(note);
+    session.newSession();
+    const { id } = session;
+    await session.agent.run("FIRST");
+    session.save();
+    const first = fs.readFileSync(store.file(id));
+    await session.agent.run("SECOND");
+    session.save();
+    fs.writeFileSync(store.file(id), first); // a sync tool puts an older file back
+    await session.resume(store.find("bbbbbbbb"));
+    const fork = store.list().find((m) => ![id, "bbbbbbbb"].includes(m.id));
+    assert.match(fs.readFileSync(store.file(fork.id), "utf8"), /FIRST[\s\S]*SECOND/);
+    assert.deepEqual(notes, [`session ${id} was changed by another pure; this conversation continues as session ${fork.id}`]);
+  });
+
+  test("resuming another session: it is read before this one ends, so nothing is half done when it goes away (#257)", async () => {
+    const [home, dir] = [tmp(), tmp()];
+    const store = new SessionStore(home, dir);
+    store.save("bbbbbbbb", [{ type: "user", content: "another" }], "x", 1);
+    const hook = () => void fs.rmSync(store.file("bbbbbbbb"));
+    const { session } = make({ store, agent: { cwd: dir, tools: [], hooks: [{ event: "SessionEnd", run: hook }] } });
+    session.newSession();
+    await session.agent.run("one");
+    await session.resume(store.find("bbbbbbbb"));
+    assert.equal(session.id, "bbbbbbbb");
+    assert.equal(session.agent.log[0].content, "another");
+  });
+
+  test("a SessionEnd hook's own event makes no copy of the session when it is opened again (#257)", async () => {
+    const [home, dir] = [tmp(), tmp()];
+    const hook = () => {
+      throw new Error("hook failed"); // which is logged
+    };
+    const { session } = make({ store: new SessionStore(home, dir), agent: { cwd: dir, tools: [], hooks: [{ event: "SessionEnd", run: hook }] } });
+    const notes = [];
+    session.notify = (note) => notes.push(note);
+    session.newSession();
+    const { id } = session;
+    await session.agent.run("t1");
+    session.save();
+    for (const content of ["a", "b", "c"]) {
+      const other = new SessionStore(home, dir);
+      other.save(id, [...other.load(id), { type: "user", content }], "x", 1);
+      await session.resume(session.store.find(id));
+      assert.equal(session.agent.log.at(-1).content, content);
+    }
+    assert.deepEqual([session.id, session.store.list().length, notes], [id, 1, []]);
   });
 
   test("two sessions resumed at once: the later save moves to a new session and says so once (#113)", async () => {
