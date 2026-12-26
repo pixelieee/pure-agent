@@ -681,7 +681,7 @@ describe("AgentSession", () => {
     const notify = t.mock.method(session, "notify", () => {});
     const write = t.mock.method(process.stdout, "write", () => true);
     t.mock.method(process, "exit", () => {});
-    await runJson({ session, lines: { close() {} } }, "hi");
+    await runJson({ session, agents: { offer() {} }, lines: { close() {} } }, "hi");
     assert.match(notify.mock.calls[0].arguments[0], /cannot save the session/);
     assert.equal(session.id, original);
     assert.equal(JSON.parse(write.mock.calls.at(-1).arguments[0]).event.sessionId, original);

@@ -12,6 +12,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - `findProgram` and `resolveProgram`: the program that a name stands for on PATH. `pathOnlyEnv`: an environment in which
   Windows looks names up on PATH only.
 - `subagent_start` events have a `role`: the name of the tool that `asTool()` made.
+- `asTool()` takes a `count`, which numbers the runs of several tools that share a name.
 - `AgentOptions.background`: work that goes on beside the agent's turns, such as workers in other processes. Its
   reports reach the model as notices, and a run whose model has ended its turn waits for the next one, or for a
   steer, while any of it is going. A run that ends for another reason stops the work; its result
@@ -68,6 +69,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   ended or timed out.
 - When a run is interrupted before any `SessionStart` hook gave context, these hooks run again with the next run. Before,
   the session went on without their context.
+- The text of an answer that an interrupt or the timeout cuts off stays in the conversation, as a `partial_response` event, and a
+  notice tells the model. The model did not know what the user had read.
 - A command hook that is still running when a run is interrupted is stopped with everything it started also when the
   process exits right after. On Windows the programs it had started could stay behind.
 - `Agent.reset()` also clears the cached context size and the history of automatic compaction. Before, the next

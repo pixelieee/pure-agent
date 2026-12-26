@@ -145,8 +145,8 @@ export class ModelLists {
     });
   }
 
-  /** What the lists say about a model of the current provider, once they are in. */
-  info(model: string): ModelEntry | undefined {
-    return this.known.find((m) => m.provider === this.source().name && m.id === model);
+  /** What the lists say about a model, once they are in. */
+  info(model: string, provider = this.source().name): ModelEntry | undefined {
+    return this.known.find((m) => m.provider === provider && m.id === model);
   }
 }
