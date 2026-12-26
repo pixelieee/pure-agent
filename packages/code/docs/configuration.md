@@ -109,6 +109,9 @@ Choose one with `--preset core`, or `"preset": "core"` in a settings file.
 | `-c, --continue` | Continue the latest saved session of this directory |
 | `--resume <id>` | Continue a saved session: id, id prefix, or number from `/resume` |
 | `--max-turns <n>` | Max model turns per task (default 100) |
+| `--timeout <duration>` | Stop a task after this long: `90s`, `30m`, `2h` |
+| `--json-schema <json\|@file>` | One task: the answer is JSON in this shape, [alone on stdout](quickstart.md#one-task-from-the-shell) |
+| `--swarm` | [Swarm mode](subagents.md#swarm-mode): the agent splits the task among workers that run at the same time |
 | `--no-thinking` | Do not ask the provider for thinking |
 | `--no-context-files` | Read no [instruction files](instructions.md) (`AGENTS.md`, `CLAUDE.md`) |
 | `--no-hooks` | Run no [hooks](hooks.md) |
@@ -136,6 +139,7 @@ A bad flag or value stops pure with exit status 2 and a one-line message, such a
 | `PURE_EFFORT` | Effort, as `-e` |
 | `PURE_HOME` | pure's directory, instead of `~/.pure` |
 | `PURE_PASS_ENV` | Comma-separated variable names shell commands may see, added to `--pass-env` |
+| `PURE_MCP_WAIT` | Seconds after the start that the first task of [`--rpc`](json-and-rpc.md) still waits for [MCP servers](mcp.md): 0 to 3600, default 10 |
 | `PURE_COMPAT` | `1` turns on Anthropic compatible mode |
 | `PURE_THEME` | `dark`, `light`, `ansi` (the terminal's 16 colours), `none` (no colour), or `auto` |
 | `PURE_THINKING` | `full`, `brief` or `hide`: how the TUI shows thinking, over the config |

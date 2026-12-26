@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Added
 
+- `DeferredTools.unavailable()`: sources that give no tools now, and why. `tool_search` names them when it does not find a tool.
 - `findProgram` and `resolveProgram`: the program that a name stands for on PATH. `pathOnlyEnv`: an environment in which
   Windows looks names up on PATH only.
 - `subagent_start` events have a `role`: the name of the tool that `asTool()` made.
