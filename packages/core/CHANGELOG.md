@@ -81,6 +81,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - `Agent.reset()` also clears the cached context size and the history of automatic compaction. Before, the next
   conversation could start with the old size, which cut its output cap or compacted it at once, or with automatic
   compaction still stopped (#246).
+- A call whose arguments are not valid JSON is answered with that and where the JSON breaks, instead of `input.path is required`.
 - Windows: a path in Git Bash's form (`/c/work/a.txt`), as `pwd` prints it there, is still refused by the file tools, but the
   error names the path to use.
 
