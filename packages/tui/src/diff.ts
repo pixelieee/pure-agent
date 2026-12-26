@@ -3,6 +3,7 @@
 // marked on a stronger tint. Built from two texts or parsed from `git diff` output.
 import { lineDiff, safe, type Look } from "./blocks.js";
 import { Highlighter, languageOf } from "./highlight.js";
+import { wrap } from "./layout.js";
 import type { BgToken } from "./theme.js";
 import { stringWidth, truncate } from "./width.js";
 
@@ -80,11 +81,14 @@ function changedSpan(a: string, b: string): [number, number] {
 export interface DiffViewOptions {
   /** Language for syntax colours (a fence tag or file extension). */
   lang?: string;
+  /** All of every line, for the approval prompt: long ones wrap instead of being cut, and comments look like code. */
+  whole?: boolean;
 }
 
 /**
  * Rows for hunks of a diff, `width` cells wide: `  41  42 + text`, added and deleted rows tinted
- * across the full width, hunks separated by a muted `…` row. Text is made safe and cut to fit.
+ * across the full width, hunks separated by a muted `…` row. Text is made safe and cut to fit, or
+ * wrapped (`whole`): a row that goes on from the one above has a mark in place of the numbers.
  */
 export function diffView(hunks: DiffRow[][], width: number, { theme: t, glyphs: g }: Look, opts: DiffViewOptions = {}): string[] {
   const last = hunks.flat().reduce((m, r) => Math.max(m, r.old ?? 0, r.new ?? 0), 0);
@@ -92,14 +96,17 @@ export function diffView(hunks: DiffRow[][], width: number, { theme: t, glyphs: 
   const num = (v?: number) => (v === undefined ? " ".repeat(nw) : String(v).padStart(nw));
   const lang = opts.lang ? languageOf(opts.lang) : undefined;
   const room = Math.max(1, width - (2 * nw + 4));
+  const clean = (text: string) => (opts.whole ? safe(text) : truncate(safe(text), room, g.ellipsis));
+  const goesOn = g.followUp.padStart(2 * nw + 1) + " ";
   const out: string[] = [];
   for (const [h, rows] of hunks.entries()) {
     if (h) out.push(t.fg("muted", g.ellipsis.padStart(nw)));
-    const paint = new Highlighter(lang, t);
+    const paint = new Highlighter(lang, t, { plainComments: opts.whole });
     rows.forEach((r, i) => {
-      const text = truncate(safe(r.text), room, g.ellipsis);
-      const gutter = `${num(r.old)} ${num(r.new)} `;
-      if (r.op === " ") return out.push(t.fg("muted", gutter) + "  " + paint.line(text));
+      const text = clean(r.text);
+      const split = (body: string) => (opts.whole ? wrap(body, room, true) : [body]);
+      const gutter = (part: number) => t.fg("muted", part ? goesOn : `${num(r.old)} ${num(r.new)} `);
+      if (r.op === " ") return split(paint.line(text)).forEach((part, k) => out.push(gutter(k) + "  " + part));
       const add = r.op === "+";
       const bg: BgToken = add ? "diffAddBg" : "diffDelBg";
       // One deleted row followed by one added row (or the reverse): mark the words that changed.
@@ -108,7 +115,7 @@ export function diffView(hunks: DiffRow[][], width: number, { theme: t, glyphs: 
         : rows[i + 1]?.op === "+" && rows[i - 1]?.op !== "-" && rows[i + 2]?.op !== "+" && rows[i + 1];
       let body = paint.line(text);
       if (pair) {
-        const other = truncate(safe(pair.text), room, g.ellipsis);
+        const other = clean(pair.text);
         const [p, s] = changedSpan(text, other);
         if (p + s < text.length && p + s > 0) {
           const word = t.bg(add ? "diffAddWordBg" : "diffDelWordBg", text.slice(p, text.length - s));
@@ -116,8 +123,10 @@ export function diffView(hunks: DiffRow[][], width: number, { theme: t, glyphs: 
         }
       }
       const sign = t.fg(add ? "diffAdd" : "diffDel", add ? "+" : g.diffDel);
-      const pad = " ".repeat(Math.max(0, room - stringWidth(text)));
-      out.push(t.bg(bg, t.fg("muted", gutter) + sign + " ") + t.bg(bg, body) + t.bg(bg, pad));
+      for (const [k, part] of split(body).entries()) {
+        const pad = " ".repeat(Math.max(0, room - stringWidth(part, opts.whole)));
+        out.push(t.bg(bg, gutter(k) + sign + " ") + t.bg(bg, part) + t.bg(bg, pad));
+      }
     });
   }
   return out;

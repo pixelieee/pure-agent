@@ -2,13 +2,14 @@
 // question, the command or the diff, then `❯ 1. Yes` / `2. Yes, always …` / `3. No, tell pure why`,
 // answered with y, a, n, the digits, or ↑↓ and Enter. "No" opens a one-line field for the reason. A call a hook
 // sends through approval (a protected path, say) is asked every time: it shows the reason and has no "always".
+import { normalize } from "node:path";
 import { editHunks, safe, type Look } from "./blocks.js";
 import { diffView, type DiffRow } from "./diff.js";
 import { highlight } from "./highlight.js";
 import type { Key } from "./keys.js";
 import { wrap } from "./layout.js";
 import { hints } from "./status.js";
-import { stringWidth, truncate } from "./width.js";
+import { stringWidth, tokens, truncate } from "./width.js";
 
 export interface ApprovalRequest {
   id: string;
@@ -57,10 +58,46 @@ const field = (input: unknown, k: string) => {
   return typeof v === "string" ? v : "";
 };
 
+/** Characters that `safe` leaves and that show nothing, or a blank; an emoji's own selector (U+FE0F) stays with it. */
+const BLANK = /(?<!\p{Emoji})\ufe0f|(?!\ufe0f)[\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]/gu;
+
+/** Text that the user decides about, with every character in sight: what shows nothing by itself is an escape. */
+const exact = (s: string): string =>
+  safe(s).replace(BLANK, (ch) => {
+    const code = ch.codePointAt(0)!.toString(16).padStart(4, "0");
+    return code.length > 4 ? `\\u{${code}}` : `\\u${code}`;
+  });
+
+/** The same on one line. */
+const inline = (s: string): string => exact(s).replaceAll("\n", "^J");
+
+/** The file that a path names: one with `.` or `..` inside is shown as what it comes to. */
+function namedFile(path: string): string {
+  if (!/(^|[\\/])\.\.?([\\/]|$)/.test(path)) return path;
+  const file = normalize(path);
+  return path.includes("/") ? file.replaceAll("\\", "/") : file;
+}
+
+/** At most `max` cells of a string: its start and its end, with an ellipsis between them. */
+function middle(s: string, max: number, ellipsis: string): string {
+  if (stringWidth(s, true) <= max) return s;
+  const parts = tokens(s, true);
+  const side = Math.max(1, Math.floor((max - stringWidth(ellipsis)) / 2));
+  const take = (from: typeof parts) => {
+    let w = 0;
+    const n = from.findIndex((p) => (w += p.width) > side);
+    return n < 0 ? from : from.slice(0, n);
+  };
+  const text = (from: typeof parts) => from.map((p) => p.text).join("");
+  return text(take(parts)) + ellipsis + text(take([...parts].reverse()).reverse());
+}
+
 export class ApprovalPrompt {
   selected = 0;
   /** The reason being typed after choosing "No". */
   reason: string | null = null;
+  /** The whole preview as drawn last, for its width: a long one takes a while, and keys draw the prompt again. */
+  private drawn: { width: number; rows: string[] } | undefined;
 
   constructor(
     readonly request: ApprovalRequest,
@@ -77,10 +114,10 @@ export class ApprovalPrompt {
     const { name, input } = this.request;
     if (name === "shell") {
       const r = commandPrefix(field(input, "command"));
-      return r.exact ? "Yes, always for this exact command this session" : `Yes, always for '${safe(r.prefix)}' this session`;
+      return r.exact ? "Yes, always for this exact command this session" : `Yes, always for '${inline(r.prefix)}' this session`;
     }
     if (this.request.permission === "write") return "Yes, allow all edits this session";
-    return `Yes, always for ${safe(name)} this session`;
+    return `Yes, always for ${inline(name)} this session`;
   }
 
   /** The options, in order: no "always" when a hook asks. */
@@ -127,27 +164,36 @@ export class ApprovalPrompt {
     if (this.reason !== null) this.reason += text.replace(/\s+/g, " ");
   }
 
+  /** The command, the change or the input: all of it, in rows of at most `width` cells. A mark leads a row that goes on from the one above. */
+  private preview(width: number): string[] {
+    if (this.drawn?.width === width) return this.drawn.rows;
+    const { theme: t, glyphs: g } = this.look;
+    const { name, input } = this.request;
+    const goesOn = t.fg("muted", `  ${g.followUp}`.padEnd(4));
+    const wrapped = (line: string, lead: string) => wrap(line, Math.max(1, width - 4), true).map((r, i) => (i ? goesOn : lead) + r);
+    let rows: string[];
+    if (name === "shell") {
+      const lines = highlight(exact(field(input, "command")).split("\n"), this.opts.shell, t, { plainComments: true });
+      rows = lines.flatMap((l, i) => wrapped(l, i ? "    " : t.fg("muted", "  $ ")));
+    } else if (name === "edit" || name === "write") {
+      const hunks = (this.opts.hunks ?? editHunks(name, input)).map((h) => h.map((r) => ({ ...r, text: exact(r.text) })));
+      const lang = /\.(\w+)$/.exec(field(input, "path"))?.[1];
+      rows = diffView(hunks, Math.max(1, width - 2), this.look, { lang, whole: true }).map((r) => "  " + r);
+    } else rows = wrapped(exact(JSON.stringify(input)), "    ").map((r) => t.fg("muted", r));
+    this.drawn = { width, rows };
+    return rows;
+  }
+
   /**
-   * The prompt in at most `maxRows` rows, and the cursor when typing a reason. The preview gives way first: of a diff the start
-   * stays, of anything else the start and the end.
+   * The prompt, and the cursor when typing a reason. It takes at most `maxRows` rows where the question, the options and the
+   * hints leave room for some of the preview. The preview gives way first: of a diff the start stays, of anything else the
+   * start and the end. A path or a hook's reason that would take too many rows loses its middle.
    */
   rows(width: number, maxRows: number): { rows: string[]; cursor?: { row: number; col: number } } {
     const { theme: t, glyphs: g } = this.look;
     const { name, input } = this.request;
-    const path = safe(field(input, "path"));
-    const question =
-      name === "shell" ? "Run this command?" : name === "edit" ? `Edit ${path}?` : name === "write" ? `Write ${path}?` : `Allow ${safe(name)}?`;
     const edits = name === "edit" || name === "write";
-    let preview: string[];
-    if (name === "shell") {
-      const cmd = safe(field(input, "command")).split("\n");
-      preview = highlight(cmd, this.opts.shell, t).flatMap((l, i) =>
-        wrap(l, Math.max(1, width - 4)).map((r, j) => t.fg("muted", i + j ? "    " : "  $ ") + r),
-      );
-    } else if (edits) {
-      const hunks = this.opts.hunks ?? editHunks(name, input);
-      preview = diffView(hunks, Math.max(1, width - 2), this.look, { lang: /\.(\w+)$/.exec(path)?.[1] }).map((r) => "  " + r);
-    } else preview = wrap(safe(JSON.stringify(input)), Math.max(1, width - 2)).map((r) => t.fg("muted", "  " + r));
+    let preview = this.preview(width);
 
     const labels: Record<Choice, string> = { yes: "Yes", always: this.alwaysLabel, no: "No, tell pure why" };
     const options = this.choices.map((c, i) => {
@@ -170,10 +216,22 @@ export class ApprovalPrompt {
             this.look,
           );
 
-    const who = this.opts.from ? t.fg("muted", ` ${g.separator} ${safe(this.opts.from)}`) : "";
-    const why = this.request.reason ? [t.fg("warning", safe(this.request.reason))] : [];
+    // The question and a hook's reason wrap, over a third and a quarter of the rows beside the options.
+    const beside = maxRows - options.length - 1;
+    const cells = (share: number) => Math.max(1, Math.floor(beside / share)) * (width - 1);
+    const from = this.opts.from ? ` ${g.separator} ${inline(this.opts.from)}` : "";
+    const [verb, target] =
+      name === "shell"
+        ? ["Run this command", ""]
+        : edits
+          ? [name === "edit" ? "Edit " : "Write ", inline(namedFile(field(input, "path")))]
+          : ["Allow ", inline(name)];
+    const asked = middle(target, cells(3) - stringWidth(`${verb}?${from}`, true), g.ellipsis);
+    const question = wrap(t.bold(`${verb}${asked}?`) + (from && t.fg("muted", from)), width, true);
+    const reason = exact(this.request.reason ?? "").replace(/\s*\n\s*/g, " ");
+    const why = reason ? wrap(t.fg("warning", middle(reason, cells(4), g.ellipsis)), width, true) : [];
     // On a very low screen the rule and the blank rows make place for the preview.
-    const left = maxRows - options.length - 2 - why.length;
+    const left = beside - question.length - why.length;
     const tight = left - 3 < Math.min(3, preview.length);
     const room = Math.max(edits ? 1 : 2, tight ? left : left - 3);
     if (preview.length > room) {
@@ -184,8 +242,8 @@ export class ApprovalPrompt {
     }
     const blank = tight ? [] : [""];
     const rule = tight ? [] : [t.fg("rule", g.horizontal.repeat(width))];
-    const rows = [...rule, t.bold(question) + who, ...why, ...preview, ...blank, ...options, ...blank, "  " + hint].map((r) =>
-      truncate(r, width, g.ellipsis),
+    const rows = [...rule, ...question, ...why, ...preview, ...blank, ...options, ...blank, "  " + hint].map((r) =>
+      truncate(r, width, g.ellipsis, true),
     );
     if (this.reason === null) return { rows };
     const row = rows.length - 2 - blank.length;

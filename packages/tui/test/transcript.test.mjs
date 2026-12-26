@@ -255,6 +255,7 @@ describe("tui approval prompt", () => {
     const preview = rows.slice(2, rows.indexOf(""));
     assert.ok(preview[0].startsWith("  $ echo word0"));
     assert.equal(preview.at(-1), "    ls END");
+    assert.ok(preview.slice(1, -1).every((r) => r.startsWith("  ↳ ")));
     assert.equal(
       preview
         .slice(0, -1)
@@ -300,7 +301,7 @@ describe("tui approval prompt", () => {
     assert.equal(
       rows
         .slice(2, rows.indexOf(""))
-        .map((r) => r.slice(2))
+        .map((r) => r.slice(4))
         .join(""),
       JSON.stringify({ sql: `SELECT ${"a, ".repeat(60)}END` }),
     );

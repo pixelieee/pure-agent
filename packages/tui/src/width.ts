@@ -62,6 +62,13 @@ export function clusterWidth(g: string): number {
   return w;
 }
 
+/** Cells of a cluster in a terminal that draws its characters one by one, as many do; never less than its own width. */
+const apartWidth = (g: string): number =>
+  Math.max(
+    clusterWidth(g),
+    Array.from(g).reduce((n, ch) => n + codePointWidth(ch.codePointAt(0)!), 0),
+  );
+
 /** CSI, OSC (hyperlinks, titles), and two-character escape sequences. */
 export const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()#][0-9A-Za-z]|[0-~])/g;
 
@@ -74,11 +81,11 @@ export const graphemes = (s: string): string[] => (/^[\x20-\x7e]*$/.test(s) ? s.
 /** Tabs stop every 8 cells, counted from the start of the string (lines are drawn from column 0). */
 export const TAB = 8;
 
-/** Cells a string takes on screen; escape sequences take none, a tab runs to the next tab stop. */
-export function stringWidth(s: string): number {
+/** Cells a string takes on screen; escape sequences take none, a tab runs to the next tab stop. `apart`: see tokens. */
+export function stringWidth(s: string, apart = false): number {
   if (/^[\x20-\x7e]*$/.test(s)) return s.length;
   let w = 0;
-  for (const g of graphemes(stripAnsi(s))) w += g === "\t" ? TAB - (w % TAB) : clusterWidth(g);
+  for (const g of graphemes(stripAnsi(s))) w += g === "\t" ? TAB - (w % TAB) : apart ? apartWidth(g) : clusterWidth(g);
   return w;
 }
 
@@ -86,14 +93,22 @@ export function stringWidth(s: string): number {
  * Split a string into escape sequences and grapheme clusters with their widths, in order, so callers
  * can cut it at a cell boundary without breaking a sequence or a cluster. Tabs become the spaces
  * they stand for, so output never depends on the terminal's own tab stops.
+ *
+ * Terminals differ in what they join: 40 Hangul initials are one cluster, drawn in 2 cells or in 80. With `apart`, a cluster
+ * that may take more than its width comes as its characters, for text of which nothing may be missing from the screen.
  */
-export function tokens(s: string): { text: string; width: number; esc: boolean }[] {
+export function tokens(s: string, apart = false): { text: string; width: number; esc: boolean }[] {
   const out: { text: string; width: number; esc: boolean }[] = [];
   let last = 0;
   let col = 0;
   const plain = (end: number) => {
     for (const g of graphemes(s.slice(last, end))) {
       const width = g === "\t" ? TAB - (col % TAB) : clusterWidth(g);
+      if (apart && g.length > 1 && apartWidth(g) > width) {
+        for (const text of g) out.push({ text, width: codePointWidth(text.codePointAt(0)!), esc: false });
+        col += apartWidth(g);
+        continue;
+      }
       out.push({ text: g === "\t" ? " ".repeat(width) : g, width, esc: false });
       col += width;
     }
@@ -129,10 +144,10 @@ export function kinsoku(pieces: string[], next: string, room: number): number {
 
 /**
  * Cut a string to at most `max` cells, ending with `ellipsis` when something was cut. Escape
- * sequences are kept, so styles opened before the cut still close after it.
+ * sequences are kept, so styles opened before the cut still close after it. `apart`: see tokens.
  */
-export function truncate(s: string, max: number, ellipsis = "…"): string {
-  if (stringWidth(s) <= max)
+export function truncate(s: string, max: number, ellipsis = "…", apart = false): string {
+  if (stringWidth(s, apart) <= max)
     return s.includes("\t")
       ? tokens(s)
           .map((t) => t.text)
@@ -143,7 +158,7 @@ export function truncate(s: string, max: number, ellipsis = "…"): string {
   let out = "";
   let w = 0;
   let cut = false;
-  for (const t of tokens(s)) {
+  for (const t of tokens(s, apart)) {
     if (t.esc) out += t.text;
     else if (!cut && w + t.width <= room) (out += t.text), (w += t.width);
     else if (!cut) (out += ellipsis), (cut = true);

@@ -82,8 +82,10 @@ The command menu (`/`) and the file list (`@`) open under the input.
 A prompt takes keys once the keyboard has rested for half a second, so what you were typing as it came up does not
 answer it. Ctrl+C works at once.
 
-The prompt shows the whole command; long lines wrap. One that is too long for the window shows its start and its end, and
-`… 12 lines hidden` between them: a larger window shows more.
+The prompt shows the whole command, or the whole change of an edit. Long lines wrap: a row with `↳` goes on from the one above.
+A command too long for the window shows its start and its end, and `… 12 lines hidden` between them; a change shows its start,
+and `… 12 more lines`. A larger window shows more. The question names the file as a path with `..` comes to it, and a character
+that shows nothing is written out, such as `\u3164`.
 
 | Key | Effect |
 |---|---|
