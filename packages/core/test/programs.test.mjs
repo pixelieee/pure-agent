@@ -6,6 +6,7 @@ import path from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
 import { commandHook, findProgram, LocalExecutor, pathOnlyEnv, resolveProgram } from "@pure-agent/core";
 import { findPrograms } from "../dist/programs.js";
+import { shellArgs } from "../dist/programs.js";
 
 const IS_WINDOWS = process.platform === "win32";
 const has =
@@ -159,4 +160,9 @@ describe("programs in the working directory", () => {
     assert.equal(r.killed, "interrupted");
     assert.throws(() => process.kill(Number(pid), 0), { code: "ESRCH" });
   });
+});
+
+test("shellArgs: on Windows a space in front makes spawn() quote the command, whatever is in it", () => {
+  assert.deepEqual(shellArgs("ls\npwd", "win32"), ["-c", " ls\npwd"]);
+  assert.deepEqual(shellArgs("ls\npwd", "linux"), ["-c", "ls\npwd"]);
 });
