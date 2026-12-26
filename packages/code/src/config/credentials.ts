@@ -159,16 +159,16 @@ export function credentialsToChange(home: string): Record<string, unknown> {
 
 /**
  * Take the rights of other people from the file (POSIX). The owner's stay: one that is read-only for the user is not written.
- * Throws when that can't be done, such as for a file of another owner.
+ * Throws when that can't be done, such as for a file of another owner; `end` closes the message.
  */
-function keepPrivate(file: string): void {
+function keepPrivate(file: string, end: string): void {
   const stats = process.platform === "win32" ? undefined : fs.statSync(file, { throwIfNoEntry: false });
   if (!stats?.isFile() || !(stats.mode & 0o077)) return;
   try {
     fs.chmodSync(file, stats.mode & 0o700);
   } catch (err) {
     const why = (err as NodeJS.ErrnoException).code ?? (err as Error).message;
-    throw new Error(`other people can read ${file}, and pure can't change that (${why}): change its rights or move it, then try again`);
+    throw new Error(`other people can read ${file}, and pure can't change that (${why}): ${end}`);
   }
 }
 
@@ -181,8 +181,10 @@ export function saveCredentials(home: string, vars: Vars): string {
   const file = credentialsFile(home);
   credentialsToChange(home); // a file that can't be read: says so for the user
   sweepLeft(home);
-  keepPrivate(file); // before, as the new file takes the mode of the old one
+  // Before, as the new file takes the mode of the old one.
+  keepPrivate(file, "nothing was saved; change its rights or move it, then try again");
   changeFile(file, (text) => JSON.stringify({ ...parse(file, text), ...vars }, null, 2) + "\n");
-  keepPrivate(file); // another program may have made it meanwhile
+  // Another program may have made it meanwhile, or the disk knows no rights.
+  keepPrivate(file, "what you saved is in it; change its rights or move it");
   return file;
 }
