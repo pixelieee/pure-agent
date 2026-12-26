@@ -13,7 +13,7 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   often.
 - `API_NAMES` and `apiOf(name, providers)`: the API format a provider speaks, for display.
 - `ChatProvider` works with tool calls of Gemini through Google's Chat Completions endpoint: the `extra_content` of a call
-  (Gemini's thought signature) is kept as `ToolUseBlock.signature` and goes back with the call. Its model ids are shown and
+  (Gemini's thought signature) is kept as `ToolUseBlock.signature` and goes back with the call, to the host that gave it. Its model ids are shown and
   sent without `models/`.
 
 ### Changed

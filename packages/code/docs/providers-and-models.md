@@ -88,7 +88,8 @@ ignored with a warning.
 
 Gemini works through Google's Chat Completions endpoint, as in the example. It lists its models as `models/<id>`; pure
 shows and sends the plain id, and takes both. Gemini signs its tool calls (`extra_content`) and refuses a call that comes
-back without the signature, so pure keeps it with the call in the session and sends it back.
+back without the signature, so pure keeps it with the call in the session and sends it back, to that host only. This has
+been tested with a local server that answers in its format, not yet with Google's endpoint itself.
 
 Providers may share a `keyEnv`, also `OPENAI_API_KEY`: they then use the same key, so replacing the OpenAI key in
 `/provider` replaces it for all of them. Type a key for one of them there, and it gets a variable of its own.

@@ -1,5 +1,6 @@
 // OpenAI Chat Completions over fetch: for OpenAI-compatible hosts (DeepSeek, Kimi, GLM, Qwen,
 // Gemini, vLLM, Ollama, ...). Thinking arrives as `reasoning_content` (or `reasoning`) and goes back the same way.
+import { createHash } from "node:crypto";
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
 import type { ImageBlock, ModelMessage } from "../types.js";
 import { familyOf } from "../models/index.js";
@@ -54,22 +55,34 @@ const plainId = (http: HttpOptions, id: string): string => (hostOf(http) === GEM
 
 /** A call's `extra_content` is kept up to this many characters of JSON; Gemini's signatures are a few hundred to some thousands. */
 const MAX_EXTRA = 256 * 1024;
+/** And up to this many levels of lists and objects in one another. */
+const MAX_LEVELS = 32;
+
+const deeper = (value: unknown, levels: number): boolean =>
+  typeof value === "object" && value !== null && (levels === 0 || Object.values(value).some((v) => deeper(v, levels - 1)));
 
 /**
  * A call's `extra_content` as state for the log. Gemini puts a thought signature there and refuses the next request when it
- * does not come back unchanged. What is in it is the host's matter, so all of it is kept.
+ * does not come back unchanged. What is in it is the host's matter, so all of it is kept, for `host` (see hostMark) only:
+ * another one may refuse the field.
  */
-function extraState(extra: unknown): string | undefined {
-  if (!extra || typeof extra !== "object") return undefined;
+function extraState(extra: unknown, host: string): string | undefined {
+  if (!extra || typeof extra !== "object" || deeper(extra, MAX_LEVELS)) return undefined;
   const state = JSON.stringify(extra);
-  return state.length <= MAX_EXTRA ? state : undefined;
+  return state.length <= MAX_EXTRA ? `${host}:${state}` : undefined;
 }
 
-/** What a refusal of the effort says: the field's name, or in Gemini's words the level or the budget it stands for. */
-const EFFORT_REFUSED = /reasoning_effort|thinking[ _](?:level|budget)/i;
+/** A host in the log: enough to know it again, and not its name, which may be private. */
+function hostMark(baseURL: string): string {
+  const host = URL.canParse(baseURL) ? new URL(baseURL).host : baseURL;
+  return createHash("sha256").update(host).digest("hex").slice(0, 12);
+}
 
-/** pure's conversation as Chat Completions messages. `extra`: with the `extra_content` that calls came with. */
-export function toChatMessages(req: ModelRequest, extra = true): ChatMessage[] {
+/** Whether a refusal is about the effort: it has the field's name, or in Gemini's words the level or the budget it stands for. */
+const refusesEffort = (said: string): boolean => /reasoning_effort|thinking[ _](?:level|budget)/i.test(said) && !/max_(?:\w+_)?tokens/i.test(said);
+
+/** pure's conversation as Chat Completions messages. `host`: calls go back with the `extra_content` that they got from it. */
+export function toChatMessages(req: ModelRequest, host?: string): ChatMessage[] {
   const out: ChatMessage[] = [{ role: "system", content: req.system }];
   const start = turnStart(req.messages);
   req.messages.forEach((m, i) => {
@@ -104,12 +117,12 @@ export function toChatMessages(req: ModelRequest, extra = true): ChatMessage[] {
       // Reasoning goes back within the turn that produced it (models like DeepSeek expect it during tool use).
       else if (b.type === "thinking" && i > start && ownState(b, PROTOCOL) !== undefined) reasoning += b.thinking;
       else if (b.type === "tool_use") {
-        const state = extra && ownState(b, PROTOCOL);
+        const state = host ? ownState(b, PROTOCOL) : undefined;
         calls.push({
           id: b.id,
           type: "function",
           function: { name: b.name, arguments: JSON.stringify(wellFormed(b.input ?? {})) },
-          ...(state ? { extra_content: JSON.parse(state) } : {}),
+          ...(state?.startsWith(`${host}:`) ? { extra_content: JSON.parse(state.slice(state.indexOf(":") + 1)) } : {}),
         });
       }
     }
@@ -127,21 +140,23 @@ export class ChatProvider implements Provider {
   readonly name: string;
   private readonly http: HttpOptions;
   private readonly effort: boolean;
-  /** The models and levels whose `reasoning_effort` was refused. */
+  /** The levels of `reasoning_effort` that were refused, each with its model. */
   private readonly refused = new Set<string>();
-  /** Whether `extra_content` goes back: until a host, not the one it came from, refuses the field. */
-  private extra = true;
+  /** The models that refused `extra_content`: behind a relay, not every one is of the kind that gave it. */
+  private readonly plain = new Set<string>();
+  private readonly host: string;
 
   constructor(options: ChatProviderOptions) {
     this.name = options.name ?? "openai-compatible";
     this.http = { ...options, provider: this.name };
     this.effort = options.reasoningEffort !== false;
+    this.host = hostMark(options.baseURL);
   }
 
   body(req: ModelRequest) {
     return {
       model: plainId(this.http, req.model),
-      messages: toChatMessages(req, this.extra),
+      messages: toChatMessages(req, this.plain.has(req.model) ? undefined : this.host),
       ...(req.tools.length
         ? {
             tools: req.tools.map((t) => ({
@@ -152,31 +167,33 @@ export class ChatProvider implements Provider {
           }
         : {}),
       max_tokens: req.maxTokens,
-      ...(this.sendsEffort(req) ? { reasoning_effort: req.effort } : {}),
+      ...(this.effort && !this.refused.has(`${req.model} ${req.effort}`) ? { reasoning_effort: req.effort } : {}),
       ...promptCacheKey(this.http, req.cacheKey),
       stream: true,
       stream_options: { include_usage: true },
     };
   }
 
-  private sendsEffort(req: ModelRequest): boolean {
-    return this.effort && !this.refused.has(`${req.model} ${req.effort}`);
-  }
-
   /** Send the request; one that is refused for a field that can go is sent again without it. */
   private async ask(req: ModelRequest, ctx: SampleContext): Promise<Response> {
-    for (;;)
+    for (;;) {
+      const body = this.body(req);
       try {
-        return await send(this.http, "/chat/completions", { body: this.body(req) }, ctx);
+        return await send(this.http, "/chat/completions", { body }, ctx);
       } catch (err) {
-        if (!(err instanceof ProviderError && err.status === 400 && this.leaveOut(req, err.message))) throw err;
+        if (!(err instanceof ProviderError && err.status === 400 && this.leaveOut(req, body, err.message))) throw err;
       }
+    }
   }
 
-  /** Stop sending the field that a refusal is about. False when it is about none that is sent and can go. */
-  private leaveOut(req: ModelRequest, refusal: string): boolean {
-    if (this.sendsEffort(req) && EFFORT_REFUSED.test(refusal)) this.refused.add(`${req.model} ${req.effort}`);
-    else if (this.extra && /extra_content/.test(refusal)) this.extra = false;
+  /**
+   * Stop sending the field that a refusal is about. False when `body`, which was refused, has none that can go. (Another
+   * request may have learnt the same meanwhile: this one is sent again all the same.)
+   */
+  private leaveOut(req: ModelRequest, body: ReturnType<ChatProvider["body"]>, refusal: string): boolean {
+    const hasExtra = () => body.messages.some((m) => (m.tool_calls as { extra_content?: unknown }[] | undefined)?.some((c) => c.extra_content));
+    if (body.reasoning_effort !== undefined && refusesEffort(refusal)) this.refused.add(`${req.model} ${req.effort}`);
+    else if (/extra_content/.test(refusal) && hasExtra()) this.plain.add(req.model);
     else return false;
     return true;
   }
@@ -223,7 +240,7 @@ export class ChatProvider implements Provider {
         const call = entry.call;
         if (tc.function?.name) call.name += tc.function.name;
         if (tc.function?.arguments) call.args += tc.function.arguments;
-        call.state ??= extraState(tc.extra_content);
+        call.state ??= extraState(tc.extra_content, this.host);
       }
       if (choice?.finish_reason) finished = true;
       if (choice?.finish_reason === "length") d.stop = "max_tokens";
