@@ -77,6 +77,7 @@ packages/code/src/
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
 │                     hooks.ts, hook-scripts.ts (the files a hook names), mcp.ts, skills.ts, paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
+│                     step-saver.ts (when a run is saved),
 │                     model-cache.ts, start.ts (what a start needs of the settings),
 │                     setup-provider.ts (switching to a provider once it is set up),
 │                     agents.ts (the `agent` tool), agent-model.ts (an agent's own model), agent-set.ts (the agents

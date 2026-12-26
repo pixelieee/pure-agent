@@ -26,7 +26,6 @@ import {
   skillText,
   spentBy,
   toJSONL,
-  type AgentEvent,
   usageOf,
   type AgentOptions,
   type CompactionRecord,
@@ -42,8 +41,9 @@ import {
 import { closestOf } from "../common/closest.js";
 import { replaceFile } from "../common/replace-file.js";
 import { cacheKey, readModelCache, writeModelCache, type ModelEntry } from "./model-cache.js";
-import { cutNotice, lastCalls } from "./saved-log.js";
+import { cutNotice } from "./saved-log.js";
 import { SideQuestions } from "./side-questions.js";
+import { stepSaver } from "./step-saver.js";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 import type { Swarm } from "./swarm.js";
 import { type MakeSwarm, SwarmMode } from "./swarm-mode.js";
@@ -245,36 +245,15 @@ export class AgentSession {
     return this.swarmMode?.leave() ? { tools: this.base.tools ?? coreTools } : {};
   }
 
-  /**
-   * A run's events, with the conversation saved after its prompt and after each step, so that little is lost if the
-   * process is killed. A step with a call that may change something is also saved before its results are in: whoever goes
-   * on with the conversation must know that the call was made (see readLog).
-   */
+  /** A run's events, with the conversation saved after its prompt and at each step (see stepSaver). */
   private async *saving(run: Run, agent: Agent): AsyncGenerator<Envelope> {
-    // An answer without calls ends the task, which saves it.
-    const calling = (e: AgentEvent) => e.type === "model_response" && e.message.content.some((b) => b.type === "tool_use");
-    const due = (e: AgentEvent) => e.type === "user" || e.type === "tool_result" || calling(e);
-    const changes = (name: string) => (agent.tools.find((t) => t.name === name)?.permission ?? "read") !== "read";
-    let saved = 0;
-    let savedStep = 0;
+    const save = stepSaver(agent, (log) => {
+      if (this.write(log, true)) this.nameSaved();
+    });
     for await (const env of run) {
       yield env;
       if (env.event.type === "model_response") this.direct = undefined;
-      if (env.agent !== agent.name || !due(env.event) || agent !== this.agent) continue;
-      const { log } = agent;
-      // The log may be ahead of the events: calls answered together are all in it by the first one's event, and saved once.
-      const n = log.filter(due).length;
-      if (n === saved) continue;
-      const { calls, open } = lastCalls(log);
-      const step = log.filter(calling).length;
-      // Between its beginning and its end a step is not saved again; one that only reads can be done again, and waits for its end.
-      if (open.length && (step === savedStep || !calls.some((c) => changes(c.name)))) continue;
-      try {
-        if (this.write(log, true)) this.nameSaved();
-        [saved, savedStep] = [n, step];
-      } catch {
-        // A full disk, or on Windows a reader of the file (an editor, a scanner): the next one does it, or save() at the end.
-      }
+      if (agent === this.agent) save(env);
     }
   }
 
