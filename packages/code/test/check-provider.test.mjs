@@ -144,6 +144,7 @@ describe("checking a provider", () => {
     };
     const path = "http://HOST/team%20blue/tok-5f2c9a/v1";
     assert.equal(await quote(path, "no route tok-5f2c9a here"), "x: 401 no route [address] here");
+    assert.equal(await quote("http://HOST/x/chat/x: /v1", "chatty"), "x: 401 chatty");
     assert.equal(await quote(path, "for TEAM BLUE and team%20blue"), "x: 401 for [address] and [address]");
     assert.equal(await quote(path, String.raw`{"url":"\/team%20blue\/tok-5f2c9a\/v1\/models"}`), 'x: 401 {"url":"[address]\\/models"}');
     // A page that is cut within the token.
