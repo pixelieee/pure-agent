@@ -35,6 +35,7 @@ describe("read", () => {
       [BOM + "a\r\n", "one\n", BOM + "one\r\n", true],
       ["a\r\n", "one\r\ntwo\n", "one\r\ntwo\n", false], // sent with its own CRLF: as given
       ["a\r\nb\n", "one\n", "one\n", false], // the old file mixed them
+      ["#!/bin/sh\r\na\r\n", "#!/bin/sh\na\n", "#!/bin/sh\na\n", false], // a script that CRLF keeps from starting
       ["\na\r\n", "one\n", "one\n", false],
       ["a\n", "one\n", "one\n", false],
       ["a", "one\n", "one\n", false],

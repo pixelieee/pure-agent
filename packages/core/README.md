@@ -265,7 +265,7 @@ The event format is documented for users in [JSON and RPC](../code/docs/json-and
 
 The file tools keep encoding, BOM, line endings and the final newline, and refuse files that are not UTF-8. `edit`
 matches a snippet whether its lines end in LF or CRLF, and each line keeps its own ending, also in a file that mixes them.
-`write` keeps CRLF when every line of the old file ended in it, and says so; over a file that mixes them it writes what it is given.
+`write` keeps CRLF when every line of the old file ended in it, and says so, but not for a script that starts with `#!`; over a file that mixes them it writes what it is given.
 
 ### Executors
 

@@ -75,7 +75,8 @@ export const write: Tool<{ path: string; content: string }> = {
     // read hides a BOM and CRLF line endings, so the model can't copy them into content: keep what the file had.
     const old = existed ? await exec.readFile(file, { lossy: true }).catch(() => "") : "";
     const bom = old.startsWith(BOM) && !content.startsWith(BOM) ? BOM : "";
-    const crlf = allCrlf(old) && !content.includes("\r\n") && content.includes("\n");
+    // Not for a script with a #! line: with CRLF there, Linux and macOS can't start it, and this would keep it so.
+    const crlf = allCrlf(old) && !content.includes("\r\n") && content.includes("\n") && !content.startsWith("#!");
     await exec.writeFile(file, bom + (crlf ? content.replaceAll("\n", "\r\n") : content));
     const n = splitLines(content).length;
     return `${existed ? "Overwrote" : "Created"} ${relPath(exec, file)} (${n} line${n === 1 ? "" : "s"}${crlf ? ", CRLF line endings kept" : ""}).`;
