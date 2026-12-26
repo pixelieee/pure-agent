@@ -78,14 +78,14 @@ export class SessionStore {
   /**
    * Write the log and its sidecar. Files are private to the user (0600 on POSIX). Returns false, and writes
    * nothing, when the log on disk is not the one this store last read or wrote: someone else saved it since. True, and
-   * nothing written, when `log` has nothing new since then: there is nothing to lose.
+   * nothing written, when `log` has nothing new since then and that log goes on from it: there is nothing to lose.
    * `midTask`: another save follows, so throw rather than write over a file that can't be replaced now, and leave the
    * sidecar as it is once it has this task.
    */
   save(id: string, log: readonly LogEvent[], model: string, created: number, midTask = false): boolean {
     if (!log.length) return true;
     const bytes = Buffer.from(toJSONL(log), "utf8");
-    if (this.changed(id)) return this.seen.get(id)?.hash === fingerprint(bytes).hash;
+    if (this.changed(id)) return this.seen.get(id)?.hash === fingerprint(bytes).hash && this.holds(id, bytes);
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     replaceFile(this.file(id), bytes, { mode: 0o600, orInPlace: !midTask });
     this.seen.set(id, fingerprint(bytes));
@@ -123,6 +123,21 @@ export class SessionStore {
     const seen = this.seen.get(id);
     if (seen?.size !== size) return true;
     return fingerprint(fs.readFileSync(this.file(id))).hash !== seen.hash;
+  }
+
+  /** Whether the log on disk starts with `bytes`. */
+  private holds(id: string, bytes: Buffer): boolean {
+    return fs.readFileSync(this.file(id)).subarray(0, bytes.length).equals(bytes);
+  }
+
+  /** Whether the log on disk goes on from the whole of `log`: another pure added to it. */
+  wentOn(id: string, log: readonly LogEvent[]): boolean {
+    const bytes = Buffer.from(toJSONL(log), "utf8");
+    try {
+      return fs.statSync(this.file(id)).size > bytes.length && this.holds(id, bytes);
+    } catch {
+      return false;
+    }
   }
 
   /** A session's sidecar, if it has been saved. */

@@ -159,6 +159,11 @@ describe("--rpc requests", () => {
     assert.equal((await c.ask({ type: "set", model: "small" })).effort, "high");
     await c.run("go");
     assert.equal(bodies.at(-1).output_config.effort, "high");
+    // The level the client gave counts again with a model that takes it, also when it was given to one that does not.
+    assert.equal((await c.ask({ type: "set", effort: "max" })).effort, "high");
+    assert.equal((await c.ask({ type: "set", model: "large" })).effort, "max");
+    await c.run("go on");
+    assert.equal(bodies.at(-1).output_config.effort, "max");
     await c.close();
   });
 
@@ -683,6 +688,61 @@ describe("--rpc: setting up a provider", () => {
     }
   });
 
+  test("Anthropic credentials that are no key count: a token, or a header in ANTHROPIC_CUSTOM_HEADERS", async () => {
+    api.reply = () => ({ text: "hello" });
+    const { env } = bare();
+    for (const own of [{ ANTHROPIC_AUTH_TOKEN: KEY }, { ANTHROPIC_CUSTOM_HEADERS: `x-team: a\nAuthorization: Bearer ${KEY}` }]) {
+      const c = await client(["-C", tmp()], { ...env, ANTHROPIC_BASE_URL: baseURL, ...own });
+      assert.deepEqual([c.ready.provider, "needsSetup" in c.ready], ["anthropic", false]);
+      assert.equal((await c.ask({ type: "providers" })).providers[1].configured, true);
+      assert.equal((await c.run("hi")).result, "hello");
+      assert.equal((await c.ask({ type: "setup", provider: "anthropic", model: "claude-a", save: false })).model, "claude-a", "without a key");
+      await c.close();
+      assert.doesNotMatch(c.output(), new RegExp(KEY));
+    }
+  });
+
+  test("setup anthropic: a key given for this process is written once it is saved", async () => {
+    const { home, env } = bare();
+    const c = await client(["-C", tmp()], env);
+    const setup = { type: "setup", provider: "anthropic", model: "claude-a" };
+    await c.ask({ ...setup, key: KEY, save: false });
+    assert.equal(read(home, "credentials.json"), undefined);
+    assert.equal((await c.ask({ ...setup, save: true })).type, "state");
+    await c.close();
+    assert.deepEqual(read(home, "credentials.json"), { ANTHROPIC_API_KEY: KEY });
+    const next = await client(["-C", tmp()], env);
+    assert.deepEqual([next.ready.provider, "needsSetup" in next.ready], ["anthropic", false]);
+    await next.close();
+    assert.doesNotMatch(c.output() + next.output(), new RegExp(KEY));
+  });
+
+  test("openai: a key goes to no address it was not given for, and null means the official API", async (t) => {
+    const { home, env } = bare();
+    const stub = await stubServer(() => ({ body: { data: [{ id: "gpt-x" }] } }));
+    t.after(() => stub.close());
+    const relay = { type: "setup", provider: "openai", key: KEY, baseURL: stub.url, model: "gpt-x", save: true };
+    const first = await client(["-C", tmp()], env);
+    const set = await first.ask(relay);
+    assert.deepEqual([set.type, set.provider, set.model], ["state", "openai", "gpt-x"]);
+    await first.close();
+    assert.deepEqual(read(home, "credentials.json"), { OPENAI_API_KEY: KEY, OPENAI_BASE_URL: stub.url });
+
+    const c = await client(["-C", tmp()], env);
+    assert.deepEqual([c.ready.provider, c.ready.model], ["openai", "gpt-x"]);
+    const official = { type: "setup", provider: "openai", key: "official-secret-987", model: "gpt-x", save: true };
+    assert.match((await c.ask(official)).message, /openai has a base URL: .* "baseURL", or null for the official API/);
+    assert.match((await c.ask({ ...official, key: undefined, baseURL: null })).message, /a new "baseURL" needs its "key"/);
+    assert.match((await c.ask({ ...official, key: undefined, baseURL: "https://b.example/v1" })).message, /a new "baseURL" needs its "key"/);
+    assert.deepEqual(read(home, "credentials.json"), { OPENAI_API_KEY: KEY, OPENAI_BASE_URL: stub.url }, "refused: nothing changed");
+    assert.equal((await c.ask({ ...official, baseURL: null })).type, "state");
+    assert.deepEqual((await c.ask({ type: "providers" })).providers[0], { name: "openai", configured: true, baseURLSet: false });
+    await c.close();
+    assert.deepEqual(read(home, "credentials.json"), { OPENAI_API_KEY: "official-secret-987" });
+    assert.ok(!stub.requests.some((r) => r.headers.authorization?.includes("official")), "the relay never got the official key");
+    for (const run of [first, c]) assert.doesNotMatch(run.output(), new RegExp(`${KEY}|official-secret`));
+  });
+
   test("a setup that cannot be is refused with the reason, never the key, and changes nothing", async () => {
     const { home, env } = bare();
     const relay = { api: "chat", baseURL: "https://a.example/v1", keyEnv: "RELAY_API_KEY", model: "m" };
@@ -699,6 +759,7 @@ describe("--rpc: setting up a provider", () => {
       [{ provider: "unset", key: "" }, /unset needs a "key"/],
       [{ provider: "openai", api: "chat" }, /openai has its own API/],
       [{ provider: "anthropic", baseURL: "https://b.example" }, /anthropic takes no "baseURL"/],
+      [{ provider: "relay", baseURL: null }, /null is for openai/],
       [{ provider: "mine" }, /a new one needs "api" and "baseURL"/],
       [{ ...fresh, api: "soap" }, /"api" is one of chat, responses, anthropic/],
       [{ ...fresh, baseURL: "ftp://b.example" }, /http:\/\/ or https:\/\//],

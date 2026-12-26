@@ -1,7 +1,6 @@
 // AgentSession: the one object every mode drives. It owns the agent and what it is made of (provider, model,
 // effort) and where the conversation is kept (a saved session under ~/.pure, or a --session file), so switching
 // models, resuming and saving work the same in the TUI, the plain REPL, print, JSON and RPC modes.
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,7 +14,6 @@ import {
   type CustomProviders,
   type Effort,
   type Env,
-  type ModelInfo,
   type Provider,
   type ProviderName,
 } from "@pure-agent/ai";
@@ -34,45 +32,14 @@ import {
   type Tool,
 } from "@pure-agent/core";
 import { replaceFile } from "../common/replace-file.js";
+import { cacheKey, readModelCache, writeModelCache, type ModelEntry } from "./model-cache.js";
 import { cutNotice, settled } from "./saved-log.js";
 import { SideQuestions } from "./side-questions.js";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 import { SWARM_NOTICE, SWARM_OFF, SWARM_ON, type Swarm } from "./swarm.js";
 
-/** Model lists by provider and endpoint (`cacheKey`), as the last run got them. */
-type ModelCache = Record<string, ModelEntry[]>;
-
-/** A provider's cache key: its name, and a hash of its base URL so a private host is never written down. */
-function cacheKey(name: string, env: Env, providers?: CustomProviders): string {
-  const base = providers?.[name]?.baseURL ?? (name === "openai" || name === "openai-compatible" ? env.OPENAI_BASE_URL : env.ANTHROPIC_BASE_URL);
-  return `${name}:${createHash("sha256")
-    .update(base ?? "")
-    .digest("hex")
-    .slice(0, 12)}`;
-}
-
-function readModelCache(file: string | undefined): ModelCache {
-  if (!file) return {};
-  try {
-    const data = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
-    return data && typeof data === "object" && !Array.isArray(data) ? (data as ModelCache) : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeModelCache(file: string | undefined, cache: ModelCache): void {
-  if (!file) return;
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(cache));
-  } catch {
-    // A cache that can't be written only costs the next /model a wait.
-  }
-}
-
-/** A model a picker can offer, with the provider that lists it. */
-export type ModelEntry = ModelInfo & { provider: string };
+/** A provider's answer about its models: its list, or the cached one when it gave none. */
+type Answer = { list: ModelEntry[]; failed?: boolean };
 
 export interface AgentSessionOptions {
   /** What every agent of the session is made with: system prompt, tools, executor or cwd, gate, limits. */
@@ -146,11 +113,15 @@ export class AgentSession {
   private catalogGeneration = 0;
   private known: ModelEntry[] = [];
   /** Each provider's own answer to the last models() call: its list, or the cached one when it gave none. */
-  private asked = new Map<string, Promise<ModelEntry[]>>();
-  /** The providers that failed to answer it. */
+  private asked = new Map<string, Promise<Answer>>();
+  /** Counts the times that lists were put together: only the last one is published. */
+  private round = 0;
+  /** The providers that failed to answer. */
   private failed = new Set<string>();
   /** The effort the agent was made with. */
   private sentEffort: Effort;
+  /** Tasks and compactions that go on: the agent can't be replaced meanwhile. */
+  private busy = 0;
   /** AgentSessionOptions.direct, until the first task takes it. */
   private direct?: () => Tool[];
 
@@ -198,10 +169,15 @@ export class AgentSession {
 
   /** Run SessionEnd hooks (at most 1.5 s). Return the save result, or undefined if they added nothing. */
   async end(reason: string): Promise<boolean | undefined> {
+    return (await this.close(reason)) ? this.save() : undefined;
+  }
+
+  /** The same without the save. Returns whether the hooks added something. */
+  private async close(reason: string): Promise<boolean> {
     await this.closeSwarm();
     const before = this.agent.log.length;
     await this.agent.end(reason);
-    return this.agent.log.length > before ? this.save() : undefined;
+    return this.agent.log.length > before;
   }
 
   /**
@@ -308,17 +284,24 @@ export class AgentSession {
     if (this.swarm ? this.swarmNews : this.hadSwarm()) this.agent.notice(this.swarm ? SWARM_NOTICE : SWARM_OFF, "swarm");
     this.swarmNews = false;
     const run = this.agent.stream(this.worker ? content : this.invokeSkill(content));
+    this.busy++;
+    const over = () => void this.busy--;
+    run.result.then(over, over);
     const { agent } = this;
     return { send: run.send, result: run.result, [Symbol.asyncIterator]: () => this.saving(run, agent) };
   }
 
   /** Side questions to this session's agent. */
-  readonly side = new SideQuestions(() => this.agent);
+  readonly side = new SideQuestions(() => {
+    if (!this.busy) this.fitAgent();
+    return this.agent;
+  });
 
   async compact(focus?: string): Promise<CompactionRecord> {
     if (!this.agent.log.some((e) => e.type === "model_response")) throw new Error("nothing to compact yet");
     this.fitAgent();
-    const rec = await this.agent.compact(focus?.trim() ? { instructions: focus.trim() } : {});
+    this.busy++;
+    const rec = await this.agent.compact(focus?.trim() ? { instructions: focus.trim() } : {}).finally(() => this.busy--);
     this.save();
     return rec;
   }
@@ -424,11 +407,15 @@ export class AgentSession {
 
   /** End and save this conversation, then continue a saved one. Throws, with nothing changed, when its log cannot be read. */
   async resume(meta: SessionMeta): Promise<void> {
-    this.store.check(meta.id);
-    await this.end("resume");
-    this.save();
-    // Loaded after the save: loading marks what another pure wrote as seen, and saving this same session would drop it.
-    const log = this.store.load(meta.id, () => this.notify(cutNotice(`session ${meta.id}`)));
+    const load = () => this.store.load(meta.id, () => this.notify(cutNotice(`session ${meta.id}`)));
+    // The open session is loaded after the save: loading marks what another pure wrote as seen, and the save would drop it.
+    const again = meta.id === this.id;
+    const other = again ? this.store.check(meta.id) : load();
+    const turns = this.agent.log.slice();
+    await this.close("resume");
+    // When another pure went on from all of this, a hook's event is no reason for a copy.
+    if (!again || !this.store.wentOn(meta.id, turns)) this.save();
+    const log = other ?? load();
     this.agent = this.agent.fork({ ...this.withoutSwarm(), log: (this.pendingReplay = log) });
     [this.id, this.created] = [meta.id, meta.created];
     this.pendingName = null; // it was for the conversation before
@@ -469,11 +456,11 @@ export class AgentSession {
     this.reconfigure({ model: name === "anthropic" ? resolveModel(id) : id, provider });
   }
 
-  /** Set the effort; a level the model doesn't take becomes the nearest one it does. Returns the level used. */
+  /** Set the effort. Returns the level used: the nearest one the model takes. `level` counts again with another model. */
   setEffort(level: Effort): Effort {
-    this.effort = fitEffort(level, this.modelInfo()?.efforts);
+    this.effort = level;
     this.fitAgent();
-    return this.effort;
+    return this.effortUsed;
   }
 
   /**
@@ -507,6 +494,7 @@ export class AgentSession {
     if (save) this.sessionOnly.delete(name);
     else this.sessionOnly.add(name);
     this.catalogGeneration++;
+    this.round++;
     this.catalog = null;
   }
 
@@ -514,14 +502,13 @@ export class AgentSession {
    * The models of the current provider, and of OpenAI and the user's own providers when their keys are set, for the model picker and
    * the status line's context share. The lists from the last run come back at once when there are any (a cold
    * list call takes seconds); the providers are asked again in the background either way, once per run, and a
-   * provider that fails to answer keeps its cached list. All are asked again when the current provider failed to
-   * answer, or was not among them (after a switch).
+   * provider that fails to answer keeps its cached list. When the current provider failed to answer, or was not among
+   * them (after a switch), those that failed or were not asked are asked again.
    */
   models(): Promise<ModelEntry[]> {
     if (this.catalog && this.asked.has(this.providerName) && !this.failed.has(this.providerName)) return this.catalog;
-    if (this.catalog) this.catalogGeneration++; // an answer still on its way is for the lists before
-    const gen = this.catalogGeneration;
-    const temporary = this.hasTemporaryProvider;
+    const before = this.catalog ? this.asked : undefined; // after a setup everyone is asked again
+    const round = ++this.round;
     const custom = Object.keys(this.providers ?? {}).filter((n) => hasKey(n, this.env, this.providers));
     const names = [this.providerName, ...["openai", ...custom].filter((n) => n !== this.providerName)];
     const cache = readModelCache(this.modelCache);
@@ -530,25 +517,16 @@ export class AgentSession {
     // list and then up to 3 s for the others; a slow one still lands in the cache for next time.
     const lists: ModelEntry[][] = names.map((name) => cache[cacheKey(name, this.env, this.providers)] ?? []);
     const failed = new Set<string>();
+    this.asked = new Map(names.map((name) => [name, (!this.failed.has(name) && before?.get(name)) || this.ask(name)]));
     this.failed = new Set();
-    const each = names.map(async (name, i) => {
-      const key = cacheKey(name, this.env, this.providers);
-      try {
-        const p = name === this.providerName ? this.agent.provider : createProvider(name, this.env, this.providers);
-        const list = ((await p?.listModels?.(AbortSignal.timeout(15_000))) ?? []).map((m): ModelEntry => ({ ...m, provider: name }));
-        if (!list.length || gen !== this.catalogGeneration) return;
-        lists[i] = list;
-        if (temporary) return;
-        cache[key] = list;
-        writeModelCache(this.modelCache, cache);
-      } catch {
-        failed.add(name); // its cached list (if any) stays
-      }
+    const each = [...this.asked].map(async ([name, answer], i) => {
+      const a = await answer;
+      lists[i] = a.list;
+      if (a.failed) failed.add(name);
     });
-    this.asked = new Map(names.map((name, i) => [name, each[i]!.then(() => lists[i]!)]));
     const publish = (complete: boolean) => {
       // Setup finished meanwhile: whoever still waits gets the new lists.
-      if (gen !== this.catalogGeneration) return complete ? this.known : this.models();
+      if (round !== this.round) return complete ? this.known : this.models();
       this.known = lists.flat();
       this.failed = failed;
       if (complete) this.catalog = Promise.resolve(this.known);
@@ -561,6 +539,24 @@ export class AgentSession {
     return this.catalog;
   }
 
+  /** Ask one provider for its models, and cache them. */
+  private async ask(name: string): Promise<Answer> {
+    const gen = this.catalogGeneration;
+    const temporary = this.hasTemporaryProvider;
+    const key = cacheKey(name, this.env, this.providers);
+    const cached = readModelCache(this.modelCache)[key] ?? [];
+    try {
+      const p = name === this.providerName ? this.agent.provider : createProvider(name, this.env, this.providers);
+      const list = ((await p?.listModels?.(AbortSignal.timeout(15_000))) ?? []).map((m): ModelEntry => ({ ...m, provider: name }));
+      if (!list.length || gen !== this.catalogGeneration) return { list: cached };
+      // Read again: another provider's list may have come meanwhile.
+      if (!temporary) writeModelCache(this.modelCache, { ...readModelCache(this.modelCache), [key]: list });
+      return { list };
+    } catch {
+      return { list: cached, failed: true };
+    }
+  }
+
   /**
    * One provider's models. Unlike models(), it waits for that provider when the lists at hand have none of its models,
    * as after its setup, when only other providers' lists are cached. Empty when it gives no list. `from`: the lists at
@@ -571,7 +567,7 @@ export class AgentSession {
     const answer = this.asked.get(provider);
     if (listed.length || !answer) return listed;
     const gen = this.catalogGeneration;
-    const list = await answer;
+    const { list } = await answer;
     // Set up again meanwhile: the answer may be another endpoint's.
     if (gen !== this.catalogGeneration) return this.modelsOf(provider);
     this.known = [...this.known.filter((m) => m.provider !== provider), ...list];

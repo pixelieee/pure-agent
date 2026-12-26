@@ -219,9 +219,11 @@ same `req`. The events of a task, and its failure, do not.
   providers; whether each can be used (its key is there, or it needs none), and whether a base URL is set for it.
 - **`setup`.** Set a provider up and switch to it, as [`/provider`](slash-commands.md#provider) and the first-run setup do.
   - `provider`: `openai`, `anthropic`, one of your own, or the name of a new one, which needs `api` (`chat`, `responses` or
-    `anthropic`) and `baseURL`. `openai` takes a `baseURL` too, `anthropic` does not.
+    `anthropic`) and `baseURL`. `openai` takes a `baseURL` too, or `null` for its official API. `anthropic` does not: a
+    key for it goes to `ANTHROPIC_BASE_URL` when that is set (`baseURLSet` in `providers`), else to the official API.
   - `key`: leave it out, or empty, for an endpoint that needs none, or to keep the key the provider has. A new `baseURL`
-    always needs its key again, so that a key never goes to an address it was not given for.
+    always needs its key again, and a new key for `openai` needs the `baseURL` when one is set already, so that a key never
+    goes to an address it was not given for.
   - `model`: the default model. A provider of your own that has none is set up but not in use: read its `models`, then send
     `setup` again with `provider`, `model` and `save`, or `set` for this process only.
   - `save`: `true` writes the key to `~/.pure/credentials.json`, and the provider and model to `~/.pure/config.json` as the
