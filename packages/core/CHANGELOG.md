@@ -31,6 +31,13 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   both forms. Measured on seven real fixes with the same model, pure took 49 turns that only continued the previous
   turn's single edit of the same file; pi, whose edit takes several replacements, took 1.
 
+### Fixed
+
+- `edit` in a file that mixes CRLF and LF: a snippet matches whichever ending its lines have, each replaced line keeps
+  its own, and an added line ends as the one before it. Before, a snippet from an LF part was not found, or came back
+  with CRLF. `edit` no longer changes line endings: new text sent with CRLF gets the file's, and an edit that would
+  change nothing else is an error.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

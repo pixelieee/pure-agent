@@ -256,7 +256,8 @@ The event format is documented for users in [JSON and RPC](../code/docs/json-and
 | `validate(schema, value)` | The JSON Schema subset tool inputs are checked against |
 | `walk`, `globToRegExp`, `matchesGlob`, `pathOf`, `relPath`, `truncate` | Helpers the built-in tools use |
 
-The file tools keep encoding, BOM, line endings and the final newline, and refuse files that are not UTF-8.
+The file tools keep encoding, BOM, line endings and the final newline, and refuse files that are not UTF-8. `edit`
+matches a snippet whether its lines end in LF or CRLF, and each line keeps its own ending, also in a file that mixes them.
 
 ### Executors
 
