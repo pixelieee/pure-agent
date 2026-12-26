@@ -8,7 +8,7 @@ import { SwarmMode } from "../dist/session/swarm-mode.js";
 /** A mode whose swarm only counts how often it was closed, with the folders it was given and what the user was told. */
 function setup() {
   const [dirs, told] = [[], []];
-  const swarm = { closed: 0, close: async () => void swarm.closed++ };
+  const swarm = { closed: 0, close: async () => void swarm.closed++, earlier: () => undefined };
   const mode = new SwarmMode(
     (dir) => (dirs.push(dir), { swarm, tools: [] }),
     (text) => told.push(text),

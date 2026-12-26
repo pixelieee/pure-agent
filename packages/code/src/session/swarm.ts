@@ -9,6 +9,7 @@ import {
   type Background,
   type BackgroundReport,
   type Envelope,
+  type LogEvent,
   type Tool,
   type ToolCall,
   type ToolContext,
@@ -16,6 +17,8 @@ import {
 } from "@pure-agent/core";
 import { quoted } from "../common/quoted.js";
 import type { AgentDef } from "./agents.js";
+import { readLog } from "./saved-log.js";
+import { earlierWorkers, finished } from "./swarm-earlier.js";
 import { ChangedFiles, lastOf, workerReport } from "./swarm-report.js";
 import { CHILD_ROOT, startWorker, type WorkerEnd, type WorkerMessage, type WorkerProcess, type WorkerStart } from "./worker.js";
 
@@ -452,6 +455,21 @@ export class Swarm implements Background {
     }
   }
 
+  /** What the lead, whose log is `lead`, has to know of the workers from before when it begins with this swarm. */
+  earlier(lead: readonly LogEvent[]): string | undefined {
+    const idle = [...this.workers.values()].flatMap(({ name, state }) => (state === "working" ? [] : [{ name, state, log: this.logOf(name) }]));
+    return earlierWorkers(idle, lead);
+  }
+
+  /** A worker's saved conversation; empty when it can't be read. */
+  private logOf(name: string): LogEvent[] {
+    try {
+      return readLog(fs.readFileSync(this.file(name, "jsonl"), "utf8"));
+    } catch {
+      return [];
+    }
+  }
+
   /** The workers of an earlier session on this conversation. */
   private load(): void {
     let files: string[];
@@ -466,8 +484,9 @@ export class Swarm implements Background {
         if (!NAME.test(s.name) || f !== `w-${s.name}.json` || !fs.existsSync(this.file(s.name, "jsonl"))) continue;
         const usage = zero();
         for (const k of Object.keys(usage) as (keyof Usage)[]) usage[k] = Number(s.usage?.[k]) || 0;
-        // "working": pure itself ended without a word, and the worker with it.
-        const state = s.state === "failed" || s.state === "done" ? s.state : "stopped";
+        // "working": pure itself ended without a word, and the worker with it, if it had not just finished.
+        const ended = s.state === "working" && finished(this.logOf(s.name)) ? "done" : "stopped";
+        const state = s.state === "failed" || s.state === "done" ? s.state : ended;
         this.workers.set(s.name, {
           name: s.name,
           role: String(s.role),

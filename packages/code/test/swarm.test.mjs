@@ -198,6 +198,53 @@ describe("swarm mode", () => {
     assert.match(swarm.take().content, /^Worker b was stopped \(1 turn\)\. With write and edit it had changed one\.txt;.*\n<report from="b">\nhalf/);
   });
 
+  test("a later session's lead is told how far the workers from before came, with the reports it never got", () => {
+    const { swarm: first, dir } = setup("");
+    assert.equal(first.earlier([]), undefined);
+    fs.mkdirSync(dir, { recursive: true });
+    const usage = { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    const said = (t, ...calls) => ({
+      type: "model_response",
+      message: {
+        id: "m",
+        role: "assistant",
+        model: "m",
+        stop_reason: calls.length ? "tool_use" : "end_turn",
+        content: [{ type: "text", text: t }, ...calls],
+        usage: { input_tokens: 1, output_tokens: 1 },
+      },
+    });
+    const done = (result) => ({ type: "done", result, stopReason: "end_turn", turns: 1, usage });
+    const worker = (name, state, ...log) => {
+      fs.writeFileSync(path.join(dir, `w-${name}.json`), JSON.stringify({ name, role: "general", state, tasks: 1, turns: 1, usage }));
+      fs.writeFileSync(path.join(dir, `w-${name}.jsonl`), log.map((e) => `${JSON.stringify(e)}\n`).join(""));
+    };
+    const task = { type: "user", content: "go" };
+    // pure was killed while a had just finished, b was at work, and after c's report had reached the lead.
+    worker("a", "working", task, said("port 4711"), done("port 4711"));
+    const write = { type: "tool_use", id: "1", name: "write", input: { path: "b.txt", content: "" } };
+    const wrote = { type: "tool_result", id: "1", name: "write", output: "ok", isError: false };
+    worker("b", "working", task, said("I begin", write), wrote, { type: "user", content: "hurry", steer: true, by: "user" });
+    worker("c", "done", task, said("c is ready"), done("c is ready"));
+
+    const { swarm } = setup("", { dir });
+    assert.deepEqual(
+      swarm.list().map((w) => w.state),
+      ["done", "stopped", "done"],
+    );
+    const lead = [
+      { type: "notice", source: "swarm", content: 'Worker c finished (1 turn). Its last message:\n<report from="c">\nc is ready\n</report>' },
+    ];
+    const [head, a, b, c] = swarm.earlier(lead).split("\n\n");
+    assert.match(head, /None of them is running now/);
+    assert.equal(a, 'Worker a has finished. Its last message:\n<report from="a">\nport 4711\n</report>');
+    assert.match(
+      b,
+      /^Worker b was stopped before it finished\. With write and edit it had changed b\.txt;.*\n.*user told it.*\n.*\nhurry\n<\/report>\n.*\n<report from="b">\nI begin\n/,
+    );
+    assert.equal(c, "Worker c has finished; you had its report.");
+  });
+
   test("a worker whose process dies is reported with its error, and not started again after three times", async () => {
     const { swarm, ctx } = setup(`process.stderr.write("no such model"); process.exit(1)`);
     swarm.start("w", "go", undefined, ctx);

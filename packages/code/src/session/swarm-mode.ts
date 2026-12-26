@@ -42,7 +42,9 @@ export class SwarmMode {
     this.news = false;
     if (!tell) return undefined;
     this.said = this.swarm !== undefined;
-    return this.said ? SWARM_NOTICE : SWARM_OFF;
+    if (!this.swarm) return SWARM_OFF;
+    const earlier = this.swarm.earlier(log);
+    return earlier ? `${SWARM_NOTICE}\n\n${earlier}` : SWARM_NOTICE;
   }
 
   /** Stop the workers and remove a temporary folder; one that can't be removed stays. Then off() or leave(). */
