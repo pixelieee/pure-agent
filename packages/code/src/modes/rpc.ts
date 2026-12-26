@@ -2,27 +2,44 @@
 //   In (one JSON object per line):
 //     {"type":"prompt","content":"..."}   start a task (while busy: same as steer)
 //     {"type":"steer","content":"..."}    add a message at the next turn boundary
-//     {"type":"approve","id":"toolu_…","allow":true}
+//     {"type":"approve","id":"toolu_…","allow":true}   ("always":true remembers it; with a "req", the state is its reply)
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
-//     {"type":"interrupt"}  {"type":"reset"}
-//   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, and {"type":"error","message"}.
-import readline from "node:readline/promises";
-import { emit, type ModeContext } from "./context.js";
+//     {"type":"interrupt"}
+//     state, set, models, sessions, open, rename, name, reset, providers, setup, aside,
+//     steer_worker, stop_worker, settings, save_settings: requests with one reply each (rpc-requests.ts)
+//   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
+//   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, and {"type":"error","message"}.
+import type { ContentBlock } from "@pure-agent/ai";
+import type { Content } from "@pure-agent/core";
+import { blocksOf } from "../common/blocks.js";
+import { emit, type ModeContext, needsSetup } from "./context.js";
+import { readLines } from "../common/json-lines.js";
 import { jsonOutput } from "./json.js";
+import { LateMessages } from "./late-messages.js";
+import { taskIn } from "./permission-mode.js";
+import { contentOf } from "./rpc-content.js";
+import type { RpcMessage } from "./rpc-message.js";
+import { requestOf, stateOf } from "./rpc-requests.js";
 import { runTask } from "./task.js";
 
 const CLOSED = "The client closed its input.";
+/** How long the replies that wait for the network may still take once the input is closed and the session has ended. */
+const LATE_REPLIES_MS = 3000;
 
 export async function runRpc(ctx: ModeContext): Promise<never> {
-  const { session } = ctx;
-  /** Approval requests still waiting for an answer, and whether the client closed its input. */
-  const pendingApprovals = new Set<string>();
+  const { approvals, session } = ctx;
   /** Questions (ask_user) still waiting for an answer. */
   const pendingQuestions = new Set<string>();
+  /** The client closed its input. */
   let inputClosed = false;
+  /** Messages answered before the task gets them (see late-messages.ts): sent to it, and not taken yet. */
+  let unread: ContentBlock[][] = [];
+  /** The client interrupted the running task: it takes no more messages. */
+  let stopping = false;
   ctx.askUser = () => (inputClosed ? { dismissed: true, reason: CLOSED } : "client");
-  ctx.approve = () => {
-    if (!inputClosed) return "ask";
+  ctx.approve = (call, tool, _signal, opts) => {
+    const decision = approvals.gate(tool.permission, call, opts?.ask);
+    if (decision !== "ask" || !inputClosed) return decision;
     // Nobody can approve any more: deny, and end the run instead of letting the model retry.
     ctx.current?.send({ type: "interrupt" });
     return false;
@@ -31,25 +48,70 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
   const out = {
     ...json,
     event: (env: Parameters<typeof json.event>[0]) => {
+      const e = env.event;
+      if (e.type === "approval_request") {
+        const always = approvals.always(e);
+        // One that is refused because its id is taken is not shown: the client's answer is for the other.
+        if (!approvals.waits(e.id)) emit({ ...env, event: { ...e, ...(always ? { always: always.text } : {}) } });
+        approvals.ask(e);
+        return;
+      }
       json.event(env);
-      if (env.event.type === "approval_request") pendingApprovals.add(env.event.id);
-      if (env.event.type === "question_request") pendingQuestions.add(env.event.id);
+      if (e.type === "user" && e.steer) unread = unread.filter((m) => m !== e.content);
+      if (e.type === "approval") approvals.drop(e.id);
+      if (e.type === "question_request") pendingQuestions.add(e.id);
     },
   };
 
   session.declareDirect(); // so `ready` lists the direct MCP tools the first prompt will have
+  const none = needsSetup(ctx);
   emit({
     type: "ready",
-    provider: session.providerName,
-    model: session.model,
+    provider: none ? null : session.providerName,
+    model: none ? null : session.model,
+    ...(none ? { needsSetup: true } : {}),
+    effort: session.effortUsed,
+    session: session.id,
     cwd: session.agent.executor.cwd,
     tools: session.agent.tools.map((t) => t.name),
   });
-  const lines = readline.createInterface({ input: process.stdin, terminal: false });
-  let running: Promise<unknown> | null = null;
-  for await (const line of lines) {
+  // The client is gone: stop the task and end the input, so the session is saved. Unhandled, the error would exit at once.
+  process.stdout.on("error", () => {
+    ctx.current?.send({ type: "interrupt" });
+    process.stdin.destroy();
+  });
+  let running: Promise<void> | null = null;
+  const begin = (task: Content): void => {
+    stopping = false;
+    const mine = runTask(ctx, task, out).then((end) => {
+      approvals.clear();
+      if (running === mine) running = null;
+      const rest = unread.flat();
+      unread = [];
+      if (end.stop === "interrupted") late.drop();
+      else if (rest.length) give(rest);
+    });
+    running = mine;
+  };
+  /** Give a message to the task, or start one with it when the task has ended meanwhile. */
+  const give = (message: ContentBlock[]): boolean => {
+    if (stopping && running) return false;
+    if (running) {
+      // A task that is about to end may take no more: what is left unread then starts the next one.
+      unread.push(message);
+      ctx.current?.send({ type: "steer", content: message });
+      return true;
+    }
+    if (inputClosed) return false;
+    begin(taskIn(approvals.mode, message));
+    return true;
+  };
+  const late = new LateMessages(give);
+  /** The requests whose reply waits for the network. */
+  let slow: Promise<unknown> = Promise.resolve();
+  for await (const line of readLines(process.stdin)) {
     if (!line.trim()) continue;
-    let msg: { type?: unknown; content?: unknown; id?: unknown; allow?: unknown; reason?: unknown; answers?: unknown };
+    let msg: RpcMessage;
     try {
       msg = JSON.parse(line);
     } catch {
@@ -60,27 +122,50 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
       emit({ type: "error", message: "expected a JSON object" });
       continue;
     }
+    const { req } = msg;
+    if (req !== undefined && typeof req !== "string" && typeof req !== "number") {
+      emit({ type: "error", message: '"req" must be a string or a number' });
+      continue;
+    }
+    const reply = (line: object) => emit(req === undefined ? line : { ...line, req });
+    const error = (message: string) => reply({ type: "error", message });
+    const request = requestOf(msg.type);
+    if (request) {
+      const answered = (async () => request.run(ctx, msg, late))().then(
+        (line) => line && reply(line),
+        (err: Error) => error(err.message),
+      );
+      if (request.slow) slow = Promise.all([slow, answered]);
+      else await answered;
+      continue;
+    }
     const current = ctx.current;
     if (msg.type === "prompt" || msg.type === "steer") {
-      if (typeof msg.content !== "string" || !msg.content.trim()) {
-        emit({ type: "error", message: `${msg.type} needs a non-empty string "content"` });
+      let content: Content;
+      try {
+        const { text, images } = contentOf(msg);
+        content = images.length ? blocksOf(text, images) : text;
+      } catch (err) {
+        error((err as Error).message);
         continue;
       }
-      const content = msg.content;
       if (current) current.send({ type: "steer", content });
-      else if (msg.type === "prompt") running = runTask(ctx, content, out).finally(() => (running = null));
-      else emit({ type: "error", message: "nothing is running" });
+      else if (msg.type === "prompt" && needsSetup(ctx)) error("no provider is set up");
+      else if (msg.type === "prompt") begin(taskIn(approvals.mode, content));
+      else error("nothing is running");
     } else if (msg.type === "approve") {
-      if (typeof msg.id !== "string") emit({ type: "error", message: 'approve needs a string "id"' });
-      else if (!current) emit({ type: "error", message: "nothing is running" });
+      if (typeof msg.id !== "string") error('approve needs a string "id"');
+      else if (!current) error("nothing is running");
       // Build the input field by field: only a literal true approves.
       else {
-        pendingApprovals.delete(msg.id);
-        current.send({ type: "approve", id: msg.id, allow: msg.allow === true, ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}) });
+        const allow = msg.allow === true;
+        const always = allow && msg.always === true;
+        approvals.answer(msg.id, { allow, always, ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}) });
+        if (always && req !== undefined) reply(stateOf(ctx)); // the mode may have changed: "always" for an edit is accept-edits
       }
     } else if (msg.type === "answer") {
-      if (typeof msg.id !== "string") emit({ type: "error", message: 'answer needs a string "id"' });
-      else if (!current) emit({ type: "error", message: "nothing is running" });
+      if (typeof msg.id !== "string") error('answer needs a string "id"');
+      else if (!current) error("nothing is running");
       // The core checks the answers' shape: anything but one list of strings per question is a dismissal.
       else {
         pendingQuestions.delete(msg.id);
@@ -92,24 +177,26 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
         });
       }
     } else if (msg.type === "interrupt") {
-      if (current) current.send({ type: "interrupt" });
-      else emit({ type: "error", message: "nothing is running" });
-    } else if (msg.type === "reset") {
-      if (current) emit({ type: "error", message: "busy" });
-      // A new conversation in a new saved session: SessionEnd runs, and the one before stays as it was.
-      else await session.reset();
+      late.drop();
+      if (current) {
+        stopping = true;
+        current.send({ type: "interrupt" });
+      } else error("nothing is running");
     } else {
-      emit({ type: "error", message: `unknown type: ${String(msg.type)}` });
+      error(`unknown type: ${String(msg.type)}`);
     }
   }
   // Input closed. Approvals can no longer come: deny the pending ones and any later ones, so the
   // run finishes on its own (work that needs no approval still completes) and the session is saved.
   inputClosed = true;
-  for (const id of pendingApprovals) ctx.current?.send({ type: "approve", id, allow: false, reason: CLOSED });
+  // A swarm's worker works for its lead: with the lead gone, or done with it, it stops.
+  if (ctx.opt.worker) ctx.current?.send({ type: "interrupt" });
+  approvals.denyAll(CLOSED);
   for (const id of pendingQuestions) ctx.current?.send({ type: "answer", id, reason: CLOSED });
-  pendingApprovals.clear();
   pendingQuestions.clear();
   await running;
   await ctx.session.end("exit");
+  // A one-shot client (`echo ... | pure --rpc`) still reads; a model endpoint that never answers must not hold the exit.
+  await Promise.race([slow, new Promise((done) => setTimeout(done, LATE_REPLIES_MS))]);
   process.exit(0);
 }

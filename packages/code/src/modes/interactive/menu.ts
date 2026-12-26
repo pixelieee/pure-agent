@@ -20,7 +20,7 @@ export interface Menu {
 }
 
 /** Rows of commands shown; more are counted on one extra row. Every command fits today. */
-const MAX = 16;
+const MAX = 20;
 
 /** Colors for a command and its description; identity functions draw it plain. */
 export interface MenuStyle {

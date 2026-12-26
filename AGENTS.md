@@ -14,7 +14,9 @@ Node 20 or later. Run everything from the repository root.
 | Build and run every test | `npm test` |
 | One test file (after a build) | `node --test packages/core/test/core.test.mjs` |
 | One test by name | `node --test --test-name-pattern="Shift\+Enter" packages/tui/test/editor.test.mjs` |
+| Run pure on a real model (about a minute; uses your provider and key) | `npm run test:live` |
 | Check the dependency rule | `node scripts/check-deps.mjs` |
+| Check for leftovers | `node scripts/check-leftovers.mjs` |
 | Check action and image pins | `node scripts/check-pins.mjs` |
 | Run Pure Code from source | `node packages/code/dist/main.js` |
 
@@ -36,6 +38,20 @@ code                ← core, ai, tui, mcp
   which provider a user picked. `tui` knows nothing about agents or models.
 - Only `code` reads `process.argv`, the user's settings files or the terminal.
 - `scripts/check-deps.mjs` enforces this in CI, reading the table in ARCHITECTURE.md.
+
+## Nothing left behind
+
+- **A replacement deletes what it replaces**, in the same pull request: code, tests, docs, and options that never shipped.
+  Git keeps the old version.
+- **No compatibility code for what never shipped.** Change the format and delete the old one.
+- **"Never shipped" means not in the latest `v*` tag**, whatever `main` has. Look from the repository root:
+  `git tag -l "v*" --sort=-v:refname` (no tag listed: `git fetch --tags` first), then `git grep -e "<name>" <tag>`.
+  Search for the flag, setting, file or format the code handles, not for the code's own name: newer code that reads or
+  guards against what a released version wrote has users too, and stays.
+- **Docs describe what is, not what was.** Rewrite the page; no second version beside it. History goes in the changelog.
+- **Look before you add.** Search the package for a helper that already does it.
+- `scripts/check-leftovers.mjs` enforces part of this in CI: unreached files, unused exports, files over 600 lines, dead links
+  and names in the docs. `agent.ts` and `app.ts` were longer when the limit came: their numbers in the script may only go down.
 
 ## Code style
 
@@ -65,11 +81,19 @@ code                ← core, ai, tui, mcp
 
 - `node:test`, one test file per module: `packages/<pkg>/test/<module>.test.mjs`. Tests that span packages
   live in the root `test/`.
-- **Hermetic.** No network, no real model, no API keys, no dependence on the user's home directory. Use fake
-  providers, temporary directories (`PURE_HOME` pointed at one), and `@xterm/headless` for screens.
+- **Two kinds of proof.** A scripted model shows that the code is right; only a real one shows that the feature
+  works. A change to what the model sees or does (prompts, tools, the loop, providers, sub-agents, swarm mode) needs
+  a real run before it merges: `npm run test:live`, or `pure` on a task that uses the change. Say in the pull
+  request what ran, on which model, and what came out. The one exception: CONTRIBUTING.md, when the provider is down.
+- **Scripted tests are for what a real run can't show on demand**: error paths, races, limits, permissions, parsing,
+  exact output, regressions. Don't script a model's answers to show that a model would give them.
+- **`npm test` is hermetic.** No network, no real model, no API keys, no dependence on the user's home directory: it
+  runs on every push, forks included. Use temporary directories (`PURE_HOME` pointed at one) and `@xterm/headless`
+  for screens.
 - **No sleeps and no retries.** A flaky test is a bug: find the cause, or delete the test and say why.
 - **Regression tests cite the issue**: `test("... (#123)", ...)`.
-- New behaviour comes with a test that fails without it.
+- New behaviour, and a bug fix, comes with a scripted test that fails without it, for what the code alone decides. The
+  real run comes on top of that; neither stands in for the other.
 
 ## Git
 

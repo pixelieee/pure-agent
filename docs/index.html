@@ -104,7 +104,7 @@ console.log(result);</code></pre>
       <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/permissions-and-security.md">Asks first</a></dt>
       <dd>Every edit and command waits for a yes. <code>--allow write</code> and <code>--allow exec</code> lift that; writes to <code>.git</code>, editor and hook config always ask.</dd>
       <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/providers-and-models.md">Providers</a></dt>
-      <dd>Anthropic, OpenAI, and any OpenAI-compatible host. <code>/model</code> switches mid-session.</dd>
+      <dd>Any endpoint that speaks OpenAI Chat Completions, OpenAI Responses or Anthropic Messages. <code>/model</code> switches mid-session.</dd>
       <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/sessions.md">Sessions</a></dt>
       <dd>Each conversation is an append-only JSONL file. <code>pure -c</code> continues the latest; <code>--resume</code> picks one.</dd>
       <dt><a href="https://github.com/pixelieee/pure-agent/blob/main/packages/code/docs/instructions.md">Instructions and skills</a></dt>

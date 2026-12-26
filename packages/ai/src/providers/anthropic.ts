@@ -5,6 +5,7 @@ import { overflowOf } from "./errors.js";
 import { fitEffort, type ContentBlock, type Message, type ModelMessage } from "../types.js";
 import { ANTHROPIC_EFFORTS } from "../models/anthropic.js";
 import { isForeign } from "./common.js";
+import { redactValue } from "./redact.js";
 
 export interface AnthropicProviderOptions {
   /** Default: `new Anthropic()`, which reads ANTHROPIC_API_KEY and friends. */
@@ -30,6 +31,29 @@ function withoutForeignThinking(messages: Message[]): Message[] {
   });
 }
 
+/** Mid-stream Anthropic SSE error types that are transient (their pre-stream HTTP equivalents are 529 and 500). */
+const TRANSIENT_STREAM_ERRORS = new Set(["overloaded_error", "api_error"]);
+/** Cause codes that indicate a timed-out stream read (capped at timeout retries in @pure-agent/core). */
+const STREAM_TIMEOUT_CODES = new Set(["UND_ERR_BODY_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "ETIMEDOUT"]);
+
+function apiErrorType(err: InstanceType<typeof Anthropic.APIError>): string | undefined {
+  const nested = (err.error as { error?: { type?: unknown } } | undefined)?.error?.type;
+  if (typeof nested === "string") return nested;
+  const direct = (err as { type?: unknown }).type;
+  return typeof direct === "string" ? direct : undefined;
+}
+
+function isStreamTimeout(err: unknown): boolean {
+  if (err instanceof Anthropic.APIConnectionTimeoutError) return true;
+  let cur: unknown = err;
+  for (let i = 0; i < 8 && cur && typeof cur === "object"; i++) {
+    const code = (cur as { code?: unknown }).code;
+    if (typeof code === "string" && STREAM_TIMEOUT_CODES.has(code)) return true;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 export class AnthropicProvider implements Provider {
   readonly name = "anthropic";
   readonly client: Anthropic;
@@ -38,12 +62,21 @@ export class AnthropicProvider implements Provider {
   constructor(options: AnthropicProviderOptions = {}) {
     this.client = options.client ?? new Anthropic();
     this.compat = options.compat === true;
+    // The SDK prints stream data that it can't parse. A logger of the caller's own is theirs.
+    if (this.client.logger === console) {
+      const print =
+        (level: "error" | "warn" | "info" | "debug") =>
+        (...args: unknown[]) =>
+          console[level](...(this.redact(args) as unknown[]));
+      this.client.logger = { error: print("error"), warn: print("warn"), info: print("info"), debug: print("debug") };
+    }
   }
 
   async sample(req: ModelRequest, { signal, emit }: SampleContext): Promise<ModelMessage> {
     let started = false;
+    let stream: ReturnType<Anthropic["beta"]["messages"]["stream"]> | undefined;
     try {
-      const stream = this.client.beta.messages.stream(this.body(req), { signal });
+      stream = this.client.beta.messages.stream(this.body(req), { signal });
       for await (const ev of stream) {
         started = true;
         if (ev.type !== "content_block_delta") continue;
@@ -52,17 +85,44 @@ export class AnthropicProvider implements Provider {
       }
       return (await stream.finalMessage()) as unknown as ModelMessage;
     } catch (err) {
-      // API errors and failures before the stream starts (credentials, config) are final.
-      // A failure mid-stream is usually a streamed tool input that could not be parsed: retry the turn.
-      if (started && !(err instanceof Anthropic.APIError)) Object.assign(err as object, { retryable: true });
+      // If the socket broke after `message_stop` already completed the response, return that message instead of re-sending.
+      if (!signal.aborted && err instanceof Anthropic.APIConnectionError) {
+        const completed = stream?.receivedMessages?.at(-1);
+        if (completed) return completed as unknown as ModelMessage;
+      }
       // A request too large for the window is typed, so the agent can compact and retry.
       if (err instanceof Anthropic.APIError) {
-        const type = (err.error as { error?: { type?: unknown } } | undefined)?.error?.type;
-        const overflow = overflowOf(this.name, err.status, err.message, typeof type === "string" ? type : undefined, { strict413: true });
-        if (overflow) throw Object.assign(overflow, { cause: err });
+        const type = apiErrorType(err);
+        const overflow = overflowOf(this.name, err.status, err.message, type, { strict413: true });
+        if (overflow) throw this.redact(Object.assign(overflow, { cause: err }));
+      }
+      this.redact(err);
+      // Failures before the stream connects (credentials, config, HTTP errors) are final.
+      // Once connected (HTTP 200), a dropped connection, empty/truncated stream, parse error or
+      // transient mid-stream SSE error (`overloaded_error` / `api_error`) retries the turn.
+      const connected = started || stream?.response !== undefined;
+      if (connected && !signal.aborted && !(err instanceof Anthropic.APIUserAbortError) && err && typeof err === "object") {
+        const type = err instanceof Anthropic.APIError ? apiErrorType(err) : undefined;
+        const streamFailure =
+          !(err instanceof Anthropic.APIError) ||
+          err instanceof Anthropic.APIConnectionError ||
+          (err.status === undefined && type !== undefined && TRANSIENT_STREAM_ERRORS.has(type));
+        if (streamFailure) {
+          const patch = isStreamTimeout(err) ? { retryable: true, code: "STREAM_STALLED" } : { retryable: true };
+          try {
+            Object.assign(err, patch);
+          } catch {
+            // Leave a frozen or non-extensible error intact rather than masking it with a TypeError.
+          }
+        }
       }
       throw err;
     }
+  }
+
+  /** The endpoint's error text may quote the key or token it was sent. Errors are changed in place. */
+  private redact(value: unknown): unknown {
+    return redactValue(value, [this.client.apiKey, this.client.authToken]);
   }
 
   /** The request body. Field order is kept stable: it is part of the prompt-cache prefix. */
@@ -99,6 +159,15 @@ export class AnthropicProvider implements Provider {
   }
 
   async listModels(signal?: AbortSignal): Promise<ModelInfo[]> {
+    try {
+      return await this.list(signal);
+    } catch (err) {
+      this.redact(err);
+      throw err;
+    }
+  }
+
+  private async list(signal?: AbortSignal): Promise<ModelInfo[]> {
     const out: ModelInfo[] = [];
     for await (const m of this.client.models.list({ limit: 100 }, { signal })) {
       if (m.lifecycle === "retired") continue;

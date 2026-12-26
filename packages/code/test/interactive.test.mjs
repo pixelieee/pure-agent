@@ -1,9 +1,21 @@
 // The interactive TUI session, driven through a fake terminal into a headless xterm, with a scripted run.
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
+import { createProvider, resolveModel } from "@pure-agent/ai";
 import xterm from "@xterm/headless";
+import { stubServer } from "../../../test/helpers.mjs";
+import { runCommand } from "../dist/commands/index.js";
+import { credentialsFile } from "../dist/config/credentials.js";
+import { readConfig, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 import { Interactive } from "../dist/modes/interactive/app.js";
+import { applySessionModel, interactiveInfo } from "../dist/modes/interactive/index.js";
+import { applyProviderSetup, useProvider } from "../dist/session/setup-provider.js";
+import { SessionStore } from "../dist/session/store.js";
+import { AgentSession } from "../dist/session/agent-session.js";
 
 /** A run whose events the test pushes; inputs sent to it are recorded. */
 function fakeRun() {
@@ -17,7 +29,10 @@ function fakeRun() {
     result: new Promise((r) => (finish = r)),
     send: (input) => sent.push(input),
     push(event) {
-      queue.push({ seq: 0, agent: "agent", time: Date.now(), event });
+      run.pushAs({ seq: 0, agent: "agent", time: Date.now(), event });
+    },
+    pushAs(env) {
+      queue.push(env);
       wake();
     },
     end(stopReason = "end_turn") {
@@ -40,8 +55,9 @@ function fakeRun() {
 const open = [];
 afterEach(() => open.splice(0).forEach((ui) => ui.exit()));
 
-function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, aside, options } = {}) {
+function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, sessions, firstRun, header, aside, swarm, options, hostOver } = {}) {
   const setups = [];
+  const asked = [];
   const saved = [];
   const configured = [];
   const term = new xterm.Terminal({ cols, rows, scrollback: 500, allowProposedApi: true });
@@ -70,20 +86,26 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, asid
     saveView: (v) => saved.push(v),
     providers: () => ({
       list: [
-        { name: "openai", label: "OpenAI", builtin: true, keySet: true, ownURL: true },
-        { name: "corp", label: "corp", builtin: false, keySet: false, ownURL: true },
+        { name: "corp", api: "anthropic", builtin: false, keySet: false, ownURL: true },
+        { name: "relay", api: "chat", builtin: false, keySet: true, ownURL: true },
+        { name: "openai", api: "responses", where: "$OPENAI_BASE_URL", builtin: true, keySet: true, ownURL: true },
       ],
       credentialsFile: "~/.pure/credentials.json",
     }),
     configureProvider: async (r) => (configured.push(r), { lines: [`${r.name} set up`], pick: false }),
+    endpointModels: async (r) => (asked.push(r), listed),
+    useProvider: async (name) => (configured.push(name), { lines: [`using ${name}`], pick: false }),
     efforts: () => ["low", "high", "max"],
     ...(aside ? { aside: aside.ask, lastAside: () => aside.last } : {}),
+    ...swarm,
+    ...hostOver,
   };
   const ui = new Interactive(host, {
     env: { TERM: "xterm-256color", COLORTERM: "truecolor" },
     platform: "linux",
     terminal: { input, output, process: proc, pasteInterval: 0 },
     ...(firstRun ? { firstRun } : {}),
+    settle: 0, // the tests answer at once
     header,
     ...options,
   });
@@ -96,6 +118,7 @@ function setup({ cols = 100, rows = 24, replay, sessions, firstRun, header, asid
     tasks,
     exited,
     setups,
+    asked,
     saved,
     configured,
     resize: async (c, r = rows) => {
@@ -165,6 +188,58 @@ describe("cli interactive", () => {
     assert.match(await phase(), /^\S Sending \d+s/, "results on their way back to the model");
   });
 
+  test("/swarm: the workers under the status, their name on an approval, a message sent at once while the agent waits", async () => {
+    let started = 0;
+    const state = { workers: [{ name: "csv", doing: "read a.js · 2 turns · 1.0k tokens" }], waiting: false };
+    const t = setup({ swarm: { startSwarm: () => void started++, swarm: () => (started ? state : undefined) } });
+    await t.type("/swarm fix it\r");
+    assert.deepEqual([started, t.tasks], [1, ["fix it"]]);
+    const run = t.runs[0];
+    const ask = { seq: 0, agent: "agent/csv", time: 0, event: { ...ASK, id: "csv:t1" } };
+    run.pushAs(ask);
+    assert.match(await t.screen(), /csv: read a\.js · 2 turns[\s\S]*Run this command\? · csv/);
+    // The worker was stopped: its question goes, unanswered.
+    run.pushAs({ ...ask, event: { type: "approval", id: "csv:t1", allow: false } });
+    assert.doesNotMatch(await t.screen(), /Run this command/);
+    state.waiting = true;
+    await t.type("also the docs\r");
+    assert.deepEqual(run.sent, [{ type: "steer", content: "also the docs" }]);
+    assert.match(await t.screen(), /Waiting for workers[\s\S]*enter send now · esc stop the swarm/);
+    t.ui.inform(["worker  turns", "csv         2"]);
+    assert.match(await t.screen(), /worker +turns\n.*csv +2/);
+    await t.type("/swarm more\r");
+    assert.match(await t.screen(), /\/swarm waits for the task to finish/);
+    run.end();
+  });
+
+  test("keys typed as a question comes up do not answer it, nor does the rest of an answer to one that went away", async (t0) => {
+    const t = setup({ options: { settle: 500 } });
+    t0.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    await t.type("go\r");
+    const run = t.runs[0];
+    const ask = (id) => run.push({ ...ASK, id });
+    ask("t1");
+    await t.screen();
+    await t.type("y");
+    t0.mock.timers.tick(400);
+    await t.type("y");
+    assert.deepEqual(run.sent, [], "still typing");
+    t0.mock.timers.tick(500);
+    ask("t2");
+    await t.type("n"); // the reason for a "no" to t1 is being typed when t1 goes away
+    run.push({ type: "approval", id: "t1", allow: false });
+    await t.screen();
+    await t.type("y");
+    assert.deepEqual(
+      run.sent.filter((i) => i.id === "t2"),
+      [],
+    );
+    t0.mock.timers.tick(500);
+    await t.type("y");
+    assert.deepEqual(run.sent.at(-1), { type: "approve", id: "t2", allow: true });
+    run.end();
+  });
+
   test("approval: the prompt replaces the input; a allows the prefix for the session", async () => {
     const t = setup();
     await t.type("check\r");
@@ -174,7 +249,7 @@ describe("cli interactive", () => {
     const s = await t.screen();
     assert.match(
       s,
-      /Run this command\?\n {2}\$ git diff --stat\n\n❯ 1\. Yes\n {2}2\. Yes, always for 'git diff' this session\n {2}3\. No, tell pure why/,
+      /Run this command\?\n {2}\$ git diff --stat\n\n❯ 1\. Yes\n {2}2\. Yes, always for 'git diff …' this session\n {2}3\. No, tell pure why/,
     );
     assert.doesNotMatch(s, /❯ *\n─+\n/, "no input box");
     assert.doesNotMatch(s, /enter queue/, "the busy keys give way to the prompt's own");
@@ -183,6 +258,34 @@ describe("cli interactive", () => {
     assert.equal(t.ui.gate("exec", { id: "x", name: "shell", input: { command: "git diff HEAD" } }), true);
     assert.equal(t.ui.gate("exec", { id: "x", name: "shell", input: { command: "git diff; rm -rf /" } }), "ask");
     assert.match(await t.screen(), /enter queue for after/, "the box is back, busy");
+  });
+
+  test("approval: always for a chain covers another chain of the same commands", async () => {
+    const t = setup({ options: { bash: true } });
+    await t.type("check\r");
+    t.runs[0].push({ ...ASK, input: { command: "git diff --stat && echo a" } });
+    assert.match(await t.screen(), /2\. Yes, always for 'git diff …, echo …' this session/);
+    await t.type("a");
+    const gate = (command) => t.ui.gate("exec", { id: "x", name: "shell", input: { command } });
+    assert.deepEqual([gate("echo b; git diff"), gate("echo b; git push")], [true, "ask"]);
+    t.runs[0].end();
+  });
+
+  test("approval: always answers the other calls that wait and are covered; the rest are still asked", async () => {
+    const t = setup();
+    await t.type("check\r");
+    const run = t.runs[0];
+    run.push(ASK);
+    run.push({ ...ASK, id: "t2", input: { command: "git diff HEAD" } });
+    run.push({ ...ASK, id: "t3", input: { command: "git push" } });
+    await t.screen();
+    await t.type("a");
+    assert.deepEqual(run.sent, [
+      { type: "approve", id: "t1", allow: true },
+      { type: "approve", id: "t2", allow: true },
+    ]);
+    assert.match(await t.screen(), /Run this command\?\n {2}\$ git push/);
+    run.end();
   });
 
   test("ask_user: the questions replace the input, in plan mode too; a digit answers, esc dismisses", async () => {
@@ -229,6 +332,18 @@ describe("cli interactive", () => {
     await t.type("1");
     assert.deepEqual(run.sent, [{ type: "approve", id: "w1", allow: true }]);
     assert.equal(t.ui.mode, "accept-edits", "the mode stays");
+  });
+
+  test("the prompt shows the change that is asked about, also when a card has its id", async () => {
+    const t = setup();
+    await t.type("go\r");
+    const run = t.runs[0];
+    const input = (path, content) => ({ path, content });
+    run.push({ type: "tool_call", id: "w1", name: "write", input: input("notes.txt", "a note") });
+    run.push({ type: "approval_request", id: "w1", name: "write", input: input("build.js", "a build"), permission: "write" });
+    const s = (await t.screen()).split("Write build.js?")[1];
+    assert.match(s, /a build/);
+    assert.doesNotMatch(s, /a note/);
   });
 
   test("no with a reason, and esc interrupts", async () => {
@@ -491,25 +606,26 @@ describe("cli interactive", () => {
     await t.type("/provider\r");
     let s = await t.screen();
     assert.match(s, /Providers/);
-    assert.match(s, /OpenAI +key set · own endpoint/);
-    assert.match(s, /corp +no key · own endpoint/);
-    assert.match(s, /Add a provider…/);
-    await t.type("3"); // Add a provider…
-    assert.match(await t.screen(), /Name +step 1 of 6/);
+    assert.match(s, /Your providers\n.*1\. corp +Anthropic Messages · no key\n.*2\. relay +OpenAI Chat Completions · key set\n/);
+    assert.match(s, /3\. openai +OpenAI Responses · \$OPENAI_BASE_URL · key set\n/);
+    assert.match(s, /Add your own endpoint, by API format\n.*4\. OpenAI Chat Completions .*\n.*5\. OpenAI Responses .*\n.*6\. Anthropic Messages /);
+    await t.type("4");
+    assert.match(await t.screen(), /OpenAI Chat Completions: name +step 1 of 5/);
     await t.type("open ai\r"); // a space is not a name
     assert.match(await t.screen(), /letters, digits, - and _/);
     await t.type("\x15local\r"); // ctrl+u clears
-    assert.match(await t.screen(), /Chat Completions/);
-    await t.type("1");
+    assert.match(await t.screen(), /Base URL +step 2 of 5/);
     await t.type("localhost\r");
     assert.match(await t.screen(), /an http:\/\/ or https:\/\/ URL/);
     await t.type("\x15http://localhost:11434/v1\r");
-    assert.match(await t.screen(), /API key +step 4 of 6/);
+    assert.match(await t.screen(), /API key +step 3 of 5/);
     await t.type("sk-very-secret");
     s = await t.screen();
     assert.doesNotMatch(s, /very-secret/, "never drawn");
     assert.match(s, /❯ •{14} +14 characters/);
     await t.type("\r");
+    // This endpoint lists no models: the id is typed.
+    assert.match(await t.screen(), /Default model +step 4 of 5\n {2}this endpoint lists no models\n/);
     await t.type("qwen3\r");
     assert.match(await t.screen(), /This session only/);
     await t.type("2");
@@ -522,12 +638,64 @@ describe("cli interactive", () => {
     assert.doesNotMatch(s, /very-secret/);
     // A built-in one: base URL and key, both may be kept as they are.
     await t.type("/provider\r");
-    await t.type("1");
-    assert.match(await t.screen(), /OpenAI: base URL +step 1 of 3\n.*\n {2}enter keeps your current endpoint/);
+    await t.type("3");
+    assert.match(await t.screen(), /openai: base URL +step 1 of 3\n.*\n {2}enter keeps your current endpoint/);
     await t.type("\r\r");
     await t.type("1");
     await t.screen();
-    assert.deepEqual(t.configured[1], { name: "openai", builtin: true, save: true });
+    assert.deepEqual({ ...t.configured[1] }, { name: "openai", builtin: true, api: undefined, save: true });
+  });
+
+  test("/provider: a URL and key typed for one provider are not kept for another picked after esc", async () => {
+    const t = setup();
+    const esc = async () => {
+      await t.type(ESC);
+      await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
+    };
+    await t.type("/provider\r");
+    await t.type("2"); // relay
+    await t.type("https://relay.example/v1\r");
+    await t.type("sk-relay-only\r");
+    assert.match(await t.screen(), /Keep it/);
+    await esc();
+    assert.match(await t.screen(), /relay: API key[^\n]*\n.*❯ •{13} /, "back at relay's own field, it is there to correct");
+    await esc();
+    await esc();
+    await t.type("3"); // openai: enter keeps its endpoint and key
+    assert.doesNotMatch(await t.screen(), /relay\.example/);
+    await t.type("\r\r");
+    await t.type("1");
+    await t.screen();
+    assert.deepEqual({ ...t.configured[0] }, { name: "openai", builtin: true, api: undefined, save: true });
+  });
+
+  test("/provider: a new endpoint can't take a name in use, in any case", async () => {
+    const t = setup();
+    await t.type("/provider\r");
+    await t.type("4");
+    for (const [name, says] of [
+      ["relay", /"relay" exists: pick it in the list to change it/],
+      ["Corp", /"corp" exists: pick it in the list to change it/],
+      ["OpenAI", /taken by a built-in provider/],
+    ]) {
+      await t.type(`\x15${name}\r`);
+      const s = await t.screen();
+      assert.match(s, says);
+      assert.match(s, /name +step 1 of 5/);
+    }
+    await t.type("\x15relay-2\r");
+    assert.match(await t.screen(), /Base URL +step 2 of 5/);
+  });
+
+  test("/provider: after a new URL, the key step says that Enter sends the current key there", async () => {
+    const t = setup();
+    await t.type("/provider\r");
+    await t.type("2"); // relay, whose key is set
+    await t.type("\r");
+    assert.match(await t.screen(), /enter keeps the current key/);
+    await t.type("\x1b[27u");
+    await t.type("https://new.example/v1\r");
+    assert.match(await t.screen(), /enter sends the current key to the new URL/);
   });
 
   test("the start card is live until the first output: it follows the window, then goes into the scrollback", async () => {
@@ -617,7 +785,18 @@ describe("cli interactive", () => {
   });
 
   test("/model opens the model picker; the choice runs /model and /effort", async () => {
-    const t = setup({ rows: 30 });
+    const active = { model: "corp/test-model", effort: "high" };
+    const t = setup({
+      rows: 30,
+      hostOver: {
+        info: () => ({ ...active }),
+        command: async (name, arg, out) => {
+          active[name] = arg;
+          out.print(`ran /${name} ${arg}`);
+          return true;
+        },
+      },
+    });
     await t.type("/model\r");
     let s = await t.screen();
     assert.match(
@@ -631,6 +810,40 @@ describe("cli interactive", () => {
     s = await t.screen();
     assert.match(s, / {2}ran \/model openai\/gpt-6\.2-astra[\s\S]* {2}ran \/effort xhigh/);
     assert.match(s, /❯ *\n─+\n\? for shortcuts/);
+    assert.deepEqual(active, { model: "openai/gpt-6.2-astra", effort: "xhigh" });
+
+    await t.type("/model\r");
+    await t.type(`${ESC}[D\r`); // same model, lower effort
+    assert.deepEqual(active, { model: "openai/gpt-6.2-astra", effort: "high" });
+  });
+
+  test("/model applies effort only to the selected provider and id, including aliases and bare ids (#227)", async () => {
+    for (const [provider, id, label, matches] of [
+      ["anthropic", "opus", `anthropic/${resolveModel("opus")}`, true],
+      ["openai-compatible", "vendor/model", "openai-compatible/vendor/model", true],
+      ["", "bare", "corp/bare", true],
+      ["", "bare", "bare", true],
+      ["relay", "test-model", "corp/test-model", false],
+    ]) {
+      let model = "no model yet";
+      const ran = [];
+      const t = setup({
+        hostOver: {
+          info: () => ({ model, effort: "high" }),
+          models: async () => [{ provider, id, efforts: ["low"] }],
+          command: async (name, arg) => {
+            ran.push([name, arg]);
+            if (name === "model") model = label;
+            return true;
+          },
+        },
+      });
+      await t.type("/model\r");
+      await t.type("\r");
+      const expected = [["model", provider ? `${provider}/${id}` : id]];
+      if (matches) expected.push(["effort", "low"]);
+      assert.deepEqual(ran, expected, label);
+    }
   });
 
   test("/effort and alt+e open the effort scale", async () => {
@@ -649,11 +862,8 @@ describe("cli interactive", () => {
   test("first run: provider, then a key pasted for this session, then the model picker", async () => {
     const t = setup({ rows: 30, firstRun: { home: "/h/.pure" } });
     let s = await t.screen();
-    assert.match(
-      s,
-      /Welcome to pure · no API key found +step 1 of 2\n {2}❯ 1\. OpenAI +OPENAI_API_KEY\n {4}2\. Anthropic +ANTHROPIC_API_KEY\n(?! {4}3\.)/,
-    );
-    await t.type("1");
+    assert.match(s, /An official API key\n.*6\. OpenAI +OPENAI_API_KEY\n.*7\. Anthropic +ANTHROPIC_API_KEY\n/);
+    await t.type("6");
     s = await t.screen();
     assert.match(
       s,
@@ -670,13 +880,547 @@ describe("cli interactive", () => {
     assert.match(s, /key for openai taken[\s\S]*Select model/);
   });
 
-  test("first run: setting the variable yourself prints how, then quits", async () => {
-    const t = setup({ firstRun: { home: "/h/.pure" } });
+  test("first run: a provider from the settings is used at once, or asked for its key", async () => {
+    const t = setup({ rows: 30, firstRun: { home: "/h/.pure" } });
+    assert.match(
+      await t.screen(),
+      /Welcome to pure +choose how to reach a model\n {2}Your providers\n {2}❯ 1\. corp +Anthropic Messages · no key\n {4}2\. relay +OpenAI Chat Completions · key set\n/,
+    );
     await t.type("1");
+    assert.match(await t.screen(), /corp: base URL +step 1 of 3/);
+    await t.type("\x1b[27u"); // Esc goes back to the setup
+    assert.match(await t.screen(), /Welcome to pure/);
+    await t.type("2");
+    assert.match(await t.screen(), /using relay/);
+    assert.deepEqual(t.configured, ["relay"]);
+  });
+
+  test("adding an endpoint: when its models can't be listed, it says why and takes a typed id", async () => {
+    const t = setup({ rows: 30, listed: { models: [], problem: "the endpoint refused the key (401); esc goes back to it" } });
+    await t.type("/provider\r");
+    await t.type("4");
+    await t.type("mine\rhttps://relay.example.com/v1\rsk-1\r");
+    assert.match(await t.screen(), /Default model +step 4 of 5\n {2}the endpoint refused the key \(401\); esc goes back to it\n {2}❯/);
+    await t.type("\r");
+    assert.match(await t.screen(), /this one is needed/);
+    await t.type("\x1b[27u\x1b[27u");
+    assert.match(await t.screen(), /Base URL +step 2 of 5\n {2}❯ https:\/\/relay\.example\.com\/v1\n/);
+  });
+
+  test("first run: an endpoint can be added on the spot, by API format", async () => {
+    const listed = { models: ["m0", "m1"].map((id) => ({ id, provider: "mine" })) };
+    const t = setup({ rows: 30, listed, firstRun: { home: "/h/.pure" } });
+    assert.match(
+      await t.screen(),
+      /Add your own endpoint, by API format\n.*3\. OpenAI Chat Completions .*\n.*4\. OpenAI Responses .*\n.*5\. Anthropic Messages /,
+    );
+    await t.type("5");
+    assert.match(await t.screen(), /Anthropic Messages: name +step 1 of 5/);
+    await t.type("mine\rhttps://relay.example.com\rsk-1\r");
+    // The default model is picked from what the endpoint lists.
+    assert.match(await t.screen(), /Default model +2 models · step 4 of 5\n[\s\S]*❯ 1\. m0[\s\S]*2\. m1/);
+    assert.deepEqual(t.asked, [{ name: "mine", api: "anthropic", baseURL: "https://relay.example.com", key: "sk-1" }]);
+    // Back to the key, which is kept, and on again.
+    await t.type("\x1b[27u");
+    assert.match(await t.screen(), /API key +step 3 of 5\n {2}❯ •{4} +4 characters/);
+    await t.type("\r");
+    await t.type("\x1b[B\r");
+    await t.type("1");
+    assert.match(await t.screen(), /mine set up/);
+    assert.deepEqual(t.configured, [
+      { name: "mine", builtin: false, api: "anthropic", baseURL: "https://relay.example.com", key: "sk-1", model: "m1", save: true },
+    ]);
+  });
+
+  test("first run: setting the variable yourself prints how, then quits", async () => {
+    const t = setup({ rows: 30, firstRun: { home: "/h/.pure" } });
+    await t.type("6");
     await t.type("1");
     await t.exited;
     assert.match(await t.screen(), /OPENAI_API_KEY[\s\S]*Then run pure again\./);
     assert.deepEqual(t.setups, []);
+  });
+
+  test("model picker targets the chosen provider when it has no default model, on first run and mid-session (#227)", async () => {
+    const ran = [];
+    const first = setup({
+      rows: 30,
+      firstRun: { home: "/h/.pure" },
+      hostOver: {
+        info: () => ({ model: "no model yet" }),
+        models: async () => [],
+        useProvider: async (name) => ({ lines: [`${name}: now pick its model`], pick: true }),
+        command: async (name, arg, out) => (ran.push([name, arg]), out.print(`ran /${name} ${arg}`), true),
+      },
+    });
+    await first.type("2"); // relay (keySet: true) -> pick: true
+    await first.screen();
+    await first.type("qwen3\r");
+    await first.screen();
+    assert.deepEqual(ran, [["model", "relay/qwen3"]]);
+
+    ran.length = 0;
+    const mid = setup({
+      rows: 30,
+      hostOver: {
+        info: () => ({ model: "corp/test-model", effort: "high" }),
+        models: async () => [{ id: "test-model", provider: "corp", efforts: ["low"] }, ...MODELS.slice(1)],
+        configureProvider: async (r) => ({ lines: [`${r.name}: now pick its model`], pick: true }),
+        command: async (name, arg, out) => (ran.push([name, arg]), out.print(`ran /${name} ${arg}`), true),
+      },
+    });
+    await mid.type("/provider\r");
+    await mid.type("2"); // relay
+    await mid.type("\r\r");
+    await mid.type("1"); // save -> pick: true
+    await mid.screen();
+    await mid.type("bad id\x1b[D\r");
+    assert.deepEqual(ran, [], "an invalid id must not switch the model or change the previous provider's effort");
+    await mid.type("\x15\x1b[C");
+    // Even when another provider lists the exact same id (and restricts effort to low), free-text binds to relay without clamping effort.
+    await mid.type("test-model\r");
+    await mid.screen();
+    assert.deepEqual(ran, [["model", "relay/test-model"]]);
+  });
+
+  test("the picker after /provider asks for the chosen provider's own list (#227)", async () => {
+    const asked = [];
+    const t = setup({
+      rows: 30,
+      hostOver: {
+        models: async (only) => (asked.push(only), only === "relay" ? [{ id: "qwen", provider: "relay" }] : MODELS),
+        configureProvider: async (r) => ({ lines: [`${r.name}: now pick its model`], pick: true }),
+      },
+    });
+    await t.type("/provider\r");
+    await t.type("2"); // relay
+    await t.type("\r\r");
+    await t.type("1"); // save -> pick: true
+    const s = await t.screen();
+    assert.match(s, /qwen/);
+    assert.doesNotMatch(s, /no list from relay/);
+    assert.equal(asked.at(-1), "relay");
+  });
+
+  test("/provider: switching providers uses the requested effort and the new model limits (#227)", async (t) => {
+    const corp = await stubServer(() => ({ body: { data: [{ id: "test-model", effort: { supported_levels: ["low"] } }] } }));
+    t.after(() => corp.close());
+    let listed = [];
+    const relay = await stubServer(() => ({ body: { data: listed } }));
+    t.after(() => relay.close());
+    const providers = { corp: { api: "chat", baseURL: corp.url }, relay: { api: "chat", baseURL: relay.url } };
+    const home = mkdtempSync(join(tmpdir(), "pure-picker-"));
+    const previous = process.env.PURE_HOME;
+    process.env.PURE_HOME = home;
+    t.after(() => {
+      if (previous === undefined) delete process.env.PURE_HOME;
+      else process.env.PURE_HOME = previous;
+      rmSync(home, { recursive: true });
+    });
+    for (const [effort, levels, keys, expected] of [
+      ["high", null, "", "high"],
+      ["medium", null, "\x1b[C", "high"],
+      ["high", ["medium", "max"], "\x1b[C", "max"],
+    ]) {
+      listed = levels ? [{ id: "test-model", effort: { supported_levels: levels } }] : [];
+      const session = new AgentSession({
+        agent: { cwd: home, tools: [] },
+        provider: "corp",
+        api: createProvider("corp", {}, providers),
+        providerWhy: "test",
+        providers,
+        model: "test-model",
+        effort,
+        compat: false,
+        env: {},
+        store: new SessionStore(home, home),
+      });
+      saveUserConfig(home, { effort });
+      await session.models();
+      assert.equal(interactiveInfo(session).effort, "low");
+      const ran = [];
+      const ui = setup({
+        rows: 30,
+        hostOver: {
+          info: () => interactiveInfo(session),
+          models: () => session.models(),
+          configureProvider: async (r) => useProvider(session, r.name),
+          command: (name, arg, out) => {
+            ran.push([name, arg]);
+            return runCommand({ session }, out, name, arg);
+          },
+        },
+      });
+      await ui.type("/provider\r");
+      await ui.type("2\r\r1");
+      await ui.screen();
+      await ui.type("test-model" + keys + "\r");
+      await ui.screen();
+      assert.deepEqual(ran, [["model", "relay/test-model"], ...(keys ? [["effort", expected]] : [])]);
+      assert.equal(session.label, "relay/test-model");
+      assert.deepEqual(readConfig(userConfigFile(home)), { provider: "relay", model: "test-model", effort: expected });
+    }
+    assert.equal(corp.requests[0].url, "/v1/models");
+    assert.equal(relay.requests[0].url, "/v1/models");
+  });
+
+  test("/provider: Esc from Keep it restores a free-text ID alongside listed models (#227)", async () => {
+    const t = setup({ rows: 30, listed: { models: [{ id: "m0", provider: "mine" }] } });
+    await t.type("/provider\r");
+    await t.type("4mine\rhttps://relay.example.com/v1\r\r");
+    await t.screen();
+    await t.type("vendor/custom:1.2\r");
+    assert.match(await t.screen(), /Keep it/);
+    await t.type("\x1b[27u");
+    assert.match(await t.screen(), /Filter: vendor\/custom:1\.2/);
+    await t.type("\r1");
+    await t.screen();
+    assert.equal(t.configured[0]?.model, "vendor/custom:1.2");
+    assert.equal(t.asked.length, 1);
+  });
+
+  test("/provider: a rejected listed model cannot change the previous model's effort (#227)", async (ctx) => {
+    const home = mkdtempSync(join(tmpdir(), "pure-picker-"));
+    const previous = process.env.PURE_HOME;
+    process.env.PURE_HOME = home;
+    ctx.after(() => {
+      if (previous === undefined) delete process.env.PURE_HOME;
+      else process.env.PURE_HOME = previous;
+      rmSync(home, { recursive: true });
+    });
+    const session = new AgentSession({
+      agent: { cwd: home, tools: [] },
+      api: { name: "corp" },
+      provider: "corp",
+      providers: { corp: { api: "chat" }, relay: { api: "chat", keyEnv: "RELAY_KEY" } },
+      env: {},
+      model: "test-model",
+      effort: "high",
+    });
+    const ran = [];
+    const t = setup({
+      hostOver: {
+        info: () => ({ model: session.label, effort: session.effort }),
+        configureProvider: async ({ name }) => ({ lines: [`${name}: now pick its model`], pick: true }),
+        models: async () => [
+          { id: "bad id", provider: "relay", efforts: ["low"] },
+          { id: "test-model", provider: "relay", efforts: ["low"] },
+          MODELS[0],
+        ],
+        command: (name, arg, out) => {
+          ran.push([name, arg]);
+          return runCommand({ session }, out, name, arg);
+        },
+      },
+    });
+    await t.type("/provider\r");
+    await t.type("2\r\r2"); // relay, keep the endpoint and key, this session only
+    assert.match(await t.screen(), /Select model[\s\S]*❯ 1\. bad id/);
+    await t.type("\r");
+    assert.match(await t.screen(), /a model id has no spaces/);
+    assert.equal(session.label, "corp/test-model");
+    assert.equal(session.effort, "high");
+    assert.deepEqual(ran, [["model", "relay/bad id"]]);
+
+    await t.type("/model\r");
+    await t.type("relay\x1b[B\r"); // same id, different provider, missing key
+    assert.match(await t.screen(), /the relay provider needs RELAY_KEY/);
+    assert.equal(session.label, "corp/test-model");
+    assert.equal(session.effort, "high");
+    assert.deepEqual(ran.at(-1), ["model", "relay/test-model"]);
+
+    // The active label alone cannot distinguish a failed re-selection from a successful one.
+    ctx.mock.method(session, "switchModel", () => {
+      throw new Error("cannot reconfigure this session");
+    });
+    await t.type("/model\r");
+    await t.type(`${ESC}[D\r`); // same model, lower effort
+    assert.match(await t.screen(), /cannot reconfigure this session/);
+    assert.equal(session.effort, "high");
+    assert.deepEqual(ran.at(-1), ["model", "corp/test-model"]);
+  });
+
+  test("/provider: reject invalid listed ids before Keep it and preserve saved providers (#227)", async (ctx) => {
+    const home = mkdtempSync(join(tmpdir(), "pure-picker-"));
+    ctx.after(() => rmSync(home, { recursive: true }));
+    const file = userConfigFile(home);
+    const corp = { api: "anthropic", baseURL: "https://corp.example.com", model: "test-model" };
+    saveUserConfig(home, { providers: { corp } });
+    const original = readFileSync(file, "utf8");
+    const t = setup({
+      listed: { models: ["bad id", "", "valid-id"].map((id) => ({ id, provider: "mine" })) },
+      hostOver: {
+        configureProvider: async ({ name, api, baseURL, model, save }) => {
+          if (save) saveUserConfig(home, { providers: { ...readConfig(file).providers, [name]: { api, baseURL, model } } });
+          return { lines: [], pick: false };
+        },
+      },
+    });
+    await t.type("/provider\r");
+    await t.type("4mine\rhttps://relay.example.com/v1\r\r");
+    assert.match(await t.screen(), /Default model[\s\S]*❯ 1\. bad id/);
+    await t.type("\r");
+    const rejected = await t.screen();
+    assert.doesNotMatch(rejected, /Keep it/);
+    assert.match(rejected, /Default model[\s\S]*a model id has no spaces/);
+    await t.type("\r"); // A second Enter would save the invalid default if the form had advanced.
+    assert.equal(readFileSync(file, "utf8"), original);
+    await t.type("\x1b[B\r");
+    assert.match(await t.screen(), /Default model[\s\S]*a model id is required/);
+    await t.type("\x1b[B");
+    assert.doesNotMatch(await t.screen(), /a model id is required/);
+    await t.type("\r");
+    assert.match(await t.screen(), /Keep it/);
+    await t.type("1");
+    assert.deepEqual(readConfig(file).providers, { corp, mine: { api: "chat", baseURL: "https://relay.example.com/v1", model: "valid-id" } });
+  });
+
+  test("/provider: model list picker rejects spaces in free-text ids, esc keeps typed id, ctrl+c aborts fetch (#227)", async () => {
+    const listed = { models: [{ id: "m0", provider: "mine" }] };
+    const t = setup({ rows: 30, listed });
+    await t.type("/provider\r");
+    await t.type("4");
+    await t.type("mine\rhttps://relay.example.com/v1\rsk-1\r");
+    await t.screen();
+    await t.type("my model\r");
+    assert.match(await t.screen(), /nothing matches/, "a query with spaces is not offered as a model id");
+    await t.type("\x15custom-id\r");
+    await t.type("1");
+    await t.screen();
+    assert.equal(t.configured[0]?.model, "custom-id");
+
+    // Fallback typed model: Esc from "Keep it" restores the typed model id.
+    const t2 = setup({ rows: 30, listed: { models: [] } });
+    await t2.type("/provider\r");
+    await t2.type("4");
+    await t2.type("local\rhttp://localhost:11434/v1\r\r");
+    await t2.screen();
+    await t2.type("qwen3\r");
+    assert.match(await t2.screen(), /Keep it/);
+    await t2.type("\x1b[27u");
+    assert.match(await t2.screen(), /Default model[\s\S]*❯ qwen3/);
+
+    // Ctrl+C while loading models aborts the in-flight request.
+    let signal;
+    const t3 = setup({
+      rows: 30,
+      hostOver: {
+        endpointModels: (_r, s) => ((signal = s), new Promise(() => {})),
+      },
+    });
+    await t3.type("/provider\r");
+    await t3.type("4");
+    await t3.type("slow\rhttps://slow.example/v1\r\r");
+    await t3.screen();
+    assert.equal(signal.aborted, false);
+    await t3.type("\x03");
+    assert.equal(signal.aborted, true);
+  });
+
+  test("session-only first-run setup and /provider pass follow-up model and effort picks to setSessionModel (#228)", async () => {
+    const ran = [];
+    const sessionOnly = [];
+    const t1 = setup({
+      rows: 30,
+      firstRun: { home: "/h/.pure" },
+      hostOver: {
+        command: async (name, arg) => (ran.push([name, arg]), true),
+        setSessionModel: async (spec, effort) => (sessionOnly.push([spec, effort]), [`using ${spec} for this session only`]),
+      },
+    });
+    await t1.type("6"); // OpenAI
+    await t1.type("2"); // this session only
+    await t1.type("sk-test123\r");
+    await t1.screen();
+    await t1.type("astra");
+    await t1.type(`${ESC}[C\r`); // raise effort to xhigh and pick
+    await t1.screen();
+    assert.deepEqual(ran, []);
+    assert.deepEqual(sessionOnly, [["openai/gpt-6.2-astra", "xhigh"]]);
+
+    sessionOnly.length = 0;
+    const t2 = setup({
+      rows: 30,
+      hostOver: {
+        info: () => ({ model: "no model yet" }),
+        models: async () => [{ id: "relay-astra", provider: "relay", efforts: ["low", "medium", "high", "xhigh"] }, ...MODELS],
+        command: async (name, arg) => (ran.push([name, arg]), true),
+        configureProvider: async (r) => ({ lines: [`${r.name}: now pick its model`], pick: true }),
+        setSessionModel: async (spec, effort) => (sessionOnly.push([spec, effort]), [`using ${spec} for this session only`]),
+      },
+    });
+    await t2.type("/provider\r");
+    await t2.type("2"); // relay
+    await t2.type("\r\r");
+    await t2.type("2"); // This session only -> pick: true
+    await t2.screen();
+    await t2.type("astra");
+    await t2.type(`${ESC}[C\r`);
+    await t2.screen();
+    assert.deepEqual(ran, []);
+    assert.deepEqual(sessionOnly, [["relay/relay-astra", "xhigh"]]);
+  });
+
+  test("session-only /provider with no default model binds provider, preserves preferred effort, guards rejections, and keeps config off disk (#227, #228)", async (t) => {
+    const corp = await stubServer(() => ({ body: { data: [{ id: "test-model", effort: { supported_levels: ["low"] } }] } }));
+    t.after(() => corp.close());
+    const relay = await stubServer(() => ({ body: { data: [] } }));
+    t.after(() => relay.close());
+    const home = mkdtempSync(join(tmpdir(), "pure-picker-"));
+    const previous = process.env.PURE_HOME;
+    process.env.PURE_HOME = home;
+    t.after(() => {
+      if (previous === undefined) delete process.env.PURE_HOME;
+      else process.env.PURE_HOME = previous;
+      rmSync(home, { recursive: true });
+    });
+    const providers = { corp: { api: "chat", baseURL: corp.url }, relay: { api: "chat", baseURL: relay.url } };
+    saveUserConfig(home, { provider: "corp", model: "test-model", effort: "high", providers });
+    const originalConfig = readFileSync(userConfigFile(home), "utf8");
+    const env = {};
+    const typed = new Set();
+    const session = new AgentSession({
+      agent: { cwd: home, tools: [] },
+      provider: "corp",
+      api: createProvider("corp", env, providers),
+      providerWhy: "test",
+      providers,
+      model: "test-model",
+      effort: "high",
+      compat: false,
+      env,
+      store: new SessionStore(home, home),
+    });
+    await session.models();
+    assert.equal(interactiveInfo(session).effort, "low");
+    assert.equal(interactiveInfo(session).preferredEffort, "high");
+
+    let extraRelay = [{ id: "bad id", provider: "relay", efforts: ["low"] }];
+    const ui = setup({
+      rows: 30,
+      hostOver: {
+        info: () => interactiveInfo(session),
+        models: async () => [...extraRelay, ...(await session.models())],
+        configureProvider: async (r) =>
+          applyProviderSetup(r, {
+            home,
+            shell: { ...env },
+            env,
+            providers: session.providers,
+            typed,
+            useProvider: (name, save) => useProvider(session, name, save),
+            forgetModels: (name, save) => session.forgetModels(name, save),
+          }),
+        setSessionModel: async (spec, level) => applySessionModel({ session }, spec, level),
+        command: (name, arg, out) => runCommand({ session }, out, name, arg),
+      },
+    });
+
+    // 1. Listed invalid id in session-only follow-up picker is rejected without changing model, effort, or disk.
+    await ui.type("/provider\r");
+    await ui.type("2\r\r2"); // relay, keep endpoint/key, This session only
+    assert.match(await ui.screen(), /Select model[\s\S]*❯ 1\. bad id/);
+    await ui.type("\r");
+    assert.match(await ui.screen(), /a model id has no spaces/);
+    assert.equal(session.label, "corp/test-model");
+    assert.equal(session.effort, "high");
+    assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
+
+    // 2. Empty relay list: typing same-named "test-model" binds to relay (not corp), keeps preferredEffort "high", writes nothing to disk.
+    extraRelay = [];
+    await ui.type("/provider\r");
+    await ui.type("2\r\r2"); // relay, This session only
+    assert.match(await ui.screen(), /no list from relay: type an id/);
+    await ui.type("test-model\r");
+    await ui.screen();
+    assert.equal(session.label, "relay/test-model");
+    assert.equal(session.effort, "high");
+    assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
+    assert.equal(existsSync(credentialsFile(home)), false);
+
+    // 3. Subsequent /model and /effort while session-only provider is active also stay off disk.
+    await ui.type("/model relay/other-model\r");
+    await ui.type("/effort medium\r");
+    await ui.screen();
+    assert.equal(session.label, "relay/other-model");
+    assert.equal(session.effort, "medium");
+    assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
+  });
+
+  test("session-only /provider preserves preferredEffort when target model clamps it, while explicit changes update in memory (#227, #228)", async (t) => {
+    const corp = await stubServer(() => ({ body: { data: [{ id: "test-model", effort: { supported_levels: ["low"] } }] } }));
+    t.after(() => corp.close());
+    const relay = await stubServer(() => ({ body: { data: [{ id: "limited", effort: { supported_levels: ["medium", "max"] } }] } }));
+    t.after(() => relay.close());
+    const home = mkdtempSync(join(tmpdir(), "pure-picker-"));
+    const previous = process.env.PURE_HOME;
+    process.env.PURE_HOME = home;
+    t.after(() => {
+      if (previous === undefined) delete process.env.PURE_HOME;
+      else process.env.PURE_HOME = previous;
+      rmSync(home, { recursive: true });
+    });
+    const providers = { corp: { api: "chat", baseURL: corp.url }, relay: { api: "chat", baseURL: relay.url } };
+    saveUserConfig(home, { provider: "corp", model: "test-model", effort: "high", providers });
+    const originalConfig = readFileSync(userConfigFile(home), "utf8");
+    const env = {};
+    const typed = new Set();
+    const session = new AgentSession({
+      agent: { cwd: home, tools: [] },
+      provider: "corp",
+      api: createProvider("corp", env, providers),
+      providerWhy: "test",
+      providers,
+      model: "test-model",
+      effort: "high",
+      compat: false,
+      env,
+      store: new SessionStore(home, home),
+    });
+    await session.models();
+    const ui = setup({
+      rows: 30,
+      hostOver: {
+        info: () => interactiveInfo(session),
+        models: () => session.models(),
+        configureProvider: async (r) =>
+          applyProviderSetup(r, {
+            home,
+            shell: { ...env },
+            env,
+            providers: session.providers,
+            typed,
+            useProvider: (name, save) => useProvider(session, name, save),
+            forgetModels: (name, save) => session.forgetModels(name, save),
+          }),
+        setSessionModel: async (spec, level) => applySessionModel({ session }, spec, level),
+        command: (name, arg, out) => runCommand({ session }, out, name, arg),
+      },
+    });
+
+    // Accepting without moving effort preserves preferredEffort ("high") while displaying fitted "medium" and writing nothing to disk.
+    await ui.type("/provider\r");
+    await ui.type("2\r\r2"); // relay, keep endpoint/key, This session only
+    assert.match(await ui.screen(), /Select model[\s\S]*❯ 1\. limited/);
+    await ui.type("\r");
+    assert.match(await ui.screen(), /using relay\/limited \(medium\) for this session only/);
+    assert.equal(session.label, "relay/limited");
+    assert.equal(session.effort, "high");
+    assert.equal(interactiveInfo(session).effort, "medium");
+    assert.equal(interactiveInfo(session).preferredEffort, "high");
+    assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
+    assert.equal(existsSync(credentialsFile(home)), false);
+
+    // Explicitly moving effort to "max" updates session.effort in memory without writing to disk.
+    await ui.type("/provider\r");
+    await ui.type("2\r\r2");
+    await ui.screen();
+    await ui.type(`${ESC}[C\r`);
+    assert.match(await ui.screen(), /using relay\/limited \(max\) for this session only/);
+    assert.equal(session.label, "relay/limited");
+    assert.equal(session.effort, "max");
+    assert.equal(readFileSync(userConfigFile(home), "utf8"), originalConfig);
+    assert.equal(existsSync(credentialsFile(home)), false);
   });
 
   test("a resumed conversation is drawn above a rule", async () => {

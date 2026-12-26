@@ -68,8 +68,8 @@ export function baseURL(env: Env = process.env): string | undefined {
 }
 
 /**
- * Where credentials would come from, in the SDK's order: ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, then the
- * profile `ant auth login` writes (<config dir>/configs/<profile>.json, chosen by ANTHROPIC_PROFILE or
+ * Where credentials would come from, in the SDK's order: ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, a header in
+ * ANTHROPIC_CUSTOM_HEADERS, then the profile `ant auth login` writes (<config dir>/configs/<profile>.json, chosen by ANTHROPIC_PROFILE or
  * active_config; the config dir is ANTHROPIC_CONFIG_DIR, %APPDATA%\Anthropic or ~/.config/anthropic) or
  * federation variables. null: none. The profile is located with the SDK's own loader; its token file is
  * not read.
@@ -77,6 +77,8 @@ export function baseURL(env: Env = process.env): string | undefined {
 export async function credentialSource(env: Env = process.env): Promise<string | null> {
   if (env.ANTHROPIC_API_KEY) return "ANTHROPIC_API_KEY";
   if (env.ANTHROPIC_AUTH_TOKEN) return "ANTHROPIC_AUTH_TOKEN";
+  // A gateway's own header: the SDK sends these with every request, one "name: value" a line.
+  if (/^[ \t]*(authorization|x-api-key)[ \t]*:[ \t]*\S/im.test(env.ANTHROPIC_CUSTOM_HEADERS ?? "")) return "ANTHROPIC_CUSTOM_HEADERS";
   try {
     return (await loadConfig()) ? "ant profile" : null;
   } catch {

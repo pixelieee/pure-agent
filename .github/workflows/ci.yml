@@ -35,7 +35,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci --ignore-scripts
-      # Biome lint and format, the TypeScript build, and the dependency rule (ARCHITECTURE.md).
+      # Biome lint and format, the TypeScript build, the dependency rule (ARCHITECTURE.md), and leftovers (AGENTS.md).
       - name: npm run check
         run: npm run check
       - run: npm test

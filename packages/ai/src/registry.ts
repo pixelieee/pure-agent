@@ -4,6 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { Provider } from "./provider.js";
 import { AnthropicProvider } from "./providers/anthropic.js";
 import { ChatProvider } from "./providers/chat.js";
+import { NO_KEY } from "./providers/redact.js";
 import { ResponsesProvider } from "./providers/responses.js";
 
 export type Env = Record<string, string | undefined>;
@@ -56,7 +57,7 @@ export function createProvider(name: ProviderName, env: Env, providers?: CustomP
     if (spec.keyEnv && !apiKey) throw new Error(`the ${name} provider needs ${spec.keyEnv}`);
     if (spec.api === "anthropic")
       // A third-party Messages endpoint: standard fields only (compatible mode).
-      return new AnthropicProvider({ client: new Anthropic({ baseURL: spec.baseURL, apiKey: apiKey ?? "none" }), compat: true });
+      return new AnthropicProvider({ client: new Anthropic({ baseURL: spec.baseURL, apiKey: apiKey ?? NO_KEY }), compat: true });
     if (spec.api === "responses") return new ResponsesProvider({ name, baseURL: spec.baseURL, apiKey });
     return new ChatProvider({ name, baseURL: spec.baseURL, apiKey });
   }
@@ -71,6 +72,18 @@ export function createProvider(name: ProviderName, env: Env, providers?: CustomP
       return new ChatProvider({ baseURL: env.OPENAI_BASE_URL, apiKey: env.OPENAI_API_KEY });
   }
   throw new Error(`unknown provider "${name}"`);
+}
+
+/** The API formats a provider can speak, by name. */
+export const API_NAMES: Record<CustomProvider["api"], string> = {
+  chat: "OpenAI Chat Completions",
+  responses: "OpenAI Responses",
+  anthropic: "Anthropic Messages",
+};
+
+/** The API format a provider speaks: a custom one's `api`, or the built-in one's own. */
+export function apiOf(name: ProviderName, providers?: CustomProviders): CustomProvider["api"] {
+  return custom(name, providers)?.api ?? (name === "anthropic" ? "anthropic" : name === "openai" ? "responses" : "chat");
 }
 
 /** Whether a provider's key is there (a custom one without `keyEnv` needs none). */

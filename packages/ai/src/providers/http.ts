@@ -3,10 +3,11 @@
 // connection after a fixed 10 s, and a cold TLS connection through a proxy or VPN can take longer than that.
 import http from "node:http";
 import https from "node:https";
-import { Readable } from "node:stream";
+import { Readable, type Duplex } from "node:stream";
 import tls from "node:tls";
 import type { SampleContext } from "../provider.js";
-import { ProviderError, overflowOf } from "./errors.js";
+import { ContextOverflowError, ProviderError, overflowOf } from "./errors.js";
+import { redactKey } from "./redact.js";
 
 export interface HttpOptions {
   /** Provider name, used in errors (never the URL, which may be private). */
@@ -14,7 +15,10 @@ export interface HttpOptions {
   baseURL: string;
   apiKey?: string;
   headers?: Record<string, string>;
-  /** Retries after a failed connect, 408, 409, 429 or 5xx, before anything streamed. Default 3. */
+  /**
+   * Retries of one request, before anything streamed. Default 10 after a dropped connection, 3 after a 408, 409, 429
+   * or 5xx or a failed connect, 10 in all. After no answer it is 2 at most.
+   */
   maxRetries?: number;
   /** First backoff step; doubles each retry, capped at 8 s, with jitter. Default 500 ms. */
   retryBaseMs?: number;
@@ -68,6 +72,11 @@ export function useEnvProxy(env: NodeJS.ProcessEnv = process.env): boolean {
   return (proxyOn = true);
 }
 
+/** Request options, with a callback that gets the connection opened for the request while it is still being set up. */
+interface RequestOptions extends https.RequestOptions {
+  onConnecting?: (socket: Duplex) => void;
+}
+
 /** Keep-alive agents, one per protocol, so a warm connection serves the next request. */
 const agents = new Map<string, http.Agent>();
 function agentFor(protocol: string): http.Agent {
@@ -76,6 +85,13 @@ function agentFor(protocol: string): http.Agent {
     // proxyEnv: Node's own proxy support for agents (Node 22.21+ and 24.5+); ignored before that.
     const options = { keepAlive: true, ...(proxyOn ? { proxyEnv: process.env } : {}) };
     agent = protocol === "http:" ? new http.Agent(options) : new https.Agent(options);
+    // Through a proxy, Node hands a request its socket only once the tunnel and TLS are up. Pass it on at once.
+    const connect = agent.createConnection.bind(agent);
+    agent.createConnection = (options, callback) => {
+      const socket = connect(options, callback);
+      if (socket) (options as RequestOptions).onConnecting?.(socket);
+      return socket;
+    };
     agents.set(protocol, agent);
   }
   return agent;
@@ -85,6 +101,9 @@ function agentFor(protocol: string): http.Agent {
  * One request, as a fetch Response. The connect timeout covers TCP, a proxy tunnel and TLS. The answer timeout
  * covers the wait for the response headers once the request is sent: a connection that died on the way (often
  * one kept alive through a proxy) would otherwise leave the request waiting for ever.
+ *
+ * An interrupt or a timeout rejects at once. While a proxy tunnel is being set up the request has no socket yet,
+ * and req.destroy() then reports nothing until the tunnel is up, which may be never; so give up on it here.
  */
 function request(
   url: URL,
@@ -94,10 +113,19 @@ function request(
   answerTimeoutMs: number,
 ): Promise<Response> {
   return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
     const lib = url.protocol === "http:" ? http : https;
     let answer: ReturnType<typeof setTimeout> | undefined;
-    const req = lib.request(url, { method: init.method, headers: init.headers, agent: agentFor(url.protocol), signal }, (res) => {
-      clearTimeout(answer);
+    let connecting: Duplex | undefined;
+    const options: RequestOptions = {
+      method: init.method,
+      headers: init.headers,
+      agent: agentFor(url.protocol),
+      signal,
+      onConnecting: (socket) => (connecting = socket),
+    };
+    const req = lib.request(url, options, (res) => {
+      settled();
       const headers = new Headers();
       for (const [k, v] of Object.entries(res.headers)) for (const x of Array.isArray(v) ? v : v === undefined ? [] : [v]) headers.append(k, x);
       const empty = res.statusCode === 204 || res.statusCode === 205 || res.statusCode === 304;
@@ -110,23 +138,37 @@ function request(
         }),
       );
     });
-    const timer = setTimeout(() => req.destroy(Object.assign(new Error("connect timeout"), { code: "CONNECT_TIMEOUT" })), connectTimeoutMs);
+    const giveUp = (err: unknown) => {
+      req.destroy(err as Error);
+      if (req.socket) return; // the request reports the error itself
+      connecting?.destroy();
+      settled();
+      reject(err);
+    };
+    const onAbort = () => giveUp(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => giveUp(Object.assign(new Error("connect timeout"), { code: "CONNECT_TIMEOUT" })), connectTimeoutMs);
+    const settled = () => {
+      clearTimeout(timer);
+      clearTimeout(answer);
+      signal.removeEventListener("abort", onAbort);
+    };
     req.on("socket", (socket) => {
       const ready = socket instanceof tls.TLSSocket ? "secureConnect" : "connect";
       // A reused keep-alive socket is ready already.
       if (!socket.connecting && (ready === "connect" || (socket as tls.TLSSocket).authorized !== undefined)) clearTimeout(timer);
       else socket.once(ready, () => clearTimeout(timer));
     });
-    req.on("error", (err) => (clearTimeout(timer), clearTimeout(answer), reject(err)));
-    req.on("close", () => (clearTimeout(timer), clearTimeout(answer)));
+    req.on("error", (err) => (settled(), reject(err)));
+    req.on("close", settled);
     req.end(init.body);
     const seconds = Math.round(answerTimeoutMs / 1000);
-    answer = setTimeout(
-      () => req.destroy(Object.assign(new Error(`no answer (nothing for ${seconds} s)`), { code: "ANSWER_TIMEOUT" })),
-      answerTimeoutMs,
-    );
+    answer = setTimeout(() => giveUp(Object.assign(new Error(`no answer (nothing for ${seconds} s)`), { code: "ANSWER_TIMEOUT" })), answerTimeoutMs);
   });
 }
+
+/** The options for a model list. Someone is waiting for it, so a dropped connection is not retried for as long as a turn's. */
+export const forList = (opts: HttpOptions): HttpOptions => ({ ...opts, maxRetries: opts.maxRetries ?? RETRIES.other });
 
 /** Warm-ups in flight, by origin: a request waits for one rather than opening a second cold connection. */
 const warming = new Map<string, Promise<void>>();
@@ -174,38 +216,103 @@ function retryAfter(res: Response): number | undefined {
   return Number.isNaN(at) ? undefined : Math.max(0, at - Date.now());
 }
 
+/** Read an error response body with a per-chunk idle timeout, cancelling the body if it stalls or `signal` aborts. */
+async function readErrorText(res: Response, idleMs: number, signal: AbortSignal): Promise<string> {
+  if (!res.body) return "";
+  if (signal.aborted) {
+    res.body.cancel().catch(() => {});
+    throw signal.reason;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => reader.cancel().catch(() => {});
+  const onTimeout = () => {
+    timedOut = true;
+    stop();
+  };
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    for (;;) {
+      timer = setTimeout(onTimeout, idleMs);
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } finally {
+        clearTimeout(timer);
+      }
+      if (chunk.done) break;
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    if (!timedOut && !signal.aborted) text += decoder.decode();
+  } catch {
+    // A broken or cancelled error body falls back to whatever arrived (or the HTTP status text).
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+    reader.cancel().catch(() => {});
+  }
+  if (signal.aborted) throw signal.reason;
+  return text;
+}
+
+/** A field of an endpoint's error as text: hosts also send numbers, and objects. */
+const asText = (v: unknown): string | undefined =>
+  v === undefined || v === null ? undefined : typeof v === "string" ? v : typeof v === "object" ? JSON.stringify(v) : String(v);
+
+/**
+ * The error for an endpoint's own error text, which may quote the key: an overflow of the context window, or another
+ * failure. `message` and `code` are as the endpoint sent them, of any type. `max`: how many characters to show. The key
+ * is taken out before that cut, which could leave a piece of it.
+ */
+export function endpointError(opts: HttpOptions, message: unknown, info: { status?: number; code?: unknown; max?: number } = {}): ProviderError {
+  const prefix = info.status === undefined ? "" : `${info.status} `;
+  const text = asText(message) ?? "";
+  const code = asText(info.code);
+  // Told by the original words: a short key may be one of them.
+  const overflow = overflowOf(opts.provider, info.status, prefix + text.slice(0, info.max), code);
+  const said = prefix + redactKey(text, opts.apiKey).slice(0, info.max);
+  const shown = { status: info.status, code: code && redactKey(code, opts.apiKey) };
+  if (overflow) return new ContextOverflowError(opts.provider, said, { ...shown, tokens: overflow.tokens, limit: overflow.limit });
+  return new ProviderError(opts.provider, said, shown);
+}
+
 /** The error message and code in a JSON error body ({error: {message, code}} and variants), else the text. */
-async function errorOf(opts: HttpOptions, res: Response): Promise<ProviderError> {
-  const text = (await res.text().catch(() => "")).trim();
-  let message = text.slice(0, 500) || res.statusText || "request failed";
+async function errorOf(opts: HttpOptions, res: Response, signal: AbortSignal): Promise<ProviderError> {
+  const text = (await readErrorText(res, idleTimeout(opts), signal)).trim();
+  let message = text || res.statusText || "request failed";
+  let max: number | undefined = 500;
   let code: string | undefined;
   try {
     const j = JSON.parse(text);
     const e = j.error ?? j;
-    if (typeof e === "string") message = e;
-    else if (typeof e?.message === "string") message = e.message;
+    const own = typeof e === "string" ? e : e?.message;
+    if (typeof own === "string") [message, max] = [own, undefined];
     if (typeof e?.code === "string") code = e.code;
     else if (typeof e?.type === "string") code = e.type;
   } catch {
     // not JSON: keep the text
   }
-  return (
-    overflowOf(opts.provider, res.status, `${res.status} ${message}`, code) ??
-    new ProviderError(opts.provider, `${res.status} ${message}`, { status: res.status, code })
-  );
+  return endpointError(opts, message, { status: res.status, code, max });
 }
 
-function connectError(opts: HttpOptions, err: unknown): ProviderError {
+function connectError(opts: HttpOptions, err: unknown, before: Before): ProviderError {
   // Sent, then nothing came back: the request was not answered, so sending it again is safe.
   if ((err as { code?: string }).code === "ANSWER_TIMEOUT")
-    return new ProviderError(opts.provider, (err as Error).message, { code: "ANSWER_TIMEOUT", retryable: true });
+    return new ProviderError(opts.provider, (err as Error).message, { code: "ANSWER_TIMEOUT", retryable: true, ...before });
   const cause = (err as { cause?: { code?: string; message?: string } }).cause ?? (err as { code?: string; message?: string });
   const why = cause?.code ?? cause?.message ?? (err instanceof Error ? err.message : String(err));
   const hint =
     !proxyOn && PROXY_VARS.some((v) => process.env[v])
       ? " — a proxy is set (HTTPS_PROXY) but this Node ignores it; run with NODE_USE_ENV_PROXY=1"
       : "";
-  return new ProviderError(opts.provider, `cannot connect (${why})${hint}`, { code: cause?.code, retryable: TRANSIENT.has(cause?.code ?? "") });
+  return new ProviderError(opts.provider, `cannot connect (${why})${hint}`, {
+    code: cause?.code,
+    retryable: TRANSIENT.has(cause?.code ?? ""),
+    ...before,
+  });
 }
 
 /** Connection failures that a busy endpoint or network causes and that clear; not a wrong host or a refused port. */
@@ -214,10 +321,22 @@ const TRANSIENT = new Set(["ECONNRESET", "ETIMEDOUT", "EPIPE", "EAI_AGAIN", "UND
 const retryableStatus = (s: number) => s === 408 || s === 409 || s === 429 || s >= 500;
 
 /**
- * Send a request and return the response once it is OK. Connection failures and retryable statuses are
- * retried with capped, jittered backoff (honouring retry-after up to a minute), and each retry is announced
- * with a `retry` event. Nothing is retried here once a response is accepted. A transient connection failure
- * that outlasts the budget is thrown `retryable`, so the agent loop sends the turn again.
+ * Default retries of one request, by failure. `dropped` (TRANSIENT) rides out about 40 s of a bad network. After a
+ * `timeout` the request has already waited a minute or two. `other`: an error status, or a host that can't be reached.
+ */
+const RETRIES = { dropped: 10, timeout: 2, other: 3 };
+
+/** The retries of a request so far, and how many of them followed no answer: the fields of ProviderError. */
+type Before = { retries: number; timeouts: number };
+/** What it took to get a response, for the errors of its stream. */
+const resent = new WeakMap<Response, Before>();
+
+/**
+ * Send a request and return the response once it is OK. This is the layer that retries a request until a response
+ * is accepted: connection failures and retryable statuses, with capped, jittered backoff (honouring retry-after up to
+ * a minute), each announced with a `retry` event. After that the agent loop is (packages/core/src/retry.ts): it sends
+ * the turn again when the stream breaks off. A `retryable` error says how many retries were made here (`retries`,
+ * `timeouts`), and the loop counts them as its own, so it does not start them over.
  */
 export async function send(
   opts: HttpOptions,
@@ -225,7 +344,8 @@ export async function send(
   init: { method?: string; body?: unknown; warmUp?: boolean },
   ctx: Pick<SampleContext, "signal" | "emit">,
 ): Promise<Response> {
-  const attempts = 1 + (opts.maxRetries ?? 3);
+  const total = opts.maxRetries ?? RETRIES.dropped;
+  const failures = { dropped: 0, timeout: 0, other: 0 };
   const url = new URL(opts.baseURL.replace(/\/+$/, "") + path);
   const headers: Record<string, string> = { accept: "application/json, text/event-stream", ...opts.headers };
   if (opts.apiKey) headers.authorization = `Bearer ${opts.apiKey}`;
@@ -243,25 +363,32 @@ export async function send(
     let res: Response | undefined;
     let failure: ProviderError;
     let wait: number | undefined;
+    const before = { retries: attempt - 1, timeouts: failures.timeout };
     try {
       const body = init.body === undefined ? undefined : JSON.stringify(init.body);
       res = await request(url, { method: init.method ?? "POST", headers, body }, ctx.signal, opts.connectTimeoutMs ?? 30_000, idleTimeout(opts));
     } catch (err) {
       if (ctx.signal.aborted) throw err;
-      failure = connectError(opts, err);
+      failure = connectError(opts, err, before);
     }
     if (res) {
-      if (res.ok) return res;
-      failure = await errorOf(opts, res);
+      if (res.ok) {
+        resent.set(res, before);
+        return res;
+      }
+      failure = await errorOf(opts, res, ctx.signal);
       // A spent quota or a long cool-down won't clear within a retry budget.
       if (!retryableStatus(res.status) || failure.code === "insufficient_quota") throw failure;
       wait = retryAfter(res);
       if (wait !== undefined && wait > 60_000) throw failure;
     }
-    if (attempt >= attempts) throw failure!;
+    const kind = failure!.code === "ANSWER_TIMEOUT" ? "timeout" : failure!.retryable ? "dropped" : "other";
+    const limit = kind === "timeout" ? Math.min(RETRIES.timeout, total) : (opts.maxRetries ?? RETRIES[kind]);
+    const left = Math.min(limit - failures[kind]++, total - (attempt - 1));
+    if (left <= 0) throw failure!;
     const base = Math.min(8000, (opts.retryBaseMs ?? 500) * 2 ** (attempt - 1));
     const delay = wait ?? base * (0.5 + Math.random() / 2);
-    ctx.emit({ type: "retry", reason: `retrying (${attempt + 1}/${attempts}) after ${failure!.message.replace(`${opts.provider}: `, "")}` });
+    ctx.emit({ type: "retry", reason: `retrying (${attempt + 1}/${attempt + left}) after ${failure!.message.replace(`${opts.provider}: `, "")}` });
     await sleep(delay, ctx.signal);
   }
 }
@@ -284,9 +411,11 @@ export async function* events(
   signal: AbortSignal,
   complete?: (done: boolean) => boolean,
 ): AsyncGenerator<SSEEvent> {
+  const before = resent.get(res);
   const end = (done: boolean) => {
     if (signal.aborted) throw signal.reason;
-    if (complete && !complete(done)) throw new ProviderError(opts.provider, "the stream ended before the response was complete", { retryable: true });
+    if (complete && !complete(done))
+      throw new ProviderError(opts.provider, "the stream ended before the response was complete", { retryable: true, ...before });
   };
   if (signal.aborted) {
     res.body?.cancel().catch(() => {});
@@ -311,6 +440,7 @@ export async function* events(
               new ProviderError(opts.provider, `the stream stalled (nothing for ${Math.round(idle / 1000)} s)`, {
                 code: "STREAM_STALLED",
                 retryable: true,
+                ...before,
               }),
             ),
           idle,
@@ -324,7 +454,7 @@ export async function* events(
         if (complete?.(false)) return;
         if (err instanceof ProviderError) throw err;
         const cause = (err as { cause?: { code?: string } }).cause?.code ?? (err instanceof Error ? err.message : String(err));
-        throw new ProviderError(opts.provider, `the stream broke off (${cause})`, { retryable: true });
+        throw new ProviderError(opts.provider, `the stream broke off (${cause})`, { retryable: true, ...before });
       } finally {
         clearTimeout(timer);
       }
@@ -372,11 +502,11 @@ export async function* events(
   }
 }
 
-/** Parse one SSE data payload, with a clear error if the server sent something else. */
-export function json<T>(opts: HttpOptions, data: string): T {
+/** Parse what the server sent as JSON (one SSE data payload, or `what`), with a clear error if it is something else. */
+export function json<T>(opts: HttpOptions, data: string, what = "stream data"): T {
   try {
     return JSON.parse(data) as T;
   } catch {
-    throw new ProviderError(opts.provider, `unexpected stream data: ${data.slice(0, 200)}`);
+    throw new ProviderError(opts.provider, `unexpected ${what}: ${redactKey(data, opts.apiKey).slice(0, 200)}`);
   }
 }

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { ChatProvider, ContextOverflowError, estimateMessages, estimateTokens, ResponsesProvider } from "@pure-agent/ai";
+import { ChatProvider, ContextOverflowError, estimateMessages, estimateTokens, noticeBlock, ResponsesProvider } from "@pure-agent/ai";
 import { Agent, fold, fromJSONL, outputCap, ToolError, toJSONL } from "@pure-agent/core";
 import { stubServer } from "../../../test/helpers.mjs";
 
@@ -15,6 +15,13 @@ const say = (t) => reply([{ type: "text", text: t }]);
 const summary = (t) => say(`## Goal\n${t}\n## Progress\n### Done\n- read\n## Next Steps\n- go on`);
 const call = (id, name, input = {}) => reply([{ type: "tool_use", id, name, input }], "tool_use");
 const overflow = () => new ContextOverflowError("fake", "prompt is too long: 5000 tokens > 4000 maximum", { status: 400, tokens: 5000, limit: 4000 });
+
+/** A log as older versions wrote it: they kept an id that a model API gave to every call. */
+const sameIds = (log, id = "x") => {
+  const same = (e) => (e.type === "tool_result" || e.type === "approval" ? { ...e, id } : e);
+  const calls = (e) => ({ ...e, message: { ...e.message, content: e.message.content.map((b) => (b.type === "tool_use" ? { ...b, id } : b)) } });
+  return log.map((e) => (e.type === "model_response" ? calls(e) : same(e)));
+};
 
 /** A provider whose replies come from `script(request, n)`; it may throw. */
 function fake(script) {
@@ -316,6 +323,17 @@ describe("compact()", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  test("a notice that came with a user message is not quoted as the user's words (#262)", async () => {
+    const f = fake((req) => (isSummaryRequest(req) ? summary("SUMMARY") : say("detail ".repeat(60))));
+    const agent = new Agent({ provider: f.provider, tools: [], compaction: { keepTokens: 50 } });
+    await agent.run([noticeBlock("You already replied: on it", "reply"), { type: "text", text: "rename it too" }]);
+    for (const n of ["one", "two", "three"]) await agent.run(n);
+    await agent.compact();
+    const quoted = agent.history[0].content.map((b) => b.text).find((t) => t.includes("The user's messages"));
+    assert.match(quoted, /<user_message>\nrename it too\n<\/user_message>/);
+    assert.doesNotMatch(quoted, /already replied/);
+  });
+
   test("user messages past the quote budget are counted, not dropped without a word", async () => {
     const f = fake((req) => (isSummaryRequest(req) ? summary("SUMMARY") : say("ok")));
     const agent = new Agent({ provider: f.provider, tools: [], compaction: { keepTokens: 50 } });
@@ -524,12 +542,13 @@ describe("tool call IDs across compaction", () => {
       const options = { provider, tools: [read], maxTurns: 1, output: { schema: { type: "object" } } };
       const live = new Agent(options);
       await live.run("go");
-      const [failure, success] = results(live);
+      const log = sameIds(live.log);
+      const [failure, success] = log.filter((e) => e.type === "tool_result");
       assert.match(failure.output, error);
       assert.equal(success.output, "read:A");
-      const replay = new Agent({ ...options, replay: { log: live.log } });
+      const replay = new Agent({ ...options, replay: { log } });
       await replay.run("go");
-      assert.deepEqual(replay.log, live.log);
+      assert.deepEqual(replay.log, log);
       assert.equal(runs, 1);
     });
   }
@@ -542,7 +561,7 @@ describe("tool call IDs across compaction", () => {
     const other = { ...write, name: "other", run: async () => "saved B" };
     const live = new Agent({ provider, tools: [write, other], maxTurns: 1, canUseTool: () => true });
     await live.run("go");
-    const log = live.log;
+    const log = sameIds(live.log);
     log.length = log.findIndex((e) => e.type === "tool_result") + 1;
     const approvals = [];
     const replay = new Agent({ tools: [write], replay: { log }, maxTurns: 1, canUseTool: ({ input }) => (approvals.push(input.path), true) });
@@ -571,10 +590,11 @@ describe("tool call IDs across compaction", () => {
     ];
     const live = new Agent({ provider, tools, maxTurns: 1 });
     await live.run("read");
-    const [fast, slow] = results(live);
+    const log = sameIds(live.log);
+    const [fast, slow] = log.filter((e) => e.type === "tool_result");
     assert.equal(fast.output, "s:fast");
     assert.equal(slow.output, "r:slow");
-    const replay = new Agent({ tools, replay: { log: live.log }, maxTurns: 1 });
+    const replay = new Agent({ tools, replay: { log }, maxTurns: 1 });
     await replay.run("read");
     assert.deepEqual(results(replay), [slow, fast]);
   });
@@ -885,6 +905,81 @@ describe("automatic compaction", () => {
       events.filter((e) => e.type === "compaction_paused").map((e) => e.reason),
       ["refill"],
     );
+  });
+
+  test("reset() clears cached context usage so a tiny post-reset prompt keeps its output cap", async () => {
+    const f = fake(() => say("ok"));
+    const agent = new Agent({ provider: f.provider, tools: [], system: "s", compaction: { contextWindow: 100_000, auto: false } });
+    await agent.run("x".repeat(400_000));
+    assert.equal(f.requests[0].maxTokens, 1_024);
+    agent.reset();
+    await agent.run("hi");
+    assert.equal(f.requests[1].maxTokens, 64_000);
+  });
+
+  test("reset() clears cached context usage so a tiny post-reset prompt does not trigger auto-compaction", async () => {
+    const f = fake(() => say("ok"));
+    const agent = new Agent({
+      provider: f.provider,
+      tools: [],
+      system: "s",
+      log: [{ type: "user", content: "x".repeat(120_000) }],
+      compaction: { contextWindow: 40_000 },
+    });
+    assert.ok(agent.contextUsage().tokens > agent.contextUsage().threshold);
+    agent.reset();
+    await agent.run("hi");
+    assert.equal(agent.log.filter((e) => e.type === "compaction").length, 0);
+  });
+
+  test("reset() clears the automatic compaction failure breaker for the next conversation", async () => {
+    let fail = true;
+    let turn = 0;
+    const f = fake((req) => {
+      if (isSummaryRequest(req)) return fail ? say("") : summary("SUMMARY");
+      turn++;
+      if (fail) return turn < 4 ? sized(30_000, call(`t${turn}`, "big")) : say("done");
+      if (turn === 1) return sized(100, call("n1", "big"));
+      if (turn === 2) return sized(30_000, call("n2", "small"));
+      return say("done");
+    });
+    const agent = new Agent({ provider: f.provider, tools: [small, big], compaction: { contextWindow: 40_000, keepTokens: 200 } });
+    await agent.run("go");
+    assert.equal(agent.log.filter((e) => e.type === "compaction" && !e.ok).length, 3);
+    agent.reset();
+    fail = false;
+    turn = 0;
+    await agent.run("fresh");
+    assert.equal(agent.log.filter((e) => e.type === "compaction" && e.ok && e.trigger === "auto").length, 1);
+  });
+
+  test("reset() clears rapid auto-compaction history so the next conversation is not paused on its first compaction", async () => {
+    let phase = 1;
+    let turn = 0;
+    const f = fake((req) => {
+      if (isSummaryRequest(req)) return summary("SUMMARY");
+      turn++;
+      if (phase === 1) {
+        if (turn === 1) return sized(100, call("t1", "big"));
+        if (turn <= 4) return sized(30_000, call(`t${turn}`, "big"));
+        return say("done");
+      }
+      if (turn === 1) return sized(100, call("n1", "big"));
+      if (turn === 2) return sized(30_000, call("n2", "small"));
+      return say("done");
+    });
+    const agent = new Agent({ provider: f.provider, tools: [big, small], compaction: { contextWindow: 40_000, keepTokens: 200 } });
+    const firstEvents = [];
+    await agent.run("go", { onEvent: (e) => firstEvents.push(e.event) });
+    assert.equal(agent.log.filter((e) => e.type === "compaction" && e.ok).length, 3);
+    assert.equal(firstEvents.filter((e) => e.type === "compaction_paused").length, 0);
+    agent.reset();
+    phase = 2;
+    turn = 0;
+    const nextEvents = [];
+    await agent.run("fresh", { onEvent: (e) => nextEvents.push(e.event) });
+    assert.equal(agent.log.filter((e) => e.type === "compaction" && e.ok).length, 1);
+    assert.equal(nextEvents.filter((e) => e.type === "compaction_paused").length, 0);
   });
 });
 

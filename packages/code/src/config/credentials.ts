@@ -5,6 +5,7 @@ import path from "node:path";
 
 export const KEY_VARS = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY" } as const;
 export type SetupProvider = keyof typeof KEY_VARS;
+type Vars = Record<string, string | undefined>;
 
 /** What to do to set the variable on this platform, as lines for the transcript. */
 export function envHelp(provider: SetupProvider, platform: string): string[] {
@@ -20,31 +21,127 @@ export function envHelp(provider: SetupProvider, platform: string): string[] {
 export const credentialsFile = (home: string) => path.join(home, "credentials.json");
 
 /** What the credentials file may set: the providers' keys, and *_API_KEY and *_BASE_URL variables (/provider). */
-const SAVED = /^[A-Z][A-Z0-9_]*_(API_KEY|BASE_URL)$/;
+export const SAVED = /^[A-Z][A-Z0-9_]*_(API_KEY|BASE_URL)$/;
 
-/** Put saved keys (and endpoints) into `env` where it has none; the environment always wins. */
-export function loadCredentials(home: string, env: Record<string, string | undefined>): void {
+/**
+ * What the credentials file holds; empty when there is no file. Any other failure throws an error that names the file
+ * and never quotes it: JSON.parse's own message would show a piece of a key.
+ */
+export function readCredentials(home: string): Record<string, unknown> {
+  const file = credentialsFile(home);
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    if (code === "ENOENT") return {};
+    throw new Error(`cannot read ${file} (${code})`);
+  }
   let saved: unknown;
   try {
-    saved = JSON.parse(fs.readFileSync(credentialsFile(home), "utf8"));
+    saved = JSON.parse(text);
   } catch {
-    return;
+    // Reported below, without the parser's message.
   }
-  if (!saved || typeof saved !== "object") return;
-  for (const [name, v] of Object.entries(saved)) if (SAVED.test(name) && typeof v === "string" && v && !env[name]) env[name] = v;
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new Error(`${file} does not hold a JSON object`);
+  return saved as Record<string, unknown>;
 }
 
-/** Save one key, readable only by the user (0600; on Windows the file sits in the user's profile). */
-export function saveCredential(home: string, name: string, key: string): string {
-  const file = credentialsFile(home);
-  let saved: Record<string, string> = {};
+/**
+ * Why a saved endpoint and its key (`<prefix>_BASE_URL` and `<prefix>_API_KEY`) can't be used with this environment;
+ * undefined when they can. Only together: a key must never go to a URL it was not saved with. A key saved without a
+ * URL has no pair, and is used like any other.
+ */
+function unpaired(prefix: string, saved: Record<string, unknown>, env: Vars): string | undefined {
+  const [url, key, token] = [`${prefix}_BASE_URL`, `${prefix}_API_KEY`, `${prefix}_AUTH_TOKEN`];
+  if (!saved[url]) return undefined;
+  if (!saved[key]) return `the saved ${url} is not used: no ${key} is saved with it`;
+  const other = [url, key, token].find((name) => env[name] && env[name] !== saved[name]);
+  return other && `the saved ${url} and ${key} are not used: ${other} is set in the environment`;
+}
+
+/** The variables a built-in provider reads its endpoint from, and its key or token. */
+const BUILTIN: [url: string, ...secrets: string[]][] = [
+  ["OPENAI_BASE_URL", KEY_VARS.openai],
+  ["ANTHROPIC_BASE_URL", KEY_VARS.anthropic, "ANTHROPIC_AUTH_TOKEN"],
+];
+
+/**
+ * Why pure must not start: an endpoint is saved without a key, and the environment sets that provider's key without an
+ * endpoint. An earlier version saved it so when the key came from the environment, and sent the key there. Now the key
+ * would go to the default endpoint, and nobody can tell which of the two it is for. Undefined when there is no such key.
+ * To ask before loadCredentials; not in a swarm worker, whose key is the one its lead uses.
+ */
+export function undecidedKey(home: string, env: Vars): string | undefined {
+  let saved: Record<string, unknown>;
   try {
-    saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    saved = readCredentials(home);
   } catch {
-    // A new file.
+    return undefined; // loadCredentials says so
   }
+  const given = (v: unknown) => typeof v === "string" && v.trim() !== "";
+  const file = credentialsFile(home);
+  const lines: string[] = [];
+  for (const [url, ...secrets] of BUILTIN) {
+    const set = secrets.filter((name) => env[name]);
+    if (!given(saved[url]) || given(saved[secrets[0]!]) || given(env[url]) || !set.length) continue;
+    lines.push(
+      `can't tell which endpoint ${set.join(" and ")} in your environment ${set.length > 1 ? "are" : "is"} for: ${url} is saved in ${file} without a key`,
+      `  for that endpoint, set ${url} in your environment too, to the value in that file`,
+      `  for anything else, such as the provider's own API, remove ${url} from that file`,
+    );
+  }
+  return lines.length ? [...lines, "pure did not start, so no key was sent anywhere"].join("\n") : undefined;
+}
+
+/**
+ * A copy of the environment as the shell set it, to take before loadCredentials adds the saved keys: the next start gets
+ * these again. Names are in upper case on Windows, where case does not matter.
+ */
+export function shellEnv(env: Vars): Vars {
+  return process.platform === "win32" ? Object.fromEntries(Object.entries(env).map(([name, v]) => [name.toUpperCase(), v])) : { ...env };
+}
+
+/**
+ * Put saved keys (and endpoints) into `env` where it has none; the environment always wins. An endpoint and its key
+ * are used together or not at all. `warn` hears why saved ones are not used.
+ */
+export function loadCredentials(home: string, env: Vars, warn: (msg: string) => void = () => {}): void {
+  let saved: Record<string, unknown>;
+  try {
+    saved = readCredentials(home);
+  } catch (err) {
+    return warn(`${(err as Error).message}; saved keys are not used`);
+  }
+  const apart = new Set<string>();
+  for (const url of Object.keys(saved).filter((name) => SAVED.test(name) && name.endsWith("_BASE_URL"))) {
+    const key = url.replace(/BASE_URL$/, "API_KEY");
+    const why = unpaired(url.replace(/_BASE_URL$/, ""), saved, env);
+    if (!why) continue;
+    apart.add(url).add(key);
+    if (!env[url] || !(env[key] || env[key.replace(/API_KEY$/, "AUTH_TOKEN")])) warn(why); // else the environment replaces both, as it should
+  }
+  for (const [name, v] of Object.entries(saved)) if (SAVED.test(name) && !apart.has(name) && typeof v === "string" && v && !env[name]) env[name] = v;
+}
+
+/** What the file holds, to be changed. Throws a message for the user when it can't be read: a new file would lose the keys in it. */
+export function credentialsToChange(home: string): Record<string, unknown> {
+  try {
+    return readCredentials(home);
+  } catch (err) {
+    throw new Error(`${(err as Error).message}; nothing was saved, so the keys in it are not lost: fix or move the file, then try again`);
+  }
+}
+
+/**
+ * Save keys (and endpoints) by variable, readable only by the user (0600; on Windows the file sits in the user's
+ * profile); undefined removes one. Throws, and writes nothing, when there is a file that can't be read: the keys in it would be lost.
+ */
+export function saveCredentials(home: string, vars: Vars): string {
+  const file = credentialsFile(home);
+  const saved = credentialsToChange(home);
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(file, JSON.stringify({ ...saved, [name]: key }, null, 2) + "\n", { mode: 0o600 });
+  fs.writeFileSync(file, JSON.stringify({ ...saved, ...vars }, null, 2) + "\n", { mode: 0o600 });
   fs.chmodSync(file, 0o600);
   return file;
 }

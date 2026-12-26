@@ -16,17 +16,18 @@ export interface Look {
 
 /**
  * Model or tool text made safe for the terminal: C0/C1 controls and invisible format characters
- * (bidi overrides, zero-width spaces) are shown as visible escapes, CRLF becomes LF and tabs become
+ * (bidi overrides, zero-width spaces, fillers) are shown as visible escapes, CRLF becomes LF and tabs become
  * spaces, so no text can move the cursor, retitle the window or hide a word.
  */
 export function safe(s: string): string {
   return s
     .replace(/\r\n/g, "\n")
     .replace(/\t/g, "    ")
-    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, (ch) => {
-      const code = ch.charCodeAt(0);
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u2800]|(?![\ufe00-\ufe0f])\p{Default_Ignorable_Code_Point}/gu, (ch) => {
+      const code = ch.codePointAt(0)!;
       if (code < 0x20) return "^" + String.fromCharCode(code + 64);
       if (code === 0x7f) return "^?";
+      if (code > 0xffff) return `\\u{${code.toString(16)}}`;
       return code <= 0x9f ? `\\x${code.toString(16)}` : `\\u${code.toString(16).padStart(4, "0")}`;
     });
 }
@@ -359,8 +360,13 @@ function describe(card: ToolCardData): { verb: string; target: string; diff?: Di
       };
     }
     default: {
-      const key = ["command", "path", "pattern", "task", "query"].find((k) => str(o, k));
-      return { verb: card.name, target: key ? str(o, key) : JSON.stringify(card.input ?? {}), detail: done ? lines(out) : [], note: "" };
+      // send and stop, to a swarm's worker; not any tool that has such a field among others.
+      const swarm = str(o, "to") && Object.keys(o).every((k) => k === "to" || k === "message") ? ["message", "to"] : [];
+      const key = ["command", "path", "pattern", "task", ...swarm, "query"].find((k) => str(o, k));
+      // The worker, before its task or the message to it.
+      const who = key === "task" ? str(o, "name") : key === "message" ? str(o, "to") : "";
+      const target = key ? (who ? `${who}: ` : "") + str(o, key) : JSON.stringify(card.input ?? {});
+      return { verb: card.name, target, detail: done ? lines(out) : [], note: "" };
     }
   }
 }

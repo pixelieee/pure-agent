@@ -61,6 +61,10 @@ console.log((await run.result).stopReason);
 
 `canUseTool` may also be a function `(call, tool, signal, opts) => boolean | "ask"` (or a promise of one).
 
+Every call has an id that no other call of the conversation had: one that a model API sends twice is replaced. The calls of
+each sub-agent have ids of their own in events, `canUseTool` and hooks, such as `#2#call_1_0`. Take an id as it comes, and
+answer with the same one.
+
 ### Hooks
 
 Hooks run at fixed points of a session and may refuse, rewrite, ask or add context. They never approve:
@@ -91,6 +95,9 @@ const agent = new Agent({
 - Context reaches the model as a `<notice source="hook">` block before its next turn, cut at 10,000 characters.
 - A hook that throws, times out (`timeout`, seconds, default 60, at most 600) or returns something else is
   logged and ignored; with `onFailure: "block"` it refuses instead.
+- Once a run is interrupted no hook starts, except `SessionEnd` when the session ends. One that is running gets its
+  signal aborted; the command of a command hook is killed, with everything it has running. When none of the
+  `SessionStart` hooks had given context by then, they run again with the next run.
 - What a hook did is logged as a `hook` event. A replay applies those and runs no hook.
 - Sub-agents run through `asTool()` run their callers' hooks too; `agent` in the input is their path. Session
   and prompt hooks fire for the top-level agent only.
@@ -192,7 +199,7 @@ an error result; any other exception is a bug.
 | `run(input, { onEvent?, signal? })` | Run a task to the end; resolves with `{ result, stopReason, turns, usage }` |
 | `stream(input, { signal? })` | Start a task; returns a `Run`: an async iterable of envelopes, plus `send(input)` and `result` |
 | `fork(overrides)` | A new agent with the same options, the same executor and provider, and an empty log; pass `log` to carry a conversation over. It answers in text: the output schema is not inherited |
-| `continueWith(overrides)` | The same conversation on a new configuration (model, effort, tools) for the next task: a fork with this log and output schema that takes over the notices not yet sent |
+| `continueWith(overrides)` | The same conversation on a new configuration (model, effort, tools) for the next task: a fork with this log and output schema that takes over the notices not yet sent. A session that has started does not start again: no `SessionStart` hook runs, new ones included |
 | `asTool({ name, description })` | This agent as a tool another agent can call (a sub-agent); its permission is the highest of its tools |
 | `notice(text, source?)` | Add context for the model's next turn without touching what was already sent (see below) |
 | `end(reason?)` | End the session: run `SessionEnd` hooks |
@@ -211,6 +218,7 @@ an error result; any other exception is a bug.
 | `executor` / `cwd` | A `LocalExecutor` at `cwd` (default `process.cwd()`) |
 | `canUseTool` | Allow every call; `"ask"` or a function to gate `write` and `exec` calls |
 | `hooks`, `stopHookCap` | None; 8 |
+| `background` | None. Work beside the agent's turns (`Background`: `take()`, `wait(signal)`, `stop()`): its reports reach the model as notices, the run waits for them when the model ends its turn, and stops the work when it ends for another reason |
 | `instructions` | None. `agentsMd(opts?)` reads `AGENTS.md` files |
 | `skills`, `skillBudgetTokens` | None; 2,000 |
 | `deferred` | None. Tools reached through `tool_search` and `tool_call` |
@@ -255,14 +263,15 @@ The event format is documented for users in [JSON and RPC](../code/docs/json-and
 | `validate(schema, value)` | The JSON Schema subset tool inputs are checked against |
 | `walk`, `globToRegExp`, `matchesGlob`, `pathOf`, `relPath`, `truncate` | Helpers the built-in tools use |
 
-The file tools keep encoding, BOM, line endings and the final newline, and refuse files that are not UTF-8.
+The file tools keep encoding, BOM, line endings and the final newline, and refuse files that are not UTF-8. `edit`
+matches a snippet whether its lines end in LF or CRLF, and each line keeps its own ending, also in a file that mixes them.
 
 ### Executors
 
 | Export | What it is |
 |---|---|
 | `Executor` | Where tools act: `cwd`, `platform`, `shell`, `exec` (with `onOutput` for output as it comes), `resolve`, `readFile`, `writeFile`, `list`, `exists` |
-| `LocalExecutor(cwd, { passSecrets, shell })` | This machine. File access is confined to `cwd`, symlinks included. Shell commands run in bash (on Windows Git Bash, else Windows PowerShell; `shell` picks another) with credential-like variables removed from their environment unless `passSecrets` names them; a timeout or interrupt kills the whole process tree |
+| `LocalExecutor(cwd, { passSecrets, shell })` | This machine. File access is confined to `cwd`, symlinks included. Shell commands run in bash (on Windows Git Bash, else Windows PowerShell; `shell` picks another, by path or by its name on PATH) with credential-like variables removed from their environment unless `passSecrets` names them; a timeout or interrupt kills the whole process tree |
 
 `LocalExecutor` confines file tools, not shell commands. It is not a sandbox; see
 [Permissions and security](../code/docs/permissions-and-security.md). For isolation, implement `Executor`

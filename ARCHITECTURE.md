@@ -22,7 +22,7 @@ packages/
 └─ bench/   @pure-agent/bench  benchmark runner (local cases, SWE-bench, Harbor), on top of core
 ```
 
-Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also has `docs/` (user documentation) and `examples/`. The root `test/` holds only tests that span packages. `docs/` at the root is the pure-agent.dev website, not documentation source.
+Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also has `docs/` (user documentation), and tui has `examples/`. The root `test/` holds only tests that span packages. `docs/` at the root is the pure-agent.dev website, not documentation source.
 
 ## Dependency rule
 
@@ -51,10 +51,12 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 | `createProvider(name, env)` | ai `registry.ts` | Factory | The one place that turns a provider name and environment variables into a `Provider`. |
 | `Agent` / `Run` | core `agent.ts` | Event stream | A run is an `AsyncIterable` of envelopes: thinking, text, tool calls, approvals, results. Front ends only consume events. |
 | Log | core `log.ts` | Event sourcing | The conversation is an append-only list of events. `fold` rebuilds messages from it. Resume, fork and replay are all folds. |
+| `Compactor`, `Replay` | core `compactor.ts`, `replay.ts` | Collaborators of `Agent` | The loop stays in `agent.ts`. `Compactor` summarizes a conversation that no longer fits (its rules are in `compaction.ts`, sizes in `context-meter.ts`); `Replay` hands out what a recorded log holds. Both are internal. |
 | `Executor` | core `types.ts`, `local.ts` | Port and adapter | Tools touch files and processes only through this interface, so the same agent runs on the local machine or in a Docker container (bench). |
+| `findProgram`, `resolveProgram` | core `programs.ts` | Shared lookup | Every program that is started by name (shells, hooks, MCP servers, git, docker) is looked up here, on PATH only. `tui` is handed the path. |
 | `Tool` | core `tools/` | Command object | A name, a JSON schema, a permission level and `run(input, ctx)`. Tools are data, so a front end can list, filter or wrap them. |
 | Permission gates | core `agent.ts` | Chain of responsibility | Every `canUseTool` gate from the agent and the agents above it (a sub-agent run as a tool) is asked in turn, outermost first; one deny stops the call. |
-| `AgentSession` | code `session/agent-session.ts` | Facade | Owns the agent, provider, model, effort and session file (`stream`, `save`, `switchModel`, `setEffort`, `resume`, `replay`, `models`). Every mode drives it the same way, so switching models or resuming works identically in the TUI, print, JSON and RPC modes. The permission mode belongs to the TUI. |
+| `AgentSession` | code `session/agent-session.ts` | Facade | Owns the agent, provider, model, effort and session file (`stream`, `save`, `switchModel`, `setEffort`, `resume`, `replay`, `models`). Every mode drives it the same way, so switching models or resuming works identically in the TUI, print, JSON and RPC modes. The permission mode belongs to the front end (the TUI, or `--rpc`'s client); `modes/permission-mode.ts` says what each does, and `modes/approvals.ts` keeps it with the "always" rules and the waiting calls. |
 | Slash commands | code `commands/` | Command + Registry | Each command is an object `{ name, args?, summary, whileBusy?, open?(ui, arg), run(ctx, arg) }` in one registry, shared by every mode. `run` prints through a `CommandOutput`. `open` lets the TUI take a command over with a picker. Adding a command is adding a file and a line in `commands/index.ts`. |
 | Key bindings | code `modes/interactive/keymap.ts` | Table, data not code | Keys map to intents (`send`, `steer`, `newline`, `stop`...), so hints, the `?` sheet and the handler all come from one table. Each intent has one key, except for two keys marked as fallbacks for terminals that cannot send the main one: Alt+M for Shift+Tab, and `\` then Enter for Shift+Enter. A test enforces this. |
 | `Transcript`, `Screen` | tui | Retained model + immediate render | The transcript keeps state; each frame renders it. Finished blocks go to scrollback once and are never redrawn. |
@@ -65,21 +67,39 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 packages/code/src/
 ├─ main.ts            composition root: parse args, build settings and session, pick a mode
 ├─ cli/args.ts        argument parsing and validation, --help text
+├─ common/            terminal-text.ts (colours, control characters made visible), json-lines.ts, blocks.ts,
+│                     replace-file.ts (a file is written whole or not at all), quoted.ts (a model's words in a
+│                     notice), read-text.ts (without a byte order mark)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
-│                     endpoint.ts, providers.ts (picking a provider), paths.ts
-├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata)
+│                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
+│                     hooks.ts, hook-scripts.ts (the files a hook names), mcp.ts, skills.ts, paths.ts
+├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
+│                     model-cache.ts, start.ts (what a start needs of the settings),
+│                     setup-provider.ts (switching to a provider once it is set up),
+│                     agents.ts (the `agent` tool), ask-user.ts, checklist.ts, side-questions.ts (/btw), naming.ts,
+│                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
+│                     (the workers and their limits), swarm-mode.ts (turning it on and off), worker.ts (one
+│                     worker process), swarm-tools.ts (the lead's tools)
 ├─ commands/          one file per slash command, index.ts (the registry), parse.ts (matching,
 │                     completion, parsing a line), types.ts, shared.ts, format.ts
 └─ modes/
    ├─ context.ts      ModeContext: what the modes share, including the approval each mode sets
-   ├─ task.ts         one task with a mode's output; errors.ts: describeError; render.ts: plain output
+   ├─ task.ts         one task with a mode's output; errors.ts: describeError; render.ts: plain output;
+   │                  swarm-table.ts: what each worker used
+   ├─ permission-mode.ts  what each permission mode runs, asks or refuses (TUI and --rpc)
+   ├─ approvals.ts    the gate of both: the mode, the "always" rules and the calls that wait for an answer
    ├─ interactive/    index.ts (start screen, TUI host, plain line prompt), app.ts (the TUI: state, keys,
-   │                  run lifecycle, drawing), keymap.ts, setup.ts (first run), banner.ts (start card),
+   │                  run lifecycle, drawing), keymap.ts, setup.ts (first run), provider-form.ts
+   │                  (/provider), btw-panel.ts, banner.ts (start card),
    │                  lines.ts and menu.ts (the readline prompt and its slash menu)
    ├─ print.ts        `pure "task"`: human-readable output, no TUI
    ├─ json.ts         `pure --json`: one event per line
-   └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out
+   └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
+                     reply (rpc-settings.ts: those about the settings), rpc-message.ts: what they share;
+                     late-messages.ts: messages answered before the task gets them
 ```
+
+Folders import downward only: `modes/interactive/` → `commands/` → the files directly in `modes/` → `session/` → `config/` → `common/`. `cli/` and `main.ts` sit on top. The one exception is types: `modes/context.ts` names types from `cli/` and `modes/interactive/`. `check-deps` checks packages, not these folders.
 
 `main.ts` is the only module with side effects at import time. Everything else exports functions and classes, so it can be tested without spawning a process.
 
@@ -96,6 +116,6 @@ packages/code/src/
 
 - **ESM, strict TypeScript, Node ≥ 20.** No runtime dependencies beyond `@anthropic-ai/sdk`, `smol-toml` (only in bench) and `@modelcontextprotocol/client` (only in mcp, the official MCP SDK). The SDK is used by ai's Anthropic adapter, by code's credential lookup (`config/endpoint.ts`, which reads the SDK's credential sources) and, optionally, by bench's LLM grader.
 - **Errors.** Expected failures are typed (`ProviderError`, `ToolError`) and carry a message fit to show the user. Anything else is a bug and surfaces with its stack.
-- **Tests.** `node:test`, hermetic: fake providers, temporary directories, `@xterm/headless` for screens. No test calls a real model.
-- **Lint and format.** Biome, pinned in the root `package.json` and configured in `biome.json`. `npm run check` runs `biome check`, the TypeScript build and `check-deps`, and CI runs it before the tests. `npm run format` formats.
+- **Tests.** `npm test`: `node:test`, hermetic, with scripted models, temporary directories and `@xterm/headless` for screens. `npm run test:live` runs `pure` on a real model (AGENTS.md → Tests).
+- **Lint and format.** Biome, pinned in the root `package.json` and configured in `biome.json`. `npm run check` runs `biome check`, the TypeScript build, `check-deps` and `check-leftovers`, and CI runs it before the tests. `npm run format` formats.
 - **Commits.** Conventional Commits, small PRs (see `CONTRIBUTING.md`).
