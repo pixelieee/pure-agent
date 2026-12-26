@@ -105,7 +105,8 @@ the mode cannot change while a call waits: every key goes to the approval prompt
 `.pure/config.json` in the working directory is read like your own settings, and it comes with the
 repository. It can only make `mode` stricter than yours, in the order `plan`, `ask`, `accept-edits`, `auto`; another value
 is ignored, with a warning when pure starts. An `--rpc` client learns from
-[`settings`](json-and-rpc.md#requests) whether the mode is yours or the repository's. A project file cannot set
+[`settings`](json-and-rpc.md#requests) whether the mode is yours or the repository's.
+Its `skills.paths` can only name directories of the repository. A project file cannot set
 `providers`, `protectedPaths`, `shell`, `swarm`, `--allow`, `--pass-env` or keys. Its hooks run only after you approve them; see [Hooks](hooks.md).
 
 ## What is confined
@@ -132,6 +133,11 @@ benchmark runner uses one that runs every tool inside Docker.
 - A shell command times out after 120 seconds unless the model asks for longer (up to 3600).
 - On a timeout, Esc or Ctrl+C, pure stops the command and every process it started (the whole process
   tree). Commands still running when pure exits are stopped too.
+- A process that a command leaves in the background (`server &`) is not stopped once the command has ended: not by Esc, and
+  not when pure exits. The command returns when its output has been quiet for 1.5 seconds, and at the latest 10 seconds
+  after it has ended, or at its timeout; what the process prints later is dropped. When you stop the command before that, and
+  when pure exits, its output is closed, and most programs end at the next line they print. Send the output to a file (`server > server.log 2>&1 &`) for one that is to stay, and end
+  it yourself.
 - Commands do not get a terminal and their stdin is empty, so a command that reads input gets end of file
   instead of waiting.
 - A task stops after 100 model turns (`--max-turns`).
