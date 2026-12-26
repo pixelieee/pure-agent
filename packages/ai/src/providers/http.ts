@@ -78,13 +78,14 @@ interface RequestOptions extends https.RequestOptions {
   onConnecting?: (socket: Duplex) => void;
 }
 
-/** Keep-alive agents, one per protocol, so a warm connection serves the next request. */
+/** Keep-alive agents, one per protocol, so a warm connection serves the next request; and those that open a new one each time. */
 const agents = new Map<string, http.Agent>();
-function agentFor(protocol: string): http.Agent {
-  let agent = agents.get(protocol);
+function agentFor(protocol: string, keepAlive: boolean): http.Agent {
+  const key = keepAlive ? protocol : `${protocol} new`;
+  let agent = agents.get(key);
   if (!agent) {
     // proxyEnv: Node's own proxy support for agents (Node 22.21+ and 24.5+); ignored before that.
-    const options = { keepAlive: true, ...(proxyOn ? { proxyEnv: process.env } : {}) };
+    const options = { keepAlive, ...(proxyOn ? { proxyEnv: process.env } : {}) };
     agent = protocol === "http:" ? new http.Agent(options) : new https.Agent(options);
     // Through a proxy, Node hands a request its socket only once the tunnel and TLS are up. Pass it on at once.
     const connect = agent.createConnection.bind(agent);
@@ -93,10 +94,13 @@ function agentFor(protocol: string): http.Agent {
       if (socket) (options as RequestOptions).onConnecting?.(socket);
       return socket;
     };
-    agents.set(protocol, agent);
+    agents.set(key, agent);
   }
   return agent;
 }
+
+/** Bytes of an upload that are handed on at a time. */
+const PIECE = 64 * 1024;
 
 /**
  * One request, as a fetch Response. The connect timeout covers TCP, a proxy tunnel and TLS. The answer timeout
@@ -105,10 +109,14 @@ function agentFor(protocol: string): http.Agent {
  *
  * An interrupt or a timeout rejects at once. While a proxy tunnel is being set up the request has no socket yet,
  * and req.destroy() then reports nothing until the tunnel is up, which may be never; so give up on it here.
+ *
+ * An upload, a body in bytes, may be large and the line slow: its time for an answer starts anew with every piece that
+ * leaves. It gets a connection of its own, as one kept alive may be dead already, which shows only once all is sent.
+ * `onOpen`: the connection is up, and the host may get the request from now on.
  */
 function request(
   url: URL,
-  init: { method: string; headers: Record<string, string>; body?: string | Uint8Array },
+  init: { method: string; headers: Record<string, string>; body?: string | Uint8Array; onOpen?: () => void },
   signal: AbortSignal,
   connectTimeoutMs: number,
   answerTimeoutMs: number,
@@ -118,10 +126,11 @@ function request(
     const lib = url.protocol === "http:" ? http : https;
     let answer: ReturnType<typeof setTimeout> | undefined;
     let connecting: Duplex | undefined;
+    let over = false;
     const options: RequestOptions = {
       method: init.method,
       headers: init.headers,
-      agent: agentFor(url.protocol),
+      agent: agentFor(url.protocol, !(init.body instanceof Uint8Array)),
       signal,
       onConnecting: (socket) => (connecting = socket),
     };
@@ -150,21 +159,43 @@ function request(
     signal.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => giveUp(Object.assign(new Error("connect timeout"), { code: "CONNECT_TIMEOUT" })), connectTimeoutMs);
     const settled = () => {
+      over = true;
       clearTimeout(timer);
       clearTimeout(answer);
       signal.removeEventListener("abort", onAbort);
     };
+    const open = () => {
+      clearTimeout(timer);
+      init.onOpen?.();
+    };
     req.on("socket", (socket) => {
       const ready = socket instanceof tls.TLSSocket ? "secureConnect" : "connect";
       // A reused keep-alive socket is ready already.
-      if (!socket.connecting && (ready === "connect" || (socket as tls.TLSSocket).authorized !== undefined)) clearTimeout(timer);
-      else socket.once(ready, () => clearTimeout(timer));
+      if (!socket.connecting && (ready === "connect" || (socket as tls.TLSSocket).authorized !== undefined)) open();
+      else socket.once(ready, open);
     });
     req.on("error", (err) => (settled(), reject(err)));
     req.on("close", settled);
-    req.end(init.body);
     const seconds = Math.round(answerTimeoutMs / 1000);
-    answer = setTimeout(() => giveUp(Object.assign(new Error(`no answer (nothing for ${seconds} s)`), { code: "ANSWER_TIMEOUT" })), answerTimeoutMs);
+    const waitForAnswer = () => {
+      clearTimeout(answer);
+      if (over) return;
+      answer = setTimeout(
+        () => giveUp(Object.assign(new Error(`no answer (nothing for ${seconds} s)`), { code: "ANSWER_TIMEOUT" })),
+        answerTimeoutMs,
+      );
+    };
+    const { body } = init;
+    const upload = (bytes: Uint8Array, at: number) => {
+      waitForAnswer();
+      if (at >= bytes.length) req.end();
+      else req.write(bytes.subarray(at, at + PIECE), (err) => err || upload(bytes, at + PIECE));
+    };
+    if (body instanceof Uint8Array) upload(body, 0);
+    else {
+      req.end(body);
+      waitForAnswer();
+    }
   });
 }
 
@@ -349,8 +380,9 @@ type Before = { retries: number; timeouts: number };
 const resent = new WeakMap<Response, Before>();
 
 /**
- * Send a request, with `body` as JSON or `form` as multipart, and return the response once it is OK. This is the layer that retries a request until a response
- * is accepted: connection failures and retryable statuses, with capped, jittered backoff (honouring retry-after up to
+ * Send a request, with `body` as JSON or `form` as multipart, and return the response once it is OK. A form is large and
+ * what the host does with it is paid for, so it goes out again only when the host can't have worked on it: no connection,
+ * a 429 or a 503. This is the layer that retries a request until a response is accepted: connection failures and retryable statuses, with capped, jittered backoff (honouring retry-after up to
  * a minute), each announced with a `retry` event. After that the agent loop is (packages/core/src/retry.ts): it sends
  * the turn again when the stream breaks off. A `retryable` error says how many retries were made here (`retries`,
  * `timeouts`), and the loop counts them as its own, so it does not start them over.
@@ -369,8 +401,11 @@ export async function send(
   if (init.body !== undefined) headers["content-type"] = "application/json";
   // The form as bytes: a retry sends the same ones, and their count is known.
   const form = init.form && new Response(init.form);
-  if (form) headers["content-type"] = form.headers.get("content-type")!;
   const bytes = form && new Uint8Array(await form.arrayBuffer());
+  if (bytes) {
+    headers["content-type"] = form.headers.get("content-type")!;
+    headers["content-length"] = String(bytes.length);
+  }
   // A warm-up in flight: its connection, once open, serves this request. An interrupt still stops the wait.
   const warmUp = init.warmUp ? undefined : warming.get(url.origin);
   if (warmUp)
@@ -384,10 +419,12 @@ export async function send(
     let res: Response | undefined;
     let failure: ProviderError;
     let wait: number | undefined;
+    let open = false;
     const before = { retries: attempt - 1, timeouts: failures.timeout };
     try {
       const body = init.body === undefined ? bytes : JSON.stringify(wellFormed(init.body));
-      res = await request(url, { method: init.method ?? "POST", headers, body }, ctx.signal, opts.connectTimeoutMs ?? 30_000, idleTimeout(opts));
+      const sent = { method: init.method ?? "POST", headers, body, onOpen: () => void (open = true) };
+      res = await request(url, sent, ctx.signal, opts.connectTimeoutMs ?? 30_000, idleTimeout(opts));
     } catch (err) {
       if (ctx.signal.aborted) throw err;
       failure = connectError(opts, err, before);
@@ -403,6 +440,7 @@ export async function send(
       wait = retryAfter(res);
       if (wait !== undefined && wait > 60_000) throw failure;
     }
+    if (form && (res ? res.status !== 429 && res.status !== 503 : open)) throw failure!;
     const kind = res ? "busy" : failure!.code === "ANSWER_TIMEOUT" ? "timeout" : failure!.retryable ? "dropped" : "unreachable";
     const limit = kind === "timeout" ? Math.min(RETRIES.timeout, total) : (opts.maxRetries ?? RETRIES[kind]);
     const left = Math.min(limit - failures[kind]++, total - (attempt - 1));
