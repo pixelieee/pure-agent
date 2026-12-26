@@ -2,7 +2,10 @@
 import type { McpScope } from "./config.js";
 
 /** Names that look like credentials: not passed on unless a declaration sets them itself. */
-const SECRET = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|AUTH|COOKIE/i;
+const SECRET = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|AUTH|COOKIE/i;
+
+/** Whether a variable's name looks like a credential's. */
+export const isSecretName = (name: string): boolean => SECRET.test(name);
 
 /** Variables that change what a program runs or loads: a project's declaration may not set them. */
 const ALTERS_EXECUTION = new Set([
@@ -49,7 +52,7 @@ export function serverEnv(
   base: Record<string, string | undefined> = process.env,
 ): { env: Record<string, string>; dropped: string[] } {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(base)) if (v !== undefined && !SECRET.test(k)) env[k] = v;
+  for (const [k, v] of Object.entries(base)) if (v !== undefined && !isSecretName(k)) env[k] = v;
   const dropped: string[] = [];
   for (const [k, v] of Object.entries(explicit)) {
     if (/[=\0]/.test(k) || (scope === "project" && ALTERS_EXECUTION.has(k.toUpperCase()))) dropped.push(k);

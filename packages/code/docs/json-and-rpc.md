@@ -173,6 +173,11 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"save_settings","settings":{"mode":"plan","swarm.workers":8}}` | `settings` | Yes |
 | `{"type":"instructions"}` | `instructions` | Yes |
 | `{"type":"skills","reload":true}` | `skills` | Yes |
+| `{"type":"hooks"}` | `hooks` | Yes |
+| `{"type":"approve_hooks","ids":["5d41…"]}` | `hooks` | Yes |
+| `{"type":"mcp"}` | `mcp` | Yes |
+| `{"type":"approve_mcp","ids":["9a0c…"]}` | `mcp` | Yes |
+| `{"type":"reconnect_mcp","name":"docs"}` | `mcp` | Yes |
 
 ```json
 {"type":"state","req":1}
@@ -315,6 +320,47 @@ same `req`. The events of a task, and its failure, do not.
   - `loadable` is `false` when the conversation began without a skill that the model may invoke. If one is there now, it can
     load it after a `reset`.
   - `problems` says which files were skipped or have something that does not count, and why.
+- **`hooks`.** The [hooks](hooks.md), as `/hooks` lists them, each with all that an approval covers:
+
+  ```json
+  {"type":"hooks","hooks":[{"source":"project","file":"/home/me/project/.pure/config.json","event":"PreToolUse","matcher":"shell","command":"sh check.sh","timeout":30,"id":"5d41…","scripts":["/home/me/project/check.sh"],"status":"pending"}]}
+  ```
+
+  - `source` is `user`, `project`, or `claude` for Claude Code's, which are listed and never run. `status` is `runs`,
+    `pending` (waits for approval) or `listed`.
+  - `command` is a string or a list of strings. `matcher`, `shell`, `timeout`, `onFailure` and `name` are there when the hook
+    has them.
+  - Your own hooks are listed with their whole commands too. A client that shows or keeps the list shows a key that is written
+    in one.
+  - Only a project's hook has an `id` and its `scripts`: the files in the project that the command names. The id is the hash of
+    the hook and of the content of these files. When `scripts` is empty, say so: the approval then covers the command only, and
+    a later change to what it runs is not noticed. One without an `id` names too much to check by now, and can't be approved.
+- **`approve_hooks`.** Approve the project's hooks with these ids, as `/hooks approve` does for all of them: they run from now on,
+  and at later starts. **An approval lets a repository's program run as you**, so show the user the whole hook, and send only the
+  ids of what was shown. All are refused when one of the hooks or its scripts has changed since. After a change of a script, ask for
+  `hooks` again and show them again; after a change of `.pure/config.json`, pure has to start again first, and the `error` says so.
+  Values come as the files have them, also with control characters and characters that show nothing or turn the direction of
+  the text: a client has to make those visible.
+- **`mcp`.** The [MCP servers](mcp.md):
+
+  ```json
+  {"type":"mcp","servers":[{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly","cwd":"/home/me/project"}}]}
+  ```
+
+  - `state` is `connecting`, `ready`, `failed`, `disconnected` (its next call connects again), `pending` (waits for approval) or
+    `off`. `error` says why it is not connected; marks such as `<args[1]>` or `<headers.Authorization>` stand in it for values of
+    the declaration, in the forms that pure knows: a server that writes a key in another way can still repeat it.
+  - `tools` has the names that the server gives them; in calls they are `mcp__<server>__<tool>`.
+  - `source` is `user` or `project`. Only a project's server has an `id`, the hash of its declaration, and the `declaration`:
+    all of what it runs and with what, as the repository has it, and with `cwd` as the full path that it runs in. A key that stands in
+    the file is in it too, so do not log it. A later change to the program itself is not noticed.
+    For an HTTP server `host` is where its `url` leads, which can be written to look like another host: show it too. `droppedEnv` names the variables that a project may not set; they do not count.
+  - What is wrong in the files is said on stderr when pure starts.
+- **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
+  same holds as for `approve_hooks`, with `.mcp.json` as the file; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
+  The reply comes when each has connected or failed, and other messages are read meanwhile.
+- **`reconnect_mcp`.** Connect one server again, at once also when it has just failed. The reply is `mcp` too, with the `error` when it failed; it is an `error` line for
+  a server that is not there, is off or waits for approval.
 
 ### Output
 
@@ -333,6 +379,7 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `nothing is running` | `steer`, `approve`, `answer`, `interrupt`, or `aside` with `steer`, with no task running |
 | `busy` | `set` with `model` or `effort`, `open`, `reset` or `setup` while a task runs |
 | `bad value for "<field>"` | `save_settings` with a value that the settings file does not take |
+| `not approved: ...` | `approve_hooks` or `approve_mcp` for something that has changed since it was listed, or is not there |
 | `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |
 | `unknown type: <type>` | Anything else |
 

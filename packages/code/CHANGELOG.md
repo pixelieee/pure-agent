@@ -12,6 +12,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   beside it, and `save_settings` changes single fields of `~/.pure/config.json`. It takes only values that pure starts with.
 - `--rpc` clients can list the instruction files with those that were skipped and why (`instructions`), and list the skills or
   look for them again (`skills`).
+- `--rpc` clients can list the hooks and the MCP servers with their tools (`hooks`, `mcp`), approve a project's (`approve_hooks`,
+  `approve_mcp`) and connect a server again (`reconnect_mcp`). An approval names what was shown by its hash, and is refused when
+  that has changed.
 - `--rpc` clients can approve a call for good, as "Yes, always" in the TUI does: `approve` takes `always`, and
   `approval_request` says what it would cover.
 - `--rpc`: a mode that is `set` also decides about the calls that wait for an answer.
@@ -82,6 +85,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- `/mcp reconnect` tries again at once after a failure, and once it is connected the failures before no longer count.
+- The error of an MCP server has marks such as `<args[1]>` in place of the values that its declaration gives.
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.

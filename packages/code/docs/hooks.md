@@ -107,4 +107,5 @@ prompt.
 
 `/hooks` lists every hook with its file and whether it runs, waits for approval, or is only listed; for a project's hook
 also the files that its approval covers, or that there are none.
-`/hooks approve` approves the project's waiting hooks.
+`/hooks approve` approves the project's waiting hooks. A client of [`--rpc`](json-and-rpc.md#requests) does both with
+`hooks` and `approve_hooks`.

@@ -103,6 +103,28 @@ describe("approval", () => {
     assert.equal(trusted.status(defs[0]), "runs");
   });
 
+  test("approve() takes the ids of what was shown, and refuses them all when one has changed since", () => {
+    const [home, project] = [tmp(), tmp()];
+    const file = path.join(project, ".pure", "config.json");
+    const hooks = (...commands) => ({ hooks: { Stop: [{ hooks: commands.map((command) => ({ type: "command", command })) }] } });
+    write(path.join(project, "a.sh"), "one");
+    write(file, hooks("sh a.sh", "sh b.sh"));
+    write(path.join(home, "config.json"), hooks("mine"));
+    const defs = loadHooks(home, project);
+    const set = hookSet(defs, { home, projectDir: project, approvals: new HookApprovals(path.join(home, "a.json")) });
+    const states = () => defs.map((d) => set.status(d));
+    const [mine, a, b] = defs.map((d) => set.id(d));
+    assert.equal(mine, undefined);
+    write(path.join(project, "a.sh"), "two");
+    assert.throws(() => set.approve([b, a]), /is not, or no longer, what waits for approval/);
+    assert.throws(() => set.approve([hookHash(defs[0], project)]), /is not, or no longer/, "a user's hook takes no approval");
+    write(file, hooks("sh a.sh"));
+    assert.throws(() => set.approve([b]), /config\.json has changed since pure started/);
+    assert.deepEqual(states(), ["runs", "pending", "pending"]);
+    set.approve([set.id(defs[1])]);
+    assert.deepEqual(states(), ["runs", "runs", "pending"]);
+  });
+
   test("the files a command names are found, however it is written", () => {
     const repo = tmp();
     const project = path.join(repo, "app");
@@ -180,6 +202,23 @@ describe("approval", () => {
       [9600, 9],
     );
     assert.match(said.join("\n"), /a Stop hook is ignored: the command is longer than 10000 .*\n.*names too much to check/);
+  });
+
+  test("a hook that names too much by now has no id, and does not keep the others from being approved", () => {
+    const [home, project] = [tmp(), tmp()];
+    const dirs = Array.from({ length: 40 }, (_, i) => `d${i}`);
+    const many = [...dirs, ...Array.from({ length: 1500 }, (_, i) => `w${i}`)].join(" ");
+    const hooks = { Stop: [many, "echo"].map((command) => ({ hooks: [{ type: "command", command }] })) };
+    write(path.join(project, ".pure", "config.json"), { hooks });
+    const set = hookSet(loadHooks(home, project), { home, projectDir: project, approvals: new HookApprovals(path.join(home, "a.json")) });
+    for (const d of dirs) fs.mkdirSync(path.join(project, d));
+    const [big, small] = set.defs.map((d) => set.id(d));
+    assert.equal(big, undefined);
+    set.approve([small]);
+    assert.deepEqual(
+      set.defs.map((d) => set.status(d)),
+      ["pending", "runs"],
+    );
   });
 
   test("Windows: the files of a project on a drive that stands for another directory are covered", { skip: process.platform !== "win32" }, (t) => {

@@ -1,6 +1,7 @@
 // /mcp: the MCP servers and their state; approving the project's; reconnecting one.
 import { c, safe } from "../common/terminal-text.js";
 import { tilde } from "../config/paths.js";
+import { mcpState } from "../modes/extensions.js";
 import type { CommandContext, SlashCommand } from "./types.js";
 
 const STATE: Record<string, (s: string) => string> = {
@@ -23,8 +24,7 @@ function list({ mcp, out }: CommandContext): void {
       out.print(c.gray(tilde(file)));
     }
     const s = live.get(d.name);
-    const status = mcp.set.status(d);
-    const state = status === "starts" ? (s?.state ?? "off") : status === "pending" ? "pending" : "off";
+    const state = mcpState(mcp, d);
     const label = state === "pending" ? "not approved" : state === "ready" ? `${s?.tools ?? 0} tool${s?.tools === 1 ? "" : "s"}` : state;
     out.print(`  ${safe(d.name).padEnd(20)} ${(d.config.url ? "http" : "stdio").padEnd(6)} ${(STATE[state] ?? c.gray)(label)}`);
     if (state === "pending" && d.config.cwd) out.print(c.gray(`    runs in ${safe(tilde(d.config.cwd))}`));

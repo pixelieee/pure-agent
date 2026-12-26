@@ -1,6 +1,6 @@
 // The requests of `pure --rpc` that ask about the session or change it: its state, models, saved sessions, provider,
 // and side questions. Each gets one reply. The requests about the settings are in rpc-settings.ts, those
-// about instruction files and skills in rpc-extensions.ts.
+// about instruction files, skills, hooks and MCP servers in rpc-extensions.ts.
 // The lines that drive a task (prompt, steer, approve, answer, interrupt) are in rpc.ts. A client writes these lines, so
 // every field is checked here.
 import path from "node:path";
