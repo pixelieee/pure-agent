@@ -75,6 +75,7 @@ packages/code/src/
 │                     being JSON),
 │                     without-address.ts (an endpoint's words without its address)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
+│                     worker-trust.ts (what a swarm's workers run without a saved approval),
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
 │                     remove-provider.ts (forgetting one),
 │                     hooks.ts, hook-scripts.ts (the files a hook names), mcp.ts, skills.ts, paths.ts
@@ -82,6 +83,7 @@ packages/code/src/
 │                     model-cache.ts, start.ts (what a start needs of the settings),
 │                     setup-provider.ts (switching to a provider once it is set up), check-provider.ts (whether
 │                     it answers),
+│                     skill-prompt.ts (`/skill:` in a prompt),
 │                     agents.ts (the `agent` tool), agent-model.ts (an agent's own model), agent-set.ts (the agents
 │                     now, and as the task began), agent-changes.ts (the user's files and setting), ask-user.ts, checklist.ts, side-questions.ts (/btw), naming.ts,
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts

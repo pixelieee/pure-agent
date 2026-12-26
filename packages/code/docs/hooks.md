@@ -109,5 +109,5 @@ prompt.
 whole command, with characters that show nothing written out (`\u200b`), and for a project's hook the files that its
 approval covers, or that there are none.
 `/hooks approve` approves the project's waiting hooks that `/hooks` listed. If one was not listed yet, or a script has
-changed since, it lists them and approves none; if `.pure/config.json` has changed since pure started, it approves none. A client of [`--rpc`](json-and-rpc.md#requests) does both with
+changed since, it lists them and approves none; if `.pure/config.json` has changed since pure read it, it approves none. A client of [`--rpc`](json-and-rpc.md#requests) does both with
 `hooks` and `approve_hooks`.

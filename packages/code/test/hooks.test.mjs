@@ -121,7 +121,7 @@ describe("approval", () => {
     assert.throws(() => set.approve([b, a]), /is not, or no longer, what waits for approval/);
     assert.throws(() => set.approve([hookHash(defs[0], project)]), /is not, or no longer/, "a user's hook takes no approval");
     write(file, hooks("sh a.sh"));
-    assert.throws(() => set.approve([b]), /config\.json has changed since pure started/);
+    assert.throws(() => set.approve([b]), /config\.json has changed since pure read it/);
     assert.deepEqual(states(), ["runs", "pending", "pending"]);
     set.approve([set.id(defs[1])]);
     assert.deepEqual(states(), ["runs", "runs", "pending"]);
