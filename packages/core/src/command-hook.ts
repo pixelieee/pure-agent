@@ -3,6 +3,7 @@
 // Field names are Claude Code's; tool names and input keys are pure's (shell.command, edit.edits).
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
+import { bashCommand } from "./bash-command.js";
 import type { Hook, HookInput, HookResult } from "./hooks.js";
 import { startOf } from "./cut.js";
 import { defaultHookShell, hookProblem, isUnreadable } from "./hook-shell.js";
@@ -125,7 +126,8 @@ export function parseAnswer(event: HookInput["event"], code: number | null, stdo
   return Object.keys(r).length ? r : undefined;
 }
 
-function argv(spec: CommandHookSpec): [string, string[]] {
+/** The program of a hook and its arguments; a command alone for bash or sh, which get it as bashCommand() says. */
+function argv(spec: CommandHookSpec): [string, string[] | string] {
   if (Array.isArray(spec.command)) {
     if (!spec.command.length || typeof spec.command[0] !== "string") throw new TypeError("A command hook needs a program to run.");
     return [spec.command[0], spec.command.slice(1)];
@@ -135,9 +137,9 @@ function argv(spec: CommandHookSpec): [string, string[]] {
   if (problem) throw new Error(problem);
   if (shell === "cmd") return ["cmd.exe", ["/d", "/s", "/c", command]];
   if (shell !== "powershell") {
-    if (!IS_WINDOWS) return [shell === "bash" ? "bash" : "/bin/sh", ["-c", command]];
+    if (!IS_WINDOWS) return [shell === "bash" ? "bash" : "/bin/sh", command];
     const found = findShell();
-    if (found.name === "bash") return [found.path, ["-c", command]];
+    if (found.name === "bash") return [found.path, command];
     if (shell) throw new Error(`there is no bash for a hook with "shell": "${shell}" (Git for Windows has one)`);
   }
   return ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command]];
@@ -160,9 +162,10 @@ function runCommand(
     } catch (err) {
       return reject(new Error(`could not start: ${(err as Error).message}`));
     }
-    const child = spawn(program, args, {
+    const call = typeof args === "string" ? bashCommand(args, program) : { args, env: {} };
+    const child = spawn(program, call.args, {
       cwd,
-      env,
+      env: { ...env, ...call.env },
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });

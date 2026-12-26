@@ -139,6 +139,7 @@ in the session log as a `notice` event (or as the `hook`, `instructions` or `cat
 | `hook` | The repeat guard counted identical calls | See [Repeat guard](#repeat-guard) |
 | `instructions` | An instruction file changed, appeared or disappeared since the last task | See below |
 | `skills` | `/skills reload` changed the skills the model may load | See below |
+| `interrupt` | The model's answer was interrupted, by you or a swarm's lead, or the time limit cut it off, after it had said something | `Your answer was interrupted here.` or `The time limit cut your answer off here.` What it had said stands before it |
 | `tools` | The set of MCP tools changed | See below |
 | `review` | `/review` finished | The review as shown to you; see [/review](#review) |
 | `compaction` | The conversation was compacted | See [Compaction](#compaction) |
@@ -214,6 +215,7 @@ A tool's result is what the tool returned. pure writes the result itself when a 
 | `tool_search` finds nothing, or not all | `No deferred tool matches "add".` or `No deferred tool named <name>.`, and when MCP servers give no tools `These sources have no tools now: mcp:<server> (<reason>)` |
 | An MCP tool that does not exist | `Unknown deferred tool: <name>. tool_search finds the available ones.` |
 | The input does not match the schema | `Invalid input: <what is wrong>` |
+| The arguments are not valid JSON | `Invalid input: the arguments are not valid JSON (<the parser's words>). Send the call again.` |
 | The response was cut off inside this call | `Tool input was cut off at max_tokens. Retry with a smaller input.` |
 | A hook refused the call | `Blocked by a hook: <the hook's reason>` |
 | You denied it without typing a reason | `Permission denied by the user. Don't retry it; ask how to proceed.` |

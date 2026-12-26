@@ -413,6 +413,8 @@ describe("commandHook", () => {
 
   test("what bash says when it cannot read a command is not what a hook says", () => {
     assert.ok(isUnreadable(2, "/usr/bin/bash: -c: line 1: syntax error near unexpected token `&'\n"));
+    assert.ok(isUnreadable(2, "/usr/bin/bash: eval: line 1: syntax error near unexpected token `;&'\n"));
+    assert.ok(!isUnreadable(2, "not that:\n/usr/bin/bash: eval: line 1: syntax error\n"), "quoted by a hook");
     assert.ok(!isUnreadable(1, "/usr/bin/bash: -c: line 1: syntax error\n"));
     for (const said of ["", "not that", "/usr/bin/bash: line 1: x: command not found\n"]) assert.ok(!isUnreadable(2, said), said);
   });
@@ -430,6 +432,7 @@ describe("commandHook", () => {
     );
     assert.deepEqual(await run("if ($true) { exit 2 }", "powershell"), { block: "Blocked by a hook (exit code 2)." });
     assert.deepEqual(await run("echo a\\b >&2; exit 2", "bash"), { block: "ab" }, "bash was asked for");
+    await assert.rejects(run("exit${IFS}3"), /exited with code 3/, "as it is written, also without a space");
   });
 
   test("a failure quotes the first lines of stderr, cut when there are many", async () => {

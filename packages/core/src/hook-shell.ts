@@ -34,7 +34,11 @@ export function hookProblem(command: string): string | undefined {
   return defaultHookShell() === "bash" ? notForBash(command) : undefined;
 }
 
-/** Whether bash ended because it could not read its command. It exits with 2 then, which from a hook would mean "refuse". */
+/**
+ * Whether bash ended because it could not read its command. It exits with 2 then, which from a hook would mean "refuse".
+ * It names `eval` instead of `-c` for a command that bashCommand() hands over in a variable.
+ * Only the start of stderr counts: further on, a hook that refuses may quote such a line.
+ */
 export function isUnreadable(code: number | null, stderr: string): boolean {
-  return code === 2 && /^\S*bash(?:\.exe)?: -c: line \d+: /.test(stderr);
+  return code === 2 && /^\S*bash(?:\.exe)?: (?:-c|eval): line \d+: /.test(stderr);
 }

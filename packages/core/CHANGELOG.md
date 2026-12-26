@@ -12,6 +12,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - `findProgram` and `resolveProgram`: the program that a name stands for on PATH. `pathOnlyEnv`: an environment in which
   Windows looks names up on PATH only.
 - `subagent_start` events have a `role`: the name of the tool that `asTool()` made.
+- `asTool()` takes a `count`, which numbers the runs of several tools that share a name.
 - `AgentOptions.background`: work that goes on beside the agent's turns, such as workers in other processes. Its
   reports reach the model as notices, and a run whose model has ended its turn waits for the next one, or for a
   steer, while any of it is going. A run that ends for another reason stops the work; its result
@@ -20,6 +21,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   say which one runs.
 - `AgentOptions.cacheKey`, put on every request: by default a random key per agent, kept by `fork()`,
   `continueWith()` and sub-agents, which share the conversation's prefix.
+- `usageOf`, `spentBy`, `addUsage` and `emptyUsage`: the tokens of a response or an event, and their sum.
 
 ### Changed
 
@@ -56,6 +58,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - A lasting failure is no longer retried by the provider and by the agent loop on top: the provider's retries
   (`ProviderError.retries`, `timeouts`) count towards the loop's ten. A connection that keeps dropping takes 11 requests instead of
   44, and an endpoint that never answers 3 instead of 12, each of which waits a minute or two.
+- On Windows, Git's bash gets a command as it is written. One of more than about 8,000 characters was cut without an error,
+  such as a long here-document; two backslashes became one; of `ls` and `pwd` on two lines, only `ls` ran.
 - Tool outputs, summaries and other texts that are cut to a length no longer end or start with half a character.
 - A command that prints without end no longer crashes the process. `LocalExecutor` keeps the first and last five million
   characters of each output, and `ExecResult.printed` says how many there were. The `tool_output` events of one call stop after
@@ -69,16 +73,21 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   change nothing else is an error.
 - An agent from `continueWith()` no longer runs `SessionStart` hooks once the session has started, as it is the same
   conversation.
+- `write` over a file whose lines all end in CRLF keeps CRLF, and its result says so. It turned them into LF, and a diff then
+  showed every line as changed.
 - Once a run is interrupted, no hook starts any more. Before, a hook after a tool call (`PostToolUse`,
   `PostToolUseFailure`) or a compaction still started, was not told of the interrupt, and held the run up until it
   ended or timed out.
 - When a run is interrupted before any `SessionStart` hook gave context, these hooks run again with the next run. Before,
   the session went on without their context.
+- The text of an answer that an interrupt or the timeout cuts off stays in the conversation, as a `partial_response` event, and a
+  notice tells the model. The model did not know what the user had read.
 - A command hook that is still running when a run is interrupted is stopped with everything it started also when the
   process exits right after. On Windows the programs it had started could stay behind.
 - `Agent.reset()` also clears the cached context size and the history of automatic compaction. Before, the next
   conversation could start with the old size, which cut its output cap or compacted it at once, or with automatic
   compaction still stopped (#246).
+- A call whose arguments are not valid JSON is answered with that and where the JSON breaks, instead of `input.path is required`.
 - Windows: a path in Git Bash's form (`/c/work/a.txt`), as `pwd` prints it there, is still refused by the file tools, but the
   error names the path to use.
 
