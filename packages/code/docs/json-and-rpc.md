@@ -139,7 +139,7 @@ same `req`. The events of a task, and its failure, do not.
 | Message | Reply | While a task runs |
 |---|---|---|
 | `{"type":"state"}` | `state` | Yes |
-| `{"type":"set","model":"openai/gpt-6.3-astra","effort":"low"}` | `state` | `busy` |
+| `{"type":"set","model":"openai/gpt-6.3-astra","effort":"low","mode":"plan"}` | `state` | `mode` alone; else `busy` |
 | `{"type":"models"}` | `models` | Yes |
 | `{"type":"sessions"}` | `sessions` | Yes |
 | `{"type":"open","id":"3fa91c07"}` | `opened` | `busy` |
@@ -154,10 +154,14 @@ same `req`. The events of a task, and its failure, do not.
 - **`state`.** `title` is the session's name or its first prompt, and `""` before there is one. `stats` counts the
   conversation: tasks, model turns, tokens (`input` includes cache reads and writes), and `context`, the size of the last
   request and its answer. `contextWindow` is `null` while it is not known: it comes from the model lists, which are read
-  for `models`. `mode` is `ask`: calls that `--allow` does not cover ask.
-- **`set`.** Give `model`, `effort` or both. `model` is `<provider>/<id>`, or an id of the current provider. It holds from
-  the next task, for this process only: your settings keep their default. An effort the model does not take becomes the
-  nearest one it does. When either is refused, neither changes.
+  for `models`.
+- **`set`.** Give at least one of the three. It holds for this process only: your settings keep their defaults. When one
+  is refused, none changes.
+  - `model` is `<provider>/<id>`, or an id of the current provider, from the next task. `effort` too counts from the next
+    task; a level the model does not take becomes the nearest one it does.
+  - `mode` is a [permission mode](permissions-and-security.md#permission-modes): `ask`, `accept-edits`, `plan` or `auto`. It
+    counts from the next call, also of a task that runs; calls that have asked still wait for their answer. `--rpc` starts
+    in `ask`, whatever the `mode` setting says. `yolo` cannot be set.
 - **`models`.** `{"type":"models","models":[{"provider","id","name","contextWindow","efforts"}]}`: the models of the current
   provider, of OpenAI, and of your own providers whose keys are set. `name`, `contextWindow` and `efforts` are left out
   when the provider does not give them; `efforts` is `[]` for a model without an effort setting. The lists of the last run
@@ -188,13 +192,14 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `answer needs a string "id"` | Missing `id` |
 | `"req" must be a string or a number` | Any other `req`; the message is not carried out |
 | `nothing is running` | `steer`, `approve`, `answer` or `interrupt` with no task running |
-| `busy` | `set`, `open` or `reset` while a task runs |
+| `busy` | `set` with `model` or `effort`, `open` or `reset` while a task runs |
 | `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |
 | `unknown type: <type>` | Anything else |
 
 ### Approvals
 
-Calls not covered by `--allow` become `approval_request` events. A [swarm](subagents.md#swarm-mode)
+Calls that neither `--allow` nor the [permission mode](#requests) covers become `approval_request` events; `plan` mode
+refuses them without one, and the [protected paths](permissions-and-security.md#protected-paths) ask in the other modes. A [swarm](subagents.md#swarm-mode)
 worker's request has `agent` `agent/<worker>` and an `id` of the form `<worker>:<call id>`. The task waits until you answer with the
 same `id`. A typical sequence:
 

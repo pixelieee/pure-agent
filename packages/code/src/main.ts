@@ -432,6 +432,7 @@ const ctx: ModeContext = (context = {
   session,
   allowed,
   bypass,
+  permissionMode: "ask",
   compat,
   credentials,
   current: null,

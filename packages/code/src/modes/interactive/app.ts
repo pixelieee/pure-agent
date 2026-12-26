@@ -62,6 +62,7 @@ import {
 import { COMMANDS, findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import { envHelp } from "../../config/credentials.js";
+import { decide, taskIn } from "../permission-mode.js";
 import { BtwPanel, type SideAnswer } from "./btw-panel.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
 import { type FormHost, ProviderForm, type ProviderChoice, type ProviderSetup } from "./provider-form.js";
@@ -152,8 +153,6 @@ const MODE_HINT: Partial<Record<Mode, string>> = {
   auto: "edits and commands run unasked · shift+tab to cycle",
   yolo: "everything runs unasked, protected paths too · shift+tab to cycle",
 };
-const PLAN_NOTE = "(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)";
-const PLAN_DENIAL = "plan mode: propose the change instead";
 
 /** The scheme to start with: PURE_SCHEME, then the saved one, else the default. */
 export const startScheme = (fromEnv?: string, saved?: string): string => findScheme(fromEnv)?.name ?? findScheme(saved)?.name ?? DEFAULT_SCHEME;
@@ -355,14 +354,12 @@ export class Interactive {
   }
 
   /**
-   * The approval gate, for the agent's canUseTool: true runs the call, "ask" raises an approval_request
-   * (answered by the prompt, or at once with a denial in plan mode). A hook that asks is always asked.
+   * The approval gate, for the agent's canUseTool: what the mode says (see decide), but a call the session's "always"
+   * rules cover runs where the mode would ask. "ask" raises an approval_request, which the prompt answers.
    */
-  gate(permission: Permission, call: ToolCall, hookAsk?: string): true | "ask" {
-    if (hookAsk) return "ask";
-    if (permission === "read" || this.mode === "auto" || this.mode === "yolo") return true;
-    if (this.mode === "plan") return "ask";
-    if (permission === "write" && this.mode === "accept-edits") return true;
+  gate(permission: Permission, call: ToolCall, hookAsk?: string): ReturnType<typeof decide> {
+    const decision = decide(this.mode, permission, hookAsk);
+    if (decision !== "ask" || hookAsk) return decision;
     if (this.allowedTools.has(call.name)) return true;
     const command = (call.input as { command?: unknown })?.command;
     if (call.name === "shell" && typeof command === "string" && this.rules.some((r) => ruleAllows(r, command))) return true;
@@ -427,16 +424,9 @@ export class Interactive {
       this.busy.queued.push(text);
       return this.note(`queued · it goes once /${this.busy.name} is done`);
     }
-    const content: Content =
-      this.mode === "plan"
-        ? [
-            { type: "text", text },
-            { type: "text", text: PLAN_NOTE },
-          ]
-        : text;
     let run: Run;
     try {
-      run = this.host.start(content);
+      run = this.host.start(taskIn(this.mode, text));
     } catch (err) {
       return this.transcript.error(this.host.describeError(err));
     }
@@ -478,7 +468,9 @@ export class Interactive {
       if (i >= 0) this.pending.splice(i, 1);
     }
     if (e.type === "approval_request") {
-      if (this.mode === "plan") this.run?.run.send({ type: "approve", id: e.id, allow: false, reason: PLAN_DENIAL });
+      // Asked just before a switch to plan mode: refused like the calls after it.
+      const now = decide(this.mode, e.permission, e.reason);
+      if (typeof now === "object") this.run?.run.send({ type: "approve", id: e.id, allow: false, reason: now.deny });
       else
         this.prompts.push(
           new ApprovalPrompt(e, this.look, {

@@ -9,6 +9,7 @@ import type { LineInput } from "./interactive/lines.js";
 import { jsonLine } from "../common/json-lines.js";
 import type { PrettyRenderer } from "./render.js";
 import type { McpHub } from "@pure-agent/mcp";
+import type { Mode } from "@pure-agent/tui";
 import type { HookSet } from "../config/hooks.js";
 import type { McpSet } from "../config/mcp.js";
 import type { SkillsResult } from "../config/skills.js";
@@ -35,6 +36,8 @@ export interface ModeContext {
   allowed: Set<Permission>;
   /** --yolo: writes to protected paths don't ask while `on`; the TUI's yolo mode sets it. */
   bypass: { on: boolean };
+  /** The permission mode of --rpc (see permission-mode.ts), which its client sets; the TUI keeps its own. */
+  permissionMode: Mode;
   /** Anthropic-compatible mode (see config/endpoint.ts). */
   compat: boolean;
   /** Where Anthropic credentials come from, checked once at startup; null when there are none. */
