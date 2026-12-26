@@ -33,7 +33,7 @@ export const hooks: SlashCommand = {
       out.print(
         c.gray(
           files.length
-            ? `    approval covers ${files.map(safe).join(", ")}`
+            ? `    approval covers ${files.map((f) => safe(f).replaceAll("\n", "\\n")).join(", ")}`
             : "    names no file of the project: a later change to what it runs is not noticed",
         ),
       );

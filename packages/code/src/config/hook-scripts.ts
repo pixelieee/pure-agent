@@ -6,12 +6,15 @@ import path from "node:path";
 import { repoRoot } from "./mcp.js";
 
 /** What a program adds to a script's name that has none of these. */
-const EXTENSIONS = [".js", ".cjs", ".mjs", ".json", ".node", ".ts", ".cts", ".mts", ".sh", ".py", ".rb", ".ps1", ".cmd", ".bat", ".exe", ".com"];
+const EXTENSIONS = new Set(".js .cjs .mjs .jsx .json .node .ts .cts .mts .tsx .sh .py .rb .ps1 .psm1 .psd1 .vbs .wsf .cmd .bat .exe .com".split(" "));
 /** Programs that run a directory by a file of a known name in it. */
 const RUNS_DIRECTORIES = /(?:^|[^\w.-])(?:node|nodejs|bun|deno|tsx|ts-node|py|python[\d.]*)(?:\.exe)?(?:$|[^\w.-])/i;
-const DIRECTORY_FILES = ["package.json", "index", "__main__.py"];
+const DIRECTORY_FILES = ["package.json", "index", "__main__.py", "__init__.py"];
 /** The most directories a command's paths are tried from. */
 const MAX_BASES = 40;
+/** The longest command, in characters, and the most paths that are looked up for one: nobody approved it yet. */
+const MAX_COMMAND = 10_000;
+const MAX_LOOKUPS = 4_000;
 
 /** The words of a shell command. Quoted and unquoted parts that touch are one word; `escapes`: a backslash quotes. */
 function split(text: string, escapes: boolean): string[] {
@@ -53,11 +56,12 @@ const PROJECT = "(?:CLAUDE_PROJECT_DIR|PURE_PROJECT_DIR|PWD|CD)";
 const PROJECT_DIR = new RegExp(`\\$(?:env:)?${PROJECT}\\b|\\$\\{(?:env:)?${PROJECT}(?::?[-=?+][^}]*)?\\}|%${PROJECT}%`, "gi");
 
 /**
- * The paths a word may hold: itself, an option's value (`--import=./x.js`, `-r./x.js`), the rest behind a variable, a
+ * The paths a word may hold: itself, an option's value (`--import=./x.js`, `-r./x.js`, `-File:./x.ps1`), the rest behind a variable, a
  * module's name (`python -m hooks.guard`).
  */
 function pathsIn(word: string, projectDir: string): string[] {
-  const parts = [word, word.slice(word.indexOf("=") + 1), ...(/^-\w/.test(word) ? [word.slice(2)] : [])];
+  const value = word.slice(word.indexOf("=") + 1);
+  const parts = [word, value, ...value.split(":"), ...(/^-\w/.test(word) ? [word.slice(2)] : [])]; // PATH=./bin:$PATH
   return parts.flatMap((part) => {
     const p = part.replace(PROJECT_DIR, () => projectDir).replace(/^@|^file:\/\/(?:\/(?=[A-Za-z]:))?/, "");
     if (!p || p.startsWith("-")) return [];
@@ -71,8 +75,15 @@ const within = (root: string, p: string): boolean => {
   return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 };
 
+/** Whether `p` is on another machine than `root`: Windows signs in there when it is only looked at. */
+const elsewhere = (p: string, root: string): boolean => {
+  const host = path.parse(p).root;
+  return /^[\\/]{2}/.test(host) && host.toLowerCase() !== path.parse(root).root.toLowerCase();
+};
+
 /** The real path of what is at `p`, inside `root`, and whether it is a directory. */
 function look(p: string, root: string): { real: string; dir: boolean } | undefined {
+  if (elsewhere(p, root)) return undefined;
   try {
     const real = fs.realpathSync.native(p);
     const st = fs.statSync(real);
@@ -85,21 +96,41 @@ function look(p: string, root: string): { real: string; dir: boolean } | undefin
 /**
  * Files of the project (of its repository, when it is part of one) that a command names, as absolute paths, sorted. A path
  * is tried from the project, and from each directory that the command names (`cd hooks && ./guard.sh`).
+ * @throws when the command is too long, or names too much, to check
  */
 export function scriptsOf(command: string | string[], projectDir: string): string[] {
+  const text = [command].flat().join(" ");
+  if (text.length > MAX_COMMAND) throw new Error(`the command is longer than ${MAX_COMMAND} characters`);
   const start = look(projectDir, path.parse(path.resolve(projectDir)).root)?.real ?? path.resolve(projectDir);
   const root = repoRoot(start);
   const words = [...new Set([...wordsOf(command)].flatMap((w) => pathsIn(w, start)))];
-  const runsDirectories = RUNS_DIRECTORIES.test([command].flat().join(" "));
+  const runsDirectories = RUNS_DIRECTORIES.test(text);
   const files = new Set<string>();
   const bases = new Set([start, root]);
+  /** The files of a directory by their names without an extension. */
+  const listings = new Map<string, Map<string, string[]>>();
+  const listing = (dir: string): Map<string, string[]> => {
+    let names = listings.get(dir);
+    if (!names) {
+      listings.set(dir, (names = new Map()));
+      for (const name of elsewhere(dir, root) ? [] : namesIn(dir)) {
+        const ext = path.extname(name);
+        if (!EXTENSIONS.has(ext.toLowerCase())) continue;
+        const stem = same(name.slice(0, -ext.length));
+        names.set(stem, [...(names.get(stem) ?? []), name]);
+      }
+    }
+    return names;
+  };
+  let lookups = 0;
   /** Take the file at `p`, or the one that a program finds when `p` is given without its extension. */
   const take = (p: string): string | undefined => {
+    if (++lookups > MAX_LOOKUPS) throw new Error("the command names too much to check");
     const found = look(p, root);
     if (found && !found.dir) files.add(found.real);
     if (!found || found.dir)
-      for (const ext of EXTENSIONS) {
-        const file = look(p + ext, root);
+      for (const name of listing(path.dirname(p)).get(same(path.basename(p))) ?? []) {
+        const file = look(path.join(path.dirname(p), name), root);
         if (file && !file.dir) files.add(file.real);
       }
     return found?.dir ? found.real : undefined;
@@ -115,6 +146,17 @@ export function scriptsOf(command: string | string[], projectDir: string): strin
       if (main) take(path.resolve(dir, main));
     }
   return [...files].sort();
+}
+
+/** A name as file systems compare it that make no difference between capital and small letters. */
+const same = (name: string): string => name.normalize("NFC").toLowerCase();
+
+function namesIn(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
 }
 
 /** The `main` of a package.json, if there is one. */

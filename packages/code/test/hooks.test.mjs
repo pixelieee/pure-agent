@@ -157,8 +157,44 @@ describe("approval", () => {
       ["npx prettier --check .", []],
       ["./hooks/*.sh", []],
       ["npm test", []],
+      ["PATH=./my\\ dir:$PATH 'c d'", ["my dir/c d.sh"]],
+      ["powershell -File:./guard.js", ["guard.js"]],
     ])
       assert.deepEqual(found(command), files, JSON.stringify(command));
+  });
+
+  test("a project's hook that is too long, or names too much, to check is ignored with a warning", () => {
+    const home = tmp();
+    const project = tmp();
+    const words = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
+    for (let i = 0; i < 40; i++) fs.mkdirSync(path.join(project, `d${i}`));
+    const dirs = Array.from({ length: 40 }, (_, i) => `d${i}`).join(" ");
+    const commands = [words(50_000), `${dirs} ${words(1500)}`, "${PWD-".repeat(1600), "echo fine"];
+    const hooks = { Stop: commands.map((command) => ({ hooks: [{ type: "command", command }] })) };
+    write(path.join(project, ".pure", "config.json"), { hooks });
+    const said = [];
+    const defs = loadHooks(home, project, (m) => said.push(m));
+    assert.deepEqual(
+      defs.map((d) => d.command.length),
+      [9600, 9],
+    );
+    assert.match(said.join("\n"), /a Stop hook is ignored: the command is longer than 10000 .*\n.*names too much to check/);
+  });
+
+  test("Windows: a path on another machine is not looked at", { skip: process.platform !== "win32" }, (t) => {
+    const project = tmp();
+    write(path.join(project, "package.json"), { main: "//host.invalid/share/x" });
+    const asked = [];
+    for (const [on, name] of [
+      [fs.realpathSync, "native"],
+      [fs, "readdirSync"],
+    ]) {
+      const real = on[name];
+      t.mock.method(on, name, (p, ...rest) => (/^[\\/]{2}/.test(p) ? asked.push(p) : real(p, ...rest)));
+    }
+    for (const command of ["\\\\host.invalid\\share\\x.sh", "node . --f=//host.invalid/share/x file:////host.invalid/share/x"])
+      scriptsOf(command, project);
+    assert.deepEqual(asked, []);
   });
 
   test("an edit to a script named behind a quoted variable needs approving again, also in a new process", () => {

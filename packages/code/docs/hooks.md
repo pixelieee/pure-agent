@@ -17,7 +17,9 @@ The format is Claude Code's, so most hooks written for it work as they are.
 An approval belongs to one hook in one project, and it is bound to a hash of the hook and of the files that its
 command names inside the repository. If the hook or one of those files changes, it waits for approval again. `/hooks`
 lists the files. pure finds them in the text of the command, so later changes to anything else that the hook runs are not
-noticed: a script that a listed one starts, what `npm test` runs, a name with a `*` in it.
+noticed: a script that a listed one starts, what `npm test` runs, a name with a `*` in it, a
+file outside the repository, also when a link in it leads there. A project's hook with a command of more than 10,000
+characters, or one that names too much to check, is ignored with a warning.
 Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pure says so when it starts.
 
 `--no-hooks` runs no hooks at all. Hooks also never run inside a pure started by a hook (`PURE_HOOK_DEPTH`).
