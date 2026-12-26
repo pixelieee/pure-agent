@@ -10,6 +10,7 @@ import { runCommand } from "../dist/commands/index.js";
 import { applyProviderSetup, useProvider } from "../dist/session/setup-provider.js";
 import { runJson } from "../dist/modes/json.js";
 import { AgentSession } from "../dist/session/agent-session.js";
+import { cacheKey } from "../dist/session/model-cache.js";
 import { SessionStore } from "../dist/session/store.js";
 
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-session-")));
@@ -227,6 +228,35 @@ describe("AgentSession", () => {
     await run(session, "two");
     await run(session, "three");
     assert.equal(asked, 2);
+  });
+
+  test("a kept window that is too small is asked for when a compaction starts, however short the conversation is", async () => {
+    const file = path.join(tmp(), "models.json");
+    const api = fakeProvider();
+    const { sample } = api;
+    api.sample = async (req) => ({ ...(await sample(req)), usage: { input_tokens: 15_800, output_tokens: 1 } });
+    api.listModels = async () => [{ id: "m1", contextWindow: 32_000 }];
+    await make({ api, modelCache: file }).session.models();
+    let asked = 0;
+    api.listModels = async () => (asked++, [{ id: "m1", contextWindow: 200_000 }]);
+    const { session } = make({ api, modelCache: file });
+    for await (const _ of session.stream("one"));
+    assert.equal(asked, 0);
+    for await (const _ of session.stream("two"));
+    assert.deepEqual([asked, session.modelInfo().contextWindow], [1, 200_000]);
+  });
+
+  test("a list file of another shape does no harm, and what can be read of it counts", () => {
+    const file = path.join(tmp(), "models.json");
+    const rows = [null, 7, { id: "m2" }, { id: "m1", provider: "openai", name: 3, contextWindow: "big", efforts: 5 }];
+    const key = cacheKey("openai", {});
+    for (const lists of [null, [], { [key]: { id: "m1" } }, { [key]: rows }]) {
+      fs.writeFileSync(file, JSON.stringify(lists));
+      const { session } = make({ modelCache: file });
+      assert.equal(session.effortUsed, "high");
+      assert.equal(session.modelInfo()?.contextWindow, undefined);
+      assert.equal(session.modelInfo()?.id, lists?.[key] === rows ? "m1" : undefined);
+    }
   });
 
   test("a sub-agent's large conversation counts too", async () => {

@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { CustomProviders, Env, ModelInfo } from "@pure-agent/ai";
+import { replaceFile } from "../common/replace-file.js";
+import { isObject } from "../config/settings.js";
 
 /** A model a picker can offer, with the provider that lists it. */
 export type ModelEntry = ModelInfo & { provider: string };
@@ -19,12 +21,25 @@ export function cacheKey(name: string, env: Env, providers?: CustomProviders): s
     .slice(0, 12)}`;
 }
 
-/** The lists in `file`; none when it is missing or damaged. */
+/** A row of the file as a model; undefined when it is none. A name, a window or levels that can't be such are left out. */
+function entryOf(row: unknown): ModelEntry | undefined {
+  if (!isObject(row) || typeof row.id !== "string" || typeof row.provider !== "string") return undefined;
+  const { name, contextWindow, efforts, ...rest } = row;
+  return {
+    ...(rest as unknown as ModelEntry),
+    ...(typeof name === "string" ? { name } : {}),
+    ...(typeof contextWindow === "number" && contextWindow > 0 ? { contextWindow } : {}),
+    ...(Array.isArray(efforts) ? { efforts: efforts.filter((e) => typeof e === "string") } : {}),
+  };
+}
+
+/** The lists in `file`, as far as they are lists of models; none when it is missing or damaged. */
 export function readModelCache(file: string | undefined): ModelCache {
   if (!file) return {};
   try {
     const data = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
-    return data && typeof data === "object" && !Array.isArray(data) ? (data as ModelCache) : {};
+    if (!isObject(data)) return {};
+    return Object.fromEntries(Object.entries(data).map(([key, rows]) => [key, Array.isArray(rows) ? rows.flatMap((row) => entryOf(row) ?? []) : []]));
   } catch {
     return {};
   }
@@ -35,7 +50,7 @@ export function writeModelCache(file: string | undefined, cache: ModelCache): vo
   if (!file) return;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(cache));
+    replaceFile(file, Buffer.from(JSON.stringify(cache), "utf8"), { orInPlace: true });
   } catch {
     // A cache that can't be written only costs the next /model a wait.
   }

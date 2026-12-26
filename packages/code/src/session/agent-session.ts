@@ -261,6 +261,8 @@ export class AgentSession {
         this.direct = undefined;
         this.learnWindow(contextOf(usageOf(env.event.message))); // a sub-agent's too
       }
+      // It may go by a kept window that is too small.
+      if (env.event.type === "compaction_start") this.lists.learn();
       if (env.agent !== agent.name || agent !== this.agent) continue;
       if (!due(env.event)) continue;
       const { log } = agent;
