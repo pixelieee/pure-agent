@@ -338,7 +338,7 @@ describe("presets", () => {
 });
 
 describe("first-run keys", async () => {
-  const { credentialsFile, envHelp, loadCredentials, saveCredentials, undecidedKey } = await import("../dist/config/credentials.js");
+  const { credentialsFile, envHelp, loadCredentials, readCredentials, saveCredentials, undecidedKey } = await import("../dist/config/credentials.js");
 
   test("a saved key is private, merged, and loses to the environment", () => {
     const home = path.join(tmp(), "home");
@@ -444,6 +444,83 @@ describe("first-run keys", async () => {
     const home = tmp();
     fs.mkdirSync(credentialsFile(home));
     assert.throws(() => saveCredentials(home, { LOCAL_API_KEY: "l-1" }), /cannot read .*credentials\.json/);
+  });
+
+  test("saving a key keeps what another pure saves meanwhile, and a failure leaves the old file", (t) => {
+    const home = tmp();
+    const file = saveCredentials(home, { A_API_KEY: "a", B_API_KEY: "b" });
+    if (process.platform !== "win32") fs.chmodSync(file, 0o644); // edited by hand
+    const read = () => JSON.parse(fs.readFileSync(file, "utf8"));
+    const sync = fs.fsyncSync;
+    let others = 1;
+    const left = `${file}.1.tmp`; // by a process that was killed an hour ago
+    fs.writeFileSync(left, "{}");
+    fs.utimesSync(left, Date.now() / 1000 - 3600, Date.now() / 1000 - 3600);
+    // While the new file goes to the disk, another pure changes the old one.
+    t.mock.method(fs, "fsyncSync", (fd) => {
+      if (others-- > 0) fs.writeFileSync(file, JSON.stringify({ B_API_KEY: "b-2", C_API_KEY: "c" }));
+      sync(fd);
+    });
+    saveCredentials(home, { A_API_KEY: "a-2", D_API_KEY: undefined });
+    assert.deepEqual(read(), { A_API_KEY: "a-2", B_API_KEY: "b-2", C_API_KEY: "c" });
+    if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    t.mock.method(fs, "renameSync", () => {
+      throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+    });
+    assert.throws(() => saveCredentials(home, { A_API_KEY: "a-3" }), /EIO/);
+    assert.equal(read().A_API_KEY, "a-2");
+    assert.deepEqual(fs.readdirSync(home), ["credentials.json"]);
+  });
+
+  test("a credentials file that is read-only is left as it is", { skip: process.getuid?.() === 0 }, () => {
+    const home = tmp();
+    const file = saveCredentials(home, { A_API_KEY: "a" });
+    fs.chmodSync(file, 0o400);
+    assert.throws(() => saveCredentials(home, { A_API_KEY: "a-2" }), { code: process.platform === "win32" ? "EPERM" : "EACCES" });
+    fs.chmodSync(file, 0o600);
+    assert.deepEqual(readCredentials(home), { A_API_KEY: "a" });
+  });
+
+  test("a folder that can't be listed does not keep a key from being saved", (t) => {
+    const home = tmp();
+    t.mock.method(fs, "readdirSync", () => {
+      throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+    });
+    saveCredentials(home, { A_API_KEY: "a" });
+    assert.deepEqual(readCredentials(home), { A_API_KEY: "a" });
+  });
+
+  test("a start removes what a killed process left of the credentials file", () => {
+    const home = tmp();
+    const left = `${saveCredentials(home, { A_API_KEY: "a" })}.1-0a1b2c3d.tmp`;
+    fs.writeFileSync(left, "{}");
+    fs.utimesSync(left, new Date(0), new Date(0));
+    loadCredentials(home, {});
+    assert.deepEqual(fs.readdirSync(home), ["credentials.json"]);
+  });
+
+  test("a credentials file that can't be made private is not written", { skip: process.platform === "win32" }, (t) => {
+    const home = tmp();
+    const file = saveCredentials(home, { A_API_KEY: "a" });
+    fs.chmodSync(file, 0o644);
+    t.mock.method(fs, "chmodSync", () => {
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    });
+    assert.throws(() => saveCredentials(home, { A_API_KEY: "a-2" }), /other people can read .*credentials\.json.*EPERM.*nothing was saved/);
+    assert.deepEqual(readCredentials(home), { A_API_KEY: "a" });
+  });
+
+  test("a linked credentials.json: private also when it is new, and swept where it is", { skip: process.platform === "win32" }, () => {
+    const [home, dir] = [tmp(), tmp()];
+    fs.symlinkSync(path.join(dir, "keys.json"), path.join(home, "credentials.json"));
+    saveCredentials(home, { A_API_KEY: "a" });
+    assert.equal(fs.statSync(path.join(dir, "keys.json")).mode & 0o777, 0o600);
+    const left = path.join(dir, "keys.json.1.tmp");
+    fs.writeFileSync(left, "{}");
+    fs.utimesSync(left, new Date(0), new Date(0));
+    saveCredentials(home, { B_API_KEY: "b" });
+    assert.deepEqual(fs.readdirSync(dir), ["keys.json"]);
+    assert.ok(fs.lstatSync(path.join(home, "credentials.json")).isSymbolicLink());
   });
 
   test("directions name the variable and never a value", () => {
