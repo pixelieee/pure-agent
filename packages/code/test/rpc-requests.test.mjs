@@ -474,7 +474,7 @@ describe("--rpc requests", () => {
     const bodies = [];
     api.reply = (body) => {
       bodies.push(body);
-      const input = { agent: "explore", task: "look around" };
+      const input = { agent: "general", task: "look around" }; // it takes the tools of its caller
       return bodies.length === 1 ? { tool: { id: "t1", name: "agent", input } } : { text: "done" };
     };
     const c = await client(["-C", tmp(), "--checklist"]);
