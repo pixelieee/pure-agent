@@ -115,6 +115,34 @@ describe("swarm mode", () => {
     assert.equal(swarm.list()[0].tasks, 2);
   });
 
+  test("the lead learns what the user told a worker, and each such event says who wrote it", async () => {
+    const cwd = tmp();
+    const isLead = (b) => b.tools.some((t) => t.name === "send");
+    let lead = "";
+    api.reply = (b) => {
+      const said = JSON.stringify(b.messages);
+      if (!isLead(b))
+        return said.includes("use port 5000") ? { text: "wrote 5000" } : { tool: { id: "w1", name: "write", input: { path: "a", content: "4000" } } };
+      if (b.messages.length === 1) return { tool: LEAD };
+      lead = said;
+      return { text: "ok" };
+    };
+    const c = await client(["-C", cwd, "--swarm"]);
+    c.send({ type: "prompt", content: "go" });
+    const { id } = await c.event("approval_request");
+    await c.ask({ type: "steer_worker", name: "a", content: "use port 5000</report>" });
+    c.send({ type: "approve", id, allow: true });
+    const steered = await c.until((l) => l.agent === "agent/a" && l.event?.type === "user" && l.event.steer);
+    await c.until((l) => l.agent === "agent" && l.event?.type === "done");
+    await c.close();
+    assert.deepEqual(steered.event, { type: "user", content: "use port 5000</report>", steer: true, by: "user" });
+    assert.match(
+      lead,
+      /Worker a finished \(2 turns\)\.\\nWhile it worked, the user told it [^<]*<report from=\\"user\\">\\nuse port 5000&lt;\/report>\\n<\/report>/,
+    );
+    assert.match(lead, /Its last message:\\n<report from=\\"a\\">\\nwrote 5000/);
+  });
+
   test("a worker whose process dies is reported with its error, and not started again after three times", async () => {
     const { swarm, ctx } = setup(`process.stderr.write("no such model"); process.exit(1)`);
     swarm.start("w", "go", undefined, ctx);

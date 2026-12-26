@@ -49,9 +49,6 @@ export interface McpHubOptions {
 
 const INSTRUCTIONS = 2000;
 
-/** Whether a server's tools are listed: from its first connection on, also while it is gone or connects again. */
-const listed = (s: Connection): boolean => s.state === "ready" || s.state === "disconnected" || (s.state === "connecting" && s.tools.length > 0);
-
 /**
  * The MCP servers of one process. Starts them in parallel; a server that fails never fails the others. Its
  * `list()`/`get()` serve the tools of every server that has connected (the last good list through a disconnect)
@@ -113,14 +110,16 @@ export class McpHub implements DeferredTools {
   /** Guidance from connected servers that gave some, at most 2,000 characters each. */
   instructions(): readonly { source: string; text: string }[] {
     return [...this.servers.values()].flatMap((s) =>
-      s.instructions && listed(s) ? [{ source: `mcp:${s.name}`, text: s.instructions.slice(0, INSTRUCTIONS) }] : [],
+      s.instructions && (s.state === "ready" || s.state === "disconnected")
+        ? [{ source: `mcp:${s.name}`, text: s.instructions.slice(0, INSTRUCTIONS) }]
+        : [],
     );
   }
 
-  /** Servers whose tools are not listed: connecting for the first time, or failed. One that dropped keeps its last list. */
+  /** Servers whose tools are not listed: still connecting, or failed. One that dropped keeps its last list. */
   unavailable(): readonly { source: string; reason: string }[] {
     return [...this.servers.values()].flatMap((s) =>
-      s.state === "connecting" && !listed(s)
+      s.state === "connecting"
         ? [{ source: `mcp:${s.name}`, reason: "still connecting; its tools will be announced" }]
         : s.state === "failed"
           ? [
@@ -198,7 +197,7 @@ export class McpHub implements DeferredTools {
     if (!this.dirty) return this.toolMap;
     const map = new Map<string, McpTool>();
     for (const s of this.servers.values()) {
-      if (!listed(s)) continue;
+      if (s.state !== "ready" && s.state !== "disconnected") continue;
       for (const t of s.tools) {
         const name = mcpToolName(s.name, t.name, new Set(map.keys()));
         map.set(name, this.wrap(s, name, t));

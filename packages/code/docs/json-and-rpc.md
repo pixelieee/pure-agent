@@ -32,7 +32,7 @@ Durable events are part of the conversation log and are saved in the session fil
 
 | `type` | Kind | Fields | Meaning |
 |---|---|---|---|
-| `user` | Durable | `content`, `steer?` | The task, or a steer delivered at a step boundary |
+| `user` | Durable | `content`, `steer?`, `by?` | The task, or a steer delivered at a step boundary. For a swarm's worker, `by` says who wrote the steer: `user` (`steer_worker`) or `lead` |
 | `thinking` | Live | `delta` | A piece of the model's thinking |
 | `text` | Live | `delta` | A piece of the model's answer |
 | `model_response` | Durable | `message` | The whole model turn, in the Anthropic Messages format (`content`, `stop_reason`, `usage`) |

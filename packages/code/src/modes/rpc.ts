@@ -165,7 +165,9 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
         error((err as Error).message);
         continue;
       }
-      if (current) current.send({ type: "steer", content });
+      // To a worker, its lead writes as well as the user.
+      const by = ctx.opt.worker && (msg.by === "user" || msg.by === "lead") ? { by: msg.by } : {};
+      if (current) current.send({ type: "steer", content, ...by });
       else if (msg.type === "prompt" && needsSetup(ctx)) error("no provider is set up");
       else if (msg.type === "prompt") begin(taskIn(approvals.mode, content));
       else error("nothing is running");

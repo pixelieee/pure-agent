@@ -235,7 +235,7 @@ an error result; any other exception is a bug.
 | Export | What it is |
 |---|---|
 | `Run` | `AsyncIterable<Envelope>`, `send(input)`, `result` |
-| `Input` | `steer` (a message at the next step), `notice` (`content`, `source?`), `approve` (`id`, `allow`, `reason?`), `interrupt` |
+| `Input` | `steer` (a message at the next step; `by?` says in the log who wrote it), `notice` (`content`, `source?`), `approve` (`id`, `allow`, `reason?`), `interrupt` |
 | `Envelope` | `{ seq, agent, time, event }` |
 | `LogEvent` | Durable: `user`, `model_response`, `tool_result`, `notice`, `hook`, `approval`, `retry` and `failure` (with `time`; never shown to the model), `done` |
 | `LiveEvent` | Progress: `text`, `thinking`, `tool_call`, `approval_request`, `fallback` |

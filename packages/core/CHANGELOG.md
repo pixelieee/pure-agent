@@ -11,6 +11,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - `DeferredTools.unavailable()`: sources that give no tools now, and why. `tool_search` names them when it does not find a tool.
 - `findProgram` and `resolveProgram`: the program that a name stands for on PATH. `pathOnlyEnv`: an environment in which
   Windows looks names up on PATH only.
+- A `steer` input may say who wrote it, as `by`; its `user` event has the same.
 - `subagent_start` events have a `role`: the name of the tool that `asTool()` made.
 - `AgentOptions.background`: work that goes on beside the agent's turns, such as workers in other processes. Its
   reports reach the model as notices, and a run whose model has ended its turn waits for the next one, or for a
