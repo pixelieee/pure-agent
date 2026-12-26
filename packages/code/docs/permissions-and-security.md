@@ -77,12 +77,19 @@ In `plan` mode pure adds a note to each prompt asking the model to investigate a
 denies edits and commands with the reason "plan mode: propose the change instead". `--allow` still
 applies in plan mode, because it is checked first.
 
-A command runs in `plan` mode when pure can tell that it only reads files in the working directory: each command in it is
-`cat`, `cut`, `diff`, `echo`, `find`, `grep`, `head`, `ls`, `pwd`, `rg`, `sed -n` with line numbers, `sort`, `tail`, `tr`,
-`uniq` or `wc`, with options that neither write nor run anything. They may be chained and piped into each other. Any other
-program, a redirection (also `2>/dev/null`), a path outside the working directory, a variable or a subshell is denied, and so
-is `git`: a repository's configuration can name programs for it to run. Outside bash only a single command of plain words is
-understood. A command that a hook asks about is denied.
+A command runs in `plan` mode when pure can tell that it only reads files in the working directory:
+
+- It runs in bash. In PowerShell and other shells `plan` denies every command.
+- Each command in it is `cat`, `cut`, `echo`, `find`, `grep`, `head`, `ls`, `pwd`, `rg`, `sed -n` with line numbers, `sort`,
+  `tail`, `tr`, `uniq` or `wc`, with options from a short list. An option that writes, runs a program, reads its arguments from
+  a file, follows links (`grep -R`, `ls -L`) or never ends (`tail -f`) is not on it. They may be chained and piped into each
+  other, and `2>/dev/null` and `2>&1` are fine. `git` is not among them: a repository's configuration can name programs for it.
+- Each path in it stays in the working directory, and so do the links on it. A pattern counts as every file in its folder,
+  and may stand only in the last part of a path (`src/*.ts`).
+- There is no variable, subshell or other redirection in it.
+- No hook asks about it. When a `PreToolUse` hook has a `matcher` for `read`, `grep`, `glob` or `ls` but not for `shell`, `plan`
+  denies every command: the hook would not see what a command reads.
+- With `RIPGREP_CONFIG_PATH` or `GREP_OPTIONS` set, `rg` and `grep` are denied: they add options of their own.
 
 The TUI's starting mode is:
 

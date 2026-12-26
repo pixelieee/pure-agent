@@ -3,8 +3,8 @@ import { type Content, type ContentBlock, type ImageBlock, isNotice } from "@pur
 
 /** What a message sent in plan mode ends with (see modes/permission-mode.ts). */
 export const PLAN_NOTE =
-  "(Plan mode is on: investigate and propose a plan. Until the user leaves plan mode, edits are denied, and of the shell commands " +
-  "only those run that just read files in the working directory: ls, cat, head, tail, grep, rg, find, wc, sort and the like, without redirections.)";
+  "(Plan mode is on: investigate and propose a plan. Until the user leaves plan mode, edits are denied, and so are shell commands, except in " +
+  "bash those that only read files in the working directory: ls, cat, head, tail, grep, rg, find, wc, sort and the like.)";
 
 /** The first text in a message that the user wrote, not one that pure put beside it; "" when there is none. */
 export function ownText(content: Content): string {

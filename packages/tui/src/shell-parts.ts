@@ -17,8 +17,6 @@ export interface ShellPart {
   text: string;
   /** It reads what the command before it writes. */
   piped: boolean;
-  /** Some of its output is thrown away. */
-  redirected: boolean;
 }
 
 /** Output thrown away: the only redirections understood. What follows must end the word (`/dev/null/../x` is another file). */
@@ -40,7 +38,6 @@ export function shellParts(command: string): ShellPart[] | undefined {
   let word: { text: string; from: number; glob: boolean } | undefined;
   /** The operator before the command being read; a newline after `|` or `&&` goes on with the chain. */
   let before = "";
-  let redirected = false;
   const endWord = (at: number) => {
     if (word) words.push({ text: word.text, raw: command.slice(word.from, at), glob: word.glob });
     word = undefined;
@@ -49,9 +46,8 @@ export function shellParts(command: string): ShellPart[] | undefined {
   const endPart = (at: number, operator: string): boolean => {
     endWord(at);
     if (!words.length) return operator === "\n";
-    parts.push({ words, text: words.map((w) => w.raw).join(" "), piped: before === "|", redirected });
+    parts.push({ words, text: words.map((w) => w.raw).join(" "), piped: before === "|" });
     words = [];
-    redirected = false;
     before = operator;
     return true;
   };
@@ -63,7 +59,6 @@ export function shellParts(command: string): ShellPart[] | undefined {
       DISCARD.lastIndex = i;
       const discard = DISCARD.exec(command);
       if (discard) {
-        redirected = true;
         i += discard[0].length;
         continue;
       }

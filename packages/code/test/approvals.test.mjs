@@ -11,7 +11,7 @@ const fetch = (id) => ({ type: "approval_request", id, name: "mcp__web__fetch", 
 const yes = (id) => ({ type: "approve", id, allow: true });
 
 /** Approvals with these calls waiting; `sent` has the answers. */
-function setup(requests = [], { mode = "ask", bash = true } = {}) {
+function setup(requests = [], { mode = "ask", bash = true, onlyReads = (command) => command === "ls" } = {}) {
   const sent = [];
   const modes = [];
   const a = new Approvals(
@@ -19,6 +19,7 @@ function setup(requests = [], { mode = "ask", bash = true } = {}) {
     bash,
     mode,
     (m) => modes.push(m),
+    onlyReads,
   );
   for (const r of requests) a.ask(r);
   return { a, sent, modes };
@@ -44,10 +45,14 @@ describe("approvals", () => {
 
   test("plan mode runs a command that only reads; not another, one that a hook asks about, or another tool's", () => {
     const { a } = setup([], { mode: "plan" });
-    assert.equal(gate(a, shell("1", "grep -rn x src | head -5")), true);
-    assert.match(gate(a, shell("2", "npm test")).deny, /^plan mode: propose the change instead \(only commands known to just read/);
-    assert.equal(typeof gate(a, shell("3", "cat .git/config", { reason: "a hook" })), "object");
+    assert.equal(gate(a, shell("1", "ls")), true);
+    assert.match(
+      gate(a, shell("2", "npm test")).deny,
+      /^plan mode: propose the change instead \(the only commands that run are those known to just read/,
+    );
+    assert.equal(typeof gate(a, shell("3", "ls", { reason: "a hook" })), "object");
     assert.equal(typeof gate(a, { ...fetch("4"), input: { command: "ls" } }), "object");
+    assert.equal(typeof gate(new Approvals(() => {}, true, "plan"), shell("5", "ls")), "object", "no command at all without the check");
   });
 
   test("always, a command: its prefix from then on, for the calls that wait too, whoever made them", () => {

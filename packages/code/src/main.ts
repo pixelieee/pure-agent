@@ -40,6 +40,7 @@ import { startEffort, startGuard, startModel } from "./session/start.js";
 import { Approvals, isBash } from "./modes/approvals.js";
 import { reportFailures } from "./modes/mcp-failures.js";
 import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
+import { planCommands } from "./modes/plan-commands.js";
 import { printPortrait } from "./modes/interactive/banner.js";
 import { runInteractive } from "./modes/interactive/index.js";
 import { askOnLine, askQuestionsOnLine, LineInput } from "./modes/interactive/lines.js";
@@ -395,6 +396,7 @@ try {
 } catch (err) {
   fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));
 }
+const bash = isBash(session.agent.executor.shell, config.shell);
 const ctx: ModeContext = (context = {
   shell,
   mode,
@@ -404,7 +406,13 @@ const ctx: ModeContext = (context = {
   session,
   allowed,
   bypass,
-  approvals: new Approvals((answer) => context?.current?.send(answer), isBash(session.agent.executor.shell, config.shell)),
+  approvals: new Approvals(
+    (answer) => context?.current?.send(answer),
+    bash,
+    "ask",
+    undefined,
+    planCommands({ cwd: session.agent.executor.cwd, bash, hooks: hookDefs, env: process.env }),
+  ),
   compat,
   credentials,
   typed: new Set(),

@@ -9,16 +9,16 @@ export const SAFE_MODES = MODES.filter((m) => m !== "yolo");
 
 const PLAN_DENIAL = "plan mode: propose the change instead";
 const PLAN_COMMANDS =
-  " (only commands known to just read files in the working directory run, such as ls, cat, grep, rg and find, without redirections)";
+  " (the only commands that run are those known to just read files in the working directory, such as ls, cat, grep, rg and find, also chained or piped)";
 
 /**
  * What a mode does with a call: true runs it, "ask" asks the user, `deny` refuses it with a reason for the model. A call
- * that a hook asks about (`hookAsk`; a protected path is one) never runs unasked. `onlyReads`: it is a command that surely
- * changes nothing, which plan mode runs too.
+ * that a hook asks about (`hookAsk`; a protected path is one) never runs unasked. `onlyReads`: whether it is a command
+ * that surely only reads files, which plan mode runs too; undefined when it runs no command, or this is none.
  */
-export function decide(mode: Mode, permission: Permission, hookAsk?: string, onlyReads = false): true | "ask" | { deny: string } {
+export function decide(mode: Mode, permission: Permission, hookAsk?: string, onlyReads?: boolean): true | "ask" | { deny: string } {
   if (permission === "read" && !hookAsk) return true;
-  if (mode === "plan") return onlyReads && !hookAsk ? true : { deny: PLAN_DENIAL + (permission === "exec" ? PLAN_COMMANDS : "") };
+  if (mode === "plan") return onlyReads && !hookAsk ? true : { deny: PLAN_DENIAL + (onlyReads === false ? PLAN_COMMANDS : "") };
   if (hookAsk) return "ask";
   return mode === "auto" || mode === "yolo" || (mode === "accept-edits" && permission === "write") ? true : "ask";
 }

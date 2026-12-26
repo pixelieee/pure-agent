@@ -217,7 +217,7 @@ the mode; every mode but `ask` is drawn as a coloured pill.
 | `auto` | Run | Run | Run |
 
 In `plan` mode pure tells the model to investigate and propose a plan, and denies edits and commands
-with the reason "plan mode: propose the change instead". Commands such as `ls`, `grep` and `find` run, on files in the working directory. See
+with the reason "plan mode: propose the change instead". In bash, commands such as `ls`, `grep` and `find` run, on files in the working directory. See
 [Permissions and security](permissions-and-security.md) for how the starting mode is chosen.
 
 ## While a task runs

@@ -1,7 +1,7 @@
 // The "always" rules for shell commands (command-rules.ts): what is remembered, and what it allows.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { commandRules, onlyReads, rulesAllow, rulesText } from "../dist/command-rules.js";
+import { commandRules, rulesAllow, rulesText } from "../dist/command-rules.js";
 
 const text = (command, bash = true) => rulesText(commandRules(command, bash));
 const kinds = (command, bash = true) => commandRules(command, bash).map((r) => r.kind);
@@ -23,75 +23,6 @@ const everyRule = [
   "node --test; tsc --noEmit; eslint a; biome check; biome ci; biome format; biome lint; pytest",
   "cargo build; cargo check; cargo clippy; cargo test; go test; go vet",
 ];
-
-describe("onlyReads()", () => {
-  test("known readers, alone or chained, on files of the working directory", () => {
-    for (const command of [
-      "ls",
-      "ls -la src/core",
-      "cat README.md package.json",
-      "find . -path ./node_modules -prune -o -name '*.ts' -print | head -50",
-      "grep -rn 'a|b' src | sort -r | uniq -c",
-      "rg -n --glob '*.ts' 'x > y' packages && sed -n '1,40p' a.ts",
-      "cat src/*.ts | wc -l",
-      "pwd; echo '---'; ls",
-    ])
-      assert.equal(onlyReads(command, true), true, command);
-    assert.equal(onlyReads("ls -la src", false), true, "one of plain words in any shell");
-  });
-
-  test("not: any other program or option, a redirection, a place outside, or what cannot be read with certainty", () => {
-    for (const command of [
-      "",
-      "node --version",
-      "npm test",
-      "git status",
-      "git diff",
-      "rm a",
-      "ls && rm a",
-      "ls | xargs rm",
-      "ls | tee a",
-      "cat a | sh",
-      "ls > a",
-      "ls >> a",
-      "ls 2>/dev/null",
-      "ls 2>&1",
-      "ls; ls >/dev/null",
-      "sort -o a b",
-      "uniq a b",
-      "find . -delete",
-      "find . -exec rm {} +",
-      "find . -fprint a",
-      "rg --pre ./x a",
-      "sed -n '1w a' b",
-      "sed -i s/a/b/ c",
-      "cat /etc/passwd",
-      "cat ~/.ssh/config",
-      "cat ../a",
-      "ls ..",
-      "ls .*",
-      "cat src/.*/a",
-      "cat C:/a",
-      "grep -f/etc/passwd a",
-      "grep -rf/etc/passwd a",
-      "grep --file=../a b",
-      "cat //host/share/a",
-      "cat $HOME/a",
-      "cat $(ls)",
-      "cat `ls`",
-      "cat <(ls)",
-      "cat < a",
-      "ls & rm a",
-      "(ls)",
-      "PAGER=x ls",
-      "./ls",
-      "ls # a",
-      "cd src && ls",
-    ])
-      assert.equal(onlyReads(command, true), false, command);
-    assert.equal(onlyReads("ls; ls", false), false, "a chain outside bash");
-  });
-});
 
 describe("command rules", () => {
   test("a chain gets a rule for each of its commands, each once", () => {

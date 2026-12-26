@@ -8,7 +8,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
-- `plan` mode runs commands that surely only read files in the working directory, such as `ls`, `grep` and `find`, so that a
+- `plan` mode runs bash commands that surely only read files in the working directory, such as `ls`, `grep` and `find`, so that a
   plan can be made from what is there.
 - `~/.pure/mcp.json` can name environment variables: `${NAME}` and `${NAME:-default}` stand for their values, so a key need not
   be in the file. A project's `.mcp.json` gets no values. A `${` that is meant as it stands, as in a script in `args`, is

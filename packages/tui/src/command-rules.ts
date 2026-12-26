@@ -45,20 +45,6 @@ export function rulesAllow(rules: readonly CommandRule[], command: string, bash:
   return partsOf(command, bash)?.every(allowed) ?? false;
 }
 
-/**
- * Whether a command surely does no more than read files in the working directory: each command in it is a known reader, such
- * as `ls`, `grep` or `find`, with options of the list, and nothing is redirected. Git is not among them: the
- * configuration of a repository may name programs that it runs.
- */
-export function onlyReads(command: string, bash: boolean): boolean {
-  const reads = ({ words, piped, redirected }: ShellPart): boolean =>
-    !redirected &&
-    prefixOf(words, piped) !== undefined &&
-    knownCommand(words.map((w) => w.text))?.command.kind === "reader" &&
-    words.every((w) => !OUTSIDE.test(w.text) && !(w.glob && HIDDEN.test(w.text)) && !/^-.*[\\/]/.test(w.text));
-  return partsOf(command, bash)?.every(reads) ?? false;
-}
-
 /** What every shell reads as words with spaces between them, and nothing else. */
 const PLAIN = /^[\w ./\\:=+~*-]+$/;
 /** Another host's file, wherever PowerShell may take it from a word (see NETWORK). */
@@ -74,7 +60,7 @@ function partsOf(command: string, bash: boolean): ShellPart[] | undefined {
   if (!PLAIN.test(text) || TWO_SLASHES.test(text)) return undefined;
   const words = text.split(/ +/).map((word) => ({ text: word, raw: word, glob: word.includes("*") }));
   if (words.some((w) => SPLIT.test(w.raw))) return undefined;
-  return [{ words, text: words.map((w) => w.raw).join(" "), piped: false, redirected: false }];
+  return [{ words, text: words.map((w) => w.raw).join(" "), piped: false }];
 }
 
 /** The rule for one command of a chain; undefined when it must not be allowed apart from the rest. */
@@ -103,7 +89,8 @@ function prefixOf(words: ShellWord[], piped: boolean): string | undefined {
     .join(" ");
 }
 
-function argumentsAllowed(command: KnownCommand, args: ShellWord[]): boolean {
+/** Whether all arguments of a known command are on its list. */
+export function argumentsAllowed(command: KnownCommand, args: ShellWord[]): boolean {
   let options = true;
   let value = false; // the next word is the value of this option
   return args.every((word) => {
@@ -155,10 +142,7 @@ const RUNS_IN_FORMAT = /%[-+ ]?G/;
  */
 const SPECIAL_IN_PROJECT = /[%^!{}[\]]|^@|(^|\/)\.[^/]*[*?]/;
 /** A path that may lie outside the project, whose code and configuration would then run. */
-const OUTSIDE = /(^|=|^-[a-z])([\\/~]|[a-z]:(?!:))|(^|[\\/=]|^-[a-z])\.\.([\\/]|$)/i;
-
-/** A pattern for names that start with a dot, which may stand for `..`. */
-const HIDDEN = /(^|[\\/])\.[^\\/]*[*?[]/;
+export const OUTSIDE = /(^|=|^-[a-z])([\\/~]|[a-z]:(?!:))|(^|[\\/=]|^-[a-z])\.\.([\\/]|$)/i;
 
 /** Whether an argument is surely what it looks like to a command of this kind. */
 function readable({ text, glob }: ShellWord, kind: KnownKind): boolean {

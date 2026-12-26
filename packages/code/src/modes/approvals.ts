@@ -1,7 +1,7 @@
 // The approvals of one front end: its permission mode, the "always" rules the user has given it, and the calls that wait
 // for an answer. The TUI and --rpc both decide by this, for the agent's own calls, its sub-agents' and its workers'.
 import type { Envelope, Input, Permission, ToolCall } from "@pure-agent/core";
-import { type Always, alwaysOf, type ApprovalAnswer, type CommandRule, commandRules, type Mode, onlyReads, rulesAllow } from "@pure-agent/tui";
+import { type Always, alwaysOf, type ApprovalAnswer, type CommandRule, commandRules, type Mode, rulesAllow } from "@pure-agent/tui";
 import { decide } from "./permission-mode.js";
 
 /** A call that waits for the user. */
@@ -29,13 +29,14 @@ export class Approvals {
 
   /**
    * `send` gives an answer to the running task. `bash`: see isBash. `onMode` is called with each new mode, "always" for
-   * edits included.
+   * edits included. `onlyReads`: whether plan mode runs a command (see planCommands); without it, it runs none.
    */
   constructor(
     private readonly send: (answer: Extract<Input, { type: "approve" }>) => void,
     readonly bash: boolean,
     mode: Mode = "ask",
     private readonly onMode?: (mode: Mode) => void,
+    readonly onlyReads?: (command: string) => boolean,
   ) {
     this.#mode = mode;
   }
@@ -61,7 +62,8 @@ export class Approvals {
    */
   gate(permission: Permission, call: Pick<ToolCall, "name" | "input">, hookAsk?: string): ReturnType<typeof decide> {
     const command = commandOf(call);
-    const decision = decide(this.#mode, permission, hookAsk, command !== undefined && onlyReads(command, this.bash));
+    const reads = this.#mode === "plan" && command !== undefined && !hookAsk ? this.onlyReads?.(command) : undefined;
+    const decision = decide(this.#mode, permission, hookAsk, reads);
     if (decision !== "ask" || hookAsk) return decision;
     if (this.tools.has(call.name)) return true;
     return command !== undefined && rulesAllow(this.rules, command, this.bash) ? true : "ask";

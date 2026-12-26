@@ -185,7 +185,7 @@ The deferred tools changed (use tool_search for schemas):
 |---|---|
 | `pure "task"` with input piped in | `\n\n<stdin>\n<the input>\n</stdin>` after the task |
 | A line starting with `!` in the TUI | The line is sent as `Run this shell command and show me its output: <command>` |
-| A task in plan mode | A second text block: `(Plan mode is on: investigate and propose a plan. Until the user leaves plan mode, edits are denied, and of the shell commands only those run that just read files in the working directory: ls, cat, head, tail, grep, rg, find, wc, sort and the like, without redirections.)` |
+| A task in plan mode | A second text block: `(Plan mode is on: investigate and propose a plan. Until the user leaves plan mode, edits are denied, and so are shell commands, except in bash those that only read files in the working directory: ls, cat, head, tail, grep, rg, find, wc, sort and the like.)` |
 | `/skill:<name> [args]` | A second text block with the skill, as below |
 
 A skill, whether you invoke it or the model loads it with the `skill` tool:
@@ -218,7 +218,7 @@ A tool's result is what the tool returned. pure writes the result itself when a 
 | A hook refused the call | `Blocked by a hook: <the hook's reason>` |
 | You denied it without typing a reason | `Permission denied by the user. Don't retry it; ask how to proceed.` |
 | You denied it and typed a reason | Your reason, unchanged |
-| Plan mode denied it | `plan mode: propose the change instead`; for a command it goes on `(only commands known to just read files in the working directory run, such as ls, cat, grep, rg and find, without redirections)` |
+| Plan mode denied it | `plan mode: propose the change instead`; for a command in bash it goes on `(the only commands that run are those known to just read files in the working directory, such as ls, cat, grep, rg and find, also chained or piped)` |
 | Nobody can approve (a one-shot run) | `Nobody can approve this in a non-interactive run, so it was denied. Don't retry it; continue without it, or say what is needed (run again with --allow).` |
 | Nobody can approve a protected path | `<path> is a protected path (<name>), and nobody can approve writing it in a non-interactive run, so it was denied. Don't try it another way, such as with the shell; say what change is needed instead (or run again with --allow protected).` |
 | An `--rpc` client closed its input | `The client closed its input.` |

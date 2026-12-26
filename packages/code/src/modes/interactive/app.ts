@@ -137,6 +137,8 @@ export interface InteractiveOptions {
   shell?: string;
   /** It is surely bash (see isBash), so an "always" can take commands apart. */
   bash: boolean;
+  /** Whether plan mode runs a command (see planCommands). */
+  onlyReads?: (command: string) => boolean;
   /** The start card, drawn live (and again on resize) until the first output commits it. */
   header?: (columns: number, rows: number) => string[];
   /** How thinking shows, from the config (PURE_THINKING wins). */
@@ -272,7 +274,7 @@ export class Interactive {
   ) {
     const env = opts.env ?? process.env;
     const platform = opts.platform ?? process.platform;
-    this.approvals = new Approvals((answer) => this.run?.run.send(answer), opts.bash, "ask", opts.onMode);
+    this.approvals = new Approvals((answer) => this.run?.run.send(answer), opts.bash, "ask", opts.onMode, opts.onlyReads);
     this.settle = opts.settle ?? 500;
     this.modes = MODES.filter((m) => m !== "yolo" || opts.yolo);
     this.mode = opts.mode ?? "ask";
