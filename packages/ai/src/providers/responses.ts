@@ -6,7 +6,7 @@ import { contextWindowOf, effortsOf, familyOf, reasoningModel } from "../models/
 import { wellFormed } from "../well-formed.js";
 import { imageLead, ownThinking, resultImages, resultTextWithImages, toMessage, type Draft } from "./common.js";
 import { ProviderError } from "./errors.js";
-import { endpointError, events, forList, json, promptCacheKey, send, warm, type HttpOptions } from "./http.js";
+import { events, forList, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
 
 export interface ResponsesProviderOptions extends Omit<HttpOptions, "provider" | "baseURL"> {
   /** Default "openai". */
@@ -79,12 +79,12 @@ interface Event {
   message?: string;
   code?: string;
   /** Some hosts put the message and code of an `error` event in here, as in the body of an HTTP error. */
-  error?: string | { message?: string; code?: string } | null;
+  error?: string | { message?: string; code?: string; type?: string } | null;
   response?: {
     id?: string;
     model?: string;
     status?: string;
-    error?: { message?: string; code?: string } | null;
+    error?: { message?: string; code?: string; type?: string } | null;
     incomplete_details?: { reason?: string } | null;
     usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number } };
   };
@@ -218,8 +218,9 @@ export class ResponsesProvider implements Provider {
         case "response.failed":
         case "error": {
           const nested = typeof e.error === "string" ? { message: e.error, code: e.code } : e.error;
-          const err = e.response?.error ?? (nested?.message ? nested : e);
-          throw endpointError(this.http, err.message ?? "the response failed", { code: err.code });
+          // The `type` of the event itself is only "error".
+          const err = e.response?.error ?? (nested?.message ? nested : { message: e.message, code: e.code });
+          throw streamError(this.http, res, { ...err, message: err.message ?? "the response failed" });
         }
       }
     }
