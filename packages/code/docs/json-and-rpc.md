@@ -119,7 +119,9 @@ or `aside` reply still on its way then has 3 seconds.
 `ready` comes at once: it does not wait for the [MCP servers](mcp.md). How each of them is follows in lines of its own
 ([`mcp_state`](#output)). The first task waits until all have connected or failed, at most until 10 seconds after the start;
 it counts as running meanwhile, so `steer` and `interrupt` work. The tools of a server that connects later are announced to the
-model before its next turn.
+model before its next turn. `PURE_MCP_WAIT` sets another number of seconds.
+A prompt that is interrupted during the wait is not in the conversation: send it again if it still counts. `tools` lacks those of
+servers with `"exposure": "direct"`, which are declared when the first task starts.
 
 `session` is the id of the saved session in use, or `null`. Start with `pure --rpc --save` to have conversations saved
 as the TUI saves them: from the first task on, at each step, and listed by `sessions`. Without `--save`, `--rpc` saves only

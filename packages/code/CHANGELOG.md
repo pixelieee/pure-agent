@@ -54,7 +54,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 ### Changed
 
 - `--rpc` writes `ready` at once, no longer after the MCP servers: one that did not answer held it back for a minute. The first task
-  waits for them instead, at most until 10 seconds after the start. `tools` in `ready` no longer has the tools of a server with
+  waits for them instead, at most until 10 seconds after the start (`PURE_MCP_WAIT`). With `--swarm` such servers are used as deferred. `tools` in `ready` no longer has the tools of a server with
   `"exposure": "direct"`; `mcp_state` has them.
 - The `mode` in a project's `.pure/config.json` counts only when it is as strict as yours or stricter: `plan`, then `ask`,
   `accept-edits`, `auto`. Any other is ignored with a warning.

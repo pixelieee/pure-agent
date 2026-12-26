@@ -16,6 +16,7 @@ import {
   parseAllow,
   parseArgs,
   parseMaxTurns,
+  parseMcpWait,
   parsePassEnv,
   parsePreset,
   parseTimeout,
@@ -294,6 +295,7 @@ process.on("exit", () => void hub.close());
 
 // Commands don't inherit variables that look like secrets (see LocalExecutor), except these.
 const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
+const mcpWait = check(() => parseMcpWait(process.env));
 
 let session: AgentSession;
 /** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model. */
@@ -427,7 +429,7 @@ if (interactiveTTY) {
 if (mode === "rpc") {
   if (opt.save && !session.id) session.newSession(); // first: a swarm's folder is named after the session
   if (opt.swarm) session.startSwarm();
-  await runRpc(ctx);
+  await runRpc(ctx, mcpWait);
 }
 let task = positionals.join(" ").trim();
 const piped = !process.stdin.isTTY;
