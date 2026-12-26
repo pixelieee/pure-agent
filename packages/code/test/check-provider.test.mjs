@@ -144,7 +144,6 @@ describe("checking a provider", () => {
     };
     const path = "http://HOST/team%20blue/tok-5f2c9a/v1";
     assert.equal(await quote(path, "no route tok-5f2c9a here"), "x: 401 no route [address] here");
-    assert.equal(await quote("http://HOST/x/chat/x: /v1", "chatty"), "x: 401 chatty");
     assert.equal(await quote(path, "for TEAM BLUE and team%20blue"), "x: 401 for [address] and [address]");
     assert.equal(await quote(path, String.raw`{"url":"\/team%20blue\/tok-5f2c9a\/v1\/models"}`), 'x: 401 {"url":"[address]\\/models"}');
     // A page that is cut within the token.
@@ -175,6 +174,16 @@ describe("checking a provider", () => {
     assert.equal(said("tenant blue-7 is gone"), "[address] [address] is gone");
     assert.equal(said("token tok-01234567... is old, and so is 56789abcdef"), "token [address]... is old, and so is [address]");
     assert.equal(withoutAddress("host 10.0.0.7 and 0.0.7", "http://10.0.0.7/v1"), "host [address] and 0.0.7");
+  });
+
+  test("the provider's name stays in front when it is a part of the address too", async () => {
+    const stub = await stubServer(() => error(401, "gate is shut"));
+    try {
+      const providers = { gate: { api: "chat", baseURL: stub.url.replace("/v1", "/gate/v1") } };
+      assert.equal((await checkProvider("gate", { env: {}, providers, compat: false })).message, "gate: 401 [address] is shut");
+    } finally {
+      await stub.close();
+    }
   });
 
   test("--rpc: check_provider answers for each provider, and does not switch to it", async () => {
