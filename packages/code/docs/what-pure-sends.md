@@ -211,6 +211,7 @@ A tool's result is what the tool returned. pure writes the result itself when a 
 | Case | Result text |
 |---|---|
 | The tool does not exist | `Unknown tool: <name>` |
+| `tool_search` finds nothing, or not all | `No deferred tool matches "add".` or `No deferred tool named <name>.`, and when MCP servers give no tools `These sources have no tools now: mcp:<server> (<reason>)` |
 | An MCP tool that does not exist | `Unknown deferred tool: <name>. tool_search finds the available ones.` |
 | The input does not match the schema | `Invalid input: <what is wrong>` |
 | The response was cut off inside this call | `Tool input was cut off at max_tokens. Retry with a smaller input.` |
@@ -345,6 +346,7 @@ instruction files. When a worker's task ends, the lead gets a `swarm` notice: `W
 Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`
 or `<report` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
 `was stopped by the user` (`stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`;
+a last message that came before an error is there as well.
 `It did not read your last message.` is added when so, or `the user's last message to it` for one from `steer_worker`.
 
 When a conversation that had a swarm goes on without one, the model gets one more `swarm` notice:

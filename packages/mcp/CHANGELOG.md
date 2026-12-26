@@ -9,6 +9,7 @@ All notable changes to `@pure-agent/mcp` are recorded here. The format follows
 ### Added
 
 - `SERVER_KEYS`: the keys that a declaration may have. `checkServer` takes `streamable-http` as a `type`.
+- `McpHub.unavailable()`: the servers that have failed or still connect, with the reason, for the answer of `tool_search`.
 - `McpHub.toolNames(server)`: the names of a server's tools.
 
 ### Changed

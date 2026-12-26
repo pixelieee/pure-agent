@@ -2,6 +2,7 @@
 // The agent lists their names once, at the end of the system prompt; `tool_search` returns the schemas the
 // model asks for, and `tool_call` runs one. Approvals, hooks and the log see the inner call, as if the tool
 // were declared. Changes to the set arrive as notices, so the request prefix never changes.
+import { startOf } from "./cut.js";
 import { ToolError, type Tool } from "./types.js";
 
 /** A live set of callable tools that are not declared to the model. Read at each use, never cached by core. */
@@ -10,6 +11,11 @@ export interface DeferredTools {
   get(name: string): Tool | undefined;
   /** Guidance their sources give (an MCP server's instructions), listed with the catalog. */
   instructions?(): readonly { source: string; text: string }[];
+  /**
+   * Sources that give no tools now, and why. The model hears of them when it searches for a tool that is not there: on one line,
+   * at most 300 characters each, with `<` as `&lt;`, since a reason may be text of the source.
+   */
+  unavailable?(): readonly { source: string; reason: string }[];
 }
 
 export interface DeferredEntry {
@@ -34,10 +40,11 @@ export type CatalogRecord = {
 const DESCRIPTION = 120;
 const INSTRUCTIONS = 2000;
 const SEARCHED_DESCRIPTION = 2048;
+const REASON = 300;
 
 const short = (s: string, n: number) => {
   const t = s.replace(/\s+/g, " ").trim();
-  return t.length <= n ? t : `${t.slice(0, n - 1)}…`;
+  return t.length <= n ? t : `${startOf(t, n - 1)}…`;
 };
 
 /**
@@ -115,6 +122,14 @@ function search(entries: readonly DeferredEntry[], query: string): DeferredEntry
     .map((s) => s.e);
 }
 
+/** What to say of the sources without tools, on a line of its own; "" when there are none. */
+function withoutTools(deferred: DeferredTools | undefined): string {
+  const list = deferred?.unavailable?.() ?? [];
+  return list.length
+    ? `\nThese sources have no tools now: ${list.map((s) => `${s.source} (${short(s.reason, REASON).replaceAll("<", "&lt;")})`).join("; ")}`
+    : "";
+}
+
 /** The tool that returns deferred tools' schemas. */
 export function toolSearchTool(deferred: () => DeferredTools | undefined): Tool<{ query: string; max_results?: number }> {
   return {
@@ -145,14 +160,16 @@ export function toolSearchTool(deferred: () => DeferredTools | undefined): Tool<
       const missing = found.filter((f): f is string => typeof f === "string");
       const tools = found.flatMap((f) => (typeof f === "string" ? [] : [d!.get(f.name)].filter((t): t is Tool => !!t)));
       if (!tools.length)
-        throw new ToolError(missing.length ? `No deferred tool named ${missing.join(", ")}.` : `No deferred tool matches "${query}".`);
+        throw new ToolError(
+          (missing.length ? `No deferred tool named ${missing.join(", ")}.` : `No deferred tool matches "${query}".`) + withoutTools(d),
+        );
       const fn = (t: Tool) =>
         `<function>${JSON.stringify({ name: t.name, description: short(t.description, SEARCHED_DESCRIPTION), parameters: t.inputSchema })}</function>`;
       return [
         "<functions>",
         ...tools.map(fn),
         "</functions>",
-        ...(missing.length ? [`Not found: ${missing.join(", ")}`] : []),
+        ...(missing.length ? [`Not found: ${missing.join(", ")}${withoutTools(d)}`] : []),
         "Call these with tool_call: {name, arguments}.",
       ].join("\n");
     },

@@ -345,8 +345,7 @@ export class Swarm implements Background {
   }
 
   private event(w: Worker, env: Envelope): void {
-    let e = env.event;
-    if ("id" in e && typeof e.id === "string") e = { ...e, id: w.prefix + e.id };
+    const e = prefixCallIds(w.prefix, env.event);
     if (e.type === "tool_call") w.doing = e.name;
     if (e.type === "model_response") {
       const u = e.message.usage;
@@ -486,5 +485,31 @@ export class Swarm implements Background {
         // A damaged file hides that worker; its log stays on disk.
       }
     }
+  }
+}
+
+/** The hook events that belong to a tool call: the `id` of their records is the call's. */
+const CALL_HOOKS = new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure"]);
+
+/** An event of a worker with `prefix` before each id of a call, as core's CallIds does for a sub-agent's. */
+function prefixCallIds(prefix: string, e: Envelope["event"]): Envelope["event"] {
+  switch (e.type) {
+    case "tool_call":
+    case "tool_output":
+    case "tool_result":
+    case "approval_request":
+    case "approval":
+    case "question_request":
+      return { ...e, id: prefix + e.id };
+    case "hook":
+      return CALL_HOOKS.has(e.event) ? { ...e, id: prefix + e.id } : e;
+    case "model_response": {
+      const content = e.message.content.map((b) => (b.type === "tool_use" ? { ...b, id: prefix + b.id } : b));
+      return { ...e, message: { ...e.message, content } };
+    }
+    case "done":
+      return e.denied ? { ...e, denied: e.denied.map((d) => ({ ...d, id: prefix + d.id })) } : e;
+    default:
+      return e;
   }
 }

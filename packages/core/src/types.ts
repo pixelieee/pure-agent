@@ -28,8 +28,11 @@ export type {
 // ---------------------------------------------------------------------------
 
 export interface ExecResult {
+  /** What the command printed. An executor may keep only the start and the end of a long output (see `printed`). */
   stdout: string;
   stderr: string;
+  /** How many characters the command printed, kept or not. Unset: all of them were kept. */
+  printed?: { stdout: number; stderr: number };
   /** null when the process was killed or never started. */
   exitCode: number | null;
   /** Why it was killed, if it was ("timeout", "interrupted"). */
