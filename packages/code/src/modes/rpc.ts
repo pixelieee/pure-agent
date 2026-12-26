@@ -2,7 +2,7 @@
 //   In (one JSON object per line):
 //     {"type":"prompt","content":"..."}   start a task (while busy: same as steer)
 //     {"type":"steer","content":"..."}    add a message at the next turn boundary
-//     {"type":"approve","id":"toolu_…","allow":true}   ("always":true remembers it, and has the state as its reply)
+//     {"type":"approve","id":"toolu_…","allow":true}   ("always":true remembers it; with a "req", the state is its reply)
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}
 //     state, set, models, sessions, open, rename, reset, providers, setup, aside: requests with one reply each (rpc-requests.ts)
@@ -46,7 +46,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
       const e = env.event;
       if (e.type === "approval_request") {
         const always = alwaysOf(e);
-        emit({ ...env, event: { ...e, ...(always ? { always } : {}) } });
+        emit({ ...env, event: { ...e, ...(always ? { always: always.text } : {}) } });
         return approvals.ask(e);
       }
       json.event(env);
@@ -140,7 +140,7 @@ export async function runRpc(ctx: ModeContext): Promise<never> {
         const allow = msg.allow === true;
         const always = allow && msg.always === true;
         approvals.answer(msg.id, { allow, always, ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}) });
-        if (always) reply(stateOf(ctx)); // the mode may have changed: "always" for an edit is accept-edits
+        if (always && req !== undefined) reply(stateOf(ctx)); // the mode may have changed: "always" for an edit is accept-edits
       }
     } else if (msg.type === "answer") {
       if (typeof msg.id !== "string") error('answer needs a string "id"');

@@ -51,14 +51,14 @@ export function ruleAllows(rule: { prefix: string; exact: boolean }, command: st
   return c === rule.prefix || c.startsWith(rule.prefix + " ");
 }
 
-/** What "always" covers for a call. `text` is short enough for a button and reads after "always allow". */
+/** The rule that "always" makes for a call; `text` is what it covers. */
 export type Always =
   /** Shell commands that start with `text` (see commandPrefix). */
   | { kind: "prefix"; text: string }
-  /** This shell command, only as written. */
+  /** The shell command `text`, only as written. */
   | { kind: "exact"; text: string }
-  /** Every edit and write: the accept-edits mode. */
-  | { kind: "edits"; text: string }
+  /** Every edit and write: `text` is the mode that allows them. */
+  | { kind: "edits"; text: "accept-edits" }
   /** Every call of the tool `text`. */
   | { kind: "tool"; text: string };
 
@@ -67,9 +67,9 @@ export function alwaysOf({ name, input, permission, reason }: Omit<ApprovalReque
   if (reason) return undefined;
   if (name === "shell") {
     const { prefix, exact } = commandPrefix(field(input, "command"));
-    return exact ? { kind: "exact", text: "this exact command" } : { kind: "prefix", text: prefix };
+    return { kind: exact ? "exact" : "prefix", text: prefix };
   }
-  return permission === "write" ? { kind: "edits", text: "all edits" } : { kind: "tool", text: name };
+  return permission === "write" ? { kind: "edits", text: "accept-edits" } : { kind: "tool", text: name };
 }
 
 const field = (input: unknown, k: string) => {
@@ -95,10 +95,17 @@ export class ApprovalPrompt {
   /** What option 2 allows: `'git diff' this session`, or all edits. */
   get alwaysLabel(): string {
     const always = alwaysOf(this.request);
-    if (!always) return "";
-    const text = safe(always.text);
-    if (always.kind === "edits") return `Yes, allow ${text} this session`;
-    return `Yes, always for ${always.kind === "prefix" ? `'${text}'` : text} this session`;
+    switch (always?.kind) {
+      case "prefix":
+        return `Yes, always for '${safe(always.text)}' this session`;
+      case "exact":
+        return "Yes, always for this exact command this session";
+      case "edits":
+        return "Yes, allow all edits this session";
+      case "tool":
+        return `Yes, always for ${safe(always.text)} this session`;
+    }
+    return ""; // only a one-time yes: the option is not shown
   }
 
   /** The options, in order: no "always" when a hook asks. */

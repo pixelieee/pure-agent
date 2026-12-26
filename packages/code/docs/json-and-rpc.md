@@ -132,7 +132,7 @@ its key. Any provider but `anthropic` that is named with `-P`, `-m` or
 |---|---|
 | `{"type":"prompt","content":"..."}` | Start a task. While a task runs, the same as `steer` |
 | `{"type":"steer","content":"..."}` | Add a message to the running task at its next step |
-| `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`. Optional `"reason"` is shown to the model on a denial. With `"always":true` it is a [lasting yes](#approvals), and the reply is `state` |
+| `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`. Optional `"reason"` is shown to the model on a denial. With `"always":true` it is a [lasting yes](#approvals); with a `req` too, the reply is `state` |
 | `{"type":"answer","id":"<id>","answers":[["<label>"]]}` | Answer a `question_request`: per question, the chosen labels or typed text (`[]` skips it). Without `answers` the questions are dismissed; optional `"reason"` tells the model why |
 | `{"type":"interrupt"}` | Stop the running task. Queued tools are cancelled, and permission checks that finish after the interrupt do not request approval |
 | A [request](#requests) | Ask about the session or change it: one reply each |
@@ -271,7 +271,7 @@ same `id`. A typical sequence:
 
 ```json
 {"seq":2,"agent":"agent","time":1796974550863,"event":{"type":"tool_call","id":"call_1_0","name":"shell","input":{"command":"echo hi"}}}
-{"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"approval_request","id":"call_1_0","name":"shell","input":{"command":"echo hi"},"permission":"exec","always":{"kind":"prefix","text":"echo hi"}}}
+{"seq":3,"agent":"agent","time":1796974550863,"event":{"type":"approval_request","id":"call_1_0","name":"shell","input":{"command":"echo hi"},"permission":"exec","always":"echo hi"}}
 ```
 
 ```json
@@ -284,23 +284,24 @@ same `id`. A typical sequence:
 ```
 
 **Always.** `"always":true` in the answer approves this call and those like it, as "Yes, always" in the TUI does. The
-`always` of the request says which: `text` is short enough for a button, and `kind` lets you use your own words.
+`always` of the request is the rule it makes:
 
-| `kind` | `text` | What is not asked again |
+| The call | `always` | What is not asked again |
 |---|---|---|
-| `prefix` | `git diff` | Commands that start with `text`, unless they chain or redirect |
-| `exact` | `this exact command` | This command as written. It chains, redirects or starts an interpreter |
-| `edits` | `all edits` | Edits and writes: the mode becomes `accept-edits` |
-| `tool` | `mcp__web__fetch` | Calls of this tool |
+| A command | Its program and subcommand: `git diff` | Commands that start with it, unless they chain or redirect |
+| A command that chains, redirects or starts an interpreter | The whole command, which may be long | This command as written |
+| An edit or a write (`permission` is `write`) | `accept-edits` | Edits and writes: the mode becomes `accept-edits` |
+| Any other tool | The tool's name | Calls of this tool |
 
 ```json
 {"type":"approve","id":"call_1_0","allow":true,"always":true,"req":7}
 ```
 
-The reply is a `state` line, as the `mode` may have changed. Other calls that wait and are covered, a sub-agent's or a
-worker's too, are approved at once. What was allowed holds until the process ends, also after `open` and `reset`; it is
-not saved, and `plan` mode refuses such calls all the same. A request without `always` has a `reason`: a hook or a
-protected path asks each time. `"always":true` then approves this one call.
+With a `req` the reply is a `state` line, as the `mode` may have changed; without one there is none. Other calls that
+wait and are covered, a sub-agent's or a worker's too, are approved at once. What was allowed holds until the process
+ends, also after `open` and `reset`; it is not saved, and `plan` mode refuses such calls all the same. A request
+without `always` has a `reason`: a hook or a protected path asks each time. `"always":true` then approves this one
+call.
 
 ### Questions
 

@@ -439,22 +439,29 @@ describe("--rpc requests", () => {
       c.send({ type: "prompt", content: "go" });
       const { type, always } = await c.event("approval_request", "tool_result");
       if (type === "approval_request") c.send({ type: "approve", id: "t1", ...answer });
-      const reply = answer.always ? await c.until((l) => l.type === "state") : undefined;
       await c.event("done");
-      return type === "approval_request" ? { always, mode: reply?.mode } : undefined;
+      return type === "approval_request" ? { always, mode: (await c.ask({ type: "state" })).mode } : undefined;
     };
     const shell = (command) => ({ name: "shell", input: { command } });
     const write = (file) => ({ name: "write", input: { path: file, content: "x" } });
     const always = { allow: true, always: true };
 
-    assert.deepEqual(await call(shell("echo hi"), always), { always: { kind: "prefix", text: "echo hi" }, mode: "ask" });
+    assert.deepEqual(await call(shell("echo hi"), always), { always: "echo hi", mode: "ask" });
     assert.equal(await call(shell("echo hi there")), undefined);
-    assert.deepEqual((await call(shell("echo hi; echo x"))).always, { kind: "exact", text: "this exact command" });
+    assert.deepEqual((await call(shell("echo hi; echo x"))).always, "echo hi; echo x");
     // A hook's ask offers no "always", and one sent all the same makes no rule.
     assert.deepEqual(await call(write(".git/one"), always), { always: undefined, mode: "ask" });
-    assert.deepEqual(await call(write("a.txt"), always), { always: { kind: "edits", text: "all edits" }, mode: "accept-edits" });
+    assert.deepEqual(await call(write("a.txt"), always), { always: "accept-edits", mode: "accept-edits" });
     assert.equal(await call(write("b.txt")), undefined);
     assert.notEqual(await call(write(".git/two")), undefined);
+    assert.equal(c.seen.filter((l) => l.type === "state" && l.req === undefined).length, 0, "no reply without a req");
+    const last = { tool: { id: "t2", ...shell("echo bye") } };
+    let n = 0;
+    api.reply = () => (n++ ? { text: "ok" } : last);
+    c.send({ type: "prompt", content: "go" });
+    await c.event("approval_request");
+    assert.equal((await c.ask({ type: "approve", id: "t2", ...always })).mode, "accept-edits");
+    await c.event("done");
     await c.close();
   });
 
@@ -473,7 +480,7 @@ describe("--rpc requests", () => {
       const c = await client(["-C", cwd, "--swarm"]);
       c.send({ type: "prompt", content: "go" });
       const asked = [await c.event("approval_request"), await c.event("approval_request")];
-      assert.deepEqual(asked.map((e) => [e.id, e.always.text]).sort(), [
+      assert.deepEqual(asked.map((e) => [e.id, e.always]).sort(), [
         ["a:same", command],
         ["b:same", command],
       ]);
