@@ -192,6 +192,10 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"approve_mcp","ids":["9a0c…"]}` | `mcp` | Yes |
 | `{"type":"revoke_mcp","ids":["9a0c…"]}` | `mcp` | Yes |
 | `{"type":"reconnect_mcp","name":"docs"}` | `mcp` | Yes |
+| `{"type":"agents"}` | `agents` | Yes |
+| `{"type":"set_agent","name":"explore","model":"openai/gpt-6.3-astra","effort":"low"}` | `agents` | Yes |
+| `{"type":"save_agent","agent":{"name":"reviewer","description":"...","prompt":"..."},"name":"critic"}` | `agents` | Yes |
+| `{"type":"remove_agent","name":"reviewer"}` | `agents` | Yes |
 
 ```json
 {"type":"state","req":1}
@@ -412,6 +416,31 @@ same `req`. The events of a task, and its failure, do not.
   wait for that. Another pure that runs one goes on, and shows it as `ready`, until it gets a `reload_mcp`.
 - **`reconnect_mcp`.** Connect one server again, at once also when it has just failed. The reply is `mcp` too, with the `error` when it failed; it is an `error` line for
   a server that is not there, is off or waits for approval.
+- **`agents`.** What a [sub-agent](subagents.md) or a swarm's worker can be, read anew:
+
+  ```json
+  {"type":"agents","agents":[{"name":"explore","description":"Reads and searches the code…","source":"built-in","tools":["read","ls","glob","grep"],"model":"openai/gpt-6.3-astra","effort":"low"},{"name":"reviewer","description":"Reviews a change","source":"user","path":"/home/me/.pure/agents/reviewer.md","prompt":"Review the change…","version":"c41f…"}],"problems":[]}
+  ```
+
+  - `source` is `built-in`, `user` or `project`; the last two have a `path`. `tools` is left out for the main agent's tools, and
+    `model` and `effort` for the session's. They are those in effect: your `agents` setting goes before the agent's file. `effort`
+    is the level asked for; the nearest that the model takes is sent.
+  - One of your own has its `prompt`, the text after the frontmatter. `version` stands for the file as it is; only an
+    agent that has one, in `~/.pure/agents`, can be saved or removed. One in `~/.agents/agents` or in the project is only listed.
+  - `problems` says which files were skipped or have something that does not count, and which agent's model can't be used now.
+    While `~/.pure/config.json` can't be read, the agents keep the models that it gave them last.
+- **`set_agent`.** Give a built-in agent, or one of yours, another `model` (`<provider>/<id>`) or `effort`, in the
+  [`agents` setting](subagents.md#agents); `null` takes it back, and the agent's file, or else the session, decides. Give at least one of the
+  two; one that is left out stays. It counts from the agent's next start, also in a task that runs. The reply is `agents`. A model
+  that can't be used, as its provider has no key, is an `error`, and so is a project's agent, which runs on the session's model.
+- **`save_agent`.** Write an agent of yours to `~/.pure/agents/<name>.md`.
+  - `agent` is all of it: `name`, `description`, `prompt`, and `tools`, `model` and `effort` when it has them. `name` beside it is
+    the present name of the one that it replaces, also when it gets another name. Without it the agent is a new one, and a
+    name that is taken is an `error`.
+  - The file is written anew: comments in the frontmatter of the old one are gone.
+  - What the `agents` setting said of it is dropped: the file has it all now. The model can start a new agent from the next task on.
+  - With the `version` from the list, nothing is saved when the file has changed since. Without one it is written over.
+- **`remove_agent`.** Delete the file of an agent of yours, and what the `agents` setting says of it. `version` is as for `save_agent`.
 
 ### Output
 
