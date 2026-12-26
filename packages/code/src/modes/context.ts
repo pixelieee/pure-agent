@@ -6,6 +6,7 @@ import type { CliOptions } from "../cli/args.js";
 import type { PureConfig } from "../config/settings.js";
 import type { AgentSession } from "../session/agent-session.js";
 import type { AgentSet } from "../session/agent-set.js";
+import { providerProblem } from "../session/no-provider.js";
 import type { LineInput } from "./interactive/lines.js";
 import { jsonLine } from "../common/json-lines.js";
 import type { Approvals } from "./approvals.js";
@@ -73,9 +74,17 @@ export interface ModeContext {
   forgetTools: (prefix: string) => void;
 }
 
-/** No provider is set up: Anthropic is what is left when there is none, and it has no credentials either. */
-export const needsSetup = (ctx: Pick<ModeContext, "session" | "credentials" | "env">): boolean =>
-  ctx.session.providerName === "anthropic" && !ctx.credentials && !ctx.env.ANTHROPIC_API_KEY;
+type Setup = Pick<ModeContext, "session" | "credentials" | "env">;
+
+/** No provider is set up: the chosen one can't be used, or none was; then Anthropic is what is left, and it has no credentials either. */
+export const needsSetup = (ctx: Setup): boolean =>
+  providerProblem(ctx.session) !== undefined || (ctx.session.providerName === "anthropic" && !ctx.credentials && !ctx.env.ANTHROPIC_API_KEY);
+
+/** Why no request can go out, for a client; undefined when one can. */
+export function noProvider(ctx: Setup): string | undefined {
+  const problem = providerProblem(ctx.session);
+  return needsSetup(ctx) ? `no provider is set up${problem ? `: ${problem}` : ""}` : undefined;
+}
 
 /** One JSON object per line on stdout. */
 export const emit = (obj: object): void => void process.stdout.write(jsonLine(obj));

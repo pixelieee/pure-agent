@@ -229,6 +229,62 @@ describe("--rpc: setting up a provider", () => {
     assert.deepEqual([read(home, "config.json"), read(home, "credentials.json")], [config, undefined]);
   });
 
+  test("a chosen provider without its key: it starts and says so, sends nothing elsewhere, and goes on after a setup", async () => {
+    const stub = await stubServer(() => ({ status: 500, body: {} })); // where the keys that are set lead
+    const corp = await stubServer(({ method }) =>
+      method === "GET"
+        ? { body: { data: [{ id: "m" }] } }
+        : { sse: [{ choices: [{ index: 0, delta: { content: "from corp" }, finish_reason: "stop" }] }, "[DONE]"] },
+    );
+    const home = tmp();
+    const cwd = tmp();
+    const others = { ANTHROPIC_API_KEY: "made-up-a", ANTHROPIC_BASE_URL: stub.url, OPENAI_API_KEY: "made-up-o", OPENAI_BASE_URL: stub.url };
+    const providers = { corp: { api: "chat", baseURL: corp.url, keyEnv: "CORP_API_KEY", model: "default" } };
+    try {
+      // A conversation that was held with Anthropic: it goes on with what is chosen now, never with a third.
+      const before = await client(["-C", cwd, "--save"], { PURE_HOME: home });
+      api.reply = () => ({ text: "from before" });
+      await before.run("one");
+      const id = before.ready.session;
+      await before.close();
+
+      fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ provider: "corp", model: "m", providers }));
+      const c = await client(["-C", cwd, "--save"], { PURE_HOME: home, CORP_API_KEY: "", ...others });
+      const problem = 'the saved provider "corp" can\'t be used: CORP_API_KEY is not set';
+      assert.deepEqual([c.ready.needsSetup, c.ready.provider, c.ready.model, c.ready.problem], [true, null, null, problem]);
+      assert.equal((await c.ask({ type: "open", id })).type, "opened");
+      const state = await c.ask({ type: "state" });
+      assert.deepEqual([state.provider, state.model, state.problem], [null, null, problem]);
+      for (const msg of [{ type: "prompt", content: "hi" }, { type: "aside", content: "hi" }, { type: "name" }, { type: "compact" }])
+        assert.equal((await c.ask(msg)).message, `no provider is set up: ${problem}`, msg.type);
+      assert.match((await c.ask({ type: "set", model: "claude-a" })).message, /^no provider is in use: name it too/);
+      assert.match((await c.ask({ type: "set", model: "corp/m" })).message, /needs CORP_API_KEY/);
+      assert.equal((await c.ask({ type: "providers" })).providers.at(-1).configured, false);
+
+      const set = await c.ask({ type: "setup", provider: "corp", key: KEY, save: true });
+      assert.deepEqual([set.type, set.provider, set.model, "problem" in set], ["state", "corp", "m", false], "the model that was saved for it");
+      assert.equal((await c.run("two")).result, "from corp");
+      assert.match(JSON.stringify(corp.requests.at(-1).body.messages), /from before/);
+      await c.close();
+      assert.deepEqual(stub.requests, [], "nothing went to the providers that nobody chose");
+      const next = await client(["-C", cwd], { PURE_HOME: home, ...others });
+      assert.deepEqual([next.ready.provider, "problem" in next.ready], ["corp", false]);
+      await next.close();
+    } finally {
+      await Promise.all([stub.close(), corp.close()]);
+    }
+  });
+
+  test("a variable's provider without its key: another one can be chosen with set", async () => {
+    const c = await client(["-C", tmp()], { PURE_PROVIDER: "openai", OPENAI_API_KEY: "" });
+    assert.equal(c.ready.problem, "PURE_PROVIDER openai can't be used: OPENAI_API_KEY is not set");
+    api.reply = () => ({ text: "hello" });
+    const set = await c.ask({ type: "set", model: "anthropic/claude-a" });
+    assert.deepEqual([set.provider, set.model, "problem" in set], ["anthropic", "claude-a", false]);
+    assert.equal((await c.run("hi")).result, "hello");
+    await c.close();
+  });
+
   test("setup waits for the task to end; providers is answered during it", async () => {
     api.reply = toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } });
     const c = await client(["-C", tmp()]);

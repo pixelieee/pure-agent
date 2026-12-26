@@ -14,7 +14,8 @@
 import type { ContentBlock } from "@pure-agent/ai";
 import type { Content } from "@pure-agent/core";
 import { blocksOf } from "../common/blocks.js";
-import { emit, type ModeContext, needsSetup } from "./context.js";
+import { providerProblem } from "../session/no-provider.js";
+import { emit, type ModeContext, needsSetup, noProvider } from "./context.js";
 import { readAhead, readLines } from "../common/json-lines.js";
 import { jsonOutput } from "./json.js";
 import { LateMessages } from "./late-messages.js";
@@ -74,6 +75,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     provider: none ? null : session.providerName,
     model: none ? null : session.model,
     ...(none ? { needsSetup: true } : {}),
+    problem: providerProblem(session),
     effort: session.effortUsed,
     session: session.id,
     cwd: session.agent.executor.cwd,
@@ -169,7 +171,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       // To a worker, its lead writes as well as the user.
       const by = ctx.opt.worker && (msg.by === "user" || msg.by === "lead") ? { by: msg.by } : {};
       if (current) current.send({ type: "steer", content, ...by });
-      else if (msg.type === "prompt" && needsSetup(ctx)) error("no provider is set up");
+      else if (msg.type === "prompt" && needsSetup(ctx)) error(noProvider(ctx)!);
       else if (msg.type === "prompt") begin(taskIn(approvals.mode, content));
       else error("nothing is running");
     } else if (msg.type === "approve") {

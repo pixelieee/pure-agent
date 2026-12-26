@@ -132,8 +132,19 @@ with `-c`, `--resume` or `--session <file>` (a file has no id), and after an `op
 
 With no credentials for any provider, or only for one of your own that has no default model, `ready` has `"needsSetup":true`, and `provider` and `model` are `null`. The
 [requests](#requests) work, and `prompt` is an error until a `setup`, or a `set` with the model of a provider that has
-its key. Any provider but `anthropic` that is named with `-P`, `-m` or
-`PURE_PROVIDER` and lacks its key still stops pure at the start.
+its key.
+
+It is the same when a provider was chosen, by the settings, `PURE_PROVIDER` or `PURE_MODEL`, and
+[can't be used](providers-and-models.md#when-the-chosen-provider-cant-be-used), also when another one has its key: nothing goes there
+unasked. `ready` and `state` then have a `problem`, for the user, until a `setup` or a `set` with a provider has worked:
+
+```json
+{"type":"ready","provider":null,"model":null,"needsSetup":true,"problem":"the saved provider \"corp\" can't be used: CORP_KEY is not set","effort":"high","session":null,"cwd":"/home/me/project","tools":["read","write","edit","shell"]}
+{"type":"error","message":"no provider is set up: the saved provider \"corp\" can't be used: CORP_KEY is not set"}
+```
+
+The second line answers a `prompt`. A provider that `-P` or `-m` names and that can't be used stops pure at the start, with exit
+code 2 and the reason on stderr; for `anthropic` without credentials it is `needsSetup`.
 
 ### Input
 
@@ -339,7 +350,7 @@ same `req`. The events of a task, and its failure, do not.
     shows three.
   - `source` is `user`, `project`, `environment` (`variable` names it) or `default`. `user` is what your file says, also when
     something else wins; it is left out when your file says nothing.
-  - `value` is `null` for a `provider` and `model` when none is set up, for `swarm.tokens` without a limit, and for
+  - `value` is `null` for a `provider` and `model` when none is set up or the chosen one can't be used, for `swarm.tokens` without a limit, and for
     `compaction.reserveTokens` when it goes by the window.
   - `problems` lists what is wrong in the two files, as pure says on stderr when it starts, and the values at which the next
     pure would stop, such as a model whose provider has no key. Keys and base URLs are never in the
@@ -351,7 +362,8 @@ same `req`. The events of a task, and its failure, do not.
   fields stay, also those that pure does not know. Values are checked as in the file, and when one is refused, none is saved.
   - `null` removes a field, which puts its default back. `"repeatGuard":false` turns the guard off, `null` on again.
   - Another `provider` needs its `model` in the same message, or `"model":null` for the provider's default.
-  - What the next pure would stop at is refused, such as a `provider` without its endpoint, or an unknown `effort`.
+  - What the next pure would stop at is refused, such as a `provider` without its key or its endpoint, or an unknown `effort`. Save the
+    key first, with `setup`.
   - `shell` is the full path of a program, on Windows also without its `.exe`, or the name of one on `PATH`. It has to be there.
   - A file that does not hold a JSON object is left as it is, and the reply is an `error`.
 - **`instructions`.** The [instruction files](instructions.md) as the next task will have them, in the order in which the model
@@ -504,7 +516,7 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `approve needs a string "id"` | Missing `id` |
 | `answer needs a string "id"` | Missing `id` |
 | `"req" must be a string or a number` | Any other `req`; the message is not carried out |
-| `no provider is set up` | `prompt` with no provider to use (see `needsSetup` above) |
+| `no provider is set up`, with `: ` and the `problem` when there is one | `prompt`, `aside`, `name` or `compact` with no provider to use (see `needsSetup` above) |
 | `nothing is running` | `steer`, `approve`, `answer`, `interrupt`, or `aside` with `steer`, with no task running |
 | `busy` | `set` with `model` or `effort`, `open`, `reset`, `compact` or `setup` while a task runs |
 | `bad value for "<field>"` | `save_settings` with a value that the settings file does not take |

@@ -5,6 +5,7 @@ import { configureProvider, type ProviderContext, type ProviderSetup } from "../
 import { pureHome, tilde } from "../config/paths.js";
 import { saveUserConfig, userConfigFile } from "../config/settings.js";
 import type { AgentSession } from "./agent-session.js";
+import { providerProblem } from "./no-provider.js";
 
 /**
  * What was done, in lines that never show a key or a URL; `pick`: the provider has no default model, so one is still to
@@ -17,11 +18,13 @@ interface Used {
 }
 
 /**
- * Switch to `model`, or to a provider's default one, and make it the user's default when `save` is true. With neither,
- * only rebuild the client if the provider is in use, and ask to pick a model. Throws with a message for the user.
+ * Switch to `model`, to the one chosen for a provider that lacked its key until now, or to a provider's default one, and
+ * make it the user's default when `save` is true. With none of them, only rebuild the client if the
+ * provider is in use, and ask to pick a model. Throws with a message for the user.
  */
 export function useProvider(session: AgentSession, name: string, save = true, model?: string): Used {
-  const id = model ?? session.providers[name]?.model ?? (isBuiltin(name) ? DEFAULT_MODELS[name] : undefined);
+  const waiting = providerProblem(session) !== undefined && name === session.providerName ? session.model : undefined;
+  const id = model ?? waiting ?? session.providers[name]?.model ?? (isBuiltin(name) ? DEFAULT_MODELS[name] : undefined);
   if (!id) {
     // Refresh the active client before listing models when its key or endpoint just changed.
     if (name === session.providerName) session.switchModel(`${name}/${session.model}`, true);

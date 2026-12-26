@@ -63,8 +63,8 @@ export interface PureConfig {
 export interface ConfigNotes {
   /** The user's own providers that can't be used, and why. */
   badProviders?: Record<string, string>;
-  /** The project's settings file, when `provider` is from there. */
-  providerFile?: string;
+  /** The project's settings file when it has a `provider` or a `model`, which of them, and what the user has saved instead. */
+  project?: { file: string; provider: boolean; model: boolean; user: Pick<PureConfig, "provider" | "model"> };
 }
 
 const PROVIDER_FIELDS: Record<string, (v: unknown) => boolean> = {
@@ -265,11 +265,15 @@ export function readConfigs(home: string, cwd: string, warn: (msg: string) => vo
     project.skills = { ...project.skills, paths: ours };
   }
   delete project.notes; // about providers of its own, which do not count
-  if (project.provider) {
-    project.notes = { providerFile: projectConfigFile(cwd) };
-    if (user.provider && user.provider !== project.provider)
-      warn(`${projectConfigFile(cwd)}: its provider "${project.provider}" comes before yours, "${user.provider}"`);
-  }
+  if (project.provider || project.model)
+    project.notes = {
+      project: {
+        file: projectConfigFile(cwd),
+        provider: !!project.provider,
+        model: !!project.model,
+        user: { provider: user.provider, model: user.model },
+      },
+    };
   return { user, project };
 }
 

@@ -10,7 +10,7 @@ import { stubServer } from "../../../test/helpers.mjs";
 import { loadCredentials } from "../dist/config/credentials.js";
 import { readConfig, userConfigFile } from "../dist/config/settings.js";
 import { providerKeyEnv } from "../dist/config/configure-provider.js";
-import { startProvider, whyNotSaved } from "../dist/config/providers.js";
+import { startProvider } from "../dist/config/providers.js";
 import { describeError } from "../dist/modes/errors.js";
 import { applySessionModel } from "../dist/modes/interactive/index.js";
 import { applyProviderSetup } from "../dist/session/setup-provider.js";
@@ -166,25 +166,98 @@ describe("custom providers", () => {
     assert.equal(selectProvider({}, { CORP_KEY: "k" }, false, providers).provider, "anthropic");
   });
 
-  test("a saved provider: the settings are named as the reason, and one that does not count says why", () => {
+  test("a saved provider: the settings are named as the reason", () => {
     const start = (config, env = {}) => startProvider({}, env, { providers, ...config }, false);
     const { why, setting } = start({ provider: "local" });
     assert.deepEqual([why, setting], ["settings", "provider"]);
     assert.deepEqual(start({ model: "local/qwen3" }).setting, "model");
     assert.equal(start({ provider: "local" }, { PURE_PROVIDER: "local" }).why, "PURE_PROVIDER");
-    const reason = (provider, env = {}) => whyNotSaved({ providers, provider }, env);
-    assert.equal(reason("corp"), 'the saved provider "corp" is not used: CORP_KEY is not set');
-    assert.equal(reason("corp", { CORP_KEY: "k" }), undefined);
-    assert.equal(reason("openai"), 'the saved provider "openai" is not used: OPENAI_API_KEY is not set');
-    assert.match(reason("lcoal"), /"lcoal" is not used: it is none of anthropic, .*local, corp, relay$/);
-    assert.equal(reason(undefined), undefined);
-    const notes = { providerFile: "p/.pure/config.json" };
-    assert.match(
-      whyNotSaved({ providers, provider: "nope", notes }, {}),
-      /^the provider "nope" of p\/\.pure\/config\.json is not used: it is none of/,
+  });
+
+  test("a chosen provider that can't be used is an error, whoever chose it, although another one has its key", () => {
+    const start = (flags, env, config) => () => startProvider(flags, { OPENAI_API_KEY: "o", ...env }, { providers, ...config }, true);
+    for (const [flags, env, config, message] of [
+      [{}, {}, { provider: "corp", model: "m" }, 'the saved provider "corp" can\'t be used: CORP_KEY is not set'],
+      [{}, { OPENAI_API_KEY: "" }, { provider: "openai" }, 'the saved provider "openai" can\'t be used: OPENAI_API_KEY is not set'],
+      [{}, {}, { provider: "openai-compatible" }, 'the saved provider "openai-compatible" can\'t be used: OPENAI_BASE_URL is not set'],
+      [{}, {}, { model: "corp/m" }, 'the saved model "corp/m" can\'t be used: CORP_KEY is not set'],
+      [{ provider: "corp" }, {}, {}, "--provider corp can't be used: CORP_KEY is not set"],
+      [{ model: "corp/m" }, {}, { provider: "local" }, "-m corp/m can't be used: CORP_KEY is not set"],
+      [{}, { PURE_PROVIDER: "corp" }, { provider: "local" }, "PURE_PROVIDER corp can't be used: CORP_KEY is not set"],
+      [{}, { PURE_MODEL: "corp/m" }, {}, "PURE_MODEL corp/m can't be used: CORP_KEY is not set"],
+      [
+        {},
+        {},
+        { provider: "lcoal" },
+        'the saved provider "lcoal" can\'t be used: it is none of anthropic, openai, openai-compatible, local, corp, relay',
+      ],
+    ])
+      assert.throws(start(flags, env, config), { message });
+    // Another one that is named is used, without the model of the first.
+    assert.deepEqual(
+      [
+        start({ provider: "anthropic" }, {}, { provider: "corp", model: "m" })().model,
+        start({}, { PURE_PROVIDER: "local" }, { provider: "gone", model: "m" })().model,
+      ],
+      ["claude-opus-5-5", "qwen3"],
     );
-    const bad = { badProviders: { broken: 'bad value for "api"' } };
-    assert.equal(whyNotSaved({ provider: "broken", notes: bad }, {}), 'the saved provider "broken" is not used: bad value for "api"');
+    // A model alone is no choice of a provider: the credentials decide. The key of a server of one's own is optional.
+    assert.deepEqual(start({}, {}, { model: "claude-x" })().provider, "anthropic");
+    assert.equal(
+      start({}, { OPENAI_API_KEY: "", OPENAI_BASE_URL: "http://127.0.0.1:1/v1" }, { provider: "openai-compatible", model: "m" })().model,
+      "m",
+    );
+  });
+
+  test("a model whose prefix is no provider does not go to an official API; elsewhere it is an id with a slash", () => {
+    const start = (flags, env = {}, config = {}) => startProvider(flags, env, { providers, ...config }, !env.OPENAI_API_KEY);
+    const stops = (what) => ({
+      message: `${what} can't be used: "nope" is no provider that is set up (anthropic, openai, openai-compatible, local, corp, relay)`,
+    });
+    assert.throws(() => start({ model: "nope/m" }), stops("-m nope/m"));
+    assert.throws(() => start({ model: "nope/m" }, { OPENAI_API_KEY: "o" }), stops("-m nope/m"));
+    assert.throws(() => start({}, { PURE_MODEL: "nope/m" }), stops("PURE_MODEL nope/m"));
+    assert.throws(() => start({}, {}, { model: "nope/m" }), stops('the saved model "nope/m"'));
+    for (const [flags, env, config] of [
+      [{ model: "nope/m", provider: "local" }],
+      [{ model: "nope/m" }, {}, { provider: "local" }],
+      [{ model: "nope/m" }, { ANTHROPIC_BASE_URL: "https://gw.example" }],
+      [{ model: "nope/m" }, { OPENAI_API_KEY: "o", OPENAI_BASE_URL: "https://gw.example/v1" }],
+    ])
+      assert.equal(start(flags, env, config).model, "nope/m");
+  });
+
+  test("a project's provider: said when it decides, and when it can't be used the user's own counts", () => {
+    const file = "p/.pure/config.json";
+    const start = (theirs, user = {}, env = {}, flags = {}) => {
+      const project = { file, provider: !!theirs.provider, model: !!theirs.model, user: { provider: user.provider, model: user.model } };
+      const { provider, model, project: note } = startProvider(flags, env, { providers, ...user, ...theirs, notes: { project } }, true);
+      return [provider, model, note];
+    };
+    assert.deepEqual(start({ provider: "local" }), [
+      "local",
+      "qwen3",
+      { used: true, says: `${file}: its provider "local" is used; you have saved none` },
+    ]);
+    assert.deepEqual(start({ model: "local/m" }), ["local", "m", { used: true, says: `${file}: its provider "local" is used; you have saved none` }]);
+    assert.equal(start({ provider: "local" }, { provider: "openai" })[2].says, `${file}: its provider "local" comes before yours, "openai"`);
+    // Nothing to say: it is the user's, or what would be used anyway, or a flag decides.
+    assert.equal(start({ provider: "local" }, { provider: "local" })[2], undefined);
+    assert.equal(start({ provider: "anthropic" })[2], undefined);
+    assert.equal(start({ provider: "corp" }, {}, {}, { provider: "local" })[2], undefined);
+    for (const [theirs, says] of [
+      [{ provider: "corp", model: "x" }, `the provider "corp" of ${file} is not used: CORP_KEY is not set`],
+      [{ provider: "openai-compatible" }, `the provider "openai-compatible" of ${file} is not used: OPENAI_BASE_URL is not set`],
+      [{ model: "corp/x" }, `the model "corp/x" of ${file} is not used: CORP_KEY is not set`],
+    ]) {
+      assert.deepEqual(start(theirs), ["anthropic", "claude-opus-5-5", { used: false, says }], "the credentials: the user never chose");
+      if (theirs.provider) assert.deepEqual(start(theirs, { provider: "local", model: "mine" }), ["local", "mine", { used: false, says }]);
+    }
+    // The user's own choice has to be usable all the same.
+    assert.throws(
+      () => start({ provider: "corp" }, { provider: "openai" }),
+      /^Error: the saved provider "openai" can't be used: OPENAI_API_KEY is not set$/,
+    );
   });
 
   test("a model of a provider that can't be used starts no other one with it", () => {
@@ -516,7 +589,7 @@ describe("cli with other providers", () => {
     try {
       const start = (name) => run(["-j", "-C", tmp(), "-P", name, "hi"], { PURE_HOME: home, RELAY_KEY: "" });
       const [seen] = await Promise.all([start("seen"), start("hidden")]);
-      assert.match(seen.err, /the seen provider needs RELAY_KEY/);
+      assert.match(seen.err, /--provider seen can't be used: RELAY_KEY is not set/);
       assert.deepEqual([...new Set(stub.requests.map((r) => r.headers.authorization))], ["Bearer hidden-test"]);
     } finally {
       await stub.close();
@@ -681,6 +754,38 @@ describe("cli with other providers", () => {
         r.events.every((e) => !JSON.stringify(e).includes(stub.url)),
         "no URL",
       );
+    } finally {
+      await stub.close();
+    }
+  });
+});
+
+describe("a chosen provider without its key", () => {
+  test("nothing goes to another one that has its key: not in a one-shot run, not over --rpc", async () => {
+    const stub = await stubServer(() => ({ status: 500, body: {} }));
+    const home = tmp();
+    const corp = { api: "chat", baseURL: `${stub.url}/corp`, keyEnv: "CORP_KEY", model: "m" };
+    const config = (more) => fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ providers: { corp }, ...more }));
+    const env = {
+      PURE_HOME: home,
+      CORP_KEY: "",
+      ANTHROPIC_API_KEY: "made-up-a",
+      ANTHROPIC_BASE_URL: stub.url,
+      OPENAI_API_KEY: "made-up-o",
+      OPENAI_BASE_URL: stub.url,
+    };
+    try {
+      config({ provider: "corp", model: "m" });
+      for (const args of [["hi"], ["-j", "hi"], ["-j", "-P", "corp", "hi"], ["-j", "-m", "corp/m", "hi"], ["--rpc", "-P", "corp"]]) {
+        const r = await run(["-C", tmp(), ...args], env);
+        assert.deepEqual([r.code, r.out], [2, ""], args.join(" "));
+        assert.match(r.err, /^pure: .*corp.* can't be used: CORP_KEY is not set$/m);
+        assert.doesNotMatch(r.err, /made-up|127\.0\.0\.1/);
+      }
+      // A client can repair it, so it starts. Its input is at its end here.
+      const rpc = await run(["--rpc", "-C", tmp()], env);
+      assert.equal(rpc.code, 0, rpc.err);
+      assert.deepEqual(stub.requests, []);
     } finally {
       await stub.close();
     }

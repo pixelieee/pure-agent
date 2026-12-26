@@ -924,6 +924,19 @@ describe("cli interactive", () => {
     assert.deepEqual(t.configured, ["relay"]);
   });
 
+  test("first run: an official API that has its credentials can be chosen as it is", async () => {
+    const t = setup({ rows: 30, firstRun: { home: "/h/.pure", official: { anthropic: true } } });
+    assert.match(await t.screen(), /2\. relay .*\n {4}3\. openai +OpenAI Responses .*key set\n {4}4\. anthropic +Anthropic Messages · key set\n/);
+    await t.type("4");
+    assert.deepEqual(t.configured, ["anthropic"]);
+  });
+
+  test("first run: why the chosen provider can't be used is said whole, also in a narrow window", async () => {
+    const problem = 'the saved provider "corp" can\'t be used: CORP_API_KEY is not set';
+    const t = setup({ rows: 40, cols: 44, firstRun: { home: "/h/.pure", problem } });
+    assert.ok((await t.screen()).replace(/\s+/g, " ").includes(problem));
+  });
+
   test("adding an endpoint: when its models can't be listed, it says why and takes a typed id", async () => {
     const t = setup({ rows: 30, listed: { models: [], problem: "the endpoint refused the key (401); esc goes back to it" } });
     await t.type("/provider\r");

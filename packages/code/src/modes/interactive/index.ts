@@ -25,6 +25,7 @@ import { tokens } from "../../config/providers.js";
 import { apiHost } from "../../config/endpoint.js";
 import { pureHome, tilde } from "../../config/paths.js";
 import { userConfigFile } from "../../config/settings.js";
+import { providerProblem } from "../../session/no-provider.js";
 import { applyProviderSetup, useProvider } from "../../session/setup-provider.js";
 import { type ModeContext, needsSetup } from "../context.js";
 import { describeError } from "../errors.js";
@@ -144,9 +145,9 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   const { opt, env, session, compat, credentials } = ctx;
   const warn = (text: string) => ({ text, tone: "warn" as const });
   const useTui = !opt.plain && env.TERM !== "dumb";
-  // No usable provider and none asked for (with any other key or a saved provider of their own, it is not anthropic):
-  // the TUI starts with the setup.
-  const firstRun = useTui && needsSetup(ctx) && !opt.provider && !opt.model;
+  // No provider, or a chosen one that can't be used: the TUI starts with the setup, and says why.
+  const problem = providerProblem(session);
+  const firstRun = useTui && needsSetup(ctx) && (problem !== undefined || (!opt.provider && !opt.model));
   /** During the first-run setup nothing is chosen yet: name no model then. Checked as the card and status line are drawn. */
   const unset = () => firstRun && needsSetup(ctx);
   const folder = notAProject(session.agent.executor.cwd, env);
@@ -272,6 +273,7 @@ export function applySessionModel(ctx: Pick<ModeContext, "session">, spec: strin
 /** The interactive session on the TUI (see app.ts). */
 async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[], unset = () => false): Promise<never> {
   const { session, env, shell, opt, config, allowed } = ctx;
+  const problem = providerProblem(session);
   /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
   const ui = new Interactive(
@@ -413,7 +415,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       toolOutput: config.toolOutput,
       scheme: config.scheme,
       header,
-      ...(firstRun ? { firstRun: { home: pureHome() } } : {}),
+      ...(firstRun ? { firstRun: { home: pureHome(), problem: problem && safe(problem), official: { anthropic: ctx.credentials !== null } } } : {}),
     },
   );
   ctx.approve = (call, tool, _signal, opts) => ui.gate(tool.permission, call, opts?.ask);
@@ -423,7 +425,8 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
   // Save notices go to the transcript while the TUI is up, and back to stderr once it is gone.
   const toStderr = session.notify;
   session.notify = (text) => ui.notice(text);
-  void session.models();
+  // Not while the chosen provider can't be used: the others are not asked for anything before the user picks one.
+  if (!problem) void session.models();
   await ui.start();
   session.notify = toStderr;
   // Quit in the middle of a task: it was interrupted, and is saved when it ends. Not for ever: a tool may ignore it.

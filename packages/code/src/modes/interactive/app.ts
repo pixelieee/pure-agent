@@ -150,8 +150,11 @@ export interface InteractiveOptions {
   toolOutput?: "brief" | "full";
   /** The colour scheme (PURE_SCHEME wins). */
   scheme?: string;
-  /** No key for any provider: run the first-run setup, with the pure directory it may save to. */
-  firstRun?: { home: string };
+  /**
+   * No provider, or a chosen one that can't be used: run the first-run setup, with the pure directory it may save to.
+   * `problem` says why the chosen one can't be used. `official`: offer the official APIs that have their key too; whether Anthropic has credentials.
+   */
+  firstRun?: { home: string; problem?: string; official?: { anthropic: boolean } };
   /** How long, in ms, the keyboard must rest before a question that just came up takes keys. Default 500. */
   settle?: number;
 }
@@ -322,7 +325,7 @@ export class Interactive {
       onUpdate: () => this.draw(),
     });
     this.header = opts.header ?? null;
-    if (opts.firstRun) this.firstRunSetup(opts.firstRun.home, platform);
+    if (opts.firstRun) this.firstRunSetup(opts.firstRun, platform);
     this.transcript = new Transcript({
       look: this.look,
       width: () => this.width,
@@ -790,15 +793,18 @@ export class Interactive {
     this.draw();
   }
 
-  private firstRunSetup(home: string, platform: string): void {
+  private firstRunSetup(o: NonNullable<InteractiveOptions["firstRun"]>, platform: string): void {
     const { list = [], credentialsFile = "" } = this.host.providers?.() ?? {};
     const own = list.filter((p) => !p.builtin);
-    this.overlay = new Setup(this.look, home, platform, own, (r) => {
+    // An official API whose key is set already can be chosen as it is.
+    const ready = o.official ? list.filter((p) => p.builtin && p.keySet) : [];
+    if (o.official?.anthropic) ready.push({ name: "anthropic", api: "anthropic", builtin: true, keySet: true, ownURL: false });
+    this.overlay = new Setup(this.look, o.home, platform, [...own, ...ready], o.problem, (r) => {
       if (r?.kind !== "own") return void this.setupDone(r);
       const { provider } = r;
       if (typeof provider !== "string" && provider.keySet) return void this.providerDone(provider.name);
       // The /provider form; Esc at its first step comes back here.
-      const done = (p: ProviderSetup | null) => (p ? void this.providerDone(p) : this.firstRunSetup(home, platform));
+      const done = (p: ProviderSetup | null) => (p ? void this.providerDone(p) : this.firstRunSetup(o, platform));
       this.overlay = new ProviderForm(this.look, own, this.formHost(credentialsFile), done, provider);
     });
   }

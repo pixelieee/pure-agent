@@ -12,6 +12,7 @@ import {
   type ModelInfo,
   type ProviderName,
 } from "@pure-agent/ai";
+import { isAnthropic } from "./endpoint.js";
 import type { PureConfig } from "./settings.js";
 
 export interface Selection {
@@ -24,6 +25,8 @@ export interface Selection {
   setting?: "provider" | "model";
   /** The variable that gave the model; absent when a flag did, or nothing. */
   modelFrom?: "PURE_MODEL" | "ANTHROPIC_MODEL";
+  /** Said to the user: a project's file decided, or named a provider that can't be used and so does not count. */
+  project?: { used: boolean; says: string };
 }
 
 /**
@@ -70,22 +73,21 @@ export function selectProvider(
   return { provider, model: defaultModel(provider, providers), why };
 }
 
-/**
- * The provider and model of the settings, as far as they count: only while the provider's key is there (a key given for
- * one session in the setup is gone next time).
- */
-export function savedDefault({ provider, model, providers }: PureConfig, env: Env): Pick<PureConfig, "provider" | "model"> {
-  return provider && (!isProvider(provider, providers) || !hasKey(provider, env, providers)) ? {} : { provider, model };
-}
+/** Who named a provider: a flag, a variable, the user's settings, or the settings file of a project. */
+type Chooser = "flag" | "environment" | "settings" | "project";
 
-/** Why the saved provider does not count now, in words for the user; undefined when it does, or when none is saved. */
-export function whyNotSaved(config: PureConfig, env: Env): string | undefined {
-  const { provider, providers, notes } = config;
-  if (!provider || savedDefault(config, env).provider) return undefined;
-  const why = isProvider(provider, providers)
-    ? `${providers?.[provider]?.keyEnv ?? "OPENAI_API_KEY"} is not set`
-    : (problemOf(provider, config) ?? `it is none of ${providerNames(providers).join(", ")}`);
-  return `the ${notes?.providerFile ? `provider "${provider}" of ${notes.providerFile}` : `saved provider "${provider}"`} is not used: ${why}`;
+/** The provider that was chosen can't be used. Nothing else is used in its place: the prompt would go where nobody sent it. */
+export class ChosenProviderError extends Error {
+  constructor(
+    /** What names it, for the user: `the saved provider "corp"`. */
+    readonly what: string,
+    readonly why: string,
+    readonly by: Chooser,
+    /** What was chosen, when only a key or an address is missing. */
+    readonly wanted?: Selection,
+  ) {
+    super(`${what} can't be used: ${why}`);
+  }
 }
 
 /**
@@ -97,31 +99,121 @@ function problemOf(name: string, { providers, notes }: PureConfig): string | und
   return Object.hasOwn(notes?.badProviders ?? {}, name) ? notes!.badProviders![name] : undefined;
 }
 
-/**
- * What pure starts with: selectProvider with the settings below PURE_PROVIDER and PURE_MODEL, which they rank as. Throws when
- * the provider to use is one of the user's own that can't be used: the prompt would go to another one.
- */
-export function startProvider(flags: { provider?: string; model?: string }, env: Env, config: PureConfig, anthropicCredentials: boolean): Selection {
-  const { provider, model } = savedDefault(config, env);
-  const saved = { PURE_PROVIDER: provider, PURE_MODEL: model && (provider ? `${provider}/${model}` : model) };
-  /** The provider that a model's prefix names, also one that can't be used. */
-  const prefix = (m: string | undefined) =>
-    splitModel(m, config.providers).provider ?? (m?.includes("/") && problemOf(m.split("/")[0]!, config) ? m.split("/")[0] : undefined);
-  const chosen = env.PURE_PROVIDER || provider || prefix(env.PURE_MODEL || saved.PURE_MODEL);
-  const name = flags.provider ?? prefix(flags.model) ?? chosen;
-  const problem = name && problemOf(name, config);
-  if (problem) throw new Error(`the provider "${name}" in config.json can't be used: ${problem}`);
-  // With --provider, a model for one that can't be used is not for the other.
-  const lost = !!chosen && !!problemOf(chosen, config);
+/** Why a provider can't be used, for the user; undefined when it can. Anthropic's credentials are not looked at. */
+function whyUnusable(name: string, config: PureConfig, env: Env): string | undefined {
+  const { providers } = config;
+  if (!isProvider(name, providers)) return `it is none of ${providerNames(providers).join(", ")}`;
+  // Its key is optional: a server of one's own may take none.
+  if (name === "openai-compatible") return env.OPENAI_BASE_URL ? undefined : "OPENAI_BASE_URL is not set";
+  return hasKey(name, env, providers) ? undefined : `${providers?.[name]?.keyEnv ?? "OPENAI_API_KEY"} is not set`;
+}
+
+/** The provider that a model's prefix names, also one of the user's own that can't be used. */
+function prefixOf(model: string | undefined, config: PureConfig): string | undefined {
+  const head = model?.includes("/") ? model.split("/")[0]! : "";
+  return splitModel(model, config.providers).provider ?? (problemOf(head, config) ? head : undefined);
+}
+
+interface Flags {
+  provider?: string;
+  model?: string;
+}
+
+/** The provider that was chosen, by the first that names one, and how to call that; undefined when nothing does. */
+function chosenOf(flags: Flags, env: Env, config: PureConfig): { name: string; what: string; by: Chooser } | undefined {
+  const { provider, model, notes } = config;
+  const theirs = notes?.project;
+  if (flags.provider) return { name: flags.provider, what: `--provider ${flags.provider}`, by: "flag" };
+  const flag = prefixOf(flags.model, config);
+  if (flag) return { name: flag, what: `-m ${flags.model}`, by: "flag" };
+  if (env.PURE_PROVIDER) return { name: env.PURE_PROVIDER, what: `PURE_PROVIDER ${env.PURE_PROVIDER}`, by: "environment" };
+  if (provider)
+    return theirs?.provider
+      ? { name: provider, what: `the provider "${provider}" of ${theirs.file}`, by: "project" }
+      : { name: provider, what: `the saved provider "${provider}"`, by: "settings" };
+  const prefix = prefixOf(env.PURE_MODEL || model, config);
+  if (!prefix) return undefined;
+  if (env.PURE_MODEL) return { name: prefix, what: `PURE_MODEL ${env.PURE_MODEL}`, by: "environment" };
+  return { name: prefix, ...savedModel(config) };
+}
+
+/** How to call the model of the settings, and whose it is. */
+const savedModel = ({ model, notes }: PureConfig): { what: string; by: Chooser } =>
+  notes?.project?.model
+    ? { what: `the model "${model}" of ${notes.project.file}`, by: "project" }
+    : { what: `the saved model "${model}"`, by: "settings" };
+
+/** Whether requests go to Anthropic's or OpenAI's own API, whose model ids have no slash. */
+const isOfficial = (name: ProviderName, env: Env): boolean => (name === "anthropic" ? isAnthropic(env) : name === "openai" && !env.OPENAI_BASE_URL);
+
+/** startProvider() with the settings as they are. */
+function select(flags: Flags, env: Env, config: PureConfig, anthropicCredentials: boolean): Selection {
+  const { provider, providers } = config;
+  const chosen = chosenOf(flags, env, config);
+  if (chosen) {
+    const { name, what, by } = chosen;
+    const bad = problemOf(name, config);
+    if (bad) throw new ChosenProviderError(by === "project" ? what : `the provider "${name}" in config.json`, bad, by);
+    // selectProvider says of --provider what it can be.
+    if (!flags.provider && !isProvider(name, providers)) throw new ChosenProviderError(what, whyUnusable(name, config, env)!, by);
+    // Anthropic without credentials is what is left when there is nothing. For the user's own choice that is said later; a project's is no choice.
+    if (by === "project" && name === "anthropic" && !anthropicCredentials) throw new ChosenProviderError(what, "it has no credentials here", by);
+  }
+  const model = config.model && (provider ? `${provider}/${config.model}` : config.model);
+  const known = provider && isProvider(provider, providers) ? provider : undefined;
+  // With a flag or a variable for another provider, the model of one that is not there is not for the other.
+  const lost = provider ? !known && !env.PURE_MODEL : !env.PURE_PROVIDER && !!problemOf((env.PURE_MODEL || model || "").split("/")[0]!, config);
   const sel = selectProvider(
     flags,
-    { ...env, PURE_PROVIDER: env.PURE_PROVIDER || saved.PURE_PROVIDER, PURE_MODEL: lost ? undefined : env.PURE_MODEL || saved.PURE_MODEL },
+    { ...env, PURE_PROVIDER: env.PURE_PROVIDER || known, PURE_MODEL: lost ? undefined : env.PURE_MODEL || model },
     anthropicCredentials,
-    config.providers,
+    providers,
   );
+  const missing = chosen && whyUnusable(chosen.name, config, env);
+  if (missing) throw new ChosenProviderError(chosen.what, missing, chosen.by, sel);
+  const given = flags.model ?? (env.PURE_MODEL || config.model);
+  if (given && sel.model === given && given.indexOf("/") > 0 && isOfficial(sel.provider, env)) {
+    const { what, by }: { what: string; by: Chooser } = flags.model
+      ? { what: `-m ${given}`, by: "flag" }
+      : env.PURE_MODEL
+        ? { what: `PURE_MODEL ${given}`, by: "environment" }
+        : savedModel(config);
+    throw new ChosenProviderError(what, `"${given.split("/")[0]}" is no provider that is set up (${providerNames(providers).join(", ")})`, by);
+  }
+  if (!sel.model && chosen?.by === "project") throw new ChosenProviderError(chosen.what, "it needs a model", "project");
   if (sel.why === "PURE_PROVIDER" && !env.PURE_PROVIDER) return { ...sel, why: "settings", setting: "provider" };
   if (sel.why.startsWith("PURE_MODEL") && !env.PURE_MODEL) return { ...sel, why: "the saved model", setting: "model" };
   return sel;
+}
+
+/** What `f` gives; undefined when it throws. */
+function orNone<T>(f: () => T): T | undefined {
+  try {
+    return f();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What pure starts with: selectProvider with the settings below PURE_PROVIDER and PURE_MODEL, which they rank as. Throws a
+ * ChosenProviderError when the provider that was chosen can't be used; a key of the environment decides only when none
+ * was. What a project's file names is not the user's choice: when it can't be used, that file does not count.
+ */
+export function startProvider(flags: Flags, env: Env, config: PureConfig, anthropicCredentials: boolean): Selection {
+  const { project, ...notes } = config.notes ?? {};
+  if (!project) return select(flags, env, config, anthropicCredentials);
+  const own = () => select(flags, env, { ...config, ...project.user, notes }, anthropicCredentials);
+  try {
+    const sel = select(flags, env, config, anthropicCredentials);
+    const yours = project.user.provider;
+    if (chosenOf(flags, env, config)?.by !== "project" || (yours ?? orNone(own)?.provider) === sel.provider) return sel;
+    const says = yours ? `comes before yours, "${yours}"` : "is used; you have saved none";
+    return { ...sel, project: { used: true, says: `${project.file}: its provider "${sel.provider}" ${says}` } };
+  } catch (err) {
+    if (!(err instanceof ChosenProviderError) || err.by !== "project") throw err;
+    return { ...own(), project: { used: false, says: `${err.what} is not used: ${err.why}` } };
+  }
 }
 
 /** A provider's model when none is given: the built-in default, or the one its settings name. */

@@ -43,6 +43,7 @@ import { withSkill } from "./skill-prompt.js";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 import type { Swarm } from "./swarm.js";
 import { type MakeSwarm, SwarmMode } from "./swarm-mode.js";
+import { NoProvider } from "./no-provider.js";
 
 /** A provider's answer about its models: its list, or the cached one when it gave none. */
 type Answer = { list: ModelEntry[]; failed?: boolean };
@@ -99,10 +100,7 @@ export class AgentSession {
   /** The saved session in use; null until the first task of an interactive session (or with --session). */
   id: string | null = null;
   created = Date.now();
-  /**
-   * Tells the user something about saving: a save that failed, or a conversation that moved to a new session.
-   * stderr by default; the TUI shows it as a note.
-   */
+  /** Tells the user of a save that failed, or of a conversation that moved to a new session: on stderr, in the TUI as a note. */
   notify: (text: string) => void = (text) => void process.stderr.write(`pure: ${text}\n`);
   private readonly swarmMode?: SwarmMode;
   private readonly worker: boolean;
@@ -455,7 +453,9 @@ export class AgentSession {
     const { provider: given, model: id } = splitModel(arg, this.providers);
     const name = given ?? this.providerName;
     if (!id) throw new Error("which model? /model <id> or <provider>/<id>");
-    if (!fresh && name === this.providerName) return this.reconfigure({ model: this.providerName === "anthropic" ? resolveModel(id) : id });
+    const none = this.agent.provider instanceof NoProvider;
+    if (none && !given) throw new Error(`no provider is in use: name it too, as in <provider>/${id}`);
+    if (!fresh && !none && name === this.providerName) return this.reconfigure({ model: this.providerName === "anthropic" ? resolveModel(id) : id });
     // createProvider gives undefined for anthropic: build the Agent's default here, or the fork keeps the old provider.
     const provider = createProvider(name, this.env, this.providers) ?? new AnthropicProvider({ compat: this.compat });
     this.providerName = name;

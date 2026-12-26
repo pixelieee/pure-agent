@@ -14,9 +14,10 @@ import { pureHome } from "../config/paths.js";
 import type { ModelEntry } from "../session/model-cache.js";
 import { applyProviderSetup, useProvider } from "../session/setup-provider.js";
 import { nameConversation } from "../session/naming.js";
+import { providerProblem } from "../session/no-provider.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
 import type { Swarm } from "../session/swarm.js";
-import { type ModeContext, needsSetup } from "./context.js";
+import { type ModeContext, needsSetup, noProvider } from "./context.js";
 import { SAFE_MODES } from "./permission-mode.js";
 import { AGENT_REQUESTS } from "./rpc-agents.js";
 import { contentOf } from "./rpc-content.js";
@@ -37,6 +38,12 @@ function idle(ctx: ModeContext): void {
   if (ctx.current) throw new Error("busy");
 }
 
+/** Throws when no request can go out. */
+function withProvider(ctx: ModeContext): void {
+  const why = noProvider(ctx);
+  if (why) throw new Error(why);
+}
+
 /** The `state` line: what a client shows around the conversation. */
 export function stateOf(ctx: ModeContext) {
   const { session } = ctx;
@@ -46,6 +53,7 @@ export function stateOf(ctx: ModeContext) {
     type: "state",
     provider: none ? null : session.providerName,
     model: none ? null : session.model,
+    problem: providerProblem(session),
     effort: session.effortUsed,
     mode: ctx.approvals.mode,
     session: session.id,
@@ -247,7 +255,7 @@ const REQUESTS: Record<string, RpcRequest> = {
     slow: true,
     async run(ctx, msg, late) {
       const { text: content, images } = contentOf(msg);
-      if (needsSetup(ctx)) throw new Error("no provider is set up");
+      withProvider(ctx);
       const line = ({ text, tools }: AsideResult) => ({ type: "aside", text: text.trim(), tools });
       if (msg.steer !== undefined && typeof msg.steer !== "boolean") throw new Error('"steer" is true or false');
       if (!msg.steer) return line(await ctx.session.side.ask(content, { images }));
@@ -270,7 +278,7 @@ const REQUESTS: Record<string, RpcRequest> = {
   name: {
     slow: true,
     async run(ctx) {
-      if (needsSetup(ctx)) throw new Error("no provider is set up");
+      withProvider(ctx);
       return { type: "name", ...(await nameConversation(ctx.session)) };
     },
   },
@@ -299,7 +307,7 @@ const REQUESTS: Record<string, RpcRequest> = {
       const focus = optional(msg, "focus");
       if (late.waiting) throw new Error("busy");
       idle(ctx);
-      if (needsSetup(ctx)) throw new Error("no provider is set up");
+      withProvider(ctx);
       const rec = await ctx.session.compact(focus, gone);
       if (!rec.ok) throw new Error(rec.error);
       return { type: "compacted", before: rec.tokensBefore, after: rec.tokensAfter, state: stateOf(ctx) };

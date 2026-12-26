@@ -80,7 +80,8 @@ packages/code/src/
 │                     hooks.ts, hook-scripts.ts (the files a hook names), mcp.ts, mcp-file.ts (changing the
 │                     user's servers), skills.ts, user-instructions.ts (the user's AGENTS.md), paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
-│                     model-cache.ts, start.ts (what a start needs of the settings),
+│                     model-cache.ts, start.ts (what a start needs of the settings), no-provider.ts (while the
+│                     chosen provider can't be used),
 │                     setup-provider.ts (switching to a provider once it is set up), check-provider.ts (whether
 │                     it answers),
 │                     skill-prompt.ts (`/skill:` in a prompt),

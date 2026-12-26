@@ -2,11 +2,11 @@
 // `save_settings` changes single fields of ~/.pure/config.json. This process keeps what it started with (`set` changes that).
 // Keys and base URLs are no settings here: `setup` takes them, and nothing shows them.
 import path from "node:path";
-import { isProvider, resolveModel, type Env } from "@pure-agent/ai";
+import { hasKey, isProvider, resolveModel, type Env } from "@pure-agent/ai";
 import { findProgram, findShell } from "@pure-agent/core";
 import { loadCredentials } from "../config/credentials.js";
 import { pureHome } from "../config/paths.js";
-import { defaultModel, savedDefault, startProvider } from "../config/providers.js";
+import { defaultModel, startProvider } from "../config/providers.js";
 import {
   isSetting,
   mergeConfigs,
@@ -112,28 +112,37 @@ function settingsOf(ctx: ModeContext) {
   /** For a value that neither file gave, although one may have the field. */
   const byDefault = (name: Name, value: unknown): Shown => ({ ...row(name, value), source: "default" });
 
+  // A project's provider that can't be used does not count, nor does its model.
+  const chosen = (() => {
+    try {
+      return startProvider({}, env, config, credentials);
+    } catch {
+      return undefined; // among the problems
+    }
+  })();
+  if (chosen?.project) problems.push(chosen.project.says);
+  if (chosen?.project?.used === false) {
+    delete project.provider;
+    delete project.model;
+  }
+
   const model = (): Pick<Record<Name, Shown>, "provider" | "model"> => {
     const none = { provider: byDefault("provider", null), model: byDefault("model", null) };
-    try {
-      const sel = startProvider({}, env, config, credentials);
-      if (sel.provider === "anthropic" && !credentials) return none;
-      const kept = savedDefault(config, env);
-      const id = sel.model && sel.provider === "anthropic" ? resolveModel(sel.model) : sel.model;
-      const variable = sel.modelFrom === "PURE_MODEL" && !env.PURE_MODEL ? undefined : sel.modelFrom;
-      return {
-        provider: env.PURE_PROVIDER
-          ? row("provider", sel.provider, "PURE_PROVIDER")
-          : kept.provider
-            ? row("provider", sel.provider)
-            : sel.why.startsWith("PURE_MODEL") && env.PURE_MODEL
-              ? row("provider", sel.provider, "PURE_MODEL")
-              : // Named by the saved model, as `openai/…`, or by nothing.
-                { ...byDefault("provider", sel.provider), ...(sel.setting === "model" ? { source: row("model", id).source } : {}) },
-        model: sel.modelFrom ? row("model", id, variable) : byDefault("model", id),
-      };
-    } catch {
-      return none; // PURE_PROVIDER names a provider that is gone: among the problems
-    }
+    const sel = chosen;
+    if (!sel || (sel.provider === "anthropic" && !credentials)) return none;
+    const id = sel.model && sel.provider === "anthropic" ? resolveModel(sel.model) : sel.model;
+    const variable = sel.modelFrom === "PURE_MODEL" && !env.PURE_MODEL ? undefined : sel.modelFrom;
+    return {
+      provider: env.PURE_PROVIDER
+        ? row("provider", sel.provider, "PURE_PROVIDER")
+        : sel.setting === "provider"
+          ? row("provider", sel.provider)
+          : sel.why.startsWith("PURE_MODEL") && env.PURE_MODEL
+            ? row("provider", sel.provider, "PURE_MODEL")
+            : // Named by the saved model, as `openai/…`, or by nothing.
+              { ...byDefault("provider", sel.provider), ...(sel.setting === "model" ? { source: row("model", id).source } : {}) },
+      model: sel.modelFrom ? row("model", id, variable) : byDefault("model", id),
+    };
   };
   const thinking = thinkingView(env.PURE_THINKING);
   const guard = config.repeatGuard;
@@ -205,8 +214,10 @@ function checkModel(ctx: ModeContext, user: PureConfig, changes: PureConfig): vo
   // By itself, as another shell or directory has it; and here, unless it did not start here before either.
   const problem =
     at(next, { ...env, PURE_PROVIDER: undefined, PURE_MODEL: undefined }) ??
-    (at({ ...user, ...project }, env) ? undefined : at({ ...next, ...project }, env));
-  if (problem) throw new Error(`pure would not start with these: ${problem}`);
+    (at(mergeConfigs({ user, project }), env) ? undefined : at(mergeConfigs({ user: next, project }), env));
+  // Anthropic is told of its key only once it is used, and `openai-compatible` has no setup.
+  const noKey = provider && provider !== "openai-compatible" && !hasKey(provider, env, providers);
+  if (problem) throw new Error(`pure would not start with these: ${problem}${noKey ? "; save its key first, with setup" : ""}`);
 }
 
 /** The requests about the settings. Also while a task runs: they touch the file only. */
