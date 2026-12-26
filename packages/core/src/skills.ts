@@ -3,6 +3,7 @@
 // returns one's instructions when the model asks. Discovery is the app's (see @pure-agent/code's loadSkills).
 import fs from "node:fs";
 import path from "node:path";
+import { startOf } from "./cut.js";
 import { ToolError, type Tool } from "./types.js";
 
 export interface Skill {
@@ -29,7 +30,7 @@ export function skillBudgetChars(contextWindow?: number): number {
 const invocable = (skills: readonly Skill[]) => skills.filter((s) => s.modelInvocable !== false);
 const describe = (s: Skill) => {
   const d = s.description.replace(/\s+/g, " ").trim();
-  return d.length <= MAX_DESCRIPTION ? d : `${d.slice(0, MAX_DESCRIPTION - 1)}…`;
+  return d.length <= MAX_DESCRIPTION ? d : `${startOf(d, MAX_DESCRIPTION - 1)}…`;
 };
 
 /**
@@ -103,7 +104,7 @@ export function skillText(skill: Skill, args?: string): string {
     throw new ToolError(`Cannot read the skill ${skill.name}: ${err instanceof Error ? err.message : String(err)}`);
   }
   const file = path.join(skill.dir, "SKILL.md");
-  if (body.length > MAX_BODY) body = `${body.slice(0, MAX_BODY)}\n[truncated: ${MAX_BODY} of ${body.length} characters; read ${file} for the rest]`;
+  if (body.length > MAX_BODY) body = `${startOf(body, MAX_BODY)}\n[truncated: ${MAX_BODY} of ${body.length} characters; read ${file} for the rest]`;
   const { files, total } = filesOf(skill.dir, MAX_FILES);
   return [
     `<skill name="${skill.name}">`,
