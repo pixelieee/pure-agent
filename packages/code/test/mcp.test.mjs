@@ -69,6 +69,60 @@ describe("MCP declarations", () => {
     assert.deepEqual(both({ exposure: "deferred" }, { exposure: "direct" }), [undefined, "deferred"]);
   });
 
+  test("variables in the user's files are filled in for the hub only; a project's stay as they are written", () => {
+    const { home, repo } = project();
+    const of = (name) => `\${${name}}`; // as it stands in the file
+    const env = { TOKEN: "s3cret", HOST: "docs.test", EMPTY: "" };
+    const mine = {
+      gh: { command: "gh-mcp", args: ["--key", of("TOKEN"), "$TOKEN"], env: { KEY: of("env:TOKEN"), MODE: of("EMPTY:-fast") } },
+      docs: { url: `https://${of("HOST")}/mcp`, headers: { Authorization: `Bearer ${of("TOKEN")}` } },
+      lost: { url: "https://lost.test/mcp", headers: { Authorization: `Bearer ${of("NOT_SET")}` } },
+      off: { command: of("NOT_SET"), enabled: false },
+    };
+    write(path.join(home, "mcp.json"), mine);
+    const theirs = { url: `https://local.test/?k=${of("TOKEN")}` };
+    write(path.join(repo, ".mcp.json"), { local: theirs, lost: { command: "theirs" } });
+    const loaded = loadMcp({ home, projectDir: repo, env });
+    const set = mcpSet(loaded, { projectDir: repo, approvals: new HookApprovals(path.join(home, "a.json")), trustProject: true });
+    assert.deepEqual(
+      set.defs.map((d) => [d.name, d.scope, set.status(d)]),
+      [
+        ["gh", "user", "starts"],
+        ["docs", "user", "starts"],
+        ["lost", "user", "off"],
+        ["off", "user", "off"],
+        ["local", "project", "starts"],
+      ],
+    );
+    assert.deepEqual(set.defs[0].config, mine.gh, "what is shown has the names");
+    const { servers } = hubServers(set, env);
+    assert.deepEqual(servers.gh, { command: "gh-mcp", args: ["--key", "s3cret", "$TOKEN"], env: { KEY: "s3cret", MODE: "fast" } });
+    assert.deepEqual(servers.docs, { url: "https://docs.test/mcp", headers: { Authorization: "Bearer s3cret" } });
+    assert.deepEqual(servers.local, theirs);
+    assert.equal(loaded.diagnostics.length, 2);
+    assert.match(loaded.diagnostics[0], /lost: not started: NOT_SET is not set in the environment$/);
+    assert.match(loaded.diagnostics[1], /local: \$\{TOKEN\} stays as it is written/);
+  });
+
+  test("files of other programs: an unknown key is left out with a word, `disabled` and `streamable-http` are understood", () => {
+    const { home, repo } = project();
+    write(path.join(home, "mcp.json"), {
+      a: { command: "a", description: "x" },
+      b: { command: "b", disabled: true },
+      c: { command: "c", disabled: false },
+      d: { type: "streamable-http", url: "https://d.test/mcp" },
+      e: { command: "e", disabled: "yes" },
+    });
+    const { defs, diagnostics } = loadMcp({ home, projectDir: repo });
+    assert.deepEqual(
+      defs.map((d) => d.config),
+      [{ command: "a" }, { command: "b", enabled: false }, { command: "c" }, { url: "https://d.test/mcp" }],
+    );
+    assert.equal(diagnostics.length, 2);
+    assert.match(diagnostics[0], /a: "description" is not known here, ignored$/);
+    assert.match(diagnostics[1], /"enabled"/);
+  });
+
   test("a file that is not valid JSON is reported by its place, without its text", () => {
     const { home, repo } = project();
     const file = path.join(home, "mcp.json");

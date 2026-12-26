@@ -54,6 +54,7 @@ await hub.close();
 | `McpHub(servers, opts?)` | The servers of one process; implements core's `DeferredTools`. `start()`, `ready(ms)`, `list()`, `get(name)`, `instructions()`, `directTools()`, `status()`, `toolNames(server)`, `onChange(fn)`, `reconnect(name)`, `enable(name)`, `close()`. Options: `scopes`, `cwd`, `spill(text, {server, tool})`, `client`. |
 | `McpServerConfig` | One server's declaration (an `mcpServers` entry). |
 | `checkServer(name, cfg)` | Problems with a declaration read from a file, as messages. |
+| `SERVER_KEYS` | Every key that a declaration may have. |
 | `mcpToolName(server, tool, taken?)` | The model-facing name. |
 | `serverHash(name, cfg)` | sha256 of a declaration with sorted keys: what an approval of a project server is bound to. |
 | `serverEnv(env, scope, base?)` | The environment a stdio server starts with. |
