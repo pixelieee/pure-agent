@@ -200,6 +200,9 @@ describe("custom providers", () => {
     assert.notEqual(start({ provider: "anthropic" }, {}, { model: "broken/m" }).model, "broken/m");
     assert.deepEqual([start({ model: "local/broken/m" }).provider, start({ model: "local/broken/m" }).model], ["local", "broken/m"]);
     assert.equal(start({}, { PURE_PROVIDER: "local", PURE_MODEL: "broken/m" }).model, "broken/m", "an id with a slash");
+    // A worker's lead may have set up a good one of that name for its session.
+    const worker = start({ model: "broken/m" }, {}, { providers: { ...providers, broken: { api: "chat", baseURL: "http://127.0.0.1:1/v1" } } });
+    assert.deepEqual([worker.provider, worker.model], ["broken", "m"]);
   });
 
   test("an error of one with the Messages API names it and its key variable, not Anthropic's", async () => {

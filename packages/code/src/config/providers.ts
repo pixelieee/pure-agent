@@ -88,8 +88,12 @@ export function whyNotSaved(config: PureConfig, env: Env): string | undefined {
   return `the ${notes?.providerFile ? `provider "${provider}" of ${notes.providerFile}` : `saved provider "${provider}"`} is not used: ${why}`;
 }
 
-/** What is wrong with one of the user's own providers; undefined when nothing is, or when there is none of this name. */
-function problemOf(name: string, { notes }: PureConfig): string | undefined {
+/**
+ * What is wrong with one of the user's own providers; undefined when nothing is, or when there is none of this name. A worker
+ * may have a good one of the name from its lead, whatever the file says.
+ */
+function problemOf(name: string, { providers, notes }: PureConfig): string | undefined {
+  if (Object.hasOwn(providers ?? {}, name)) return undefined;
   return Object.hasOwn(notes?.badProviders ?? {}, name) ? notes!.badProviders![name] : undefined;
 }
 
