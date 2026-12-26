@@ -78,6 +78,7 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
   worker is busy. A message you send while the lead only waits reaches it at once.
 - **Approvals come to you**, marked with the worker's name, under the same mode, `--allow` and "always" answers as
   the lead's own calls. Without a terminal, what `--allow` doesn't cover is denied.
+- **You can step in with one worker**: `/swarm tell <name> <message>` and `/swarm stop <name>`.
 - **When the lead's task ends, its workers stop**, also by an interrupt, a limit or an error, and if pure itself is
   killed. What they changed stays, and so do their conversations. A worker that has not stopped after 8 seconds is
   killed; its conversation is then kept up to the last step whose tool calls had all finished.

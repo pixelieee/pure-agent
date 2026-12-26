@@ -106,6 +106,8 @@ export interface Host {
   lastAside?(): { question: string; answer: SideAnswer } | undefined;
   /** /swarm: turn swarm mode on, before a task starts. Throws with a message for the user. */
   startSwarm?(): void;
+  /** Whether what follows /swarm steps in with one worker: the command does it, also while a task runs. */
+  workerStep?(arg: string): boolean;
   /** The swarm's busy workers, each with what it does now; and whether the lead has nothing to do but wait for them. */
   swarm?(): { workers: { name: string; doing: string }[]; waiting: boolean } | undefined;
 }
@@ -516,7 +518,7 @@ export class Interactive {
 
   /** /swarm <task>: the task goes to the agent as typed, with swarm mode on. */
   private swarm(task: string): boolean {
-    if (!this.host.startSwarm) return false;
+    if (!this.host.startSwarm || this.host.workerStep?.(task)) return false;
     if (this.run || this.busy) {
       this.note("/swarm waits for the task to finish (esc interrupts it)", "warning");
       return true;

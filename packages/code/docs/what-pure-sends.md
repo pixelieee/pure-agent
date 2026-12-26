@@ -349,10 +349,10 @@ prompt is added to its system prompt, and its first message is the `task` the le
 instruction files. When a worker's task ends, the lead gets a `swarm` notice: `Worker <name> finished (<n> turns).
 Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`
 or `<report` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
-`was stopped by the user` (`stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`;
+`was stopped by the user` (`/swarm stop`, or `stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`;
 a last message that came before an error is there as well, and the files that its `write` and `edit` calls had changed.
-`It did not read your last message.` is added when so, or `the user's last message to it` for one from `steer_worker`.
-What the user wrote to the worker (`steer_worker`) stands before its last message, after `While it worked, the user told it (for
+`It did not read your last message.` is added when so, or `the user's last message to it` for one from `/swarm tell` or `steer_worker`.
+What the user wrote to the worker stands before its last message, after `While it worked, the user told it (for
 the task as a whole, this counts as said to you):`, inside `<report from="user">`.
 
 When a conversation that had a swarm goes on without one, the model gets one more `swarm` notice:

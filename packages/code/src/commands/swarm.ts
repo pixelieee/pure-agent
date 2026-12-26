@@ -1,8 +1,24 @@
-// /swarm <task>: the agent leads workers that run at the same time (session/swarm.ts). Bare /swarm lists them.
+// /swarm <task>: the agent leads workers that run at the same time (session/swarm.ts). Bare /swarm lists them; `stop` and
+// `tell` with a worker's name step in with that one.
 import { printOutput } from "../modes/print.js";
 import { runTask } from "../modes/task.js";
 import { swarmTable } from "../modes/swarm-table.js";
 import type { SlashCommand } from "./types.js";
+
+/** What `/swarm <arg>` asks of one worker. */
+export type WorkerStep = { do: "stop"; name: string } | { do: "tell"; name: string; message: string };
+
+/**
+ * Whether `arg` steps in with one of `workers` rather than being a task: "stop" and one word, or "tell", the name of a
+ * worker, and more. "tell me what they found" is a task, and so is everything while there are no workers.
+ */
+export function workerStep(arg: string, workers: readonly { name: string }[]): WorkerStep | undefined {
+  if (!workers.length) return undefined;
+  const stop = /^stop\s+(\S+)$/.exec(arg);
+  if (stop) return { do: "stop", name: stop[1]! };
+  const tell = /^tell\s+(\S+)\s+(\S[\s\S]*)$/.exec(arg);
+  return tell && workers.some((w) => w.name === tell[1]) ? { do: "tell", name: tell[1]!, message: tell[2]! } : undefined;
+}
 
 export const swarm: SlashCommand = {
   name: "swarm",
@@ -15,8 +31,22 @@ export const swarm: SlashCommand = {
     const task = arg.trim();
     if (!task) {
       const workers = session.swarm?.list() ?? [];
-      if (workers.length) return out.print(...swarmTable(workers));
+      if (workers.length) return out.print(...swarmTable(workers), "/swarm stop <worker> · /swarm tell <worker> <message>");
       return out.note(session.swarm ? "swarm mode is on · no workers yet" : "/swarm <task>: split a task among workers that run at the same time");
+    }
+    const step = workerStep(task, session.swarm?.list() ?? []);
+    if (step) {
+      try {
+        if (step.do === "tell") {
+          session.swarm!.tell(step.name, step.message);
+          return out.note(`${step.name} reads it at its next step`);
+        }
+        const idle = session.swarm!.list().some((w) => w.name === step.name && w.state !== "working");
+        await session.swarm!.stopWorker(step.name, true);
+        return out.note(idle ? `${step.name} was not working` : `${step.name} is stopped`);
+      } catch (err) {
+        return out.note((err as Error).message, "warning");
+      }
     }
     session.startSwarm();
     await runTask(ctx, task, printOutput(ctx));

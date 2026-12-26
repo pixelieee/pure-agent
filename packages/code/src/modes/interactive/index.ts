@@ -19,6 +19,7 @@ import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel } from "../../commands/shared.js";
 import { parseLine } from "../../commands/parse.js";
+import { workerStep } from "../../commands/swarm.js";
 import { configureKey } from "../../config/configure-provider.js";
 import { credentialsFile, KEY_VARS } from "../../config/credentials.js";
 import { tokens } from "../../config/providers.js";
@@ -362,6 +363,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       aside: (question, opts) => session.side.ask(question, opts),
       lastAside: () => session.side.last,
       startSwarm: () => void session.startSwarm(),
+      workerStep: (arg) => workerStep(arg, session.swarm?.list() ?? []) !== undefined,
       swarm: () => {
         const { swarm } = session;
         if (!swarm) return undefined;

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { parseArgs, workerArgs } from "../dist/cli/args.js";
+import { swarm as command, workerStep } from "../dist/commands/swarm.js";
 import { loadConfig } from "../dist/config/settings.js";
 import { Swarm } from "../dist/session/swarm.js";
 import { api, baseURL, client, jsonRun, start, tmp } from "./cli-harness.mjs";
@@ -243,6 +244,41 @@ describe("swarm mode", () => {
       /^Worker b was stopped before it finished\. With write and edit it had changed b\.txt;.*\n.*user told it.*\n.*\nhurry\n<\/report>\n.*\n<report from="b">\nI begin\n/,
     );
     assert.equal(c, "Worker c has finished; you had its report.");
+  });
+
+  test("/swarm stop and tell go to one worker by its name; anything else is a task", async () => {
+    const w = [{ name: "docs" }, { name: "me2" }];
+    assert.deepEqual(workerStep("stop docs", w), { do: "stop", name: "docs" });
+    assert.deepEqual(workerStep("stop dosc", w), { do: "stop", name: "dosc" }, "a slip in the name is no task");
+    assert.deepEqual(workerStep("tell docs  use\nmarkdown", w), { do: "tell", name: "docs", message: "use\nmarkdown" });
+    for (const task of ["tell me what they found", "stop the server and start it again", "tell docs", "fix it"])
+      assert.equal(workerStep(task, w), undefined);
+    assert.equal(workerStep("stop docs", []), undefined);
+
+    const { swarm, ctx, events } = setup(`${CHILD} on((m) => {
+      if (m.type === "interrupt") return done("half", "interrupted");
+      say({ type: "user", content: m.content });
+    });`);
+    let ready;
+    const told = new Promise((r) => (ready = r));
+    ctx.emit = (e) => (events.push(e), e.event.content === "use markdown" && ready());
+    swarm.start("docs", "go", undefined, ctx);
+    const notes = [];
+    const run = (arg) => command.run({ session: { swarm }, out: { note: (text) => notes.push(text) } }, arg);
+    await run("tell docs use markdown");
+    await told;
+    await run("stop docs");
+    await run("stop docs");
+    await run("tell docs more");
+    await run("stop dosc");
+    assert.deepEqual(notes, [
+      "docs reads it at its next step",
+      "docs is stopped",
+      "docs was not working",
+      "docs is not working. Ask the agent to go on with it.",
+      "No worker named dosc. Workers: docs",
+    ]);
+    assert.match(swarm.take().content, /^Worker docs was stopped by the user .*\n.*user told it.*\n.*\nuse markdown\n/);
   });
 
   test("a worker whose process dies is reported with its error, and not started again after three times", async () => {
