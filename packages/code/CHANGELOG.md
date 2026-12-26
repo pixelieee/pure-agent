@@ -140,7 +140,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A command that prints without end (`yes`) no longer crashes pure after a few seconds. The live output of a command, also in
   `--json` and `--rpc`, stops after a million characters.
 - The error of an MCP server has marks such as `<args[1]>` in place of the values that its declaration gives.
-- On Windows, Git's bash gets a command without a space as it is written. Of `ls` and `pwd` on two lines, only `ls` ran.
+- On Windows, Git's bash gets a command as it is written. One of more than about 8,000 characters was cut without an error,
+  such as a long here-document; two backslashes became one; of `ls` and `pwd` on two lines, only `ls` ran.
 - `server &` in a command no longer holds the task up until the timeout, two minutes by default. The server
   keeps running while pure does; once pure has ended, it ends at the next line that it prints, unless its output goes to a file.
 - A server that is busy or fails for a moment no longer ends the task on OpenAI-style endpoints: pure sends the turn again also when the error comes inside the stream, and up to 10 times instead of 3 (about 40 seconds).
