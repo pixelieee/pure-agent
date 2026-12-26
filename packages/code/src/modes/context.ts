@@ -12,7 +12,7 @@ import type { Approvals } from "./approvals.js";
 import type { PrettyRenderer } from "./render.js";
 import type { McpHub } from "@pure-agent/mcp";
 import type { HookSet } from "../config/hooks.js";
-import type { McpSet } from "../config/mcp.js";
+import type { McpDefs, McpSet } from "../config/mcp.js";
 import type { SkillsResult } from "../config/skills.js";
 
 export type ModeName = "rpc" | "json" | "pretty";
@@ -67,8 +67,10 @@ export interface ModeContext {
   skills: SkillsResult & { reload(): SkillsResult };
   /** What a sub-agent or a swarm's worker can be. */
   agents: AgentSet;
-  /** MCP servers: what is declared and approved, and the live connections. */
-  mcp: { set: McpSet; hub: McpHub };
+  /** MCP servers: what is declared and approved, and the live connections. load() reads the files again (see reloadMcp). `since`: when servers were last started, by Date.now(). */
+  mcp: { set: McpSet; hub: McpHub; load(): McpDefs; since: number };
+  /** Tools whose names start like this may be others now: the user's "always" for them no longer counts. */
+  forgetTools: (prefix: string) => void;
 }
 
 /** No provider is set up: Anthropic is what is left when there is none, and it has no credentials either. */

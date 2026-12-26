@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `/mcp reload`, and `reload_mcp` over `--rpc`, read the declarations of the MCP servers again: new servers start, and those that
+  are gone, turned off or changed close. A project's server that was edited can now be approved without starting pure again.
 - The menu that opens at `/` offers your skills as `/skill:<name>`, and a misspelt skill name gets a suggestion.
 - `~/.pure/mcp.json` can name environment variables: `${NAME}` and `${NAME:-default}` stand for their values, so a key need not
   be in the file. A project's `.mcp.json` gets no values. A `${` that is meant as it stands, as in a script in `args`, is
@@ -72,6 +74,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- With `--trust-project-mcp`, a swarm's workers start the project's servers that the lead has.
 - A `shell` or `scheme` setting that names something which is not there, and a missing directory in `skills.paths`, are said at the
   start. A `config.json` that is not valid JSON is reported with the line and column of the problem.
 - The approval of a project's hook also covers scripts written as `/c/project/x.sh`, `~+/x.sh` or `/proc/self/cwd/x.sh`.
@@ -161,6 +164,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   that another pure saves at the same time is kept.
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
+- Two workers of a swarm that edit one file at the same time no longer lose a change.
 - What the user tells a swarm's worker (`steer_worker`) reaches the lead with the worker's report. Before, the lead did not
   learn of it, and could undo what the worker had done. When a worker finishes and goes on with a message that it had not
   read, its report says so.

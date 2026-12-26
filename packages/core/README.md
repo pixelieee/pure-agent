@@ -271,7 +271,7 @@ matches a snippet whether its lines end in LF or CRLF, and each line keeps its o
 
 | Export | What it is |
 |---|---|
-| `Executor` | Where tools act: `cwd`, `platform`, `shell`, `exec` (with `onOutput` for output as it comes), `resolve`, `readFile`, `writeFile`, `list`, `exists` |
+| `Executor` | Where tools act: `cwd`, `platform`, `shell`, `exec` (with `onOutput` for output as it comes), `resolve`, `readFile`, `writeFile`, `list`, `exists`, and optionally `lock`, which keeps other agents from a file while a tool changes it |
 | `LocalExecutor(cwd, { passSecrets, shell })` | This machine. File access is confined to `cwd`, symlinks included. Shell commands run in bash (on Windows Git Bash, else Windows PowerShell; `shell` picks another, by path or by its name on PATH) with credential-like variables removed from their environment unless `passSecrets` names them; a timeout or interrupt kills the whole process tree (on Windows not a process whose parent had already ended, unless Git Bash's own process table still links it) |
 
 `LocalExecutor` confines file tools, not shell commands. It is not a sandbox; see
