@@ -133,7 +133,7 @@ in the session log as a `notice` event (or as the `hook`, `instructions` or `cat
 | `source` | When | Text |
 |---|---|---|
 | `limits` | Start of a one-shot run (`pure "task"`, `pure --json`, a task on stdin) or of a swarm worker's task | `This task may use up to <n> model turns[ and <time>]. At the limit you get one last turn without tools, to say what was done and what remains.` |
-| `limits` | The last allowed turn, or 90% of `--timeout` gone | `This is the last turn: <the turn limit is reached \| the time limit is near>, and tools are unavailable. Reply with what was done and what remains.` |
+| `limits` | The last allowed turn, or 90% of `--timeout` gone (up to 10 seconds earlier while workers are busy) | `This is the last turn: <the turn limit is reached \| the time limit is near>, and tools are unavailable.[ Some of the work beside you has not stopped yet, and its report is missing here: say so.] Reply with what was done and what remains.` |
 | `headless` | Start of a one-shot run without a terminal on both ends, or with `--json` | `Nobody is watching this run: no one can answer a question or approve an action. Where you would ask, pick the most reasonable option, say which, and go on.` |
 | `hook` | A hook returned context, or a Stop hook kept the run going | The hook's text, unchanged; over 10,000 characters it ends with `[hook context cut at 10000 characters]` |
 | `hook` | The repeat guard counted identical calls | See [Repeat guard](#repeat-guard) |
@@ -345,11 +345,15 @@ The user turned on swarm mode. The agent tool now starts workers that run beside
 A worker is a separate `pure` process. It gets what a new session gets, without `agent` and `ask_user`; the role's
 prompt is added to its system prompt, and its first message is the `task` the lead wrote. `explore` gets no
 instruction files. When a worker's task ends, the lead gets a `swarm` notice: `Worker <name> finished (<n> turns).
-Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`
-or `<report` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
+Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`,
+`<report` or `<user-message` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
 `was stopped by the user` (`stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`;
 a last message that came before an error is there as well.
 `It did not read your last message.` is added when so, or `the user's last message to it` for one from `steer_worker`.
+What the user wrote to the worker (`steer_worker`) stands before its last message, after `While it worked, the user told it (for
+the task as a whole, this counts as said to you):`, inside `<user-message>`.
+A message that comes as the worker finishes is its next task. The report then says `It has not read the user's last message to
+it yet and goes on with that now: another report follows.` (or `your last message`), and the next one has what the user wrote.
 
 When a conversation that had a swarm goes on without one, the model gets one more `swarm` notice:
 
