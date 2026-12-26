@@ -49,6 +49,7 @@ export function splitModel(spec: string | undefined, providers?: CustomProviders
 /**
  * The SDK's client for a provider of the user's own, which gets its own key and nothing else. The SDK adds the headers of
  * ANTHROPIC_CUSTOM_HEADERS to every client it makes; they are for Anthropic, so the variable is away for that moment.
+ * Don't call withOptions() on it: that makes a new client, which reads the variable again.
  */
 function ownClient(baseURL: string, apiKey: string): Anthropic {
   const headers = process.env.ANTHROPIC_CUSTOM_HEADERS;
