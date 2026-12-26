@@ -110,6 +110,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 ### Fixed
 
 - An agent's file that can't be read is skipped with a warning.
+- An agent's file with its `tools` as a YAML list is skipped with a warning; before, the agent had no tools.
 - A hook's text in the transcript is shown without its control characters and wrapped.
 - An `mcp.json` that is not valid JSON is reported with the line and column of the problem, by `/mcp` also when there is no
   other file. A byte order mark in one is no error.

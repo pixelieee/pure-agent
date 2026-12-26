@@ -14,6 +14,7 @@ import { required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
 /** An agent for the client. One that `save_agent` can change has the `version` of its file. */
 function rowOf(agent: AgentDef) {
   const { name, description, source, file, tools, model, effort, prompt } = agent;
+  const version = isOwn(pureHome(), agent) ? versionIn(agent.file) : null;
   return {
     name,
     description,
@@ -23,7 +24,7 @@ function rowOf(agent: AgentDef) {
     ...(model ? { model } : {}),
     ...(effort ? { effort } : {}),
     ...(source === "user" ? { prompt: prompt ?? "" } : {}),
-    ...(isOwn(pureHome(), agent) ? { version: versionIn(agent.file) } : {}),
+    ...(version ? { version } : {}),
   };
 }
 
@@ -65,9 +66,9 @@ function ownAt(ctx: ModeContext, name: string): AgentDef & { file: string } {
 function modelIn(from: Record<string, unknown>): { model?: string | null; effort?: string | null } {
   const { model, effort } = from;
   if (model !== undefined && model !== null && !(typeof model === "string" && AGENT_MODEL.test(model)))
-    throw new Error('"model" is "<provider>/<id>", or null for the session\'s');
+    throw new Error('"model" is "<provider>/<id>", or null for none');
   if (effort !== undefined && effort !== null && !EFFORT_LEVELS.includes(effort as Effort))
-    throw new Error(`"effort" is one of ${EFFORT_LEVELS.join(", ")}, or null for the session's`);
+    throw new Error(`"effort" is one of ${EFFORT_LEVELS.join(", ")}, or null for none`);
   return { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort: effort as string | null } : {}) };
 }
 

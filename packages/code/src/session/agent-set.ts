@@ -1,7 +1,8 @@
 // The agents of this process: read at the start, and again when the user changes them over --rpc. A change to one counts
 // from its next start. The list that the model chooses from is part of every request, so it stays for a whole task.
+import { ToolError } from "@pure-agent/core";
 import type { AgentModel } from "./agent-model.js";
-import type { AgentDef } from "./agents.js";
+import { sameAgent, type AgentDef } from "./agents.js";
 
 /** What was found: the agents, and what is wrong in their files and in the `agents` setting. */
 export interface FoundAgents {
@@ -30,6 +31,18 @@ export class AgentSet {
 
   get(name: string): AgentDef | undefined {
     return this.list.find((a) => a.name === name);
+  }
+
+  /**
+   * The offered agent of that name as it is now, with the changes since. Throws, in words for the model, when it was not
+   * offered, when it is gone, and when its name is another agent's now: the model has not seen that one's description.
+   */
+  chosen(name: string): AgentDef {
+    const was = this.offered.find((a) => a.name === name);
+    if (!was) throw new ToolError(`No agent named ${name}. Agents: ${this.offered.map((a) => a.name).join(", ")}`);
+    const now = this.list.find((a) => sameAgent(a, was));
+    if (now) return now;
+    throw new ToolError(`The agent ${name} ${this.get(name) ? "is another one now" : "is gone"}. The next task has the agents as they are then.`);
   }
 
   /** What is wrong in the files and in the setting. */

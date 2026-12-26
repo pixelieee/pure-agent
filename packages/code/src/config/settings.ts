@@ -148,17 +148,32 @@ export function thinkingView(v: string | undefined): PureConfig["thinking"] {
 export const userConfigFile = (home: string) => path.join(home, "config.json");
 export const projectConfigFile = (cwd: string) => path.join(cwd, ".pure", "config.json");
 
-/** One file's settings; unknown or malformed fields are left out and reported through `warn`. */
-export function readConfig(file: string, warn: (msg: string) => void = () => {}): PureConfig {
+/** The object in a settings file, empty when there is no file. Undefined, and why through `warn`, when it can't be used. */
+function objectIn(file: string, warn: (msg: string) => void): Record<string, unknown> | undefined {
   let raw: unknown;
   try {
     raw = JSON.parse(readText(file));
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") warn(`${file} is not valid JSON; it is ignored`);
-    return {};
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
+    return void warn(`${file} is not valid JSON; it is ignored`);
   }
-  if (!isObject(raw)) return (warn(`${file} should hold a JSON object; it is ignored`), {});
-  return usable(raw, (msg) => warn(`${file}: ${msg}, ignored`));
+  return isObject(raw) ? raw : void warn(`${file} should hold a JSON object; it is ignored`);
+}
+
+/** One file's settings; unknown or malformed fields are left out and reported through `warn`. */
+export function readConfig(file: string, warn: (msg: string) => void = () => {}): PureConfig {
+  return usable(objectIn(file, warn) ?? {}, (msg) => warn(`${file}: ${msg}, ignored`));
+}
+
+/**
+ * The user's `agents` setting as the file has it now, and what is wrong with it through `warn`. While the file can't be
+ * read, it stays as it `was`: an agent does not change its model because of a comma.
+ */
+export function readAgentSettings(home: string, was: PureConfig["agents"], warn: (msg: string) => void): PureConfig["agents"] {
+  const file = userConfigFile(home);
+  const raw = objectIn(file, warn);
+  if (!raw) return was;
+  return raw.agents === undefined ? undefined : usable({ agents: raw.agents }, (msg) => warn(`${file}: ${msg}, ignored`)).agents;
 }
 
 /** The settings in a file's object; unknown or malformed fields are left out and reported through `warn`. */

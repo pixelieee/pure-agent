@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { EFFORT_LEVELS, type Effort } from "@pure-agent/ai";
-import { toolsByName, ToolError, type Agent, type Tool, type ToolContext } from "@pure-agent/core";
+import { toolsByName, type Agent, type Tool, type ToolContext } from "@pure-agent/core";
 import type { PureConfig } from "../config/settings.js";
 import { decodeText, parseFrontmatter } from "../config/skills.js";
 import { AGENT_MODEL } from "./agent-model.js";
@@ -30,6 +30,9 @@ export interface AgentDef {
   /** Leave out the project's instruction files and skills (explore: it only reads). */
   lean?: boolean;
 }
+
+/** Whether both are the same agent, maybe with changes. The name alone does not say so: another file can take it. */
+export const sameAgent = (a: Pick<AgentDef, "name" | "file">, b: Pick<AgentDef, "name" | "file">): boolean => a.name === b.name && a.file === b.file;
 
 export const BUILTIN_AGENTS: AgentDef[] = [
   {
@@ -119,6 +122,10 @@ export function loadAgents(o: { cwd: string; home: string; userHome?: string }):
       }
       if (!fm.description?.trim()) {
         diagnostics.push(`${file}: no description, skipped`);
+        continue;
+      }
+      if (/^tools:[ \t]*(#.*)?\n(\s*#.*\n)*\s*-/m.test(text.slice(0, text.indexOf("\n---", 3)))) {
+        diagnostics.push(`${file}: "tools" is one line, with commas between the names, as in "tools: read, grep", skipped`);
         continue;
       }
       const tools = fm.tools
@@ -247,9 +254,7 @@ export function agentTool(agents: AgentSet, parent: () => Agent, system: () => s
       };
     },
     async run({ agent, task }, ctx: ToolContext) {
-      const def = agents.get(agent);
-      if (!def) throw new ToolError(`No agent named ${agent}. Agents: ${agents.list.map((d) => d.name).join(", ")}`);
-      const tool = toolOf(def);
+      const tool = toolOf(agents.chosen(agent));
       if (tool.permission === "read") return tool.run({ task }, ctx);
       // Agents that can change things run one at a time.
       const turn = writer.then(() => tool.run({ task }, ctx));

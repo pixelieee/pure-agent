@@ -36,7 +36,7 @@ import { safe } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistTool } from "./session/checklist.js";
 import { pureHome } from "./config/paths.js";
-import { loadConfig, parseProviders } from "./config/settings.js";
+import { loadConfig, parseProviders, readAgentSettings } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
 import { startEffort, startGuard, startModel } from "./session/start.js";
 import { Approvals, isBash } from "./modes/approvals.js";
@@ -87,7 +87,12 @@ if (opt.banner) await printPortrait().then(() => process.exit(0));
 const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "pretty";
 // Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
 // Keys saved by the first-run setup (only when the user chose to); the environment wins.
-const warn = (msg: string) => void process.stderr.write(`pure: ${safe(msg)}\n`);
+const warned = new Set<string>();
+/** Each problem once: a file that is read again has the same ones. */
+const warn = (msg: string) => {
+  if (!warned.has(msg)) process.stderr.write(`pure: ${safe(msg)}\n`);
+  warned.add(msg);
+};
 const undecided = opt.worker ? undefined : undecidedKey(pureHome(), process.env);
 if (undecided) fail(undecided);
 const shell = shellEnv(process.env);
@@ -262,15 +267,21 @@ if (skills.diagnostics.length)
   );
 
 // Sub-agents: the agent tool, unless --tools chose the tools or the preset is core. Built-ins, then .agents/agents/*.md files.
+const withFiles = periphery && !opt.worker;
+let agentFiles = withFiles;
+let agentSettings = config.agents;
 const agents = new AgentSet(
   () => {
-    const files = loadAgents({ cwd: projectDir, home: pureHome() });
-    const { agents, diagnostics } = withSettings([...BUILTIN_AGENTS, ...files.agents], loadConfig(pureHome(), projectDir).agents);
-    return { agents, diagnostics: [...files.diagnostics, ...diagnostics] };
+    const problems: string[] = [];
+    agentSettings = readAgentSettings(pureHome(), agentSettings, (msg) => problems.push(msg));
+    const files = agentFiles ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
+    const { agents, diagnostics } = withSettings([...BUILTIN_AGENTS, ...files.agents], agentSettings);
+    return { agents, diagnostics: [...problems, ...files.diagnostics, ...diagnostics] };
   },
   (def) => agentModel(def, session, { anthropic: () => credentials !== null || !!env.ANTHROPIC_API_KEY, compaction: config.compaction }),
 );
-const withFiles = periphery && !opt.worker;
+// Without the agent tool nothing here needs the files; a client that asks for the agents gets them all the same.
+agentFiles = true;
 if (withFiles) for (const d of agents.diagnostics) warn(d);
 /** Workers do whole tasks: `general` first, so it is the default. */
 const rolesOf = (defs: readonly AgentDef[]) =>
@@ -316,6 +327,7 @@ let session: AgentSession;
 const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
   const swarm = new Swarm({
     dir,
+    offered: () => rolesOf(agents.offered),
     roles: () => rolesOf(agents.list),
     ...config.swarm,
     launch: (role, file, prompt) => {

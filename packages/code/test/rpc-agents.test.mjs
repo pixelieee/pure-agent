@@ -104,6 +104,24 @@ describe("--rpc agents", () => {
     await c.close();
   });
 
+  test("while config.json can't be read, the agents keep their models; a bad entry is named, and the others count", async () => {
+    const { home, cwd, env } = place();
+    const file = path.join(home, "config.json");
+    const config = JSON.parse(fs.readFileSync(file, "utf8"));
+    const own = { explore: { model: "second/m-2" }, general: { effort: "low" } };
+    write(file, JSON.stringify({ ...config, agents: own }));
+    const c = await client(["-C", cwd], env);
+    write(file, '{ "agents": ');
+    const broken = await c.ask({ type: "agents" });
+    assert.deepEqual([rows(broken).explore.model, rows(broken).general.effort], ["second/m-2", "low"]);
+    assert.match(broken.problems.join("\n"), /^.*config\.json is not valid JSON; it is ignored$/);
+    write(file, JSON.stringify({ ...config, theme: 1, agents: { ...own, general: { tools: "read" } } }));
+    const partly = await c.ask({ type: "agents" });
+    assert.deepEqual([rows(partly).explore.model, rows(partly).general.effort], ["second/m-2", undefined]);
+    assert.match(partly.problems.join("\n"), /^.*config\.json: bad value for "agents\.general", ignored$/);
+    await c.close();
+  });
+
   test("save_agent adds one that the next task can start, changes it and gives it another name; remove_agent deletes it", async () => {
     const { home, cwd, setting, env } = place();
     const file = (name) => path.join(home, "agents", `${name}.md`);

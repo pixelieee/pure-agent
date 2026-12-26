@@ -48,7 +48,8 @@ For the built-in agents, and for your own without touching their files, the same
 ```
 
 A client of `--rpc` can [show and change](json-and-rpc.md#requests) all of this: `agents`, `set_agent`, `save_agent` and
-`remove_agent`.
+`remove_agent`. A task goes by the agents that it began with: one that has changed starts as it is now, but when another
+file has its name since, the call is an error until the next task. A swarm's worker keeps its role in the same way, for as long as it is there.
 
 In a project's `.agents/agents/` both keys are ignored with a warning, and the agent runs on the main agent's model: a
 repository does not choose which provider gets your work, or what it costs. `agents` in a project's `.pure/config.json` is
