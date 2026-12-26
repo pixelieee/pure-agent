@@ -80,6 +80,7 @@ packages/code/src/
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
 │                     model-cache.ts, start.ts (what a start needs of the settings),
 │                     setup-provider.ts (switching to a provider once it is set up),
+│                     skill-prompt.ts (`/skill:` in a prompt),
 │                     agents.ts (the `agent` tool), ask-user.ts, checklist.ts, side-questions.ts (/btw), naming.ts,
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
 │                     (the workers and their limits), swarm-mode.ts (turning it on and off), worker.ts (one
