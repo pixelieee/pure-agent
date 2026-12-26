@@ -2,6 +2,7 @@
 // (docs: PROVIDERS notes in the PR). No network.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
@@ -366,6 +367,29 @@ describe("chat provider", () => {
       ]);
     } finally {
       await stub.close();
+    }
+  });
+
+  test("one lasting failure: the provider's retries and the loop's are one limit", async () => {
+    // The first two took 44 and 12 requests when the loop started the provider's retries over.
+    for (const [requests, message, answer, o] of [
+      [11, /cannot connect \(ECONNRESET\)/, (req) => req.socket.resetAndDestroy(), {}],
+      [3, /no answer/, () => {}, { idleTimeoutMs: 50 }],
+      [4, /503 busy/, (_, res) => res.writeHead(503).end("busy"), {}],
+    ]) {
+      let n = 0;
+      const server = http.createServer((req, res) => (n++, answer(req, res)));
+      await new Promise((r) => server.listen(0, "127.0.0.1", r));
+      try {
+        const url = `http://127.0.0.1:${server.address().port}/v1`;
+        const agent = new Agent({ provider: provider(url, o), executor: exec, tools: [] });
+        await assert.rejects(agent.run("hi"), message);
+        assert.equal(n, requests, String(message));
+        assert.equal(agent.log.filter((e) => e.type === "retry").length, requests - 1);
+      } finally {
+        server.closeAllConnections();
+        server.close();
+      }
     }
   });
 

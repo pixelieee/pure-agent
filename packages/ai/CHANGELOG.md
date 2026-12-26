@@ -16,6 +16,12 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 ### Changed
 
 - The error for a stream that stalled has `code: "STREAM_STALLED"`.
+- The Responses and Chat Completions providers send a request again up to ten times after a dropped connection (about 40
+  seconds), instead of three, and twice after no answer, instead of three times. After an error status it is still
+  three, and so it is for a model list. `maxRetries` sets the limit for all of them, except that two after no answer is
+  the most.
+- `ProviderError.retries`, on a `retryable` error: how often the provider had already sent the request again, and
+  `timeouts`, how many of those followed no answer. `@pure-agent/core` counts them towards its own limits.
 
 ### Fixed
 

@@ -50,7 +50,7 @@ Options:
                              same time, each its own pure process (see /swarm)
   -j, --json                 print events as NDJSON
       --rpc                  stdio JSON-lines protocol
-      --session <file>       load the log from this .jsonl file and save it back after each task
+      --session <file>       load the log from this .jsonl file and save it back at each step
       --no-session           don't save the session (every mode saves by default)
   -c, --continue             continue the latest saved session of this directory
       --resume <id>          continue a saved session (id, id prefix, or number from /resume)

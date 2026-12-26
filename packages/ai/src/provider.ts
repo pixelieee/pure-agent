@@ -58,7 +58,8 @@ export interface Provider {
   readonly name: string;
   /**
    * Run one model turn: stream text and thinking through `ctx.emit`, resolve with the whole message.
-   * Throw on failure. An error with `retryable: true` makes the loop retry the turn.
+   * Throw on failure. An error with `retryable: true` makes the loop retry the turn; `retries` on it, the requests
+   * already sent again here, count against the loop's limit (see ProviderError).
    */
   sample(request: ModelRequest, ctx: SampleContext): Promise<ModelMessage>;
   /** Models from the API's model list, when it has one. */
