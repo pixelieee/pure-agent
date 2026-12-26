@@ -16,6 +16,13 @@ const summary = (t) => say(`## Goal\n${t}\n## Progress\n### Done\n- read\n## Nex
 const call = (id, name, input = {}) => reply([{ type: "tool_use", id, name, input }], "tool_use");
 const overflow = () => new ContextOverflowError("fake", "prompt is too long: 5000 tokens > 4000 maximum", { status: 400, tokens: 5000, limit: 4000 });
 
+/** A log as older versions wrote it: they kept an id that a model API gave to every call. */
+const sameIds = (log, id = "x") => {
+  const same = (e) => (e.type === "tool_result" || e.type === "approval" ? { ...e, id } : e);
+  const calls = (e) => ({ ...e, message: { ...e.message, content: e.message.content.map((b) => (b.type === "tool_use" ? { ...b, id } : b)) } });
+  return log.map((e) => (e.type === "model_response" ? calls(e) : same(e)));
+};
+
 /** A provider whose replies come from `script(request, n)`; it may throw. */
 function fake(script) {
   const requests = [];
@@ -535,12 +542,13 @@ describe("tool call IDs across compaction", () => {
       const options = { provider, tools: [read], maxTurns: 1, output: { schema: { type: "object" } } };
       const live = new Agent(options);
       await live.run("go");
-      const [failure, success] = results(live);
+      const log = sameIds(live.log);
+      const [failure, success] = log.filter((e) => e.type === "tool_result");
       assert.match(failure.output, error);
       assert.equal(success.output, "read:A");
-      const replay = new Agent({ ...options, replay: { log: live.log } });
+      const replay = new Agent({ ...options, replay: { log } });
       await replay.run("go");
-      assert.deepEqual(replay.log, live.log);
+      assert.deepEqual(replay.log, log);
       assert.equal(runs, 1);
     });
   }
@@ -553,7 +561,7 @@ describe("tool call IDs across compaction", () => {
     const other = { ...write, name: "other", run: async () => "saved B" };
     const live = new Agent({ provider, tools: [write, other], maxTurns: 1, canUseTool: () => true });
     await live.run("go");
-    const log = live.log;
+    const log = sameIds(live.log);
     log.length = log.findIndex((e) => e.type === "tool_result") + 1;
     const approvals = [];
     const replay = new Agent({ tools: [write], replay: { log }, maxTurns: 1, canUseTool: ({ input }) => (approvals.push(input.path), true) });
@@ -582,10 +590,11 @@ describe("tool call IDs across compaction", () => {
     ];
     const live = new Agent({ provider, tools, maxTurns: 1 });
     await live.run("read");
-    const [fast, slow] = results(live);
+    const log = sameIds(live.log);
+    const [fast, slow] = log.filter((e) => e.type === "tool_result");
     assert.equal(fast.output, "s:fast");
     assert.equal(slow.output, "r:slow");
-    const replay = new Agent({ tools, replay: { log: live.log }, maxTurns: 1 });
+    const replay = new Agent({ tools, replay: { log }, maxTurns: 1 });
     await replay.run("read");
     assert.deepEqual(results(replay), [slow, fast]);
   });

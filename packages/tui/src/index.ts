@@ -44,7 +44,7 @@ export { THINKING_VIEWS, Transcript } from "./transcript.js";
 export { FrameLog, Frames, Reveal, shimmer } from "./motion.js";
 export type { FramesOptions } from "./motion.js";
 export type { AgentEnvelope, ThinkingView, TranscriptOptions } from "./transcript.js";
-export { ApprovalPrompt, commandPrefix, ruleAllows } from "./approval.js";
+export { alwaysOf, ApprovalPrompt, commandPrefix, ruleAllows } from "./approval.js";
 export type { ApprovalAnswer, ApprovalRequest } from "./approval.js";
 export { QuestionPrompt } from "./question.js";
 export type { QuestionAnswer, QuestionItem, QuestionRequest } from "./question.js";

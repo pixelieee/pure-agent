@@ -7,7 +7,7 @@ import { describe, test } from "node:test";
 import { parseArgs, workerArgs } from "../dist/cli/args.js";
 import { loadConfig } from "../dist/config/settings.js";
 import { Swarm } from "../dist/session/swarm.js";
-import { api, baseURL, jsonRun, start, tmp } from "./cli-harness.mjs";
+import { api, baseURL, client, jsonRun, start, tmp } from "./cli-harness.mjs";
 
 const GENERAL = { name: "general", description: "", source: "builtin" };
 
@@ -49,7 +49,7 @@ describe("swarm mode", () => {
     for (;;) {
       const m = await p.next();
       if (m.event?.type === "approval_request" && asked.push(m.event.id) === 2)
-        for (const id of asked) p.child.stdin.write(`${JSON.stringify({ type: "approve", id, allow: id.startsWith("b:") })}\n`);
+        for (const id of asked) p.child.stdin.write(`${JSON.stringify({ type: "approve", id, allow: id.startsWith("b#") })}\n`);
       if (m.event?.type === "done" && m.agent === "agent") {
         assert.deepEqual(m.event.children.map((c) => [c.path, c.stopReason]).sort(), [
           ["agent/a", "end_turn"],
@@ -60,8 +60,45 @@ describe("swarm mode", () => {
     }
     p.child.stdin.end();
     assert.equal(await p.exited, 0);
-    assert.deepEqual(asked.sort(), ["a:same", "b:same"]);
+    assert.match(asked.sort().join(" "), /^a#\d+#same b#\d+#same$/);
     assert.deepEqual(fs.readdirSync(cwd), ["b.txt"]);
+  });
+
+  test("an answer to a worker's call is not one to the lead's, nor to a call of the worker's next task", async () => {
+    const cwd = tmp();
+    const ids = ["same", "w:same", "w#1#same", "#1#same"];
+    const write = (id, file) => ({ tool: { id, name: "write", input: { path: file, content: "x" } } });
+    // By turn: the lead starts w, asks for its own writes, waits, gives w a second task, and waits again.
+    const lead = [
+      { tool: { id: "l1", name: "agent", input: { name: "w", task: "write" } } },
+      ...ids.map((id, i) => write(id, `lead${i}.txt`)),
+      { text: "waiting" },
+      { tool: { id: "l2", name: "send", input: { to: "w", message: "again" } } },
+    ];
+    const worker = [write("same", "w1.txt"), { text: "ok" }, write("same", "w2.txt")];
+    api.reply = (b) => {
+      const script = b.tools.some((t) => t.name === "send") ? lead : worker;
+      return script[b.messages.filter((m) => m.role === "assistant").length] ?? { text: "ok" };
+    };
+    const c = await client(["-C", cwd, "--swarm"]);
+    c.send({ type: "prompt", content: "go" });
+    const asked = [];
+    // The worker's first call waits until the lead has asked for all of its own; those are refused.
+    while (asked.length < 1 + ids.length) {
+      const e = await c.event("approval_request");
+      asked.push(e);
+      if (e.input.path !== "w1.txt") c.send({ type: "approve", id: e.id, allow: false });
+    }
+    const first = asked.find((e) => e.input.path === "w1.txt").id;
+    c.send({ type: "approve", id: first, allow: true });
+    const second = await c.event("approval_request");
+    assert.equal(second.input.path, "w2.txt");
+    c.send({ type: "approve", id: first, allow: true });
+    c.send({ type: "approve", id: second.id, allow: false });
+    await c.until((l) => l.agent === "agent" && l.event?.type === "done");
+    await c.close();
+    assert.equal(new Set([...asked, second].map((e) => e.id)).size, asked.length + 1);
+    assert.deepEqual(fs.readdirSync(cwd), ["w1.txt"]);
   });
 
   test("a message that comes as the worker finishes is not lost: it goes on with it", async () => {
@@ -249,7 +286,7 @@ describe("swarm mode", () => {
     );
     swarm.start("w", "go", undefined, ctx);
     await swarm.wait(never);
-    const about = events.map((e) => e.event).filter((e) => e.id === "w:c1");
+    const about = events.map((e) => e.event).filter((e) => /^w#\d+#c1$/.test(e.id));
     assert.deepEqual(
       about.map((e) => [e.type, e.allow]),
       [
