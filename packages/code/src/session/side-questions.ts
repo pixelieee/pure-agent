@@ -1,6 +1,7 @@
 // Side questions: answered from the conversation so far, on the warm cache and without tools, also while a task runs.
 import { type ContentBlock, noticeBlock, type TextBlock } from "@pure-agent/ai";
 import type { Agent, AsideResult } from "@pure-agent/core";
+import { quoted } from "../common/quoted.js";
 
 /** What the model is told with a side question. */
 export const BTW_PROMPT =
@@ -14,7 +15,7 @@ export const REPLY_PROMPT =
 export const repliedNote = (answer: string): string =>
   `You already replied to the message below while you worked, and the user has read the reply:
 
-${answer}
+${quoted(answer)}
 
 Treat it as said. Do what the message asks for, and answer what the reply left open; then go on with the task. Don't repeat the reply, and don't mention this notice.`;
 

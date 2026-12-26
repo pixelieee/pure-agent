@@ -9,6 +9,7 @@ import {
   createProvider,
   fitEffort,
   hasKey,
+  isNotice,
   resolveModel,
   splitModel,
   type CustomProviders,
@@ -16,6 +17,7 @@ import {
   type Env,
   type Provider,
   type ProviderName,
+  type TextBlock,
 } from "@pure-agent/ai";
 import {
   Agent,
@@ -275,6 +277,10 @@ export class AgentSession {
     return this.agent;
   });
 
+  /**
+   * /compact: summarize the conversation so far and go on from the summary, the user's messages and its recent
+   * part; saved at once. `focus` says what the summary should keep. Throws with a message for the user.
+   */
   async compact(focus?: string): Promise<CompactionRecord> {
     if (!this.agent.log.some((e) => e.type === "model_response")) throw new Error("nothing to compact yet");
     this.fitAgent();
@@ -295,10 +301,10 @@ export class AgentSession {
     this.agent.setSkills(skills);
   }
 
-  /** "/skill:name args" as the first text: the skill's instructions go with it. Throws for an unknown skill. */
+  /** "/skill:name args" as the user's first text: the skill's instructions go with it. Throws for an unknown skill. */
   private invokeSkill(content: Content): Content {
     const blocks = typeof content === "string" ? [{ type: "text" as const, text: content }] : content;
-    const first = blocks.find((b) => b.type === "text");
+    const first = blocks.find((b) => b.type === "text" && !isNotice(b)) as TextBlock | undefined;
     const m = first && /^\/skill:(\S+)\s*([\s\S]*)$/.exec(first.text.trim());
     if (!m) return content;
     const skill = this.agent.skills.find((s) => s.name === m[1]) as (Skill & { userInvocable?: boolean }) | undefined;
