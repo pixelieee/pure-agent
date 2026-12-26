@@ -25,8 +25,8 @@ export const shell: Tool<{ command: string; timeout_seconds?: number }> = {
     const killed = r.killed === "timeout" ? ` (timed out after ${timeout_seconds}s)` : r.killed ? ` (${r.killed})` : "";
     return [
       `Exit code: ${r.exitCode ?? "none"}${killed}`,
-      r.stdout && `stdout:\n${truncate(r.stdout, STDOUT_MAX)}`,
-      r.stderr && `stderr:\n${truncate(r.stderr, STDERR_MAX)}`,
+      r.stdout && `stdout:\n${truncate(r.stdout, STDOUT_MAX, r.printed?.stdout)}`,
+      r.stderr && `stderr:\n${truncate(r.stderr, STDERR_MAX, r.printed?.stderr)}`,
     ]
       .filter(Boolean)
       .join("\n\n");

@@ -1,7 +1,7 @@
 // The command line's option checks, without starting pure.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { HELP, parseAllow, parseArgs, parseMaxTurns, parsePassEnv, parsePreset, parseTools } from "../dist/cli/args.js";
+import { HELP, parseAllow, parseArgs, parseMaxTurns, parseMcpWait, parsePassEnv, parsePreset, parseTools } from "../dist/cli/args.js";
 
 describe("cli args", () => {
   test("--preset: the flag, else the config file, else code", () => {
@@ -41,6 +41,11 @@ describe("cli args", () => {
     assert.equal(parseMaxTurns("7"), 7);
     for (const bad of ["0", "1.5", "x"]) assert.throws(() => parseMaxTurns(bad), /--max-turns must be a positive integer/);
     assert.deepEqual(parsePassEnv(["A,B", " C "], { PURE_PASS_ENV: "D" }), ["A", "B", "C", "D"]);
+    assert.deepEqual(
+      [undefined, "", "0", "2.5"].map((v) => parseMcpWait({ PURE_MCP_WAIT: v })),
+      [10_000, 10_000, 0, 2_500],
+    );
+    for (const v of ["x", "-1", "3601"]) assert.throws(() => parseMcpWait({ PURE_MCP_WAIT: v }), /PURE_MCP_WAIT must be a number of seconds/);
     assert.throws(() => parsePassEnv(["A=1"], {}), /--pass-env takes variable names \(got "A=1"\)/);
   });
 });
