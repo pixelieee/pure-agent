@@ -1,5 +1,6 @@
 // Finding the shell that commands run in on this machine.
 import path from "node:path";
+import { isWslBash } from "./bash-command.js";
 import { envVar, findPrograms, isFile } from "./programs.js";
 
 /** A shell exec() runs commands in: its executable, and its name as the model is told it. */
@@ -32,32 +33,13 @@ export function findShell(
   const installed = [pf, pf86, local && path.win32.join(local, "Programs")]
     .filter((d): d is string => !!d)
     .map((d) => path.win32.join(d, "Git", "bin", "bash.exe"));
-  const rawWinRoot = envVar(env, "SystemRoot") ?? envVar(env, "windir");
-  const winRoot = rawWinRoot && path.win32.normalize(rawWinRoot).replace(/\\+$/, "").toLowerCase();
-  const wsl = (p: string) => {
-    const norm = path.win32.normalize(p).toLowerCase();
-    if (/\\(windows\\(system32|sysnative)|microsoft\\windowsapps)\\bash\.exe$/.test(norm)) return true;
-    return !!winRoot && (norm === `${winRoot}\\system32\\bash.exe` || norm === `${winRoot}\\sysnative\\bash.exe`);
-  };
   const foundInstalled = installed.find((p) => exists(p));
   if (foundInstalled) return { path: foundInstalled, name: "bash" };
   const raw = lookup ? lookup("bash.exe") : findPrograms("bash.exe", { env, platform, exists });
   const candidates = Array.isArray(raw) ? raw : raw ? [raw] : [];
-  const onEnvPath = candidates.find((p) => !!p && !wsl(p));
+  const onEnvPath = candidates.find((p) => !!p && !isWslBash(p, env));
   return onEnvPath ? { path: onEnvPath, name: "bash" } : { path: "powershell.exe", name: "PowerShell" };
 }
-
-/**
- * The arguments for bash to run a command. Given one command alone, bash runs it in its own place, and when that is a
- * script, nothing may be left that links the processes below it to the one that pure started: on Windows a stop would
- * then miss them (see windows-tree.ts). So bash gets it as an argument, takes that out of the command's own ones, and has
- * another line after it. A command can tell it by little: `eval:` in a syntax error, the lines of `set -x`, and `$_` at
- * its start. `shell` is the program that runs it: another one than bash or sh, such as fish, gets the command as it is.
- */
-export const bashArgs = (command: string, shell: string): string[] =>
-  process.platform === "win32" && /^(bash|sh)(\.exe)?$/i.test(path.win32.basename(shell))
-    ? ["-c", 'eval "shift;$1"\n#', "/usr/bin/bash", command]
-    : ["-c", command];
 
 let found: Shell | undefined;
 

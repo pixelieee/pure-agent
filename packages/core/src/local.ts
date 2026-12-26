@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { bashArgs, machineShell, shellAt } from "./find-shell.js";
+import { bashCommand } from "./bash-command.js";
+import { machineShell, shellAt } from "./find-shell.js";
 import { resolveProgram } from "./programs.js";
 import { runCommand } from "./run-command.js";
 import { ToolError, type DirEntry, type ExecOptions, type ExecResult, type Executor } from "./types.js";
@@ -247,7 +248,6 @@ export class LocalExecutor implements Executor {
   }
 
   exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
-    const args = this.shell === "PowerShell" ? ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT] : bashArgs(command, this.shellPath);
     if (opts.signal?.aborted) return Promise.resolve({ stdout: "", stderr: "", exitCode: null, killed: "interrupted" });
     const cwd = opts.cwd ?? this.cwd;
     let cmd: string;
@@ -256,6 +256,9 @@ export class LocalExecutor implements Executor {
     } catch (err) {
       return Promise.resolve({ stdout: "", stderr: `could not start the shell: ${(err as Error).message}`, exitCode: null });
     }
-    return runCommand(cmd, args, { ...opts, cwd, env: childEnv(this.passSecrets) });
+    const env = childEnv(this.passSecrets);
+    if (this.shell === "PowerShell") return runCommand(cmd, ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT], { ...opts, cwd, env });
+    const bash = bashCommand(command, cmd);
+    return runCommand(cmd, bash.args, { ...opts, cwd, env: { ...(env ?? process.env), ...bash.env } });
   }
 }

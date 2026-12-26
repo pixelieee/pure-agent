@@ -3,7 +3,7 @@
 // Field names are Claude Code's; tool names and input keys are pure's (shell.command, edit.edits).
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { bashArgs } from "./find-shell.js";
+import { bashCommand } from "./bash-command.js";
 import type { Hook, HookInput, HookResult } from "./hooks.js";
 import { killTree, running, track } from "./process-tree.js";
 import { pathOnlyEnv, resolveProgram } from "./programs.js";
@@ -109,7 +109,8 @@ export function parseAnswer(event: HookInput["event"], code: number | null, stdo
   return Object.keys(r).length ? r : undefined;
 }
 
-function argv(spec: CommandHookSpec): [string, string[]] {
+/** The program of a hook and its arguments; a command alone for bash or sh, which get it as bashCommand() says. */
+function argv(spec: CommandHookSpec): [string, string[] | string] {
   if (Array.isArray(spec.command)) {
     if (!spec.command.length || typeof spec.command[0] !== "string") throw new TypeError("A command hook needs a program to run.");
     return [spec.command[0], spec.command.slice(1)];
@@ -117,7 +118,7 @@ function argv(spec: CommandHookSpec): [string, string[]] {
   const shell = spec.shell ?? (IS_WINDOWS ? "powershell" : "sh");
   if (shell === "powershell") return ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", spec.command]];
   if (shell === "cmd") return ["cmd.exe", ["/d", "/s", "/c", spec.command]];
-  return shell === "bash" ? ["bash", bashArgs(spec.command, "bash")] : ["/bin/sh", ["-c", spec.command]];
+  return [shell === "bash" ? "bash" : "/bin/sh", spec.command];
 }
 
 /** Run a command with JSON on stdin; resolves with its exit code and output, killing it (and its children) on abort. */
@@ -137,14 +138,15 @@ function runCommand(
     } catch (err) {
       return reject(new Error(`could not start: ${(err as Error).message}`));
     }
-    const child = spawn(program, args, {
+    const call = typeof args === "string" ? bashCommand(args, program) : { args, env: {} };
+    const child = spawn(program, call.args, {
       cwd,
-      env,
+      env: { ...env, ...call.env },
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
     const pid = child.pid;
-    if (pid !== undefined) track(pid, spec.shell === "bash" && !Array.isArray(spec.command) ? program : undefined);
+    if (pid !== undefined) track(pid, typeof args === "string" ? program : undefined);
     let stdout = "";
     let stderr = "";
     // Decode as a stream: a multi-byte character can be split across two chunks (#116).

@@ -52,6 +52,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - A lasting failure is no longer retried by the provider and by the agent loop on top: the provider's retries
   (`ProviderError.retries`, `timeouts`) count towards the loop's ten. A connection that keeps dropping takes 11 requests instead of
   44, and an endpoint that never answers 3 instead of 12, each of which waits a minute or two.
+- On Windows, Git's bash gets a command as it is written. One of more than about 8,000 characters was cut without an error,
+  such as a long here-document; two backslashes became one; of `ls` and `pwd` on two lines, only `ls` ran.
 - Tool outputs, summaries and other texts that are cut to a length no longer end or start with half a character.
 - A command that prints without end no longer crashes the process. `LocalExecutor` keeps the first and last five million
   characters of each output, and `ExecResult.printed` says how many there were. The `tool_output` events of one call stop after

@@ -10,7 +10,6 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { Agent, LocalExecutor, commandHook } from "@pure-agent/core";
-import { bashArgs } from "../dist/find-shell.js";
 import { running, runStep, underWay } from "../dist/process-tree.js";
 import { fakeClient } from "../../../test/helpers.mjs";
 
@@ -105,12 +104,6 @@ test("an interrupted run ends when the programs of its hook have ended", bash, a
   assert.equal((await run).stopReason, "interrupted");
   assert.equal(underWay.size, 0, "nothing is left to end");
   await closed;
-});
-
-test("another shell than bash or sh gets a command as it is", () => {
-  assert.deepEqual(bashArgs("ls", "C:\\tools\\fish.exe"), ["-c", "ls"]);
-  assert.equal(bashArgs("ls", "C:\\Git\\bin\\sh.exe").at(-1), "ls");
-  assert.equal(bashArgs("ls", "C:\\Git\\bin\\bash.exe").length, process.platform === "win32" ? 4 : 2);
 });
 
 test("a helper that can't be started, or hangs, gives an empty answer", async () => {
