@@ -140,17 +140,22 @@ export class McpHub implements DeferredTools {
     }));
   }
 
+  /** The names a server gives its tools, in its order: those counted in status(). Empty for a server there is not. */
+  toolNames(server: string): string[] {
+    return this.servers.get(server)?.tools.map((t) => t.name) ?? [];
+  }
+
   /** Called on every change of a server's state or tools. Returns an unsubscribe function. */
   onChange(fn: () => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   }
 
-  /** Reconnect one server now (from /mcp). Rejects with the reason it is unavailable. */
+  /** Reconnect one server now (from /mcp), also right after it failed. Rejects with the reason it is unavailable. */
   async reconnect(name: string): Promise<void> {
     const s = this.servers.get(name);
     if (!s) throw new Error(`No MCP server named ${name}.`);
-    await s.connect();
+    await s.connect(true);
   }
 
   /** Start a server declared with `enabled: false` (one the user has just approved). Rejects like reconnect(). */
@@ -158,7 +163,7 @@ export class McpHub implements DeferredTools {
     const s = this.servers.get(name);
     if (!s) throw new Error(`No MCP server named ${name}.`);
     if (s.state === "disabled") s.state = "connecting";
-    await s.connect();
+    await s.connect(true);
   }
 
   /** Stop every server (stdio processes end), within 5 s each. */

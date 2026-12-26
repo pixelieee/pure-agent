@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
-import { loadConfig, readConfig, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
+import { loadConfig, readConfig, readConfigs, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const cli = path.join(root, "packages/code/dist/main.js");
@@ -91,6 +91,47 @@ describe("config files", () => {
     saveUserConfig(home, { effort: "xhigh" });
     assert.deepEqual(JSON.parse(fs.readFileSync(userConfigFile(home), "utf8")), { provider: "openai", model: "gpt-6.2-astra", effort: "xhigh" });
     if (process.platform !== "win32") assert.equal(fs.statSync(userConfigFile(home)).mode & 0o777, 0o600);
+  });
+
+  test("a change that another pure saves meanwhile is kept, and the patch goes by it", (t) => {
+    const home = tmp();
+    const file = userConfigFile(home);
+    write(file, { swarm: { workers: 2 } });
+    const { fsyncSync } = fs;
+    let others = 2;
+    // While the new file goes to the disk, another pure replaces the old one.
+    t.mock.method(fs, "fsyncSync", (fd) => {
+      fsyncSync(fd);
+      if (others) fs.writeFileSync(file, JSON.stringify({ effort: "low", swarm: { workers: 2, tokens: others-- } }));
+    });
+    saveUserConfig(home, (saved) => ({ mode: "plan", swarm: { ...saved.swarm, workers: 8 } }));
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { effort: "low", swarm: { workers: 8, tokens: 1 }, mode: "plan" });
+    assert.deepEqual(fs.readdirSync(home), ["config.json"], "nothing is left beside it");
+  });
+
+  test("saving keeps what pure does not know, and refuses to replace a file that it can't read", () => {
+    const home = tmp();
+    const file = userConfigFile(home);
+    write(file, { model: "m", theme: "pink", later: [1] });
+    saveUserConfig(home, { model: undefined, effort: "low" });
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { theme: "pink", later: [1], effort: "low" });
+    for (const text of ['{"model":', "[]", "null"]) {
+      fs.writeFileSync(file, text);
+      assert.throws(() => saveUserConfig(home, { effort: "low" }), /config\.json does not hold a JSON object; nothing was saved/);
+      assert.equal(fs.readFileSync(file, "utf8"), text);
+    }
+  });
+
+  test("in the folder that holds pure's own directory there is one file, the user's", () => {
+    const cwd = tmp();
+    const home = path.join(cwd, ".pure");
+    write(userConfigFile(home), { model: "m", shell: "bash" });
+    const warnings = [];
+    assert.deepEqual(
+      readConfigs(home, cwd, (m) => warnings.push(m)),
+      { user: { model: "m", shell: "bash" }, project: {} },
+    );
+    assert.deepEqual([loadConfig(home, cwd).shell, warnings], ["bash", []]);
   });
 });
 

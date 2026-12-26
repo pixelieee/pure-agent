@@ -49,6 +49,8 @@ export function checkServer(name: string, cfg: unknown): string[] {
   if (c.url !== undefined && (typeof c.url !== "string" || !/^https?:\/\//.test(c.url))) out.push(`${name}: "url" must be an http(s) URL`);
   if (c.args !== undefined && !strings(c.args)) out.push(`${name}: "args" must be a list of strings`);
   for (const k of ["env", "headers"]) if (c[k] !== undefined && !stringMap(c[k])) out.push(`${name}: "${k}" must map names to strings`);
+  if (stringMap(c.env) && Object.keys(c.env as object).some((k) => !k || /[=\0]/.test(k)))
+    out.push(`${name}: a name in "env" is empty or has a "=" in it`);
   if (c.cwd !== undefined && typeof c.cwd !== "string") out.push(`${name}: "cwd" must be a string`);
   if (c.protocol !== undefined && !["auto", "legacy", "2026-07-28"].includes(c.protocol as string))
     out.push(`${name}: "protocol" is "auto", "legacy" or "2026-07-28"`);

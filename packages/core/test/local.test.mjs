@@ -89,6 +89,8 @@ describe("which shell", () => {
   test("Windows: then a bash on PATH, but not the WSL launcher", () => {
     assert.deepEqual(found([], {}, "C:\\msys64\\usr\\bin\\bash.exe"), { path: "C:\\msys64\\usr\\bin\\bash.exe", name: "bash" });
     assert.deepEqual(found([], {}, "C:\\Windows\\System32\\bash.exe"), { path: "powershell.exe", name: "PowerShell" });
+    const store = "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\bash.exe";
+    assert.deepEqual(found([], {}, store), { path: "powershell.exe", name: "PowerShell" }, "WSL from the Microsoft Store");
     assert.deepEqual(found([], {}, ["C:\\Windows\\System32\\bash.exe", "C:\\msys64\\usr\\bin\\bash.exe"]), {
       path: "C:\\msys64\\usr\\bin\\bash.exe",
       name: "bash",
