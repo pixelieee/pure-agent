@@ -3,7 +3,7 @@
 import type { McpHub } from "@pure-agent/mcp";
 import { safe } from "../common/terminal-text.js";
 
-/** The most characters of a server's error that are said here; /mcp shows more. */
+/** The most characters of a server's error that are said here, on one line; /mcp shows more. */
 const MAX_ERROR = 200;
 
 /** Calls `say` for each server that has failed, as soon as it has, until all of the start has settled (`started`). */
@@ -13,7 +13,8 @@ export function reportFailures(hub: Pick<McpHub, "status" | "onChange">, started
     for (const { name, state, error = "" } of hub.status()) {
       if (state !== "failed" || said.has(name)) continue;
       said.add(name);
-      say(`the MCP server ${name} did not start: ${error.length > MAX_ERROR ? `${safe(error.slice(0, MAX_ERROR))}…` : safe(error)}`);
+      const line = error.replace(/\s+/g, " ").trim();
+      say(`the MCP server ${name} did not start; its error: ${safe(line.length > MAX_ERROR ? `${line.slice(0, MAX_ERROR)}…` : line)}`);
     }
   };
   const stop = hub.onChange(look);

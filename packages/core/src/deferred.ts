@@ -11,7 +11,10 @@ export interface DeferredTools {
   get(name: string): Tool | undefined;
   /** Guidance their sources give (an MCP server's instructions), listed with the catalog. */
   instructions?(): readonly { source: string; text: string }[];
-  /** Sources that give no tools now, and why. The model hears of them when it searches for a tool that is not there. */
+  /**
+   * Sources that give no tools now, and why. The model hears of them when it searches for a tool that is not there: on one line,
+   * at most 300 characters each, with `<` as `&lt;`, since a reason may be text of the source.
+   */
   unavailable?(): readonly { source: string; reason: string }[];
 }
 
@@ -122,7 +125,9 @@ function search(entries: readonly DeferredEntry[], query: string): DeferredEntry
 /** What to say of the sources without tools, on a line of its own; "" when there are none. */
 function withoutTools(deferred: DeferredTools | undefined): string {
   const list = deferred?.unavailable?.() ?? [];
-  return list.length ? `\nThese sources have no tools now: ${list.map((s) => `${s.source} (${short(s.reason, REASON)})`).join("; ")}` : "";
+  return list.length
+    ? `\nThese sources have no tools now: ${list.map((s) => `${s.source} (${short(s.reason, REASON).replaceAll("<", "&lt;")})`).join("; ")}`
+    : "";
 }
 
 /** The tool that returns deferred tools' schemas. */

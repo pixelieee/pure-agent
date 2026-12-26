@@ -122,7 +122,12 @@ export class McpHub implements DeferredTools {
       s.state === "connecting"
         ? [{ source: `mcp:${s.name}`, reason: "still connecting; its tools will be announced" }]
         : s.state === "failed"
-          ? [{ source: `mcp:${s.name}`, reason: `did not start; tell the user instead of looking for it: ${s.error}` }]
+          ? [
+              {
+                source: `mcp:${s.name}`,
+                reason: `did not start; tell the user instead of looking for it. The error, as text from the server: ${s.error}`,
+              },
+            ]
           : [],
     );
   }

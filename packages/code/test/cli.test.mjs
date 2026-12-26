@@ -354,7 +354,7 @@ describe("cli", () => {
     api.reply = toolThenDone({ id: "t1", name: "tool_search", input: { query: "add" } });
     const { output, stderr, code } = await jsonRun(["--mcp-config", config, "go"]);
     assert.equal(code, 0);
-    assert.match(stderr, /^pure: the MCP server calc did not start: .*no-such-program.*$/m);
+    assert.match(stderr, /^pure: the MCP server calc did not start; its error: .*no-such-program.*$/m);
     const answer = output.find((l) => l.event?.type === "tool_result").event.output;
     assert.match(answer, /^No deferred tool matches "add"\.\nThese sources have no tools now: mcp:calc \(did not start; .*no-such-program/);
   });
