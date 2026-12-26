@@ -57,7 +57,8 @@ const PROVIDER_FIELDS: Record<string, (v: unknown) => boolean> = {
   keyEnv: (v) => typeof v === "string" && /^[A-Za-z_]\w*$/.test(v),
   model: (v) => typeof v === "string" && v.length > 0 && !/\s/.test(v),
 };
-const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+/** An object from a JSON file, not a list. */
+export const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const validProviders = (v: unknown): boolean =>
   isObject(v) &&
   Object.entries(v).every(
