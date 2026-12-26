@@ -51,6 +51,28 @@ describe("maskOf()", () => {
     assert.equal(login(`Basic ${Buffer.from("me:p@ss").toString("base64")}`), "Basic <url login>");
   });
 
+  test("the forms of a header, a hyphen in a name, and a short password", () => {
+    for (const [config, text, want] of [
+      [{ url: "https://h.test/", headers: { Cookie: "sid=swordfish; b=1" } }, "bad sid: swordfish", "bad sid: <headers.Cookie>"],
+      [{ url: "https://h.test/", headers: { Authorization: 'Token token="swordfish"' } }, "bad token swordfish", "bad token <headers.Authorization>"],
+      [{ url: "https://h.test/", headers: { Authorization: "Bearer salmon" } }, "Bearer salmon", "<headers.Authorization>"],
+      [{ command: "x", args: ["--api-key", "salmon"] }, "no salmon", "no <args[1]>"],
+      [{ command: "x", args: ["-H", "X-Api-Key: salmon"] }, "no salmon", "no <args[1]>"],
+      [{ command: "x", args: ["-H", "Authorization: Bearer salmon"] }, "no salmon", "no <args[1]>"],
+      [{ command: "x", env: { API_KEY: "abcdefghijklmnopqrst" } }, "\x1b[31mabcdefghijklmnopqrst", "\x1b[31m<env.API_KEY>"],
+      [{ command: "x", env: { DB: "Server=h;Password=hunt;" } }, "no hunt", "no <env.DB>"],
+      [{ command: "x", args: ["--port", "3000"] }, "port 3000: after 30000 ms", "port <args[1]>: after 30000 ms"],
+    ])
+      assert.equal(maskOf(config)(text), want);
+  });
+
+  test("a very large value: a plain error stays, one that repeats the value is not shown", () => {
+    const value = "k-1".repeat(20_000);
+    const mask = maskOf({ command: "x", args: [value, "key-1234567890"] });
+    assert.equal(mask("no key-1234567890"), "no <args[1]>");
+    assert.doesNotMatch(mask(`no ${value}`), /k-1k-1/);
+  });
+
   test("a plain word stays unless a name says that it is a key, and so does a path on this disk", () => {
     const cwd = mkdtempSync(path.join(tmpdir(), "pure-mask-"));
     mkdirSync(path.join(cwd, "data"));

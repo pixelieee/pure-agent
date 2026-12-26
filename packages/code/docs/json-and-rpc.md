@@ -344,7 +344,7 @@ same `req`. The events of a task, and its failure, do not.
     in one.
   - Only a project's hook has an `id` and its `scripts`: the files in the project that the command names. The id is the hash of
     the hook and of the content of these files. When `scripts` is empty, say so: the approval then covers the command only, and
-    a later change to what it runs is not noticed.
+    a later change to what it runs is not noticed. One without an `id` names too much to check by now, and can't be approved.
 - **`approve_hooks`.** Approve the project's hooks with these ids, as `/hooks approve` does for all of them: they run from now on,
   and at later starts. **An approval lets a repository's program run as you**, so show the user the whole hook, and send only the
   ids of what was shown. All are refused when one of the hooks or its scripts has changed since. After a change of a script, ask for
