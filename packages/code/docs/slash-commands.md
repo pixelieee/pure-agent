@@ -149,7 +149,7 @@ approvals   writes and commands ask first
 | `model` | Provider and model, and the effort (`effort not sent` in compatible mode) |
 | `via` | Where requests go: `api.openai.com`, a variable's name (`$OPENAI_BASE_URL`), `providers.<name> in config.json`, or for Anthropic the base URL's scheme, host and path; then why this provider was chosen. Never a private URL |
 | `session` | Tasks and model turns in this conversation, and the saved session's id |
-| `tokens` | Input (cache reads and writes included) and output tokens, over the conversation, with its compactions and the sub-agents of its finished tasks |
+| `tokens` | Input (cache reads and writes included) and output tokens, over the conversation, with its compactions and the sub-agents of its finished tasks, but without `/review` and `/btw` |
 | `cache` | The share of input tokens read from the provider's prompt cache |
 | `context` | The size of the last request, against the model's context window when known |
 | `AGENTS.md` | The [instruction files](instructions.md) in use, and how many were over the budget |
