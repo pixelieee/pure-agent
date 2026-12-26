@@ -72,6 +72,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   no `shell` have to be approved again.
 - A failed hook shows more than the first line of its error output, and a matcher such as `Bash.*`, which does not match
   pure's `shell`, is reported at the start.
+- When you refuse a call with a reason, the model is also told that you refused it and that it did not run. The same for
+  `approve` with a `reason` over `--rpc`.
 - A project's `skills.paths` can only name directories of its repository, and they are searched after yours.
 - With no provider set up, the error of a task also says how to use another one than Anthropic.
 - An MCP server over HTTP that has restarted goes on working: pure opens a new session when the old one is refused. One that
@@ -137,6 +139,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A command that prints without end (`yes`) no longer crashes pure after a few seconds. The live output of a command, also in
   `--json` and `--rpc`, stops after a million characters.
 - The error of an MCP server has marks such as `<args[1]>` in place of the values that its declaration gives.
+- `server &` in a command no longer holds the task up until the timeout, two minutes by default. The server
+  keeps running while pure does; once pure has ended, it ends at the next line that it prints, unless its output goes to a file.
 - A server that is busy or fails for a moment no longer ends the task on OpenAI-style endpoints: pure sends the turn again also when the error comes inside the stream, and up to 10 times instead of 3 (about 40 seconds).
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.

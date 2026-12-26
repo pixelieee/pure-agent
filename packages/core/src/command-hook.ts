@@ -6,7 +6,8 @@ import { StringDecoder } from "node:string_decoder";
 import type { Hook, HookInput, HookResult } from "./hooks.js";
 import { startOf } from "./cut.js";
 import { defaultHookShell, hookProblem, isUnreadable } from "./hook-shell.js";
-import { findShell, killTree, running, track } from "./local.js";
+import { findShell } from "./local.js";
+import { killTree, running, track } from "./process-tree.js";
 import { pathOnlyEnv, resolveProgram } from "./programs.js";
 
 const IS_WINDOWS = process.platform === "win32";
