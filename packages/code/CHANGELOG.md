@@ -52,6 +52,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- An MCP server over HTTP that has restarted goes on working: pure opens a new session when the old one is refused. One that
+  can't be reached is shown as disconnected, and the next call connects again.
 - `/hooks` and `/mcp` show all of what waits for approval: the whole command, URL and arguments, and every other field,
   with characters that show nothing written out.
   `/hooks approve` and `/mcp approve` approve what was listed, and nothing when something was not, or has changed since.
