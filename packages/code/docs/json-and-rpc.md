@@ -167,6 +167,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"set","model":"openai/gpt-6.3-astra","effort":"low","mode":"plan","swarm":true}` | `state` | `mode` alone; else `busy` |
 | `{"type":"models"}` | `models` | Yes |
 | `{"type":"sessions"}` | `sessions` | Yes |
+| `{"type":"search","text":"json parser","cwds":["/home/me/project"],"limit":40}` | `search` | Yes |
 | `{"type":"open","id":"3fa91c07"}` | `opened` | `busy` |
 | `{"type":"rename","title":"..."}` | `state` | Yes |
 | `{"type":"name"}` | `name` | Yes |
@@ -234,6 +235,21 @@ same `req`. The events of a task, and its failure, do not.
 - **`sessions`.** `{"type":"sessions","cwd","sessions":[...]}`: the saved sessions of this directory, newest first, as in
   their [summary files](sessions.md#where-sessions-live). An absolute `"cwd"` lists another directory's; they can only be
   opened by a pure started there.
+- **`search`.** Find saved conversations by what was said in them, newest first:
+
+  ```json
+  {"type":"search","text":"json parser","hits":[{"id":"3fa91c07","cwd":"/home/me/project","title":"Fix the import","updated":1790000000000,"role":"assistant","event":14,"line":"the JSON parser stops at the first comma","marks":[[4,8],[9,15]]}],"more":false,"cut":0}
+  ```
+
+  - `cwds` are the directories whose conversations are searched, as absolute paths; without it, this one's. `limit` is 1 to 200,
+    default 40; `more` says that it was reached before all were read.
+  - Every word of `text` has to be in one message, a prompt or an answer, or in the title. Upper and lower case are the same, and
+    a word is also found inside a longer one. What tools were given and gave is not searched.
+  - There is one hit for a conversation: its newest message with the words. `event` is the place of that message in the
+    `events` that `open` gives, counted from 0. With `"role":"title"` only the title has the words, and there is no `event`.
+  - `line` is the text around the words, on one line; `marks` says where they are in it (start and end, in UTF-16 units).
+  - Each log is read anew, up to 32 MiB from its start. `cut` is the number of conversations that go on after that.
+  - A new `search` ends the one that still runs, which is answered with an `error`.
 - **`open`.** End this conversation and continue a saved one of this directory, by its whole id. The reply is
   `{"type":"opened","state":{...},"events":[...]}`: the `state` line, and the conversation so far as [events](#events)
   without envelopes, from its first task on. Each model turn comes as `text` and `tool_call` events and then its

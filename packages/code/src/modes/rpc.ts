@@ -5,7 +5,7 @@
 //     {"type":"approve","id":"toolu_…","allow":true}   ("always":true remembers it; with a "req", the state is its reply)
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}
-//     state, set, models, sessions, open, rename, name, reset, providers, setup, aside,
+//     state, set, models, sessions, search, open, rename, name, reset, providers, setup, aside,
 //     steer_worker, stop_worker, settings, save_settings, instructions, user_instructions,
 //     save_user_instructions, skills, enable_skill, hooks, enable_hook, save_hook, remove_hook,
 //     approve_hooks, revoke_hooks, mcp, reload_mcp, save_mcp, remove_mcp, approve_mcp, revoke_mcp,
