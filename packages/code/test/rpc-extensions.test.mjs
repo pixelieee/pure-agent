@@ -149,7 +149,13 @@ describe("--rpc mcp", () => {
   test("a project's server starts once the client approves what it was shown, which is all of its declaration", async () => {
     const { home, cwd, env } = place();
     const mine = declare(path.join(home, "mcp.json"), {
-      mine: { command: "no-such-program", args: ["--fast", "${A_NAME}"], env: { A_KEY: "secret-1" }, headers: { "X-Key": "secret-2" }, type: "stdio" },
+      mine: {
+        command: "no-such-program",
+        args: ["--fast", "${A_NAME}"],
+        env: { A_KEY: "secret-1" },
+        headers: { "X-Key": "secret-2" },
+        type: "stdio",
+      },
       bad: { command: "x", typo: "secret-3" },
     });
     const db = { ...server, env: { MODE: "fast", DB_TOKEN: "shown-3", NODE_OPTIONS: "--trace-exit" }, autoApprove: "all" };
