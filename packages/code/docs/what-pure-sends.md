@@ -217,7 +217,7 @@ A tool's result is what the tool returned. pure writes the result itself when a 
 | The response was cut off inside this call | `Tool input was cut off at max_tokens. Retry with a smaller input.` |
 | A hook refused the call | `Blocked by a hook: <the hook's reason>` |
 | You denied it without typing a reason | `Permission denied by the user. Don't retry it; ask how to proceed.` |
-| You denied it and typed a reason | Your reason, unchanged |
+| You denied it and typed a reason | `The user refused this call, so it did not run. Their reason: <your reason>` |
 | Plan mode denied it | `plan mode: propose the change instead` |
 | Nobody can approve (a one-shot run) | `Nobody can approve this in a non-interactive run, so it was denied. Don't retry it; continue without it, or say what is needed (run again with --allow).` |
 | Nobody can approve a protected path | `<path> is a protected path (<name>), and nobody can approve writing it in a non-interactive run, so it was denied. Don't try it another way, such as with the shell; say what change is needed instead (or run again with --allow protected).` |

@@ -102,7 +102,7 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
       const def = ctx.mcp.set.defs.find((d) => d.name === name);
       if (!def) throw new Error(`no MCP server named "${name}"`);
       const status = ctx.mcp.set.status(def);
-      if (status !== "starts") throw new Error(notStarted(name, status));
+      if (status !== "starts") throw new Error(notStarted(def, status));
       await connect(ctx, [name]);
       return mcpOf(ctx);
     },

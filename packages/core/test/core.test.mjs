@@ -66,6 +66,16 @@ describe("tools", () => {
     await assert.rejects(read.run({ path: "../outside.txt" }, ctx), /outside the working directory/);
     await assert.rejects(write.run({ path: path.join(os.tmpdir(), "x.txt"), content: "" }, ctx), /outside/);
   });
+  test("a Git Bash path into the working directory is refused with the path to use", { skip: process.platform !== "win32" }, async () => {
+    const bash = (p) => p.replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`).replaceAll("\\", "/");
+    const file = path.join(dir, "a.txt");
+    await assert.rejects(read.run({ path: bash(file) }, ctx), (err) => {
+      const meant = /outside the working directory\. That is a Git Bash path: use "(.+)" here\.$/.exec(err.message)?.[1];
+      assert.equal(path.resolve(meant), file);
+      return true;
+    });
+    await assert.rejects(read.run({ path: bash(path.join(os.tmpdir(), "x.txt")) }, ctx), /outside the working directory\.$/);
+  });
   test("a working directory given by its Windows short name still works", { skip: process.platform !== "win32" }, async (t) => {
     // `for %I in (dir) do @echo %~sI` prints the 8.3 short form, when the volume has one.
     const { execSync } = await import("node:child_process");

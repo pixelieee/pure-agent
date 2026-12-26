@@ -115,6 +115,28 @@ describe("swarm mode", () => {
     assert.equal(swarm.list()[0].tasks, 2);
   });
 
+  test("a refusal reaches a worker once in the words for the model, the user's as well as the mode's", async () => {
+    const isLead = (b) => b.tools.some((t) => t.name === "send");
+    const outputs = [];
+    api.reply = (b) => {
+      if (isLead(b)) return b.messages.length === 1 ? { tool: LEAD } : { text: "ok" };
+      const results = b.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((c) => c.type === "tool_result");
+      outputs.splice(0, outputs.length, ...results.map((r) => (typeof r.content === "string" ? r.content : r.content[0].text)));
+      if (results.length === 2) return { text: "done" };
+      return { tool: { id: `w${results.length}`, name: "write", input: { path: "a", content: "x" } } };
+    };
+    const c = await client(["-C", tmp(), "--swarm"]);
+    c.send({ type: "prompt", content: "go" });
+    const { id } = await c.event("approval_request");
+    c.send({ type: "approve", id, allow: false, reason: "use npm" });
+    await c.event("approval_request");
+    c.send({ type: "set", mode: "plan" });
+    await c.until((l) => l.agent === "agent" && l.event?.type === "done");
+    await c.close();
+    assert.equal(outputs[0], "The user refused this call, so it did not run. Their reason: use npm");
+    assert.match(outputs[1], /^plan mode: /);
+  });
+
   test("the lead learns what the user told a worker, and each such event says who wrote it", async () => {
     const cwd = tmp();
     const isLead = (b) => b.tools.some((t) => t.name === "send");

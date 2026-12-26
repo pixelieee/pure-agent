@@ -48,7 +48,7 @@ function runsOf({ scope, config, declared, hash }: McpDef): ServerRuns {
 /** An MCP server, to show it: how it is, and what it runs. */
 export function serverRow(mcp: ModeContext["mcp"], def: McpDef) {
   const state = mcpState(mcp, def);
-  const error = state === "ready" ? undefined : mcp.hub.status().find((s) => s.name === def.name)?.error;
+  const error = def.why ?? (state === "ready" ? undefined : mcp.hub.status().find((s) => s.name === def.name)?.error);
   const { dropped } = serverEnv(def.config.env, def.scope, {});
   return {
     name: def.name,
@@ -64,8 +64,10 @@ export function serverRow(mcp: ModeContext["mcp"], def: McpDef) {
 }
 
 /** Why a server that does not start can't be connected again either. */
-export const notStarted = (name: string, status: Exclude<McpStatus, "starts">): string =>
-  status === "off" ? `the MCP server ${name} is turned off` : `the MCP server ${name} waits for approval`;
+export const notStarted = ({ name, why }: McpDef, status: Exclude<McpStatus, "starts">): string => {
+  if (why) return `the MCP server ${name} can't be started as it is declared: ${why}`;
+  return status === "off" ? `the MCP server ${name} is turned off` : `the MCP server ${name} waits for approval`;
+};
 
 /** How a declared MCP server is: `pending` waits for the user's approval, and `off` is not started. */
 export function mcpState({ set, hub }: ModeContext["mcp"], def: McpDef): Exclude<McpState, "disabled"> | "pending" | "off" {
