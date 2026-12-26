@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import { noticeBlock } from "@pure-agent/ai";
-import { Agent, commandHook, findShell } from "@pure-agent/core";
+import { Agent, commandHook, defaultHookShell, findShell } from "@pure-agent/core";
+import { isUnreadable, notForBash } from "../dist/hook-shell.js";
 import { dispatch } from "../dist/hooks.js";
 import { fakeClient, sleep, text, toolUse } from "../../../test/helpers.mjs";
 
@@ -399,6 +400,36 @@ describe("commandHook", () => {
         new AbortController().signal,
       );
     for (const shell of [undefined, "sh", "bash"]) assert.deepEqual(await run(shell ? { shell } : {}), { block: "no x y" }, String(shell));
+  });
+
+  test("a command that bash reads as another one is told from one that it reads as it stands", () => {
+    const paths = ["node C:\\hooks\\guard.js", "node hooks\\guard.js", "node C:\\.x\\-y", '"a" b\\1', "\\\\server\\share\\x"];
+    for (const command of paths) assert.match(notForBash(command) ?? "", /quotes.*\/.*"shell": "powershell"/, command);
+    for (const command of ["node $env:DIR/guard.js", 'node "$Env:DIR/guard.js"', `echo \${env:X}`])
+      assert.match(notForBash(command) ?? "", /write \$NAME, or add "shell": "powershell"/, command);
+    const asIs = ['node "C:\\hooks\\guard.js"', "node 'C:\\a'", "find . -name \\*.js -exec cat {} \\;", "a\\ b", "node C:/x.js", "pwsh -c '$env:X'"];
+    for (const command of [...asIs, "echo \\$env:X", "a \\\n  b", 'echo "\\"" $ENV', "x\\"]) assert.equal(notForBash(command), undefined, command);
+  });
+
+  test("what bash says when it cannot read a command is not what a hook says", () => {
+    assert.ok(isUnreadable(2, "/usr/bin/bash: -c: line 1: syntax error near unexpected token `&'\n"));
+    assert.ok(!isUnreadable(1, "/usr/bin/bash: -c: line 1: syntax error\n"));
+    for (const said of ["", "not that", "/usr/bin/bash: line 1: x: command not found\n"]) assert.ok(!isUnreadable(2, said), said);
+  });
+
+  test("on Windows a command for another shell fails, and refuses nothing", { skip: defaultHookShell() !== "bash" }, async () => {
+    const run = (command, shell) =>
+      commandHook({ command, ...(shell ? { shell } : {}) })(
+        { event: "PreToolUse", agent: "agent", cwd: process.cwd(), call },
+        new AbortController().signal,
+      );
+    await assert.rejects(run("node hooks\\guard.js; exit 2"), /^Error: bash drops the backslashes/);
+    await assert.rejects(
+      run("if ($true) { exit 2 }"),
+      /bash can't read this command; one written for PowerShell needs "shell": "powershell": .*line 1/,
+    );
+    assert.deepEqual(await run("if ($true) { exit 2 }", "powershell"), { block: "Blocked by a hook (exit code 2)." });
+    assert.deepEqual(await run("echo a\\b >&2; exit 2", "bash"), { block: "ab" }, "bash was asked for");
   });
 
   test("a failure quotes the first lines of stderr, cut when there are many", async () => {

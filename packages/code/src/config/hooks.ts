@@ -7,7 +7,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { commandHook, HOOK_EVENTS, type CommandHookSpec, type Hook, type HookEvent } from "@pure-agent/core";
+import { commandHook, defaultHookShell, HOOK_EVENTS, hookProblem, type CommandHookSpec, type Hook, type HookEvent } from "@pure-agent/core";
 import { readText } from "../common/read-text.js";
 import { scriptsOf } from "./hook-scripts.js";
 
@@ -48,11 +48,14 @@ export function aliasMatcher(matcher: string): string {
   return [...new Set(matcher.split("|").map((n) => TOOL_ALIASES[n] ?? n))].join("|");
 }
 
-/** Claude Code's tools that a regular expression names while it leaves out pure's tool for them, so that it never matches. */
+/**
+ * Claude Code's tools that a regular expression names without pure's name for them. It goes by the expression's text; one
+ * that leaves tools out (`(?!`) is taken as meant.
+ */
 function missedTools(matcher: string): string[] {
-  if (/^[\w.-]+(\|[\w.-]+)*$/.test(matcher) || matcher === "*") return [];
-  const re = new RegExp(`^(?:${matcher})$`);
-  return Object.keys(TOOL_ALIASES).filter((name) => re.test(name) && !re.test(TOOL_ALIASES[name]!));
+  if (/^[\w.-]+(\|[\w.-]+)*$/.test(matcher) || /\(\?<?!/.test(matcher)) return [];
+  const names = new Set(matcher.replace(/\\./g, " ").match(/\w+/g));
+  return Object.keys(TOOL_ALIASES).filter((name) => names.has(name) && !names.has(TOOL_ALIASES[name]!));
 }
 
 const EVENTS = new Set<string>([...HOOK_EVENTS, "SubagentStop"]);
@@ -85,10 +88,8 @@ export function parseHooks(raw: unknown, source: HookSource, file: string, warn:
           return warn(`${where}: matcher "${group.matcher}" is not a valid regular expression; ignored`);
         }
         const missed = missedTools(matcher);
-        if (missed.length)
-          warn(
-            `${where}: matcher "${group.matcher}" does not match ${[...new Set(missed.map((n) => TOOL_ALIASES[n]))].join(", ")}, pure's name for ${missed.join(", ")}`,
-          );
+        const names = [...new Set(missed.map((n) => TOOL_ALIASES[n]))].join(", ");
+        if (names) warn(`${where}: matcher "${group.matcher}" does not name ${names}, pure's name for ${missed.join(", ")}`);
       }
       group.hooks.forEach((h, i) => {
         const at = `${where}.hooks[${i}]`;
@@ -105,6 +106,8 @@ export function parseHooks(raw: unknown, source: HookSource, file: string, warn:
         if (h.onFailure !== undefined && h.onFailure !== "continue" && h.onFailure !== "block")
           return warn(`${at}: onFailure should be "continue" or "block"; ignored`);
         if (h.name !== undefined && typeof h.name !== "string") return warn(`${at}: name should be a string; ignored`);
+        const problem = typeof command === "string" && !h.shell ? hookProblem(command) : undefined;
+        if (problem) warn(`${at} fails instead of running: ${problem}`); // it stays, for its onFailure
         out.push({
           source,
           file,
@@ -158,12 +161,13 @@ function filesOf(command: string | string[], projectDir: string): string[] | und
 }
 
 /**
- * What an approval is bound to: the hook as configured, and the content of the files it names. When these can't be told
+ * What an approval is bound to: the hook as configured, the shell it runs in, and the content of the files it names. When these can't be told
  * any more, it is another hash each time, which no approval has.
  */
 export function hookHash(def: HookDef, projectDir: string): string {
   const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
-  const { event, matcher, command, shell, timeout, onFailure } = def;
+  const { event, matcher, command, timeout, onFailure } = def;
+  const shell = def.shell ?? (typeof command === "string" ? defaultHookShell() : undefined); // the one it runs in
   const found = filesOf(command, projectDir);
   if (!found) return randomUUID();
   const files = found.map((file) => {

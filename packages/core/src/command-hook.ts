@@ -4,6 +4,8 @@
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import type { Hook, HookInput, HookResult } from "./hooks.js";
+import { startOf } from "./cut.js";
+import { defaultHookShell, hookProblem, isUnreadable } from "./hook-shell.js";
 import { findShell, killTree, running, track } from "./local.js";
 import { pathOnlyEnv, resolveProgram } from "./programs.js";
 
@@ -22,7 +24,7 @@ export interface CommandHookSpec {
   env?: Record<string, string>;
   /**
    * For a string command. Default "sh". On Windows "sh" and "bash" are the bash that findShell() finds, and the default is
-   * PowerShell where there is none.
+   * PowerShell where there is none. Without it, a command that bash would read as another one fails (hookProblem()).
    */
   shell?: "sh" | "bash" | "powershell" | "cmd";
   /** Extra stdin fields, such as Claude Code's `session_id` and `transcript_path`. */
@@ -59,6 +61,15 @@ export function wireInput(input: HookInput, fields: Record<string, unknown> = {}
 const GATE = new Set(["UserPromptSubmit", "PreToolUse", "Stop", "PreCompact"]);
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
+/** What a failed command said, on one line. More than its first: PowerShell and node name the place before the problem. */
+function quoted(stderr: string): string {
+  const said = stderr
+    .trim()
+    .split(/\s*\n\s*/)
+    .join(" | ");
+  return said.length > QUOTED ? `${startOf(said, QUOTED)}…` : said;
+}
+
 /**
  * A command's answer as a HookResult, by Claude Code's rules:
  * - exit 2 refuses (stderr is the reason); after a tool runs, stderr goes to the model instead;
@@ -76,12 +87,8 @@ export function parseAnswer(event: HookInput["event"], code: number | null, stdo
     return GATE.has(event) ? { block: reason } : after ? { context: reason } : undefined;
   }
   if (code !== 0) {
-    // More than the first line: PowerShell and node name the place before the problem.
-    const said = stderr
-      .trim()
-      .split(/\s*\n\s*/)
-      .join(" | ");
-    throw new Error(`exited with code ${code ?? "(killed)"}${said ? `: ${said.length > QUOTED ? `${said.slice(0, QUOTED)}…` : said}` : ""}`);
+    const said = quoted(stderr);
+    throw new Error(`exited with code ${code ?? "(killed)"}${said ? `: ${said}` : ""}`);
   }
   const out = stdout.trim();
   if (!out.startsWith("{"))
@@ -123,6 +130,8 @@ function argv(spec: CommandHookSpec): [string, string[]] {
     return [spec.command[0], spec.command.slice(1)];
   }
   const { shell, command } = spec;
+  const problem = shell ? undefined : hookProblem(command);
+  if (problem) throw new Error(problem);
   if (shell === "cmd") return ["cmd.exe", ["/d", "/s", "/c", command]];
   if (shell !== "powershell") {
     if (!IS_WINDOWS) return [shell === "bash" ? "bash" : "/bin/sh", ["-c", command]];
@@ -202,6 +211,8 @@ export function commandHook(spec: CommandHookSpec): Hook["run"] {
   if (Array.isArray(spec.command)) argv(spec); // a bad spec fails when the hook is made, not when it first fires
   return async (input, signal) => {
     const { code, stdout, stderr } = await runCommand(spec, spec.cwd ?? input.cwd, JSON.stringify(wireInput(input, spec.fields)), signal);
+    if (!Array.isArray(spec.command) && !spec.shell && defaultHookShell() === "bash" && isUnreadable(code, stderr))
+      throw new Error(`bash can't read this command; one written for PowerShell needs "shell": "powershell": ${quoted(stderr)}`);
     return parseAnswer(input.event, code, stdout, stderr);
   };
 }

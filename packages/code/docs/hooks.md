@@ -15,8 +15,8 @@ The format is Claude Code's. A script written for it may need one change: the to
 | `.pure/config.json` in the project | Only after you approve it with `/hooks approve`, or with `--trust-hooks` for one run |
 | `.claude/settings.json` in the project | Never. `/hooks` lists them so you can copy the ones you want |
 
-An approval belongs to one hook in one project, and it is bound to a hash of the hook and of the files that its
-command names inside the repository. If the hook or one of those files changes, it waits for approval again. `/hooks`
+An approval belongs to one hook in one project, and it is bound to a hash of the hook, of the shell that it runs in, and of
+the files that its command names inside the repository. If one of these changes, it waits for approval again. `/hooks`
 lists the files. pure finds them in the text of the command, so later changes to anything else that the hook runs are not
 noticed: a script that a listed one starts, what `npm test` runs, a name with a `*` in it, a
 file outside the repository, also when a link in it leads there. A project's hook with a command of more than 10,000
@@ -45,16 +45,30 @@ Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pu
 
 | Field | Meaning |
 |---|---|
-| `matcher` | Which calls: a tool name, `a\|b`, or a regular expression matched against the whole name. Claude Code's names (`Bash`, `Read`, `Edit`, `MultiEdit`, `Write`, `Glob`, `Grep`, `LS`) are read as pure's (`shell`, `read`, `edit`, `write`, `glob`, `grep`, `ls`) when the matcher is a name or a list; a regular expression is used as written, and one that names only Claude Code's tool is reported at the start. For `SessionStart` it matches `startup`, `resume` or `compact` (after a compaction); for `PreCompact` and `PostCompact`, `manual` or `auto`; for `SessionEnd`, the reason |
+| `matcher` | Which calls: a tool name, `a\|b`, or a regular expression matched against the whole name. Claude Code's names (`Bash`, `Read`, `Edit`, `MultiEdit`, `Write`, `Glob`, `Grep`, `LS`) are read as pure's (`shell`, `read`, `edit`, `write`, `glob`, `grep`, `ls`) when the matcher is a name or a list; a regular expression is used as written, and one that names Claude Code's tool without pure's is reported at the start (not one with `(?!`, which leaves tools out). For `SessionStart` it matches `startup`, `resume` or `compact` (after a compaction); for `PreCompact` and `PostCompact`, `manual` or `auto`; for `SessionEnd`, the reason |
 | `type` | `command`. Other types are reported and skipped |
 | `command` | A string runs in a shell: `sh`, on Windows the bash that the [`shell` tool](windows-and-terminals.md#shell-commands) finds, and PowerShell where there is none. A list runs the program directly: a path, or a name on PATH |
-| `shell` | `sh`, `bash`, `powershell` or `cmd`, for a string command. On Windows `sh` and `bash` are the same bash, and the hook fails where there is none. The `shell` setting has no part in this |
+| `shell` | `sh`, `bash`, `powershell` or `cmd`, for a string command. On Windows `sh` and `bash` are the same bash, and the hook fails where there is none. The `shell` setting has no part in this. See [below](#on-windows) |
 | `timeout` | Seconds, 1 to 600. Default 60 |
 | `onFailure` | `continue` (default) ignores a hook that fails; `block` treats a failure as a refusal |
 | `name` | Shown when the hook fails or refuses |
 
 Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` set to it. Programs are looked up on
 PATH only, also by `cmd` and in npm scripts on Windows: write `./tool` (`.\tool` in `cmd`) for one in the project directory.
+
+### On Windows
+
+A string command without `shell` runs in Git Bash where there is one. A command written for PowerShell needs
+`"shell": "powershell"`, or these changes:
+
+| Written for PowerShell | In bash |
+|---|---|
+| `node C:\hooks\guard.js`, `node hooks\guard.js` | Quotes or `/`: `node "C:\hooks\guard.js"`, `node hooks/guard.js` |
+| `node $env:CLAUDE_PROJECT_DIR/guard.js` | `node "$CLAUDE_PROJECT_DIR/guard.js"` |
+| `& "C:\hooks\guard.ps1"` | `powershell -File "C:\hooks\guard.ps1"` |
+
+A command with one of the first two is reported at the start and fails instead of running; one that bash cannot read fails
+when it is run. Neither refuses anything, unless `onFailure` is `block`.
 
 ## Events
 

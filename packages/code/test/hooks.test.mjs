@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { findShell } from "@pure-agent/core";
+import { defaultHookShell, findShell } from "@pure-agent/core";
 import { runCommand } from "../dist/commands/index.js";
 import { aliasMatcher, HookApprovals, hookHash, hookSet, loadHooks, parseHooks, scriptsOf } from "../dist/config/hooks.js";
 import { loadConfig } from "../dist/config/settings.js";
@@ -62,9 +62,33 @@ describe("hook settings", () => {
       assert.equal(parseHooks(hooks, "user", "cfg.json", (m) => warnings.push(m)).length, 1);
       return warnings.join("\n");
     };
-    assert.match(said("Bash.*"), /matcher "Bash\.\*" does not match shell, pure's name for Bash$/);
-    assert.match(said("^(Edit|MultiEdit)$"), /does not match edit, pure's name for Edit, MultiEdit$/);
-    for (const matcher of ["Bash", "Bash|Edit", "*", ".*", "(shell|Bash)", "mcp__.*"]) assert.equal(said(matcher), "", matcher);
+    assert.match(said("Bash.*"), /matcher "Bash\.\*" does not name shell, pure's name for Bash$/);
+    assert.match(said("^(Edit|MultiEdit)$"), /does not name edit, pure's name for Edit, MultiEdit$/);
+    assert.match(said("\\bBash\\b.*"), /does not name shell/);
+    const fine = ["Bash", "Bash|Edit", "*", ".*", "(shell|Bash)", "mcp__.*", "mcp__Read.*", "^(?!read|grep|glob|ls).*$", "(?!Bash$).*"];
+    for (const matcher of fine) assert.equal(said(matcher), "", matcher);
+    assert.match(said(`${"(".repeat(12)}.*${")*".repeat(12)}Bash`), /does not name shell/, "by its text, however long it would take to run");
+  });
+
+  test("on Windows a command that bash reads as another one is reported, and kept", { skip: defaultHookShell() !== "bash" }, () => {
+    const warnings = [];
+    const parse = (hook) => parseHooks({ Stop: [{ hooks: [{ type: "command", ...hook }] }] }, "user", "cfg.json", (m) => warnings.push(m));
+    assert.equal(parse({ command: "node hooks\\guard.js", onFailure: "block" }).length, 1);
+    assert.match(
+      warnings.join("\n"),
+      /^cfg\.json: hooks\.Stop\[0\]\.hooks\[0\] fails instead of running: bash drops the backslashes.*"shell": "powershell"$/,
+    );
+    for (const hook of [{ command: "node hooks\\guard.js", shell: "powershell" }, { command: ["node", "hooks\\guard.js"] }]) parse(hook);
+    assert.equal(warnings.length, 1);
+  });
+
+  test("an approval covers the shell that a command runs in", () => {
+    const project = tmp();
+    const hash = (command, shell) => hookHash({ source: "project", file: "x", event: "Stop", command, ...(shell ? { shell } : {}) }, project);
+    const shell = defaultHookShell();
+    if (shell) assert.equal(hash("x"), hash("x", shell));
+    for (const other of ["sh", "bash", "powershell", "cmd"]) if (other !== shell) assert.notEqual(hash("x"), hash("x", other));
+    assert.equal(hash(["x"]), hash(["x"]));
   });
 
   test("user, project and Claude Code files are read apart; hooks never merge into the settings", () => {
