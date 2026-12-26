@@ -11,8 +11,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `--rpc` clients can approve a call for good, as "Yes, always" in the TUI does: `approve` takes `always`, and
   `approval_request` says what it would cover.
 - `--rpc`: a mode that is `set` also decides about the calls that wait for an answer.
-- "Yes, always" also answers the other calls that wait and are covered, such as those of a swarm's workers. For a
-  command with an option right after the program (`git -C dir status`) it allows only that command, no longer every `git`.
+- "Yes, always" also answers the other calls that wait and are covered, such as those of a swarm's workers.
+- "Yes, always" for a command that chains others (`git diff && echo a && cat b`) makes a rule for each of them, and
+  another chain runs unasked when each of its commands is covered. In bash only, and only when pure understands the whole
+  command.
 - `--rpc` clients can have the model give a conversation a short name, in place of its first prompt: `name`. It is asked only
   then, and never replaces a name that was given.
 - `--rpc` clients can write to a swarm's worker or stop it: `steer_worker`, `stop_worker`.
@@ -49,6 +51,13 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   the directory of one that waits for approval.
 - More characters that show nothing are written out in the output of pure, such as `\u3164`; so are the control characters in
   its warnings and in the errors of MCP servers.
+- "Yes, always" allows only the commands of a short list with other arguments: plain readers such as `cat` and `grep`, git's
+  reading subcommands, and the usual test, build and check commands ([the list](docs/usage.md#approvals)). Every other
+  command is allowed only as written. So these ask again when an argument changes: `git add`, `git commit`, `git clone`,
+  `git config`, `npm exec`, `uv run` (also `uv run pytest`), `poetry run`, `docker run`, `make`, `rm`, `cp`, `curl`,
+  `tsc` without `--noEmit`, a test command with a file that is not named as a test, and in PowerShell `Get-Content`.
+  `npm run build` allows that script, no longer every `npm run`. The prompt marks what may have other arguments:
+  `npm test …, npm ci`.
 - Programs are looked up on PATH only: those of hooks and MCP servers, the `shell` setting, and the git behind `@` and
   `/review`. A hook or a server that is a program in the project needs its path, such as `./tool`; so does a program that a
   hook runs through `cmd.exe` (`.\tool`).

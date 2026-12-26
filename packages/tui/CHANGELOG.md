@@ -9,7 +9,11 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 ### Added
 
 - `alwaysOf`: what "always" covers for a call that asks, or undefined when only a one-time yes is possible.
-- `commandPrefix` takes a command with an option right after the program (`git -C dir status`) only as written.
+- `commandRules`, `rulesAllow`: the "always" rules for shell commands, one for each command of a bash chain, with other
+  arguments only for the commands listed in `known-commands.ts`, which the text of the rules marks with `…`. They replace
+  `commandPrefix` and `ruleAllows`.
+- `ApprovalPrompt` takes `bash`: commands run in bash, so that "always" takes a chain apart. A long list of rules wraps while
+  some of the command shows.
 - `ApprovalPrompt` takes `from`: who asks, shown beside the question. The cards of calls with a `name` and a `task`, or a
   `to` and a `message`, show the name first.
 - `ModelChoice.group`: the heading over a provider's models in the model picker.
