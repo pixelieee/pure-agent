@@ -28,15 +28,34 @@ Review the change described in the task. List problems by severity, with file an
 | `name` | Lowercase letters, digits, `-` and `_`; the file name otherwise |
 | `description` | Required: what the model reads to choose it |
 | `tools` | Comma-separated tool names; the main agent's tools when left out. An agent whose tools only read runs in parallel with others |
+| `model` | The model it runs on, with its provider: `openai/gpt-6.3-astra`, or one of [your own providers](providers-and-models.md#your-own-providers). The main agent's when left out. Only in your own files |
+| `effort` | Its [effort](providers-and-models.md#effort). The main agent's when left out. Only in your own files |
 
 The text after the frontmatter is added to the agent's system prompt. Any other key is not supported: the
 file is skipped with a warning, rather than run without it. A name that is taken is skipped too.
+
+`model` and `effort` hold for a [swarm's](#swarm-mode) worker with this role too. An agent whose model can't be used (its
+provider is not there, or has no key) is not started on another one: the call is an error that names the agent and says why.
+Each start uses the provider as it is set up at that moment. Once the provider's model list is there (`/model` and `--rpc`'s
+`models` get it), the agent gets the nearest effort that its model takes, and compaction goes by the model's window; without
+the list, as in most one-shot runs, the effort is sent as it is written.
+
+For the built-in agents, and for your own without touching their files, the same goes into `agents` in
+[`~/.pure/config.json`](configuration.md), by name; it wins over the file:
+
+```json
+{ "agents": { "explore": { "model": "openai/gpt-6.3-astra", "effort": "low" }, "general": { "effort": "medium" } } }
+```
+
+In a project's `.agents/agents/` both keys are ignored with a warning, and the agent runs on the main agent's model: a
+repository does not choose which provider gets your work, or what it costs. `agents` in a project's `.pure/config.json` is
+ignored too, and yours says nothing about a project's agent: when it has the name of one of yours, a warning says so.
 
 ## Limits
 
 - Sub-agents can't start their own (depth 1).
 - At most 4 run at once; more wait for a slot.
-- A sub-agent uses the main agent's model and turn limit.
+- A sub-agent uses the main agent's turn limit, and its model unless the agent has its own.
 - An answer over 32,000 characters is cut to its end, with a marker.
 - A sub-agent that stops before it finishes (an interrupt, the turn limit) returns an error with the reason
   and its last text, never a quiet partial answer.
@@ -68,7 +87,7 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
 | `send` | Write to a worker. A busy one reads it at its next step; a finished one goes on from its earlier work |
 | `stop` | Stop a worker's task |
 
-- **Workers are processes.** Each is a `pure` of its own, on the session's model and effort, with its own saved
+- **Workers are processes.** Each is a `pure` of its own, on the session's model and effort unless its role has its own, with its own saved
   conversation in `<session>.swarm/` beside the session's log. In a later session on the same conversation
   (`pure -c --swarm`), the lead is told how far each came and can still write to them; without `--swarm` it is told that swarm mode is off. With
   `--no-session`, or `--rpc` without `--save`, the workers' conversations are in a temporary folder, removed at the end;
