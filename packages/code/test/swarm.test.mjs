@@ -312,4 +312,87 @@ describe("swarm mode", () => {
     fs.writeFileSync(path.join(home, "config.json"), '{"swarm":{"workers":2}}');
     assert.deepEqual(loadConfig(home, cwd).swarm, { workers: 2 });
   });
+
+  test("a worker that exits non-zero after done is reported as failed and does not go on", async () => {
+    const script = `${CHILD} on((m) => {
+      if (m.type === "prompt") say({ type: "user", content: m.content });
+      if (m.type === "steer") {
+        done("unsaved work");
+        process.stderr.write("save failed: ENOSPC");
+        process.exit(1);
+      }
+    });`;
+    const { swarm, ctx } = setup(script);
+    swarm.start("w", "first", undefined, ctx);
+    swarm.send("w", "second", ctx);
+    assert.equal(await swarm.wait(never), true);
+    const r = swarm.take();
+    assert.match(r.content, /Worker w failed: save failed: ENOSPC \(1 turn\)\./);
+    assert.match(r.content, /It did not read your last message\./);
+    assert.equal(r.children[0].stopReason, "error");
+    assert.equal(r.children[0].usage.inputTokens, 1);
+    assert.equal(r.children[0].usage.outputTokens, 1);
+    assert.deepEqual(
+      swarm.list().map((w) => [w.state, w.tasks]),
+      [["failed", 1]],
+    );
+    assert.equal(await swarm.wait(never), false, "a failed save must not auto-continue");
+  });
+
+  test("a worker's forwarded stream uses one prefixed id across model_response, tool calls, call hooks, and denied", async () => {
+    const script = `${CHILD}
+      say({ type: "hook", event: "SessionStart", name: "init", id: "session", context: "hi" });
+      say({ type: "model_response", message: { role: "assistant", content: [{ type: "tool_use", id: "call_1_0", name: "read", input: { path: "a.txt" } }], usage: { input_tokens: 1, output_tokens: 1 }, stop_reason: "tool_use" } });
+      say({ type: "hook", event: "PreToolUse", name: "guard", id: "call_1_0", context: "ok" });
+      say({ type: "tool_call", id: "call_1_0", name: "read", input: { path: "a.txt" } });
+      say({ type: "tool_result", id: "call_1_0", name: "read", output: "ok", isError: false });
+      say({ type: "done", stopReason: "end_turn", turns: 1, result: "ok", usage, denied: [{ id: "call_2_0", name: "shell" }] });
+      process.stdin.on("end", () => process.exit(0)).resume();`;
+    const { swarm, ctx, events } = setup(script);
+    swarm.start("ok", "go", undefined, ctx);
+    await swarm.wait(never);
+    swarm.take();
+    const got = events.map((e) => e.event);
+    const resp = got.find((e) => e.type === "model_response");
+    const call = got.find((e) => e.type === "tool_call");
+    const res = got.find((e) => e.type === "tool_result");
+    const preHook = got.find((e) => e.type === "hook" && e.event === "PreToolUse");
+    const startHook = got.find((e) => e.type === "hook" && e.event === "SessionStart");
+    const end = got.find((e) => e.type === "done");
+    assert.match(call.id, /^ok#\d+#call_1_0$/);
+    assert.equal(resp.message.content[0].id, call.id);
+    assert.equal(res.id, call.id);
+    assert.equal(preHook.id, call.id);
+    assert.equal(startHook.id, "session");
+    assert.equal(end.denied[0].id, call.id.replace("call_1_0", "call_2_0"));
+  });
+
+  test("an empty worker error fails even with exit 0, and malformed nested fields do not crash the parent", async () => {
+    const errScript = `${CHILD} on((m) => {
+      if (m.type === "prompt") {
+        say({ type: "user", content: m.content });
+        console.log(JSON.stringify({ type: "error", message: "", retryable: false }));
+        done("should fail");
+        process.exit(0);
+      }
+    });`;
+    const errRun = setup(errScript);
+    errRun.swarm.start("e", "go", undefined, errRun.ctx);
+    assert.equal(await errRun.swarm.wait(never), true);
+    const errRes = errRun.swarm.take();
+    assert.equal(errRes.children[0].stopReason, "error");
+    assert.match(errRes.content, /Worker e failed: the worker's process ended early \(exit 0\)/);
+
+    const badScript = `${CHILD}
+      say({ type: "model_response", message: null });
+      say({ type: "model_response", message: { role: "assistant", content: null } });
+      say({ type: "approval_request", name: "shell", input: {}, permission: "exec" });
+      say({ type: "approval_request", id: 42, name: "shell", input: {}, permission: "exec" });
+      say({ type: "done", stopReason: "end_turn", turns: 1, result: "ok", usage, denied: {} });
+      process.stdin.on("end", () => process.exit(0)).resume();`;
+    const badRun = setup(badScript);
+    badRun.swarm.start("b", "go", undefined, badRun.ctx);
+    assert.equal(await badRun.swarm.wait(never), true);
+    assert.equal(badRun.swarm.take().children[0].stopReason, "end_turn");
+  });
 });

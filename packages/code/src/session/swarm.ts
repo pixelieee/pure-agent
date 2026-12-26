@@ -345,21 +345,25 @@ export class Swarm implements Background {
   }
 
   private event(w: Worker, env: Envelope): void {
-    let e = env.event;
-    if ("id" in e && typeof e.id === "string") e = { ...e, id: w.prefix + e.id };
+    const e = prefixCallIds(w.prefix, env.event);
     if (e.type === "tool_call") w.doing = e.name;
     if (e.type === "model_response") {
-      const u = e.message.usage;
-      if (env.agent === CHILD_ROOT) w.now.turns++;
-      add(w.now.usage, {
-        inputTokens: u.input_tokens,
-        outputTokens: u.output_tokens,
-        cacheReadTokens: u.cache_read_input_tokens ?? 0,
-        cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
-      });
-      if (this.overBudget) this.halt();
+      const u = e.message?.usage;
+      if (u) {
+        if (env.agent === CHILD_ROOT) w.now.turns++;
+        add(w.now.usage, {
+          inputTokens: u.input_tokens,
+          outputTokens: u.output_tokens,
+          cacheReadTokens: u.cache_read_input_tokens ?? 0,
+          cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
+        });
+        if (this.overBudget) this.halt();
+      }
     }
-    if (e.type === "approval_request") return void this.decide(w, e, env.agent.slice(CHILD_ROOT.length));
+    if (e.type === "approval_request") {
+      if (typeof e.id !== "string") return;
+      return void this.decide(w, e, env.agent.slice(CHILD_ROOT.length));
+    }
     this.emit(w, e, env.agent.slice(CHILD_ROOT.length));
   }
 
@@ -486,5 +490,35 @@ export class Swarm implements Background {
         // A damaged file hides that worker; its log stays on disk.
       }
     }
+  }
+}
+
+const CALL_HOOKS = new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure"]);
+
+function prefixCallIds(prefix: string, e: Envelope["event"]): Envelope["event"] {
+  switch (e.type) {
+    case "tool_call":
+    case "tool_output":
+    case "tool_result":
+    case "approval_request":
+    case "approval":
+    case "question_request":
+      return typeof e.id === "string" ? { ...e, id: prefix + e.id } : e;
+    case "hook":
+      return CALL_HOOKS.has(e.event) && typeof e.id === "string" ? { ...e, id: prefix + e.id } : e;
+    case "model_response": {
+      if (!Array.isArray(e.message?.content)) return e;
+      const content = e.message.content.map((b) =>
+        b && typeof b === "object" && b.type === "tool_use" && typeof b.id === "string" ? { ...b, id: prefix + b.id } : b,
+      );
+      return { ...e, message: { ...e.message, content } };
+    }
+    case "done": {
+      if (!Array.isArray(e.denied)) return e;
+      const denied = e.denied.map((d) => (d && typeof d === "object" && typeof d.id === "string" ? { ...d, id: prefix + d.id } : d));
+      return { ...e, denied };
+    }
+    default:
+      return e;
   }
 }

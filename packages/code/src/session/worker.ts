@@ -90,12 +90,14 @@ export function startWorker(o: WorkerStart): WorkerProcess {
         if (started) unread.shift();
         started = true;
       } else if (e.type === "model_response") {
-        const u = e.message.usage;
-        turns++;
-        spent.inputTokens += u.input_tokens;
-        spent.outputTokens += u.output_tokens;
-        spent.cacheReadTokens += u.cache_read_input_tokens ?? 0;
-        spent.cacheWriteTokens += u.cache_creation_input_tokens ?? 0;
+        const u = e.message?.usage;
+        if (u) {
+          turns++;
+          spent.inputTokens += u.input_tokens;
+          spent.outputTokens += u.output_tokens;
+          spent.cacheReadTokens += u.cache_read_input_tokens ?? 0;
+          spent.cacheWriteTokens += u.cache_creation_input_tokens ?? 0;
+        }
       } else if (e.type === "done") {
         done = { stop: e.stopReason, text: e.result, turns: e.turns, usage: e.usage };
         child.stdin.end(); // it saves its log and exits
@@ -131,13 +133,24 @@ export function startWorker(o: WorkerStart): WorkerProcess {
     for await (const text of readLines(child.stdout)) if (text.trim()) line(text);
   })();
   const ended = new Promise<WorkerEnd>((resolve) => {
-    const settle = (why: string) => {
+    const settle = (why: string, clean = false) => {
       clearTimeout(killer);
-      if (done) resolve({ ...done, unread });
-      else resolve({ stop: "error", text: "", turns, usage: spent, error: error ?? (stderr.trim() || why), unread });
+      if (done && clean && error === undefined) resolve({ ...done, unread });
+      else
+        resolve({
+          stop: "error",
+          text: "",
+          turns: done?.turns ?? turns,
+          usage: done?.usage ?? spent,
+          error: error?.trim() || stderr.trim() || why,
+          unread,
+        });
     };
     child.once("error", (err) => settle(`cannot start the worker: ${err.message}`));
-    child.once("close", (code, signal) => void read.then(() => settle(`the worker's process ended early (${signal ?? `exit ${code}`})`)));
+    child.once("close", (code, signal) => {
+      const why = `the worker's process ended early (${signal ?? `exit ${code}`})`;
+      void read.then(() => settle(why, code === 0 && !signal));
+    });
   });
   write({ type: "prompt", content: o.task });
 
