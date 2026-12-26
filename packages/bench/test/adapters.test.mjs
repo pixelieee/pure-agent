@@ -7,6 +7,7 @@ import { describe, test } from "node:test";
 import {
   artifactHostPaths,
   checkImageRef,
+  docker,
   LABEL,
   removeRunContainers,
   RUN_LABEL,
@@ -468,5 +469,29 @@ describe("bench adapters", () => {
     calls.length = 0;
     removeRunContainers(() => (calls.push("ps"), { stdout: "" }));
     assert.deepEqual(calls, ["ps"]);
+  });
+
+  test("docker is the one on PATH, and a result with its error when there is none", async () => {
+    const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-docker-")));
+    const windows = process.platform === "win32";
+    const { PATH, NoDefaultCurrentDirectoryInExePath: only } = process.env;
+    const before = process.cwd();
+    try {
+      if (windows) fs.copyFileSync(path.join(process.env.SystemRoot, "System32", "whoami.exe"), path.join(dir, "docker.exe"));
+      else fs.writeFileSync(path.join(dir, "docker"), "#!/bin/sh\necho other\n", { mode: 0o755 });
+      delete process.env.NoDefaultCurrentDirectoryInExePath; // a shell that sets it would hide the difference
+      process.chdir(dir);
+      process.env.PATH = windows ? "." : ":.";
+      const none = await docker([]);
+      assert.deepEqual([none.stdout, none.exitCode], ["", null]);
+      assert.match(none.stderr, /docker.* on PATH/);
+      process.env.PATH = dir;
+      assert.equal((await docker([])).exitCode, 0);
+    } finally {
+      process.chdir(before);
+      process.env.PATH = PATH;
+      if (only !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = only;
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20 }); // Windows holds a program for a moment after it ends
+    }
   });
 });
