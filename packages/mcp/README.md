@@ -52,9 +52,10 @@ await hub.close();
 
 | Export | What it is |
 |---|---|
-| `McpHub(servers, opts?)` | The servers of one process; implements core's `DeferredTools`. `start()`, `ready(ms)`, `list()`, `get(name)`, `instructions()`, `directTools()`, `status()`, `toolNames(server)`, `onChange(fn)`, `reconnect(name)`, `enable(name)`, `replace(servers, scopes?)`, `close()`. Options: `scopes`, `cwd`, `spill(text, {server, tool})`, `client`. |
+| `McpHub(servers, opts?)` | The servers of one process; implements core's `DeferredTools`. `start()`, `ready(ms)`, `list()`, `get(name)`, `instructions()`, `directTools()`, `status()`, `toolNames(server)`, `onChange(fn)`, `reconnect(name)`, `enable(name)`, `replace(servers, about?)`, `serves(tool)`, `close()`. Options: `scopes`, `secrets` (values to keep out of error texts), `cwd`, `spill(text, {server, tool})`, `client`. |
 | `McpServerConfig` | One server's declaration (an `mcpServers` entry). |
 | `checkServer(name, cfg)` | Problems with a declaration read from a file, as messages. |
+| `SERVER_KEYS` | Every key that a declaration may have. |
 | `mcpToolName(server, tool, taken?)` | The model-facing name. |
 | `toolPrefix(server)` | What the model-facing names of a server's tools start with. |
 | `serverHash(name, cfg)` | sha256 of a declaration with sorted keys: what an approval of a project server is bound to. |
