@@ -12,8 +12,8 @@ export interface ModelSource {
   readonly provider: Provider;
   /** The user's own providers. */
   readonly custom: CustomProviders;
-  /** Whether a provider has settings for this session only: then no list goes to the disk cache, as others may share its key. */
-  readonly temporary: boolean;
+  /** Whether lists may go to the disk cache. */
+  readonly keep: boolean;
 }
 
 export class ModelLists {
@@ -36,11 +36,12 @@ export class ModelLists {
     private readonly source: () => ModelSource,
   ) {}
 
-  /** A provider was set up: ask everyone again. */
+  /** A provider was set up, maybe at another address: nothing is known any more, and everyone is asked again. */
   forget(): void {
     this.generation++;
     this.round++;
     this.catalog = null;
+    this.known = [];
   }
 
   /**
@@ -87,7 +88,7 @@ export class ModelLists {
   /** Ask one provider for its models, and cache them. */
   private async ask(name: string): Promise<Answer> {
     const gen = this.generation;
-    const temporary = this.source().temporary;
+    const { keep } = this.source();
     const key = cacheKey(name, this.env, this.source().custom);
     const cached = readModelCache(this.file)[key] ?? [];
     try {
@@ -95,7 +96,7 @@ export class ModelLists {
       const list = ((await p?.listModels?.(AbortSignal.timeout(15_000))) ?? []).map((m): ModelEntry => ({ ...m, provider: name }));
       if (!list.length || gen !== this.generation) return { list: cached };
       // Read again: another provider's list may have come meanwhile.
-      if (!temporary) writeModelCache(this.file, { ...readModelCache(this.file), [key]: list });
+      if (keep) writeModelCache(this.file, { ...readModelCache(this.file), [key]: list });
       return { list };
     } catch {
       return { list: cached, failed: true };
@@ -132,14 +133,17 @@ export class ModelLists {
     if (cached?.length) this.replace(name, cached);
   }
 
-  /** Ask the current provider for its list when `model` is not known: once, and in the background. For the modes that never call all(). */
-  learn(model: string): void {
+  /**
+   * Ask the current provider for its list, once and in the background, also when the last run's is there: that may be old.
+   * For the modes that never call all().
+   */
+  learn(): void {
     const provider = this.source().name;
     const gen = this.generation;
     const endpoint = `${gen}:${provider}`;
-    if (this.info(model) || this.learned.has(endpoint)) return;
+    if (this.learned.has(endpoint)) return;
     this.learned.add(endpoint);
-    const answer = (this.catalog && this.asked.get(provider)) ?? this.ask(provider);
+    const answer = (this.catalog && !this.failed.has(provider) && this.asked.get(provider)) || this.ask(provider);
     void answer.then(({ list }) => {
       if (list.length && gen === this.generation) this.replace(provider, list);
     });

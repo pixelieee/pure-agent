@@ -13,6 +13,7 @@ import {
   type CustomProviders,
   type Effort,
   type Env,
+  type ModelUsage,
   type Provider,
   type ProviderName,
   type TextBlock,
@@ -47,6 +48,9 @@ import { type MakeSwarm, SwarmMode } from "./swarm-mode.js";
  * of 32,000 is nearly due then. A shorter task needs no model list, and most are.
  */
 const LARGE = 16_000;
+/** How full the context was: the size of a request and its answer. */
+const contextOf = (u: ModelUsage): number =>
+  u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + u.output_tokens;
 
 export interface AgentSessionOptions {
   /** What every agent of the session is made with: system prompt, tools, executor or cwd, gate, limits. */
@@ -141,9 +145,12 @@ export class AgentSession {
       name: this.providerName,
       provider: this.agent.provider,
       custom: this.providers,
-      temporary: this.hasTemporaryProvider,
+      // Not of a provider with settings for this session only, as others may share its key. A worker is not told which those are.
+      keep: !this.worker && !this.hasTemporaryProvider,
     }));
     this.agent = this.build(o.model, o.api, o.resume?.log);
+    this.lists.recall(o.model);
+    this.fitAgent();
   }
 
   get model(): string {
@@ -244,9 +251,11 @@ export class AgentSession {
     let saved = 0;
     for await (const env of run) {
       yield env;
-      if (env.event.type === "model_response") this.direct = undefined;
+      if (env.event.type === "model_response") {
+        this.direct = undefined;
+        this.learnWindow(contextOf(env.event.message.usage)); // a sub-agent's too
+      }
       if (env.agent !== agent.name || agent !== this.agent) continue;
-      if (env.event.type === "model_response") this.learnWindow();
       if (!due(env.event)) continue;
       const { log } = agent;
       // The log may be ahead of the events: calls answered together are all in it by the first one's event, and saved once.
@@ -264,8 +273,7 @@ export class AgentSession {
   /** Start a task on the current agent. The conversation is saved as far as the returned run's events are read. */
   stream(content: Content): Run {
     this.declareDirect();
-    this.lists.recall(this.agent.model);
-    this.learnWindow();
+    this.learnWindow(this.stats().context);
     this.fitAgent();
     const news = this.swarmMode?.notice(this.agent.log);
     if (news) this.agent.notice(news, "swarm");
@@ -441,6 +449,7 @@ export class AgentSession {
   /** The same conversation on another agent, from the next task. */
   private reconfigure(o: { model?: string; provider?: Provider }): void {
     this.agent = this.agent.continueWith(o);
+    this.lists.recall(this.agent.model);
     this.fitAgent();
   }
 
@@ -483,20 +492,18 @@ export class AgentSession {
       if (e.type === "done") n.tasks++;
       if (e.type !== "model_response") continue;
       const u = e.message.usage;
-      const read = u.cache_read_input_tokens ?? 0;
-      const input = u.input_tokens + read + (u.cache_creation_input_tokens ?? 0);
       n.turns++;
-      n.input += input;
+      n.context = contextOf(u);
+      n.input += n.context - u.output_tokens;
       n.output += u.output_tokens;
-      n.cacheRead += read;
-      n.context = input + u.output_tokens;
+      n.cacheRead += u.cache_read_input_tokens ?? 0;
     }
     return n;
   }
 
-  /** Get to know the model's window once the conversation is large. It counts from the next request after the answer. */
-  private learnWindow(): void {
-    if (this.stats().context >= LARGE) this.lists.learn(this.agent.model);
+  /** Get to know the provider's windows once a conversation is large. They count from the next request after the answer. */
+  private learnWindow(context: number): void {
+    if (context >= LARGE) this.lists.learn();
   }
 
   /** Keep model and effort changes in memory while the session has temporary provider settings. */
@@ -509,6 +516,7 @@ export class AgentSession {
     if (save) this.sessionOnly.delete(name);
     else this.sessionOnly.add(name);
     this.lists.forget();
+    this.lists.recall(this.agent.model);
   }
 
   /** The models that can be picked (see ModelLists.all). */

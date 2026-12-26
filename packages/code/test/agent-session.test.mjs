@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { fromJSONL } from "@pure-agent/core";
+import { Agent, fromJSONL } from "@pure-agent/core";
 import { stubServer } from "../../../test/helpers.mjs";
 import { runCommand } from "../dist/commands/index.js";
 import { applyProviderSetup, useProvider } from "../dist/session/setup-provider.js";
@@ -190,16 +190,70 @@ describe("AgentSession", () => {
       first.agent.log.filter((e) => e.type === "compaction").map((e) => e.trigger),
       ["auto"],
     );
-    // The next run has the list from the first request on.
+    // The next run has the list from the start, and asks once whether it still holds.
+    api.listModels = async () => (asked++, [{ id: "m1", contextWindow: 50_000 }]);
     const { session } = make({ api, modelCache: file });
+    assert.equal(session.modelInfo().contextWindow, 40_000);
     await run(session, "one");
     assert.ok(api.requests.at(-1).maxTokens < 40_000);
-    assert.equal(asked, 1);
-    // A model that the list does not have: asked for once, not at every task.
+    assert.equal(session.modelInfo().contextWindow, 50_000);
+    // Once, not at every task, also for a model that the list does not have.
     session.switchModel("m2");
     await run(session, "two");
     await run(session, "three");
     assert.equal(asked, 2);
+  });
+
+  test("a sub-agent's large conversation counts too", async () => {
+    let asked = 0;
+    const api = fakeProvider();
+    const { sample } = api;
+    api.sample = async (req) => {
+      const m = await sample(req);
+      if (req.system.includes("helper")) return { ...m, usage: { input_tokens: 30_000, output_tokens: 1 } };
+      if (req.messages.length > 1) return m;
+      return { ...m, content: [{ type: "tool_use", id: "t1", name: "help", input: { task: "look" } }], stop_reason: "tool_use" };
+    };
+    api.listModels = async () => (asked++, [{ id: "m1", contextWindow: 40_000 }]);
+    const help = new Agent({ name: "help", provider: api, model: "m1", tools: [], system: "a helper" }).asTool({
+      name: "help",
+      description: "helps",
+    });
+    const { session } = make({ api, agent: { cwd: tmp(), tools: [help] } });
+    for await (const _ of session.stream("go"));
+    assert.equal(asked, 1);
+    assert.equal(session.modelInfo().contextWindow, 40_000);
+  });
+
+  test("a swarm's worker reads the kept lists and writes none", async () => {
+    const file = path.join(tmp(), "models.json");
+    const api = fakeProvider();
+    const list = (contextWindow) => (api.listModels = async () => [{ id: "m1", contextWindow }]);
+    list(1000);
+    await make({ api, modelCache: file }).session.models();
+    const kept = fs.readFileSync(file, "utf8");
+    list(2000);
+    const { session } = make({ api, modelCache: file, worker: true });
+    assert.equal(session.modelInfo().contextWindow, 1000);
+    await session.models();
+    session.forgetModels("openai", true);
+    await session.models();
+    assert.equal(fs.readFileSync(file, "utf8"), kept);
+  });
+
+  test("a provider's new address: what was known of its models is not of it, but the last run's list there is", async () => {
+    const file = path.join(tmp(), "models.json");
+    const env = {};
+    const api = { ...fakeProvider(), listModels: async () => [{ id: "m1", contextWindow: 1000, efforts: ["low"] }] };
+    const { session } = make({ api, env, modelCache: file });
+    await session.models();
+    assert.deepEqual([session.modelInfo().contextWindow, session.effortUsed], [1000, "low"]);
+    env.OPENAI_BASE_URL = "https://other.example/v1";
+    session.forgetModels("openai", true);
+    assert.deepEqual([session.modelInfo(), session.effortUsed], [undefined, "high"]);
+    delete env.OPENAI_BASE_URL;
+    session.forgetModels("openai", true);
+    assert.equal(session.modelInfo().contextWindow, 1000);
   });
 
   test("a session-only provider's models stay in memory until setup is saved (#228)", async () => {

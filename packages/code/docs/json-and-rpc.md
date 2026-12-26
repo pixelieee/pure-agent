@@ -199,13 +199,14 @@ same `req`. The events of a task, and its failure, do not.
 
 - **`state`.** `title` is the session's name or its first prompt, and `""` before there is one. `stats` counts the
   conversation: tasks, model turns, tokens (`input` includes cache reads and writes), and `context`, the size of the last
-  request and its answer. `contextWindow` is `null` while it is not known: it comes from the model lists, which are read
-  for `models`. `effort` is the level the next task sends; in Anthropic-compatible mode (`--compat`) it is kept but not
-  sent.
+  request and its answer. `contextWindow` is `null` while it is not known: it comes from the
+  [model lists](providers-and-models.md#model-lists), which are kept from the last run and read for `models` and once the
+  conversation is large. `effort` is the level the next task sends; in Anthropic-compatible mode (`--compat`) it is kept
+  but not sent.
 - **`set`.** Give at least one of the four. It holds for this process only: your settings keep their defaults. When one
   is refused, none changes.
   - `model` is `<provider>/<id>`, or an id of the current provider, from the next task. `effort` too counts from the next
-    task; a level the model does not take becomes the nearest one it does, as far as the lists read for `models` say what
+    task; a level the model does not take becomes the nearest one it does, as far as the model lists say what
     it takes. The level you gave comes back with a model that takes it.
   - `mode` is a [permission mode](permissions-and-security.md#permission-modes): `ask`, `accept-edits`, `plan` or `auto`. It
     counts at once, also for a task that runs. The calls that wait for an answer are decided again, a sub-agent's and a
