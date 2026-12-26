@@ -37,6 +37,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   command.
 - `--rpc` clients can have the model give a conversation a short name, in place of its first prompt: `name`. It is asked only
   then, and never replaces a name that was given.
+- The rows of a swarm's workers show the command or file of the call that runs, and for how long; `workers` over `--rpc` has them
+  as `detail` and `since`. The lead is told when nothing came from a worker for 5 minutes, so that it can stop it.
 - `/swarm stop <worker>` and `/swarm tell <worker> <message>`: step in with one worker while the task runs.
 - `--rpc` clients can list a swarm's workers (`workers`) and read what one did (`open_worker`), also in a conversation that was
   opened again. A worker has a `title`, a few words of the lead on its task, also in `subagent_start`.

@@ -281,6 +281,40 @@ describe("swarm mode", () => {
     assert.match(swarm.take().content, /^Worker docs was stopped by the user .*\n.*user told it.*\n.*\nuse markdown\n/);
   });
 
+  test("the lead is woken when a worker is silent for long, once until its next sign, and not while the user is asked", async () => {
+    // Runs a command and says no more; the message makes it end the call and ask for another.
+    const script = `${CHILD} on((m) => {
+      if (m.type === "interrupt") return done("half", "interrupted");
+      say({ type: "user", content: m.content });
+      if (m.type === "prompt") return say({ type: "tool_call", id: "1", name: "shell", input: { command: "npm run watch" } });
+      say({ type: "tool_result", id: "1", name: "shell", output: "", isError: false });
+      say({ type: "tool_call", id: "2", name: "write", input: { path: "a" } });
+      say({ type: "approval_request", id: "2", name: "write", input: { path: "a" }, permission: "write" });
+    });`;
+    const { swarm, ctx, events } = setup(script, { silence: 40 });
+    swarm.start("w", "go", undefined, ctx);
+    let said;
+    // On a slow machine the process may take longer than that to start: then it is silent before its call as well.
+    while (!/npm run watch/.test(said)) assert.equal(await swarm.wait(never), true), (said = swarm.take().content);
+    assert.match(said, /^Nothing has come from worker w for 1 minute\. Its shell call still runs: npm run watch\. If that can be right/);
+    const { doing, input, since } = swarm.list()[0];
+    assert.deepEqual([doing, input], ["shell", { command: "npm run watch" }]);
+    assert.ok(since <= Date.now());
+
+    let ready;
+    const asked = new Promise((r) => (ready = r));
+    ctx.emit = (e) => (events.push(e), e.event.type === "approval_request" && ready());
+    swarm.send("w", "go on", ctx);
+    await asked;
+    swarm.take();
+    // By the time that a later one was silent for as long, the first is as well: it waits for the user.
+    swarm.start("later", "go", undefined, ctx);
+    assert.equal(await swarm.wait(never), true);
+    assert.doesNotMatch(swarm.take().content, /worker w /);
+    await swarm.stop();
+    assert.equal(swarm.list()[0].since, undefined);
+  });
+
   test("a worker whose process dies is reported with its error, and not started again after three times", async () => {
     const { swarm, ctx } = setup(`process.stderr.write("no such model"); process.exit(1)`);
     swarm.start("w", "go", undefined, ctx);

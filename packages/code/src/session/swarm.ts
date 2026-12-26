@@ -18,11 +18,14 @@ import type { AgentDef } from "./agents.js";
 import { earlierWorkers } from "./swarm-earlier.js";
 import { WORKER_NAME, WorkerFiles, type WorkerInfo } from "./swarm-files.js";
 import { ChangedFiles, lastOf, workerReport } from "./swarm-report.js";
+import { Activity } from "./worker-activity.js";
 import { CHILD_ROOT, startWorker, type WorkerEnd, type WorkerMessage, type WorkerProcess, type WorkerStart } from "./worker.js";
 
 export const SWARM_DEFAULTS = { workers: 4 } as const;
 /** A worker that failed this many times in a row is not started again. */
 const MAX_FAILURES = 3;
+/** After this long without an event of a worker, the lead is told, once until the next event. */
+const SILENCE_MS = 5 * 60_000;
 /** Characters of a worker's title. */
 const MAX_TITLE = 80;
 
@@ -54,6 +57,8 @@ export interface SwarmOptions {
   workers?: number;
   /** Tokens for all workers together (input not read from the cache, and output). Default: no limit. */
   tokens?: number;
+  /** Milliseconds without an event of a worker after which the lead is told. Default: 5 minutes. */
+  silence?: number;
   /** A line for the user when a worker ends. */
   note?(text: string): void;
 }
@@ -68,6 +73,10 @@ interface Worker extends WorkerInfo {
   /** What the user wrote to it during this task: the lead learns of it with the report. */
   told: string[];
   changed: ChangedFiles;
+  /** What it does now. */
+  activity: Activity;
+  /** Goes off when it was silent for long; each event starts it anew. */
+  silence?: NodeJS.Timeout;
   /** Approval requests that wait for the user. */
   asked: Set<string>;
   /** It was told to stop; it reports once its process has exited. */
@@ -114,6 +123,7 @@ export class Swarm implements Background {
       now: { turns: 0, usage: zero() },
       told: [],
       changed: new ChangedFiles(),
+      activity: new Activity(),
       asked: new Set(),
     };
     this.workers.set(w.name, w);
@@ -122,7 +132,7 @@ export class Swarm implements Background {
 
   /** The workers, in the order they were started. */
   list(): WorkerInfo[] {
-    return [...this.workers.values()].map(({ name, role, title, state, began, ended, doing, tasks, turns, usage, now }) => {
+    return [...this.workers.values()].map(({ name, role, title, state, began, ended, activity, tasks, turns, usage, now }) => {
       const all = { ...usage };
       add(all, now.usage);
       const working = state === "working";
@@ -133,7 +143,7 @@ export class Swarm implements Background {
         state,
         began,
         ...(ended !== undefined && !working ? { ended } : {}),
-        ...(working && doing ? { doing } : {}),
+        ...(working ? activity.now() : {}),
         tasks,
         turns: turns + now.turns,
         usage: all,
@@ -334,7 +344,8 @@ export class Swarm implements Background {
     w.stopping = false;
     w.byUser = false;
     w.gone = new AbortController();
-    w.doing = undefined;
+    w.activity = new Activity();
+    w.silence = setTimeout(() => this.silent(w), this.o.silence ?? SILENCE_MS).unref();
     w.tasks++;
     w.now = { turns: 0, usage: zero() };
     w.changed = new ChangedFiles();
@@ -346,7 +357,8 @@ export class Swarm implements Background {
 
   private event(w: Worker, env: Envelope): void {
     const e = prefixCallIds(w.prefix, env.event);
-    if (e.type === "tool_call") w.doing = e.name;
+    w.silence?.refresh();
+    w.activity.see(e);
     w.changed.see(e);
     if (e.type === "model_response") {
       const u = e.message.usage;
@@ -361,6 +373,26 @@ export class Swarm implements Background {
     }
     if (e.type === "approval_request") return void this.decide(w, e, env.agent.slice(CHILD_ROOT.length));
     this.emit(w, e, env.agent.slice(CHILD_ROOT.length));
+  }
+
+  /** Nothing came from a worker for long: the lead decides whether that is right. One that waits for the user's answer is not stuck. */
+  private silent(w: Worker): void {
+    if (w.stopping) return;
+    if (w.asked.size) return void w.silence?.refresh();
+    const { doing, input } = w.activity.now();
+    const command = (input as { command?: unknown } | undefined)?.command;
+    const what = doing
+      ? `Its ${doing} call still runs${typeof command === "string" ? `: ${quoted(command.slice(0, 500))}` : ""}.`
+      : "Its model has not answered.";
+    const minutes = plural(Math.max(1, Math.round((this.o.silence ?? SILENCE_MS) / 60_000)), "minute");
+    this.reports.push({
+      text: `Nothing has come from worker ${w.name} for ${minutes}. ${what} If that can be right, end your turn and wait on; if not, stop it.`,
+    });
+    this.wake();
+  }
+
+  private wake(): void {
+    for (const go of [...this.waiters]) go();
   }
 
   /** A worker's write or command: the session's own rules first, then the user. */
@@ -387,6 +419,7 @@ export class Swarm implements Background {
 
   private ended(w: Worker, end: WorkerEnd): void {
     w.process = undefined;
+    clearTimeout(w.silence);
     w.gone?.abort();
     // A killed process did not say its requests are over: take them off the screen.
     for (const id of w.asked) this.emit(w, { type: "approval", id, allow: false, reason: "The worker ended." });
@@ -439,7 +472,7 @@ export class Swarm implements Background {
         this.reports.push({ text: `Worker ${w.name} could not go on with ${lastOf(end.unread)}: ${(err as Error).message}` });
         w.state = "failed";
       }
-    for (const go of [...this.waiters]) go();
+    this.wake();
   }
 
   // ---------- from before ----------

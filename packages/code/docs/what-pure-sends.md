@@ -352,6 +352,9 @@ or `<report` tag in it is escaped, so it can't pass for a notice of its own. Oth
 `was stopped by the user` (`/swarm stop`, or `stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`;
 a last message that came before an error is there as well, and the files that its `write` and `edit` calls had changed.
 `It did not read your last message.` is added when so, or `the user's last message to it` for one from `/swarm tell` or `steer_worker`.
+When nothing came from a busy worker for 5 minutes, and it does not wait for your answer, the lead gets, once until the worker's
+next sign: `Nothing has come from worker <name> for 5 minutes. Its shell call still runs: <command>. If that can be right, end your
+turn and wait on; if not, stop it.`
 What the user wrote to the worker stands before its last message, after `While it worked, the user told it (for
 the task as a whole, this counts as said to you):`, inside `<report from="user">`.
 

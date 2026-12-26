@@ -15,7 +15,7 @@ import {
   type CustomProvider,
   type Effort,
 } from "@pure-agent/ai";
-import { age } from "@pure-agent/tui";
+import { age, duration } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel } from "../../commands/shared.js";
 import { parseLine } from "../../commands/parse.js";
@@ -30,6 +30,7 @@ import { applyProviderSetup, useProvider } from "../../session/setup-provider.js
 import { type ModeContext, needsSetup } from "../context.js";
 import { describeError } from "../errors.js";
 import { printOutput } from "../print.js";
+import { summarizeInput } from "../render.js";
 import { c, safe } from "../../common/terminal-text.js";
 import { swarmTable } from "../swarm-table.js";
 import { runTask } from "../task.js";
@@ -372,7 +373,9 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
           .filter((x) => x.state === "working")
           .map((x) => {
             const used = x.usage.inputTokens + x.usage.cacheWriteTokens + x.usage.outputTokens;
-            return { name: x.name, doing: `${safe(x.doing ?? "thinking")} · ${x.turns} turn${x.turns === 1 ? "" : "s"} · ${tokens(used)} tokens` };
+            const what = x.doing ? `${safe(x.doing)} ${summarizeInput(x.input, 40)}`.trim() : "thinking";
+            const time = duration(Date.now() - (x.since ?? x.began), false);
+            return { name: x.name, doing: `${what} · ${time} · ${x.turns} turn${x.turns === 1 ? "" : "s"} · ${tokens(used)} tokens` };
           });
         return { workers, waiting: swarm.awaited.length > 0 };
       },
