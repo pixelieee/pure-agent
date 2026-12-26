@@ -171,6 +171,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"providers"}` | `providers` | Yes |
 | `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
 | `{"type":"check_provider","name":"openai"}` | `provider_check` | Yes |
+| `{"type":"remove_provider","name":"relay"}` | `provider_removed` | `busy` |
 | `{"type":"settings"}` | `settings` | Yes |
 | `{"type":"save_settings","settings":{"mode":"plan","swarm.workers":8}}` | `settings` | Yes |
 | `{"type":"instructions"}` | `instructions` | Yes |
@@ -303,6 +304,18 @@ same `req`. The events of a task, and its failure, do not.
   | `failed` | It answered with another error, such as a rate limit |
 
   All but `ok` and `no_key` may have a `message` with the original words, less the key and the address.
+- **`remove_provider`.** Forget a provider, by its name in `providers`: its key goes from `~/.pure/credentials.json` and from
+  this process, with the base URL saved beside it for `openai` and `anthropic`. One of your own also goes from `providers` in
+  `~/.pure/config.json`. When it was the default there, `provider` and `model` go too. It cannot be undone. The reply is
+  `{"type":"provider_removed","name":"relay","kept":[],"state":{...}}`.
+  - `kept` names what is still there: `{"name":"OPENAI_API_KEY","reason":"environment"}` for a variable that your environment
+    sets, which pure does not change, or `"shared"` for a key that another provider uses too. For `anthropic` it may also be
+    `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS` or `ant profile`. With a key from the environment, `openai` and `anthropic`
+    can still be used.
+  - `state` is the `state` line, with the provider in use now. When the one that was in use is gone, that is the one the next
+    pure would start with; when there is none either, `provider` and `model` are `null`, and `prompt` is an error until a `setup`.
+  - A key of `openai` or `anthropic` that one of your own providers uses is not removed: the reply is an `error` that names
+    the provider, and nothing has changed. The same holds when a file can't be written.
 - **`settings`.** Your [settings](configuration.md#settings-files), read anew. For each field, `value` is what the next pure
   started in this directory uses, with this environment and no flags. This process keeps what it started with: `state` has
   its model, effort and mode, and `set` changes them.
@@ -405,7 +418,7 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `"req" must be a string or a number` | Any other `req`; the message is not carried out |
 | `no provider is set up` | `prompt` with no provider to use (see `needsSetup` above) |
 | `nothing is running` | `steer`, `approve`, `answer`, `interrupt`, or `aside` with `steer`, with no task running |
-| `busy` | `set` with `model` or `effort`, `open`, `reset`, `compact` or `setup` while a task runs |
+| `busy` | `set` with `model` or `effort`, `open`, `reset`, `compact`, `setup` or `remove_provider` while a task runs |
 | `bad value for "<field>"` | `save_settings` with a value that the settings file does not take |
 | `not approved: ...` | `approve_hooks` or `approve_mcp` for something that has changed since it was listed, or is not there |
 | `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |

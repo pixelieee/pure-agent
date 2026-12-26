@@ -1,0 +1,141 @@
+// Forgetting a provider: config/remove-provider.ts through the `remove_provider` request of `pure --rpc`.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, test } from "node:test";
+import { api, client, tmp, toolThenDone } from "./cli-harness.mjs";
+
+const KEY = "typed-secret-0123456789";
+const URL_X = "https://x.example/v1";
+const own = (more = {}) => ({ api: "chat", baseURL: URL_X, keyEnv: "X_API_KEY", model: "m1", ...more });
+
+/** pure --rpc on a machine without credentials but those in these files and in `env`. */
+async function start({ config, credentials, env = {} }) {
+  const home = tmp();
+  const put = (name, value) => value && fs.writeFileSync(path.join(home, name), JSON.stringify(value));
+  put("config.json", config);
+  put("credentials.json", credentials);
+  const none = { ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_BASE_URL: "", ANTHROPIC_CONFIG_DIR: home, ANTHROPIC_PROFILE: "" };
+  const c = await client(["-C", tmp()], { PURE_HOME: home, ...none, ...env });
+  const read = (name) => (fs.existsSync(path.join(home, name)) ? JSON.parse(fs.readFileSync(path.join(home, name), "utf8")) : undefined);
+  const remove = (name) => c.ask({ type: "remove_provider", name });
+  const inUse = ({ state }) => [state.provider, state.model];
+  const configured = async () => Object.fromEntries((await c.ask({ type: "providers" })).providers.map((p) => [p.name, p.configured]));
+  return { c, home, read, remove, inUse, configured };
+}
+
+describe("--rpc: removing a provider", () => {
+  test("one of the user's own, in use: entry, key and default go, and none is left", async () => {
+    const { c, read, remove, inUse } = await start({
+      config: { provider: "x", model: "m1", effort: "low", providers: { x: own() } },
+      credentials: { X_API_KEY: KEY, OTHER_API_KEY: "other" },
+    });
+    assert.equal(c.ready.provider, "x");
+    const reply = await remove("x");
+    assert.deepEqual([reply.type, reply.name, reply.kept, inUse(reply)], ["provider_removed", "x", [], [null, null]]);
+    assert.deepEqual([read("config.json"), read("credentials.json")], [{ effort: "low" }, { OTHER_API_KEY: "other" }]);
+    assert.equal((await c.ask({ type: "prompt", content: "hi" })).message, "no provider is set up");
+    assert.equal((await remove("x")).message, "there is no provider x");
+    // The name and its variable are free again.
+    const again = await c.ask({ type: "setup", provider: "x", api: "chat", baseURL: URL_X, key: "new-secret-1", model: "m2", save: true });
+    assert.deepEqual([again.provider, again.model], ["x", "m2"]);
+    await c.close();
+    assert.deepEqual(read("credentials.json"), { OTHER_API_KEY: "other", X_API_KEY: "new-secret-1" });
+    assert.doesNotMatch(c.output(), new RegExp(`${KEY}|new-secret`));
+  });
+
+  test("one that is not in use: the one in use stays", async () => {
+    const { c, read, remove, inUse } = await start({
+      config: { provider: "y", model: "m3", providers: { x: own(), y: own({ keyEnv: "Y_API_KEY" }) } },
+      credentials: { X_API_KEY: KEY, Y_API_KEY: "y-key" },
+    });
+    assert.deepEqual(inUse(await remove("x")), ["y", "m3"]);
+    await c.close();
+    assert.deepEqual(read("config.json"), { provider: "y", model: "m3", providers: { y: own({ keyEnv: "Y_API_KEY" }) } });
+    assert.deepEqual(read("credentials.json"), { Y_API_KEY: "y-key" });
+  });
+
+  test("a key that another provider uses stays, and is named", async () => {
+    const { c, read, remove, configured } = await start({
+      config: { providers: { x: own(), y: own() } },
+      credentials: { X_API_KEY: KEY },
+    });
+    assert.deepEqual((await remove("x")).kept, [{ name: "X_API_KEY", reason: "shared" }]);
+    assert.equal((await configured()).y, true);
+    await c.close();
+    assert.deepEqual(read("credentials.json"), { X_API_KEY: KEY });
+  });
+
+  test("the key of openai is not taken from a provider that uses it too", async () => {
+    const config = { providers: { x: own({ keyEnv: "OPENAI_API_KEY" }) } };
+    const { c, read, remove } = await start({ config, credentials: { OPENAI_API_KEY: KEY } });
+    assert.equal((await remove("openai")).message, "the key of openai is also that of x: remove it first");
+    assert.deepEqual([read("config.json"), read("credentials.json")], [config, { OPENAI_API_KEY: KEY }]);
+    await remove("x");
+    assert.deepEqual((await remove("openai")).kept, []);
+    await c.close();
+    assert.deepEqual(read("credentials.json"), {});
+  });
+
+  test("openai: its address goes with its key, and the next one is what a start would pick", async () => {
+    const { c, read, remove, inUse, configured } = await start({
+      config: { provider: "openai", model: "gpt-x" },
+      credentials: { OPENAI_API_KEY: KEY, OPENAI_BASE_URL: URL_X },
+      env: { ANTHROPIC_API_KEY: "from-the-shell" },
+    });
+    assert.equal(c.ready.provider, "openai");
+    const reply = await remove("openai");
+    assert.equal(inUse(reply)[0], "anthropic");
+    assert.equal((await configured()).openai, false);
+    await c.close();
+    assert.deepEqual([read("config.json"), read("credentials.json")], [{}, {}]);
+  });
+
+  test("what the environment sets stays and is named, and a key typed over it is forgotten", async () => {
+    const { c, remove, inUse, configured } = await start({ env: { OPENAI_API_KEY: "from-the-shell" } });
+    await c.ask({ type: "setup", provider: "openai", key: KEY, baseURL: URL_X, model: "gpt-x", save: false });
+    const reply = await remove("openai");
+    assert.deepEqual(reply.kept, [{ name: "OPENAI_API_KEY", reason: "environment" }]);
+    assert.deepEqual(inUse(reply), ["openai", "gpt-x"], "still usable with the environment's key");
+    const { providers } = await c.ask({ type: "providers" });
+    assert.deepEqual(providers[0], { name: "openai", configured: true, baseURLSet: false }, "the typed address is gone");
+    assert.equal((await configured()).anthropic, false);
+    await c.close();
+  });
+
+  test("anthropic: the saved key goes; a token of the environment is named", async () => {
+    const saved = { ANTHROPIC_API_KEY: KEY };
+    const first = await start({ credentials: saved });
+    assert.equal(first.c.ready.provider, "anthropic");
+    const reply = await first.remove("anthropic");
+    assert.deepEqual([reply.kept, first.inUse(reply)], [[], [null, null]]);
+    await first.c.close();
+    assert.deepEqual(first.read("credentials.json"), {});
+
+    const second = await start({ credentials: saved, env: { ANTHROPIC_AUTH_TOKEN: "token" } });
+    const left = await second.remove("anthropic");
+    assert.deepEqual([left.kept, left.state.provider], [[{ name: "ANTHROPIC_AUTH_TOKEN", reason: "environment" }], "anthropic"]);
+    await second.c.close();
+  });
+
+  test("a settings file that cannot be changed: an error, and the key is still there", async () => {
+    const config = { providers: { x: own() } };
+    const { c, home, read, remove, configured } = await start({ config, credentials: { X_API_KEY: KEY } });
+    fs.writeFileSync(path.join(home, "credentials.json"), "{ broken");
+    assert.match((await remove("x")).message, /does not hold a JSON object/);
+    assert.equal((await configured()).x, true);
+    assert.deepEqual(read("config.json"), config);
+    await c.close();
+  });
+
+  test("not while a task runs", async () => {
+    api.reply = toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } });
+    const c = await client(["-C", tmp()]);
+    c.send({ type: "prompt", content: "go" });
+    await c.event("approval_request");
+    assert.equal((await c.ask({ type: "remove_provider", name: "anthropic" })).message, "busy");
+    c.send({ type: "approve", id: "t1", allow: false });
+    await c.event("done");
+    await c.close();
+  });
+});

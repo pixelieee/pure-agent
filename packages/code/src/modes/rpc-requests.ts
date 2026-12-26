@@ -20,7 +20,7 @@ import { SAFE_MODES } from "./permission-mode.js";
 import { contentOf } from "./rpc-content.js";
 import { EXTENSION_REQUESTS } from "./rpc-extensions.js";
 import { optional, required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
-import { PROVIDER_REQUESTS } from "./rpc-providers.js";
+import { providerRequests } from "./rpc-providers.js";
 import { SETTINGS_REQUESTS } from "./rpc-settings.js";
 
 /** The "model" of a line, if it has one. */
@@ -133,7 +133,7 @@ const workerLine = (swarm: Swarm, name: string) => ({ type: "worker", ...swarm.l
 const REQUESTS: Record<string, RpcRequest> = {
   ...SETTINGS_REQUESTS,
   ...EXTENSION_REQUESTS,
-  ...PROVIDER_REQUESTS,
+  ...providerRequests(stateOf),
   state: { run: stateOf },
 
   // For this process only: the user's settings keep their defaults. A mode decides about the calls that wait for an answer
