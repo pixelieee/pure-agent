@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Added
 
+- `restyle(line, breakLine)`: breaks a styled line with a function for plain text, such as `wordWrap`.
+- The slash menu takes command names with a colon, such as `/skill:deploy`.
 - `exact`: text that the user decides about, with every character in sight.
 - `alwaysOf`: what "always" covers for a call that asks, or undefined when only a one-time yes is possible.
 - `commandRules`, `rulesAllow`: the "always" rules for shell commands, one for each command of a bash chain, with other

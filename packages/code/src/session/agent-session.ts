@@ -19,10 +19,14 @@ import {
   type TextBlock,
 } from "@pure-agent/ai";
 import {
+  addUsage,
   Agent,
   coreTools,
+  emptyUsage,
   skillText,
+  spentBy,
   toJSONL,
+  usageOf,
   type AgentOptions,
   type CompactionRecord,
   type Content,
@@ -32,7 +36,9 @@ import {
   type Run,
   type Skill,
   type Tool,
+  type Usage,
 } from "@pure-agent/core";
+import { closestOf } from "../common/closest.js";
 import { replaceFile } from "../common/replace-file.js";
 import { cacheKey, readModelCache, writeModelCache, type ModelEntry } from "./model-cache.js";
 import { cutNotice, settled } from "./saved-log.js";
@@ -43,6 +49,9 @@ import { type MakeSwarm, SwarmMode } from "./swarm-mode.js";
 
 /** A provider's answer about its models: its list, or the cached one when it gave none. */
 type Answer = { list: ModelEntry[]; failed?: boolean };
+
+/** All input tokens, those read from and written to the prompt cache included. */
+const inputOf = (u: Usage): number => u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens;
 
 export interface AgentSessionOptions {
   /** What every agent of the session is made with: system prompt, tools, executor or cwd, gate, limits. */
@@ -99,7 +108,8 @@ export class AgentSession {
   private readonly swarmMode?: SwarmMode;
   private readonly worker: boolean;
   private readonly base: AgentSessionOptions["agent"];
-  private readonly env: Env;
+  /** The session's keys and base URLs; /provider adds to them. */
+  readonly env: Env;
   private readonly modelCache?: string;
   private readonly sessionOnly = new Set<string>();
   /** The user's own providers; /provider adds to them. */
@@ -314,8 +324,15 @@ export class AgentSession {
     const first = blocks.find((b) => b.type === "text" && !isNotice(b)) as TextBlock | undefined;
     const m = first && /^\/skill:(\S+)\s*([\s\S]*)$/.exec(first.text.trim());
     if (!m) return content;
-    const skill = this.agent.skills.find((s) => s.name === m[1]) as (Skill & { userInvocable?: boolean }) | undefined;
-    if (!skill) throw new Error(`no skill named ${m[1]} · /skills lists them`);
+    const skills: readonly (Skill & { userInvocable?: boolean })[] = this.agent.skills;
+    const skill = skills.find((s) => s.name === m[1]);
+    if (!skill) {
+      const near = closestOf(
+        m[1]!,
+        skills.filter((s) => s.userInvocable !== false).map((s) => s.name),
+      );
+      throw new Error(`no skill named ${m[1]} · ${near ? `did you mean /skill:${near}?` : "/skills lists them"}`);
+    }
     if (skill.userInvocable === false) throw new Error(`the skill ${m[1]} is for the model only`);
     return [...blocks, { type: "text", text: skillText(skill, m[2]) }];
   }
@@ -466,20 +483,19 @@ export class AgentSession {
    * writes), and the size of the last request, which is how full the context is.
    */
   stats(): { tasks: number; turns: number; input: number; output: number; cacheRead: number; context: number } {
-    const n = { tasks: 0, turns: 0, input: 0, output: 0, cacheRead: 0, context: 0 };
+    const spent = emptyUsage();
+    const n = { tasks: 0, turns: 0, context: 0 };
     for (const e of this.agent.log) {
-      if (e.type === "done") n.tasks++;
+      spentBy(e, spent);
+      if (e.type === "done") {
+        n.tasks++;
+        for (const child of e.children ?? []) addUsage(child.usage, spent);
+      }
       if (e.type !== "model_response") continue;
-      const u = e.message.usage;
-      const read = u.cache_read_input_tokens ?? 0;
-      const input = u.input_tokens + read + (u.cache_creation_input_tokens ?? 0);
       n.turns++;
-      n.input += input;
-      n.output += u.output_tokens;
-      n.cacheRead += read;
-      n.context = input + u.output_tokens;
+      n.context = inputOf(usageOf(e.message)) + e.message.usage.output_tokens;
     }
-    return n;
+    return { ...n, input: inputOf(spent), output: spent.outputTokens, cacheRead: spent.cacheReadTokens };
   }
 
   /** Keep model and effort changes in memory while the session has temporary provider settings. */
@@ -577,8 +593,8 @@ export class AgentSession {
     return createProvider(this.providerName, this.env, this.providers) ?? this.agent.provider;
   }
 
-  /** What the lists say about the current model, once they are in. */
-  modelInfo(): ModelEntry | undefined {
-    return this.known.find((m) => m.provider === this.providerName && m.id === this.agent.model);
+  /** What the lists say about a model, the current one by default, once they are in. */
+  modelInfo(provider = this.providerName, id = this.agent.model): ModelEntry | undefined {
+    return this.known.find((m) => m.provider === provider && m.id === id);
   }
 }

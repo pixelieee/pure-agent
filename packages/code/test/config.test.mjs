@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
+import { inRepo } from "../dist/common/repo-root.js";
 import { loadConfig, readConfig, readConfigs, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -66,13 +67,29 @@ describe("config files", () => {
       }
   });
 
-  test("a project's skill directories are added to the user's, before them", () => {
+  test("a project's skill directories are added to the user's, after them", () => {
     const [home, cwd] = [tmp(), tmp()];
     write(userConfigFile(home), { skills: { paths: ["~/mine", "both"] } });
     write(path.join(cwd, ".pure", "config.json"), { skills: { paths: ["theirs", "both"] } });
-    assert.deepEqual(loadConfig(home, cwd).skills, { paths: ["theirs", "both", "~/mine"] });
+    assert.deepEqual(loadConfig(home, cwd).skills, { paths: ["~/mine", "both", "theirs"] });
     write(path.join(cwd, ".pure", "config.json"), { skills: {} });
     assert.deepEqual(loadConfig(home, cwd).skills, { paths: ["~/mine", "both"] });
+  });
+
+  test("a project's skill directories are those of its repository", () => {
+    const [home, root] = [tmp(), tmp()];
+    fs.mkdirSync(path.join(root, ".git"));
+    const cwd = path.join(root, "pkg");
+    const good = ["skills", "./a/../b", "../shared", "..", path.join(root, "abs"), "..names/x"];
+    const bad = ["../..", "../../x", "~", "~/x", tmp(), "//host/share", "\\\\host\\share", "/\\host/share", path.parse(root).root];
+    write(userConfigFile(home), { skills: { paths: ["~/mine", "//host/mine"] } });
+    write(path.join(cwd, ".pure", "config.json"), { skills: { paths: [...good, ...bad] } });
+    const warnings = [];
+    assert.deepEqual(loadConfig(home, cwd, (w) => warnings.push(w)).skills.paths, ["~/mine", "//host/mine", ...good]);
+    assert.equal(warnings.length, bad.length);
+    assert.match(warnings[0], /"skills\.paths" can only name directories of the repository: "\.\.\/\.\." is ignored$/);
+    assert.equal(inRepo(cwd, "../shared", path.join(root, "me")), false, "a repository that holds the home directory");
+    assert.equal(inRepo(cwd, "a", path.join(root, "me")), true);
   });
 
   test("the shell is read from the user file only", () => {
@@ -86,6 +103,30 @@ describe("config files", () => {
     write(userConfigFile(home), { shell: " " });
     assert.equal(loadConfig(home, tmp(), (w) => warnings.push(w)).shell, undefined);
     assert.match(warnings.at(-1), /bad value for "shell"/);
+  });
+
+  test("the agents' models are read from the user file only", () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const agents = { explore: { model: "openai/small", effort: "low" }, general: {} };
+    write(userConfigFile(home), { agents });
+    write(path.join(cwd, ".pure", "config.json"), { agents: { explore: { model: "openai/big" } } });
+    const warnings = [];
+    assert.deepEqual(loadConfig(home, cwd, (w) => warnings.push(w)).agents, agents);
+    assert.match(warnings.join("\n"), /"agents" is only read from/);
+    write(userConfigFile(home), { agents: [] });
+    assert.equal(loadConfig(home, tmp(), (w) => warnings.push(w)).agents, undefined);
+    assert.match(warnings.at(-1), /bad value for "agents", ignored/);
+  });
+
+  test("a bad entry in the agents setting is left out, and the others count", () => {
+    const home = tmp();
+    const scout = { model: "openai/small" };
+    for (const bad of ["openai/small", { model: 1 }, { tools: "read" }, { model: "a b" }]) {
+      write(userConfigFile(home), { agents: { explore: bad, scout } });
+      const warnings = [];
+      assert.deepEqual(loadConfig(home, tmp(), (w) => warnings.push(w)).agents, { scout }, JSON.stringify(bad));
+      assert.match(warnings.join("\n"), /^.*: bad value for "agents\.explore", ignored$/);
+    }
   });
 
   test("providers are checked, and read from the user file only", () => {
@@ -106,9 +147,32 @@ describe("config files", () => {
     ]) {
       write(userConfigFile(home), { providers: bad });
       const w = [];
-      assert.equal(readConfig(userConfigFile(home), (m) => w.push(m)).providers, undefined, JSON.stringify(bad));
-      assert.match(w.join(""), /bad value for "providers"/);
+      assert.deepEqual(readConfig(userConfigFile(home), (m) => w.push(m)).providers, {}, JSON.stringify(bad));
+      assert.match(
+        w.join(""),
+        /: providers\.\w+: (the name of a built-in|unknown field "apiKey"|bad value for "(api|baseURL)"|it needs "baseURL").*, ignored$/,
+      );
+      assert.doesNotMatch(w.join(""), /sk-|x\.test/);
+      write(userConfigFile(home), { providers: { ...bad, ...good } });
+      assert.deepEqual(readConfig(userConfigFile(home)).providers, good, "the others stay");
+      assert.deepEqual(Object.keys(readConfig(userConfigFile(home)).notes.badProviders), Object.keys(bad));
     }
+  });
+
+  test("a project whose provider is not the saved one is named, and says nothing about the user's own providers", () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const file = path.join(cwd, ".pure", "config.json");
+    const load = (mine, theirs) => {
+      write(userConfigFile(home), mine);
+      write(file, theirs);
+      const warnings = [];
+      return { notes: loadConfig(home, cwd, (m) => warnings.push(m)).notes, warnings };
+    };
+    const other = load({ provider: "openai" }, { provider: "anthropic" });
+    assert.deepEqual(other, { notes: { providerFile: file }, warnings: [`${file}: its provider "anthropic" comes before yours, "openai"`] });
+    assert.deepEqual(load({ provider: "openai" }, { provider: "openai" }).warnings, []);
+    assert.deepEqual(load({ provider: "openai" }, { model: "m" }), { notes: undefined, warnings: [] });
+    assert.equal(load({}, { providers: { corp: {} } }).notes, undefined);
   });
 
   test("saving merges into the user file and keeps it private", () => {

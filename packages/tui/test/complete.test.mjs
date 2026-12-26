@@ -118,6 +118,40 @@ describe("tui slash menu", () => {
     assert.ok(!menu.open);
   });
 
+  test("a name may have a colon: the part after it narrows too, and a path opens no menu", () => {
+    const commands = [
+      { name: "skills", description: "list them" },
+      { name: "skill:Deploy", description: "Not this one" },
+      { name: "skill:deploy", description: "Ship it" },
+      { name: "skill:großes.ding", description: "Other" },
+    ];
+    const editor = new Editor({ ...look });
+    const menu = new Completer(editor, { look, commands: () => commands });
+    const type = (text) => {
+      editor.setText(text);
+      menu.update();
+      return menu.open
+        ? menu
+            .render(80)
+            .map(stripAnsi)
+            .filter((l) => l.includes("/"))
+            .map(
+              (l) =>
+                l
+                  .trim()
+                  .replace(/^❯ /, "")
+                  .split(/\s{2,}/)[0],
+            )
+        : null;
+    };
+    assert.deepEqual(type("/sk").sort(), ["/skill:Deploy", "/skill:deploy", "/skill:großes.ding", "/skills"]);
+    assert.deepEqual(type("/skill:").sort(), ["/skill:Deploy", "/skill:deploy", "/skill:großes.ding"]);
+    assert.deepEqual(type("/skill:deploy"), ["/skill:deploy", "/skill:Deploy"]);
+    menu.handle({ kind: "key", name: "tab", ctrl: false, alt: false, shift: false });
+    assert.equal(editor.text, "/skill:deploy ");
+    assert.deepEqual([type("/src/a"), type("/skill:a/b"), type("/skill:deploy now")], [null, null, null]);
+  });
+
   test("Esc closes until the text changes; not offered mid-sentence or in shell mode", () => {
     const { feed, menu, editor } = setup();
     feed("/m");
