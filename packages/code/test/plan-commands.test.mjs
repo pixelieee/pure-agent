@@ -216,13 +216,15 @@ describe("staysInside()", () => {
   test("a link whose target goes up behind a name is not followed", (t) => {
     const cwd = project(t);
     t.mock.method(fs, "lstatSync", (p) => ({ isSymbolicLink: () => p === path.join(cwd, "l"), isFile: () => false, isDirectory: () => true }));
-    for (const [target, stays] of [
+    let target;
+    t.mock.method(fs, "readlinkSync", () => target); // once: of several, one would stay after the test
+    for (const [leads, stays] of [
       ["near/../src", false],
       ["./near/x/../../src", false],
       ["./src", true],
       ["src/deep", true],
     ]) {
-      t.mock.method(fs, "readlinkSync", () => target);
+      target = leads;
       assert.equal(staysInside(cwd, "l/b.txt"), stays, target);
     }
   });
