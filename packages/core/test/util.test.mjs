@@ -11,7 +11,7 @@ test("a comma in a glob: alternatives in braces, else part of a name or between 
   assert.deepEqual(matching("a.*,ab.*", names), ["a.png", "ab.txt"]);
   assert.deepEqual(matching("*.{txt,png}", names), names);
   assert.deepEqual(matching("{a,{b,c}}.{png,txt}", names), ["a.png", "b.txt"]);
-  assert.deepEqual(matching("{a,b}*,b.txt", names), ["a,b.txt", "src/a,b.txt"]);
+  assert.deepEqual(matching("{a,x},b.txt", names), ["a,b.txt", "b.txt", "src/a,b.txt"]);
 });
 
 test("a brace without its partner is a brace", () => {
