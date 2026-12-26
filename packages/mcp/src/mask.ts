@@ -9,6 +9,8 @@ import { isSecretName } from "./env.js";
 const LETTERS = /^[A-Za-z]+$/;
 /** What stands before a value: `NAME=`, `X-Key: `, `/key:`. */
 const SEPARATOR = /[=:]\s*/;
+/** The word before a login, in a header; it is no key. */
+const SCHEME = /^(?:basic|bearer|digest|negotiate|token|api-?key)[=:]?$/i;
 const escaped = (s: string) => s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 /** `change(s)`, or `s` as it is when that can't be done to it. */
 const tried = (change: (s: string) => string, s: string) => {
@@ -45,23 +47,23 @@ function valuesOf(c: McpServerConfig, cwd: string): Map<string, string> {
   /** A value whole, its words, and what follows a name in them: `NAME=key`, `X-Key: key`, `Bearer key`, JSON. */
   const addText = (mark: string, text: string, least: number, secret: boolean) => {
     for (const word of new Set([text, ...text.split(/[\s"'`,;{}[\]()<>]+/)])) {
+      if (word !== text && SCHEME.test(word)) continue;
       let rest = word;
       let named = secret;
       for (let depth = 0; depth < 4 && rest; depth++) {
         if (/^[a-z][a-z\d+.-]*:\/\//i.test(rest) && URL.canParse(rest)) addUrl(mark, new URL(rest));
         // A plain word, such as "serve" or "production", is a key only where a name says so.
-        if (named || (!(LETTERS.test(rest) && rest.length < 16) && !onDisk(rest, cwd))) add(mark, rest, rest === text || named ? least : 8);
+        if (named || (!(LETTERS.test(rest) && rest.length < 16) && !onDisk(rest, cwd))) add(mark, rest, named ? 4 : rest === text ? least : 8);
         const at = SEPARATOR.exec(rest);
         if (!at || onDisk(rest, cwd)) break;
         named ||= isSecretName(rest.slice(0, at.index));
         rest = rest.slice(at.index + at[0].length);
+        // `Authorization: Bearer key`
+        if (named) for (const part of rest.split(/\s+/)) if (!SCHEME.test(part)) add(mark, part, 4);
       }
     }
   };
-  for (const [name, v] of Object.entries(c.headers ?? {})) {
-    add(`headers.${name}`, v, 4);
-    for (const word of v.split(/\s+/)) add(`headers.${name}`, word, 8); // "Bearer …"
-  }
+  for (const [name, v] of Object.entries(c.headers ?? {})) addText(`headers.${name}`, v, 4, true);
   for (const [name, v] of Object.entries(c.env ?? {})) addText(`env.${name}`, v, isSecretName(name) ? 4 : 8, isSecretName(name));
   for (const [i, arg] of (c.args ?? []).entries()) {
     const before = c.args![i - 1] ?? "";
@@ -80,8 +82,9 @@ export function maskOf(config: McpServerConfig, cwd = process.cwd()): (text: str
   const values = valuesOf(config, cwd);
   if (!values.size) return (text) => text;
   const longest = [...values.keys()].sort((a, b) => b.length - a.length);
-  // A plain word is no part of a longer one: an argument "serve" stays out of "server".
-  const any = new RegExp(longest.map((v) => (LETTERS.test(v) ? `(?<![A-Za-z])${v}(?![A-Za-z])` : escaped(v))).join("|"), "g");
+  // A plain word is no part of a longer one, nor a number: an argument "serve" stays out of "server", 3000 out of 30000.
+  const pattern = (v: string) =>
+    LETTERS.test(v) && v.length < 16 ? `(?<![A-Za-z])${v}(?![A-Za-z])` : /^\d+$/.test(v) ? `(?<!\\d)${v}(?!\\d)` : escaped(v);
   return (text, cut = false) => {
     let rest = text;
     let mark = "";
@@ -91,6 +94,12 @@ export function maskOf(config: McpServerConfig, cwd = process.cwd()): (text: str
         while (from < v.length && !text.startsWith(v.slice(from))) from++;
         if (v.length - from > text.length - rest.length) [rest, mark] = [text.slice(v.length - from), values.get(v)!];
       }
-    return mark + rest.replace(any, (v) => values.get(v)!);
+    const found = longest.filter((v) => rest.includes(v));
+    if (!found.length) return mark + rest;
+    try {
+      return mark + rest.replace(new RegExp(found.map(pattern).join("|"), "g"), (v) => values.get(v)!);
+    } catch {
+      return "(not shown: it repeats too much of the declaration to take the values out)"; // a pattern has a largest size
+    }
   };
 }
