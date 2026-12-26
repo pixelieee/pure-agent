@@ -30,7 +30,7 @@ import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
 import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
 import { loadSkills } from "./config/skills.js";
 import { agentModel } from "./session/agent-model.js";
-import { agentTool, BUILTIN_AGENTS, loadAgents, type AgentDef } from "./session/agents.js";
+import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } from "./session/agents.js";
 import { safe } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistTool } from "./session/checklist.js";
@@ -266,8 +266,10 @@ if (skills.diagnostics.length)
   );
 
 // Sub-agents: the agent tool, unless --tools chose the tools or the preset is core. Built-ins, then .agents/agents/*.md files.
-const agentFiles = periphery && !opt.worker ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
-for (const d of agentFiles.diagnostics) warn(d);
+const withFiles = periphery && !opt.worker;
+const agentFiles = withFiles ? loadAgents({ cwd: projectDir, home: pureHome() }) : { agents: [], diagnostics: [] };
+const { agents, diagnostics: agentSettings } = withSettings([...BUILTIN_AGENTS, ...agentFiles.agents], config.agents);
+for (const d of [...agentFiles.diagnostics, ...(withFiles ? agentSettings : [])]) warn(d);
 /** The model of an agent that has its own. */
 const ownModel = (def: AgentDef) =>
   agentModel(def, session, { anthropic: () => credentials !== null || !!env.ANTHROPIC_API_KEY, compaction: config.compaction });
@@ -312,7 +314,7 @@ let session: AgentSession;
 /** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model unless their role has its own. */
 const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
   // Workers do whole tasks: `general` first, so it is the default.
-  const roles = [...BUILTIN_AGENTS.filter((a) => a.name === "general"), ...BUILTIN_AGENTS.filter((a) => a.name !== "general"), ...agentFiles.agents];
+  const roles = [...agents.filter((a) => a.name === "general"), ...agents.filter((a) => a.name !== "general")];
   const swarm = new Swarm({
     dir,
     roles,
@@ -363,7 +365,7 @@ try {
               ? []
               : [
                   agentTool(
-                    [...BUILTIN_AGENTS, ...agentFiles.agents],
+                    agents,
                     () => session.agent,
                     () => system ?? defaultSystemPrompt(session.agent.executor),
                     ownModel,
