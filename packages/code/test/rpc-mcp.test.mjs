@@ -55,6 +55,17 @@ describe("--rpc reload_mcp", () => {
     await c.close();
   });
 
+  test("a server that a reload starts does not show the value of a variable in its error", async () => {
+    const { cwd, env, mine } = place();
+    const c = await client(["-C", cwd], { ...env, FX_WORD: "opensesame" });
+    declare(mine, { fx: { command: process.execPath, args: ["-e", "console.error('no ' + process.argv[1]); process.exit(1)", "${FX_WORD}"] } });
+    await c.ask({ type: "reload_mcp" });
+    const { error } = await c.until(isState("fx", "failed"));
+    assert.match(error, /no </);
+    assert.doesNotMatch(error, /opensesame/);
+    await c.close();
+  });
+
   test('an "always" for a tool does not go over to the server that takes the place of its own', async () => {
     const { cwd, env, mine } = place();
     declare(mine, { fx: server });

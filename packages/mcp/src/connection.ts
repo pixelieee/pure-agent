@@ -91,6 +91,8 @@ async function shut({ client, transport }: Session): Promise<void> {
 
 export interface ConnectionOptions {
   scope: McpScope;
+  /** Values of the declaration to keep out of errors, by the names to put in their place. */
+  secrets?: Record<string, string>;
   cwd?: string;
   client: { name: string; version: string };
   /** Called when the state or the tool list changes. */
@@ -129,7 +131,7 @@ export class Connection {
 
   /** Takes the declaration's own values, which may be keys, out of a text. Made at the first error: most servers have none. */
   private mask(text: string, cut?: boolean): string {
-    this.masker ??= maskOf(this.config, this.config.cwd ?? this.opts.cwd);
+    this.masker ??= maskOf(this.config, this.config.cwd ?? this.opts.cwd, this.opts.secrets);
     return this.masker(text, cut);
   }
 

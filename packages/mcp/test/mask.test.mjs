@@ -19,6 +19,13 @@ describe("maskOf()", () => {
     assert.equal(maskOf({ command: "npx" })("npx: not found"), "npx: not found");
   });
 
+  test("a value from elsewhere is taken out by its name, also a short one, in part of a word, or in base64", () => {
+    const secrets = { TOKEN: "ab12", FLAG: "on", DIR: process.cwd() };
+    const mask = maskOf({ command: "x", args: ["--key=ab12", process.cwd()] }, undefined, secrets);
+    const basic = Buffer.from("ab12").toString("base64");
+    assert.equal(mask(`xab12y ${basic} on --key=ab12 in ${process.cwd()}`), `x<TOKEN>y <TOKEN> on <args[0]> in ${process.cwd()}`);
+  });
+
   test("a text whose start is cut off in the middle of a value", () => {
     const mask = maskOf({ command: "x", args: ["key-1234567890"] });
     assert.equal(mask("4567890 failed: key-1234567890", true), "<args[0]> failed: <args[0]>");
