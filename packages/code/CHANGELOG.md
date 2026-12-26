@@ -57,6 +57,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- With `--trust-project-mcp`, a swarm's workers start the project's servers that the lead trusts, no longer whatever `.mcp.json`
+  has when they start.
 - An MCP server over HTTP that has restarted goes on working: pure opens a new session when the old one is refused. One that
   can't be reached is shown as disconnected, and the next call connects again.
 - An MCP server that does not start is named with the reason when pure starts, in the transcript or on stderr, and the model

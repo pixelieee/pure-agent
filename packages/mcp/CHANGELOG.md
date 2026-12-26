@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/mcp` are recorded here. The format follows
 
 ### Added
 
+- `McpHub.serves(tool)`: whether a tool still is one of the server that is declared now, after `replace()`.
 - `McpHub.replace(servers, scopes?)`: go by other declarations while the hub is in use. `toolPrefix(server)`: what the names of a
   server's tools start with.
 - `McpHub.unavailable()`: the servers that have failed or still connect, with the reason, for the answer of `tool_search`.

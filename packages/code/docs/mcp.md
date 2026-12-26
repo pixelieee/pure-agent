@@ -56,8 +56,9 @@ pure reads the files when it starts. `/mcp reload`, or [`reload_mcp`](json-and-r
 - One that is gone, turned off or declared otherwise is closed; if it is declared otherwise, it starts again.
 - One that is declared as before goes on, also when it has failed: `/mcp reconnect` tries that one again.
 - A project's server that was edited waits for approval again, also with `--trust-project-mcp`: that is for what was there at
-  the start.
-- When you said "Yes, always" to a tool of a server that is closed, that no longer counts, and a call that waits is refused.
+  the start. The workers of a [swarm](subagents.md#swarm-mode) go by the same: what waits for approval here does not run there.
+- When you said "Yes, always" to a tool of a server that is closed, that no longer counts, and a call that waits, for you or for a hook, is refused.
+- A swarm's worker that is at work keeps the servers that it started with until its task ends.
 
 The model is told before its next turn which tools came and went. If the conversation had no MCP servers before, it gets them
 with the next task. A `direct` server that starts now is served as deferred.

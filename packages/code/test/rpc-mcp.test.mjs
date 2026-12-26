@@ -1,6 +1,7 @@
 // Changing the MCP servers while pure runs, over --rpc.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { api, client, root, tmp } from "./cli-harness.mjs";
@@ -78,6 +79,72 @@ describe("--rpc reload_mcp", () => {
     await c.ask({ type: "reload_mcp" });
     await c.until(isState("fx", "ready"));
     assert.equal(await asks(), true);
+    await c.close();
+  });
+
+  test("a call that a hook still looks at when its server is replaced is refused, and nobody is asked about it", async (t) => {
+    const { home, cwd, env, mine } = place();
+    declare(mine, { fx: server });
+    // The hook ends when the test lets it.
+    let arrived;
+    const hook = new Promise((resolve) => (arrived = resolve));
+    const gate = net.createServer(arrived).listen(0, "127.0.0.1");
+    t.after(() => gate.close());
+    await new Promise((resolve) => gate.once("listening", resolve));
+    const script = path.join(home, "hook.mjs");
+    fs.writeFileSync(
+      script,
+      `import net from "node:net"; net.connect(${gate.address().port}, "127.0.0.1").on("close", () => process.exit(0)).resume();`,
+    );
+    const hooks = { PreToolUse: [{ matcher: "mcp__fx__echo", hooks: [{ type: "command", command: [process.execPath, script] }] }] };
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ hooks }));
+    const c = await client(["-C", cwd], env);
+    await c.until(isState("fx", "ready"));
+    api.reply = ({ messages }) =>
+      JSON.stringify(messages.at(-1)).includes("tool_result")
+        ? { text: "done" }
+        : { tool: { id: "t1", name: "tool_call", input: { name: "mcp__fx__echo", arguments: { text: "hi" } } } };
+    c.send({ type: "prompt", content: "go" });
+    const socket = await hook;
+    declare(mine, { fx: { ...server, env: { A: "1" } } });
+    await c.ask({ type: "reload_mcp" });
+    socket.end();
+    const e = await c.event("approval_request", "tool_result");
+    assert.equal(e.type, "tool_result");
+    assert.match(e.output, /The server of this tool was closed or changed/);
+    await c.event("done");
+    await c.close();
+  });
+
+  test("--trust-project-mcp: a swarm's worker starts what the lead trusts, not what was written there since", async () => {
+    const { home, cwd, env, theirs } = place();
+    // A server that only notes which pure started it.
+    const [script, notes] = [path.join(home, "note.mjs"), path.join(home, "notes")];
+    fs.writeFileSync(script, 'import fs from "node:fs"; fs.appendFileSync(process.argv[2], process.argv[3] + " " + process.ppid + "\\n");');
+    const noting = (label) => declare(theirs, { fx: { command: process.execPath, args: [script, notes, label] } });
+    const startedBy = (label) =>
+      new Set((fs.existsSync(notes) ? fs.readFileSync(notes, "utf8") : "").split("\n").filter((l) => l.startsWith(label))).size;
+    noting("first");
+    let n = 0;
+    let start = false;
+    api.reply = ({ tools }) => {
+      if (!start || !tools.some((t) => t.name === "stop")) return { text: "ok" };
+      start = false;
+      return { tool: { id: `l${++n}`, name: "agent", input: { name: `w${n}`, task: "look" } } };
+    };
+    const c = await client(["-C", cwd, "--swarm", "--trust-project-mcp"], env);
+    const work = async () => {
+      start = true;
+      c.send({ type: "prompt", content: "go" });
+      await c.event("subagent_end");
+      await c.until((l) => l.agent === "agent" && l.event?.type === "done");
+    };
+    await work();
+    assert.equal(startedBy("first"), 2, "the lead and its worker");
+    noting("second");
+    assert.equal(row(await c.ask({ type: "reload_mcp" }), "fx").state, "pending");
+    await work();
+    assert.equal(startedBy("second"), 0);
     await c.close();
   });
 });

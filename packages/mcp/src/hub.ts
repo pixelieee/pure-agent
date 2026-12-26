@@ -66,6 +66,8 @@ export class McpHub implements DeferredTools {
   /** The tools given out by directTools(), with the server each was taken from. */
   private readonly declared = new Map<string, Connection>();
   private toolMap = new Map<string, McpTool>();
+  /** The server that each tool given out reaches. */
+  private readonly reaches = new WeakMap<object, Connection>();
   private dirty = true;
   private started?: Promise<void>;
 
@@ -176,8 +178,19 @@ export class McpHub implements DeferredTools {
       this.declared.set(t.name, from);
       // A server in its place may be another program, with another `autoApprove`: its tools are served as deferred.
       const now = () => (this.servers.get(t.server) === from && this.get(t.name)) || unavailable(t);
-      return { ...t, run: (input, ctx) => now().run(input, ctx) };
+      const tool: McpTool = { ...t, run: (input, ctx) => now().run(input, ctx) };
+      this.reaches.set(tool, from);
+      return tool;
     });
+  }
+
+  /**
+   * Whether a tool that this hub gave out still is one of the server declared now under its server's name. After replace() the
+   * same tool name may stand for another program, so what is decided about the name is not for this tool. True for any other tool.
+   */
+  serves(tool: object): boolean {
+    const from = this.reaches.get(tool);
+    return !from || this.servers.get(from.name) === from;
   }
 
   status(): McpServerStatus[] {
@@ -250,7 +263,7 @@ export class McpHub implements DeferredTools {
     const auto = s.config.autoApprove ?? "none";
     const permission: Permission = auto === "all" || (auto === "readOnly" && annotations?.readOnlyHint === true) ? "read" : "exec";
     const spill: Spill | undefined = this.opts.spill && ((text) => this.opts.spill!(text, { server: s.name, tool: t.name }));
-    return {
+    const tool: McpTool = {
       name,
       server: s.name,
       tool: t.name,
@@ -261,6 +274,8 @@ export class McpHub implements DeferredTools {
       ...(annotations ? { annotations } : {}),
       run: async (input: Record<string, unknown>, ctx: ToolContext) => toOutput(await s.call(t.name, input ?? {}, ctx.signal), spill),
     };
+    this.reaches.set(tool, s);
+    return tool;
   }
 }
 

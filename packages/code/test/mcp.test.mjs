@@ -97,7 +97,7 @@ describe("MCP declarations", () => {
     write(path.join(repo, ".mcp.json"), { fx: { command: "a", args: ["--more"] } });
     set = mcpSet(loadMcp({ home, projectDir: sub }), { projectDir: sub, approvals });
     assert.equal(set.status(set.defs[0]), "pending");
-    set = mcpSet(loadMcp({ home, projectDir: sub }), { projectDir: sub, approvals, trustProject: true });
+    set = mcpSet(loadMcp({ home, projectDir: sub }), { projectDir: sub, approvals, trust: true });
     assert.equal(set.status(set.defs[0]), "starts");
   });
 });
@@ -128,7 +128,7 @@ describe("McpSet.replace", () => {
     write(file, { a: { command: "a" }, b: { command: "b" } });
     const load = () => loadMcp({ home, projectDir: repo });
     const approvals = new HookApprovals(path.join(home, "a.json"));
-    const trusting = mcpSet(load(), { projectDir: repo, approvals, trustProject: true });
+    const trusting = mcpSet(load(), { projectDir: repo, approvals, trust: true });
     const set = mcpSet(load(), { projectDir: repo, approvals });
     set.shown = set.defs.map((d) => d.hash);
     set.approve([set.defs[0].hash]);
@@ -165,7 +165,7 @@ describe("where a project's server runs", () => {
     const set = mcpSet(loadMcp({ home, projectDir: sub }), {
       projectDir: sub,
       approvals: new HookApprovals(path.join(home, "a.json")),
-      trustProject: true,
+      trust: true,
     });
     const { servers, scopes } = hubServers(set);
     const hub = new McpHub(servers, { scopes, cwd: sub });

@@ -460,8 +460,11 @@ describe("McpHub.replace", () => {
     const hub = hubOf({ fx: server({ exposure: "direct", autoApprove: "all" }) });
     await hub.start();
     const [echo] = hub.directTools();
+    const deferred = hub.get(echo.name);
     assert.equal(echo.permission, "read");
+    assert.deepEqual([hub.serves(echo), hub.serves(deferred), hub.serves({ name: echo.name })], [true, true, true]);
     await hub.replace({ fx: server({ exposure: "direct" }) }).done;
+    assert.deepEqual([hub.serves(echo), hub.serves(deferred), hub.serves(hub.get(echo.name))], [false, false, true]);
     await assert.rejects(echo.run({ text: "x" }, ctx()), /no longer available/);
     assert.equal(hub.list()[0].name, echo.name, "served as deferred");
     assert.equal(hub.get(echo.name).permission, "exec");

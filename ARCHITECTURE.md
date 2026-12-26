@@ -73,6 +73,7 @@ packages/code/src/
 │                     notice), read-text.ts (without a byte order mark), json-problem.ts (where a text stops
 │                     being JSON)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
+│                     worker-trust.ts (what a swarm's workers run without a saved approval),
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
 │                     hooks.ts, hook-scripts.ts (the files a hook names), mcp.ts, skills.ts, paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
