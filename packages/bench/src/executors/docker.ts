@@ -46,6 +46,7 @@ export function docker(
         reject(new ToolError("not UTF-8 text (binary, UTF-16, or another encoding such as Latin-1 or GBK). Use the shell to inspect or convert it."));
       }
     });
+    child.stdin.on("error", () => {}); // docker ended without reading its input: its exit code says why
     child.stdin.end(opts.input ?? "");
   });
 }

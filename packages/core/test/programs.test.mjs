@@ -45,15 +45,6 @@ describe("findProgram", () => {
     assert.equal(win("npx", ["C:\\one\\npx"]), undefined);
   });
 
-  test("Windows: its own directories are searched last", () => {
-    const env = { SystemRoot: "C:\\Win", Path: "C:\\one" };
-    assert.equal(win("taskkill", ["C:\\Win\\System32\\taskkill.exe"], { env }), "C:\\Win\\System32\\taskkill.exe");
-    assert.equal(
-      win("powershell.exe", ["C:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "C:\\one\\powershell.exe"], { env }),
-      "C:\\one\\powershell.exe",
-    );
-  });
-
   test("a path starts from cwd; resolveProgram() leaves one that leads nowhere as it is", () => {
     assert.equal(win("./tool", ["C:\\work\\tool.exe"]), "C:\\work\\tool.exe");
     assert.equal(win("sub\\tool.cmd", ["C:\\work\\sub\\tool.cmd"]), "C:\\work\\sub\\tool.cmd");

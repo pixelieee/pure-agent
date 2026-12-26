@@ -72,12 +72,10 @@ function splitWinPath(raw: string): string[] {
 /** Fully qualified Windows path (drive letter or UNC); rejects relative and drive-root-relative ("\foo") paths. */
 const isFullWinPath = (p: string) => /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(p);
 
-/** The absolute directories of PATH, in order; empty and relative entries are left out. Windows' own come last. */
+/** The absolute directories of PATH, in order; empty and relative entries are left out. */
 function searchDirs(env: Record<string, string | undefined>, win: boolean): string[] {
-  if (!win) return (env.PATH ?? "/usr/local/bin:/usr/bin:/bin").split(":").filter((d) => d.startsWith("/"));
-  const system = envVar(env, "SystemRoot") ?? envVar(env, "windir");
-  const own = system ? [path.win32.join(system, "System32"), path.win32.join(system, "System32", "WindowsPowerShell", "v1.0")] : [];
-  return [...splitWinPath(envVar(env, "PATH") ?? ""), ...own].filter(isFullWinPath);
+  if (win) return splitWinPath(envVar(env, "PATH") ?? "").filter(isFullWinPath);
+  return (env.PATH ?? "/usr/local/bin:/usr/bin:/bin").split(":").filter((d) => d.startsWith("/"));
 }
 
 /** Whether `command` says where the program is, instead of only naming it. */
