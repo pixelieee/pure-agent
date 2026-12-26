@@ -105,6 +105,7 @@ describe("/review", () => {
     const cwd = path.join(dir, "part");
     const mark = path.join(dir, "fetched");
     try {
+      fs.writeFileSync(path.join(from, "a.txt"), "one\nthree\n");
       git(from, "add", ".");
       git(from, "commit", "-q", "-m", "second");
       git(from, "config", "uploadpack.allowFilter", "true");
