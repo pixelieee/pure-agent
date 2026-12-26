@@ -16,7 +16,7 @@ import {
   type Usage,
 } from "@pure-agent/core";
 import { quoted } from "../common/quoted.js";
-import type { AgentDef } from "./agents.js";
+import { sameAgent, type AgentDef } from "./agents.js";
 import { readLog } from "./saved-log.js";
 import { earlierWorkers, finished } from "./swarm-earlier.js";
 import { ChangedFiles, cantGoOn, workerReport } from "./swarm-report.js";
@@ -47,8 +47,10 @@ export type SwarmGate = (
 export interface SwarmOptions {
   /** Where the workers' logs are kept; made when the first worker starts. */
   dir: string;
-  /** What a worker can be; the first is the default. */
-  roles: readonly AgentDef[];
+  /** What a new worker can be, as the lead was told; the first is the default. Asked at each start. */
+  offered(): readonly AgentDef[];
+  /** The roles as they are now: a worker starts each of its tasks with its own role as it is then. */
+  roles(): readonly AgentDef[];
   /** The process for a worker's task: `file` is its session log, `prompt` a file with its role's text. */
   launch(role: AgentDef, file: string, prompt?: string): Omit<WorkerStart, "task" | "onEvent">;
   gate: SwarmGate;
@@ -73,9 +75,11 @@ export interface WorkerInfo {
 }
 
 /** Kept beside each log, so a later session on the same conversation can go on with the worker. */
-type Saved = Omit<WorkerInfo, "doing">;
+type Saved = Omit<WorkerInfo, "doing"> & Pick<Worker, "roleFile">;
 
 interface Worker extends WorkerInfo {
+  /** The file of its role; undefined for a built-in one. Another agent can get the role's name. */
+  roleFile?: string;
   failures: number;
   /** Stands before the ids of its calls here: two workers', and two tasks', can be the same. */
   prefix: string;
@@ -195,8 +199,9 @@ export class Swarm implements Background {
   start(name: string, task: string, role: string | undefined, ctx: ToolContext): string {
     if (!NAME.test(name)) throw new ToolError("A worker's name is lowercase letters, digits, - and _, at most 32 characters.");
     if (this.workers.has(name)) throw new ToolError(`There is a worker ${name} already. Use send for a follow-up, or another name.`);
-    const def = role === undefined ? this.o.roles[0]! : this.o.roles.find((r) => r.name === role);
-    if (!def) throw new ToolError(`No role named ${role}. Roles: ${this.o.roles.map((r) => r.name).join(", ")}`);
+    const roles = this.o.offered();
+    const def = role === undefined ? roles[0]! : roles.find((r) => r.name === role);
+    if (!def) throw new ToolError(`No role named ${role}. Roles: ${roles.map((r) => r.name).join(", ")}`);
     if (!task.trim()) throw new ToolError("The task is empty: say what the worker is to do.");
     // Its record is damaged or missing: a new worker must not go on with that conversation.
     if (fs.existsSync(this.file(name, "jsonl"))) throw new ToolError(`An earlier worker was named ${name}. Use another name.`);
@@ -205,6 +210,7 @@ export class Swarm implements Background {
     const w: Worker = {
       name,
       role: def.name,
+      roleFile: def.file,
       state: "done",
       tasks: 0,
       turns: 0,
@@ -326,8 +332,14 @@ export class Swarm implements Background {
   }
 
   private run(w: Worker, task: string): void {
-    const role = this.o.roles.find((r) => r.name === w.role);
-    if (!role) throw new ToolError(`${w.name}'s role ${w.role} is gone. Start another worker.`);
+    const roles = this.o.roles();
+    const role = roles.find((r) => sameAgent(r, { name: w.role, file: w.roleFile }));
+    if (!role) {
+      const named = roles.find((r) => r.name === w.role);
+      // Before the file was saved with a worker, only its name was: whose role that is can't be told any more.
+      const how = !named ? "is gone" : named.file && !w.roleFile ? "was saved by an earlier version of pure, without its file" : "is another one now";
+      throw new ToolError(`${w.name}'s role ${w.role} ${how}. Start another worker.`);
+    }
     fs.mkdirSync(this.o.dir, { recursive: true, mode: 0o700 });
     let prompt: string | undefined;
     if (role.prompt) fs.writeFileSync((prompt = this.file(w.name, "prompt.md")), role.prompt, { mode: 0o600 });
@@ -449,9 +461,10 @@ export class Swarm implements Background {
   // ---------- on disk ----------
 
   private save(w: Worker): void {
-    const { name, role, state, tasks, turns, usage } = w;
+    const { name, role, roleFile, state, tasks, turns, usage } = w;
     try {
-      fs.writeFileSync(this.file(name, "json"), `${JSON.stringify({ name, role, state, tasks, turns, usage } satisfies Saved)}\n`, { mode: 0o600 });
+      const saved: Saved = { name, role, roleFile, state, tasks, turns, usage };
+      fs.writeFileSync(this.file(name, "json"), `${JSON.stringify(saved)}\n`, { mode: 0o600 });
     } catch {
       // Its log is what matters; without this file only a later session does not know the worker.
     }
@@ -492,6 +505,7 @@ export class Swarm implements Background {
         this.workers.set(s.name, {
           name: s.name,
           role: String(s.role),
+          ...(typeof s.roleFile === "string" ? { roleFile: s.roleFile } : {}),
           state,
           tasks: Number(s.tasks) || 0,
           turns: Number(s.turns) || 0,
