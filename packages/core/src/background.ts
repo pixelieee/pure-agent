@@ -1,5 +1,7 @@
 // Work that goes on outside a run's own turns (AgentOptions.background): workers in other processes, a long build.
 // The run takes in its reports before each model turn, and does not end while some of it is still going.
+import { checkNotice } from "./notice.js";
+import type { Runtime } from "./runtime.js";
 import type { RunResult } from "./types.js";
 
 /** What came in from background work since it was last asked for. */
@@ -28,4 +30,59 @@ export interface Background {
    * must know in a report.
    */
   stop(): Promise<void>;
+}
+
+/** How long a run that ends waits for its background work to stop. */
+const BACKGROUND_STOP_MS = 10_000;
+
+/** The model ended its turn: wait for a report, a steer, or the time `until`. False: there is nothing to go on with. */
+export async function waitForBackground(rt: Runtime, until?: number): Promise<boolean> {
+  const background = rt.background();
+  if (!background) return false;
+  const woken = new AbortController();
+  rt.wake = () => woken.abort();
+  // One more millisecond: a timer may fire just before the clock says so.
+  const timer = until === undefined ? undefined : setTimeout(rt.wake, Math.max(0, until - Date.now()) + 1);
+  const signal = AbortSignal.any([rt.signal, woken.signal]);
+  // An interrupt or a steer goes on at once, also when wait() is slow to notice.
+  const left = new Promise<boolean>((resolve) => {
+    if (signal.aborted) resolve(false);
+    else signal.addEventListener("abort", () => resolve(false), { once: true });
+  });
+  try {
+    const more = await Promise.race([background.wait(signal), left]);
+    return !rt.signal.aborted && (more || woken.signal.aborted);
+  } catch (err) {
+    if (rt.signal.aborted) return false;
+    if (woken.signal.aborted) return true; // it rejected because it was woken, as many APIs do
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    rt.wake = undefined;
+  }
+}
+
+/**
+ * The run is ending: stop its background work, count what it reports, and log the report: the model sees it in
+ * the next run, also when that is in a resumed conversation.
+ * The run has its outcome by now, so nothing here may change it: not an error, nor work that does not stop.
+ */
+export async function stopBackground(rt: Runtime): Promise<void> {
+  const background = rt.background();
+  if (!background) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, BACKGROUND_STOP_MS);
+  });
+  try {
+    await Promise.race([background.stop(), late]).catch(() => {});
+    const report = background.take();
+    if (!report) return;
+    rt.childRuns.push(...(report.children ?? []));
+    rt.record({ type: "notice", ...checkNotice(report) });
+  } catch {
+    // A report that is no notice (blank, say) has nothing for the model.
+  } finally {
+    clearTimeout(timer);
+  }
 }

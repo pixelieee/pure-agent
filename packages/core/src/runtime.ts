@@ -1,5 +1,7 @@
 // One run (or one compact() call) while it goes on: what its parts share. The agent makes it, the loop and the tools
 // use it, and inputs from outside (a steer, an approval, an answer) find what waits for them here.
+import { checkAnswer } from "./ask.js";
+import type { Background } from "./background.js";
 import type { CallIds, UsedCallIds } from "./call-ids.js";
 import type { DispatchOptions, HookInput, HookOutcome } from "./hooks.js";
 import type { Nesting } from "./sub-agent.js";
@@ -23,6 +25,8 @@ interface RunSetup extends Nesting {
   record(event: LogEvent): void;
   /** Run the hooks for an event, or in a replay apply what they did then. The caller records the outcome. */
   fire(input: Omit<HookInput, "agent" | "cwd">, opts: DispatchOptions): Promise<HookOutcome>;
+  /** The background work this run answers for: the top level's, and none in a replay. */
+  background(): Background | undefined;
 }
 
 /** The state of a run. */
@@ -45,4 +49,19 @@ export interface Runtime extends RunSetup {
 /** A run that nothing has come into yet. */
 export function newRuntime(setup: RunSetup): Runtime {
   return { ...setup, steers: [], approvals: new Map(), questions: new Map(), children: new Set(), childRuns: [], denied: [] };
+}
+
+/** Hand an input to what waits for it: the next turn, a question, an approval, or else the sub-agents. */
+export function deliver(input: Input, rt: Runtime): void {
+  if (input.type === "steer") {
+    rt.steers.push(input.content);
+    rt.wake?.();
+  } else if (input.type === "answer" && rt.questions.has(input.id)) {
+    const q = rt.questions.get(input.id)!;
+    q.resolve(checkAnswer(input, q.count));
+  }
+  // Only a literal `true` approves: inputs can come from JSON, where "false" is truthy.
+  else if (input.type === "approve" && rt.approvals.has(input.id))
+    rt.approvals.get(input.id)!({ allow: input.allow === true, ...(typeof input.reason === "string" ? { reason: input.reason } : {}) });
+  else for (const child of rt.children) child(input); // approval for a nested agent
 }

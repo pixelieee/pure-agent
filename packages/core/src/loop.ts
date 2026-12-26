@@ -1,0 +1,276 @@
+// The loop of a run: sample a model turn, run its tool calls, log everything, repeat until the model is done or a limit is
+// reached. Inputs (steer / approve / interrupt) are applied at turn boundaries.
+import { ContextOverflowError, isContextOverflow, type ToolUseBlock } from "@pure-agent/ai";
+import { stopBackground, waitForBackground } from "./background.js";
+import type { CompactionRecord } from "./compaction.js";
+import type { CompactionRun, Compactor } from "./compactor.js";
+import { HOOK_LIMITS, type HookRecord } from "./hooks.js";
+import type { AgentOptions } from "./options.js";
+import type { Replay } from "./replay.js";
+import { pause, TurnRetries } from "./retry.js";
+import type { Runtime } from "./runtime.js";
+import type { ToolRunner } from "./tool-runner.js";
+import type { Content, LogEvent, ModelMessage, RunResult, StopReason, Usage } from "./types.js";
+import { emptyUsage, usageOf } from "./usage.js";
+
+/** The tool a run with `output` ends with. */
+export const STRUCTURED_OUTPUT = "structured_output";
+
+/** "90 seconds", "30 minutes", "2 hours". */
+function spell(ms: number): string {
+  const [n, unit] = ms % 3_600_000 === 0 ? [ms / 3_600_000, "hour"] : ms % 60_000 === 0 ? [ms / 60_000, "minute"] : [Math.round(ms / 1000), "second"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+/** The error that ends a run when a request still does not fit after compacting: the API's words, then why. */
+function tooLong(err: ContextOverflowError, why: string): ContextOverflowError {
+  const said = err.message.startsWith(`${err.provider}: `) ? err.message.slice(err.provider.length + 2) : err.message;
+  return new ContextOverflowError(err.provider, `${said} (${why})`, { status: err.status, code: err.code, tokens: err.tokens, limit: err.limit });
+}
+
+/** What the agent keeps for the loop from one run to the next. */
+export interface LoopState {
+  /** Whether SessionStart has fired (and SessionEnd is due). */
+  started: boolean;
+  /** Whether the log came from an earlier session. */
+  resumed: boolean;
+  /** The structured_output input the tool accepted in this run. */
+  accepted?: { value: unknown };
+}
+
+/** What the loop uses of its agent. */
+export interface LoopHost {
+  /** Read when used, like every other option. */
+  readonly options: Pick<AgentOptions, "compaction" | "limitNotices" | "maxTurns" | "output" | "stopHookCap" | "timeout">;
+  readonly log: readonly LogEvent[];
+  readonly state: LoopState;
+  /** The recorded log that stands in for the model, files, tools and hooks, if the agent replays one. */
+  readonly replay?: Replay;
+  readonly compactor: Compactor;
+  readonly toolRunner: ToolRunner;
+  /** At the start of a run: log the instruction files on the first, what changed in them on a later one. */
+  loadInstructions(rt: Runtime): Promise<void> | undefined;
+  /** Before each model turn: log what the model has to be told (deferred tools, background reports, notices). */
+  logNews(rt: Runtime): void;
+  /** One model turn. */
+  sample(rt: Runtime, toolChoice?: "none"): Promise<ModelMessage>;
+  /** What the compactor needs of a run. */
+  compactionRun(rt: Runtime): CompactionRun;
+  /** In a replay, apply a compaction recorded at this point, with the events around it. */
+  replayCompaction(rt: Runtime): CompactionRecord | undefined;
+}
+
+/** Runs one agent's tasks, one at a time. */
+export class Loop {
+  constructor(private readonly host: LoopHost) {}
+
+  /** Run a task to its end. Rejects when the run fails; the caller logs that. */
+  async run(input: Content, rt: Runtime): Promise<RunResult> {
+    const { state } = this.host;
+    const usage = emptyUsage();
+    const add = (u: Usage) => {
+      for (const k of Object.keys(usage) as (keyof Usage)[]) usage[k] += u[k];
+    };
+    let result = "";
+    let turns = 0;
+    /** AgentOptions.output: the accepted value, invalid answers so far, and whether a text turn was reminded. */
+    const output = this.host.options.output;
+    let structured: { value: unknown } | undefined;
+    let invalidOutputs = 0;
+    let nudged = false;
+    let retries = new TurnRetries();
+    /** This model turn was already compacted for an overflow; a second one fails the run. */
+    let overflowed = false;
+    /** The last response hit the context window: compact before the next request. */
+    let compactNext = false;
+    const compacting = this.host.compactionRun(rt);
+    this.host.replayCompaction(rt);
+    const finish = async (stop: StopReason): Promise<RunResult> => {
+      const stopReason = stop === "interrupted" && rt.timedOut ? "timeout" : stop;
+      await stopBackground(rt);
+      const total = { ...usage };
+      for (const c of rt.childRuns) for (const k of Object.keys(total) as (keyof Usage)[]) total[k] += c.usage[k];
+      const r: RunResult = {
+        result,
+        stopReason,
+        turns,
+        usage: total,
+        ...(structured ? { structured: structured.value } : {}),
+        ...(rt.denied.length ? { denied: [...rt.denied] } : {}),
+        ...(rt.childRuns.length ? { children: [...rt.childRuns] } : {}),
+      };
+      rt.record({ type: "done", ...r });
+      return r.denied ? { ...r, denied: r.denied.map((d) => ({ ...d, id: rt.ids.of(d.id) })) } : r;
+    };
+
+    // Session and prompt hooks: the top-level agent only. A refused prompt never reaches the model or the log.
+    const prelude: HookRecord[] = [];
+    if (!rt.nested) {
+      if (!state.started) {
+        const source = state.resumed ? "resume" : "startup";
+        prelude.push(...(await rt.fire({ event: "SessionStart", source }, { id: "session" })).records);
+        // Interrupted before any of them gave context: the next run starts the session, and they all run again.
+        state.started = !rt.signal.aborted || prelude.some((r) => r.context !== undefined);
+      }
+      const id = `prompt:${this.host.log.filter((e) => e.type === "user").length}`;
+      const submit = await rt.fire({ event: "UserPromptSubmit", prompt: input }, { id });
+      prelude.push(...submit.records);
+      if (submit.block || rt.signal.aborted) {
+        for (const r of prelude) rt.record(r);
+        return finish(rt.signal.aborted ? "interrupted" : "blocked");
+      }
+    }
+    rt.record({ type: "user", content: input });
+    await this.host.loadInstructions(rt);
+    for (const r of prelude) rt.record(r);
+    let stopBlocks = 0;
+    const maxTurns = this.host.options.maxTurns ?? 100;
+    const timeout = this.host.replay ? undefined : this.host.options.timeout;
+    const started = Date.now();
+    const limits = this.host.options.limitNotices === true && !rt.nested;
+    if (limits) {
+      const time = timeout === undefined ? "" : ` and ${spell(timeout)}`;
+      const content = `This task may use up to ${maxTurns} model turns${time}. At the limit you get one last turn without tools, to say what was done and what remains.`;
+      rt.record({ type: "notice", content, source: "limits" });
+    }
+    /** The last turn: no tools, then the run ends for this reason. */
+    let wrapUp: "max_turns" | "timeout" | undefined;
+    /** When the last turn is due for time: waiting for background work ends then. */
+    const lastTurnAt = limits && timeout !== undefined ? started + 0.9 * timeout : undefined;
+    /** The provider refused tool_choice "none" on the last turn: send it without. */
+    let noChoice = false;
+
+    for (;;) {
+      if (rt.signal.aborted) return finish("interrupted");
+      for (const content of rt.steers.splice(0)) rt.record({ type: "user", content, steer: true });
+      if (turns >= (this.host.options.maxTurns ?? 100)) return finish("max_turns");
+      this.host.logNews(rt);
+      this.host.replayCompaction(rt);
+      if (compactNext && this.host.options.compaction !== false && !this.host.replay) {
+        compactNext = false;
+        // Fail open: if this does not help, the next request overflows and recovery tries once more.
+        const out = await this.host.compactor.compact("overflow", compacting);
+        if (typeof out !== "string" && out.usage) add(out.usage);
+        if (rt.signal.aborted) return finish("interrupted");
+      }
+      if (await this.host.compactor.auto(compacting, add)) return finish("interrupted");
+      if (limits && !wrapUp && (turns + 1 >= maxTurns || (lastTurnAt !== undefined && Date.now() >= lastTurnAt))) {
+        wrapUp = turns + 1 >= maxTurns ? "max_turns" : "timeout";
+        const why = wrapUp === "max_turns" ? "the turn limit is reached" : "the time limit is near";
+        const content = `This is the last turn: ${why}, and tools are unavailable. Reply with what was done and what remains.`;
+        rt.record({ type: "notice", content, source: "limits" });
+      }
+      turns++;
+
+      let message: ModelMessage;
+      try {
+        message = await this.host.sample(rt, wrapUp && !noChoice ? "none" : undefined);
+        retries = new TurnRetries();
+        overflowed = false;
+      } catch (err) {
+        if (rt.signal.aborted) return finish("interrupted");
+        // An endpoint that does not take tool_choice "none": the last turn goes without it (the notice still says so).
+        if (wrapUp && !noChoice && (err as { status?: number }).status === 400 && !isContextOverflow(err)) {
+          noChoice = true;
+          turns--;
+          continue;
+        }
+        // Too large for the context window: compact once, then send the turn again.
+        if (isContextOverflow(err) && this.host.options.compaction !== false && !this.host.replay) {
+          if (overflowed) throw tooLong(err, "it still did not fit after compacting the conversation");
+          overflowed = true;
+          const out = await this.host.compactor.compact("overflow", compacting, { overflow: err });
+          if (typeof out !== "string" && out.usage) add(out.usage);
+          if (rt.signal.aborted) return finish("interrupted");
+          if (typeof out === "string") throw tooLong(err, `a PreCompact hook refused to compact: ${out}`);
+          if (!out.ok) throw tooLong(err, `compacting failed: ${out.error}`);
+          turns--;
+          continue;
+        }
+        const wait = retries.next(err);
+        if (wait !== undefined) {
+          rt.record({ type: "retry", reason: err instanceof Error ? err.message : String(err), time: Date.now() });
+          turns--;
+          await pause(wait, rt.signal);
+          if (rt.signal.aborted) return finish("interrupted");
+          continue;
+        }
+        throw err;
+      }
+
+      add(usageOf(message));
+      for (const block of message.content) {
+        const b = block as { type: string; from?: { model?: string }; to?: { model?: string } };
+        if (b.type === "fallback") rt.emit({ type: "fallback", from: b.from?.model ?? "?", to: b.to?.model ?? "?" });
+      }
+
+      rt.record({ type: "model_response", message });
+      if (message.stop_reason === "refusal") return finish("refusal");
+      const text = message.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
+      if (text) result = text;
+      if (message.stop_reason === "pause_turn") continue;
+
+      const calls = message.content.filter((b): b is ToolUseBlock => b.type === "tool_use");
+      if (wrapUp) {
+        // The last turn: a call made anyway is answered, never run, so the log stays whole.
+        const why = wrapUp === "max_turns" ? "the turn limit was reached" : "the time limit was reached";
+        for (const c of calls) rt.record({ type: "tool_result", id: c.id, name: c.name, output: `Not run: ${why}.`, isError: true });
+        return finish(wrapUp);
+      }
+      // With an output schema: the run ends with a valid structured_output call, made on its own.
+      const asked = output ? calls.filter((c) => c.name === STRUCTURED_OUTPUT) : [];
+      let run = calls;
+      if (asked.length && calls.length > 1) {
+        const why = "Call structured_output on its own, in a turn of its own, once the other tools are done.";
+        for (const c of asked) {
+          rt.record({ type: "tool_result", id: c.id, name: c.name, output: why, isError: true });
+          this.host.replay?.dropRejection(c.id, c.name, why);
+        }
+        run = calls.filter((c) => c.name !== STRUCTURED_OUTPUT);
+        invalidOutputs++;
+      }
+      if (output && calls.length === 0 && !rt.steers.length && message.stop_reason !== "max_tokens") {
+        if (await waitForBackground(rt, lastTurnAt)) continue;
+        if (rt.signal.aborted) return finish("interrupted");
+        if (nudged) return finish("output_invalid");
+        nudged = true;
+        rt.record({ type: "notice", content: "Return your answer by calling `structured_output`.", source: "output" });
+        continue;
+      }
+      // Cut off by the output cap or by the context window: the last tool call may be cut too.
+      const cutOff = message.stop_reason === "max_tokens" || message.stop_reason === "model_context_window_exceeded";
+      if (message.stop_reason === "model_context_window_exceeded") compactNext = true;
+      if (calls.length === 0) {
+        if (rt.steers.length && !rt.signal.aborted) continue; // the user added something; keep going
+        if (cutOff) return finish("max_tokens");
+        if (await waitForBackground(rt, lastTurnAt)) continue;
+        if (rt.signal.aborted) return finish("interrupted");
+        const stop = await rt.fire({ event: "Stop", stopHookActive: stopBlocks > 0, lastMessage: text }, { id: message.id });
+        const cap = this.host.options.stopHookCap ?? HOOK_LIMITS.stopBlocks;
+        if (stop.block && stopBlocks >= cap) {
+          // Kept going `cap` times in a row: end anyway, and say so in the log.
+          const why = `Stop hooks kept the run going ${cap} times in a row; it ends here.`;
+          for (const r of stop.records) rt.record(r.block ? { ...r, block: undefined, failed: why } : r);
+          return finish("end_turn");
+        }
+        for (const r of stop.records) rt.record(r);
+        if (rt.signal.aborted) return finish("interrupted");
+        if (!stop.block) return finish("end_turn");
+        stopBlocks++;
+        continue;
+      }
+      // Every call has its result; a hook that asked to stop ends the run here, before the next request.
+      state.accepted = undefined;
+      if (await this.host.toolRunner.run(run, cutOff, rt)) return finish(rt.signal.aborted ? "interrupted" : "blocked");
+      if (asked.length && run === calls) {
+        const res = [...this.host.log].reverse().find((e) => e.type === "tool_result" && e.id === asked[0]!.id);
+        if (res && res.type === "tool_result" && !res.isError) {
+          structured = state.accepted ?? { value: asked[0]!.input };
+          return finish("end_turn");
+        }
+        invalidOutputs++;
+      }
+      if (output && invalidOutputs > (output.retries ?? 2)) return finish("output_invalid");
+    }
+  }
+}
