@@ -44,6 +44,25 @@ describe("saveServer", () => {
     }
   });
 
+  test('variables and other programs\' keys in the file do not stand in the way of a change; "enabled" counts then', () => {
+    const h = home({
+      mcpServers: {
+        a: { url: "${PURE_TEST_NOT_SET}", headers: { Authorization: "k" }, disabled: true, alwaysAllow: [] },
+        b: { command: "x", disabledTools: ["rm"] },
+      },
+    });
+    saveServer(h.dir, "a", { exposure: "direct" });
+    assert.equal(h.read().mcpServers.a.disabled, true);
+    assert.throws(() => saveServer(h.dir, "a", { enabled: null }), /not saved: a: PURE_TEST_NOT_SET is not set/);
+    saveServer(h.dir, "a", { url: "http://${PURE_TEST_NOT_SET:-localhost}/mcp", headers: null, enabled: null });
+    assert.deepEqual(h.read().mcpServers.a, { url: "http://${PURE_TEST_NOT_SET:-localhost}/mcp", alwaysAllow: [], exposure: "direct" });
+
+    assert.throws(() => saveServer(h.dir, "b", { args: ["1"] }), /not saved: b: "disabledTools" is not known here/);
+    assert.throws(() => saveServer(h.dir, "b", { disabledTools: null, autoApprove: ["read"] }), /not saved: b: "autoApprove"/);
+    saveServer(h.dir, "b", { disabledTools: null });
+    assert.deepEqual(h.read().mcpServers.b, { command: "x" });
+  });
+
   test("headers do not go along to another address unless they are given again", () => {
     const h = home({ mcpServers: { a: { url: "https://a.example/mcp", headers: { Authorization: "secret" } } } });
     saveServer(h.dir, "a", { url: "https://a.example/v2" });

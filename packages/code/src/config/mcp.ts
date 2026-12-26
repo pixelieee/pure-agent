@@ -57,6 +57,19 @@ function refused(name: string, entry: unknown, file: string, problems: string[])
   return [{ name, config, declared, scope: "user", file, hash: serverHash(name, config), why: problems.join("; ") }];
 }
 
+/** What is wrong with a declaration in pure's words, with its variables filled in for one of the user's. */
+export function problemsIn(name: string, config: unknown, scope: McpScope, env: Env): string[] {
+  const filled = scope === "user" && isObject(config) ? fillIn(config, env) : { config, problems: [] };
+  // An address that could not be filled in is not looked at any closer.
+  const read = filled.problems.length
+    ? { ...(filled.config as object), ...(isObject(config) && config.url ? { url: "http://unknown" } : {}) }
+    : filled.config;
+  return [
+    ...(isObject(config) && config.enabled !== false ? filled.problems : []),
+    ...checkServer(name, read).map((p) => (p.startsWith(`${name}: `) ? p.slice(name.length + 2) : p)),
+  ];
+}
+
 /** The `mcpServers` of one file; a missing file is none, a broken one is a diagnostic. */
 function readFile(file: string, scope: McpScope, diagnostics: string[], env: Env = {}): McpDef[] {
   let text: string;
@@ -83,13 +96,7 @@ function readFile(file: string, scope: McpScope, diagnostics: string[], env: Env
   for (const [name, entry] of Object.entries(servers)) {
     const say = (problem: string) => void diagnostics.push(`${file}: ${name}: ${problem}`);
     const { config: cfg, problems } = inOurWords(entry, say);
-    const filled = scope === "user" && isObject(cfg) ? fillIn(cfg, env) : { config: cfg, problems: [] };
-    if (isObject(cfg) && cfg.enabled !== false) problems.push(...filled.problems);
-    // An address that could not be filled in is not looked at any closer.
-    const read = filled.problems.length
-      ? { ...(filled.config as object), ...(isObject(cfg) && cfg.url ? { url: "http://unknown" } : {}) }
-      : filled.config;
-    problems.push(...checkServer(name, read).map((p) => (p.startsWith(`${name}: `) ? p.slice(name.length + 2) : p)));
+    problems.push(...problemsIn(name, cfg, scope, env));
     if (problems.length) {
       say(`not started: ${problems.join("; ")}`);
       if (scope === "user") out.push(...refused(name, entry, file, problems));
