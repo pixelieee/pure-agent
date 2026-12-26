@@ -15,6 +15,8 @@ describe("declarations", () => {
     assert.match(checkServer("ok", null).join(), /expected an object/);
     assert.equal(checkServer("x".repeat(33), { command: "c" }).length, 1);
     assert.equal(checkServer("trailing_", { command: "c" }).length, 1);
+    assert.deepEqual(checkServer("env", { command: "c", env: { A_1: "x=y", "ProgramFiles(x86)": "" } }), []);
+    for (const name of ["A=B", "=C:", "A\0B", ""]) assert.match(checkServer("env", { command: "c", env: { [name]: "v" } }).join(), /a name in "env"/);
   });
 
   test("mcpToolName: sanitized; over 64 or taken, cut with a stable hash", () => {
@@ -42,6 +44,11 @@ describe("declarations", () => {
     const project = serverEnv({ NODE_OPTIONS: "--x", path: "/evil", FOO: "1" }, "project", base);
     assert.deepEqual(project.env, { PATH: "/bin", HOME: "/h", LANG: "C", FOO: "1" });
     assert.deepEqual(project.dropped, ["NODE_OPTIONS", "path"]);
+    assert.deepEqual(serverEnv({ "A=B": "1", C: "2" }, "user", {}), { env: { C: "2" }, dropped: ["A=B"] });
+    assert.deepEqual(serverEnv({ SystemRoot: "x", windir: "x", ComSpec: "x" }, "project", {}), {
+      env: {},
+      dropped: ["SystemRoot", "windir", "ComSpec"],
+    });
   });
 });
 

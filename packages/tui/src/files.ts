@@ -5,16 +5,25 @@ import { execFile } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-/** Paths relative to `root`, with `/` separators, at most `max` of them. */
-export async function repoFiles(root: string, max = 20000): Promise<string[]> {
-  const listed = await gitFiles(root).catch(() => null);
+export interface RepoFilesOptions {
+  /** The git program, as an absolute path. Without it the directory is walked, as outside a git work tree. */
+  git?: string;
+  /** At most this many paths. Default 20,000. */
+  max?: number;
+}
+
+/** Paths relative to `root`, with `/` separators. */
+export async function repoFiles(root: string, { git, max = 20000 }: RepoFilesOptions = {}): Promise<string[]> {
+  const listed = git ? await gitFiles(git, root).catch(() => null) : null;
   return listed ? listed.slice(0, max) : walk(root, max);
 }
 
-function gitFiles(root: string): Promise<string[]> {
-  const args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"];
+function gitFiles(git: string, root: string): Promise<string[]> {
+  // Only git itself runs for a list of names: no file monitor that the repository sets up, and no fetching in a partial clone.
+  const args = ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard"];
+  const env = { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none" }; // the second for a git before 2.45
   return new Promise((resolve, reject) =>
-    execFile("git", args, { cwd: root, maxBuffer: 64 << 20, windowsHide: true, timeout: 10_000 }, (err, out) =>
+    execFile(git, args, { cwd: root, env, maxBuffer: 64 << 20, windowsHide: true, timeout: 10_000 }, (err, out) =>
       err ? reject(err) : resolve([...new Set(out.split("\0").filter(Boolean))]),
     ),
   );

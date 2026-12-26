@@ -21,11 +21,12 @@ export const c = {
  */
 export const safe = (s: string) =>
   // C0/C1 controls, plus invisible format characters that reorder or break lines on screen
-  // (bidi overrides and isolates, LRM/RLM, line and paragraph separators), and zero-width or
-  // invisible characters that can make one word look like another (cu<ZWSP>rl vs curl).
-  s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, (ch) => {
-    const code = ch.charCodeAt(0);
+  // (bidi overrides and isolates, LRM/RLM, line and paragraph separators), and characters that show
+  // nothing (cu<ZWSP>rl vs curl), all but the variation selectors that emoji and symbols carry.
+  s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u2800]|(?![\ufe00-\ufe0f])\p{Default_Ignorable_Code_Point}/gu, (ch) => {
+    const code = ch.codePointAt(0)!;
     if (code < 0x20) return "^" + String.fromCharCode(code + 64);
     if (code === 0x7f) return "^?";
+    if (code > 0xffff) return `\\u{${code.toString(16)}}`;
     return code <= 0x9f ? `\\x${code.toString(16)}` : `\\u${code.toString(16).padStart(4, "0")}`;
   });
