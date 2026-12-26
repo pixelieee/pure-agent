@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { aliasMatcher, HookApprovals, hookHash, hookSet, loadHooks, parseHooks } from "../dist/config/hooks.js";
+import { hooks as hooksCommand } from "../dist/commands/hooks.js";
+import { aliasMatcher, HookApprovals, hookHash, hookSet, loadHooks, parseHooks, scriptsOf } from "../dist/config/hooks.js";
 import { loadConfig } from "../dist/config/settings.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { SessionStore } from "../dist/session/store.js";
@@ -100,6 +101,149 @@ describe("approval", () => {
 
     const trusted = hookSet(defs, { home, projectDir: project, approvals, trustProject: true });
     assert.equal(trusted.status(defs[0]), "runs");
+  });
+
+  test("the files a command names are found, however it is written", () => {
+    const repo = tmp();
+    const project = path.join(repo, "app");
+    fs.mkdirSync(path.join(repo, ".git"));
+    for (const f of [
+      "a.sh",
+      "b.sh",
+      "tool.exe",
+      "guard.js",
+      "my dir/c d.sh",
+      ".claude/hooks/guard.sh",
+      "tools/index.mjs",
+      "hooks/mod.py",
+      "..odd.sh",
+    ])
+      write(path.join(project, f), "x");
+    write(path.join(project, "lib", "package.json"), { main: "go" });
+    write(path.join(project, "lib", "go.js"), "x");
+    write(path.join(repo, "shared.sh"), "x");
+    const found = (command) => scriptsOf(command, project).map((f) => path.relative(project, f).replaceAll("\\", "/"));
+    const guard = [".claude/hooks/guard.sh"];
+    for (const [command, files] of [
+      ['"$CLAUDE_PROJECT_DIR"/.claude/hooks/guard.sh', guard],
+      ['"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.sh"', guard],
+      [`\${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/guard.sh`, guard],
+      ["$env:CLAUDE_PROJECT_DIR/.claude/hooks/guard.sh", guard],
+      ["%CLAUDE_PROJECT_DIR%/.claude/hooks/guard.sh", guard],
+      ["$(git rev-parse --show-toplevel)/.claude/hooks/guard.sh", guard],
+      ["cd .claude/hooks && ./guard.sh", guard],
+      ["./a.sh; echo done", ["a.sh"]],
+      ["(./a.sh)", ["a.sh"]],
+      ["./a.sh|cat", ["a.sh"]],
+      ["sh <a.sh", ["a.sh"]],
+      ["& {./a.sh}", ["a.sh"]],
+      ['sh "./a".sh', ["a.sh"]],
+      ["FOO=1 ./a.sh &&./b.sh", ["a.sh", "b.sh"]],
+      [
+        ["sh", "-c", "./a.sh && ./b.sh"],
+        ["a.sh", "b.sh"],
+      ],
+      ["sh my\\ dir/c\\ d.sh", ["my dir/c d.sh"]],
+      [["sh", "my dir/c d.sh"], ["my dir/c d.sh"]],
+      ["node ./guard", ["guard.js"]],
+      [["./tool"], ["tool.exe"]],
+      ["node --require=./guard.js -e 0", ["guard.js"]],
+      ["node -r./guard.js -e 0", ["guard.js"]],
+      ["node tools", ["tools/index.mjs"]],
+      ["node ./lib", ["lib/go.js", "lib/package.json"]],
+      ["python -m hooks.mod", ["hooks/mod.py"]],
+      ["./..odd.sh", ["..odd.sh"]],
+      ["../shared.sh", ["../shared.sh"]],
+      ["npx prettier --check .", []],
+      ["./hooks/*.sh", []],
+      ["npm test", []],
+      ["PATH=./my\\ dir:$PATH 'c d'", ["my dir/c d.sh"]],
+      ["powershell -File:./guard.js", ["guard.js"]],
+      ["node -e \"process.exit('a/b'.split('/').length)\"", []],
+    ])
+      assert.deepEqual(found(command), files, JSON.stringify(command));
+  });
+
+  test("a project's hook that is too long, or names too much, to check is ignored with a warning", () => {
+    const home = tmp();
+    const project = tmp();
+    const words = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
+    for (let i = 0; i < 40; i++) fs.mkdirSync(path.join(project, `d${i}`));
+    const dirs = Array.from({ length: 40 }, (_, i) => `d${i}`).join(" ");
+    const commands = [words(50_000), `${dirs} ${words(1500)}`, "${PWD-".repeat(1600), "echo fine"];
+    const hooks = { Stop: commands.map((command) => ({ hooks: [{ type: "command", command }] })) };
+    write(path.join(project, ".pure", "config.json"), { hooks });
+    const said = [];
+    const defs = loadHooks(home, project, (m) => said.push(m));
+    assert.deepEqual(
+      defs.map((d) => d.command.length),
+      [9600, 9],
+    );
+    assert.match(said.join("\n"), /a Stop hook is ignored: the command is longer than 10000 .*\n.*names too much to check/);
+  });
+
+  test("Windows: the files of a project on a drive that stands for another directory are covered", { skip: process.platform !== "win32" }, (t) => {
+    const project = tmp();
+    write(path.join(project, "a.sh"), "x");
+    const real = fs.realpathSync.native;
+    t.mock.method(fs.realpathSync, "native", (p) => real(/^Q:/i.test(p) ? path.join(project, p.slice(2)) : p));
+    assert.deepEqual(scriptsOf("./a.sh", "Q:\\"), [path.join(project, "a.sh")]);
+  });
+
+  test("Windows: a path on another machine is not looked at", { skip: process.platform !== "win32" }, (t) => {
+    const project = tmp();
+    write(path.join(project, "package.json"), { main: "//host.invalid/share/x" });
+    const asked = [];
+    for (const [on, name] of [
+      [fs.realpathSync, "native"],
+      [fs, "readdirSync"],
+    ]) {
+      const real = on[name];
+      t.mock.method(on, name, (p, ...rest) => (/^[\\/]{2}/.test(p) ? asked.push(p) : real(p, ...rest)));
+    }
+    for (const command of ["\\\\host.invalid\\share\\x.sh", "node . --f=//host.invalid/share/x file:////host.invalid/share/x"])
+      scriptsOf(command, project);
+    assert.deepEqual(asked, []);
+  });
+
+  test("an edit to a script named behind a quoted variable needs approving again, also in a new process", () => {
+    const home = tmp();
+    const project = tmp();
+    const script = path.join(project, ".claude", "hooks", "guard.sh");
+    write(script, "exit 0");
+    write(path.join(project, ".pure", "config.json"), {
+      hooks: { Stop: [{ hooks: [{ type: "command", command: '"$CLAUDE_PROJECT_DIR"/.claude/hooks/guard.sh' }] }] },
+    });
+    const open = () => hookSet(loadHooks(home, project), { home, projectDir: project, approvals: new HookApprovals(path.join(home, "a.json")) });
+    const first = open();
+    assert.equal(first.approvePending(), 1);
+    assert.equal(open().status(first.defs[0]), "runs");
+    write(script, "exit 1");
+    assert.equal(open().status(first.defs[0]), "pending");
+  });
+
+  test("what is approved is each file by itself: text moved from one to another changes it", () => {
+    const project = tmp();
+    const def = { source: "project", file: "f", event: "Stop", command: "node a.js b.js" };
+    write(path.join(project, "a.js"), "one\0b.js\0two");
+    write(path.join(project, "b.js"), "three");
+    const before = hookHash(def, project);
+    write(path.join(project, "a.js"), "one");
+    write(path.join(project, "b.js"), "two\0b.js\0three");
+    assert.notEqual(hookHash(def, project), before);
+  });
+
+  test("/hooks says which files an approval covers, or that it covers none", async () => {
+    const project = tmp();
+    write(path.join(project, "a.sh"), "x");
+    const group = (command, matcher = "") => ({ matcher, hooks: [{ type: "command", command }] });
+    const defs = parseHooks({ PreToolUse: [group("./a.sh"), group("npm test", "a|\x1b]0;x")] }, "project", "p", () => {});
+    const set = hookSet(defs, { home: tmp(), projectDir: project, approvals: new HookApprovals(path.join(tmp(), "a.json")) });
+    const lines = [];
+    await hooksCommand.run({ hooks: set, out: { print: (...l) => lines.push(...l) } }, "");
+    assert.match(lines[2], /approval covers a\.sh$/);
+    assert.match(lines[4], /names no file of the project: a later change to what it runs is not noticed/);
+    assert.doesNotMatch(lines.join(""), /\x1b/);
   });
 
   test("user hooks run; Claude Code hooks are listed and never run", async () => {
