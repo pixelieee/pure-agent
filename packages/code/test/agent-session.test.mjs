@@ -476,6 +476,27 @@ describe("AgentSession", () => {
     assert.deepEqual(notes, [`session ${id} was changed by another pure; this conversation continues as session ${fork.id}`]);
   });
 
+  test("a log that was cut on disk is not taken for one that has our turns: they move to a new session (#257)", async () => {
+    const [home, dir] = [tmp(), tmp()];
+    const store = new SessionStore(home, dir);
+    store.save("bbbbbbbb", [{ type: "user", content: "another" }], "x", 1);
+    const { session } = make({ store });
+    const notes = [];
+    session.notify = (note) => notes.push(note);
+    session.newSession();
+    const { id } = session;
+    await session.agent.run("FIRST");
+    session.save();
+    const first = fs.readFileSync(store.file(id));
+    await session.agent.run("SECOND");
+    session.save();
+    fs.writeFileSync(store.file(id), first); // a sync tool puts an older file back
+    await session.resume(store.find("bbbbbbbb"));
+    const fork = store.list().find((m) => ![id, "bbbbbbbb"].includes(m.id));
+    assert.match(fs.readFileSync(store.file(fork.id), "utf8"), /FIRST[\s\S]*SECOND/);
+    assert.deepEqual(notes, [`session ${id} was changed by another pure; this conversation continues as session ${fork.id}`]);
+  });
+
   test("two sessions resumed at once: the later save moves to a new session and says so once (#113)", async () => {
     const [home, dir] = [tmp(), tmp()];
     const { session: seed } = make({ store: new SessionStore(home, dir) });
