@@ -235,6 +235,39 @@ describe("hooks in a session", () => {
     assert.deepEqual(seen, ["startup", "compact", "resume"]);
   });
 
+  test("a first task interrupted before SessionStart returned leaves it to the next, also after a switch", async () => {
+    for (const running of [false, true])
+      for (const change of ["model", "effort"]) {
+        const label = `${change}, hook ${running ? "running" : "not started"}`;
+        const seen = [];
+        let first;
+        const session = make([
+          {
+            event: "SessionStart",
+            matcher: "startup",
+            run({ source }) {
+              seen.push(source);
+              if (session.agent !== interrupted) return { context: "Repo facts." };
+              first.send({ type: "interrupt" });
+              return new Promise(() => {});
+            },
+          },
+        ]);
+        const interrupted = session.agent;
+        session.newSession();
+        first = session.stream("one");
+        if (!running) first.send({ type: "interrupt" });
+        assert.equal((await first.result).stopReason, "interrupted", label);
+        if (change === "model") session.switchModel("m2");
+        else session.setEffort("low");
+        await session.stream("two").result;
+        assert.match(JSON.stringify(session.agent.history), /Repo facts/, label);
+        session.switchModel("m3");
+        await session.stream("three").result;
+        assert.deepEqual(seen, running ? ["startup", "startup"] : ["startup"], label);
+      }
+  });
+
   test("SessionStart fires once per conversation, even across a model switch; SessionEnd on /new and exit", async () => {
     const seen = [];
     const session = make([

@@ -30,7 +30,6 @@ import {
   type CompactionRecord,
   type Content,
   type Envelope,
-  type Hook,
   type LogEvent,
   type Run,
   type Skill,
@@ -150,11 +149,6 @@ export class AgentSession {
   private known: ModelEntry[] = [];
   /** Each provider's own answer to the last models() call: its list, or the cached one when it gave none. */
   private asked = new Map<string, Promise<ModelEntry[]>>();
-  /**
-   * The agent whose first run fired SessionStart for this conversation. Switching model or effort makes a new
-   * agent for the same conversation. It skips startup and resume but still fires SessionStart on compaction.
-   */
-  private startedBy: Agent | undefined;
   /** AgentSessionOptions.direct, until the first task takes it. */
   private direct?: () => Tool[];
 
@@ -163,7 +157,6 @@ export class AgentSession {
       ...o.agent,
       // The window comes from the model lists, which may arrive after the agent is made: asked for at each request.
       compaction: o.agent.compaction === false ? false : { ...o.agent.compaction, contextWindow: () => this.modelInfo()?.contextWindow },
-      ...(o.agent.hooks ? { hooks: o.agent.hooks.map((h) => this.oncePerConversation(h)) } : {}),
     };
     this.env = o.env;
     this.direct = o.direct;
@@ -194,19 +187,6 @@ export class AgentSession {
   /** True when the provider is Anthropic in compatible mode, where effort is not sent. */
   get effortOff(): boolean {
     return this.compat && this.providerName === "anthropic";
-  }
-
-  private oncePerConversation(hook: Hook): Hook {
-    if (hook.event !== "SessionStart") return hook;
-    return {
-      ...hook,
-      run: (input, signal) => {
-        if (input.source === "compact") return hook.run(input, signal);
-        if (this.startedBy && this.startedBy !== this.agent) return undefined;
-        this.startedBy = this.agent;
-        return hook.run(input, signal);
-      },
-    };
   }
 
   /** Run SessionEnd hooks (at most 1.5 s). Return the save result, or undefined if they added nothing. */
@@ -300,7 +280,6 @@ export class AgentSession {
     this.declareDirect();
     if (!this.swarm && this.hadSwarm()) this.agent.notice(SWARM_OFF, "swarm");
     const run = this.agent.stream(this.worker ? content : this.invokeSkill(content));
-    this.startedBy ??= this.agent; // The first turn counts even if no SessionStart hook matched.
     const { agent } = this;
     return { send: run.send, result: run.result, [Symbol.asyncIterator]: () => this.saving(run, agent) };
   }
@@ -418,7 +397,6 @@ export class AgentSession {
 
   /** The next task starts a new saved session (after /new, or when an interactive session begins). */
   newSession(): void {
-    this.startedBy = undefined;
     if (!this.file) [this.id, this.created] = [newId(), Date.now()];
     this.pendingName = null;
   }
@@ -427,7 +405,6 @@ export class AgentSession {
   async reset(): Promise<void> {
     await this.end("clear");
     this.agent = this.agent.fork(this.withoutSwarm()); // a fresh agent: the skills listing and tool follow the current set
-    this.startedBy = undefined;
     // A saved conversation stays as it was and the new one gets its own id; one that wasn't saved still isn't.
     if (this.id) this.newSession();
   }
@@ -438,7 +415,6 @@ export class AgentSession {
     await this.end("resume");
     this.save();
     this.agent = this.agent.fork({ ...this.withoutSwarm(), log: (this.pendingReplay = log) });
-    this.startedBy = undefined;
     [this.id, this.created] = [meta.id, meta.created];
   }
 

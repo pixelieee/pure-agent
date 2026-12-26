@@ -94,7 +94,8 @@ ends the chain. The others run at the same time.
 
 Once you interrupt a task, no hook starts any more, except `SessionEnd` when the session ends. So a `PostToolUse`
 formatter does not run for a call that was still going when you interrupted. A hook that is already running is stopped,
-with the programs it started.
+with the programs it started. When that leaves `SessionStart` without any context, its hooks run again with your next
+prompt.
 
 ## /hooks
 

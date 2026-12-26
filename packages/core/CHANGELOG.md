@@ -40,9 +40,13 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   its own, and an added line ends as the one before it. Before, a snippet from an LF part was not found, or came back
   with CRLF. `edit` no longer changes line endings: new text sent with CRLF gets the file's, and an edit that would
   change nothing else is an error.
+- An agent from `continueWith()` no longer runs `SessionStart` hooks once the session has started, as it is the same
+  conversation.
 - Once a run is interrupted, no hook starts any more. Before, a hook after a tool call (`PostToolUse`,
   `PostToolUseFailure`) or a compaction still started, was not told of the interrupt, and held the run up until it
   ended or timed out.
+- When a run is interrupted before any `SessionStart` hook gave context, these hooks run again with the next run. Before,
+  the session went on without their context.
 - A command hook that is still running when a run is interrupted is stopped with everything it started also when the
   process exits right after. On Windows the programs it had started could stay behind.
 - `Agent.reset()` also clears the cached context size and the history of automatic compaction. Before, the next
