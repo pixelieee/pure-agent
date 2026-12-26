@@ -117,7 +117,7 @@ function argv(spec: CommandHookSpec): [string, string[]] {
   const shell = spec.shell ?? (IS_WINDOWS ? "powershell" : "sh");
   if (shell === "powershell") return ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", spec.command]];
   if (shell === "cmd") return ["cmd.exe", ["/d", "/s", "/c", spec.command]];
-  return shell === "bash" ? ["bash", bashArgs(spec.command)] : ["/bin/sh", ["-c", spec.command]];
+  return shell === "bash" ? ["bash", bashArgs(spec.command, "bash")] : ["/bin/sh", ["-c", spec.command]];
 }
 
 /** Run a command with JSON on stdin; resolves with its exit code and output, killing it (and its children) on abort. */

@@ -63,7 +63,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   with CRLF. `edit` no longer changes line endings: new text sent with CRLF gets the file's, and an edit that would
   change nothing else is an error.
 - On Windows, a timeout or an interrupt also ends what a script under Git Bash started, such as the server behind
-  `npm run dev`: before, it went on and held its port. The result comes once everything is ended.
+  `npm run dev`: before, it went on and held its port. The result comes once everything is ended, and so does the end of a
+  run whose command hook was stopped.
 - An agent from `continueWith()` no longer runs `SessionStart` hooks once the session has started, as it is the same
   conversation.
 - Once a run is interrupted, no hook starts any more. Before, a hook after a tool call (`PostToolUse`,

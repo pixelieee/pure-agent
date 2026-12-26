@@ -51,10 +51,13 @@ export function findShell(
  * The arguments for bash to run a command. Given one command alone, bash runs it in its own place, and when that is a
  * script, nothing may be left that links the processes below it to the one that pure started: on Windows a stop would
  * then miss them (see windows-tree.ts). So bash gets it as an argument, takes that out of the command's own ones, and has
- * another line after it. The words `eval:` in a syntax error are all that a command could tell this by.
+ * another line after it. A command can tell it by little: `eval:` in a syntax error, the lines of `set -x`, and `$_` at
+ * its start. `shell` is the program that runs it: another one than bash or sh, such as fish, gets the command as it is.
  */
-export const bashArgs = (command: string): string[] =>
-  process.platform === "win32" ? ["-c", 'eval "shift;$1"\n#', "/usr/bin/bash", command] : ["-c", command];
+export const bashArgs = (command: string, shell: string): string[] =>
+  process.platform === "win32" && /^(bash|sh)(\.exe)?$/i.test(path.win32.basename(shell))
+    ? ["-c", 'eval "shift;$1"\n#', "/usr/bin/bash", command]
+    : ["-c", command];
 
 let found: Shell | undefined;
 

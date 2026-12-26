@@ -9,8 +9,10 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { LocalExecutor, commandHook } from "@pure-agent/core";
-import { runStep } from "../dist/process-tree.js";
+import { Agent, LocalExecutor, commandHook } from "@pure-agent/core";
+import { bashArgs } from "../dist/find-shell.js";
+import { runStep, underWay } from "../dist/process-tree.js";
+import { fakeClient } from "../../../test/helpers.mjs";
 
 const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-tree-")));
 const exec = new LocalExecutor(dir);
@@ -78,6 +80,26 @@ test("an interrupt ends a program that the scripts of a hook started", bash, asy
   ctrl.abort();
   await assert.rejects(hook, /stopped/);
   await closed;
+});
+
+test("an interrupted run ends when the programs of its hook have ended", bash, async () => {
+  const connected = once(server, "connection");
+  const hooks = [{ event: "UserPromptSubmit", run: commandHook({ command: alone(), shell: "bash", cwd: dir }) }];
+  const ctrl = new AbortController();
+  const agent = new Agent({ client: fakeClient(() => assert.fail("no request")), tools: [], hooks, system: "s" });
+  const run = agent.run("x", { signal: ctrl.signal });
+  const [socket] = await connected;
+  const closed = new Promise((resolve) => socket.once("close", resolve));
+  ctrl.abort();
+  assert.equal((await run).stopReason, "interrupted");
+  assert.equal(underWay.size, 0, "nothing is left to end");
+  await closed;
+});
+
+test("another shell than bash or sh gets a command as it is", () => {
+  assert.deepEqual(bashArgs("ls", "C:\\tools\\fish.exe"), ["-c", "ls"]);
+  assert.equal(bashArgs("ls", "C:\\Git\\bin\\sh.exe").at(-1), "ls");
+  assert.equal(bashArgs("ls", "C:\\Git\\bin\\bash.exe").length, process.platform === "win32" ? 4 : 2);
 });
 
 test("a helper that can't be started, or hangs, gives an empty answer", async () => {

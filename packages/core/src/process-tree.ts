@@ -101,11 +101,25 @@ async function killWindowsTree(pid: number, steps: Steps): Promise<void> {
   underWay.delete(pid);
 }
 
+/** The calls of killTree() that have not returned. */
+const kills = new Set<Promise<void>>();
+
+/** Resolves when the kills begun so far are done, KILL_MS after the last of them began at the latest. */
+export async function killsDone(): Promise<void> {
+  await Promise.all(kills);
+}
+
 /**
  * Kill a live child of this process and everything it started. Resolves when that is done, or has taken KILL_MS and goes
  * on; never rejects. `fallback` is called when the child could not be killed this way. The child is one given to `track`.
  */
-export async function killTree(pid: number, fallback: () => void): Promise<void> {
+export function killTree(pid: number, fallback: () => void): Promise<void> {
+  const kill = endTree(pid, fallback).finally(() => kills.delete(kill));
+  kills.add(kill);
+  return kill;
+}
+
+async function endTree(pid: number, fallback: () => void): Promise<void> {
   if (!IS_WINDOWS) return killPosixTree(pid, fallback);
   const steps = windowsSteps(pid, fallback);
   if (!steps) return fallback();
