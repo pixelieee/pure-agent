@@ -71,8 +71,8 @@ export function leaveProvider(session: AgentSession, env: Env, name: string, ant
       return undefined; // PURE_PROVIDER still names the one that is gone
     }
   };
-  // openai-compatible is nothing without the address that went with the key.
-  const start = usable(current) && current !== "openai-compatible" ? { provider: current, model: session.model } : next();
+  // openai-compatible also needs an address, which may have gone with the key.
+  const start = usable(current) && (current !== "openai-compatible" || env.OPENAI_BASE_URL) ? { provider: current, model: session.model } : next();
   const to = start?.model && usable(start.provider) ? `${start.provider}/${start.model}` : `anthropic/${DEFAULT_MODEL}`;
   session.switchModel(to, true);
 }

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { removeProvider } from "../dist/config/remove-provider.js";
 import { api, client, tmp, toolThenDone } from "./cli-harness.mjs";
 
 const KEY = "typed-secret-0123456789";
@@ -164,6 +165,14 @@ describe("--rpc: removing a provider", () => {
     await c.close();
   });
 
+  test("openai-compatible stays in use when the environment sets its key and its address", async () => {
+    const env = { OPENAI_API_KEY: "from-the-shell", OPENAI_BASE_URL: URL_X, PURE_PROVIDER: "", PURE_MODEL: "" };
+    const { c, remove, inUse } = await start({ config: { provider: "openai-compatible", model: "m7" }, env });
+    assert.deepEqual([c.ready.provider, c.ready.model], ["openai-compatible", "m7"]);
+    assert.deepEqual(inUse(await remove("openai")), ["openai-compatible", "m7"]);
+    await c.close();
+  });
+
   test("anthropic: the saved key goes; a token of the environment is named", async () => {
     const saved = { ANTHROPIC_API_KEY: KEY };
     const first = await start({ credentials: saved });
@@ -187,6 +196,27 @@ describe("--rpc: removing a provider", () => {
     assert.equal((await configured()).x, true);
     assert.deepEqual(read("config.json"), config);
     await c.close();
+  });
+
+  test("settings that can be read but not written: an error, and the key is back", (t) => {
+    const home = tmp();
+    const providers = { x: own() };
+    const saved = { X_API_KEY: KEY, OTHER_API_KEY: "other" };
+    const at = (name) => path.join(home, name);
+    fs.writeFileSync(at("config.json"), JSON.stringify({ providers }));
+    fs.writeFileSync(at("credentials.json"), JSON.stringify(saved));
+    const access = fs.accessSync;
+    let without;
+    t.mock.method(fs, "accessSync", (file, mode) => {
+      if (path.basename(file) !== "config.json") return access(file, mode);
+      without = JSON.parse(fs.readFileSync(at("credentials.json"), "utf8"));
+      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    });
+    const env = { X_API_KEY: KEY };
+    assert.throws(() => removeProvider("x", { home, shell: {}, env, providers, typed: new Set() }), /EACCES/);
+    assert.deepEqual(without, { OTHER_API_KEY: "other" }, "the key was gone at that moment");
+    assert.deepEqual(JSON.parse(fs.readFileSync(at("credentials.json"), "utf8")), saved);
+    assert.deepEqual([env, providers], [{ X_API_KEY: KEY }, { x: own() }]);
   });
 
   test("not while a task runs", async () => {
