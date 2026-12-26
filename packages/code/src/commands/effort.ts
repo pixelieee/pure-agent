@@ -17,6 +17,6 @@ export const effort: SlashCommand = {
       if (used !== arg) out.print(c.gray(`${session.model} takes ${levels!.join(", ")}: using ${used}`));
       if (!session.hasTemporaryProvider) remember(out, { effort: used });
     }
-    row(out, "effort", session.effort + (session.effortOff ? c.gray(" (not sent in compatible mode)") : ""));
+    row(out, "effort", session.effortUsed + (session.effortOff ? c.gray(" (not sent in compatible mode)") : ""));
   },
 };

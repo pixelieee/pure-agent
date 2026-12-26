@@ -109,7 +109,8 @@ pure --json "summarise README.md" | jq -r 'select(.event.type == "done") | .even
 
 `pure --rpc` starts, prints a `ready` line, and waits for commands, one JSON object per line. Lines end at `\n` only.
 When the client has closed its end of stdout, pure finds out at the next line it writes; it then stops the task, saves
-the session and exits.
+the session and exits. When the client closes stdin, the running task ends first and `SessionEnd` hooks run; a `models`
+reply still on its way then has 3 seconds.
 
 ```json
 {"type":"ready","provider":"openai","model":"gpt-6.3-astra","effort":"high","session":null,"cwd":"/home/me/project","tools":["read","write","edit","shell"]}
@@ -154,27 +155,32 @@ same `req`. The events of a task, and its failure, do not.
 - **`state`.** `title` is the session's name or its first prompt, and `""` before there is one. `stats` counts the
   conversation: tasks, model turns, tokens (`input` includes cache reads and writes), and `context`, the size of the last
   request and its answer. `contextWindow` is `null` while it is not known: it comes from the model lists, which are read
-  for `models`.
+  for `models`. `effort` is the level the next task sends; in Anthropic-compatible mode (`--compat`) it is kept but not
+  sent.
 - **`set`.** Give at least one of the three. It holds for this process only: your settings keep their defaults. When one
   is refused, none changes.
   - `model` is `<provider>/<id>`, or an id of the current provider, from the next task. `effort` too counts from the next
-    task; a level the model does not take becomes the nearest one it does.
+    task; a level the model does not take becomes the nearest one it does, as far as the lists read for `models` say what
+    it takes. The level you gave comes back with a model that takes it.
   - `mode` is a [permission mode](permissions-and-security.md#permission-modes): `ask`, `accept-edits`, `plan` or `auto`. It
     counts from the next call, also of a task that runs; calls that have asked still wait for their answer. `--rpc` starts
     in `ask`, whatever the `mode` setting says. `yolo` cannot be set.
 - **`models`.** `{"type":"models","models":[{"provider","id","name","contextWindow","efforts"}]}`: the models of the current
   provider, of OpenAI, and of your own providers whose keys are set. `name`, `contextWindow` and `efforts` are left out
   when the provider does not give them; `efforts` is `[]` for a model without an effort setting. The lists of the last run
-  are used at once and refreshed for the next `models`; without them the reply can take some seconds. Other messages are
-  read meanwhile, so its reply may come after theirs.
+  are used at once and refreshed for the next `models`; without them the reply can take some seconds. A provider that
+  fails to answer (offline, a wrong key) has no models in the reply, or those of the last run; the next `models` asks the
+  current provider again. Other messages are read meanwhile, so its reply may come after theirs.
 - **`sessions`.** `{"type":"sessions","cwd","sessions":[...]}`: the saved sessions of this directory, newest first, as in
   their [summary files](sessions.md#where-sessions-live). An absolute `"cwd"` lists another directory's; they can only be
   opened by a pure started there.
 - **`open`.** End this conversation and continue a saved one of this directory, by its whole id. The reply is
   `{"type":"opened","state":{...},"events":[...]}`: the `state` line, and the conversation so far as [events](#events)
   without envelopes, from its first task on. Each model turn comes as `text` and `tool_call` events and then its
-  `model_response`; each task ends with its `done` or `failure`. The model and effort stay as they are. Not with `--session`
-  or `--no-session`.
+  `model_response`; each task ends with its `done` or `failure`. `retry` events are left out. The model and effort stay as
+  they are. A conversation that is not saved (`session` is `null`) is dropped. The session that is already open can be
+  opened again, to read what another pure added to it; turns that only this process has then move to a new session, with a
+  line on stderr. Not with `--session` or `--no-session`.
 - **`rename`.** Name the session, as [`/rename`](slash-commands.md#rename) does.
 - **`reset`.** Start a new conversation. After a saved one, it is a new saved session, and the old one stays.
 
