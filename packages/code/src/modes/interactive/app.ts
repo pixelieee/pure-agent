@@ -132,6 +132,8 @@ export interface InteractiveOptions {
   read?: (path: string) => string | undefined;
   /** The shell commands run in ("bash", "PowerShell"), for colouring them. */
   shell?: string;
+  /** It is surely bash (see isBash), so an "always" can take commands apart. */
+  bash: boolean;
   /** The start card, drawn live (and again on resize) until the first output commits it. */
   header?: (columns: number, rows: number) => string[];
   /** How thinking shows, from the config (PURE_THINKING wins). */
@@ -269,11 +271,11 @@ export class Interactive {
 
   constructor(
     private readonly host: Host,
-    opts: InteractiveOptions = {},
+    opts: InteractiveOptions = { bash: false },
   ) {
     const env = opts.env ?? process.env;
     const platform = opts.platform ?? process.platform;
-    this.approvals = new Approvals((answer) => this.run?.run.send(answer), "ask", opts.onMode);
+    this.approvals = new Approvals((answer) => this.run?.run.send(answer), opts.bash, "ask", opts.onMode);
     this.settle = opts.settle ?? 500;
     this.modes = MODES.filter((m) => m !== "yolo" || opts.yolo);
     this.mode = opts.mode ?? "ask";
@@ -463,6 +465,7 @@ export class Interactive {
           new ApprovalPrompt(e, this.look, {
             hunks: this.transcript.hunksOf(e.name, e.input),
             shell: this.shell,
+            bash: this.approvals.bash,
             ...(env.agent.includes("/") ? { from: env.agent.slice(env.agent.indexOf("/") + 1) } : {}),
           }),
         );
