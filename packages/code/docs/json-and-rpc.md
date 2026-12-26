@@ -39,7 +39,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `partial_response` | Durable | `text` | An interrupt or the time limit cut the model's answer off: its text so far, in place of `model_response`. The model sees it with the next prompt, with a `notice` that says so |
 | `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
 | `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. They stop, and say so, after 1,000,000 characters of one call. Its `tool_result` still holds what the model gets |
-| `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?`, `always?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it, or it is a worker's MCP call; `always`: [what a lasting yes covers](#approvals) |
+| `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?`, `always?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it, or it is an MCP call of a worker; `always`: [what a lasting yes covers](#approvals) |
 | `question_request` | Live | `id`, `questions` | `ask_user` waits for an `answer` (`--rpc` only); `id` is the call's |
 | `hook` | Durable | `event`, `name`, `id`, `block?`, `ask?`, `input?`, `context?`, `failed?` | What a hook did: refused, asked, rewrote the input, added context, or failed |
 | `approval` | Durable | `id`, `allow`, `reason?` | The answer, from `--allow`, the mode, or the client |
@@ -484,8 +484,8 @@ answer with the same `id`. A typical sequence:
 With a `req` the reply is a `state` line, as the `mode` may have changed; without one there is none. Other calls that
 wait and are covered, a sub-agent's or a worker's too, are approved at once. What was allowed holds until the process
 ends, also after `open` and `reset`; it is not saved, and `plan` mode refuses such calls all the same. A request
-without `always` has a `reason`: a hook, a protected path or a worker's MCP call asks each time. `"always":true` then approves this one
-call.
+without `always` has a `reason`: what a hook or a protected path asks about, and those MCP calls of a worker that
+ask, ask each time. `"always":true` then approves this one call.
 
 ### Questions
 

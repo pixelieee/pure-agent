@@ -94,7 +94,7 @@ arguments, all edits (by switching to `accept-edits`), or one tool. Only the com
 [short list](usage.md#approvals), with their usual options, are allowed with other arguments; every other command
 is allowed only exactly as written. A bash command that chains others gets a rule for each of them, if pure understands all
 of it. Calls that already wait and are covered run too, those of sub-agents and workers included. No rule covers the
-MCP calls of a swarm's worker: these ask each time. The rules save questions; they are no sandbox: see
+MCP calls of a swarm's worker: those that ask, ask each time. The rules save questions; they are no sandbox: see
 [what they do not limit](usage.md#approvals). An `--rpc` client can give the same answer with [`"always": true`](json-and-rpc.md#approvals).
 
 When an `--rpc` client sets another mode, the calls that wait for an answer are decided again by that mode. In the TUI
