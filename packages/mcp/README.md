@@ -57,7 +57,6 @@ await hub.close();
 | `mcpToolName(server, tool, taken?)` | The model-facing name. |
 | `serverHash(name, cfg)` | sha256 of a declaration with sorted keys: what an approval of a project server is bound to. |
 | `serverEnv(env, scope, base?)` | The environment a stdio server starts with. |
-| `isSecretName(name)` | Whether a variable looks like a credential by its name: one that `serverEnv` does not pass on. |
 | `toOutput(result, spill?)` | A `tools/call` result as a tool output. |
 
 Reading config files, asking the user to trust a project's servers and showing `/mcp` are the app's job (Pure Code).

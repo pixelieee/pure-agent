@@ -8,7 +8,13 @@ All notable changes to `@pure-agent/mcp` are recorded here. The format follows
 
 ### Added
 
-- `McpHub.toolNames(server)`: the names of a server's tools, and `isSecretName(name)`.
+- `McpHub.toolNames(server)`: the names of a server's tools.
+
+### Changed
+
+- `reconnect(name)` and `enable(name)` connect at once, also right after a failure. Calls of a server's tools still wait.
+- A server's `error` has marks, such as `<args[1]>`, in place of the arguments, environment values, headers and the login and
+  query of the URL that its declaration gives.
 
 ## [0.1.0] - 2026-12-17
 

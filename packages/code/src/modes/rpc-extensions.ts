@@ -1,7 +1,7 @@
 // What the user and the project give the agent besides its tools, over --rpc: the instruction files, the skills, the hooks
 // and the MCP servers. Approving a project's hooks or servers lets its programs run, so an approval names what the client
 // was shown by its hash, and is refused when that has changed.
-import { isSecretName, serverEnv, type McpServerConfig } from "@pure-agent/mcp";
+import { serverEnv } from "@pure-agent/mcp";
 import { scriptsOf } from "../config/hooks.js";
 import type { ModeContext } from "./context.js";
 import { canLoadSkills, mcpState, reloadSkills } from "./extensions.js";
@@ -42,21 +42,10 @@ const hooksOf = ({ hooks, session }: ModeContext) => ({
   }),
 });
 
-/** A server's address without a login or a query, which may hold a key; a mark stands where one was. */
-function shownUrl(url: string): string {
-  if (!URL.canParse(url)) return "(not a valid URL)";
-  const u = new URL(url);
-  return `${u.protocol}//${u.username || u.password ? "…@" : ""}${u.host}${u.pathname}${u.search ? "?…" : ""}`;
-}
-
-/** A project server's declaration, to show before it is approved; null for a value that looks like a credential. */
-const shownDeclaration = ({ env, url, ...rest }: McpServerConfig) => ({
-  ...rest,
-  ...(url ? { url: shownUrl(url) } : {}),
-  ...(env ? { env: Object.fromEntries(Object.entries(env).map(([name, v]) => [name, isSecretName(name) ? null : v])) } : {}),
-});
-
-/** The `mcp` line. Of the user's own servers it does not say what they run: that may hold keys, and needs no approval. */
+/**
+ * The `mcp` line. Of a project's server it has the whole declaration, which came with the repository: every value counts for
+ * what runs. Of the user's own servers it does not say what they run: that may hold keys, and needs no approval.
+ */
 function mcpOf({ mcp }: ModeContext) {
   const live = new Map(mcp.hub.status().map((s) => [s.name, s]));
   return {
@@ -74,7 +63,7 @@ function mcpOf({ mcp }: ModeContext) {
         tools: mcp.hub.toolNames(def.name),
         ...(error ? { error } : {}),
         ...(dropped.length ? { droppedEnv: dropped } : {}),
-        ...(def.scope === "project" ? { id: def.hash, declaration: shownDeclaration(def.config) } : {}),
+        ...(def.scope === "project" ? { id: def.hash, declaration: def.config } : {}),
       };
     }),
   };
@@ -121,8 +110,8 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
       const ids = idsOf(msg);
       set.approve(ids);
       const approved = set.defs.filter((d) => d.scope === "project" && ids.includes(d.hash));
-      // Not one that the file turns off, nor one that runs already.
-      const waiting = approved.filter((d) => set.status(d) === "starts" && mcpState(ctx.mcp, d) === "off");
+      // Not one that the file turns off, nor one that runs already; for one that is connecting, wait for it.
+      const waiting = approved.filter((d) => set.status(d) === "starts" && ["off", "connecting"].includes(mcpState(ctx.mcp, d)));
       await connect(
         ctx,
         waiting.map((d) => d.name),

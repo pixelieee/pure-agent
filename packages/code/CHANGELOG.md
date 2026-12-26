@@ -64,6 +64,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- `/mcp reconnect` tries again at once after a failure. The error of an MCP server has marks such as `<args[1]>` in place of
+  the values that its declaration gives.
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.

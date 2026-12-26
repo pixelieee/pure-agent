@@ -330,29 +330,33 @@ same `req`. The events of a task, and its failure, do not.
     `pending` (waits for approval) or `listed`.
   - `command` is a string or a list of strings. `matcher`, `shell`, `timeout`, `onFailure` and `name` are there when the hook
     has them.
+  - Your own hooks are listed with their whole commands too. A client that shows or keeps the list shows a key that is written
+    in one.
   - Only a project's hook has an `id` and its `scripts`: the files in the project that the command names. The id is the hash of
     the hook and of the content of these files.
 - **`approve_hooks`.** Approve the project's hooks with these ids, as `/hooks approve` does for all of them: they run from now on,
   and at later starts. **An approval lets a repository's program run as you**, so show the user the whole hook, and send only the
-  ids of what was shown. All are refused when one of the hooks or its scripts has changed since: ask for `hooks` again and show
-  them again.
+  ids of what was shown. All are refused when one of the hooks or its scripts has changed since. After a change of a script, ask for
+  `hooks` again and show them again; after a change of `.pure/config.json`, pure has to start again first, and the `error` says so.
+  Values come as the files have them, also with control characters and characters that show nothing or turn the direction of
+  the text: a client has to make those visible.
 - **`mcp`.** The [MCP servers](mcp.md):
 
   ```json
-  {"type":"mcp","servers":[{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast","DB_TOKEN":null},"autoApprove":"readOnly"}}]}
+  {"type":"mcp","servers":[{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly"}}]}
   ```
 
   - `state` is `connecting`, `ready`, `failed`, `disconnected` (its next call connects again), `pending` (waits for approval) or
-    `off`. `error` says why it is not connected.
+    `off`. `error` says why it is not connected;
+    marks such as `<args[1]>` or `<headers.Authorization>` stand in it for values of the declaration.
   - `tools` has the names that the server gives them; in calls they are `mcp__<server>__<tool>`.
   - `source` is `user` or `project`. Only a project's server has an `id`, the hash of its declaration, and the `declaration`:
-    what it runs and with what. In it, `null` stands for a value whose name looks like a credential, and `…@` and `?…` in a
-    `url` for a login and a query. `droppedEnv` names the variables that a project may not set; they do not count.
+    all of what it runs and with what, as the repository has it. `droppedEnv` names the variables that a project may not set; they do not count.
   - What is wrong in the files is said on stderr when pure starts.
 - **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
-  same holds as for `approve_hooks`; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
+  same holds as for `approve_hooks`, with `.mcp.json` as the file; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
   The reply comes when each has connected or failed, and other messages are read meanwhile.
-- **`reconnect_mcp`.** Connect one server again. The reply is `mcp` too, with the `error` when it failed; it is an `error` line for
+- **`reconnect_mcp`.** Connect one server again, at once also when it has just failed. The reply is `mcp` too, with the `error` when it failed; it is an `error` line for
   a server that is not there, is off or waits for approval.
 
 ### Output

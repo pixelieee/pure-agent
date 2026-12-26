@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Agent } from "@pure-agent/core";
@@ -118,6 +121,45 @@ describe("McpHub over stdio", () => {
     assert.ok(status.broken.error);
     assert.equal(status.off.state, "disabled");
     assert.equal(hub.get("mcp__fx__echo").permission, "exec", "approval by default");
+  });
+
+  test("after a failure a call waits, and a reconnect the user asks for does not", async () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "pure-mcp-"));
+    const script = `if (!require("fs").existsSync("ok")) process.exit(1); import(${JSON.stringify(pathToFileURL(fixture).href)})`;
+    const hub = hubOf({ fx: { command: process.execPath, args: ["-e", script], cwd } });
+    await hub.start();
+    assert.equal(hub.status()[0].state, "failed");
+    for (let i = 0; i < 6; i++) await assert.rejects(hub.reconnect("fx"), /is unavailable: /, "tried, however often it has failed");
+    writeFileSync(path.join(cwd, "ok"), "");
+    await hub.enable("fx");
+    assert.equal(hub.status()[0].state, "ready");
+  });
+
+  test("an error does not repeat the declaration's own values", async () => {
+    const env = { MODE: "fast", APP_KEY: 'k-"quoted"' };
+    const script = `console.error("x".repeat(3000) + "\\n" + JSON.stringify([process.argv.slice(1), process.env.APP_KEY]), process.env.APP_KEY); process.exit(1)`;
+    const hub = hubOf({ fx: { command: process.execPath, args: ["-e", script, "key-one", "--k=key-two"], env } });
+    await hub.start();
+    const { error } = hub.status()[0];
+    assert.match(error, /\[\["<args\[2\]>","<args\[3\]>"\],"<env\.APP_KEY>"\] <env\.APP_KEY>/);
+    await assert.rejects(hub.reconnect("fx"), (err) => !/key-|quoted/.test(err.message));
+  });
+
+  test("nor does one over HTTP, where the server repeats what it was sent", async () => {
+    const http = createServer((req, res) => res.writeHead(401).end(`no: ${req.url} ${req.headers.authorization} ${req.headers["x-key"]}`));
+    await new Promise((ok) => http.listen(0, "127.0.0.1", ok));
+    const { port } = http.address();
+    const headers = { Authorization: "Bearer token-one", "X-Key": "token-two" };
+    const hub = hubOf({
+      fx: { url: `http://127.0.0.1:${port}/mcp?key=token%2Dthree`, headers },
+      login: { url: `http://me-myself:token-four@127.0.0.1:${port}/mcp` },
+    });
+    await hub.start();
+    http.close();
+    const [fx, login] = hub.status().map((s) => s.error);
+    assert.match(fx, /<url query> <headers\.Authorization> <headers\.X-Key>/);
+    assert.match(login, /<url login>/);
+    assert.doesNotMatch(fx + login, /token|myself/);
   });
 
   test("through an agent: tool_call runs the server's tool; errors, cut output and images come back", async () => {
