@@ -241,6 +241,11 @@ describe("tool call ids of a conversation", () => {
     await agent.run("go");
     await agent.run("go on");
     assert.equal(new Set(callsOf(agent.log).map((c) => c.id)).size, 2);
+    // The recorded log ends in the middle of a run with a path, which goes on live.
+    const cut = first.agent.log.slice(0, first.agent.log.findIndex((e) => e.type === "tool_result") + 1);
+    const going = calling([[["t", 2]]], { replay: { log: cut } });
+    await going.agent.run("go", { path: "agent/x" });
+    assert.equal(new Set(callsOf(going.agent.log).map((c) => c.id)).size, 2);
     const own = calling([[["t", 1]], undefined, [["t", 2]]]);
     await own.agent.run("go", { path: "agent/x" });
     await own.agent.run("go on");

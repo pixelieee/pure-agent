@@ -860,7 +860,7 @@ export class Agent {
   private record(ev: LogEvent, rt: Runtime): void {
     if (ev.type === "instructions") this.trackInstructions(ev);
     if (ev.type === "catalog") this.trackCatalog(ev);
-    if (ev.type === "model_response") this.usedIds.add(ev.message.content); // also those of a replay, or of a run with a path
+    if (ev.type === "model_response") for (const ids of [this.usedIds, rt.usedIds]) ids.add(ev.message.content); // a replay's too
     this.entries.push(ev);
     if (ev.type === "compaction" && ev.ok) {
       // A new epoch: its own skills listing, and the conversation rebuilt from the record.
