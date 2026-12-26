@@ -69,6 +69,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- The approval of a project's hook also covers scripts written as `/c/project/x.sh`, `~+/x.sh` or `/proc/self/cwd/x.sh`.
 - When you refuse a call with a reason, the model is also told that you refused it and that it did not run. The same for
   `approve` with a `reason` over `--rpc`.
 - A project's `skills.paths` can only name directories of its repository, and they are searched after yours.
@@ -146,6 +147,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
+- `write` keeps the CRLF line endings of the file it replaces.
 - A swarm worker that ends with an error after its last message, as when it can't save its conversation, counts as failed;
   the lead still gets that message. The ids of its calls are the same in every event of `--json` and `--rpc`.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
@@ -214,6 +216,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   through a symlink, junction or 8.3 short name. On Windows, `SystemRoot` and `windir` are read in any case, and
   an empty one is skipped (#203).
 - A model that sends broken JSON in a tool call is told so, instead of that a field is missing which it did send.
+- The token counts in `/status` and in the `stats` of `--rpc` include compactions and sub-agents, which cost tokens as well.
 
 ## [0.1.0] - 2026-12-17
 
