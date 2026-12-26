@@ -1,7 +1,7 @@
 // The approvals of one front end: its permission mode, the "always" rules the user has given it, and the calls that wait
 // for an answer. The TUI and --rpc both decide by this, for the agent's own calls, its sub-agents' and its workers'.
 import type { Envelope, Input, Permission, ToolCall } from "@pure-agent/core";
-import { alwaysOf, type ApprovalAnswer, commandPrefix, type Mode, ruleAllows } from "@pure-agent/tui";
+import { type Always, alwaysOf, type ApprovalAnswer, type CommandRule, commandRules, type Mode, rulesAllow } from "@pure-agent/tui";
 import { decide } from "./permission-mode.js";
 
 /** A call that waits for the user. */
@@ -13,20 +13,36 @@ const commandOf = (call: Pick<ToolCall, "name" | "input">): string | undefined =
   return call.name === "shell" && typeof command === "string" ? command : undefined;
 };
 
+/**
+ * Whether shell commands run in bash, the shell whose commands the rules take apart. The executor calls every shell but
+ * PowerShell "bash", so the one the user has `configured` must be named so too: fish and zsh read quotes differently.
+ */
+export const isBash = (shell: string, configured?: string): boolean =>
+  shell === "bash" && (configured === undefined || /(^|[\\/])bash(\.exe)?$/i.test(configured));
+
 /** Mode, rules and waiting calls. The rules hold as long as this object: they are never saved. */
 export class Approvals {
   #mode: Mode;
-  private readonly rules: ReturnType<typeof commandPrefix>[] = [];
+  private readonly rules: CommandRule[] = [];
   private readonly tools = new Set<string>();
   private readonly waiting = new Map<string, Waiting>();
 
-  /** `send` gives an answer to the running task. `onMode` is called with each new mode, "always" for edits included. */
+  /**
+   * `send` gives an answer to the running task. `bash`: see isBash. `onMode` is called with each new mode, "always" for
+   * edits included.
+   */
   constructor(
     private readonly send: (answer: Extract<Input, { type: "approve" }>) => void,
+    readonly bash: boolean,
     mode: Mode = "ask",
     private readonly onMode?: (mode: Mode) => void,
   ) {
     this.#mode = mode;
+  }
+
+  /** What "always" would cover for a call that asks; undefined when a hook asks. */
+  always(request: Waiting): Always | undefined {
+    return alwaysOf(request, this.bash);
   }
 
   get mode(): Mode {
@@ -48,7 +64,7 @@ export class Approvals {
     if (decision !== "ask" || hookAsk) return decision;
     if (this.tools.has(call.name)) return true;
     const command = commandOf(call);
-    return command !== undefined && this.rules.some((r) => ruleAllows(r, command)) ? true : "ask";
+    return command !== undefined && rulesAllow(this.rules, command, this.bash) ? true : "ask";
   }
 
   /** A call asks. Answered at once when the mode or a rule changed since the gate said "ask"; else it waits. */
@@ -98,9 +114,9 @@ export class Approvals {
 
   /** Add the rule that "always" stands for; false when there is none for this call (a hook asked). */
   private remember(request: Waiting): boolean {
-    const always = alwaysOf(request);
+    const always = this.always(request);
     if (!always) return false;
-    if (always.kind === "prefix" || always.kind === "exact") this.rules.push(commandPrefix(commandOf(request) ?? ""));
+    if (always.kind === "commands" || always.kind === "exact") this.rules.push(...commandRules(commandOf(request) ?? "", this.bash));
     else if (always.kind === "edits" && this.#mode === "ask") this.mode = "accept-edits";
     else this.tools.add(request.name);
     return true;

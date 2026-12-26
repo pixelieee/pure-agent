@@ -124,12 +124,28 @@ Run this command?
 What "always" covers:
 
 - **A shell command:** commands that start with the same program and subcommand. `git diff --stat`
-  allows `git diff ...`; `ls ../x` allows `ls ...`. A command with an option right after the program
-  (`git -C dir status`, `ls -la`), or one that chains or redirects (`;`, `&&`, `|`, `>`, `$`, backticks
-  and similar) or starts an interpreter (`bash`, `python`, `node`, `npx`, `sudo`, `env` and others) is
-  allowed only exactly as written.
+  allows `git diff ...`, and `cat a.txt` allows `cat ...`.
+- **A chain of commands** (`&&`, `||`, `;`, `|`, line breaks), in bash: each command in it.
+  `git diff && echo "a" && cat b.txt && node --version` allows `git diff, echo, cat, node --version`, and
+  from then on any chain made only of those.
 - **An edit or write in `ask` mode:** switches the session to `accept-edits` mode.
 - **Any other tool:** that tool, for the session.
+
+Some commands are allowed only exactly as written:
+
+- one with an option right after the program (`ls -la`, `git -C dir status`), and a program that writes,
+  deletes or sends whatever it is given (`rm`, `cp`, `mv`, `tee`, `curl` and others). In a chain, this
+  counts for that command alone;
+- a whole command that pure cannot take apart with certainty: with a redirection (other than to
+  `/dev/null`, or `2>&1`), `$`, backticks, a backslash outside quotes, parentheses, braces, a comment, `&`,
+  `if` or `for`, a variable set in front, or `cd`;
+- a whole command with a program that runs others (`bash`, `python`, `node`, `npx`, `sudo`, `env`, `xargs`,
+  `awk` and others; `node --version` is fine), with an option that does so or writes a file
+  (`find -delete`, `git diff --output`), or with a pipe into anything but a filter such as `grep` or `head`;
+- in PowerShell, and in a shell other than bash, every command that chains.
+
+A rule allows all that its program does with other arguments: `cat` reads any file you can read, and
+`npm test` runs whatever the project's script says by then.
 
 Other calls that wait and are covered run at once, those of sub-agents and workers too.
 

@@ -13,6 +13,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `--rpc`: a mode that is `set` also decides about the calls that wait for an answer.
 - "Yes, always" also answers the other calls that wait and are covered, such as those of a swarm's workers. For a
   command with an option right after the program (`git -C dir status`) it allows only that command, no longer every `git`.
+- "Yes, always" for a command that chains others (`git diff && echo a && cat b`) makes a rule for each of them, and
+  another chain runs unasked when each of its commands is covered. In bash only, and only when pure understands the whole
+  command. `rm`, `cp`, `mv`, `curl` and other programs that write, delete or send are now allowed only as written.
 - `--rpc` clients can write to a swarm's worker or stop it: `steer_worker`, `stop_worker`.
 - `--rpc` clients can turn swarm mode on and off with `set` (`swarm`), and `state` says whether it is on.
 - `subagent_start` events have the `role` of the sub-agent or worker.

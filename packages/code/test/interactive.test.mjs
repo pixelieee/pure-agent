@@ -260,6 +260,17 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /enter queue for after/, "the box is back, busy");
   });
 
+  test("approval: always for a chain covers another chain of the same commands", async () => {
+    const t = setup({ options: { bash: true } });
+    await t.type("check\r");
+    t.runs[0].push({ ...ASK, input: { command: "git diff --stat && echo a" } });
+    assert.match(await t.screen(), /2\. Yes, always for 'git diff, echo' this session/);
+    await t.type("a");
+    const gate = (command) => t.ui.gate("exec", { id: "x", name: "shell", input: { command } });
+    assert.deepEqual([gate("echo b; git diff"), gate("echo b; git push")], [true, "ask"]);
+    t.runs[0].end();
+  });
+
   test("approval: always answers the other calls that wait and are covered; the rest are still asked", async () => {
     const t = setup();
     await t.type("check\r");

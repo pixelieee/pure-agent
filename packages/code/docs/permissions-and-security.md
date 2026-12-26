@@ -89,11 +89,11 @@ The TUI's starting mode is:
 Leaving it puts protected paths back. It is how other agents' "skip all approvals" modes behave (Claude Code's
 `bypassPermissions`, Codex's and Gemini CLI's yolo): use it in a container or a checkout you can throw away.
 
-"Yes, always" in the approval prompt adds a rule for the rest of the session: a command prefix such as
-`git diff`, all edits (by switching to `accept-edits`), or one tool. Commands that chain, redirect or
-start an interpreter, or have an option right after the program (`git -C dir status`), are only ever allowed exactly as
-written. Calls that already wait and are covered run too, those of
-sub-agents and workers included. See [Using the TUI](usage.md#approvals). An `--rpc` client can give the same answer with
+"Yes, always" in the approval prompt adds a rule for the rest of the session: command prefixes such as
+`git diff`, all edits (by switching to `accept-edits`), or one tool. A bash command that chains others gets a rule for each
+of them, if pure understands all of it; one that redirects, expands variables or starts an interpreter is only ever allowed
+exactly as written. Calls that already wait and are covered run too, those of sub-agents and workers included. See
+[Using the TUI](usage.md#approvals), also for what a rule still lets through. An `--rpc` client can give the same answer with
 [`"always": true`](json-and-rpc.md#approvals).
 
 When an `--rpc` client sets another mode, the calls that wait for an answer are decided again by that mode. In the TUI
