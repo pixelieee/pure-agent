@@ -499,6 +499,17 @@ describe("first-run keys", async () => {
     assert.deepEqual(fs.readdirSync(home), ["credentials.json"]);
   });
 
+  test("a credentials file that can't be made private is not written", { skip: process.platform === "win32" }, (t) => {
+    const home = tmp();
+    const file = saveCredentials(home, { A_API_KEY: "a" });
+    fs.chmodSync(file, 0o644);
+    t.mock.method(fs, "chmodSync", () => {
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    });
+    assert.throws(() => saveCredentials(home, { A_API_KEY: "a-2" }), /other people can read .*credentials\.json.*EPERM/);
+    assert.deepEqual(readCredentials(home), { A_API_KEY: "a" });
+  });
+
   test("a linked credentials.json: private also when it is new, and swept where it is", { skip: process.platform === "win32" }, () => {
     const [home, dir] = [tmp(), tmp()];
     fs.symlinkSync(path.join(dir, "keys.json"), path.join(home, "credentials.json"));

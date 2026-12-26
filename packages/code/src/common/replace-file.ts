@@ -79,7 +79,8 @@ export function replaceFile(file: string, data: Uint8Array, opts: ReplaceOptions
 export function sweepTemporary(dir: string, of = ""): void {
   let names: string[] = [];
   try {
-    names = fs.readdirSync(dir).filter((n) => n.startsWith(of && `${of}.`) && /\.\d+(-[\da-f]+)?\.tmp$/.test(n));
+    const [start, end] = of ? [`${of}.`, /^\d+(-[\da-f]+)?\.tmp$/] : ["", /\.\d+(-[\da-f]+)?\.tmp$/];
+    names = fs.readdirSync(dir).filter((n) => n.startsWith(start) && end.test(n.slice(start.length)));
   } catch {
     // No folder yet, or one that can't be listed.
   }

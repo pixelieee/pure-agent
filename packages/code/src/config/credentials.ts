@@ -154,10 +154,19 @@ export function credentialsToChange(home: string): Record<string, unknown> {
   }
 }
 
-/** Take the rights of other people from the file (POSIX). The owner's stay: one that is read-only for the user is not written. */
+/**
+ * Take the rights of other people from the file (POSIX). The owner's stay: one that is read-only for the user is not written.
+ * Throws when that can't be done, such as for a file of another owner.
+ */
 function keepPrivate(file: string): void {
   const stats = process.platform === "win32" ? undefined : fs.statSync(file, { throwIfNoEntry: false });
-  if (stats?.isFile() && stats.mode & 0o077) fs.chmodSync(file, stats.mode & 0o700);
+  if (!stats?.isFile() || !(stats.mode & 0o077)) return;
+  try {
+    fs.chmodSync(file, stats.mode & 0o700);
+  } catch (err) {
+    const why = (err as NodeJS.ErrnoException).code ?? (err as Error).message;
+    throw new Error(`other people can read ${file}, and pure can't change that (${why}): change its rights or move it, then try again`);
+  }
 }
 
 /**
