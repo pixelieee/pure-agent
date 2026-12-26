@@ -1,5 +1,5 @@
 // /mcp: the MCP servers and their state; approving the project's; reconnecting one.
-import { c, safe } from "../common/terminal-text.js";
+import { c, oneLine, safe } from "../common/terminal-text.js";
 import { tilde } from "../config/paths.js";
 import { notStarted, serverRow } from "../modes/extensions.js";
 import { approveShown, details } from "./shared.js";
@@ -38,11 +38,11 @@ function list({ mcp, out }: CommandContext): void {
             : s.state;
     out.print(`  ${safe(s.name).padEnd(20)} ${s.transport.padEnd(6)} ${(STATE[s.state] ?? c.gray)(label)}`);
     if (s.state === "pending") details(out, { ...s.declaration, host: s.host });
-    if (s.error) out.print(c.gray(`    ${safe(s.error).slice(0, 200)}`));
+    if (s.error) out.print(c.gray(`    ${oneLine(s.error).slice(0, 200)}`));
     if (s.droppedEnv) details(out, { "not set for a project server": s.droppedEnv.join(", ") });
   }
   mcp.set.shown = rows.flatMap((s) => (s.state === "pending" && s.id) || []);
-  for (const d of mcp.set.diagnostics) out.print(c.yellow(safe(d)));
+  for (const d of mcp.set.diagnostics) out.print(c.yellow(oneLine(d)));
   if (rows.some((s) => s.state === "pending"))
     out.print(
       c.gray(

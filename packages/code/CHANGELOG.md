@@ -119,6 +119,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Each warning about a settings file, a skill or an MCP server is one line, whatever names it quotes.
 - An agent's file that can't be read is skipped with a warning.
 - Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.
 - A saved provider that can't be used, as its key is not set or its name is unknown, is said so at the start. `/status` says
