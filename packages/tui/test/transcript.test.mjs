@@ -258,7 +258,11 @@ describe("tui approval prompt", () => {
 
   test("command rules: prefixes, and exact matches for chained or interpreted commands", () => {
     assert.deepEqual(commandPrefix("git diff --stat"), { prefix: "git diff", exact: false });
-    assert.deepEqual(commandPrefix("ls -la"), { prefix: "ls", exact: false });
+    assert.deepEqual(commandPrefix("ls ../x"), { prefix: "ls", exact: false });
+    for (const command of ["git -C dir status", "npm --prefix x test", "ls -la"])
+      assert.deepEqual(commandPrefix(command), { prefix: command, exact: true });
+    assert.ok(!ruleAllows(commandPrefix("git -C dir status"), "git -C dir push"));
+    assert.ok(!ruleAllows(commandPrefix("git -C dir status"), "git push"));
     assert.deepEqual(commandPrefix("python x.py"), { prefix: "python x.py", exact: true });
     assert.deepEqual(commandPrefix("git diff; rm -rf ~"), { prefix: "git diff; rm -rf ~", exact: true });
     const rule = commandPrefix("git diff");

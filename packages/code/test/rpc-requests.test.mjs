@@ -449,6 +449,7 @@ describe("--rpc requests", () => {
     assert.deepEqual(await call(shell("echo hi"), always), { always: "echo hi", mode: "ask" });
     assert.equal(await call(shell("echo hi there")), undefined);
     assert.deepEqual((await call(shell("echo hi; echo x"))).always, "echo hi; echo x");
+    assert.equal((await call(shell("git -C dir status"))).always, "git -C dir status");
     // A hook's ask offers no "always", and one sent all the same makes no rule.
     assert.deepEqual(await call(write(".git/one"), always), { always: undefined, mode: "ask" });
     assert.deepEqual(await call(write("a.txt"), always), { always: "accept-edits", mode: "accept-edits" });

@@ -91,7 +91,8 @@ Leaving it puts protected paths back. It is how other agents' "skip all approval
 
 "Yes, always" in the approval prompt adds a rule for the rest of the session: a command prefix such as
 `git diff`, all edits (by switching to `accept-edits`), or one tool. Commands that chain, redirect or
-start an interpreter are only ever allowed exactly as written. Calls that already wait and are covered run too, those of
+start an interpreter, or have an option right after the program (`git -C dir status`), are only ever allowed exactly as
+written. Calls that already wait and are covered run too, those of
 sub-agents and workers included. See [Using the TUI](usage.md#approvals). An `--rpc` client can give the same answer with
 [`"always": true`](json-and-rpc.md#approvals).
 

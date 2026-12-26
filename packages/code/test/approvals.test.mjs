@@ -56,6 +56,13 @@ describe("approvals", () => {
     assert.equal(typeof gate(a, shell("4", "git diff a b")), "object", "plan mode refuses what a rule covers");
   });
 
+  test("always, a command with an option before its subcommand: only that command", () => {
+    const { a, sent } = setup([shell("1", "git -C dir status"), shell("2", "git push"), shell("3", "git -C dir push")]);
+    a.answer("1", { allow: true, always: true });
+    assert.deepEqual(sent, [yes("1")]);
+    assert.equal(gate(a, shell("4", "git -C dir status")), true);
+  });
+
   test("always, an edit: accept-edits mode; another tool: that tool; a hook's ask: nothing", () => {
     const edits = setup([write("1"), write("2"), shell("3", "ls")]);
     edits.a.answer("1", { allow: true, always: true });

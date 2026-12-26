@@ -289,7 +289,7 @@ same `id`. A typical sequence:
 | The call | `always` | What is not asked again |
 |---|---|---|
 | A command | Its program and subcommand: `git diff` | Commands that start with it, unless they chain or redirect |
-| A command that chains, redirects or starts an interpreter | The whole command, which may be long | This command as written |
+| A command that chains, redirects or starts an interpreter, or has an option right after the program (`git -C dir status`) | The whole command, which may be long | This command as written |
 | An edit or a write (`permission` is `write`) | `accept-edits` | Edits and writes: the mode becomes `accept-edits` |
 | Any other tool | The tool's name | Calls of this tool |
 
