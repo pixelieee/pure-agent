@@ -18,7 +18,7 @@ Start with the version and date, then one bullet per change, user-facing changes
 |---|---|
 | `.agents/skills` in the working directory and each directory above it, up to the repository root | The project's |
 | `~/.pure/skills`, `~/.agents/skills` | Yours, in every project |
-| The `skills.paths` setting, e.g. `{ "skills": { "paths": ["~/.claude/skills"] } }` | Directories you add; a project's settings can add more, which come before yours |
+| The `skills.paths` setting, e.g. `{ "skills": { "paths": ["~/.claude/skills"] } }` | Directories you add; a project's settings can add directories of its repository, which come after yours |
 
 Each directory is searched for `SKILL.md` up to 6 levels deep, skipping dot-directories and `node_modules`;
 a directory holding a `SKILL.md` is one skill. When two skills share a name, the nearer one wins: the
