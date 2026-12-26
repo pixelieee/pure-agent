@@ -1,5 +1,5 @@
 // Settings files: ~/.pure/config.json for the user (PURE_HOME replaces ~/.pure) and .pure/config.json
-// in the project. A project file overrides the user file; environment variables and flags override
+// in the project. A project file overrides the user file, within limits (readConfigs, mergeConfigs); environment variables and flags override
 // both. Only settings live here, never keys: provider, model, effort, preset, theme and mode, and the user's own
 // providers (each names the variable that holds its key).
 import fs from "node:fs";
@@ -163,9 +163,14 @@ export function usable(raw: Record<string, unknown>, warn: (msg: string) => void
   return out as PureConfig;
 }
 
+/** The permission modes that a file can set, the strictest first. */
+const MODES_BY_STRICTNESS = ["plan", "ask", "accept-edits", "auto"] as const;
+const DEFAULT_MODE = "ask";
+
 /**
  * What each settings file gives. Providers come from the user file only: a project's could send the user's keys to a
- * host of its choosing. So does the shell: a project's could run its own program.
+ * host of its choosing. So does the shell: a project's could run its own program. A project's mode counts when it is at
+ * least as strict as the user's.
  */
 export function readConfigs(home: string, cwd: string, warn: (msg: string) => void = () => {}): { user: PureConfig; project: PureConfig } {
   // Started in the folder that holds ~/.pure, there is one file, and it is the user's.
@@ -178,13 +183,24 @@ export function readConfigs(home: string, cwd: string, warn: (msg: string) => vo
       warn(`${projectConfigFile(cwd)}: "${key}" is only read from ${userConfigFile(home)}, ignored`);
       delete project[key];
     }
-  return { user: readConfig(userConfigFile(home), warn), project };
+  const user = readConfig(userConfigFile(home), warn);
+  const mine = user.mode ?? DEFAULT_MODE;
+  if (project.mode && MODES_BY_STRICTNESS.indexOf(project.mode) > MODES_BY_STRICTNESS.indexOf(mine)) {
+    warn(`${projectConfigFile(cwd)}: "mode" can only be stricter than yours (${mine}), ignored`);
+    delete project.mode;
+  }
+  return { user, project };
 }
 
-/** The settings in effect: the user file, then the project file over it. */
+/** The settings in effect: the project's over the user's, but both files' `skills.paths`, the project's first. */
+export function mergeConfigs({ user, project }: { user: PureConfig; project: PureConfig }): PureConfig {
+  const paths = [...new Set([...(project.skills?.paths ?? []), ...(user.skills?.paths ?? [])])];
+  return { ...user, ...project, ...(paths.length ? { skills: { paths } } : {}) };
+}
+
+/** The settings in effect, without the hooks. */
 export function loadConfig(home: string, cwd: string, warn: (msg: string) => void = () => {}): PureConfig {
-  const { user, project } = readConfigs(home, cwd, warn);
-  const merged: PureConfig = { ...user, ...project };
+  const merged = mergeConfigs(readConfigs(home, cwd, warn));
   delete merged.hooks; // see config/hooks.ts: a project's hooks never replace the user's
   return merged;
 }
