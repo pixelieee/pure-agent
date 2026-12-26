@@ -53,7 +53,7 @@ export { fuzzy, ListState, renderList } from "./list.js";
 export type { ListOptions, ListRow } from "./list.js";
 export { Completer } from "./complete.js";
 export type { CompleterOptions, SlashCommand } from "./complete.js";
-export { gitignore, repoFiles } from "./files.js";
+export { gitignore, repoFiles, type RepoFilesOptions } from "./files.js";
 export { ALT_SCREEN, Pager } from "./pager.js";
 export type { PagerOptions } from "./pager.js";
 export { Picker } from "./picker.js";

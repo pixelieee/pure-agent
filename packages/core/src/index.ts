@@ -36,6 +36,7 @@ export {
 } from "./instructions.js";
 export { apply, fold, fromJSONL, outputText, toJSONL } from "./log.js";
 export { formatSkills, skillBody, skillBudgetChars, skillText, skillTool, type Skill } from "./skills.js";
+export { findProgram, pathOnlyEnv, type ProgramOptions, resolveProgram } from "./programs.js";
 export * from "./tools/index.js";
 export { globToRegExp, matchesGlob, pathOf, relPath, truncate, walk, type WalkSkips } from "./tools/util.js";
 export * from "./types.js";
