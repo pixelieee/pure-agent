@@ -126,7 +126,7 @@ the app's job.
 ### Deferred tools
 
 Some tools are too many to declare in every request: an MCP server can bring dozens. Pass them as
-`deferred: { list(), get(name), instructions?() }` and the agent adds two tools. `tool_search` returns the
+`deferred: { list(), get(name), instructions?(), unavailable?() }` and the agent adds two tools. `tool_search` returns the
 schemas of the tools the model names (`"select:a,b"`) or that match its keywords; `tool_call` runs one with
 `{ name, arguments }`. The names, with short descriptions, are listed at the end of the system prompt at the
 first model turn; tools added or removed later reach the model as a notice before its next turn, so the request

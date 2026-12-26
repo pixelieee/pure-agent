@@ -113,3 +113,6 @@ approval covers, or that there are none.
 changed since, it lists them and approves none; if `.pure/config.json` has changed since pure read it, it approves none. A client of [`--rpc`](json-and-rpc.md#requests) does both with
 `hooks` and `approve_hooks`, and takes an approval back with `revoke_hooks`. It changes your
 own with `save_hook`, `remove_hook` and `enable_hook`.
+
+The workers of a [swarm](subagents.md#swarm-mode) run the project's hooks that run in the session when the worker starts. With `--trust-hooks`, one whose
+script or settings change after that does not run in that worker, nor does one that has too much to check.

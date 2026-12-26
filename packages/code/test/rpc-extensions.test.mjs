@@ -140,6 +140,39 @@ describe("--rpc enable_skill", () => {
 });
 
 describe("--rpc hooks", () => {
+  test("--trust-hooks: what the client takes back does not run in a swarm's worker either", async () => {
+    const [cwd, home] = [tmp(), tmp()];
+    const [script, notes] = [path.join(home, "note.mjs"), path.join(home, "notes")];
+    fs.writeFileSync(script, 'import fs from "node:fs"; fs.appendFileSync(process.argv[2], process.ppid + "\\n");');
+    fs.mkdirSync(path.join(cwd, ".pure"));
+    const command = [process.execPath, script, notes];
+    fs.writeFileSync(
+      path.join(cwd, ".pure", "config.json"),
+      JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command }] }] } }),
+    );
+    let n = 0;
+    let start = false;
+    api.reply = ({ tools }) => {
+      if (!start || !tools.some((t) => t.name === "stop")) return { text: "ok" };
+      start = false;
+      return { tool: { id: `l${++n}`, name: "agent", input: { name: `w${n}`, task: "look" } } };
+    };
+    const c = await client(["-C", cwd, "--swarm", "--trust-hooks"], { PURE_HOME: home });
+    /** The processes that have run the hook, after a task with a worker. */
+    const ran = async () => {
+      start = true;
+      c.send({ type: "prompt", content: "go" });
+      await c.event("subagent_end");
+      await c.until((l) => l.agent === "agent" && l.event?.type === "done");
+      return new Set(fs.readFileSync(notes, "utf8").trim().split("\n")).size;
+    };
+    assert.equal(await ran(), 2, "the lead and its worker");
+    const { hooks } = await c.ask({ type: "hooks" });
+    assert.equal((await c.ask({ type: "revoke_hooks", ids: [hooks[0].id] })).hooks[0].status, "pending");
+    assert.equal(await ran(), 2, "no other one");
+    await c.close();
+  });
+
   const command = [process.execPath, "check.mjs"];
   const settings = (more = {}) => JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command, timeout: 20, ...more }] }] } });
 

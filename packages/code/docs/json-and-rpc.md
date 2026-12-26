@@ -392,7 +392,9 @@ same `req`. The events of a task, and its failure, do not.
   the text: a client has to make those visible.
 - **`revoke_hooks`.** Take approvals back: the project's hooks with these ids do not run any more, here and at later starts, until
   they are approved again. It is how a client turns a project's hook off. After it, `--trust-hooks` holds only for the other
-  hooks as they are now: one that is edited later waits for approval.
+  hooks as they are now: one that is edited later waits for approval. Approvals of this project's hooks that are not listed now, such as
+  an earlier version of one, are taken back with them. When two pure change the approvals in the very same moment, one change can be lost: the reply
+  says what holds.
 - **`mcp`.** The [MCP servers](mcp.md):
 
   ```json
@@ -433,7 +435,7 @@ same `req`. The events of a task, and its failure, do not.
   same holds as for `approve_hooks`, with `.mcp.json` as the file, and `reload_mcp` reads it again after a change; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
   The reply comes when each has connected or failed, and other messages are read meanwhile.
 - **`revoke_mcp`.** The same for the project's servers, as `revoke_hooks`: they are closed, and `pending` again. The reply does not
-  wait for that.
+  wait for that. Another pure that runs one goes on, and shows it as `ready`, until it gets a `reload_mcp`.
 - **`reconnect_mcp`.** Connect one server again, at once also when it has just failed. The reply is `mcp` too, with the `error` when it failed; it is an `error` line for
   a server that is not there, is off or waits for approval.
 
@@ -557,7 +559,8 @@ Close stdin to end the session. pure denies pending approvals (reason "The clien
 lets the running task finish, denies any approval it asks for after that and stops it, saves the session
 if there is one, and exits with status 0.
 
-Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do.
+Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do. Only `/skill:<name> [text]` works in a prompt:
+it goes with the [skill's](skills.md) instructions.
 
 ### A minimal client
 
