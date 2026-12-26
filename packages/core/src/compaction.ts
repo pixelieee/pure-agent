@@ -113,6 +113,8 @@ export function eventTokens(ev: LogEvent): number {
       return 4 + estimateTokens(blocksOf(ev.content));
     case "model_response":
       return 4 + estimateTokens(ev.message.content as ContentBlock[]);
+    case "partial_response":
+      return 4 + estimateTokens(ev.text);
     case "tool_result":
       return typeof ev.output === "string" ? estimateTokens(ev.output) : estimateTokens(ev.output);
     case "notice":
@@ -315,6 +317,9 @@ export function transcript(log: readonly LogEvent[], from: number, cut: number, 
           if (b.type === "text" && b.text.trim()) line(`Assistant: ${b.text}`);
           if (b.type === "tool_use") line(`Assistant called ${b.name}: ${clip(JSON.stringify(b.input ?? {}), 500)}`);
         }
+        break;
+      case "partial_response":
+        line(`Assistant: ${e.text}`);
         break;
       case "tool_result":
         line(`Result of ${e.name}${e.isError ? " (error)" : ""}: ${clip(typeof e.output === "string" ? e.output : textOf(e.output))}`);
