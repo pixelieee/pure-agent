@@ -150,7 +150,7 @@ export type CliOptions = ReturnType<typeof parseArgs>["opt"];
 
 /**
  * Flags a swarm's workers run with too: what they may see and load. Approvals are the lead's to give, so --allow is not one,
- * nor is --trust-project-mcp: see config/worker-trust.ts.
+ * nor are --trust-hooks and --trust-project-mcp: see config/worker-trust.ts.
  */
 const FOR_WORKERS = [
   "cwd",
@@ -162,7 +162,6 @@ const FOR_WORKERS = [
   "max-turns",
   "no-thinking",
   "no-hooks",
-  "trust-hooks",
   "no-context-files",
   "mcp-config",
   "no-mcp",

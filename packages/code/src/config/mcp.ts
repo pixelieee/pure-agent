@@ -9,7 +9,7 @@ import { versionIn } from "../common/change-file.js";
 import { jsonProblem } from "../common/json-problem.js";
 import { repoRoot } from "../common/repo-root.js";
 import { readText } from "../common/read-text.js";
-import { checkIds, type HookApprovals } from "./hooks.js";
+import { checkIds, type HookApprovals, takeBack } from "./hooks.js";
 import { inOurWords } from "./mcp-foreign.js";
 import { fillIn, variablesIn } from "./mcp-variables.js";
 
@@ -155,6 +155,8 @@ export interface McpSet extends McpDefs {
   readonly trusted: readonly string[];
   /** Approve the project servers with these hashes, all or none. Throws when a declaration has changed since. */
   approve(hashes: string[]): void;
+  /** The project servers with these hashes do not start any more, until they are approved again. Throws for one that is not here. */
+  revoke(hashes: string[]): void;
   /** Go by these declarations from now on. None of them counts as shown. */
   replace(loaded: McpDefs): void;
 }
@@ -164,17 +166,22 @@ export function mcpSet(loaded: McpDefs, o: { projectDir: string; approvals: Hook
   const root = repoRoot(o.projectDir);
   const hashesOf = (defs: McpDef[]) => defs.filter((d) => d.scope === "project").map((d) => d.hash);
   // --trust-project-mcp is for what was there when the user started pure, not for what somebody writes there later.
-  const trusted = new Set(o.trust === true ? hashesOf(loaded.defs) : o.trust || []);
+  let trusted = new Set(o.trust === true ? hashesOf(loaded.defs) : o.trust || []);
   const approved = (d: McpDef) => d.scope === "user" || trusted.has(d.hash) || o.approvals.has(root, d.hash);
   const set: McpSet = {
     ...loaded,
     status: (d) => (d.config.enabled === false ? "off" : approved(d) ? "starts" : "pending"),
     shown: [],
-    trusted: [...trusted],
+    get trusted() {
+      return [...trusted];
+    },
     approve(hashes) {
       const now = hashesOf(projectServers(o.projectDir, []));
       checkIds(hashes, hashesOf(set.defs), path.join(root, ".mcp.json"), now, "reload the servers and look at them again");
       o.approvals.approve(root, hashes);
+    },
+    revoke(hashes) {
+      trusted = takeBack({ projectDir: root, approvals: o.approvals }, hashes, hashesOf(set.defs), (hash) => trusted.has(hash));
     },
     replace: (next) => void Object.assign(set, next, { shown: [] }),
   };

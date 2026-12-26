@@ -6,7 +6,7 @@ import { userMcpFile } from "../config/mcp.js";
 import { pureHome } from "../config/paths.js";
 import { isObject } from "../config/settings.js";
 import type { ModeContext } from "./context.js";
-import { mcpState, notStarted, reloadMcp, serverRow } from "./extensions.js";
+import { applyMcp, mcpState, notStarted, reloadMcp, serverRow } from "./extensions.js";
 import { idsOf, required, type RpcMessage, type RpcRequest, versionFrom } from "./rpc-message.js";
 
 /** The `mcp` line. */
@@ -71,6 +71,14 @@ export const MCP_REQUESTS: Record<string, RpcRequest> = {
         ctx,
         waiting.map((d) => d.name),
       );
+      return mcpOf(ctx);
+    },
+  },
+
+  revoke_mcp: {
+    run(ctx, msg) {
+      ctx.mcp.set.revoke(idsOf(msg));
+      void applyMcp(ctx);
       return mcpOf(ctx);
     },
   },

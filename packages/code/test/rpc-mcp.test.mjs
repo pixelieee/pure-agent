@@ -55,6 +55,38 @@ describe("--rpc reload_mcp", () => {
     await c.close();
   });
 
+  test("an approval that is taken back closes the server, now and at later starts, also with --trust-project-mcp", async () => {
+    const { cwd, env, theirs } = place();
+    declare(theirs, { fx: server });
+    for (const [args, before] of [
+      [[], "pending"],
+      [["--trust-project-mcp"], "connecting"],
+      [[], "pending"],
+    ]) {
+      const c = await client(["-C", cwd, ...args], env);
+      const { id, state } = row(await c.ask({ type: "mcp" }), "fx");
+      assert.equal(state === "ready" ? "connecting" : state, before);
+      if (before === "pending") await c.ask({ type: "approve_mcp", ids: [id] });
+      const back = row(await c.ask({ type: "revoke_mcp", ids: [id] }), "fx");
+      assert.deepEqual([back.state, back.tools], ["pending", []]);
+      assert.match((await c.ask({ type: "reconnect_mcp", name: "fx" })).message, /waits for approval/);
+      await c.close();
+    }
+  });
+
+  test("a server that still runs after another pure took its approval back is shown so, until a reload closes it", async () => {
+    const { cwd, env, theirs } = place();
+    declare(theirs, { fx: server });
+    const [one, other] = [await client(["-C", cwd], env), await client(["-C", cwd], env)];
+    const { id } = row(await one.ask({ type: "mcp" }), "fx");
+    assert.equal(row(await one.ask({ type: "approve_mcp", ids: [id] }), "fx").state, "ready");
+    await other.ask({ type: "revoke_mcp", ids: [id] });
+    assert.equal(row(await one.ask({ type: "mcp" }), "fx").state, "ready");
+    assert.equal(row(await one.ask({ type: "reload_mcp" }), "fx").state, "pending");
+    await one.close();
+    await other.close();
+  });
+
   test("a server that a reload starts does not show the value of a variable in its error", async () => {
     const { cwd, env, mine } = place();
     const c = await client(["-C", cwd], { ...env, FX_WORD: "opensesame" });

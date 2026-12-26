@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `revoke_hooks` and `revoke_mcp` over `--rpc` take the approval of a project's hook or MCP server back.
 - `save_mcp` and `remove_mcp` over `--rpc`: add, change, turn off and remove servers in your `mcp.json`. A change that was made
   meanwhile is not overwritten.
 - `/mcp reload`, and `reload_mcp` over `--rpc`, read the declarations of the MCP servers again: new servers start, and those that
@@ -76,6 +77,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- With `--trust-hooks`, a swarm's workers run the project's hooks that the lead trusts as they are when the worker starts.
+- On Windows an approval holds for the directory in whatever case its path is written.
 - With `--trust-project-mcp`, a swarm's workers start the project's servers that the lead has.
 - A `shell` or `scheme` setting that names something which is not there, and a missing directory in `skills.paths`, are said at the
   start. A `config.json` that is not valid JSON is reported with the line and column of the problem.

@@ -260,7 +260,7 @@ const hooks = hookSet(hookDefs, {
   home: pureHome(),
   projectDir,
   approvals: new HookApprovals(path.join(pureHome(), "hook-approvals.json")),
-  trustProject: opt["trust-hooks"],
+  trust: opt["trust-hooks"] || leadTrusts?.hooks,
   fields: () => ({
     session_id: session?.id ?? "",
     transcript_path: opt.session ? path.resolve(opt.session) : session?.id ? store.file(session.id) : "",
@@ -356,7 +356,7 @@ const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
         env: {
           ...process.env,
           [WORKER_PROVIDERS]: JSON.stringify(session.providers),
-          [WORKER_TRUST]: JSON.stringify({ mcp: [...mcpDefs.trusted] } satisfies WorkerTrust),
+          [WORKER_TRUST]: JSON.stringify({ mcp: [...mcpDefs.trusted], hooks: [...hooks.trusted] } satisfies WorkerTrust),
         },
       };
     },

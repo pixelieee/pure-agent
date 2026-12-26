@@ -56,4 +56,11 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
       return hooksOf(ctx);
     },
   },
+
+  revoke_hooks: {
+    run(ctx, msg) {
+      ctx.hooks.revoke(idsOf(msg));
+      return hooksOf(ctx);
+    },
+  },
 };

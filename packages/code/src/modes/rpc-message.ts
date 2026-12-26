@@ -27,11 +27,11 @@ export function required(msg: RpcMessage, field: string): string {
 /** The same for a field that may be left out. */
 export const optional = (msg: RpcMessage, field: string): string | undefined => (msg[field] === undefined ? undefined : required(msg, field));
 
-/** The `ids` of an approval: hashes of what the client was shown. Throws when there are none. */
+/** The `ids` of an approval, or of one to take back: hashes of what the client was shown. Throws when there are none. */
 export function idsOf(msg: RpcMessage): string[] {
   const { ids } = msg;
   if (!Array.isArray(ids) || !ids.length || !ids.every((id) => typeof id === "string"))
-    throw new Error(`${String(msg.type)} needs a list "ids" of what to approve`);
+    throw new Error(`${String(msg.type)} needs a list "ids" of what it is about`);
   return ids;
 }
 
