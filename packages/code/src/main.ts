@@ -37,6 +37,7 @@ import { checklistTool } from "./session/checklist.js";
 import { pureHome } from "./config/paths.js";
 import { loadConfig, parseProviders } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
+import { whyNotSaved } from "./config/providers.js";
 import { startEffort, startGuard, startModel } from "./session/start.js";
 import { Approvals, isBash } from "./modes/approvals.js";
 import { reportFailures } from "./modes/mcp-failures.js";
@@ -182,9 +183,13 @@ const credentials = await credentialSource();
 const {
   provider: providerName,
   why: providerWhy,
+  setting: providerSetting,
   model,
   client: provider,
 } = check(() => startModel({ provider: opt.provider, model: opt.model }, env, config, credentials !== null));
+// Said when something else was chosen for want of it, not when a flag or a variable did.
+const notSaved = /^(-|PURE_)/.test(providerWhy) || providerSetting ? undefined : whyNotSaved(config, env);
+if (notSaved) warn(notSaved);
 // Compatible mode is an Anthropic-protocol setting: other providers ignore it.
 const compatWhy = providerName === "anthropic" ? compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) : null;
 const compat = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) !== null;
@@ -286,8 +291,9 @@ if (pendingMcp)
     `${pendingMcp} MCP server${pendingMcp === 1 ? "" : "s"} in .mcp.json ${pendingMcp === 1 ? "is" : "are"} not approved and won't start · ${interactiveTTY ? "/mcp reviews them" : "--trust-project-mcp starts them for this run"}`,
   );
 const mcpOutput = path.join(pureHome(), "mcp-output");
-const hub = new McpHub(hubServers(mcpDefs).servers, {
-  scopes: hubServers(mcpDefs).scopes,
+const { servers, ...about } = hubServers(mcpDefs);
+const hub = new McpHub(servers, {
+  ...about,
   cwd: projectDir,
   // An output over 20,000 characters is cut; all of it goes here, for the model to read.
   spill: async (text, where) => {

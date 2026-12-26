@@ -28,7 +28,7 @@ function onDisk(value: string, cwd: string): boolean {
 }
 
 /** Each value and its mark. A shorter one than its limit says nothing, and would stand all over the text. */
-function valuesOf(c: McpServerConfig, cwd: string): Map<string, string> {
+function valuesOf(c: McpServerConfig, cwd: string, secrets: Record<string, string>): Map<string, string> {
   const out = new Map<string, string>();
   const add = (mark: string, value: string, least: number) => {
     // As it is, and as in a URL or in JSON.
@@ -63,6 +63,7 @@ function valuesOf(c: McpServerConfig, cwd: string): Map<string, string> {
       }
     }
   };
+  for (const [name, v] of Object.entries(secrets)) if (!onDisk(v, cwd)) for (const as of [v, Buffer.from(v).toString("base64")]) add(name, as, 4);
   for (const [name, v] of Object.entries(c.headers ?? {})) addText(`headers.${name}`, v, 4, true);
   for (const [name, v] of Object.entries(c.env ?? {})) addText(`env.${name}`, v, isSecretName(name) ? 4 : 8, isSecretName(name));
   for (const [i, arg] of (c.args ?? []).entries()) {
@@ -76,10 +77,10 @@ function valuesOf(c: McpServerConfig, cwd: string): Map<string, string> {
 /**
  * A function that puts marks in place of a declaration's own values: its arguments, environment and headers, and the
  * login, the query and any long part of the path in its URL. Plain words and paths on this disk stay. `cwd` is where the
- * server runs. `cut` says that the start of the text is missing, which may be in the middle of a value.
+ * server runs. `secrets` are further values, by their marks: each is taken out wherever it stands. `cut` says that the start of the text is missing, which may be in the middle of a value.
  */
-export function maskOf(config: McpServerConfig, cwd = process.cwd()): (text: string, cut?: boolean) => string {
-  const values = valuesOf(config, cwd);
+export function maskOf(config: McpServerConfig, cwd = process.cwd(), secrets: Record<string, string> = {}): (text: string, cut?: boolean) => string {
+  const values = valuesOf(config, cwd, secrets);
   if (!values.size) return (text) => text;
   const longest = [...values.keys()].sort((a, b) => b.length - a.length);
   // A plain word is no part of a longer one, nor a number: an argument "serve" stays out of "server", 3000 out of 30000.
