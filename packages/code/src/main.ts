@@ -39,7 +39,7 @@ import { oneLine } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistTool } from "./session/checklist.js";
 import { rememberTool } from "./session/remember-tool.js";
-import { suggested } from "./commands/memory.js";
+import { kept, suggested } from "./commands/memory.js";
 import { takeNodeSwitch } from "./config/own-node.js";
 import { pureHome } from "./config/paths.js";
 import { notThere } from "./config/not-there.js";
@@ -443,12 +443,12 @@ try {
             ...(opt.checklist ? [checklistTool] : []),
             ...(canAsk && !memory.off
               ? [
-                  rememberTool(
-                    memory,
-                    () => ({ id: session.id, agent: session.agent }),
-                    // A client of --rpc sees the call, and asks for the list.
-                    (s) => mode !== "rpc" && session.notify(suggested(s)),
-                  ),
+                  rememberTool(memory, () => ({ id: session.id, agent: session.agent }), {
+                    root: projectDir,
+                    saves: config.memory !== "ask",
+                    // A client of --rpc sees the call, and asks for `memory`.
+                    told: (is) => mode !== "rpc" && session.notify("id" in is ? suggested(is) : kept(is)),
+                  }),
                 ]
               : []),
           ]

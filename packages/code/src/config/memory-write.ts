@@ -1,5 +1,5 @@
-// Adding a line to a memory file, and taking it out again. Only for what the user typed or accepted: the model has no way
-// here. A line that can't be saved as it should be is not saved at all, and the error says why.
+// Adding a line to a memory file, and taking it out again. For what the user typed or accepted, and for what the model
+// keeps by itself where it may (session/remember-tool.ts). A line that can't be saved as it should be is not saved at all, and the error says why.
 import fs from "node:fs";
 import path from "node:path";
 import { changeFile, textOf } from "../common/change-file.js";
@@ -88,6 +88,39 @@ export function removeFromMemory(home: string, cwd: string, { level, line }: Mem
     return lines.filter((_, i) => i !== at).join("");
   });
   return { level, line, at: from };
+}
+
+/**
+ * Put `text`, with today's date, in the place of the line that says `old`, or take that line out when there is no text.
+ * `old` is the line, with or without its date. Throws, with the file as it was, when that can't be.
+ */
+export function replaceInMemory(
+  home: string,
+  cwd: string,
+  level: MemoryFile["level"],
+  old: string,
+  text?: string,
+  now = new Date(),
+): { removed: RemovedLine; added?: MemoryLine } {
+  const wanted = textIn(old.trim());
+  const line = text === undefined ? undefined : `- ${day(now)}: ${memoryText(text)}`;
+  const file = writableFile(home, cwd, level);
+  let removed: RemovedLine | undefined;
+  changeFile(file, (was = "") => {
+    const lines = was.split(/(?<=\n)/);
+    const at = wanted ? lines.map(textIn).lastIndexOf(wanted) : -1;
+    if (at < 0) throw new Error(`not changed: ${file} has no line that says this`);
+    const rest = lines.filter((_, i) => i !== at).join("");
+    if (line && says(rest, textIn(line))) throw new Error(`nothing to save: ${file} says that already`);
+    removed = { level, line: lines[at]!.replace(/\r?\n$/, ""), at };
+    if (line) lines[at] = lines[at]!.replace(/^.*/, () => line);
+    else lines.splice(at, 1);
+    const next = lines.join("");
+    const over = Buffer.byteLength(next) - MEMORY_LIMIT;
+    if (over > 0 && next.length > was.length) throw new Error(`not saved: ${file} is full, by ${over} bytes`);
+    return next;
+  });
+  return { removed: removed!, ...(line ? { added: { level, line } } : {}) };
 }
 
 /**

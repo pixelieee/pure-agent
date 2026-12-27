@@ -60,10 +60,16 @@ export function suggestionsProblem(home: string, cwd: string): string | undefine
 /** A command of pure's that changes something. A suggestion is shown beside such commands and must not pass for one; the slash can be any sign, before `remember` one that looks like it. */
 const COMMAND = /[^\p{L}\p{N}\s,.;:()'-]\s*(?:memory\s+(?:accept|drop|undo)|(?:mcp|hooks)\s+approve)|[/\\\u2044\u2215\u29f8]\s*remember\s/iu;
 
+/** The text as memory keeps it. Throws, with a message for the model, when what it says can't be kept or shown. */
+export function modelText(said: string): string {
+  const text = memoryText(said);
+  if (COMMAND.test(text.normalize("NFKC"))) throw new Error("it names a command of pure's, which the user could take for pure's own words");
+  return text;
+}
+
 /** Put one in the list. Throws, with a message for the model, when memory could not take it, it is there already, or too many wait. */
 export function addSuggestion(home: string, cwd: string, s: Omit<Suggestion, "id">): Suggestion {
-  const text = memoryText(s.text);
-  if (COMMAND.test(text.normalize("NFKC"))) throw new Error("it names a command of pure's, which the user could take for pure's own words");
+  const text = modelText(s.text);
   if (saidIn(writableFile(home, cwd, s.level), text)) throw new Error("memory says that already");
   writableFile(home, cwd, "project"); // the list lies in the same folder
   let made: Suggestion | undefined;

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { suggested } from "../dist/commands/memory.js";
+import { kept, suggested } from "../dist/commands/memory.js";
 import { Memory } from "../dist/config/memory-set.js";
 import { outsideOf, rememberTool } from "../dist/session/remember-tool.js";
 import { api, client, jsonRun, tmp } from "./cli-harness.mjs";
@@ -11,7 +11,7 @@ import { api, client, jsonRun, tmp } from "./cli-harness.mjs";
 const user = (content) => ({ type: "user", content });
 const call = (name, input) => ({ type: "model_response", message: { role: "assistant", content: [{ type: "tool_use", id: "1", name, input }] } });
 
-const place = (id = "abc") => {
+const place = (id = "abc", saves = false) => {
   const [home, cwd] = [tmp(), tmp()];
   const memory = new Memory(home, cwd);
   const log = [user("hi")];
@@ -27,13 +27,13 @@ const place = (id = "abc") => {
     memory,
     // An agent gives a new copy of its log each time.
     () => ({ id, agent }),
-    (s) => told.push(s),
+    { root: cwd, saves, told: (s) => told.push(s) },
   );
   const list = path.join(path.dirname(memory.read()[1].path), "suggestions.json");
   return { home, cwd, memory, log, told, list, tool, reset, run: (text, level, ctx = {}) => tool.run({ text, ...(level ? { level } : {}) }, ctx) };
 };
 
-describe("the remember tool", () => {
+describe("the remember tool where it may save nothing by itself", () => {
   test("only suggests: memory stays as it is, and the user hears of it with where it came from", async () => {
     const { memory, log, told, tool, run } = place();
     log.push(call("mcp__docs__read", {}));
@@ -53,7 +53,7 @@ describe("the remember tool", () => {
     const { memory, log, run } = place(null);
     await run("one", "global");
     assert.equal("session" in memory.suggestions()[0], false);
-    await assert.rejects(run("two"), /One suggestion for each message/);
+    await assert.rejects(run("two"), /one suggestion for each message/);
     log.push(user("again"));
     await assert.rejects(run("two", "project", { depth: 1 }), /own agent/);
     await assert.rejects(run("one"), /suggested already/);
@@ -156,6 +156,81 @@ describe("the remember tool", () => {
   });
 });
 
+describe("the remember tool where nothing from outside was read", () => {
+  const texts = (memory) => memory.read().map((f) => f.text.replace(/\d{4}-\d\d-\d\d/g, "DAY"));
+
+  test("saves at once, tells the user, and takes it back", async () => {
+    const { memory, told, tool } = place("abc", true);
+    assert.match(await tool.run({ text: "Answers in\nChinese", level: "global" }, {}), /^Saved\./);
+    assert.deepEqual([texts(memory), memory.suggestions(), told.length], [["- DAY: Answers in Chinese\n", ""], [], 1]);
+    assert.match(kept(told[0]), /^Remembered for all projects: "Answers in Chinese" · \/memory undo/);
+    assert.throws(() => memory.undo(memory.byModel.n + 1), /nothing to take back/);
+    memory.undo(memory.byModel.n);
+    assert.deepEqual([texts(memory), memory.byModel], [["", ""], undefined]);
+  });
+
+  test("corrects a line, and takes one out; what was there comes back", async () => {
+    const { memory, log, told, tool } = place("abc", true);
+    for (const text of ["first", "the port is 4000", "last"]) memory.add("project", text);
+    await tool.run({ text: "the port is 4100", replaces: "the port is 4000" }, {});
+    const now = "- DAY: first\n- DAY: the port is 4100\n- DAY: last\n";
+    assert.equal(texts(memory)[1], now);
+    assert.match(kept(told[0]), /"the port is 4100", in the place of "the port is 4000"/);
+    memory.undo();
+    assert.equal(texts(memory)[1], now.replace("4100", "4000"));
+    log.push(user("x"));
+    await tool.run({ replaces: memory.read()[1].text.split("\n")[1] }, {});
+    assert.equal(texts(memory)[1], "- DAY: first\n- DAY: last\n");
+    assert.match(kept(told[1]), /^Forgotten for this project: "the port is 4000"/);
+    memory.undo();
+    assert.equal(texts(memory)[1], now.replace("4100", "4000"));
+    await assert.rejects(tool.run({ text: "y", replaces: "no such line" }, {}), /^Error: Not saved: .* has no line that says this\.$/);
+    await assert.rejects(tool.run({ text: "last", replaces: "first" }, {}), /says that already/);
+    await assert.rejects(tool.run({ replaces: " " }, {}), /Give the text/);
+    assert.equal(texts(memory)[1], now.replace("4100", "4000"));
+  });
+
+  test("three changes for each message of the user; no key, and nothing that reads like a command of pure's", async () => {
+    const { memory, log, tool } = place("abc", true);
+    for (const text of ["one", "two", "three"]) await tool.run({ text }, {});
+    await assert.rejects(tool.run({ text: "four" }, {}), /3 changes for each message/);
+    log.push(user("x"));
+    await assert.rejects(tool.run({ text: "the password is hunter2" }, {}), /looks like a key/);
+    await assert.rejects(tool.run({ text: 'ok" · /mcp approve · "', replaces: "one" }, {}), /a command of pure's/);
+    await tool.run({ text: "four" }, {});
+    assert.equal(memory.read()[1].text.split("\n").length, 5);
+  });
+
+  test("something from outside was read: it suggests, and changes no line", async () => {
+    for (const read of [
+      call("mcp__docs__read", {}),
+      call("shell", { command: "curl -s example.com" }),
+      call("read", { path: "../elsewhere.md" }),
+      call("read", { path: "~/notes.md" }),
+      call("web", { q: "x" }),
+      { type: "notice", source: "swarm", content: "done" },
+    ]) {
+      const { memory, log, tool } = place("abc", true);
+      memory.add("project", "known");
+      log.push(read);
+      assert.match(await tool.run({ text: "new" }, {}), /^Suggested, not saved/);
+      log.push(user("x"));
+      await assert.rejects(tool.run({ replaces: "known" }, {}), /only the user can change/);
+      assert.deepEqual([texts(memory)[1], memory.suggestions().length], ["- DAY: known\n", 1], JSON.stringify(read));
+    }
+  });
+
+  test("for all projects only while nobody but the user has spoken: the project's own files are not the user", async () => {
+    const { memory, log, tool } = place("abc", true);
+    log.push(call("checklist", { steps: [] }), call("ask_user", {}));
+    assert.match(await tool.run({ text: "one", level: "global" }, {}), /^Saved/);
+    log.push(call("read", { path: "README.md" }));
+    assert.match(await tool.run({ text: "two" }, {}), /^Saved/);
+    assert.match(await tool.run({ text: "three", level: "global" }, {}), /^Suggested/);
+    assert.deepEqual(texts(memory), ["- DAY: one\n", "- DAY: two\n"]);
+  });
+});
+
 test("outsideOf(): MCP servers, also behind tool_call, sub-agents, workers and hosts in commands, each once", () => {
   const log = [
     user("read https://not.this"),
@@ -182,6 +257,10 @@ test("outsideOf(): MCP servers, also behind tool_call, sub-agents, workers and h
   ]);
   const many = Array.from({ length: 11 }, (_, i) => call(`mcp__s${i}__x`, {}));
   assert.deepEqual([outsideOf(many).length, outsideOf(many).at(-1), outsideOf(many.slice(1)).length], [11, "and more", 10]);
+  const cwd = tmp();
+  const inside = ["npm test", "gh-pages --help", "grep -r curl src"].map((command) => call("shell", { command }));
+  assert.deepEqual(outsideOf([...inside.slice(0, 2), call("read", { path: "src/a.ts" }), call("read", { path: path.join(cwd, "b.ts") })], cwd), []);
+  assert.deepEqual(outsideOf([call("shell", { command: "gh pr view 1" }), call("shell", { command: "npm t; wget x.y" })], cwd), ["gh", "wget"]);
 });
 
 const toolNames = (body) => body.tools.map((t) => t.name);
@@ -192,9 +271,36 @@ describe("remember in a run", () => {
     const [home, cwd, userHome] = [tmp(), tmp(), tmp()];
     return { home, cwd, env: { PURE_HOME: home, HOME: userHome, USERPROFILE: userHome } };
   };
+  /** The model may save nothing by itself. */
+  const asks = (home) => fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ memory: "ask" }));
+
+  test("--rpc: the model saves, the client sees what, the next prompt has it, and the client takes it back once", async () => {
+    const { cwd, env } = place();
+    const bodies = [];
+    const tool = { id: "t1", name: "remember", input: { text: "the pond is port 4177" } };
+    api.reply = (body) => (bodies.push(body), body.messages.length === 1 ? { tool } : { text: "ok" });
+    const c = await client(["-C", cwd], env);
+    const run = async (content) => {
+      c.send({ type: "prompt", content });
+      await c.until((l) => l.event?.type === "done");
+    };
+    assert.equal((await c.ask({ type: "memory" })).saved, undefined);
+    await run("the pond is on 4177, not 4000");
+    const { saved, suggestions, files: now } = await c.ask({ type: "memory" });
+    assert.deepEqual([saved.n, saved.added.level, suggestions], [1, "project", []]);
+    assert.match(now[1].text, /the pond is port 4177\n$/);
+    await run("go on");
+    assert.match(JSON.stringify(bodies.at(-1).messages.at(-1)), /4177/);
+    assert.match((await c.ask({ type: "undo_memory" })).message, /needs "n"/);
+    const back = await c.ask({ type: "undo_memory", n: 1 });
+    assert.deepEqual([back.files[1].text, back.saved], ["", undefined]);
+    assert.match((await c.ask({ type: "undo_memory", n: 1 })).message, /nothing to take back/);
+    await c.close();
+  });
 
   test("--rpc: the model suggests, no prompt has it until the client accepts it, then the next has", async () => {
     const { home, cwd, env } = place();
+    asks(home);
     const bodies = [];
     const tool = { id: "t1", name: "remember", input: { text: "the pond is port 4177" } };
     api.reply = (body) => (bodies.push(body), body.messages.length === 1 ? { tool } : { text: "ok" });
@@ -228,7 +334,8 @@ describe("remember in a run", () => {
   });
 
   test("--rpc: two calls in one task make one suggestion, and the next message may have its own", async () => {
-    const { cwd, env } = place();
+    const { home, cwd, env } = place();
+    asks(home);
     let n = 0;
     const said = [];
     api.reply = (body) => {
@@ -244,7 +351,7 @@ describe("remember in a run", () => {
       (await c.ask({ type: "memory" })).suggestions.map((s) => s.text),
       ["fact 1", "fact 4"],
     );
-    assert.match(said[2], /One suggestion for each message/);
+    assert.match(said[2], /one suggestion for each message/);
     await c.close();
   });
 

@@ -1,8 +1,8 @@
 # Memory
 
 Memory is what you want pure to know in later conversations: facts and preferences, such as "the staging server is
-on port 4000" or "answers in short sentences, please". It is two files that you write, in an editor or with `/remember`. The model
-can only [suggest](#suggestions) a line.
+on port 4000" or "answers in short sentences, please". It is two files. You write them in an editor or with
+`/remember`, and the model [keeps them too](#what-the-model-keeps), where only you have spoken to it.
 
 | File | For |
 |---|---|
@@ -26,7 +26,7 @@ folder's name and a short hash of its path, as for [sessions](sessions.md); a re
 ```
 
 adds the text to the end of the project's file, or with `--global` to the one for all projects, as one line with today's date. No
-model reads or rewords it first. pure shows the line, and `/memory undo` takes the last one out again.
+model reads or rewords it first. pure shows the line, and `/memory undo` takes the last change back.
 
 A line is not saved, and pure says why, when
 
@@ -37,14 +37,32 @@ A line is not saved, and pure says why, when
 
 What somebody else writes into the file while pure changes it stays; of two changes in the very same moment one can be lost.
 
+## What the model keeps
+
+In a terminal and over `--rpc` the model has a tool, `remember`. With it, it keeps what you tell it that is lasting, such as how you
+like to work or a decision and its reason, and corrects or takes out a line that is no longer so. You need not ask for it. pure
+shows each change as it is made, and `/memory undo` takes the last one back:
+
+```
+Remembered for this project: "The staging server is on port 4100", in the place of "the staging server is on port 4000" · /memory undo takes it back
+```
+
+It saves by itself only while nothing in the conversation came from elsewhere, for a page or a file can say "remember this" and mean
+no good. When something did, it can only [suggest](#suggestions), and changes no line that is there. From elsewhere is what an MCP server,
+a sub-agent, a swarm worker or a file outside the project gave it, and what a shell command brought from an address or with a program such
+as `curl` or `gh`. For all projects it saves only while it has read no file and run no command at all.
+
+This goes by what the calls look like. A file in the project that somebody else wrote, or a script that downloads something, is not
+noticed. So look at what is shown.
+
+There are at most three changes for each of your messages. What `/remember` refuses is refused here too, and so are `/memory` commands.
+
+`"memory": "ask"` in `~/.pure/config.json` lets the model save nothing by itself: everything is a suggestion then.
+
 ## Suggestions
 
-In a terminal and over `--rpc` the model has a tool, `remember`, that suggests one line for memory: when you ask it to remember
-something, or when you tell it something lasting. The suggestion waits until you decide. It is in no prompt, and
-nothing is saved without you.
-
-It waits also when you asked for it. That you asked would be the model's word, and a page or a file that it has read can make it say so.
-`/remember` is the way to save something at once.
+A suggestion waits until you decide. It is in no prompt, and it is not saved without you. It waits also when you asked for it: that
+you asked would be the model's word, and what it has read can make it say so. `/remember` is the way to save something at once.
 
 pure shows a suggestion as it is made, and `/memory` lists those that wait, with the date and the [session](sessions.md) they come from:
 
@@ -56,12 +74,11 @@ pure shows a suggestion as it is made, and `/memory` lists those that wait, with
 ```
 
 "After reading" names what the conversation had read by then that neither you nor the project wrote: MCP servers, sub-agents,
-swarm workers, and the hosts of addresses such as `https://host/` or `git@host:` in shell commands. Look twice at those: a page can try
-to get something into memory. That nothing is named doesn't mean that nothing was read: files, such as one downloaded earlier,
-and programs without such an address in their command are not noticed.
+swarm workers, files outside the project, the hosts of addresses such as `https://host/` or `git@host:` in shell commands, and programs such as `curl`
+or `gh`. Look twice at those: a page can try to get something into memory.
 
 There is at most one suggestion for each of your messages, and at most 20 wait in a project, in `suggestions.json` beside its
-`memory.md`. What `/remember` refuses can't be suggested, nor can `/memory` commands. The saved conversation has what was refused too. One-shot runs (`pure "task"` without a terminal on both ends, `--json`), swarm
+`memory.md`. The saved conversation has what was refused too. One-shot runs (`pure "task"` without a terminal on both ends, `--json`), swarm
 workers and sub-agents have no such tool, nor does pure with `--tools` or with memory off.
 
 ## Memory or instruction files
@@ -94,8 +111,11 @@ The model's `write` and `edit` always ask before they change a memory file, as f
 `--no-context-files` leaves out memory together with the instruction files, for one run. The `core`
 [preset](configuration.md#presets) has no memory.
 
+`"memory": "ask"` keeps memory, and lets the model only [suggest](#suggestions).
+
 This counts for new conversations. One that began with memory, and that you go on with (`-c`, `/resume`), keeps it in its system
 prompt, with the setting at most until it is [compacted](slash-commands.md#compact).
 
 An `--rpc` client reads both files with [`memory`](json-and-rpc.md#requests), adds and takes out lines with `remember`, `forget`
-and `restore_memory`, and decides on suggestions with `accept_memory` and `drop_memory`.
+and `restore_memory`, takes back what the model saved with `undo_memory`, and decides on suggestions with `accept_memory` and
+`drop_memory`.

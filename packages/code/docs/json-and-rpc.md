@@ -216,6 +216,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"drop_memory","id":3}` | `memory` | Yes |
 | `{"type":"forget","level":"project","line":"- 2026-12-27: The staging server is on port 4000"}` | `memory` | Yes |
 | `{"type":"restore_memory","level":"project","line":"- 2026-12-27: The staging server is on port 4000","at":3}` | `memory` | Yes |
+| `{"type":"undo_memory","n":2}` | `memory` | Yes |
 | `{"type":"skills","reload":true}` | `skills` | Yes |
 | `{"type":"enable_skill","name":"deploy","enabled":false}` | `skills` | Yes |
 | `{"type":"hooks"}` | `hooks` | Yes |
@@ -497,6 +498,11 @@ same `req`. The events of a task, and its failure, do not.
   - `suggestions` are what the model [suggests](memory.md#suggestions), the oldest first. `time` is in ms since the epoch, `session` the saved
     conversation it comes from, when it is saved. `outside` lists what that one had read that neither the user nor the project wrote, such as
     `mcp:docs` or `example.com`: show it. Ask for `memory` after a `tool_result` of `remember` to see a new one.
+  - `saved` is the last change that the model [made by itself](memory.md#what-the-model-keeps) since pure started, until it is taken back:
+    `{"n":2,"added":{"level","line"},"removed":{"level","line","at"}}`, with `added`, `removed` or both. A higher `n` than before is a new
+    one: show the user what was saved, with a way to take it back.
+- **`undo_memory`.** Take back the change that `saved` gave with this `n`. The reply is `memory`. When memory was changed since by this process,
+  or the line is no longer there, it is an `error`.
 - **`accept_memory`.** Save the suggestion with this `id`; `text` and `level`, which may be left out, change it. Send the `text` that the
   user saw, and just that is saved. The reply is `memory`
   with `added`, as for `remember`. When it can't be saved, it is an `error` and the suggestion goes on waiting. Send it only when the user

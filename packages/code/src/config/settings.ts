@@ -53,8 +53,8 @@ export interface PureConfig {
    * agent's file (session/agents.ts). What they say is checked when the agent is used. User file only.
    */
   agents?: Record<string, { model?: string; effort?: string }>;
-  /** Memory (config/memory.ts): false gives the model none. User file only. */
-  memory?: boolean;
+  /** Memory (config/memory.ts): false gives the model none, "ask" lets it save nothing by itself. User file only. */
+  memory?: boolean | "ask";
   /** Compaction: `auto` (default true) compacts before a request past the window less `reserveTokens`. */
   compaction?: { auto?: boolean; reserveTokens?: number };
   /** No setting: what reading the files found out. */
@@ -143,7 +143,7 @@ const FIELDS: { [K in SettingName]: (v: unknown) => boolean } = {
           : false,
     ),
   agents: (v) => isObject(v) && Object.values(v).every(validAgent),
-  memory: (v) => typeof v === "boolean",
+  memory: (v) => typeof v === "boolean" || v === "ask",
   compaction: (v) =>
     isObject(v) &&
     Object.entries(v).every(([k, x]) =>
