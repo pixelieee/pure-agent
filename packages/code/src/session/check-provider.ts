@@ -47,8 +47,8 @@ function codeOf(err: unknown): string | undefined {
 function kindOf(status: number | undefined, code: string | undefined, message: string): Failure {
   if (status === undefined) {
     if (code && TIMEOUTS.has(code)) return "timed_out";
-    // An answer that is no JSON comes from something else than a model API, such as a web page.
-    return (code && WRONG_ADDRESS.test(code)) || message.includes("unexpected model list") ? "wrong_address" : "no_connection";
+    // An answer that is no JSON, or has no end, comes from something else than a model API, such as a web page.
+    return (code && WRONG_ADDRESS.test(code)) || /unexpected model list|model list is larger/.test(message) ? "wrong_address" : "no_connection";
   }
   // Gemini answers 400 to a key that is not valid.
   if (status === 401 || status === 403 || (status === 400 && /api[ _-]?key/i.test(message))) return "key_refused";
