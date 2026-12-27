@@ -69,8 +69,8 @@ function hasOpenList(log: readonly LogEvent[]): boolean {
 }
 
 /**
- * Hooks that remind the model of the list: once for each message of the user when it works without one, and once for each
- * list that it lets grow old. Only for an agent that has the tool; its sub-agents don't count. `log`: its conversation.
+ * Hooks that remind the model of the list: with each message of the user that finds none open, once more when it works
+ * without one all the same, and once for each list that it lets grow old. Only for an agent that has the tool; its sub-agents don't count. `log`: its conversation.
  */
 export function checklistReminder(log: () => readonly LogEvent[]): Hook[] {
   let calls = 0;
@@ -96,10 +96,14 @@ export function checklistReminder(log: () => readonly LogEvent[]): Hook[] {
           : `The user's list of steps has not changed for ${calls} calls. If a step has ended or the plan has changed, call \`${CHECKLIST}\` together with your next call.`,
     };
   };
-  const again = () => {
+  const again = (): HookResult => {
     calls = 0;
     list = hasOpenList(log()) ? "open" : "none";
     reminded = false;
+    if (list === "none")
+      return {
+        context: `If this takes a change to a file or more than two calls, begin with \`${CHECKLIST}\`, together with your first other call. Its steps, and the \`description\` of each command, are for the user to read: write them in the language of this message.`,
+      };
   };
   const name = "checklist";
   return [

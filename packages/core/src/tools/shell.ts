@@ -19,7 +19,7 @@ export const shell: Tool<{ description?: string; command: string; timeout_second
       description: {
         type: "string",
         description:
-          'What the command is for, in the user\'s language: a few plain words that say what they get from it, such as "Run the tests of the parser". No flags, no paths, not the command again. Give it with every command.',
+          'What the command is for, shown to the user as its title. Write it in the language of the user\'s messages, whatever the project is written in: "Run the tests of the parser", or "运行解析器的测试" to a user who writes Chinese. A few plain words that say what they get from it. No flags, no paths, not the command again. Give it with every command.',
       },
       command: { type: "string" },
       timeout_seconds: { type: "integer", minimum: 1, maximum: 3600, description: "Default 120." },

@@ -8,7 +8,10 @@ import { checklistReminder, checklistTool } from "../dist/session/checklist.js";
 const look = { name: "look", description: "look", permission: "read", inputSchema: { type: "object", properties: {} }, run: async () => "seen" };
 const steps = (...status) => ({ steps: status.map((s, i) => ({ text: `step ${i}`, status: s })) });
 
-/** After how many calls of `look` each reminder came. `calls`: what the model does turn by turn: a list, or a look. */
+/** What stands beside each message while there is no list. */
+const BEGIN = /^If this takes a change to a file or more than two calls, begin with `checklist`/;
+
+/** After how many calls of `look` each reminder came; the one beside a message is checked, and left out. `calls`: what the model does turn by turn: a list, or a look. */
 async function reminded(calls, prompts = 1) {
   let n = 0;
   const client = fakeClient(() => {
@@ -19,8 +22,14 @@ async function reminded(calls, prompts = 1) {
   });
   const agent = new Agent({ client, tools: [look, checklistTool], hooks: checklistReminder(() => agent.log), system: "s" });
   for (let i = 0; i < prompts; i++) await agent.run("go");
-  return agent.log.flatMap((e, i) =>
-    e.type === "hook" ? [[agent.log.slice(0, i).filter((x) => x.type === "tool_result" && x.name === "look").length, e.context]] : [],
+  const { log } = agent;
+  const beside = log.filter((e) => e.type === "hook" && e.event === "UserPromptSubmit");
+  assert.equal(beside.length, prompts);
+  for (const e of beside) assert.match(e.context, BEGIN);
+  return log.flatMap((e, i) =>
+    e.type === "hook" && !beside.includes(e)
+      ? [[log.slice(0, i).filter((x) => x.type === "tool_result" && x.name === "look").length, e.context]]
+      : [],
   );
 }
 const looks = (n) => Array.from({ length: n }, () => null);
@@ -43,11 +52,12 @@ test("an open list from before is known after another message, also to a new pro
     ];
     const hooks = checklistReminder(() => log);
     const run = (event, more) => hooks.find((h) => h.event === event).run({ event, agent: "agent", ...more })?.context;
-    run("UserPromptSubmit", {});
-    return [1, 2, 3].map(() => run("PostToolUse", { call: { name: "look", input: {} } }));
+    const first = run("UserPromptSubmit", {});
+    return [first, ...[1, 2, 3].map(() => run("PostToolUse", { call: { name: "look", input: {} } }))];
   };
-  assert.deepEqual(after("active"), [undefined, undefined, undefined]);
-  assert.match(after("done")[2], /sees no steps of this task yet/);
+  assert.deepEqual(after("active"), [undefined, undefined, undefined, undefined]);
+  assert.match(after("done")[0], BEGIN);
+  assert.match(after("done")[3], /sees no steps of this task yet/);
 });
 
 test("a list that is kept is not asked about; one that is not, after twelve calls; none once all is done", async () => {
