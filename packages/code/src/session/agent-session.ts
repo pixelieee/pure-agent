@@ -395,8 +395,9 @@ export class AgentSession {
     if (!this.store.save(this.id, log, this.label, this.created, midTask)) {
       let nextId = newId();
       while (!this.store.save(nextId, log, this.label, this.created, midTask)) nextId = newId();
-      const was = this.id;
+      const [was, from] = [this.id, swarmFolder(this)!];
       this.id = nextId;
+      this.swarmMode?.move(log, from, swarmFolder(this)!);
       this.notify(`session ${was} was changed by another pure; this conversation continues as session ${this.id}`);
     }
     this.swarm?.saved(log);

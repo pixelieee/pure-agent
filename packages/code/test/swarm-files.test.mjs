@@ -1,8 +1,10 @@
 // What a swarm keeps of its workers on disk (session/swarm-files.ts).
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { swarmTable } from "../dist/modes/swarm-table.js";
+import { Swarm } from "../dist/session/swarm.js";
 import { label, WorkerFiles } from "../dist/session/swarm-files.js";
 import { tmp } from "./cli-harness.mjs";
 
@@ -36,4 +38,66 @@ test("a title and a role are a few words on one line, however they were saved", 
   fs.writeFileSync(files.file("a", "json"), JSON.stringify({ ...kept, title: { a: 1 } }));
   assert.equal(files.load(past)[0].title, undefined);
   assert.match(swarmTable([{ ...a, role: "x\x1b[2J" }])[1], /^a +x\^\[\[2J +done/);
+});
+
+/** Start the worker `a` of a swarm in `dir`. Its process is never to run. */
+function startIn(dir) {
+  const role = { name: "general", description: "", prompt: "Be brief.", source: "user" };
+  const launch = () => assert.fail("it was started");
+  const ctx = { agent: "agent", signal: new AbortController().signal, emit: () => {}, attach: () => () => {} };
+  new Swarm({ dir, offered: () => [role], roles: () => [role], launch, gate: () => "ask" }).start("a", "go", undefined, ctx);
+}
+
+test("a worker does not start in a folder that is a link", () => {
+  const [at, target] = [tmp(), tmp()];
+  const dir = path.join(at, "run.jsonl.swarm");
+  fs.symlinkSync(target, dir, "junction"); // Windows lets every user make one
+  assert.throws(() => startIn(dir), /run\.jsonl\.swarm is a link/);
+  new WorkerFiles(dir).save({ name: "a", role: "general", state: "done", began: 1, tasks: 1, turns: 1, usage });
+  assert.deepEqual(fs.readdirSync(target), []);
+});
+
+test("a worker does not start when a file of it is a link, also one to nothing", (t) => {
+  for (const ext of ["jsonl", "json", "prompt.md"]) {
+    const [dir, target] = [tmp(), path.join(tmp(), "target")];
+    try {
+      fs.symlinkSync(target, path.join(dir, `w-a.${ext}`));
+    } catch (err) {
+      if (err.code !== "EPERM") throw err;
+      return t.skip("this user may not make links");
+    }
+    assert.throws(() => startIn(dir), /is a link/, ext);
+    assert.ok(!fs.existsSync(target), ext);
+    if (ext === "jsonl") continue; // with a target the name is taken
+    fs.writeFileSync(target, "kept");
+    assert.throws(() => startIn(dir), /is a link/, ext);
+    new WorkerFiles(dir).save({ name: "a", role: "general", state: "done", began: 1, tasks: 1, turns: 1, usage });
+    assert.equal(fs.readFileSync(target, "utf8"), "kept", ext);
+  }
+});
+
+test("a worker is copied neither from a folder that is a link nor to one", () => {
+  const [at, target] = [tmp(), tmp()];
+  const [own, linked] = [new WorkerFiles(path.join(at, "own")), new WorkerFiles(path.join(at, "linked"))];
+  fs.symlinkSync(target, path.join(at, "linked"), "junction");
+  own.make();
+  fs.writeFileSync(own.file("a", "jsonl"), "a");
+  fs.writeFileSync(path.join(target, "w-b.jsonl"), "b");
+  assert.throws(() => linked.copy(own, "a"), /linked is a link/);
+  assert.throws(() => own.copy(linked, "b"), /linked is a link/);
+  assert.deepEqual([fs.readdirSync(target), own.has("b")], [["w-b.jsonl"], false]);
+});
+
+test("a worker's files are replaced as a whole: another name of the old one keeps what it had", () => {
+  const [dir, other] = [tmp(), tmp()];
+  const files = new WorkerFiles(dir);
+  for (const ext of ["json", "prompt.md"]) {
+    fs.writeFileSync(path.join(other, ext), "old");
+    fs.linkSync(path.join(other, ext), files.file("a", ext));
+  }
+  files.save({ name: "a", role: "general", state: "done", began: 1, tasks: 1, turns: 1, usage });
+  files.writePrompt("a", "Be brief.");
+  assert.equal(JSON.parse(fs.readFileSync(files.file("a", "json"), "utf8")).name, "a");
+  assert.equal(fs.readFileSync(files.file("a", "prompt.md"), "utf8"), "Be brief.");
+  for (const ext of ["json", "prompt.md"]) assert.equal(fs.readFileSync(path.join(other, ext), "utf8"), "old");
 });

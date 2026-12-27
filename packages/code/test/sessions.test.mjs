@@ -192,6 +192,24 @@ describe("session store", () => {
     assert.equal(new SessionStore(home, home).load("abc12345").length, 4, "what the other one saved is kept");
   });
 
+  test("a sidecar counts only for the session that its file is named after", () => {
+    const store = new SessionStore(tmp(), tmp());
+    store.save("aaaaaaaa", [user("one")], "m", 1);
+    store.save("bbbbbbbb", [user("two")], "m", 1);
+    const file = path.join(store.dir, "bbbbbbbb.meta.json");
+    const meta = JSON.parse(fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(path.join(store.dir, "..", "other.jsonl"), fs.readFileSync(store.file("bbbbbbbb")));
+    for (const id of ["../other", "aaaaaaaa", 7]) {
+      fs.writeFileSync(file, JSON.stringify({ ...meta, id, updated: Date.now() + 60_000 }));
+      assert.deepEqual(
+        store.list().map((m) => m.title),
+        ["one"],
+      );
+      assert.equal(store.find("../other"), undefined);
+      assert.equal(store.rename("bbbbbbbb", "a name"), false);
+    }
+  });
+
   test("project folders and ids", () => {
     assert.notEqual(projectDir("/h", "/a/app"), projectDir("/h", "/b/app"));
     assert.match(path.basename(projectDir("/h", "/a/my app")), /^my-app-[0-9a-f]{8}$/);
