@@ -55,7 +55,9 @@ pure: session 3fa91c07 was changed by another pure; this conversation continues 
 ```
 
 From then on this process saves to the new session, and an interactive session's `resume with:` line on
-exit names it. Each window keeps
+exit names it. The conversations of its swarm's workers are copied to the new session. One
+that is at work is copied again when it ends: when pure is killed before that, the new session has it as it was at the
+first copy. A worker started after the other window saved stays in the old session too. Each window keeps
 its own turns, one session each; pure does not merge them. To go on from what the other window saved, resume the
 session again, also in the window where it is open.
 
@@ -68,6 +70,7 @@ session again, also in the window where it is open.
 ```
 
 - `~/.pure` is `%USERPROFILE%\.pure` on Windows; `PURE_HOME` replaces it.
+- A summary counts only for the session that its file is named after; one with another `id` in it is left out of the list.
 - `<project>` is the working directory's base name plus the first 8 hex digits of a SHA-256 of its full
   path, for example `my-app-1a2b3c4d`. On Windows the path is lower-cased first.
 - `<id>` is 8 random hex digits, for example `3fa91c07`.
