@@ -28,8 +28,8 @@ import { compatNotice, compatReason, credentialSource } from "./config/endpoint.
 import { McpHub } from "@pure-agent/mcp";
 import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
 import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
+import { enabledSkills, loadSkills } from "./config/skills.js";
 import { parseWorkerTrust, WORKER_TRUST, type WorkerTrust } from "./config/worker-trust.js";
-import { loadSkills } from "./config/skills.js";
 import { agentModel } from "./session/agent-model.js";
 import { AgentSet } from "./session/agent-set.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } from "./session/agents.js";
@@ -255,11 +255,13 @@ process.on("SIGTERM", () => {
 // Hooks: the user's run; the project's once approved (/hooks), or with --trust-hooks for this run. None inside a
 // hook's own pure (PURE_HOOK_DEPTH), so a hook that runs pure can't loop.
 const projectDir = path.resolve(opt.cwd ?? ".");
-const hookDefs = opt["no-hooks"] || process.env.PURE_HOOK_DEPTH ? [] : loadHooks(pureHome(), projectDir, warn);
+const noHooks = opt["no-hooks"] === true || !!process.env.PURE_HOOK_DEPTH;
+const hookDefs = noHooks ? [] : loadHooks(pureHome(), projectDir, warn);
 const hooks = hookSet(hookDefs, {
   home: pureHome(),
   projectDir,
   approvals: new HookApprovals(path.join(pureHome(), "hook-approvals.json")),
+  none: noHooks,
   trust: opt["trust-hooks"] || leadTrusts?.hooks,
   fields: () => ({
     session_id: session?.id ?? "",
@@ -373,6 +375,9 @@ const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
 const guard = check(() => startGuard(config));
 // Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
 const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome(), off: () => bypass.on })];
+/** The configured hooks that the agent has, to tell when they have changed. */
+let given = hooks.hooks;
+const agentHooks = () => [...guard, ...(given = hooks.hooks), ...protect];
 try {
   const executor =
     passEnv.length || config.shell
@@ -411,9 +416,9 @@ try {
       canUseTool,
       askUser: (questions, signal) => context!.askUser(questions, signal),
       showThinking: !opt["no-thinking"],
-      ...(guard.length || hooks.hooks.length || protect.length ? { hooks: [...guard, ...hooks.hooks, ...protect] } : {}),
+      hooks: agentHooks(),
       ...(opt["no-context-files"] ? {} : { instructions: agentsMd({ home: pureHome() }) }),
-      ...(skills.skills.length ? { skills: skills.skills } : {}),
+      ...(enabledSkills(skills).length ? { skills: enabledSkills(skills) } : {}),
       ...(mcpDefs.defs.length && periphery ? { deferred: hub } : {}),
       ...(config.compaction ? { compaction: config.compaction } : {}),
     },
@@ -433,8 +438,12 @@ try {
     resume: log && { log, ...(opt["no-session"] ? {} : resumed), draw: !!resumed },
     // MCP servers with exposure "direct": their tools are declared to the model if connected by the first task.
     ...(mcpDefs.defs.length && periphery ? { direct: () => hub.directTools() } : {}),
-    // The first server came after the start: from the next task on the agent has the tools that reach it.
-    renew: () => (mcpDefs.defs.length && periphery && !session.agent.tools.some((t) => t.name === "tool_call") ? { deferred: hub } : undefined),
+    renew: () => {
+      // The first server came after the start: from the next task on the agent has the tools that reach it.
+      const deferred = mcpDefs.defs.length && periphery && !session.agent.tools.some((t) => t.name === "tool_call");
+      const other = given !== hooks.hooks; // the user's hooks were changed
+      return deferred || other ? { ...(deferred ? { deferred: hub } : {}), ...(other ? { hooks: agentHooks() } : {}) } : undefined;
+    },
   });
 } catch (err) {
   fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));

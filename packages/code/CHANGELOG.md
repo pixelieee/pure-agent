@@ -8,6 +8,12 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `--rpc` clients can search the saved conversations of one or more directories: `search` gives a line around the words, and the
+  place in the conversation.
+- `save_hook` and `remove_hook` over `--rpc` add, change and remove your own hooks; the next task goes by them.
+- `user_instructions` and `save_user_instructions` over `--rpc` read and write your own `AGENTS.md`.
+- `"enabled": false` turns a hook off, and `enable_hook` over `--rpc` does it for your own. `hooks` gives your own hooks an `id`.
+- `skills.disabled` in your config.json turns skills off by name, and `enable_skill` over `--rpc` changes it.
 - `revoke_hooks` and `revoke_mcp` over `--rpc` take the approval of a project's hook or MCP server back.
 - `save_mcp` and `remove_mcp` over `--rpc`: add, change, turn off and remove servers in your `mcp.json`. A change that was made
   meanwhile is not overwritten.

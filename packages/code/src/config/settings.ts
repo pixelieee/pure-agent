@@ -32,8 +32,8 @@ export interface PureConfig {
   providers?: CustomProviders;
   /** Hooks, in Claude Code's shape: read from each file separately by config/hooks.ts, never merged. */
   hooks?: Record<string, unknown>;
-  /** Skills: more directories to look for SKILL.md in (e.g. "~/.claude/skills"). */
-  skills?: { paths?: string[] };
+  /** Skills: more directories to look for SKILL.md in (e.g. "~/.claude/skills"), and the names of those turned off (user file only). */
+  skills?: { paths?: string[]; disabled?: string[] };
   /** The repeat guard (session/repeat-guard.ts): false turns it off; the fields change its numbers. */
   repeatGuard?: false | { notices?: number[]; stopAt?: number | false; exempt?: string[]; resetAfter?: string[] };
   /** More names protected at any depth (session/protected-paths.ts); they add to the built-in list. User file only. */
@@ -149,7 +149,10 @@ const FIELDS: { [K in SettingName]: (v: unknown) => boolean } = {
           : false,
     ),
   skills: (v) =>
-    isObject(v) && Object.entries(v).every(([k, x]) => k === "paths" && Array.isArray(x) && x.every((p) => typeof p === "string" && p.length > 0)),
+    isObject(v) &&
+    Object.entries(v).every(
+      ([k, x]) => (k === "paths" || k === "disabled") && Array.isArray(x) && x.every((p) => typeof p === "string" && p.length > 0),
+    ),
 };
 
 /** Whether `value` is one that a settings file may give this field. */
@@ -244,6 +247,10 @@ export function readConfigs(home: string, cwd: string, warn: (msg: string) => vo
       warn(`${projectConfigFile(cwd)}: "${key}" is only read from ${userConfigFile(home)}, ignored`);
       delete project[key];
     }
+  if (project.skills?.disabled) {
+    warn(`${projectConfigFile(cwd)}: "skills.disabled" is only read from ${userConfigFile(home)}, ignored`);
+    delete project.skills.disabled;
+  }
   const user = readConfig(userConfigFile(home), warn);
   const mine = user.mode ?? DEFAULT_MODE;
   if (project.mode && MODES_BY_STRICTNESS.indexOf(project.mode) > MODES_BY_STRICTNESS.indexOf(mine)) {

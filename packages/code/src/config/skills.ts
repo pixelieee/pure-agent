@@ -1,15 +1,18 @@
 // Skill discovery: SKILL.md directories (the Agent Skills format) under .agents/skills from the working
 // directory up to the repository root, then the user's (~/.pure/skills, ~/.agents/skills), then the
-// `skills.paths` setting. The nearest wins a name. Nothing in a skill changes what tools may do.
+// `skills.paths` setting. The nearest wins a name. The user turns skills off by name in ~/.pure/config.json. Nothing in a skill changes what tools may do.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Skill } from "@pure-agent/core";
+import { isObject, readConfig, saveUserConfig, userConfigFile } from "./settings.js";
 
 export interface LoadedSkill extends Skill {
   scope: "project" | "user" | "path";
   /** False: disable-model-invocation... and user-invocable: false. Default true. */
   userInvocable: boolean;
+  /** False when the user turned it off: neither the model nor /skill: has it. */
+  enabled: boolean;
 }
 
 export interface SkillsResult {
@@ -112,6 +115,7 @@ export function readSkill(dir: string, scope: LoadedSkill["scope"]): { skill?: L
       scope,
       modelInvocable: !flag(fm["disable-model-invocation"], false),
       userInvocable: flag(fm["user-invocable"], true),
+      enabled: true,
     },
     diagnostics,
   };
@@ -181,6 +185,7 @@ export function loadSkills(o: { cwd: string; home: string; paths?: string[]; use
     { dir: path.join(userHome, ".agents", "skills"), scope: "user" },
     ...(o.paths ?? []).map((p) => ({ dir: expand(p), scope: "path" as const })),
   ];
+  const off = readConfig(userConfigFile(o.home)).skills?.disabled ?? [];
   const skills: LoadedSkill[] = [];
   const diagnostics: string[] = [];
   const byName = new Map<string, LoadedSkill>();
@@ -203,8 +208,23 @@ export function loadSkills(o: { cwd: string; home: string; paths?: string[]; use
         continue;
       }
       byName.set(r.skill.name, r.skill);
-      skills.push(r.skill);
+      skills.push({ ...r.skill, enabled: !off.includes(r.skill.name) });
     }
   }
   return { skills, diagnostics };
+}
+
+/** The skills that a conversation is given: all but those that the user turned off. */
+export const enabledSkills = ({ skills }: SkillsResult): LoadedSkill[] => skills.filter((s) => s.enabled);
+
+/** Turn the skill of this name on or off, whoever's it is, in the user's config.json. Throws as saveUserConfig does. */
+export function enableSkill(home: string, name: string, enabled: boolean): void {
+  saveUserConfig(home, ({ skills = {} }) => {
+    if (!isObject(skills)) throw new Error(`"skills" in ${userConfigFile(home)} is not an object; nothing was saved: fix it, then try again`);
+    const { disabled, ...rest } = skills;
+    const others = Array.isArray(disabled) ? disabled.filter((n) => n !== name) : [];
+    const off = enabled ? others : [...others, name];
+    const next = { ...rest, ...(off.length ? { disabled: off } : {}) };
+    return { skills: Object.keys(next).length ? next : undefined };
+  });
 }

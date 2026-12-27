@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { runCommand } from "../dist/commands/index.js";
+import { enableHook } from "../dist/config/hook-file.js";
 import { aliasMatcher, HookApprovals, hookHash, hookSet, loadHooks, parseHooks, scriptsOf } from "../dist/config/hooks.js";
 import { loadConfig } from "../dist/config/settings.js";
 import { AgentSession } from "../dist/session/agent-session.js";
@@ -130,6 +131,24 @@ describe("approval", () => {
     assert.deepEqual(states(trusting), ["pending", "pending"]);
   });
 
+  test("a project's hook that its file turns off is off; an approval of it does not cover it turned on", () => {
+    const project = tmp();
+    const [on, off] = [true, false].map(
+      (enabled) => parseHooks({ Stop: [{ hooks: [{ type: "command", command: "exit 0", enabled }] }] }, "project", "p", () => {})[0],
+    );
+    const set = hookSet([on, off], { home: tmp(), projectDir: project, approvals: new HookApprovals(path.join(tmp(), "a.json")) });
+    assert.deepEqual([set.status(on), set.status(off)], ["pending", "off"]);
+    assert.notEqual(set.id(on), set.id(off));
+    assert.throws(() => enableHook(tmp(), set.id(on), false), /this hook is not, or no longer, in/, "only the user's own are written");
+  });
+
+  test("the same hook in the user's file and in the project's has two ids", () => {
+    const raw = { Stop: [{ hooks: [{ type: "command", command: "exit 0" }] }] };
+    const defs = ["user", "project"].map((source) => parseHooks(raw, source, "p", () => {})[0]);
+    const set = hookSet(defs, { home: tmp(), projectDir: tmp(), approvals: new HookApprovals(path.join(tmp(), "a.json")) });
+    assert.notEqual(set.id(defs[0]), set.id(defs[1]));
+  });
+
   test("revoke() leaves no approval of an earlier version, which would run again when it comes back", () => {
     const [home, project] = [tmp(), tmp()];
     const script = path.join(project, "a.sh");
@@ -173,10 +192,10 @@ describe("approval", () => {
     const set = hookSet(defs, { home, projectDir: project, approvals: new HookApprovals(path.join(home, "a.json")) });
     const states = () => defs.map((d) => set.status(d));
     const [mine, a, b] = defs.map((d) => set.id(d));
-    assert.equal(mine, undefined);
     write(path.join(project, "a.sh"), "two");
     assert.throws(() => set.approve([b, a]), /is not, or no longer, what waits for approval/);
-    assert.throws(() => set.approve([hookHash(defs[0], project)]), /is not, or no longer/, "a user's hook takes no approval");
+    for (const id of [mine, hookHash(defs[0], project)])
+      assert.throws(() => set.approve([id]), /is not, or no longer/, "a user's hook takes no approval");
     write(file, hooks("sh a.sh"));
     assert.throws(() => set.approve([b]), /config\.json has changed since pure read it/);
     assert.deepEqual(states(), ["runs", "pending", "pending"]);

@@ -77,8 +77,11 @@ packages/code/src/
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
 │                     worker-trust.ts (what a swarm's workers run without a saved approval),
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
-│                     hooks.ts, hook-scripts.ts (the files a hook names), mcp.ts, skills.ts, paths.ts
+│                     hooks.ts, hook-scripts.ts (the files a hook names), hook-file.ts (changing the user's
+│                     hooks), mcp.ts, mcp-file.ts (changing the
+│                     user's servers), skills.ts, user-instructions.ts (the user's AGENTS.md), paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
+│                     search.ts (words in saved conversations),
 │                     model-cache.ts, start.ts (what a start needs of the settings),
 │                     setup-provider.ts (switching to a provider once it is set up), check-provider.ts (whether
 │                     it answers),
@@ -106,7 +109,8 @@ packages/code/src/
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
                      reply (rpc-settings.ts: those about the settings, rpc-providers.ts: about one provider, rpc-agents.ts: about agents, rpc-extensions.ts: about
-                     instruction files, skills and hooks, rpc-mcp.ts: about MCP servers), rpc-message.ts: what they share;
+                     instruction files, skills and hooks, rpc-mcp.ts: about MCP servers,
+                     rpc-search.ts: a search in saved conversations), rpc-message.ts: what they share;
                      rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
                      messages answered before the task gets them
 ```

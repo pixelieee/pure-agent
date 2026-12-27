@@ -1,10 +1,15 @@
 // What the user and the project give the agent besides its tools, over --rpc: the instruction files, the skills and the hooks;
 // the MCP servers are in rpc-mcp.ts. Approving a project's hooks lets its programs run, so an approval names what the client
 // was shown by its hash, and is refused when that has changed.
+import { enableHook, removeHook, saveHook } from "../config/hook-file.js";
+import { pureHome } from "../config/paths.js";
+import { enableSkill } from "../config/skills.js";
+import { readUserInstructions, saveUserInstructions } from "../config/user-instructions.js";
 import type { ModeContext } from "./context.js";
 import { canLoadSkills, hookRow, reloadSkills } from "./extensions.js";
 import { MCP_REQUESTS } from "./rpc-mcp.js";
-import { idsOf, type RpcRequest } from "./rpc-message.js";
+import { isObject } from "../config/settings.js";
+import { idsOf, optional, required, type RpcRequest, versionFrom } from "./rpc-message.js";
 
 /** The `instructions` line: the files as the next task will have them, without their text. */
 async function instructionsOf({ session }: ModeContext) {
@@ -27,6 +32,7 @@ const skillsOf = (ctx: ModeContext) => ({
     path: s.dir,
     modelInvocable: s.modelInvocable !== false,
     userInvocable: s.userInvocable,
+    enabled: s.enabled,
   })),
   loadable: canLoadSkills(ctx),
   problems: ctx.skills.diagnostics,
@@ -35,10 +41,27 @@ const skillsOf = (ctx: ModeContext) => ({
 /** The `hooks` line. */
 const hooksOf = (ctx: ModeContext) => ({ type: "hooks", hooks: ctx.hooks.defs.map((def) => hookRow(ctx, def)) });
 
+/** Go by the user's changed file. */
+function refreshed(ctx: ModeContext, removed?: string) {
+  ctx.hooks.refresh(removed);
+  return hooksOf(ctx);
+}
+
 /** The requests about what the agent is given. Also while a task runs, as the slash commands. */
 export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
   ...MCP_REQUESTS,
   instructions: { run: instructionsOf },
+
+  user_instructions: { run: () => ({ type: "user_instructions", ...readUserInstructions(pureHome()) }) },
+
+  save_user_instructions: {
+    run(_ctx, msg) {
+      const version = versionFrom(msg);
+      if (typeof msg.text !== "string" || version === undefined)
+        throw new Error('save_user_instructions needs a string "text", and the "version" that user_instructions gave');
+      return { type: "user_instructions", ...saveUserInstructions(pureHome(), msg.text, version) };
+    },
+  },
 
   skills: {
     run(ctx, msg) {
@@ -48,7 +71,43 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
     },
   },
 
+  enable_skill: {
+    run(ctx, msg) {
+      const name = required(msg, "name");
+      if (typeof msg.enabled !== "boolean") throw new Error('enable_skill needs "enabled", true or false');
+      if (!ctx.skills.skills.some((s) => s.name === name)) throw new Error(`no skill named "${name}"`);
+      enableSkill(pureHome(), name, msg.enabled);
+      reloadSkills(ctx);
+      return skillsOf(ctx);
+    },
+  },
+
   hooks: { run: hooksOf },
+
+  enable_hook: {
+    run(ctx, msg) {
+      const id = required(msg, "id");
+      if (typeof msg.enabled !== "boolean") throw new Error('enable_hook needs "enabled", true or false');
+      enableHook(pureHome(), id, msg.enabled);
+      return refreshed(ctx);
+    },
+  },
+
+  save_hook: {
+    run(ctx, msg) {
+      if (!isObject(msg.hook)) throw new Error('save_hook needs an object "hook"');
+      saveHook(pureHome(), msg.hook, optional(msg, "id"));
+      return refreshed(ctx);
+    },
+  },
+
+  remove_hook: {
+    run(ctx, msg) {
+      const id = required(msg, "id");
+      removeHook(pureHome(), id);
+      return refreshed(ctx, id);
+    },
+  },
 
   approve_hooks: {
     run(ctx, msg) {
