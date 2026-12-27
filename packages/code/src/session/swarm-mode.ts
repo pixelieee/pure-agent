@@ -5,16 +5,29 @@ import os from "node:os";
 import path from "node:path";
 import type { LogEvent, Tool } from "@pure-agent/core";
 import { SWARM_NOTICE, SWARM_OFF, SWARM_ON, type Swarm } from "./swarm.js";
-import { startedWorkers } from "./swarm-earlier.js";
+import { type PastWorkers, startedWorkers } from "./swarm-earlier.js";
 
-/** Makes a swarm, its workers' logs in `dir`, and the tools the lead gets for it. `started`: the workers it has already. */
-export type MakeSwarm = (dir: string, started: readonly string[]) => { swarm: Swarm; tools: Tool[] };
+/** Makes a swarm, its workers' logs in `dir`, and the tools the lead gets for it. `past`: the workers it has already. */
+export type MakeSwarm = (dir: string, past: PastWorkers) => { swarm: Swarm; tools: Tool[] };
 
-/** Where a conversation keeps its swarm's workers; undefined when it is not saved. */
-export function swarmFolder({ file, id, store }: { file?: string; id: string | null; store: { dir: string } }): string | undefined {
-  if (file) return `${path.resolve(file)}.swarm`;
-  return id ? path.join(store.dir, `${id}.swarm`) : undefined;
+/** Where a conversation keeps its swarm's workers. */
+export interface SwarmFolder {
+  dir: string;
+  /** It is in the store: what is in it is this conversation's. A `--session` file, and what lies beside it, is the user's. */
+  own: boolean;
 }
+
+/** The folder for the workers of a conversation; undefined when it is not saved. */
+export function swarmFolder({ file, id, store }: { file?: string; id: string | null; store: { dir: string } }): SwarmFolder | undefined {
+  if (file) return { dir: `${path.resolve(file)}.swarm`, own: false };
+  return id ? { dir: path.join(store.dir, `${id}.swarm`), own: true } : undefined;
+}
+
+/** The workers that the conversation `log` has in its folder. */
+export const pastWorkers = (log: readonly LogEvent[], folder?: SwarmFolder): PastWorkers => ({
+  started: startedWorkers(log),
+  others: folder?.own ?? false,
+});
 
 /** Swarm mode of one conversation after the other. */
 export class SwarmMode {
@@ -35,10 +48,10 @@ export class SwarmMode {
     this.warn = warn;
   }
 
-  /** Turn it on for the conversation `log`; `dir` keeps the workers' logs, else a temporary folder does. */
-  start(log: readonly LogEvent[], dir?: string): { swarm: Swarm; tools: Tool[] } {
-    const folder = dir ?? (this.temp = path.join(os.tmpdir(), `pure-swarm-${randomBytes(8).toString("hex")}`));
-    const made = this.make(folder, dir === undefined ? [] : startedWorkers(log));
+  /** Turn it on for the conversation `log`; `folder` keeps the workers' logs, else a temporary one does. */
+  start(log: readonly LogEvent[], folder?: SwarmFolder): { swarm: Swarm; tools: Tool[] } {
+    const dir = folder?.dir ?? (this.temp = path.join(os.tmpdir(), `pure-swarm-${randomBytes(8).toString("hex")}`));
+    const made = this.make(dir, pastWorkers(log, folder));
     this.swarm = made.swarm;
     this.news = true;
     return made;

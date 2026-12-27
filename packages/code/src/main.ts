@@ -333,10 +333,10 @@ const mcpWait = check(() => parseMcpWait(process.env));
 
 let session: AgentSession;
 /** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model unless their role has its own. */
-const makeSwarm: MakeSwarm = (dir, started) => {
+const makeSwarm: MakeSwarm = (dir, past) => {
   const swarm = new Swarm({
     dir,
-    started,
+    past,
     cwd: projectDir,
     offered: () => rolesOf(agents.offered),
     roles: () => rolesOf(agents.list),

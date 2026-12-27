@@ -5,7 +5,7 @@ import path from "node:path";
 import type { LogEvent, Usage } from "@pure-agent/core";
 import { safe } from "../common/terminal-text.js";
 import { readLog } from "./saved-log.js";
-import { finished } from "./swarm-earlier.js";
+import { finished, type PastWorkers, taskCount } from "./swarm-earlier.js";
 import type { Doing } from "./worker-activity.js";
 
 /** What a worker may be called. */
@@ -38,7 +38,7 @@ export interface WorkerInfo extends Partial<Doing> {
 export interface Saved extends Omit<WorkerInfo, keyof Doing> {
   /** The file of its role; undefined for a built-in one. Another agent can get the role's name. */
   roleFile?: string;
-  /** The last of its tasks whose report the lead took. */
+  /** The last of its tasks whose report is in the lead's saved log. */
   reported?: number;
 }
 
@@ -63,6 +63,15 @@ export class WorkerFiles {
     return { log, cut };
   }
 
+  /** How many tasks its conversation has; undefined when it can't be read. */
+  tasks(name: string): number | undefined {
+    try {
+      return this.has(name) ? taskCount(this.log(name).log) : 0;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** The text of its role for its process; returns the file. */
   writePrompt(name: string, prompt: string): string {
     const file = this.file(name, "prompt.md");
@@ -84,11 +93,26 @@ export class WorkerFiles {
   }
 
   /**
-   * Those of the workers `started` that are kept, in that order; files of others are left alone. None is "working": they
-   * are of a swarm that is over.
+   * The workers of a conversation that are kept: those that its log has first, in that order, then the others by when they
+   * last began. None is "working": they are of a swarm that is over.
    */
-  load(started: readonly string[]): Saved[] {
-    return started.flatMap((name) => this.read(name) ?? []);
+  load({ started, others }: PastWorkers): Saved[] {
+    const known = new Set(started);
+    const more = others ? this.names().filter((name) => !known.has(name)) : [];
+    const read = (names: Iterable<string>) => [...names].flatMap((name) => this.read(name) ?? []);
+    return [...read(known), ...read(more).sort((a, b) => a.began - b.began)];
+  }
+
+  /** The names that the files have. */
+  private names(): string[] {
+    try {
+      return fs
+        .readdirSync(this.dir)
+        .flatMap((f) => /^w-(.+)\.json$/.exec(f)?.[1] ?? [])
+        .sort();
+    } catch {
+      return []; // it is made with the first worker
+    }
   }
 
   /** A damaged file hides that worker; its log stays on disk. */
