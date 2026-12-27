@@ -19,8 +19,8 @@ interface About {
   asksInPlan?: boolean;
 }
 
-/** A call that waits for the user. */
-type Waiting = About & { request: Ask };
+/** A call that waits for the user. `offered`: whether it asked with an "always", which an answer can only then mean. */
+type Waiting = About & { request: Ask; offered: boolean };
 
 /** Why a call that asks in plan mode has no "always": the mode is there so that nothing runs unasked. */
 const EACH_TIME_IN_PLAN = "in plan mode this tool asks each time";
@@ -122,7 +122,7 @@ export class Approvals {
       this.send({ type: "approve", id: request.id, allow: false, reason: "Another call with the same id waits for an answer." });
       return false;
     }
-    const waiting = { ...about, request };
+    const waiting = { ...about, request, offered: this.always(request) !== undefined };
     this.waiting.set(request.id, waiting);
     this.decideAgain(waiting);
     return this.waits(request.id);
@@ -154,10 +154,10 @@ export class Approvals {
 
   /** The same for an answer whose reason is in the words for the model already, as a worker gets it from its lead. */
   reply(id: string, { allow, always, reason }: ApprovalAnswer): void {
-    const request = this.waiting.get(id)?.request;
-    if (!request) return;
+    const waiting = this.waiting.get(id);
+    if (!waiting) return;
     this.waiting.delete(id);
-    const remembered = allow && always && this.remember(request);
+    const remembered = allow && always && waiting.offered && this.remember(waiting.request);
     this.send({ type: "approve", id, allow, ...(reason ? { reason } : {}) });
     if (remembered) this.settle();
   }

@@ -735,7 +735,8 @@ not see its last list any more, and starts another.
 
 Close stdin to end the session. pure denies pending approvals (reason "The client closed its input."),
 lets the running task finish, denies any approval it asks for after that and stops it, saves the session
-if there is one, and exits with status 0.
+if there is one, and exits with status 0. A tool of [`askInPlan`](mcp.md#fields) asks in `plan` mode too, so there it also stops
+the task, where the call of any other tool is only refused.
 
 Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do. Only `/skill:<name> [text]` works in a prompt:
 it goes with the [skill's](skills.md) instructions.

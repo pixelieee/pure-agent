@@ -220,9 +220,13 @@ describe("approvals", () => {
     assert.equal(a.gate("exec", other, undefined, undefined, true), "ask");
     a.ask(other);
     a.answer("3", { allow: true, always: true });
+    a.gate("exec", { ...other, id: "4" }, undefined, undefined, true);
+    a.ask({ ...other, id: "4" });
     assert.deepEqual([sent, a.waits("2")], [[yes("1"), yes("3")], true]);
     a.mode = "ask";
     assert.equal(gate(a, other), "ask", "no rule was made in plan mode");
+    a.answer("4", { allow: true, always: true });
+    assert.equal(gate(a, other), "ask", "nor by an answer in another mode, as the call asked without an always");
   });
 
   test("a call that waits when plan mode is set goes on waiting if its tool may ask there, and is refused if not", () => {
