@@ -51,6 +51,32 @@ describe("--rpc instructions", () => {
   });
 });
 
+describe("--rpc memory", () => {
+  test("both files with level, path, text and size, and what the model gets of them", async () => {
+    const { home, cwd, env } = place();
+    const mine = write(path.join(home, "memory.md"), "fact\n".repeat(1000));
+    const c = await client(["-C", cwd], env);
+    const { files, ...rest } = await c.ask({ type: "memory" });
+    assert.deepEqual(rest, { type: "memory", off: false, limit: 4096, req: 1 });
+    const [one, two] = files;
+    assert.deepEqual([one.level, one.path, one.text.length, one.bytes, one.given], ["global", mine, 5000, 5000, 4095]);
+    assert.match(one.problem, /^is over 4,096 bytes/);
+    assert.equal(path.dirname(path.dirname(two.path)), path.join(home, "projects"));
+    assert.deepEqual({ ...two, path: "" }, { level: "project", path: "", text: "", bytes: 0, given: 0 });
+    assert.deepEqual((await c.ask({ type: "instructions" })).files, [], "memory is no instruction file");
+    await c.close();
+  });
+
+  test("off with --no-context-files, and still listed", async () => {
+    const { home, cwd, env } = place();
+    write(path.join(home, "memory.md"), "fact\n");
+    const c = await client(["-C", cwd, "--no-context-files"], env);
+    const { off, files } = await c.ask({ type: "memory" });
+    assert.deepEqual([off, files[0].text], [true, "fact\n"]);
+    await c.close();
+  });
+});
+
 const skill = (root, name, text) => path.dirname(write(path.join(root, "skills", name, "SKILL.md"), `---\nname: ${name}\n${text}\n---\nDo it.\n`));
 
 describe("--rpc skills", () => {

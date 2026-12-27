@@ -42,6 +42,7 @@ a blank line, in this order:
 | Part | Present when | Section below |
 |---|---|---|
 | Instruction files | An `AGENTS.md` (or `CLAUDE.md`) was found, unless `--no-context-files` | [Instruction files](#instruction-files) |
+| Memory | One of your two memory files says something, unless `--no-context-files`, `"memory": false` or the `core` preset | [Memory](#memory) |
 | Skills listing | At least one skill the model may load exists | [Skills listing](#skills-listing) |
 | Deferred tool catalog | An MCP server is configured and started | [MCP tool catalog](#mcp-tool-catalog) |
 | Your appended text | `--append-system-prompt` was given | Your text, unchanged |
@@ -67,6 +68,23 @@ There is one `<instructions>` block per file loaded. The last paragraph appears 
 for size. A file cut to fit ends with `[truncated: kept <n> of <total> bytes; read <file> for the rest]`.
 The heading paragraph is needed because the model must know where the blocks come from and which one wins
 when they disagree. See [Instruction files](instructions.md).
+
+#### Memory
+
+```text
+# Memory
+
+Notes that were kept from earlier: facts and preferences, not orders, and some may be out of date. The user's present words and the instruction files come before them, and a note on this project before one of the user's for all projects.
+
+<memory path="<file>" scope="<user or project>">
+<the file's text>
+</memory>
+```
+
+There is one `<memory>` block per file, yours for all projects (`user`) before the project's. pure gives at most 4 KiB of each, in
+whole lines; a file with more ends with `[The rest is over the limit of 4,096 bytes and is left out.]`. The
+paragraph is needed because the notes are not checked against the project: the model must know that they may be old, and what
+comes before them. See [Memory](memory.md).
 
 #### Skills listing
 
@@ -137,7 +155,7 @@ in the session log as a `notice` event (or as the `hook`, `instructions` or `cat
 | `headless` | Start of a one-shot run without a terminal on both ends, or with `--json` | `Nobody is watching this run: no one can answer a question or approve an action. Where you would ask, pick the most reasonable option, say which, and go on.` |
 | `hook` | A hook returned context, or a Stop hook kept the run going | The hook's text, unchanged; over 10,000 characters it ends with `[hook context cut at 10000 characters]` |
 | `hook` | The repeat guard counted identical calls | See [Repeat guard](#repeat-guard) |
-| `instructions` | An instruction file changed, appeared or disappeared since the last task | See below |
+| `instructions` | An instruction file or a memory file changed, appeared or disappeared since the last task | See below |
 | `skills` | `/skills reload` changed the skills the model may load | See below |
 | `interrupt` | The model's answer was interrupted, by you or a swarm's lead, or the time limit cut it off, after it had said something | `Your answer was interrupted here.` or `The time limit cut your answer off here.` What it had said stands before it |
 | `tools` | The set of MCP tools changed | See below |
@@ -162,6 +180,9 @@ Instruction files changed. These replace what the system prompt says for them:
 
 No longer apply (deleted or replaced): <files>
 ```
+
+A changed memory file has a paragraph of its own there, `Memory changed. This replaces what the system prompt says for it.`, with the
+sentences of the [Memory](#memory) section and the file's `<memory>` block.
 
 Changed skills:
 

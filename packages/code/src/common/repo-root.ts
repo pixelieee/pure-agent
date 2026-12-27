@@ -13,7 +13,8 @@ export function repoRoot(dir: string): string {
   }
 }
 
-const inside = (root: string, target: string): boolean => {
+/** Whether `target` is `root` or lies in it, by the paths alone. */
+export const inside = (root: string, target: string): boolean => {
   const rel = path.relative(root, target);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 };

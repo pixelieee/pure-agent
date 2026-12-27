@@ -34,3 +34,5 @@ the model at the start of your next task, as a note in that message; a deleted f
 apply. `-c` and `/resume` continue with the files as they were, then add what changed since.
 
 `/status` lists the files in use, and `instructions` of [`--rpc`](json-and-rpc.md#requests) those of the next task. `--no-context-files` reads none.
+
+Facts and preferences of your own, which are no rules, go into [memory](memory.md).

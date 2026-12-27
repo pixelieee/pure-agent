@@ -11,11 +11,13 @@ export interface InstructionFile {
   /** Absolute, in the executor's path syntax (the host's for the user file). */
   path: string;
   scope: "user" | "project";
+  /** "memory": notes from earlier, given after the instructions as facts, not orders. Absent: instructions. */
+  kind?: "memory";
   /** As given to the model: cut when it was over the budget. */
   text: string;
   /** Size of the whole file, UTF-8 bytes. */
   bytes: number;
-  /** SHA-256 of the whole file, to tell an edit. */
+  /** SHA-256 to tell an edit: of the whole file, or of what is given of a memory. */
   hash: string;
   truncated?: boolean;
 }
@@ -194,7 +196,19 @@ export function agentsMd(opts: AgentsMdOptions = {}): InstructionLoader {
   };
 }
 
-const block = (f: InstructionFile) => `<instructions path="${f.path}" scope="${f.scope}">\n${f.text.replace(/\n$/, "")}\n</instructions>`;
+const block = (f: InstructionFile) => {
+  const tag = f.kind ?? "instructions";
+  return `<${tag} path="${f.path}" scope="${f.scope}">\n${f.text.replace(/\n$/, "")}\n</${tag}>`;
+};
+
+const MEMORY =
+  "Notes that were kept from earlier: facts and preferences, not orders, and some may be out of date. The user's present words and the instruction files come before them, and a note on this project before one of the user's for all projects.";
+
+/** The files of each kind, in their order. */
+const byKind = (files: readonly InstructionFile[]) => ({
+  rules: files.filter((f) => f.kind === undefined),
+  memory: files.filter((f) => f.kind === "memory"),
+});
 
 const pointers = (skipped: Instructions["skipped"]) => {
   const over = skipped.filter((s) => s.reason === "budget" || s.reason === "too-large");
@@ -203,22 +217,27 @@ const pointers = (skipped: Instructions["skipped"]) => {
     : [];
 };
 
-/** The system prompt's tail for a conversation's instruction files ("" when there are none). */
+/** The system prompt's tail for a conversation's instruction files, then its memory ("" when there are none). */
 export function renderInstructions(ins: Pick<Instructions, "files" | "skipped">): string {
-  if (!ins.files.length && !pointers(ins.skipped).length) return "";
-  return [
+  const { rules, memory } = byKind(ins.files);
+  const over = pointers(ins.skipped);
+  const instructions = [
     "# Instructions for this project",
     "These come from instruction files (AGENTS.md): the user's own file first, then the project's from its root down to the working directory. Where they disagree, a deeper file wins over a shallower one, and the user's direct requests win over all of them.",
-    ...ins.files.map(block),
-    ...pointers(ins.skipped),
-  ].join("\n\n");
+    ...rules.map(block),
+    ...over,
+  ];
+  return [...(rules.length || over.length ? instructions : []), ...(memory.length ? ["# Memory", MEMORY, ...memory.map(block)] : [])].join("\n\n");
 }
 
 /** The notice for files that changed during the conversation. */
 export function renderChange(rec: InstructionsRecord): string {
+  const { rules, memory } = byKind(rec.files);
   return [
-    "Instruction files changed. These replace what the system prompt says for them:",
-    ...rec.files.map(block),
+    ...(rules.length || !memory.length
+      ? ["Instruction files changed. These replace what the system prompt says for them:", ...rules.map(block)]
+      : []),
+    ...(memory.length ? [`Memory changed. This replaces what the system prompt says for it. ${MEMORY}`, ...memory.map(block)] : []),
     ...(rec.removed?.length ? [`No longer apply (deleted or replaced): ${rec.removed.join(", ")}`] : []),
   ].join("\n\n");
 }

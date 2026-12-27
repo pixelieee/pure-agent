@@ -38,6 +38,7 @@ describe("command registry", () => {
         "status",
         "tools",
         "skills",
+        "memory",
         "mcp",
         "hooks",
         "review",
@@ -53,8 +54,66 @@ describe("command registry", () => {
     for (const c of COMMANDS) assert.ok(c.summary && typeof c.run === "function", c.name);
     assert.deepEqual(
       COMMANDS.filter((c) => c.whileBusy).map((c) => c.name),
-      ["help", "view", "status", "tools", "skills", "mcp", "hooks", "swarm", "btw", "rename", "exit"],
+      ["help", "view", "status", "tools", "skills", "memory", "mcp", "hooks", "swarm", "btw", "rename", "exit"],
     );
+  });
+
+  test("/memory: each file with its path and size, what is wrong with it, and whether it is off", () => {
+    const { printed, out } = recorder();
+    const files = [
+      { level: "global", path: "/pure/memory.md", text: "a", bytes: 5000, given: "a", problem: "is over 4,096 bytes" },
+      { level: "project", path: "/pure/projects/x\x1b[2J/memory.md", text: "", bytes: 0, given: "" },
+    ];
+    findCommand("memory").run({ out, memory: { off: "--no-context-files", read: () => files } }, "");
+    const said = printed.join("\n");
+    assert.match(said, /memory is off: --no-context-files/);
+    assert.match(said, /all projects 5,000 bytes · \/pure\/memory\.md\n +it is over 4,096 bytes/);
+    assert.match(said, /this project empty · /);
+    assert.ok(!said.includes("\x1b"), "control characters are made visible");
+    assert.match(said, /edit the files in any editor/);
+  });
+
+  test("/status names the memory files in use, apart from the instruction files", () => {
+    const { printed, out } = recorder();
+    const file = (path, more) => ({ path, scope: "user", text: "secret", bytes: 100, hash: path, ...more });
+    const memory = { kind: "memory" };
+    const log = [
+      {
+        type: "instructions",
+        reason: "start",
+        skipped: [],
+        files: [file("/r/AGENTS.md"), file("/pure/memory.md", memory), file("/pure/gone.md", memory)],
+      },
+      {
+        type: "instructions",
+        reason: "change",
+        skipped: [],
+        files: [file("/pure/memory.md", { ...memory, bytes: 5000, truncated: true })],
+        removed: ["/pure/gone.md"],
+      },
+    ];
+    const session = {
+      label: "m",
+      providerName: "openai",
+      providers: {},
+      stats: () => ({ tasks: 0, turns: 0 }),
+      side: { stats: { count: 0 } },
+      agent: { log },
+    };
+    const ctx = fakeCtx({ session, out, env: {}, mcp: { set: { defs: [] } } });
+    findCommand("status").run(ctx, "");
+    const said = printed.join("\n");
+    assert.match(
+      said,
+      /AGENTS\.md +1 file · 100 bytes\n +\/r\/AGENTS\.md\nmemory +1 file · 5k bytes · 1 over the limit, not given in full\n +\/pure\/memory\.md\n/,
+    );
+    assert.ok(!said.includes("secret") && !said.includes("gone.md"));
+    // A compaction reads all files again: what it doesn't name is no longer in use.
+    log.push({ type: "instructions", reason: "compact", skipped: [], files: [file("/r/AGENTS.md")] });
+    printed.length = 0;
+    findCommand("status").run(ctx, "");
+    assert.match(printed.join("\n"), /AGENTS\.md +1 file/);
+    assert.ok(!printed.join("\n").includes("memory"));
   });
 
   test("a front end with pickers takes over the commands that have one", () => {

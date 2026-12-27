@@ -40,6 +40,7 @@ const NAMES = [
   "shell",
   "swarm.workers",
   "swarm.tokens",
+  "memory",
 ] as const;
 type Name = (typeof NAMES)[number];
 
@@ -159,6 +160,7 @@ function settingsOf(ctx: ModeContext) {
     shell: row("shell", config.shell ?? findShell().path),
     "swarm.workers": row("swarm.workers", config.swarm?.workers ?? SWARM_DEFAULTS.workers),
     "swarm.tokens": row("swarm.tokens", config.swarm?.tokens),
+    memory: row("memory", config.memory ?? true),
   };
   return { type: "settings", file: userConfigFile(home), projectFile: projectConfigFile(cwd), settings, problems };
 }

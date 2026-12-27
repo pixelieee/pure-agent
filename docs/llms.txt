@@ -16,6 +16,7 @@ Install with `npm install -g https://github.com/pixelieee/pure-agent/releases/la
 - [Sessions](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/sessions.md)
 - [Permissions and security](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/permissions-and-security.md)
 - [Instruction files](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/instructions.md)
+- [Memory](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/memory.md)
 - [Skills](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/skills.md)
 - [Sub-agents](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/subagents.md)
 - [MCP servers](https://raw.githubusercontent.com/pixelieee/pure-agent/main/packages/code/docs/mcp.md)
