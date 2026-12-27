@@ -155,6 +155,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 - Asked for a swarm while swarm mode is off, the model uses its own sub-agents and says how to turn the mode on, and does not
   look for another program's.
+- The title of a swarm's worker is in the user's language.
 - Coloured lines of `/tools`, `/mcp`, `/hooks` and the like wrap between words and keep their indent in a narrow window.
 - An agent's file that can't be read is skipped with a warning.
 - An agent's file with its `tools` as a YAML list is skipped with a warning; before, the agent had no tools.
