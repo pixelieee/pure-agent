@@ -67,7 +67,7 @@ export class SwarmMode {
     // Without a swarm, those in the log: the others in the folder may be the other pure's.
     for (const name of this.swarm?.list().map((w) => w.name) ?? startedWorkers(log))
       try {
-        if (WORKER_NAME.test(name)) files.copy(old, name);
+        if (WORKER_NAME.test(name)) files.copy(this.swarm?.filesOf(name) ?? old, name);
       } catch (err) {
         this.warn(notCopied(name, err));
       }

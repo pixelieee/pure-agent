@@ -75,3 +75,29 @@ test("a worker does not start when a file of it is a link, also one to nothing",
     assert.equal(fs.readFileSync(target, "utf8"), "kept", ext);
   }
 });
+
+test("a worker is copied neither from a folder that is a link nor to one", () => {
+  const [at, target] = [tmp(), tmp()];
+  const [own, linked] = [new WorkerFiles(path.join(at, "own")), new WorkerFiles(path.join(at, "linked"))];
+  fs.symlinkSync(target, path.join(at, "linked"), "junction");
+  own.make();
+  fs.writeFileSync(own.file("a", "jsonl"), "a");
+  fs.writeFileSync(path.join(target, "w-b.jsonl"), "b");
+  assert.throws(() => linked.copy(own, "a"), /linked is a link/);
+  assert.throws(() => own.copy(linked, "b"), /linked is a link/);
+  assert.deepEqual([fs.readdirSync(target), own.has("b")], [["w-b.jsonl"], false]);
+});
+
+test("a worker's files are replaced as a whole: another name of the old one keeps what it had", () => {
+  const [dir, other] = [tmp(), tmp()];
+  const files = new WorkerFiles(dir);
+  for (const ext of ["json", "prompt.md"]) {
+    fs.writeFileSync(path.join(other, ext), "old");
+    fs.linkSync(path.join(other, ext), files.file("a", ext));
+  }
+  files.save({ name: "a", role: "general", state: "done", began: 1, tasks: 1, turns: 1, usage });
+  files.writePrompt("a", "Be brief.");
+  assert.equal(JSON.parse(fs.readFileSync(files.file("a", "json"), "utf8")).name, "a");
+  assert.equal(fs.readFileSync(files.file("a", "prompt.md"), "utf8"), "Be brief.");
+  for (const ext of ["json", "prompt.md"]) assert.equal(fs.readFileSync(path.join(other, ext), "utf8"), "old");
+});

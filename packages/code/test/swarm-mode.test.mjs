@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { WORKER_REQUESTS } from "../dist/modes/rpc-workers.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { SessionStore } from "../dist/session/store.js";
 import { Swarm, SWARM_NOTICE, SWARM_OFF } from "../dist/session/swarm.js";
+import { WorkerFiles } from "../dist/session/swarm-files.js";
 import { swarmFolder, SwarmMode } from "../dist/session/swarm-mode.js";
 import { tmp } from "./cli-harness.mjs";
 
@@ -33,10 +35,15 @@ const WORKER = `const fs = require("fs");
     if (content === "quick" || content === "end") done();
   });`;
 
+const launch = (_role, file) => ({ command: process.execPath, args: ["-e", WORKER, file], env: process.env });
+const role = { name: "general", description: "", source: "builtin" };
+const makeSwarm = (dir, past) => ({
+  swarm: new Swarm({ dir, past, offered: () => [role], roles: () => [role], launch, gate: () => "ask" }),
+  tools: [],
+});
+
 /** A saved conversation, or one that goes on from the log `resume`, whose workers are such processes. */
 function conversation(store, id, resume) {
-  const role = { name: "general", description: "", source: "builtin" };
-  const launch = (_role, file) => ({ command: process.execPath, args: ["-e", WORKER, file], env: process.env });
   const text = { type: "text", text: "ok" };
   const answer = { id: "m", type: "message", role: "assistant", model: "m", content: [text], stop_reason: "end_turn", stop_sequence: null };
   const session = new AgentSession({
@@ -49,7 +56,7 @@ function conversation(store, id, resume) {
     compat: false,
     env: {},
     store,
-    swarm: (dir, past) => ({ swarm: new Swarm({ dir, past, offered: () => [role], roles: () => [role], launch, gate: () => "ask" }), tools: [] }),
+    swarm: makeSwarm,
     ...(resume ? { resume: { log: resume, id, created: 1 } } : {}),
   });
   session.id = id;
@@ -87,13 +94,14 @@ describe("SwarmMode", () => {
     assert.equal(mode.notice([notice(SWARM_NOTICE), notice(SWARM_OFF)]), undefined);
   });
 
-  test("a conversation that goes on as a new session has its workers there, also one that is at work", async () => {
+  test("a conversation that goes on as a new session has its workers there, also one that is at work", async (t) => {
     const [home, cwd] = [tmp(), tmp()];
     const store = new SessionStore(home, cwd);
     const session = conversation(store, "aaaaaaaa");
     await session.stream("start").result;
     session.save();
     const swarm = session.startSwarm();
+    t.after(() => swarm.close());
     let saved;
     const slow = new Promise((resolve) => (saved = resolve));
     const emit = ({ agent, event }) => agent === "agent/b" && event.type === "user" && saved();
@@ -122,7 +130,10 @@ describe("SwarmMode", () => {
       ],
     );
     assert.deepEqual(
-      again.files.log("b").log.map((e) => e.content ?? e.result),
+      again
+        .filesOf("b")
+        .log("b")
+        .log.map((e) => e.content ?? e.result),
       ["slow", "end", "ok"],
     );
     // The other pure still has them.
@@ -133,6 +144,35 @@ describe("SwarmMode", () => {
         .map((w) => w.name),
       ["a", "b"],
     );
+  });
+
+  test("a worker at work is read, and copied at a second move, from the files that its process writes", async (t) => {
+    const store = { dir: tmp() };
+    const [a, b, c] = ["aaaaaaaa", "bbbbbbbb", "cccccccc"].map((id) => swarmFolder({ id, store }));
+    const mode = new SwarmMode(makeSwarm, assert.fail);
+    const { swarm } = mode.start([], a);
+    t.after(() => swarm.close()); // a worker left at work would keep this file from ending
+    let heard;
+    const next = () => new Promise((resolve) => (heard = resolve));
+    const emit = ({ event }) => event.type === "user" && heard();
+    const ctx = { agent: "agent", signal: new AbortController().signal, emit, attach: () => () => {} };
+    let user = next();
+    swarm.start("w", "slow", undefined, ctx);
+    await user;
+    mode.move([], a, b);
+    user = next();
+    swarm.tell("w", "more");
+    await user;
+
+    const said = (events) => events.map((e) => e.content ?? e.result);
+    const open = () => said(WORKER_REQUESTS.open_worker.run({ session: { swarm } }, { type: "open_worker", name: "w" }).events);
+    assert.deepEqual(open(), ["slow", "more"]);
+    mode.move([], b, c);
+    assert.deepEqual(said(new WorkerFiles(c.dir).log("w").log), ["slow", "more"]);
+    swarm.tell("w", "end");
+    await swarm.wait(ctx.signal);
+    assert.deepEqual(said(new WorkerFiles(c.dir).log("w").log), ["slow", "more", "end", "ok"]);
+    assert.deepEqual(open(), ["slow", "more", "end", "ok"]);
   });
 
   test("with the swarm off, the workers that the log has are copied; one that can't be is named to the user", (t) => {
@@ -148,10 +188,16 @@ describe("SwarmMode", () => {
     ];
     mode.move(log, from, to);
     assert.deepEqual(fs.readdirSync(to.dir).sort(), ["w-a.json", "w-a.jsonl"]);
-    t.mock.method(fs, "copyFileSync", () => {
-      throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    let error = Object.assign(new Error("full"), { code: "ENOSPC" });
+    t.mock.method(fs, "readFileSync", () => {
+      throw error;
     });
     mode.move(log, to, next);
-    assert.deepEqual(told, ["worker a's conversation could not be copied to the new session (ENOSPC)"]);
+    error = new Error("no code");
+    mode.move(log, to, next);
+    assert.deepEqual(
+      told,
+      ["ENOSPC", "no code"].map((why) => `worker a's conversation could not be copied to the new session (${why})`),
+    );
   });
 });

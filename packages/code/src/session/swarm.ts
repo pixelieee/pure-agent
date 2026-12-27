@@ -128,24 +128,25 @@ export class Swarm implements Background {
   private waiting = 0;
   private closed = false;
   private reported = true;
-  private kept: WorkerFiles;
+  /** What it keeps on disk. */
+  private files: WorkerFiles;
 
   constructor(private readonly o: SwarmOptions) {
-    this.kept = new WorkerFiles(o.dir);
+    this.files = new WorkerFiles(o.dir);
     if (!o.past) return;
     for (const s of this.files.load(o.past)) this.add(s);
     this.lost = o.past.started.filter((name) => WORKER_NAME.test(name) && !this.workers.has(name));
   }
 
-  /** What it keeps on disk. */
-  get files(): WorkerFiles {
-    return this.kept;
+  /** The files that have the worker `name` as it is now: those that its process writes, while it is at work. */
+  filesOf(name: string): WorkerFiles {
+    return this.workers.get(name)?.writes ?? this.files;
   }
 
   /** The conversation goes on elsewhere, and `files` has a copy of each worker. One at work is copied again when it ends. */
   moveTo(files: WorkerFiles): void {
-    for (const w of this.workers.values()) if (w.process) w.writes ??= this.kept;
-    this.kept = files;
+    for (const w of this.workers.values()) if (w.process) w.writes ??= this.files;
+    this.files = files;
   }
 
   /** A worker that does nothing yet. */
