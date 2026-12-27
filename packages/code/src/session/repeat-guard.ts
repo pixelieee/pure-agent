@@ -31,6 +31,13 @@ function canonical(v: unknown): string {
   return JSON.stringify(v) ?? "null";
 }
 
+/** The input that counts: a command is the same one whatever it is said to be for. */
+function counted({ name, input }: { name: string; input: unknown }): unknown {
+  if (name !== "shell" || !input || typeof input !== "object") return input;
+  const { description: _, ...rest } = input as Record<string, unknown>;
+  return rest;
+}
+
 const preview = (input: unknown): string => {
   const s = canonical(input);
   return s.length <= 200 ? s : `${s.slice(0, 199)}…`;
@@ -70,7 +77,7 @@ export function repeatGuard(opts: RepeatGuardOptions = {}): Hook[] {
     const result = createHash("sha256")
       .update(i.output ?? "")
       .digest("hex");
-    const key = `${call.name}\0${canonical(call.input)}\0${result}\0${failed}`;
+    const key = `${call.name}\0${canonical(counted(call))}\0${result}\0${failed}`;
     const last = streaks.get(i.agent);
     const n = last?.key === key ? last.n + 1 : 1;
     streaks.set(i.agent, { key, n });
@@ -78,7 +85,7 @@ export function repeatGuard(opts: RepeatGuardOptions = {}): Hook[] {
     const at = notices.indexOf(n);
     if (at < 0) return;
     const which = at === 0 ? "first" : at === notices.length - 1 ? "final" : "middle";
-    return { context: noticeText(call.name, call.input, n, which, stopAt !== false) };
+    return { context: noticeText(call.name, counted(call), n, which, stopAt !== false) };
   };
   const name = "repeat-guard";
   return [

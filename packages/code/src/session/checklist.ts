@@ -1,6 +1,6 @@
 // The checklist tool: the model writes down its steps and ticks them off, and the client shows the list. Listed with
 // --checklist, for a client of --rpc that draws it; the list is the input of the latest call.
-import type { Tool } from "@pure-agent/core";
+import type { Hook, HookInput, HookResult, Tool } from "@pure-agent/core";
 
 export const CHECKLIST = "checklist";
 
@@ -44,3 +44,49 @@ export const checklistTool: Tool<Input> = {
     return left ? `Shown. ${left} of ${steps.length} left.` : "Shown. All done.";
   },
 };
+
+/** So many calls without a list, and the model is asked for one. */
+const NO_LIST = 3;
+/** So many calls since the last list with steps left, and it is asked whether the list still holds. */
+const OLD_LIST = 12;
+
+/**
+ * Hooks that remind the model of the list: once for each message of the user when it works without one, and once for each
+ * list that it lets grow old. Only the session's own agent has the tool. Listed together with it.
+ */
+export function checklistReminder(): Hook[] {
+  let calls = 0;
+  let list: "none" | "open" | "done" = "none";
+  let reminded = false;
+  const count = ({ call, agent }: HookInput): HookResult => {
+    if (!call || agent.includes("/")) return;
+    if (call.name === CHECKLIST) {
+      const steps = (call.input as Partial<Input> | undefined)?.steps;
+      if (!Array.isArray(steps)) return;
+      list = steps.every((s) => s?.status === "done") ? "done" : "open";
+      calls = 0;
+      reminded = false;
+      return;
+    }
+    calls++;
+    if (reminded || list === "done" || calls < (list === "none" ? NO_LIST : OLD_LIST)) return;
+    reminded = true;
+    return {
+      context:
+        list === "none"
+          ? `The user sees no steps of this task yet. Unless your answer comes next, call \`${CHECKLIST}\` now, together with your next call, with what is done and what is left.`
+          : `The user's list of steps has not changed for ${calls} calls. If a step has ended or the plan has changed, call \`${CHECKLIST}\` together with your next call.`,
+    };
+  };
+  const again = () => {
+    calls = 0;
+    list = "none";
+    reminded = false;
+  };
+  const name = "checklist";
+  return [
+    { name, event: "PostToolUse", run: count },
+    { name, event: "PostToolUseFailure", run: (i) => (i.call?.name === CHECKLIST ? undefined : count(i)) },
+    { name, event: "UserPromptSubmit", run: again },
+  ];
+}

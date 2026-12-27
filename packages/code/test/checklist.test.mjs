@@ -1,0 +1,46 @@
+// The checklist tool's reminders (session/checklist.ts): when the model works without a list, and when its list grows old.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Agent } from "@pure-agent/core";
+import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
+import { checklistReminder, checklistTool } from "../dist/session/checklist.js";
+
+const look = { name: "look", description: "look", permission: "read", inputSchema: { type: "object", properties: {} }, run: async () => "seen" };
+const steps = (...status) => ({ steps: status.map((s, i) => ({ text: `step ${i}`, status: s })) });
+
+/** After how many calls of `look` each reminder came. `calls`: what the model does turn by turn: a list, or a look. */
+async function reminded(calls, prompts = 1) {
+  let n = 0;
+  const client = fakeClient(() => {
+    const at = n++ % (calls.length + 1);
+    if (at === calls.length) return { content: [text("done")] };
+    const list = calls[at];
+    return { stop_reason: "tool_use", content: [toolUse(`t${n}`, list ? "checklist" : "look", list ?? {})] };
+  });
+  const agent = new Agent({ client, tools: [look, checklistTool], hooks: checklistReminder(), system: "s" });
+  for (let i = 0; i < prompts; i++) await agent.run("go");
+  return agent.log.flatMap((e, i) =>
+    e.type === "hook" ? [[agent.log.slice(0, i).filter((x) => x.type === "tool_result" && x.name === "look").length, e.context]] : [],
+  );
+}
+const looks = (n) => Array.from({ length: n }, () => null);
+
+test("three calls without a list: it is asked for one, once for each message", async () => {
+  const all = await reminded(looks(6), 2);
+  assert.deepEqual(
+    all.map(([n]) => n),
+    [3, 9],
+  );
+  assert.match(all[0][1], /sees no steps of this task yet.*`checklist` now/);
+});
+
+test("a list that is kept is not asked about; one that is not, after twelve calls; none once all is done", async () => {
+  assert.deepEqual(await reminded([steps("active", "pending"), ...looks(8), steps("done", "active"), ...looks(8)]), []);
+  const old = await reminded([steps("active", "pending"), ...looks(20)]);
+  assert.deepEqual(
+    old.map(([n]) => n),
+    [12],
+  );
+  assert.match(old[0][1], /has not changed for 12 calls/);
+  assert.deepEqual(await reminded([steps("done"), ...looks(20)]), []);
+});
