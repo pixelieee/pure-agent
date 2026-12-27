@@ -19,6 +19,8 @@ export interface AnthropicProviderOptions {
   compat?: boolean;
   /** Put `[address]` for the client's base URL in errors, for an endpoint that may be private. Default false. */
   hideAddress?: boolean;
+  /** The provider's name, in errors, model lists and saved logs. Default: "anthropic". */
+  name?: string;
 }
 
 /**
@@ -59,7 +61,7 @@ function isStreamTimeout(err: unknown): boolean {
 }
 
 export class AnthropicProvider implements Provider {
-  readonly name = "anthropic";
+  readonly name: string;
   readonly client: Anthropic;
   readonly compat: boolean;
   /** Takes the keys and header values that the endpoint was sent, and may quote in its error text, out of that. */
@@ -68,6 +70,7 @@ export class AnthropicProvider implements Provider {
   private readonly withoutAddress: AddressRemover;
 
   constructor(options: AnthropicProviderOptions = {}) {
+    this.name = options.name ?? "anthropic";
     this.client = options.client ?? new Anthropic();
     this.compat = options.compat === true;
     const { apiKey, authToken } = this.client;

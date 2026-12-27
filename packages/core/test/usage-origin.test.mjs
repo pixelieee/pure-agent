@@ -36,6 +36,24 @@ test("a sub-agent's usage has the model it ran on", async (t) => {
   assert.deepEqual({ from, model, time }, { from: "small-host", model: "small-1", time: 1_700_000_000_000 });
 });
 
+test("a sub-agent that failed has the model of its own last answer, not that of its sub-agent", async (t) => {
+  at(t);
+  const call = (n, name) => message(n, [{ type: "tool_use", id: `c${n}`, name, input: { task: "find it" } }], "tool_use");
+  const inner = new Agent({ provider: provider("inner-host", { ...message(1, text("found"), "end_turn"), model: "inner-1" }), tools: [] });
+  const answers = [{ ...call(1, "dig"), model: "small-1" }];
+  const sample = async () => answers.shift() ?? Promise.reject(new Error("gone"));
+  const sub = new Agent({ provider: { name: "small-host", sample }, tools: [inner.asTool({ name: "dig", description: "" })] });
+  const lead = new Agent({
+    provider: provider("relay", call(1, "look"), message(2, text("done"), "end_turn")),
+    tools: [sub.asTool({ name: "look", description: "" })],
+    maxDepth: 2,
+  });
+  const { children } = await lead.run("go");
+  const [child] = children;
+  assert.deepEqual([child.stopReason, child.provider, child.model], ["error", "small-host", "small-1"]);
+  assert.equal(child.usage.inputTokens, 20, "that of its sub-agent is in it");
+});
+
 test("a compaction has the provider and the model that wrote the summary, also when it failed", async (t) => {
   at(t);
   const answers = [

@@ -601,8 +601,9 @@ describe("swarm mode", () => {
     while (!(m.event?.type === "done" && m.agent === "agent"));
     p.child.stdin.end();
     assert.deepEqual(
-      m.event.children.map((c) => [c.path, c.stopReason]),
-      [["agent/a", "end_turn"]],
+      m.event.children.map((c) => [c.path, c.stopReason, c.provider, c.model, Number.isInteger(c.time)]),
+      [["agent/a", "end_turn", "mine", "x", true]],
+      "what it used has the name of the user's own provider",
     );
     await p.exited;
   });
@@ -654,6 +655,30 @@ describe("swarm mode", () => {
     fs.writeFileSync(path.join(cwd, ".pure", "config.json"), '{"swarm":{"workers":16}}');
     fs.writeFileSync(path.join(home, "config.json"), '{"swarm":{"workers":2}}');
     assert.deepEqual(loadConfig(home, cwd).swarm, { workers: 2 });
+  });
+
+  test("what a worker used has the provider and model of its last answer, also when it failed", async () => {
+    const script = `${CHILD}
+      const answer = (more, model) => say({ type: "model_response", ...more, message: { model, content: [], usage: { input_tokens: 1, output_tokens: 1 } } });
+      on((m) => {
+        if (m.type !== "prompt") return;
+        say({ type: "user", content: m.content });
+        if (m.content === "none") process.exit(1);
+        answer({ provider: "relay" }, "m1");
+        if (m.content === "odd") answer({ provider: 7 }, "m2");
+        else answer({ provider: "relay" }, "m2");
+        process.exit(1);
+      });`;
+    const { swarm, ctx } = setup(script);
+    const from = async (name) => {
+      swarm.start(name, name, undefined, ctx);
+      await swarm.wait(never);
+      const { provider, model, time } = swarm.take().children[0];
+      return [provider, model, typeof time];
+    };
+    assert.deepEqual(await from("fails"), ["relay", "m2", "number"]);
+    assert.deepEqual(await from("odd"), [undefined, "m2", "number"]);
+    assert.deepEqual(await from("none"), [undefined, undefined, "undefined"]);
   });
 
   test("a worker that exits non-zero after done is reported as failed and does not go on", async () => {
