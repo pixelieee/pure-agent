@@ -13,51 +13,15 @@ export function lastTurn(log: readonly LogEvent[]): number {
   return at;
 }
 
-/** The name a tool call's result is logged under: for `tool_call`, the deferred tool it names unless cut off or invalid. */
-function callName(call: ToolUseBlock, cut = false): string {
-  if (cut || call.name !== "tool_call" || !call.input || typeof call.input !== "object" || Array.isArray(call.input)) return call.name;
-  const { name, arguments: args } = call.input as { name?: unknown; arguments?: unknown };
-  const validArgs = args === undefined || (typeof args === "object" && args !== null && !Array.isArray(args));
-  return typeof name === "string" && validArgs ? name : call.name;
-}
-
-/** The open calls of the last model turn and the trailing call that ToolRunner treats as truncated, if any. */
-function unresolved(log: readonly LogEvent[]): { open: ToolUseBlock[]; cutCall?: ToolUseBlock } {
+/** The tool calls of a log's last model turn that have no result yet. Between tasks there are none. */
+export function openCalls(log: readonly LogEvent[]): ToolUseBlock[] {
   const at = lastTurn(log);
   const turn = log[at];
   // A refused response may hold a call that is never answered; the model does not see it again (see fold()).
-  if (turn?.type !== "model_response" || turn.message.stop_reason === "refusal") return { open: [] };
-  const calls = turn.message.content.filter((b): b is ToolUseBlock => b.type === "tool_use");
-  const results = log.slice(at + 1).filter((e) => e.type === "tool_result");
-  const cutOff = turn.message.stop_reason === "max_tokens" || turn.message.stop_reason === "model_context_window_exceeded";
-  // When an output schema is active, loop.ts rejects structured_output ahead of ToolRunner and passes only the remaining calls.
-  const structuredRejected =
-    calls.length > 1 &&
-    results.some(
-      (r) => r.name === "structured_output" && r.isError && typeof r.output === "string" && r.output.startsWith("Call structured_output on its own"),
-    );
-  const cutCall = cutOff ? (structuredRejected ? calls.filter((c) => c.name !== "structured_output") : calls).at(-1) : undefined;
-  // One result for each call (some models reuse an id in a turn): match by logged name first, then literal name, then id
-  // alone so an earlier rejection for a later call does not consume an open call's slot.
-  const matched = new Set<number>();
-  const take = (match: (call: ToolUseBlock, result: { id: string; name: string }) => boolean) => {
-    for (const [i, call] of calls.entries()) {
-      if (matched.has(i)) continue;
-      const found = results.findIndex((r) => match(call, r));
-      if (found < 0) continue;
-      results.splice(found, 1);
-      matched.add(i);
-    }
-  };
-  take((c, r) => r.id === c.id && r.name === callName(c, c === cutCall));
-  take((c, r) => r.id === c.id && r.name === c.name);
-  take((c, r) => r.id === c.id);
-  return { open: calls.filter((_, i) => !matched.has(i)), cutCall };
-}
-
-/** The tool calls of a log's last model turn that have no result yet. Between tasks there are none. */
-export function openCalls(log: readonly LogEvent[]): ToolUseBlock[] {
-  return unresolved(log).open;
+  if (turn?.type !== "model_response" || turn.message.stop_reason === "refusal") return [];
+  const ids = log.slice(at).flatMap((e) => (e.type === "tool_result" ? [e.id] : []));
+  // One result for each call: some models use an id twice in a turn.
+  return turn.message.content.filter((b) => b.type === "tool_use").filter((b) => !(ids.includes(b.id) && ids.splice(ids.indexOf(b.id), 1)));
 }
 
 /**
@@ -78,11 +42,16 @@ export function savedEvents(text: string, onCut?: () => void): LogEvent[] {
   return log;
 }
 
+/** The name under which a call's result is logged: a deferred tool runs through `tool_call`, and has its own. */
+function loggedName({ name, input }: ToolUseBlock): string {
+  const deferred = name === "tool_call" ? (input as { name?: unknown } | null)?.name : undefined;
+  return typeof deferred === "string" ? deferred : name;
+}
+
 /** The events of a saved log to go on with: as savedEvents(), but a call without a result gets one that says so (LOST_RESULT). */
 export function readLog(text: string, onCut?: () => void): LogEvent[] {
   const log = savedEvents(text, onCut);
-  const { open, cutCall } = unresolved(log);
-  for (const call of open) log.push({ type: "tool_result", id: call.id, name: callName(call, call === cutCall), output: LOST_RESULT, isError: true });
+  for (const call of openCalls(log)) log.push({ type: "tool_result", id: call.id, name: loggedName(call), output: LOST_RESULT, isError: true });
   return log;
 }
 

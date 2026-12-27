@@ -30,136 +30,23 @@ describe("saved logs", () => {
     assert.equal(ids([user, refused, { type: "done" }]), "", "a refused call is never answered");
   });
 
-  test("openCalls and readLog: duplicate ids match by tool name before falling back to id", () => {
-    const turn = (content, stop_reason = "tool_use") => ({ type: "model_response", message: { stop_reason, content } });
-    const call = (id, name, input = {}) => ({ type: "tool_use", id, name, input });
-    const res = (id, name, output = "Permission denied", isError = true) => ({ type: "tool_result", id, name, output, isError });
-
-    // A later call rejected during approval is logged before an earlier approved call runs.
-    const deniedLater = [user, turn([call("1", "write"), call("1", "edit")]), res("1", "edit")];
-    assert.deepEqual(
-      openCalls(deniedLater).map((c) => [c.id, c.name]),
-      [["1", "write"]],
-    );
-    const recovered = readLog(toJSONL(deniedLater));
-    assert.deepEqual(recovered.at(-1), { type: "tool_result", id: "1", name: "write", output: LOST_RESULT, isError: true });
-    assert.deepEqual(readLog(toJSONL(recovered)), recovered, "idempotent after recovery");
-
-    // Deferred tool_call results are logged under the inner tool name unless the wrapper is invalid or cut off.
-    const deferredDenied = [
-      user,
-      turn([call("1", "tool_call", { name: "mcp__s__write", arguments: {} }), call("1", "tool_call", { name: "mcp__s__delete", arguments: {} })]),
-      res("1", "mcp__s__delete"),
-    ];
-    assert.deepEqual(
-      openCalls(deferredDenied).map((c) => c.input.name),
-      ["mcp__s__write"],
-    );
-    const recoveredDeferred = readLog(toJSONL(deferredDenied));
-    assert.deepEqual(recoveredDeferred.at(-1), { type: "tool_result", id: "1", name: "mcp__s__write", output: LOST_RESULT, isError: true });
-    assert.deepEqual(readLog(toJSONL(recoveredDeferred)), recoveredDeferred, "idempotent for deferred tool_call");
-
-    const invalidWrapper = [
-      user,
-      turn([call("1", "tool_call", { name: "mcp__s__write" }), call("1", "tool_call", { bad: true })]),
-      res("1", "tool_call", "Invalid input"),
-    ];
-    assert.deepEqual(
-      openCalls(invalidWrapper).map((c) => c.input.name),
-      ["mcp__s__write"],
-    );
-
-    // Non-object arguments fail tool_call wrapper validation so ToolRunner logs the result under "tool_call".
-    for (const badArgs of [["not-an-object"], null, "text"]) {
-      const invalidArgs = [
-        user,
-        turn([call("1", "tool_call", { name: "mcp__s__write" }), call("1", "tool_call", { name: "mcp__s__delete", arguments: badArgs })]),
-        res("1", "tool_call", "Invalid input"),
-      ];
-      assert.deepEqual(
-        openCalls(invalidArgs).map((c) => c.input.name),
-        ["mcp__s__write"],
-      );
-    }
-
-    // A literal-name result ("tool_call") still binds to the tool_call block even when another call shares the id earlier.
-    const literalToolCall = [user, turn([call("1", "write"), call("1", "tool_call", { name: "mcp__s__delete" })]), res("1", "tool_call")];
-    assert.deepEqual(
-      openCalls(literalToolCall).map((c) => c.name),
-      ["write"],
-    );
-
-    // Both truncation stop reasons keep a trailing tool_call unwrapped, including after rejected structured_output calls are stripped.
-    for (const reason of ["max_tokens", "model_context_window_exceeded"]) {
-      const cutTrailing = [
-        user,
-        turn(
-          [call("1", "tool_call", { name: "mcp__s__write", arguments: {} }), call("1", "tool_call", { name: "mcp__s__delete", arguments: {} })],
-          reason,
-        ),
-        res("1", "tool_call", "Tool input was cut off at max_tokens."),
-      ];
-      assert.deepEqual(
-        openCalls(cutTrailing).map((c) => c.input.name),
-        ["mcp__s__write"],
-      );
-      assert.equal(readLog(toJSONL(cutTrailing)).at(-1).name, "mcp__s__write");
-
-      const withStructured = [
-        user,
-        turn(
-          [
-            call("1", "tool_call", { name: "mcp__s__write", arguments: {} }),
-            call("1", "tool_call", { name: "mcp__s__delete", arguments: {} }),
-            call("1", "structured_output", { ok: true }),
-          ],
-          reason,
-        ),
-        res("1", "structured_output", "Call structured_output on its own, in a turn of its own, once the other tools are done."),
-        res("1", "tool_call", "Tool input was cut off at max_tokens."),
-      ];
-      assert.deepEqual(
-        openCalls(withStructured).map((c) => c.input.name),
-        ["mcp__s__write"],
-      );
-      assert.equal(readLog(toJSONL(withStructured)).at(-1).name, "mcp__s__write");
-
-      // Without an output schema, trailing structured_output is the cut call itself and earlier tool_call stays unwrapped.
-      const withoutSchema = [
-        user,
-        turn(
-          [
-            call("1", "tool_call", { name: "mcp__s__write", arguments: {} }),
-            call("1", "tool_call", { name: "mcp__s__delete", arguments: {} }),
-            call("1", "structured_output", { ok: true }),
-          ],
-          reason,
-        ),
-        res("1", "structured_output", "Tool input was cut off at max_tokens."),
-        res("1", "mcp__s__delete"),
-      ];
-      assert.deepEqual(
-        openCalls(withoutSchema).map((c) => c.input.name),
-        ["mcp__s__write"],
-      );
-      assert.equal(readLog(toJSONL(withoutSchema)).at(-1).name, "mcp__s__write");
-
-      // A cut trailing tool_call that never got a result gets LOST_RESULT under its literal "tool_call" name.
-      const cutUnanswered = [user, turn([call("1", "tool_call", { name: "mcp__s__write", arguments: {} })], reason)];
-      const recoveredCut = readLog(toJSONL(cutUnanswered));
-      assert.deepEqual(recoveredCut.at(-1), { type: "tool_result", id: "1", name: "tool_call", output: LOST_RESULT, isError: true });
-      assert.deepEqual(readLog(toJSONL(recoveredCut)), recoveredCut, "idempotent for cut trailing tool_call");
-    }
-
-    // A result whose name no longer matches any call still closes its id by fallback.
-    assert.deepEqual(openCalls([user, turn([call("1", "write")]), res("1", "renamed", "ok", false)]), []);
-  });
-
   test("readLog: a call without a result gets one that says it may have run", () => {
     const log = [user, calls("a", "b"), result("a"), approval];
     const lost = { type: "tool_result", id: "b", name: "x", output: LOST_RESULT, isError: true };
     assert.deepEqual(readLog(toJSONL(log)), [...log, lost]);
     assert.deepEqual(readLog(toJSONL([...log, lost])), [...log, lost], "once");
+  });
+
+  test("readLog: a lost call of a deferred tool has the tool's name, as its result would have had", () => {
+    const lost = (name, input) => {
+      const turn = { type: "model_response", message: { stop_reason: "tool_use", content: [{ type: "tool_use", id: "a", name, input }] } };
+      const { type, id, name: logged, output, isError } = readLog(toJSONL([user, turn])).at(-1);
+      assert.deepEqual([type, id, output, isError], ["tool_result", "a", LOST_RESULT, true]);
+      return logged;
+    };
+    assert.equal(lost("tool_call", { name: "mcp__s__write", arguments: {} }), "mcp__s__write");
+    assert.equal(lost("write", { name: "x" }), "write");
+    for (const input of [{}, { name: 1 }, null, "x"]) assert.equal(lost("tool_call", input), "tool_call");
   });
 
   test("readLog: a cut last line goes; other damage is an error", () => {
