@@ -5,6 +5,7 @@ export type { ModelInfo, ModelRequest, Provider, Recording, SampleContext } from
 export { anthropicFailure, AnthropicProvider, type AnthropicFailure, type AnthropicProviderOptions } from "./providers/anthropic.js";
 export { ChatProvider, toChatMessages, type ChatProviderOptions } from "./providers/chat.js";
 export { estimateMessages, estimateTokens, IMAGE_TOKENS } from "./estimate.js";
+export { brokenArguments } from "./providers/common.js";
 export { ContextOverflowError, isContextOverflow, overflowOf, ProviderError } from "./providers/errors.js";
 export { useEnvProxy, type HttpOptions } from "./providers/http.js";
 export { ResponsesProvider, toResponsesInput, type ResponsesProviderOptions } from "./providers/responses.js";

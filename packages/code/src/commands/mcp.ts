@@ -1,7 +1,7 @@
 // /mcp: the MCP servers and their state; approving the project's; reconnecting one.
-import { c, safe } from "../common/terminal-text.js";
+import { c, oneLine, safe } from "../common/terminal-text.js";
 import { tilde } from "../config/paths.js";
-import { notStarted, serverRow } from "../modes/extensions.js";
+import { notStarted, reloadMcp, serverRow } from "../modes/extensions.js";
 import { approveShown, details } from "./shared.js";
 import type { CommandContext, SlashCommand } from "./types.js";
 
@@ -38,11 +38,11 @@ function list({ mcp, out }: CommandContext): void {
             : s.state;
     out.print(`  ${safe(s.name).padEnd(20)} ${s.transport.padEnd(6)} ${(STATE[s.state] ?? c.gray)(label)}`);
     if (s.state === "pending") details(out, { ...s.declaration, host: s.host });
-    if (s.error) out.print(c.gray(`    ${safe(s.error).slice(0, 200)}`));
+    if (s.error) out.print(c.gray(`    ${oneLine(s.error).slice(0, 200)}`));
     if (s.droppedEnv) details(out, { "not set for a project server": s.droppedEnv.join(", ") });
   }
   mcp.set.shown = rows.flatMap((s) => (s.state === "pending" && s.id) || []);
-  for (const d of mcp.set.diagnostics) out.print(c.yellow(safe(d)));
+  for (const d of mcp.set.diagnostics) out.print(c.yellow(oneLine(d)));
   if (rows.some((s) => s.state === "pending"))
     out.print(
       c.gray(
@@ -53,8 +53,8 @@ function list({ mcp, out }: CommandContext): void {
 
 export const mcp: SlashCommand = {
   name: "mcp",
-  args: "[approve | reconnect <name>]",
-  summary: "list the MCP servers, approve this project's, or reconnect one",
+  args: "[approve | reconnect <name> | reload]",
+  summary: "list the MCP servers, approve this project's, reconnect one, or read their files again",
   whileBusy: true,
   async run(ctx, arg) {
     const { mcp: m, out } = ctx;
@@ -67,12 +67,21 @@ export const mcp: SlashCommand = {
       if (!approveShown(out, m.set, ids, "/mcp", () => list(ctx))) return;
       const names = pending.map((d) => d.name);
       out.note(`approved ${names.join(", ")}; starting`);
-      for (const n of names)
-        await m.hub.enable(n).then(
-          () => out.note(`${n}: connected`),
-          (err: Error) => out.note(`${n}: ${safe(err.message)}`, "warning"),
-        );
+      // At once, those that are declared now as they were approved: while one connects, a reload may put another under a name.
+      const approved = m.set.defs.filter((d) => ids.includes(d.hash) && m.set.status(d) === "starts");
+      await Promise.all(
+        approved.map(({ name: n }) =>
+          m.hub.enable(n).then(
+            () => out.note(`${n}: connected`),
+            (err: Error) => out.note(`${n}: ${oneLine(err.message)}`, "warning"),
+          ),
+        ),
+      );
       return;
+    }
+    if (verb === "reload") {
+      await reloadMcp(ctx);
+      return list(ctx);
     }
     if (verb === "reconnect" && name) {
       const def = m.set.defs.find((d) => d.name === name);
@@ -81,9 +90,9 @@ export const mcp: SlashCommand = {
       if (status !== "starts") return out.print(c.red(safe(notStarted(def, status))));
       return m.hub.enable(name).then(
         () => out.note(`${name}: connected`),
-        (err: Error) => out.note(`${name}: ${safe(err.message)}`, "warning"),
+        (err: Error) => out.note(`${name}: ${oneLine(err.message)}`, "warning"),
       );
     }
-    out.print(c.red(`unknown argument "${safe(arg)}" · /mcp lists the servers, /mcp approve, /mcp reconnect <name>`));
+    out.print(c.red(`unknown argument "${safe(arg)}" · /mcp lists the servers, /mcp approve, /mcp reconnect <name>, /mcp reload`));
   },
 };

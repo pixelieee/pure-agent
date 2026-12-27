@@ -77,6 +77,11 @@ export interface Executor {
   readFile(absPath: string, opts?: { lossy?: boolean }): Promise<string>;
   /** Creates parent directories as needed. */
   writeFile(absPath: string, content: string): Promise<void>;
+  /**
+   * Hold a file while it is read, changed and written, so that no other agent's edit is lost in between: waits until nobody
+   * else holds it, and returns what lets it go. Rejects when `signal` aborts first. Unset: nothing else changes the files.
+   */
+  lock?(absPath: string, signal?: AbortSignal): Promise<() => Promise<void>>;
   list(absPath: string): Promise<DirEntry[]>;
   exists(absPath: string): Promise<boolean>;
   dispose?(): Promise<void>;
@@ -137,6 +142,11 @@ export interface Tool<I = any> extends ToolDefinition {
   permission: Permission;
   /** Starts a sub-agent (asTool()): withheld from, and refused to, agents at the depth limit. */
   spawns?: boolean;
+  /**
+   * With `permission: "read"`: a call may change something all the same, though nobody has to approve it (a message to
+   * another process, a tool of a server that the user trusts). For who has to know what may have been done.
+   */
+  mayChange?: boolean;
   /** Return the output for the model. Throw ToolError for an expected failure the model should see. */
   run(input: I, ctx: ToolContext): Promise<ToolOutput>;
 }
@@ -171,8 +181,8 @@ export type CanUseTool = (
 // ---------------------------------------------------------------------------
 
 export type Input =
-  /** Add a user message at the next turn boundary. */
-  | { type: "steer"; content: Content }
+  /** Add a user message at the next turn boundary. `by` goes into its log event: who wrote it, where several may. */
+  | { type: "steer"; content: Content; by?: string }
   /**
    * Add context for the model before its next turn, as a notice (see `Agent.notice`). Unlike a steer it does
    * not keep a finishing run going: a notice still pending when a run ends goes with the next run's first turn.
@@ -202,6 +212,15 @@ export interface AsideResult {
   usage: Usage;
 }
 
+/** Which model used an entry's tokens, and when (milliseconds since epoch). Missing in logs from before pure kept them. */
+export interface UsageOrigin {
+  /** The provider's name (see Provider). */
+  provider?: string;
+  /** The model's id, as the API gave it. */
+  model?: string;
+  time?: number;
+}
+
 export interface RunResult {
   /** Text of the last assistant message that had text. */
   result: string;
@@ -213,17 +232,24 @@ export interface RunResult {
   denied?: { id: string; name: string }[];
   /** With AgentOptions.output: the valid structured_output input the run ended with. */
   structured?: unknown;
-  /** The sub-agents this run started (asTool()), each with its own usage. */
-  children?: { path: string; usage: Usage; stopReason: ChildStop; error?: string }[];
+  /**
+   * The sub-agents this run started (asTool()), each with its own usage, the provider and model of its last answer, and the
+   * time it ended. The usage has that of its own sub-agents in it, whatever their models. A replay with
+   * the recorded results starts none, so it has none.
+   */
+  children?: ({ path: string; usage: Usage; stopReason: ChildStop; error?: string } & UsageOrigin)[];
 }
+
+/** A model turn, as logged. The model's id is in the message. */
+export type ModelResponse = { type: "model_response"; message: ModelMessage } & Omit<UsageOrigin, "model">;
 
 /**
  * Durable events: the append-only log. Everything the model sees is derived from it
  * (`fold(log)`), so a run can be saved, resumed and replayed exactly.
  */
 export type LogEvent =
-  | { type: "user"; content: Content; steer?: boolean }
-  | { type: "model_response"; message: ModelMessage }
+  | { type: "user"; content: Content; steer?: boolean; by?: string }
+  | ModelResponse
   /** The text of an answer that an interrupt or the run's timeout cut off, as far as it had come; no `model_response` follows. */
   | { type: "partial_response"; text: string }
   | { type: "tool_result"; id: string; name: string; output: ToolOutput; isError: boolean }
@@ -266,7 +292,7 @@ export type LiveEvent =
    */
   | { type: "compaction_paused"; reason: "breaker" | "refill" }
   /** A sub-agent started (asTool()); its own events follow under `path`. `role`: what kind of agent it is, the tool's name. */
-  | { type: "subagent_start"; path: string; depth: number; role: string }
+  | { type: "subagent_start"; path: string; depth: number; role: string; title?: string }
   /**
    * A sub-agent ended; its usage is also in the caller's result. "error": its run failed (a provider error), with
    * the message in `error` and the usage of what it did before.

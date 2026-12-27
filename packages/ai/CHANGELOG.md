@@ -14,6 +14,13 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   `api.openai.com` (only there, at most 64 characters), so requests of one conversation find their cached prefix more
   often.
 - `API_NAMES` and `apiOf(name, providers)`: the API format a provider speaks, for display.
+- `ChatProvider` works with tool calls of Gemini through Google's Chat Completions endpoint: the `extra_content` of a call
+  (Gemini's thought signature) is kept as `ToolUseBlock.signature` and goes back with the call, to the host that gave it, unless the model refuses it. Its model ids
+  are shown and sent without `models/`. This follows recorded answers; it has not been tried with Google's own endpoint.
+- `createProvider(name, env, providers, { maxRetries })`: how often a request is sent again, instead of the provider's own
+  number.
+- `brokenArguments(input)`: why the arguments of a tool call were not valid JSON.
+- `AnthropicProvider` takes a `name`, for an endpoint of another's.
 
 ### Changed
 
@@ -24,9 +31,14 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   the most.
 - `ProviderError.retries`, on a `retryable` error: how often the provider had already sent the request again, and
   `timeouts`, how many of those followed no answer. `@pure-agent/core` counts them towards its own limits.
+- `ChatProvider` leaves out a refused `reasoning_effort` for that model and level only, and recognizes a refusal in Gemini's
+  words ("Thinking level MEDIUM is not supported"). It left the field out of every later request before.
 
 ### Fixed
 
+- `createProvider` gives a provider of your own with `"api": "anthropic"` its own name, as it does for the other APIs. It was
+  `anthropic`, also in its errors.
+- A provider of your own with `api: "anthropic"` is sent its own key and headers only, not those of `ANTHROPIC_CUSTOM_HEADERS`.
 - An endpoint's error text no longer brings the API key into an error, a `retry` event or a log: `[API key]` stands in
   its place, for every provider, also for a key that the endpoint shortened (`sk-abc***wxyz`), and in what the Anthropic SDK prints on stderr.
 - A request never holds half a surrogate pair, such as an emoji that was cut in two: U+FFFD stands in its place. Hosts refuse
@@ -34,6 +46,8 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 - A server error, an overload or a rate limit that an OpenAI-style endpoint reports inside a stream is `retryable`, as the same status before the stream is. A 408, 409, 429 or 5xx is retried up to 10 times, not 3.
 - `ResponsesProvider` shows the message of an `error` stream event that holds it in `error`, instead of "the response
   failed".
+- `ChatProvider` sends the model's thinking (`reasoning_content`) back with every turn, not only within the current one: each new
+  prompt changed messages already sent, and the host's prompt cache was lost. A host that refuses it gets the current turn's only.
 - Behind an HTTPS proxy, an interrupt or the connect timeout now ends a request at once while the proxy tunnel is
   still being set up. Before, neither had any effect until the tunnel opened.
 - `AnthropicProvider` now marks mid-stream connection drops (`APIConnectionError`, with `code: "STREAM_STALLED"` on
@@ -43,6 +57,15 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 - Reading a non-OK HTTP error response body in `send()` now times out at `idleTimeoutMs` (cancelling the stalled
   body so retryable 408/409/429/5xx responses retry instead of hanging forever) and honours `signal` aborts
   immediately (#220).
+- `ChatProvider` and `ResponsesProvider` read a model list up to 16 MB, and the body of an error up to a megabyte.
+- `[API key]` in an error now also stands for the key in base64, and `[header value]` for a value of
+  `ANTHROPIC_CUSTOM_HEADERS`: also for a short one that is alone in base64, or right beside the letters of another alphabet.
+- An endpoint's error names the address as `[address]`, as the docs say. `AnthropicProvider` does so with `hideAddress`,
+  which `createProvider` sets for a provider of your own. The name of the model that was asked for stays readable, and so
+  does a host whose name only holds that of the endpoint. A password and the values of a query in the address are hidden too,
+  in each way to write them.
+- An error body that is an array around the error, as Gemini sends it, shows its message instead of the JSON.
+- `AnthropicProvider.listModels()` throws when a web page answers, instead of returning an empty list.
 
 ## [0.1.0] - 2026-12-17
 

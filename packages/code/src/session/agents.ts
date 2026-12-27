@@ -2,6 +2,7 @@
 // context) with the agent's tools, under the same approvals and hooks, and returns its final answer. Built in:
 // `explore` (read and search only) and `general` (the caller's tools). Your own come from .agents/agents/*.md.
 import { ASK_USER } from "./ask-user.js";
+import { REMEMBER } from "./remember-tool.js";
 import { CHECKLIST } from "./checklist.js";
 import fs from "node:fs";
 import os from "node:os";
@@ -198,8 +199,12 @@ export function withSettings(
   return { agents: agents.map(own), diagnostics };
 }
 
+/** A model that does not know of pure's swarm looks for one elsewhere when the user asks: in a skill, or another program. */
+const SWARM_IS_OFF =
+  "pure has a swarm of its own too: workers that edit side by side while you lead them. It is off, and only the user can turn it on: with /swarm <task> in an interactive session, by starting pure with `--swarm`, or in the app that runs pure. When the user asks for a swarm, do the task with the agents below and say in your answer how to turn it on. Skills and programs that start agents elsewhere are not what they mean, unless the user or the user's instructions name one.";
+
 /**
- * The `agent` tool. `parent()` is the agent of the session now (it changes with /model); `system` is the
+ * The `agent` tool, while swarm mode is off (its place is taken by swarm-tools.ts then). `parent()` is the agent of the session now (it changes with /model); `system` is the
  * system prompt the session's agents start from. Read-only agents run in parallel; the others one at a time.
  */
 export function agentTool(agents: AgentSet, parent: () => Agent, system: () => string): Tool<{ agent: string; task: string }> {
@@ -212,7 +217,7 @@ export function agentTool(agents: AgentSet, parent: () => Agent, system: () => s
     const model = agents.own(def);
     // A sub-agent answers in text: the session's structured_output (--json-schema) is not its to call.
     const tools = (def.tools ? def.tools.map((n) => toolsByName[n]!) : p.tools).filter(
-      (x) => !x.spawns && x.name !== "structured_output" && x.name !== ASK_USER && x.name !== CHECKLIST,
+      (x) => !x.spawns && x.name !== "structured_output" && x.name !== ASK_USER && x.name !== CHECKLIST && x.name !== REMEMBER,
     );
     const worker = p.fork({
       name: def.name,
@@ -243,6 +248,7 @@ export function agentTool(agents: AgentSet, parent: () => Agent, system: () => s
       return [
         "Start a sub-agent for a self-contained task. It starts with an empty context: put everything it needs in the task. You see only its final answer.",
         "Use one to keep a long search or a side task out of your own context, or several read-only ones at once for independent questions. At most 4 run at once; sub-agents can't start their own.",
+        SWARM_IS_OFF,
         "Agents:",
         ...agents.offered.map((d) => `- ${d.name}: ${d.description}`),
       ].join("\n");

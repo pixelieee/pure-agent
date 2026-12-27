@@ -8,10 +8,16 @@ All notable changes to `@pure-agent/mcp` are recorded here. The format follows
 
 ### Added
 
+- `askInPlan` in a declaration, and `McpHub.asksInPlan(tool)`: the tools of a user's server that a gate may ask about while it
+  refuses all others that need approval. Never one of a project's server.
+- `McpHub.serves(tool)`: whether a tool still is one of the server that is declared now, after `replace()`.
+- `McpHub.replace(servers, about?)`: go by other declarations while the hub is in use. `toolPrefix(server)`: what the names of a
+  server's tools start with.
 - `McpHubOptions.secrets`: values of a declaration to keep out of a server's error texts, by server and name.
 - `SERVER_KEYS`: the keys that a declaration may have. `checkServer` takes `streamable-http` as a `type`.
 - `McpHub.unavailable()`: the servers that have failed or still connect, with the reason, for the answer of `tool_search`.
 - `McpHub.toolNames(server)`: the names of a server's tools.
+- A tool that `autoApprove: "all"` lets run without asking has `mayChange`, unless its server marks it read-only.
 
 ### Changed
 

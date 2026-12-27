@@ -72,18 +72,41 @@ packages/code/src/
 │                     replace-file.ts (a file is written whole or not at all), change-file.ts (a user's
 │                     file is changed, unless somebody else changed it meanwhile), quoted.ts (a model's words in a
 │                     notice), read-text.ts (without a byte order mark), json-problem.ts (where a text stops
-│                     being JSON)
+│                     being JSON),
+│                     without-address.ts (an endpoint's words without its address), log-lines.ts (some lines of a
+│                     large JSON Lines file), regular-file.ts (reading no pipe, and no longer than a signal
+│                     allows), or-aborted.ts (waiting for what can't be stopped), input-turn.ts (letting in
+│                     what came during blocking work), main-repo.ts (the folder that
+│                     stands for a project), project-name.ts (what its folder under ~/.pure is called),
+│                     secret-text.ts (whether a text holds a key or a password)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
+│                     worker-trust.ts (what a swarm's workers run without a saved approval),
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
-│                     hooks.ts, hook-scripts.ts (the files a hook names), mcp.ts, skills.ts, paths.ts
+│                     remove-provider.ts (forgetting one),
+│                     hooks.ts, hook-scripts.ts (the files a hook names), hook-file.ts (changing the user's
+│                     hooks), mcp.ts, mcp-file.ts (changing the
+│                     user's servers), skills.ts, user-instructions.ts (the user's AGENTS.md),
+│                     memory.ts (the memory files), memory-write.ts (adding a
+│                     line to one), memory-suggestions.ts (what the model suggests), memory-set.ts (all of it, for the commands), paths.ts,
+│                     own-node.ts (the switch with which an Electron app runs pure on its Node)
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
-│                     model-cache.ts, start.ts (what a start needs of the settings),
-│                     setup-provider.ts (switching to a provider once it is set up),
+│                     step-saver.ts (when a run is saved),
+│                     search.ts (words in saved conversations), usage-history.ts (what they used),
+│                     conversation-files.ts (their files, for reading many),
+│                     model-lists.ts (each provider's models, the current model's window), model-cache.ts,
+│                     start.ts (what a start needs of the settings), no-provider.ts (while the
+│                     chosen provider can't be used),
+│                     setup-provider.ts (switching to a provider once it is set up), check-provider.ts (whether
+│                     it answers),
+│                     skill-prompt.ts (`/skill:` in a prompt),
 │                     agents.ts (the `agent` tool), agent-model.ts (an agent's own model), agent-set.ts (the agents
-│                     now, and as the task began), agent-changes.ts (the user's files and setting), ask-user.ts, checklist.ts, side-questions.ts (/btw), naming.ts,
+│                     now, and as the task began), agent-changes.ts (the user's files and setting), ask-user.ts, checklist.ts, remember-tool.ts, side-questions.ts (/btw), naming.ts,
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
 │                     (the workers and their limits), swarm-mode.ts (turning it on and off), worker.ts (one
-│                     worker process), swarm-tools.ts (the lead's tools)
+│                     worker process), swarm-tools.ts (the lead's tools), swarm-files.ts (the workers on disk),
+│                     swarm-report.ts and swarm-earlier.ts (what the lead is told of a worker),
+│                     swarm-told.ts (which reports the lead's saved log has),
+│                     worker-activity.ts (what a worker does now, and when it is silent for long)
 ├─ commands/          one file per slash command, index.ts (the registry), parse.ts (matching,
 │                     completion, parsing a line), types.ts, shared.ts, format.ts
 └─ modes/
@@ -101,9 +124,10 @@ packages/code/src/
    ├─ print.ts        `pure "task"`: human-readable output, no TUI
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
-                     reply (rpc-settings.ts: those about the settings, rpc-agents.ts: about agents,
-                     rpc-extensions.ts: about instruction files, skills, hooks and MCP servers),
-                     rpc-message.ts: what they share; rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
+                     reply (rpc-settings.ts: those about the settings, rpc-providers.ts: about one provider, rpc-agents.ts: about agents, rpc-extensions.ts: about
+                     instruction files, skills and hooks, rpc-mcp.ts: about MCP servers,
+                     rpc-search.ts: a search in saved conversations, rpc-workers.ts: about a swarm's workers, rpc-audio.ts: speech to text), rpc-message.ts: what they share;
+                     rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
                      messages answered before the task gets them
 ```
 
@@ -116,7 +140,7 @@ Folders import downward only: `modes/interactive/` → `commands/` → the files
 1. The front end (a mode) calls `session.stream(content)`, through `runTask` in `modes/task.ts` or the TUI's run lifecycle.
 2. `AgentSession` starts `agent.stream()`, which appends the user event to the log.
 3. The loop asks the `Provider` for a sample. The adapter turns the request into its API's format, streams the response, and emits `thinking` and `text` events as they arrive.
-4. For each tool call, the loop validates the input against the tool's schema, runs the permission gates (which may emit `approval_request` and wait), then runs the tool through the `Executor`.
+4. For each tool call, the loop validates the input against the tool's schema, and runs the permission gates (which may emit `approval_request` and wait). Once all calls are decided, `beforeTools` lets `AgentSession` save the step, and the tools run through the `Executor`.
 5. Results go back to the model. The loop repeats until the model stops, a limit is hit, or the user interrupts.
 6. The front end renders the live events. When the task ends, the session is saved (`session.save()`: the JSONL log and its metadata).
 

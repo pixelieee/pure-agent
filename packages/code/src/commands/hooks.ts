@@ -5,8 +5,8 @@ import { hookRow } from "../modes/extensions.js";
 import { approveShown, details } from "./shared.js";
 import type { CommandContext, SlashCommand } from "./types.js";
 
-const STATUS: Record<HookStatus, (s: string) => string> = { runs: c.green, pending: c.yellow, listed: c.gray };
-const LABEL: Record<HookStatus, string> = { runs: "runs", pending: "not approved", listed: "not run" };
+const STATUS: Record<HookStatus, (s: string) => string> = { runs: c.green, pending: c.yellow, listed: c.gray, off: c.gray };
+const LABEL: Record<HookStatus, string> = { runs: "runs", pending: "not approved", listed: "not run", off: "off" };
 
 /** Every hook, whole: what is approved is what was shown here. */
 function list(ctx: CommandContext): void {
@@ -39,8 +39,12 @@ export const hooks: SlashCommand = {
     const { hooks: set, out } = ctx;
     if (!arg) return list(ctx);
     if (arg !== "approve") return out.print(c.red(`unknown argument "${safe(arg)}" · /hooks lists them, /hooks approve approves the project's`));
-    const ids = set.defs.filter((d) => set.status(d) === "pending").flatMap((d) => set.id(d) ?? []);
-    if (!ids.length) return out.note("no project hooks wait for approval");
+    const waiting = set.defs.filter((d) => set.status(d) === "pending");
+    const ids = waiting.flatMap((d) => set.id(d) ?? []);
+    if (!ids.length)
+      return out.note(
+        waiting.length ? "nothing to approve: the hooks that wait name too much to check · /hooks lists them" : "no project hooks wait for approval",
+      );
     if (approveShown(out, set, ids, "/hooks", () => list(ctx)))
       out.note(`approved ${ids.length} project hook${ids.length === 1 ? "" : "s"}; they run from now on`);
   },

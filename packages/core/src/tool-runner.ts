@@ -1,6 +1,6 @@
 // Runs the tool calls of a model response: checks each one (its input, the PreToolUse hooks, the permission gates),
 // runs those that may run, and logs a result for every call.
-import type { ToolUseBlock } from "@pure-agent/ai";
+import { brokenArguments, type ToolUseBlock } from "@pure-agent/ai";
 import { asker } from "./ask.js";
 import { authorize, type Gate } from "./gates.js";
 import { startOf } from "./cut.js";
@@ -35,6 +35,16 @@ export interface ToolHost {
   /** The agent's gates and hooks, those of the agents above it first. */
   gates(): readonly Gate[];
   hooks(): readonly Hook[];
+}
+
+/** Waits for work of the app, but not longer than until the signal aborts. Throws what the work throws before that. */
+function orAborted(work: Promise<void>, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const stop = () => resolve();
+    if (signal.aborted) stop(); // the work itself may have caused it
+    signal.addEventListener("abort", stop, { once: true });
+    void work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
 }
 
 /** Runs one agent's tool calls. */
@@ -92,7 +102,9 @@ export class ToolRunner {
       else if (!tool) await fail(call, unknown, "unknown");
       else if (rt.signal.aborted) await fail(call, "Cancelled: the user interrupted.");
       else {
-        const invalid = validate(tool.inputSchema, call.input);
+        // Told as it is: "input.path is required" would be news to a model that did send a path.
+        const broken = brokenArguments(call.input);
+        const invalid = broken ? `the arguments are not valid JSON (${broken}). Send the call again.` : validate(tool.inputSchema, call.input);
         if (invalid) {
           await fail(call, `Invalid input: ${invalid}`, "invalid", tool);
           continue;
@@ -175,9 +187,30 @@ export class ToolRunner {
       await post(call, tool, outputText(output), isError);
     };
 
+    /** Lets the app do its part before the `count` calls from `at` on start. */
+    const before = async (at: number, count: number) => {
+      const starting = batch.slice(at, at + count).flatMap((a) => (a.replayed ? [] : [a.tool]));
+      const { beforeTools } = rt;
+      if (!beforeTools || !starting.length || rt.signal.aborted) return;
+      try {
+        await orAborted((async () => beforeTools(starting))(), rt.signal);
+      } catch (err) {
+        // The run ends with this error. Every call needs a result all the same, or the conversation can't go on.
+        for (const { call, replayed } of batch.slice(at))
+          if (replayed) rt.record({ ...replayed, type: "tool_result", id: call.id, name: call.name });
+          else await fail(call, "Not run: the app failed before this call started.");
+        throw err;
+      }
+    };
     // Read-only tools (including read-only sub-agents) run in parallel; anything with side effects runs in order.
-    if (batch.every((a) => a.tool.permission === "read")) await Promise.all(batch.map(exec));
-    else for (const a of batch) await exec(a);
+    if (batch.every((a) => a.tool.permission === "read")) {
+      await before(0, batch.length);
+      await Promise.all(batch.map(exec));
+    } else
+      for (const [i, a] of batch.entries()) {
+        await before(i, 1);
+        await exec(a);
+      }
     return stop;
   }
 }

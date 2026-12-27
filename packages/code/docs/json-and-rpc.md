@@ -32,24 +32,24 @@ Durable events are part of the conversation log and are saved in the session fil
 
 | `type` | Kind | Fields | Meaning |
 |---|---|---|---|
-| `user` | Durable | `content`, `steer?` | The task, or a steer delivered at a step boundary |
+| `user` | Durable | `content`, `steer?`, `by?` | The task, or a steer delivered at a step boundary. For a swarm's worker, `by` says who wrote the steer: `user` (`steer_worker`) or `lead` |
 | `thinking` | Live | `delta` | A piece of the model's thinking |
 | `text` | Live | `delta` | A piece of the model's answer |
-| `model_response` | Durable | `message` | The whole model turn, in the Anthropic Messages format (`content`, `stop_reason`, `usage`) |
-| `partial_response` | Durable | `text` | An interrupt or the time limit cut the model's answer off: its text so far, in place of `model_response`. The model sees it with the next prompt, with a `notice` that says so |
+| `model_response` | Durable | `message`, `provider`, `time` | The whole model turn, in the Anthropic Messages format (`model`, `content`, `stop_reason`, `usage`), which provider answered, and when. A `tool_use` block may have a `signature`: what the provider wants back with the call |
+| `partial_response` | Durable | `text` | An interrupt or the time limit cut the model's answer off: its text so far, in place of `model_response`. The model sees it with the next prompt, with a `notice` that says so. The tokens it took are not known: neither the log nor a `usage` has them |
 | `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
 | `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. They stop, and say so, after 1,000,000 characters of one call. Its `tool_result` still holds what the model gets |
-| `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?`, `always?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it; `always`: [what a lasting yes covers](#approvals) |
+| `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?`, `always?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it, or it is an MCP call of a worker; `always`: [what a lasting yes covers](#approvals) |
 | `question_request` | Live | `id`, `questions` | `ask_user` waits for an `answer` (`--rpc` only); `id` is the call's |
 | `hook` | Durable | `event`, `name`, `id`, `block?`, `ask?`, `input?`, `context?`, `failed?` | What a hook did: refused, asked, rewrote the input, added context, or failed |
 | `approval` | Durable | `id`, `allow`, `reason?` | The answer, from `--allow`, the mode, or the client |
 | `tool_result` | Durable | `id`, `name`, `output`, `isError` | What the tool returned to the model: a string, or text and image blocks |
-| `instructions` | Durable | `reason`, `files`, `skipped`, `removed?` | The instruction files read when the conversation started (`start`), or the ones edited since (`change`) |
+| `instructions` | Durable | `reason`, `files`, `skipped`, `removed?` | The instruction files read when the conversation started (`start`), or the ones edited since (`change`). A file with `kind` `memory` is a [memory](memory.md) file |
 | `notice` | Durable | `content`, `source?` | Context the harness added for the model before its next turn |
 | `retry` | Durable | `reason`, `time` | A request failed and is being sent again. In the saved session too, with the time (ms since the epoch); the model never sees it |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
-| `subagent_start` | Live | `path`, `depth`, `role` | A [sub-agent](subagents.md) or a swarm's worker started; its events follow with `agent` set to `path`. `role` is the agent it runs as: `general`, `explore` or one of your own |
-| `subagent_end` | Live | `path`, `stopReason`, `usage`, `error` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`). `stopReason` `"error"`: its run failed (`error` says why), and `usage` is what it spent before |
+| `subagent_start` | Live | `path`, `depth`, `role`, `title?` | A [sub-agent](subagents.md) or a swarm's worker started; its events follow with `agent` set to `path`. `role` is the agent it runs as: `general`, `explore` or one of your own. `title` is what the lead calls a worker's task, in a few words |
+| `subagent_end` | Live | `path`, `stopReason`, `usage`, `error` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`, with its `provider`, its `model` and the `time` it ended). `stopReason` `"error"`: its run failed (`error` says why), and `usage` is what it spent before |
 | `failure` | Durable | `message`, `retryable`, `time` | The task failed, in place of `done`; the error line below follows. Kept in the saved session, so a failed task can be told apart from one still running |
 | `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
 
@@ -65,6 +65,13 @@ When a task fails (a network or API error), pure prints one line without an enve
 
 ```json
 {"type":"error","message":"openai: the stream stalled (nothing for 60 s)","retryable":true,"code":75}
+```
+
+When the conversation can't be saved while a task runs (two saves in a row have failed), pure prints one line without an envelope, once in a task. The task goes
+on, and each step tries again:
+
+```json
+{"type":"not_saved","message":"cannot save the conversation: ENOSPC: no space left on device, write. The task goes on, and pure tries again at each step."}
 ```
 
 New event types and fields may be added. Ignore what you do not know.
@@ -118,7 +125,8 @@ the session and exits. When the client closes stdin, the running task ends first
 ```
 
 `ready` comes at once: it does not wait for the [MCP servers](mcp.md). How each of them is follows in lines of its own
-([`mcp_state`](#output)). The first task waits until all have connected or failed, at most until 10 seconds after the start;
+([`mcp_state`](#output)). A task waits until all have connected or failed, at most until 10 seconds after the start or the last
+change of the servers over `--rpc`;
 it counts as running meanwhile, so `steer` and `interrupt` work. The tools of a server that connects later are announced to the
 model before its next turn. `PURE_MCP_WAIT` sets another number of seconds.
 A prompt that is interrupted during the wait is not in the conversation: send it again if it still counts. `tools` lacks those of
@@ -131,8 +139,20 @@ with `-c`, `--resume` or `--session <file>` (a file has no id), and after an `op
 
 With no credentials for any provider, or only for one of your own that has no default model, `ready` has `"needsSetup":true`, and `provider` and `model` are `null`. The
 [requests](#requests) work, and `prompt` is an error until a `setup`, or a `set` with the model of a provider that has
-its key. Any provider but `anthropic` that is named with `-P`, `-m` or
-`PURE_PROVIDER` and lacks its key still stops pure at the start.
+its key.
+
+It is the same when a provider was chosen, by the settings, `PURE_PROVIDER` or `PURE_MODEL`, and
+[can't be used](providers-and-models.md#when-the-chosen-provider-cant-be-used), also when another one has its key: nothing goes there
+unasked. `ready` and `state` then have a `problem`, for the user, until a `setup` or a `set` with a provider has worked:
+
+```json
+{"type":"ready","provider":null,"model":null,"needsSetup":true,"problem":"the saved provider \"corp\" can't be used: CORP_KEY is not set","effort":"high","session":null,"cwd":"/home/me/project","tools":["read","write","edit","shell"]}
+{"type":"error","message":"no provider is set up: the saved provider \"corp\" can't be used: CORP_KEY is not set"}
+```
+
+The second line answers a `prompt`. A `models` request still asks a provider whose key is set for its list, so that a client can
+offer it. A provider that `-P` or `-m` names and that can't be used stops pure at the start, with exit
+code 2 and the reason on stderr; for `anthropic` without credentials it is `needsSetup`.
 
 ### Input
 
@@ -168,10 +188,14 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"set","model":"openai/gpt-6.3-astra","effort":"low","mode":"plan","swarm":true}` | `state` | `mode` alone; else `busy` |
 | `{"type":"models"}` | `models` | Yes |
 | `{"type":"sessions"}` | `sessions` | Yes |
+| `{"type":"search","text":"json parser","cwds":["/home/me/project"],"limit":40}` | `search` | Yes |
+| `{"type":"usage","days":30}` | `usage` | Yes |
 | `{"type":"open","id":"3fa91c07"}` | `opened` | `busy` |
 | `{"type":"rename","title":"..."}` | `state` | Yes |
 | `{"type":"name"}` | `name` | Yes |
 | `{"type":"aside","content":"..."}` | `aside` | Yes; with `steer` only then |
+| `{"type":"workers"}` | `workers` | Yes |
+| `{"type":"open_worker","name":"parser"}` | `worker_opened` | Yes |
 | `{"type":"steer_worker","name":"parser","content":"..."}` | `worker` | Yes |
 | `{"type":"stop_worker","name":"parser"}` | `worker` | Yes |
 | `{"type":"reset"}` | `state`; none without a `req` | `busy` |
@@ -179,14 +203,33 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"transcribe","provider":"openai","model":"gpt-transcribe","audio":{...}}` | `transcript` | Yes |
 | `{"type":"providers"}` | `providers` | Yes |
 | `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
+| `{"type":"check_provider","name":"openai"}` | `provider_check` | Yes |
+| `{"type":"remove_provider","name":"relay"}` | `provider_removed` | `busy` |
 | `{"type":"settings"}` | `settings` | Yes |
 | `{"type":"save_settings","settings":{"mode":"plan","swarm.workers":8}}` | `settings` | Yes |
 | `{"type":"instructions"}` | `instructions` | Yes |
+| `{"type":"user_instructions"}` | `user_instructions` | Yes |
+| `{"type":"save_user_instructions","text":"Answer briefly.\n","version":"e0b7…"}` | `user_instructions` | Yes |
+| `{"type":"memory"}` | `memory` | Yes |
+| `{"type":"remember","text":"The staging server is on port 4000","level":"project"}` | `memory` | Yes |
+| `{"type":"accept_memory","id":3,"text":"The server is on 4001","level":"global"}` | `memory` | Yes |
+| `{"type":"drop_memory","id":3}` | `memory` | Yes |
+| `{"type":"forget","level":"project","line":"- 2026-12-27: The staging server is on port 4000"}` | `memory` | Yes |
+| `{"type":"restore_memory","level":"project","line":"- 2026-12-27: The staging server is on port 4000","at":3}` | `memory` | Yes |
 | `{"type":"skills","reload":true}` | `skills` | Yes |
+| `{"type":"enable_skill","name":"deploy","enabled":false}` | `skills` | Yes |
 | `{"type":"hooks"}` | `hooks` | Yes |
+| `{"type":"enable_hook","id":"77b2…","enabled":false}` | `hooks` | Yes |
+| `{"type":"save_hook","hook":{"event":"PostToolUse","matcher":"edit\|write","command":"npm run format","timeout":30}}` | `hooks` | Yes |
+| `{"type":"remove_hook","id":"77b2…"}` | `hooks` | Yes |
 | `{"type":"approve_hooks","ids":["5d41…"]}` | `hooks` | Yes |
+| `{"type":"revoke_hooks","ids":["5d41…"]}` | `hooks` | Yes |
 | `{"type":"mcp"}` | `mcp` | Yes |
+| `{"type":"reload_mcp"}` | `mcp` | Yes |
+| `{"type":"save_mcp","name":"docs","server":{"enabled":false},"version":"c41f…"}` | `mcp` | Yes |
+| `{"type":"remove_mcp","name":"docs","version":"c41f…"}` | `mcp` | Yes |
 | `{"type":"approve_mcp","ids":["9a0c…"]}` | `mcp` | Yes |
+| `{"type":"revoke_mcp","ids":["9a0c…"]}` | `mcp` | Yes |
 | `{"type":"reconnect_mcp","name":"docs"}` | `mcp` | Yes |
 | `{"type":"agents"}` | `agents` | Yes |
 | `{"type":"set_agent","name":"explore","model":"openai/gpt-6.3-astra","effort":"low"}` | `agents` | Yes |
@@ -199,19 +242,20 @@ same `req`. The events of a task, and its failure, do not.
 ```
 
 - **`state`.** `title` is the session's name or its first prompt, and `""` before there is one. `stats` counts the
-  conversation: tasks, model turns, tokens (`input` includes cache reads and writes), and `context`, the size of the last
-  request and its answer. `contextWindow` is `null` while it is not known: it comes from the model lists, which are read
-  for `models`. `effort` is the level the next task sends; in Anthropic-compatible mode (`--compat`) it is kept but not
-  sent.
+  conversation: tasks, model turns, tokens (`input` includes cache reads and writes; the summaries of a compaction and the sub-agents of finished tasks count too), and `context`, the size of the last
+  request and its answer. `contextWindow` is `null` while it is not known: it comes from the
+  [model lists](providers-and-models.md#model-lists), which are kept from the last run and read for `models` and once the
+  conversation is large. `effort` is the level the next task sends; in Anthropic-compatible mode (`--compat`) it is kept
+  but not sent.
 - **`set`.** Give at least one of the four. It holds for this process only: your settings keep their defaults. When one
   is refused, none changes.
   - `model` is `<provider>/<id>`, or an id of the current provider, from the next task. `effort` too counts from the next
-    task; a level the model does not take becomes the nearest one it does, as far as the lists read for `models` say what
+    task; a level the model does not take becomes the nearest one it does, as far as the model lists say what
     it takes. The level you gave comes back with a model that takes it.
   - `mode` is a [permission mode](permissions-and-security.md#permission-modes): `ask`, `accept-edits`, `plan` or `auto`. It
     counts at once, also for a task that runs. The calls that wait for an answer are decided again, a sub-agent's and a
-    worker's too: what the new mode runs is approved, `plan` refuses all of them, and the rest go on waiting, as do those
-    that a hook or a protected path asks about. An `approval` event says what became of each. The calls of one model
+    worker's too: what the new mode runs is approved, `plan` refuses all but those of [`askInPlan`](mcp.md#fields), and the
+    rest go on waiting, as do those that a hook or a protected path asks about. An `approval` event says what became of each. The calls of one model
     turn are checked together, before the first of them runs: those already let through still run (`interrupt` stops
     them). The mode stays after `open` and `reset`. `--rpc` starts in `ask`, whatever the `mode` setting says. `yolo`
     cannot be set; after `--yolo`, setting any mode puts the protected paths back. What `--allow` covers runs in every mode.
@@ -229,6 +273,46 @@ same `req`. The events of a task, and its failure, do not.
 - **`sessions`.** `{"type":"sessions","cwd","sessions":[...]}`: the saved sessions of this directory, newest first, as in
   their [summary files](sessions.md#where-sessions-live). An absolute `"cwd"` lists another directory's; they can only be
   opened by a pure started there.
+- **`search`.** Find saved conversations by what was said in them, newest first:
+
+  ```json
+  {"type":"search","text":"json parser","hits":[{"id":"3fa91c07","cwd":"/home/me/project","title":"Fix the import","updated":1790000000000,"role":"assistant","event":14,"line":"the JSON parser stops at the first comma","marks":[[4,8],[9,15]]}],"more":false,"cut":0}
+  ```
+
+  - `cwds` are the directories whose conversations are searched, as absolute paths, at most 1000; without it, this one's. `limit` is 1 to 200,
+    default 40; `more` says that it was reached before all were read.
+  - Every word of `text` has to be in one message, a prompt or an answer, or in the title. Upper and lower case are the same, and
+    a word is also found inside a longer one. What tools were given and gave is not searched.
+  - There is one hit for a conversation: its newest message with the words. `event` is the place of that message in the
+    `events` that `open` gives, counted from 0. With `"role":"title"` only the title has the words, and there is no `event`.
+  - `line` is the text around the words, on one line; `marks` says where they are in it (start and end, in UTF-16 units).
+  - Each log is read anew, up to 32 MiB from its start. `cut` is the number of conversations that go on after that.
+  - A new `search` ends the one that still runs, which is answered with an `error`.
+- **`usage`.** The tokens that the saved conversations of all your projects used today and on the days before, `days` in all (1
+  to 366; 30 when left out). They are read from disk, and none is opened. Other messages are read meanwhile. Unlike `sessions` and
+  `search`, the reply names conversations of every project, with their directories and titles. It is:
+
+  ```json
+  {"type":"usage","days":[{"day":"2026-12-27","provider":"openai","model":"gpt-6.3-astra","input":18240,"output":911,"cacheRead":12800,"cacheWrite":0,"turns":4}],"tasks":[{"id":"3fa91c07","cwd":"/home/me/project","title":"add a retry","input":18240,"output":911,"cacheRead":12800,"cacheWrite":0}],"more":false,"cut":0}
+  ```
+
+  - `days` has one entry for each day, provider and model, the latest day first. A day goes by your time zone. `input` includes
+    `cacheRead` and `cacheWrite`, as in `stats`. `turns` counts the model turns of conversations and swarm workers; sub-agents and the
+    summaries of a compaction add tokens only, a sub-agent on the day it ended. After 5,000 entries, what is left of a day is
+    in one without `provider` and `model`.
+  - `tasks` has the conversations that used most in that time, at most 20, the largest first, each with its workers and
+    sub-agents. `more` says whether there are others.
+  - Conversations from before pure had this request do not say when a model turn was, nor which provider answered: there is no
+    `provider`, nor a `model` for sub-agents and summaries. The `day` is known only when the conversation was started and last
+    saved on the same one; else the entry has no `day`, stands at the end, and counts if the conversation was last saved in that time.
+    In `tasks`, tokens without a time count only for a conversation that was started in that time: else they may be from before.
+  - What one conversation took over from another, as when two windows went on with the same one, counts once.
+  - `cut` is the number of conversations left out: one that can't be read, the oldest ones, when they were not reached in 5
+    seconds, and one whose logs hold more than what is left of a gigabyte. When not even the files were found in that time, it
+    is at least 1.
+  - Not in it, as pure does not save them: conversations without a saved session, or in a file of your choice (`--session`), side
+    questions, `/review`, names, answers that were cut off or failed on the way (their tokens come with the whole answer only), and
+    the sub-agents of a task that failed. pure knows no prices.
 - **`open`.** End this conversation and continue a saved one of this directory, by its whole id. The reply is
   `{"type":"opened","state":{...},"events":[...]}`: the `state` line, and the conversation so far as [events](#events)
   without envelopes, from its first task on. Each model turn comes as `text` and `tool_call` events and then its
@@ -266,8 +350,21 @@ same `req`. The events of a task, and its failure, do not.
   a worker at its next step; one that is not working takes none: ask the agent to go on with it. A worker that is stopped
   keeps its conversation, and the agent is told that the user stopped it; the reply comes when its process has ended,
   and other messages are read meanwhile. The reply is the worker as it is then:
-  `{"type":"worker","name","role","state","tasks","turns","usage"}`, with the tool it called last as `doing` while it
-  works. `state` is `working`, `done`, `stopped` or `failed`.
+  `{"type":"worker",...}` with the fields of `workers`.
+- **`workers`, `open_worker`.** The workers of this conversation, in the order in which they were started, and what each did, also after
+  `open` and while swarm mode is off (with `--session <file>`, those whose start is in that file):
+
+  ```json
+  {"type":"workers","workers":[{"name":"parser","role":"general","title":"Fix the date parser","state":"done","began":1798340000000,"ended":1798340085000,"tasks":1,"turns":6,"usage":{"inputTokens":5210,"outputTokens":1804,"cacheReadTokens":22016,"cacheWriteTokens":0}}]}
+  ```
+
+  `state` is `working`, `done`, `stopped` or `failed`. `began` and `ended` are the times of its last task in ms since 1970
+  (`began` is 0 for a worker that an older version kept); there is no `ended`
+  while it works, but `doing`, the tool that runs, with its command or file as `detail`, and `since`, when that began. While its
+  model writes there are no `doing` and `detail`. `title` is there when the lead gave one. `open_worker` answers
+  `{"type":"worker_opened","name","events":[...]}` with events as `open` has them. Their `id`s are the worker's own, without the
+  prefix that they have while it works. For a worker at work they go to what it saved last, and a call that still runs has no
+  `tool_result`; the rest came as live events.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
 - **`compact`.** Summarize the conversation and go on from the summary, as [`/compact`](slash-commands.md#compact) does; `focus`,
@@ -305,9 +402,47 @@ same `req`. The events of a task, and its failure, do not.
     so; the provider is in use all the same.
 
   pure puts neither the key nor the base URL in a reply, an error or a log of its own. An endpoint's error text is passed
-  on, less what [Keys and logs](permissions-and-security.md#keys-and-logs) says is taken out. For an
-  `anthropic` endpoint that can't be reached, the error names its host. What was saved is said on stderr. The next start
+  on, less what [Keys and logs](permissions-and-security.md#keys-and-logs) says is taken out. When the
+  address in `ANTHROPIC_BASE_URL` can't be reached, the error names its host. What was saved is said on stderr. The next start
   may still use something else: a key in the environment, `PURE_PROVIDER` and a project's own settings win.
+- **`check_provider`.** Ask a provider, by its name in `providers`, for its model list, with the key and the address that it
+  has now, for example after a `setup`. The reply is
+  `{"type":"provider_check","name":"openai","result":"ok","models":42}`. It takes at most 15 seconds; other messages are read
+  meanwhile. The provider in use stays the same.
+
+  | `result` | Meaning |
+  |---|---|
+  | `ok` | It gave a model list with this many `models`. Some services give it to anyone, so only the first message proves the key |
+  | `unknown` | It gives no model list (none, an empty one, or a 404). Many endpoints have none, so this is no failure: the first message will tell |
+  | `no_key` | It has no key; nothing was sent. `openai-compatible` needs none, so it is asked without one |
+  | `key_refused` | It refused the key |
+  | `wrong_address` | There is no address, it does not start with `http://` or `https://`, there is no such host, or what answers there is not a model API. A computer that is offline finds no host either |
+  | `no_connection` | Nothing could be reached at the address |
+  | `timed_out` | No answer in time |
+  | `failed` | It answered with another error, such as a rate limit |
+
+  All but `ok` and `no_key` may have a `message` with the original words, less the key and the address.
+  When the address has a user name, a password or a query, the endpoint's words are left out: they could quote those.
+- **`remove_provider`.** Forget a provider, by its name in `providers`: its key goes from `~/.pure/credentials.json` and from
+  this process, with a base URL saved beside it. One of your own also goes from `providers` in
+  `~/.pure/config.json`. When it was the default there, `provider` and `model` go too. It cannot be undone. The reply is
+  `{"type":"provider_removed","name":"relay","kept":[],"state":{...}}`, with a `notice` for the user when a project's file has
+  named the provider that is used now, or one that can't be used.
+  - `kept` names what is still there: `{"name":"OPENAI_API_KEY","reason":"environment"}` for a variable that your environment
+    sets, which pure does not change, `"shared"` for a key that another provider uses too, or `"unused"` for a saved key that is
+    named like one of this provider's, such as `RELAY_2_API_KEY`, but that no provider uses: an earlier pure may have left it, or
+    something else of yours may need it. For `anthropic` it may also be
+    `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS` or `ant profile`. With a key from the environment, `openai` and `anthropic`
+    can still be used.
+  - A request that is under way, such as a worker's or that of an `aside`, still ends with the old key. MCP servers that were
+    started with it, and other pure processes, keep it until they end. `reconnect_mcp` starts a server with the old key again;
+    `reload_mcp` reads its file anew.
+  - `state` is the `state` line, with the provider in use now. When the one that was in use is gone, that is the one that `-P` or
+    `-m` named at the start, if it is still there, else the one the next pure would start with; when there is none either, `provider` and `model` are `null`, and `prompt` is an error until a `setup`.
+    So it is, with a `problem`, when a provider is still chosen that can't be used, as `PURE_PROVIDER` may name the one that is
+    gone: another one that has its key is not used in its place. A `problem` that was there before stays while its cause does.
+  - A key of `openai` or `anthropic` that one of your own providers uses is not removed: the reply is an `error` that names
+    the provider, and nothing has changed. The same holds when a file can't be read or written, or does not hold a JSON object.
 - **`settings`.** Your [settings](configuration.md#settings-files), read anew. For each field, `value` is what the next pure
   started in this directory uses, with this environment and no flags. This process keeps what it started with: `state` has
   its model, effort and mode, and `set` changes them.
@@ -317,11 +452,11 @@ same `req`. The events of a task, and its failure, do not.
   ```
 
   - The fields are `provider`, `model`, `effort`, `mode`, `thinking`, `toolOutput`, `compaction.auto`,
-    `compaction.reserveTokens`, `repeatGuard`, `protectedPaths`, `shell`, `swarm.workers` and `swarm.tokens`; the example
+    `compaction.reserveTokens`, `repeatGuard`, `protectedPaths`, `shell`, `swarm.workers`, `swarm.tokens` and `memory`; the example
     shows three.
   - `source` is `user`, `project`, `environment` (`variable` names it) or `default`. `user` is what your file says, also when
     something else wins; it is left out when your file says nothing.
-  - `value` is `null` for a `provider` and `model` when none is set up, for `swarm.tokens` without a limit, and for
+  - `value` is `null` for a `provider` and `model` when none is set up or the chosen one can't be used, for `swarm.tokens` without a limit, and for
     `compaction.reserveTokens` when it goes by the window.
   - `problems` lists what is wrong in the two files, as pure says on stderr when it starts, and the values at which the next
     pure would stop, such as a model whose provider has no key. Keys and base URLs are never in the
@@ -333,8 +468,9 @@ same `req`. The events of a task, and its failure, do not.
   fields stay, also those that pure does not know. Values are checked as in the file, and when one is refused, none is saved.
   - `null` removes a field, which puts its default back. `"repeatGuard":false` turns the guard off, `null` on again.
   - Another `provider` needs its `model` in the same message, or `"model":null` for the provider's default.
-  - What the next pure would stop at is refused, such as a `provider` without its endpoint, or an unknown `effort`.
-  - `shell` is the full path of a file that exists, or a name that is looked for on `PATH`.
+  - What the next pure would stop at is refused, such as a `provider` without its key or its endpoint, or an unknown `effort`. Save the
+    key first, with `setup`.
+  - `shell` is the full path of a program, on Windows also without its `.exe`, or the name of one on `PATH`. It has to be there.
   - A file that does not hold a JSON object is left as it is, and the reply is an `error`.
 - **`instructions`.** The [instruction files](instructions.md) as the next task will have them, in the order in which the model
   reads them:
@@ -344,40 +480,94 @@ same `req`. The events of a task, and its failure, do not.
   - `reason` is `empty`, `shadowed` (a `CLAUDE.md` beside an `AGENTS.md`), `budget` (over the size for all files together, so
     only named to the model), `too-large`, `outside-root` (a link out of the repository) or `unreadable`.
   - `off` is `true` with `--no-context-files`.
+- **`user_instructions`.** Your own instruction file, whole:
+  `{"type":"user_instructions","file":"/home/me/.pure/AGENTS.md","text":"Answer briefly.\n","version":"e0b7…"}`. It is
+  `~/.pure/AGENTS.md`, or `~/.agents/AGENTS.md` when only that one says something; other agents may read that one too, so show
+  `file`. When there is none, `text` is empty and `version` is `null`. It is an `error` when the file is over 1 MiB or not in UTF-8.
+- **`save_user_instructions`.** Put `text` in its place. `version` is that of the text that was changed, and has to be there: if
+  the file has changed since, nothing is saved, and the `error` says so. The reply is `user_instructions`. The model hears of the
+  change [as of any other](instructions.md). A project's files are not written.
+- **`memory`.** The two [memory](memory.md) files as they are now, the global one first:
+  `{"type":"memory","off":false,"limit":4096,"files":[{"level","path","text","bytes","given","problem"}],"suggestions":[{"id","level","text","time","session","outside"}]}`.
+  - `level` is `global` (all projects) or `project`. A file that is not there is listed too, with an empty `text` and 0 `bytes`.
+  - `text` is the whole file, and `bytes` its size. `given` is how many bytes of it, from the start, the model gets: at most `limit`.
+  - `problem` is there when the file, or a part of it, is not used, and says why in words that follow the path.
+  - `off` is `true` when a new conversation gets no memory: with `--no-context-files`, the `core` preset or `"memory": false`.
+  - `suggestions` are what the model [suggests](memory.md#suggestions), the oldest first. `time` is in ms since the epoch, `session` the saved
+    conversation it comes from, when it is saved. `outside` lists what that one had read that neither the user nor the project wrote, such as
+    `mcp:docs` or `example.com`: show it. Ask for `memory` after a `tool_result` of `remember` to see a new one.
+- **`accept_memory`.** Save the suggestion with this `id`; `text` and `level`, which may be left out, change it. Send the `text` that the
+  user saw, and just that is saved. The reply is `memory`
+  with `added`, as for `remember`. When it can't be saved, it is an `error` and the suggestion goes on waiting. Send it only when the user
+  has seen the text and agreed.
+- **`drop_memory`.** Take the suggestion off the list. The reply is `memory`.
+- **`remember`.** Add `text` to a memory file, as [`/remember`](memory.md#remember) does: `level` is `project` (the default) or `global`. The
+  reply is `memory`, with the line as it stands in the file: `"added":{"level","line"}`. Send only what the user typed or
+  agreed to. It is an `error`, and nothing is saved, for all that `/remember` refuses.
+- **`forget`.** Take a line out again: the last one in the file of this `level` that is `line` to the letter, such as `added` gave it.
+  The reply is `memory` with `"removed":{"level","line","at"}`, where `at` is how many lines of the file stood before it; when there is
+  no such line any more, it is an `error`.
+- **`restore_memory`.** Undo a `forget`: send back what its `removed` gave, and the line stands where it was, as it was. The reply is
+  `memory`. The place is a number of lines, so a line that was added above it meanwhile moves it, and sent twice the line is there
+  twice. It ends as the file's lines usually do, also where they are mixed or the last one had no end. Its length, the limit of the
+  file and secrets are not checked: the line was there before.
 - **`skills`.** The [skills](skills.md):
-  `{"type":"skills","skills":[{"name","description","source","path","modelInvocable","userInvocable"}],"loadable":true,"problems":[]}`.
+  `{"type":"skills","skills":[{"name","description","source","path","modelInvocable","userInvocable","enabled"}],"loadable":true,"problems":[]}`.
   With `"reload":true` they are looked for again first, as `/skills reload` does, and the model hears of changes before its
   next turn.
   - `source` is `project`, `user`, or `path` for one from the `skills.paths` setting; `path` is the skill's directory.
   - `userInvocable`: a `prompt` that starts with `/skill:<name>` runs it. `modelInvocable`: the model may load it by itself.
   - `loadable` is `false` when the conversation began without a skill that the model may invoke. If one is there now, it can
     load it after a `reset`.
+  - `enabled` is `false` for one that is turned off: neither the model nor `/skill:<name>` has it.
   - `problems` says which files were skipped or have something that does not count, and why.
+- **`enable_skill`.** Turn the skill of this name off, or on again, whoever's it is. It is saved in `skills.disabled` of
+  `~/.pure/config.json`, so it holds in every project. The skills are looked for again, and the reply is `skills`.
 - **`hooks`.** The [hooks](hooks.md), as `/hooks` lists them, each with all that an approval covers:
 
   ```json
   {"type":"hooks","hooks":[{"source":"project","file":"/home/me/project/.pure/config.json","event":"PreToolUse","matcher":"shell","command":"sh check.sh","timeout":30,"id":"5d41…","scripts":["/home/me/project/check.sh"],"status":"pending"}]}
   ```
 
-  - `source` is `user`, `project`, or `claude` for Claude Code's, which are listed and never run. `status` is `runs`,
+  - `source` is `user`, `project`, or `claude` for Claude Code's, which are listed and never run. `status` is `runs`, `off`,
     `pending` (waits for approval) or `listed`.
   - `command` is a string or a list of strings. `matcher`, `shell`, `timeout`, `onFailure` and `name` are there when the hook
     has them.
   - Your own hooks are listed with their whole commands too. A client that shows or keeps the list shows a key that is written
     in one.
-  - Only a project's hook has an `id` and its `scripts`: the files in the project that the command names. The id is the hash of
+  - On Windows a hook whose `command` is a string and that names no `shell` has a `defaultShell`, `bash` or `powershell`: the one
+    that it runs in, which an approval covers too.
+  - The `id` of one of your own hooks names it for `enable_hook`.
+  - Only a project's hook has its `scripts`: the files in the project that the command names. Its `id` is the hash of
     the hook and of the content of these files. When `scripts` is empty, say so: the approval then covers the command only, and
     a later change to what it runs is not noticed. One without an `id` names too much to check by now, and can't be approved.
+- **`enable_hook`.** Turn the hook of your own with this `id` off, or on again, at once: its `status` is `off`, and its entry in
+  `~/.pure/config.json` has `"enabled": false`. Another pure that runs already goes on as it was. It is an `error` when the file has
+  no such hook any more, and for a project's hook: `revoke_hooks` turns that one off.
+- **`save_hook`.** Add a hook to your own `~/.pure/config.json`, or with an `id` put it in the place of that one, whole. It is
+  given to the agent with the next task; until then the one that it replaces goes on in a task that runs.
+  - `hook` has the `event`, the `matcher`, and the other [fields](hooks.md#format) but `type`: `command`, `shell`, `timeout`,
+    `onFailure`, `name`, `enabled`. One that is off stays off when `enabled` is not given.
+  - A changed hook has another `id`: go by the reply. When the file no longer has the `id`, it is an `error`, and so it is for a
+    hook that could not be used, that is there already, or whose command [bash would read differently](hooks.md#on-windows) on
+    Windows. Nothing is saved then.
+- **`remove_hook`.** Take a hook of your own out of the file. It does not run any more, at once. Two entries in the file that are the same
+  hook have one `id`: `remove_hook` and `enable_hook` count for both, `save_hook` changes the first that is on.
 - **`approve_hooks`.** Approve the project's hooks with these ids, as `/hooks approve` does for all of them: they run from now on,
   and at later starts. **An approval lets a repository's program run as you**, so show the user the whole hook, and send only the
   ids of what was shown. All are refused when one of the hooks or its scripts has changed since. After a change of a script, ask for
   `hooks` again and show them again; after a change of `.pure/config.json`, pure has to start again first, and the `error` says so.
   Values come as the files have them, also with control characters and characters that show nothing or turn the direction of
   the text: a client has to make those visible.
+- **`revoke_hooks`.** Take approvals back: the project's hooks with these ids do not run any more, here and at later starts, until
+  they are approved again. It is how a client turns a project's hook off. After it, `--trust-hooks` holds only for the other
+  hooks as they are now: one that is edited later waits for approval. Approvals of this project's hooks that are not listed now, such as
+  an earlier version of one, are taken back with them. When two pure change the approvals in the very same moment, one change can be lost: the reply
+  says what holds.
 - **`mcp`.** The [MCP servers](mcp.md):
 
   ```json
-  {"type":"mcp","file":"/home/me/.pure/mcp.json","servers":[{"name":"docs","source":"user","file":"/home/me/.pure/mcp.json","transport":"http","state":"ready","tools":["search"],"declaration":{"url":"https://docs.example.com/mcp"},"envNames":[],"headerNames":["Authorization"]},{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly","cwd":"/home/me/project"}}],"problems":[]}
+  {"type":"mcp","file":"/home/me/.pure/mcp.json","version":"c41f…","servers":[{"name":"docs","source":"user","file":"/home/me/.pure/mcp.json","transport":"http","state":"ready","tools":["search"],"declaration":{"url":"https://docs.example.com/mcp"},"envNames":[],"headerNames":["Authorization"]},{"name":"db","source":"project","file":"/home/me/project/.mcp.json","transport":"stdio","state":"pending","tools":[],"id":"9a0c…","declaration":{"command":"node","args":["db.js"],"env":{"MODE":"fast"},"autoApprove":"readOnly","cwd":"/home/me/project"}}],"problems":[]}
   ```
 
   - `state` is `connecting`, `ready`, `failed`, `disconnected` (its next call connects again), `pending` (waits for approval) or
@@ -393,9 +583,29 @@ same `req`. The events of a task, and its failure, do not.
     For an HTTP server `host` is where its `url` leads, which can be written to look like another host: show it too. `droppedEnv` names the variables that a project may not set; they do not count.
   - `problems` says what is wrong in the files, such as an entry that can't be used and so is no server here. pure says it on
     stderr too when it starts.
+- **`reload_mcp`.** Read the files again and go by them, as `/mcp reload` does. The reply is `mcp`, at once: the servers that start
+  are `connecting` in it, and [`mcp_state`](#output) lines tell the rest. What closes, and what goes on, is in
+  [MCP servers](mcp.md#changing-servers-while-pure-runs). It changes this process only: send it to each pure that is to know.
+- **`save_mcp`.** Add a server to `~/.pure/mcp.json`, or change the one with this `name`. The reply is as for `reload_mcp`.
+  - `server` has the fields to change, as in the [file](mcp.md#fields): one that it does not name stays as it is, and
+    `null` removes one. `env`, `headers` and `timeouts` are changed by name in the same way, so a client needs no value that it was
+    not shown: `{"env":{"API_KEY":"new","OLD":null}}`. A value may name a variable, as in the file: `"${API_KEY}"`.
+  - `{"enabled":false}` turns a server off: it closes, and its tools go. `{"enabled":null}` turns it on.
+    Either takes `disabled`, `isActive` and `active` out of the entry: other programs' words for the same.
+  - `version` is that of the `mcp` line that the client goes by, `null` when there was no file. If the file has another one by
+    now, nothing is saved, and the `error` says so: send `reload_mcp`, and show the servers again. Without a `version` the change
+    is made to the file as it is.
+  - It is an `error`, and nothing is saved, when the file is not valid JSON, when the server could not be used, or when the
+    `url` leads to another host and its `headers` are not given again (or `null`): a key does not go to a new address unasked.
+  - Only your own file is written. A server from a `--mcp-config` file is an `error`. One that you save with the
+    name of a project's counts in its place.
+- **`remove_mcp`.** Take a server out of `~/.pure/mcp.json`, also one that `problems` names. If the project declares one with that
+  name, it is listed again, and waits for approval if it was not approved. The reply and `version` are as for `save_mcp`.
 - **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
-  same holds as for `approve_hooks`, with `.mcp.json` as the file; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
+  same holds as for `approve_hooks`, with `.mcp.json` as the file, and `reload_mcp` reads it again after a change; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
   The reply comes when each has connected or failed, and other messages are read meanwhile.
+- **`revoke_mcp`.** The same for the project's servers, as `revoke_hooks`: they are closed, and `pending` again. The reply does not
+  wait for that. Another pure that runs one goes on, and shows it as `ready`, until it gets a `reload_mcp`.
 - **`reconnect_mcp`.** Connect one server again, at once also when it has just failed. The reply is `mcp` too, with the `error` when it failed; it is an `error` line for
   a server that is not there, is off or waits for approval.
 - **`agents`.** What a [sub-agent](subagents.md) or a swarm's worker can be, read anew:
@@ -426,7 +636,7 @@ same `req`. The events of a task, and its failure, do not.
 
 ### Output
 
-Lines that no request asked for are the envelopes, errors, and how the MCP servers are:
+Lines that no request asked for are the envelopes, errors, [`not_saved`](#events), and how the MCP servers are:
 
 ```json
 {"type":"mcp_state","name":"docs","state":"connecting","tools":[]}
@@ -448,9 +658,9 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `approve needs a string "id"` | Missing `id` |
 | `answer needs a string "id"` | Missing `id` |
 | `"req" must be a string or a number` | Any other `req`; the message is not carried out |
-| `no provider is set up` | `prompt` with no provider to use (see `needsSetup` above) |
+| `no provider is set up`, with `: ` and the `problem` when there is one | `prompt`, `aside`, `name` or `compact` with no provider to use (see `needsSetup` above) |
 | `nothing is running` | `steer`, `approve`, `answer`, `interrupt`, or `aside` with `steer`, with no task running |
-| `busy` | `set` with `model` or `effort`, `open`, `reset`, `compact` or `setup` while a task runs |
+| `busy` | `set` with `model` or `effort`, `open`, `reset`, `compact`, `setup` or `remove_provider` while a task runs |
 | `bad value for "<field>"` | `save_settings` with a value that the settings file does not take |
 | `not approved: ...` | `approve_hooks` or `approve_mcp` for something that has changed since it was listed, or is not there |
 | `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |
@@ -459,7 +669,7 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 ### Approvals
 
 Calls that neither `--allow` nor the [permission mode](#requests) covers become `approval_request` events; `plan` mode
-refuses them without one, and the [protected paths](permissions-and-security.md#protected-paths) ask in the other modes. A [swarm](subagents.md#swarm-mode)
+refuses them without one, except those of MCP tools that [`askInPlan`](mcp.md#fields) names, and the [protected paths](permissions-and-security.md#protected-paths) ask in the other modes. A [swarm](subagents.md#swarm-mode)
 worker's request has `agent` `agent/<worker>`: take the worker's name from there, not from the `id`. The task waits until you
 answer with the same `id`. A typical sequence:
 
@@ -494,9 +704,9 @@ answer with the same `id`. A typical sequence:
 
 With a `req` the reply is a `state` line, as the `mode` may have changed; without one there is none. Other calls that
 wait and are covered, a sub-agent's or a worker's too, are approved at once. What was allowed holds until the process
-ends, also after `open` and `reset`; it is not saved, and `plan` mode refuses such calls all the same. A request
-without `always` has a `reason`: a hook or a protected path asks each time. `"always":true` then approves this one
-call.
+ends, also after `open` and `reset`; it is not saved, and `plan` mode refuses such calls, or asks, all the same. A request
+without `always` has a `reason`: what a hook or a protected path asks about, those MCP calls of a worker that
+ask, and those that `plan` mode lets ask, ask each time. `"always":true` then approves this one call.
 
 ### Questions
 
@@ -542,7 +752,8 @@ not see its last list any more, and starts another.
 
 Close stdin to end the session. pure denies pending approvals (reason "The client closed its input."),
 lets the running task finish, denies any approval it asks for after that and stops it, saves the session
-if there is one, and exits with status 0.
+if there is one, and exits with status 0. A tool of [`askInPlan`](mcp.md#fields) asks in `plan` mode too, so there it also stops
+the task, where the call of any other tool is only refused.
 
 Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do. Only `/skill:<name> [text]` works in a prompt:
 it goes with the [skill's](skills.md) instructions.

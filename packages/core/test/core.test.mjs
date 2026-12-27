@@ -116,7 +116,8 @@ describe("tools", () => {
     const started = Date.now();
     const t = await shell.run({ command, timeout_seconds: secs }, ctx);
     assert.match(t, new RegExp(`timed out after ${secs}s`));
-    assert.ok(Date.now() - started < secs * 1000 + 2500, `took ${Date.now() - started} ms`);
+    // Before exec would stop waiting for the kill (10 s), with room for a busy machine.
+    assert.ok(Date.now() - started < secs * 1000 + 9000, `took ${Date.now() - started} ms`);
     const pid = Number(fs.readFileSync(path.join(dir, "child.pid"), "utf8").trim());
     await sleep(300);
     assert.throws(() => process.kill(pid, 0), /ESRCH/, `child ${pid} is still running`);
@@ -352,8 +353,10 @@ describe("agent loop", () => {
       n === 1 ? { stop_reason: "tool_use", content: [toolUse("s1", "read", { path: "src/a.ts" })], delay: 50 } : { content: [text("ok")] },
     );
     const run = new Agent({ client, executor: exec }).stream("task");
-    setTimeout(() => run.send({ type: "steer", content: "also check b" }), 10);
-    for await (const _ of run);
+    setTimeout(() => run.send({ type: "steer", content: "also check b", by: "user" }), 10);
+    const steers = [];
+    for await (const { event } of run) if (event.type === "user" && event.steer) steers.push(event);
+    assert.deepEqual(steers, [{ type: "user", content: "also check b", steer: true, by: "user" }]);
     const second = client.requests[1].messages;
     assert.equal(second.at(-1).role, "user");
     assert.ok(JSON.stringify(second.slice(-2)).includes("also check b"));

@@ -268,3 +268,13 @@ test("EOF denies a pending approval (#162)", async (t) => {
   input.end();
   assert.equal(await pending, false);
 });
+
+test('a worker\'s MCP call has no "always" on the line prompt', async (t) => {
+  const { ctx, input, printed, signal } = setup(t, false);
+  const asked = askOnLine(ctx)({ ...call, name: "mcp__fx__echo" }, { ...tool, name: "mcp__fx__echo" }, signal, { from: "w1" });
+  await setImmediate();
+  assert.match(printed(), /Allow\? \[y\/N\] /);
+  input.write("a\n");
+  assert.equal(await asked, false);
+  assert.equal(ctx.allowed.size, 0);
+});
