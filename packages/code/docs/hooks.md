@@ -69,12 +69,22 @@ PowerShell needs `"shell": "powershell"`, and one written for cmd `"shell": "cmd
 | `$input \| node guard.js` | `node guard.js`: a program reads the hook's input by itself |
 | `cmd /c "hooks\guard.bat"` | `cmd //c "hooks\guard.bat"`: Git Bash makes a path of `/c`, as of such a switch of any program for Windows |
 | `& "C:\hooks\guard.ps1"` | `powershell -File "C:\hooks\guard.ps1"` |
+| `$out = node guard.js; exit $LASTEXITCODE` | `out=$(node guard.js); exit $?` |
+
+In such a command, one without `shell`, a variable that has no value ends the shell (`set -u`), so that one of PowerShell does not
+pass as empty. The hook then fails with the name of the variable, also when only a part of a pipe or a `$(...)` ended there; a
+hook that refuses still does. Write `${NAME:-}` for a variable that may be empty, such as `[ -n "${CI:-}" ]`, or add
+`"shell": "bash"`: a hook that names its shell runs without this and without the check at the start. Files that the command
+sources (`. ./lib.sh`) are held to it too; scripts and programs that it starts are not. A failure inside a sourced file is seen
+only when it ends the hook, and none is when the command throws its error output away.
 
 With `"shell": "powershell"` a program's exit code 2 becomes 1 and refuses nothing. End the command with `; exit $LASTEXITCODE`:
 `node hooks\guard.js; exit $LASTEXITCODE`.
 
-A command with one of the first four is reported at the start and fails instead of running; one that bash cannot read fails
-when it is run. Neither refuses anything, unless `onFailure` is `block`.
+A command with one of the first four is reported at the start and fails instead of running, also inside `$(...)`; one that bash
+cannot read, or with a variable without a value, fails when it is run. None of them refuses anything, unless `onFailure` is
+`block`. Commands in quotes for another shell, as in `sh -c '...'` and `eval '...'`, are not checked at the start: use `/` in
+their paths.
 
 ## Events
 

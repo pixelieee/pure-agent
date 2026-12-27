@@ -28,18 +28,27 @@ function sets(command: string, name: string): boolean {
 /**
  * Why bash would read a command as another one than was meant, and how to write it; undefined when it reads it as it stands.
  * It looks for a backslash outside quotes before a letter or a digit or after a drive, which bash drops, for `$env:NAME` and
- * `$input`, and for `cmd /c`, where Git Bash makes a path of the switch: cmd then does nothing, and reports success. Nobody may
- * have approved the command yet, so its time grows only as its length does.
+ * `$input`, and for `cmd /c`, where Git Bash makes a path of the switch: cmd then does nothing, and reports success. A command
+ * inside of one, `$(...)`, is read as well, but not one in quotes for another shell (`sh -c '...'`). Nobody may have approved
+ * the command yet, so its time grows only as its length does.
  */
 export function notForBash(command: string): string | undefined {
   const keepsSwitches = KEEPS_SWITCHES.test(command);
   const set = new Map<string, boolean>();
   let quote = "";
+  /** For each `(` and `\`` that is open: which, and the quote around it. */
+  const open: { by: string; quote: string }[] = [];
   for (let i = 0; i < command.length; i++) {
     const ch = command[i]!;
-    if (ch === "\\" && quote !== "'") {
+    const inner = quote === "'" ? "" : ch === "$" && command[i + 1] === "(" ? "(" : ch === "`" || (ch === "(" && !quote) ? ch : "";
+    if ((ch === ")" && !quote && open.at(-1)?.by === "(") || (inner === "`" && open.at(-1)?.by === "`")) quote = open.pop()!.quote;
+    else if (inner) {
+      open.push({ by: inner, quote });
+      quote = "";
+      if (ch === "$") i++;
+    } else if (ch === "\\" && quote !== "'") {
       if (!quote && (/^[\p{L}\p{N}_]/u.test(command.slice(i + 1, i + 3)) || /(?:^|\W)[A-Za-z]:$/.test(command.slice(Math.max(0, i - 3), i))))
-        return `bash drops the backslashes of a path without quotes: put the path in quotes, write it with /, or add ${POWERSHELL}`;
+        return `bash drops the backslashes of a path or pattern without quotes: put it in quotes, write it with /, or add ${POWERSHELL}`;
       if (!quote || /[$`"\\\n]/.test(command[i + 1] ?? "")) i++; // what it quotes: in double quotes only these
     } else if (ch === "$" && quote !== "'") {
       const rest = command.slice(i, i + 9);
@@ -64,13 +73,35 @@ export function hookProblem(command: string): string | undefined {
   return defaultHookShell() === "bash" ? notForBash(command) : undefined;
 }
 
+/** The name that bash has in its own messages for a hook that names no shell. The programs of the hook have others. */
+export const HOOK_SHELL = "pure-hook";
+
 /**
  * Whether bash may have ended because it could not read its command. It exits with 2 then, which from a hook would mean
- * "refuse". Its own lines come last, behind a warning or what the command wrote before; they name `eval` instead of `-c` for
- * a command that bashCommand() hands over in a variable. A hook that refuses may end with such lines too, of a bash that it
- * ran: only `bash -n` tells.
+ * "refuse". Its own lines come last, behind a warning or what the command wrote before. A hook that refuses may end with such
+ * lines too, of an `eval` of its own: only `bash -n` tells.
  */
 export function maybeUnreadable(code: number | null, stderr: string): boolean {
-  const last = stderr.trimEnd().split("\n").at(-1)!;
-  return code === 2 && /^\S*bash(?:\.exe)?: (?:-c|eval): line \d+: /.test(last);
+  return code === 2 && stderr.trimEnd().split("\n").at(-1)!.startsWith(`${HOOK_SHELL}: eval: `);
 }
+
+/** The variable in SAMPLE. */
+const SAMPLE_NAME = "pure_sample_of_none";
+/** A command that makes bash say that a variable has no value, for unsetVariable(). */
+export const SAMPLE = `echo "$${SAMPLE_NAME}"`;
+
+/**
+ * The variable without a value at which the hook's shell, or an inner one of a pipe or `$(...)`, ended by its stderr. `sample`
+ * is what bash says of SAMPLE in the same environment: its messages are translated.
+ */
+export function unsetVariable(stderr: string, sample: string): string | undefined {
+  const line = sample.split("\n").find((l) => l.startsWith(`${HOOK_SHELL}: `) && l.includes(SAMPLE_NAME));
+  if (!line) return undefined;
+  const escaped = line.trimEnd().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = escaped.replace(/\b1\b/, "\\d+").replace(SAMPLE_NAME, () => "\\$?(\\S+?)");
+  return new RegExp(`${pattern}\\r?$`, "m").exec(stderr)?.[1]; // not from the start of a line: a program may have left one open
+}
+
+/** Why a hook failed at a variable without a value, and how to write it. */
+export const unsetProblem = (name: string): string =>
+  `bash has no value for $${name}: write \${${name}:-} if it may be empty, add "shell": "bash" to go on without one, or for PowerShell ${POWERSHELL}`;

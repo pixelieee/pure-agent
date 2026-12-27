@@ -196,7 +196,8 @@ function filesOf(command: string | string[], projectDir: string): string[] | und
 export function hookHash(def: HookDef, projectDir: string): string {
   const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
   const { event, matcher, command, timeout, onFailure, enabled } = def;
-  const shell = def.shell ?? (typeof command === "string" ? defaultHookShell() : undefined); // the one it runs in
+  const byDefault = def.shell || typeof command !== "string" ? undefined : defaultHookShell();
+  const shell = byDefault ? `default: ${byDefault}` : def.shell; // the one it runs in; named, it runs with fewer checks
   const found = filesOf(command, projectDir);
   if (!found) return randomUUID();
   const files = found.map((file) => {

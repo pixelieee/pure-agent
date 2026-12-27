@@ -87,8 +87,7 @@ describe("hook settings", () => {
     const project = tmp();
     const hash = (command, shell) => hookHash({ source: "project", file: "x", event: "Stop", command, ...(shell ? { shell } : {}) }, project);
     const shell = defaultHookShell();
-    if (shell) assert.equal(hash("x"), hash("x", shell));
-    for (const other of ["sh", "bash", "powershell", "cmd"]) if (other !== shell) assert.notEqual(hash("x"), hash("x", other));
+    for (const named of ["sh", "bash", "powershell", "cmd"]) assert.notEqual(hash("x"), hash("x", named), `${named}, by default ${shell}`);
     assert.equal(hash(["x"]), hash(["x"]));
   });
 

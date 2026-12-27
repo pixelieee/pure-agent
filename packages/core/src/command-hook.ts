@@ -6,7 +6,7 @@ import { StringDecoder } from "node:string_decoder";
 import { bashCommand } from "./bash-command.js";
 import type { Hook, HookInput, HookResult } from "./hooks.js";
 import { startOf } from "./cut.js";
-import { defaultHookShell, hookProblem, maybeUnreadable } from "./hook-shell.js";
+import { defaultHookShell, HOOK_SHELL, hookProblem, maybeUnreadable, SAMPLE, unsetProblem, unsetVariable } from "./hook-shell.js";
 import { findShell } from "./find-shell.js";
 import { killTree, running, track } from "./process-tree.js";
 import { pathOnlyEnv, resolveProgram } from "./programs.js";
@@ -145,6 +145,9 @@ function argv(spec: CommandHookSpec): [string, string[] | string] {
   return ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command]];
 }
 
+/** Whether it runs in bash without having asked for it: a command written for another shell must not pass in silence there. */
+const inBashByDefault = (spec: CommandHookSpec): boolean => typeof spec.command === "string" && !spec.shell && defaultHookShell() === "bash";
+
 /** Run a command with JSON on stdin; resolves with its exit code and output, killing it (and its children) on abort. */
 function runCommand(
   spec: CommandHookSpec,
@@ -162,7 +165,10 @@ function runCommand(
     } catch (err) {
       return reject(new Error(`could not start: ${(err as Error).message}`));
     }
-    const call = typeof args === "string" ? bashCommand(args, program) : { args, env: {} };
+    const byDefault = inBashByDefault(spec);
+    // -u ends the shell at a variable without a value. Set here and not as an option, it leaves the file of BASH_ENV alone.
+    const call = typeof args === "string" ? bashCommand(byDefault ? `set -u; ${args}` : args, program) : { args, env: {} };
+    if (byDefault) call.args.push(HOOK_SHELL);
     const child = spawn(program, call.args, {
       cwd,
       env: { ...env, ...call.env },
@@ -221,15 +227,16 @@ export function commandHook(spec: CommandHookSpec): Hook["run"] {
   return async (input, signal) => {
     const cwd = spec.cwd ?? input.cwd;
     const { code, stdout, stderr } = await runCommand(spec, cwd, JSON.stringify(wireInput(input, spec.fields)), signal);
-    const { command } = spec;
-    if (
-      typeof command === "string" &&
-      !spec.shell &&
-      defaultHookShell() === "bash" &&
-      maybeUnreadable(code, stderr) &&
-      !(await readable(command, cwd, signal))
-    )
+    const answer = () => parseAnswer(input.event, code, stdout, stderr);
+    if (!inBashByDefault(spec) || !stderr.includes(`${HOOK_SHELL}: `)) return answer();
+    if (maybeUnreadable(code, stderr) && !(await readable(spec.command as string, cwd, signal)))
       throw new Error(`bash can't read this command; one written for PowerShell needs "shell": "powershell": ${quoted(stderr)}`);
-    return parseAnswer(input.event, code, stdout, stderr);
+    if (code === 2) return answer();
+    const sample = await runCommand({ command: SAMPLE, ...(spec.env ? { env: spec.env } : {}) }, cwd, "", signal);
+    const name = unsetVariable(stderr, sample.stderr);
+    if (!name) return answer();
+    const said = code === 0 ? answer() : undefined;
+    if (said?.block !== undefined || said?.ask !== undefined || said?.stop !== undefined) return said; // what it did decide holds
+    throw new Error(unsetProblem(name));
   };
 }

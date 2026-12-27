@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 import { noticeBlock } from "@pure-agent/ai";
 import { Agent, commandHook, defaultHookShell, findShell } from "@pure-agent/core";
-import { maybeUnreadable, notForBash } from "../dist/hook-shell.js";
+import { maybeUnreadable, notForBash, unsetVariable } from "../dist/hook-shell.js";
 import { dispatch } from "../dist/hooks.js";
 import { fakeClient, sleep, text, toolUse } from "../../../test/helpers.mjs";
 
@@ -466,13 +466,111 @@ describe("commandHook", () => {
     assert.match(notForBash(`${"for ".repeat(50_000)}; $input`), /has no \$input/);
   });
 
+  test("a command inside of one is read too", () => {
+    const guard = "node C:\\Users\\me\\guard.js";
+    const paths = [`x="$(${guard})"`, `x=$(${guard})`, `echo "\`${guard}\`"`, `echo "$(echo "$(${guard})")"`, `"$(a "b")" ${guard}`];
+    for (const command of paths) assert.match(notForBash(command) ?? "", /backslashes/, command);
+    assert.match(notForBash('x="$(cmd /c x)"') ?? "", /cmd \/\/c/);
+    const fine = [
+      `x="$(node 'C:\\a')" "b\\c"`,
+      'x="$(echo "a\\b") c\\d"',
+      '"(" "a\\b"',
+      "case x in a) echo;; esac; 'a\\b'",
+      "echo $((1 + 2)) 'a\\b'",
+    ];
+    for (const command of fine) assert.equal(notForBash(command), undefined, command);
+  });
+
   test("what bash says when it cannot read a command comes last", () => {
-    const error = "/usr/bin/bash: -c: line 1: syntax error near unexpected token `&'\n/usr/bin/bash: -c: line 1: `&'\n";
-    for (const said of [error, error.replaceAll("-c", "eval"), `/usr/bin/bash: warning: setlocale: LC_ALL: cannot change locale\n${error}`])
+    const error = "pure-hook: eval: line 1: syntax error near unexpected token `&'\npure-hook: eval: line 1: `&'\n";
+    const german = "pure-hook: eval: Zeile 1: Syntaxfehler\n";
+    for (const said of [error, german, `pure-hook: warning: setlocale: LC_ALL: cannot change locale\n${error}`])
       assert.ok(maybeUnreadable(2, said), said);
     assert.ok(!maybeUnreadable(1, error));
-    for (const said of ["", "not that", "/usr/bin/bash: line 1: x: command not found\n", `${error}not that\n`])
-      assert.ok(!maybeUnreadable(2, said), said);
+    const others = ["", "not that", "pure-hook: line 1: x: command not found\n", "bash: -c: line 1: syntax error\n", `${error}not that\n`];
+    for (const said of others) assert.ok(!maybeUnreadable(2, said), said);
+  });
+
+  test("the variable without a value is read from bash's own line, in the language that it speaks", () => {
+    const languages = [
+      (name, line) => `pure-hook: line ${line}: ${name}: unbound variable\n`,
+      (name, line) => `pure-hook: Zeile ${line}: ${name} ist nicht gesetzt.\n`,
+      (name, line) => `pure-hook: 第 ${line} 行： ${name}: 未绑定的变量\n`,
+    ];
+    for (const says of languages) {
+      const sample = `warning\n${says("pure_sample_of_none", 1)}`;
+      for (const name of ["LASTEXITCODE", "x", "1", "a[0]"]) assert.equal(unsetVariable(`before ${says(name, 12)}after\n`, sample), name);
+      assert.equal(unsetVariable(says("$1", 1), sample), "1");
+      const others = ["./guard.sh", "bash"].map((shell) => says("x", 1).replace("pure-hook", shell));
+      for (const other of ["pure-hook: line 1: x: command not found\n", ...others]) assert.equal(unsetVariable(other, sample), undefined, other);
+    }
+    assert.equal(unsetVariable(languages[0]("x", 1), ""), undefined);
+  });
+
+  describe("on Windows a string hook that names no shell", { skip: defaultHookShell() !== "bash" }, () => {
+    const script = (code) => `'${process.execPath}' -e '${code}'`;
+    /** Refuses, when it gets its input. */
+    const guard = script('if (require("fs").readFileSync(0, "utf8")) { console.error("no"); process.exitCode = 2; }');
+    const json = script('console.log(JSON.stringify({ hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: "no" } }))');
+    const input = { event: "PreToolUse", agent: "agent", cwd: process.cwd(), call };
+    const run = (command, more) => commandHook({ command, ...more })(input, new AbortController().signal);
+
+    test("fails at a variable without a value, which it names with the ways out", async () => {
+      const forms = [
+        [`${guard}; echo done; exit $LASTEXITCODE`, "LASTEXITCODE"],
+        [`${guard}; $c = $LASTEXITCODE; echo done; exit $c`, "c"],
+        [`$out = ${guard}; echo $out; exit $LASTEXITCODE`, "out"],
+        [`$r = ${json}; $r`, "r"],
+        ["exit $1", "1"],
+      ];
+      for (const [command, name] of forms)
+        await assert.rejects(run(command), (err) => {
+          assert.ok(err.message.startsWith(`bash has no value for $${name}: write \${${name}:-} `), `${command}: ${err.message}`);
+          assert.match(err.message, /"shell": "bash".*"shell": "powershell"/);
+          return true;
+        });
+      await assert.rejects(run(". /dev/stdin <<< 'echo $pure_nope'"), /pure_nope/, "in a file that it sources");
+    });
+
+    test("fails too when only a part of a pipe or an inner shell ended there", async () => {
+      const parts = [`$data | ${guard}`, "x=$(echo $data); exit 0", 'echo "$(echo $data)"', "( echo $data ); exit 0", "printf x >&2; $data | cat"];
+      for (const command of parts) await assert.rejects(run(command), /bash has no value for \$data/, command);
+      await assert.rejects(run(`$input | ${guard}`), /bash has no \$input/);
+    });
+
+    test("a refusal stays one", async () => {
+      assert.match((await run(`x=$(echo $data); ${guard}`)).block, /no$/);
+      assert.deepEqual(await run(`x=$(echo $data); ${json}`), { block: "no" });
+    });
+
+    test("with onFailure: block it refuses", async () => {
+      const hook = { event: "PreToolUse", onFailure: "block", run: commandHook({ command: `$data | ${guard}` }) };
+      assert.match((await dispatch([hook], input, new AbortController().signal, { id: "t" })).block, /no value for \$data/);
+    });
+
+    test("goes on with what it sets, a default, a shell of its own, or a shell that it names", async () => {
+      const commands = [
+        "x=1; exit $((x - 1))",
+        'for f in a b; do echo "$f"; done',
+        'read -r line; echo "$line"',
+        '[ -z "${pure_nope:-}" ]',
+        "echo a | awk '{print $1}'",
+        'echo "$@$#$?"',
+        'echo "$PATH" "$HOME"',
+        "bash -c 'exit $pure_nope'",
+        "bash -uc 'echo $pure_nope'; exit 0",
+      ];
+      for (const command of commands) assert.equal(await run(command), undefined, command);
+      assert.equal(await run("exit $pure_nope", { shell: "bash" }), undefined);
+      assert.equal(await run('echo "$pure_nope$given"; [ "$given" = 1 ]', { shell: "sh", env: { given: "1" } }), undefined);
+      assert.equal(await run('[ "$given" = 1 ]', { env: { given: "1" } }), undefined);
+    });
+  });
+
+  test("elsewhere a variable without a value is empty, as before", { skip: process.platform === "win32" }, async () => {
+    const run = commandHook({ command: 'x=$(echo $pure_nope); [ -z "$pure_nope$1" ]' });
+    const input = { event: "PreToolUse", agent: "agent", cwd: process.cwd(), call };
+    assert.equal(await run(input, new AbortController().signal), undefined);
   });
 
   test("on Windows a command for another shell fails, and refuses nothing", { skip: defaultHookShell() !== "bash" }, async () => {
