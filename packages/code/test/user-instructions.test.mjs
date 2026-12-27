@@ -47,6 +47,10 @@ describe("the user's instruction file", () => {
     assert.equal(text, "one");
     assert.equal(saveUserInstructions(home, "two", version, userHome).text, "two");
     assert.equal(fs.readFileSync(own, "utf8"), "\ufefftwo");
+    // It counts for the size of the file, so one that could not be read again is not written.
+    const seen = readUserInstructions(home, userHome).version;
+    assert.throws(() => saveUserInstructions(home, "a".repeat(1024 * 1024), seen, userHome), /the text is over 1 MiB/);
+    assert.equal(fs.readFileSync(own, "utf8"), "\ufefftwo");
   });
 
   test("one that could not be written back whole is refused", () => {

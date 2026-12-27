@@ -206,7 +206,8 @@ describe("cli interactive", () => {
   test("/swarm: the workers under the status, their name on an approval, a message sent at once while the agent waits", async () => {
     let started = 0;
     const state = { workers: [{ name: "csv", doing: "read a.js · 2 turns · 1.0k tokens" }], waiting: false };
-    const t = setup({ swarm: { startSwarm: () => void started++, swarm: () => (started ? state : undefined) } });
+    const workerStep = (arg) => arg === "stop csv";
+    const t = setup({ swarm: { startSwarm: () => void started++, swarm: () => (started ? state : undefined), workerStep } });
     await t.type("/swarm fix it\r");
     assert.deepEqual([started, t.tasks], [1, ["fix it"]]);
     const run = t.runs[0];
@@ -224,6 +225,8 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /worker +turns\n.*csv +2/);
     await t.type("/swarm more\r");
     assert.match(await t.screen(), /\/swarm waits for the task to finish/);
+    await t.type("/swarm stop csv\r");
+    assert.match(await t.screen(), /ran \/swarm stop csv/, "stepping in with one worker does not wait");
     run.end();
   });
 
