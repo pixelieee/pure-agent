@@ -77,6 +77,11 @@ export interface Executor {
   readFile(absPath: string, opts?: { lossy?: boolean }): Promise<string>;
   /** Creates parent directories as needed. */
   writeFile(absPath: string, content: string): Promise<void>;
+  /**
+   * Hold a file while it is read, changed and written, so that no other agent's edit is lost in between: waits until nobody
+   * else holds it, and returns what lets it go. Rejects when `signal` aborts first. Unset: nothing else changes the files.
+   */
+  lock?(absPath: string, signal?: AbortSignal): Promise<() => Promise<void>>;
   list(absPath: string): Promise<DirEntry[]>;
   exists(absPath: string): Promise<boolean>;
   dispose?(): Promise<void>;
