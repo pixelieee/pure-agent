@@ -12,6 +12,7 @@ import { runJson } from "../dist/modes/json.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { cacheKey } from "../dist/session/model-cache.js";
 import { SessionStore } from "../dist/session/store.js";
+import { swarmTools } from "../dist/session/swarm-tools.js";
 
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-session-")));
 
@@ -920,7 +921,8 @@ describe("AgentSession", () => {
         return "ok";
       };
       const tool = (name, permission, more) => ({ name, description: "", inputSchema: { type: "object" }, permission, run: work, ...more });
-      const tools = [tool("look", "read"), tool("change", "exec"), tool("agent", "read", { spawns: true })];
+      const [, send] = swarmTools({ send: work }, () => []);
+      const tools = [tool("look", "read"), tool("change", "exec"), tool("agent", "read", { spawns: true }), send];
       const hidden = { find: tool("find", "read"), send: tool("send", "exec") };
       const deferred = { list: () => Object.values(hidden), get: (name) => hidden[name] };
       const { session, api } = make({ agent: { cwd: tmp(), tools, deferred, ...agent } });
@@ -959,6 +961,8 @@ describe("AgentSession", () => {
       assert.deepEqual((await saves(t, ["change", "look", "change"])).seen, [0, 1, 2, 3]);
       assert.deepEqual((await saves(t, [send])).seen, [0, 1], "a deferred tool");
       assert.deepEqual((await saves(t, ["agent"])).seen, [0, 1], "a sub-agent");
+      const message = { name: "send", input: { to: "a", message: "m" } };
+      assert.deepEqual((await saves(t, [message])).seen, [0, 1], "a message to a worker, which nobody has to approve");
     });
 
     test("not while a call waits for an approval, as none has run then", async (t) => {
@@ -993,16 +997,56 @@ describe("AgentSession", () => {
     });
   });
 
-  test("a save that fails during a task is quiet; the one at the end tells", async () => {
-    const { session } = make();
+  test("saves that go on failing during a task are told once in it, and the one at the end too", async () => {
+    const run = async () => "ok";
+    const { session, api } = make({
+      agent: { cwd: tmp(), tools: [{ name: "change", description: "", permission: "exec", inputSchema: { type: "object" }, run }] },
+    });
+    const answer = api.sample;
+    let turns = 0;
+    let two = false;
+    api.sample = async (req) => {
+      const m = await answer(req);
+      const ids = two ? [`t${turns}a`, `t${turns}b`] : [`t${turns}`];
+      return ++turns % 3 ? { ...m, stop_reason: "tool_use", content: ids.map((id) => ({ type: "tool_use", id, name: "change", input: {} })) } : m;
+    };
     session.newSession();
     const notes = [];
     session.notify = (text) => notes.push(text);
     fs.writeFileSync(path.join(session.store.home, "sessions"), "not a folder");
     for await (const _ of session.stream("go"));
-    assert.deepEqual(notes, []);
+    assert.equal(notes.length, 1);
+    assert.match(notes[0], /^cannot save the conversation: .*The task goes on, and pure tries again at each step\.$/s);
     assert.equal(session.save(), false);
-    assert.match(notes[0], /cannot save the session/);
+    assert.match(notes[1], /cannot save the session/);
+    for await (const _ of session.stream("again"));
+    assert.equal(notes.length, 3, "and once in the next task");
+    // One that fails alone, as when another program reads the file, is no news: the next save does it.
+    fs.rmSync(path.join(session.store.home, "sessions"));
+    const save = session.store.save.bind(session.store);
+    let saves = 0;
+    session.store.save = (...args) => {
+      if (++saves % 2) throw new Error("EPERM");
+      return save(...args);
+    };
+    for await (const _ of session.stream("once more"));
+    assert.ok(saves > 3);
+    assert.equal(notes.length, 3);
+    // Nor is a moment in which the save at a result and the one before the next call both fail: they save the same.
+    const failed = new Set();
+    let tries = 0;
+    session.store.save = (id, log, ...more) => {
+      if (log.at(-1).type === "tool_result" && (failed.size === 0 || failed.has(log.length))) {
+        failed.add(log.length);
+        tries++;
+        throw new Error("EPERM");
+      }
+      return save(id, log, ...more);
+    };
+    two = true;
+    for await (const _ of session.stream("and again"));
+    assert.equal(tries, 2);
+    assert.equal(notes.length, 3);
   });
 
   test("with --session the conversation lives in that file", async () => {

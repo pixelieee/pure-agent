@@ -14,6 +14,7 @@ Enter runs. Commands work in the TUI and in `--plain` mode. They are not availab
 | `/status` | Model, usage, cache hits and context | Yes |
 | `/tools` | List the tools the agent can use | Yes |
 | `/skills [reload]` | List the [skills](skills.md), or look for them again | Yes |
+| `/memory` | Show the [memory](memory.md) files, their sizes and how to edit them | Yes |
 | `/skill:<name> [text]` | Run a skill: your text with its instructions | Waits |
 | `/mcp [approve \| reconnect <name> \| reload]` | List the MCP servers, approve this project's, connect one again, or read their files again ([MCP servers](mcp.md)) | Yes |
 | `/hooks [approve]` | List the hooks, or approve this project's ([Hooks](hooks.md)) | Yes |
@@ -153,6 +154,7 @@ approvals   writes and commands ask first
 | `cache` | The share of input tokens read from the provider's prompt cache |
 | `context` | The size of the last request, against the model's context window when known |
 | `AGENTS.md` | The [instruction files](instructions.md) in use, and how many were over the budget |
+| `memory` | The [memory](memory.md) files in use, when there are any |
 | `approvals` | What `--allow` or `--yes` approves without asking, or "writes and commands ask first" |
 
 For Anthropic, `request` shows compatible mode when it is on, and `credentials` when none were found. The

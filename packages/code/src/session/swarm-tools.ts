@@ -41,6 +41,7 @@ export function swarmTools(swarm: Swarm, offered: () => readonly AgentDef[]): To
     description:
       "Send a worker a message. A busy worker reads it at its next step; one that has finished goes on from its earlier work, with its context kept, and reports again.",
     permission: "read",
+    mayChange: true,
     inputSchema: {
       type: "object",
       properties: { to: text("The worker's name"), message: text("What to tell it") },
@@ -52,6 +53,7 @@ export function swarmTools(swarm: Swarm, offered: () => readonly AgentDef[]): To
     name: "stop",
     description: "Stop a worker's task, when it is no longer needed or going wrong. What it changed stays, and send can start it again.",
     permission: "read",
+    mayChange: true,
     inputSchema: { type: "object", properties: { to: text("The worker's name") }, required: ["to"] },
     run: async ({ to }) => swarm.stopWorker(to),
   };

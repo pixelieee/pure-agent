@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { SessionStore } from "../dist/session/store.js";
-import { api, jsonRun, start, tmp, toolThenDone } from "./cli-harness.mjs";
+import { api, client, jsonRun, start, tmp, toolThenDone } from "./cli-harness.mjs";
 import { runPure } from "./start-pure.mjs";
 
 describe("cli: --json and --rpc", () => {
@@ -308,6 +308,58 @@ describe("cli: --json and --rpc", () => {
     p.child.stdin.end();
     assert.equal(m.event?.result, odd);
     assert.equal(await p.exited, 0);
+  });
+
+  test("--rpc: an interrupt that comes in while a slow save is written keeps the approved call from starting", async () => {
+    const cwd = tmp();
+    const go = path.join(tmp(), "go");
+    // The save that has the call says when it is being written, and goes on once the test has sent the interrupt.
+    const slowSave = `import fs from "node:fs";
+      const rename = fs.renameSync;
+      let held = false;
+      fs.renameSync = (from, to) => {
+        if (!held && fs.readFileSync(from, "utf8").includes('"tool_use"')) {
+          held = true;
+          fs.writeSync(2, "saving");
+          const pause = new Int32Array(new SharedArrayBuffer(4));
+          for (const end = Date.now() + 20_000; !fs.existsSync(${JSON.stringify(go)}) && Date.now() < end; ) Atomics.wait(pause, 0, 0, 5);
+        }
+        return rename(from, to);
+      };`;
+    api.reply = toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "done anyway" } });
+    const p = start(["--rpc", "--save", "-y", "-C", cwd], { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(slowSave)}` });
+    const saving = new Promise((ok) => p.child.stderr.on("data", () => p.stderr().includes("saving") && ok()));
+    p.child.stdin.write('{"type":"prompt","content":"go"}\n');
+    await saving;
+    await new Promise((ok) => p.child.stdin.write('{"type":"interrupt"}\n', ok));
+    fs.writeFileSync(go, "");
+    const events = [];
+    while (events.at(-1)?.type !== "done") events.push((await p.next()).event ?? {});
+    p.child.stdin.end();
+    assert.equal(await p.exited, 0, p.stderr());
+    assert.equal(events.at(-1).stopReason, "interrupted");
+    assert.match(events.find((e) => e.type === "tool_result").output, /^Cancelled/);
+    assert.equal(fs.existsSync(path.join(cwd, "x.txt")), false);
+  });
+
+  test("--rpc and --json: a task that can't be saved says so once", async () => {
+    const home = tmp();
+    fs.writeFileSync(path.join(home, "sessions"), "not a directory");
+    let turns = 0;
+    api.reply = () => (++turns < 4 ? { tool: { id: `t${turns}`, name: "write", input: { path: "x.txt", content: `${turns}` } } } : { text: "done" });
+    const args = ["--save", "-y", "-C", tmp()];
+    const p = await client(args, { PURE_HOME: home });
+    await p.run("go");
+    const told = p.seen.filter((l) => l.type === "not_saved");
+    assert.equal(told.length, 1);
+    assert.match(told[0].message, /^cannot save the conversation: .*pure tries again at each step\.$/s);
+    await p.close();
+    turns = 0;
+    const { output } = await jsonRun([...args, "go"], { PURE_HOME: home });
+    assert.deepEqual(
+      output.filter((l) => l.type === "not_saved"),
+      told,
+    );
   });
 
   test("a client that goes away mid-task stops it, and the conversation is saved", async () => {

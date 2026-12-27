@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Added
 
+- An `InstructionFile` may have the `kind` `memory`: it goes to the model after the instructions, as notes and not as orders.
 - A `Hook` may have `active()`: whether it counts now, asked before its matcher is looked at.
 - `DeferredTools.unavailable()`: sources that give no tools now, and why. `tool_search` names them when it does not find a tool.
 - `findProgram` and `resolveProgram`: the program that a name stands for on PATH. `pathOnlyEnv`: an environment in which
@@ -24,7 +25,9 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - `LocalExecutor` options take `shell`, a path to bash or PowerShell; `findShell()` and `executor.shellPath`
   say which one runs.
 - `beforeTools`, an option of `stream()` and `run()`: awaited each time tools are about to run, with the calls approved and in
-  the log, so that an app can save it before anything is changed.
+  the log, so that an app can save it before anything is changed: once for tools that run together, and for each one of those
+  that run in turn.
+- A `Tool` with `permission: "read"` may have `mayChange`: a call may change something, though nobody has to approve it.
 - `AgentOptions.cacheKey`, put on every request: by default a random key per agent, kept by `fork()`,
   `continueWith()` and sub-agents, which share the conversation's prefix.
 - `usageOf`, `spentBy`, `addUsage` and `emptyUsage`: the tokens of a response or an event, and their sum.

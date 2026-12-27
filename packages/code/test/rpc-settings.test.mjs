@@ -46,6 +46,7 @@ describe("--rpc settings", () => {
       protectedPaths: d([]),
       "swarm.workers": d(4),
       "swarm.tokens": d(null),
+      memory: d(true),
     });
     await c.close();
   });

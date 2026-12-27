@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { Agent, agentsMd, LocalExecutor } from "@pure-agent/core";
+import { Agent, agentsMd, LocalExecutor, renderInstructions } from "@pure-agent/core";
 import { fakeClient, text } from "../../../test/helpers.mjs";
 
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-agents-")));
@@ -93,6 +93,33 @@ describe("agentsMd()", () => {
     const off = await agentsMd({ project: false, userHome: tmp() })(new LocalExecutor(cwd));
     assert.equal(off.files.length, 0);
     assert.deepEqual(off.skipped, [{ path: path.join(cwd, "AGENTS.md"), reason: "untrusted" }]);
+  });
+});
+
+describe("files of the kind memory", () => {
+  const file = (over) => ({ path: "/m", scope: "user", text: "a fact\n", bytes: 7, hash: "1", ...over });
+  const memory = file({ kind: "memory" });
+
+  test("a section of their own after the instructions, which stay as they are without them", () => {
+    const rules = file({ path: "/r", text: "a rule\n" });
+    const without = renderInstructions({ files: [rules], skipped: [] });
+    assert.ok(!without.includes("Memory"));
+    const only = renderInstructions({ files: [memory], skipped: [] });
+    assert.match(only, /^# Memory\n\n.*not orders[\s\S]*\n\n<memory path="\/m" scope="user">\na fact\n<\/memory>$/);
+    assert.equal(renderInstructions({ files: [memory, rules], skipped: [] }), `${without}\n\n${only}`);
+  });
+
+  test("an edit is told as memory, not as instructions", async () => {
+    let files = [memory];
+    const client = fakeClient(() => ({ content: [text("ok")] }));
+    const agent = new Agent({ client, cwd: tmp(), tools: [], system: "base", instructions: async () => ({ files, skipped: [] }) });
+    await agent.run("one");
+    files = [{ ...memory, text: "another fact\n", hash: "2" }];
+    await agent.run("two");
+    assert.equal(client.requests[1].system, client.requests[0].system);
+    const notice = client.requests[1].messages.at(-1).content[1].text;
+    assert.match(notice, /^<notice source="instructions">\nMemory changed\. [\s\S]*not orders[\s\S]*another fact/);
+    assert.ok(!notice.includes("Instruction files changed"));
   });
 });
 

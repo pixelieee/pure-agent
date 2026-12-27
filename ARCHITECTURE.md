@@ -75,14 +75,17 @@ packages/code/src/
 │                     being JSON),
 │                     without-address.ts (an endpoint's words without its address), log-lines.ts (some lines of a
 │                     large JSON Lines file), regular-file.ts (reading no pipe, and no longer than a signal
-│                     allows), or-aborted.ts (waiting for what can't be stopped)
+│                     allows), or-aborted.ts (waiting for what can't be stopped), input-turn.ts (letting in
+│                     what came during blocking work), main-repo.ts (the folder that
+│                     stands for a project), project-name.ts (what its folder under ~/.pure is called)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
 │                     worker-trust.ts (what a swarm's workers run without a saved approval),
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
 │                     remove-provider.ts (forgetting one),
 │                     hooks.ts, hook-scripts.ts (the files a hook names), hook-file.ts (changing the user's
 │                     hooks), mcp.ts, mcp-file.ts (changing the
-│                     user's servers), skills.ts, user-instructions.ts (the user's AGENTS.md), paths.ts
+│                     user's servers), skills.ts, user-instructions.ts (the user's AGENTS.md),
+│                     memory.ts (the memory files), paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
 │                     step-saver.ts (when a run is saved),
 │                     search.ts (words in saved conversations), usage-history.ts (what they used),
