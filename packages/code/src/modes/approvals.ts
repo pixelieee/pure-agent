@@ -147,7 +147,7 @@ export class Approvals {
     for (const name of [...this.tools]) if (name.startsWith(prefix)) this.tools.delete(name);
     for (const { request } of [...this.waiting.values()])
       if (request.name.startsWith(prefix))
-        this.answer(request.id, { allow: false, reason: "The server of this tool was closed or changed. The user did not decide about the call." });
+        this.reply(request.id, { allow: false, reason: "The server of this tool was closed or changed. The user did not decide about the call." });
   }
 
   /** Refuse every waiting call. */

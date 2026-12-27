@@ -440,7 +440,7 @@ same `req`. The events of a task, and its failure, do not.
   - A changed hook has another `id`: go by the reply. When the file no longer has the `id`, it is an `error`, and so it is for a
     hook that could not be used, or that is there already. Nothing is saved then.
 - **`remove_hook`.** Take a hook of your own out of the file. It does not run any more, at once. Two entries in the file that are the same
-  hook have one `id`: `remove_hook` and `enable_hook` count for both, `save_hook` changes the first.
+  hook have one `id`: `remove_hook` and `enable_hook` count for both, `save_hook` changes the first that is on.
 - **`approve_hooks`.** Approve the project's hooks with these ids, as `/hooks approve` does for all of them: they run from now on,
   and at later starts. **An approval lets a repository's program run as you**, so show the user the whole hook, and send only the
   ids of what was shown. All are refused when one of the hooks or its scripts has changed since. After a change of a script, ask for
@@ -479,6 +479,7 @@ same `req`. The events of a task, and its failure, do not.
     `null` removes one. `env`, `headers` and `timeouts` are changed by name in the same way, so a client needs no value that it was
     not shown: `{"env":{"API_KEY":"new","OLD":null}}`. A value may name a variable, as in the file: `"${API_KEY}"`.
   - `{"enabled":false}` turns a server off: it closes, and its tools go. `{"enabled":null}` turns it on.
+    Either takes `disabled`, `isActive` and `active` out of the entry: other programs' words for the same.
   - `version` is that of the `mcp` line that the client goes by, `null` when there was no file. If the file has another one by
     now, nothing is saved, and the `error` says so: send `reload_mcp`, and show the servers again. Without a `version` the change
     is made to the file as it is.
