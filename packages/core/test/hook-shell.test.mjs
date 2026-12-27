@@ -123,26 +123,19 @@ describe("the shell of a hook's string command", () => {
     test("what a hook decided before that holds", async () => {
       const says = (o) => script(`console.log(JSON.stringify(${JSON.stringify(o)}))`);
       const specific = (o) => says({ hookSpecificOutput: o });
-      const refusals = [
-        [json, { block: "no" }],
-        [says({ continue: false, stopReason: "halt" }), { stop: "halt" }],
-      ];
       const others = [
+        [says({ continue: false, stopReason: "halt" }), { stop: "halt" }],
         [specific({ permissionDecision: "ask", permissionDecisionReason: "sure?" }), { ask: "sure?" }],
         [specific({ updatedInput: { command: "ls" } }), { input: { command: "ls" } }],
       ];
+      for (const end of ["x=$(pure_nope); exit 0", "echo 'pure-hook: line 1: x: unbound variable' >&2"])
+        for (const [command, answer] of [[json, { block: "no" }], ...others])
+          assert.deepEqual(await run(`${command}; ${end}`), answer, `${command}; ${end}`);
       // Where bash ended with a failure, a check behind it may not have run: only a refusal holds.
-      const failed = ["exit $LASTEXITCODE", "x=$(echo $data)", "pure_nope"];
-      const ended = ["x=$(pure_nope); exit 0", "echo 'pure-hook: line 1: x: unbound variable' >&2"];
-      const ok = [
-        ...ended.flatMap((end) => [...refusals, ...others].map((a) => [end, a])),
-        ...failed.flatMap((end) => refusals.map((a) => [end, a])),
-      ];
-      for (const [end, [command, answer]] of ok) assert.deepEqual(await run(`${command}; ${end}`), answer, `${command}; ${end}`);
-      for (const end of failed)
+      for (const end of ["exit $LASTEXITCODE", "x=$(echo $data)", "pure_nope"]) {
+        assert.deepEqual(await run(`${json}; ${end}`), { block: "no" }, end);
         for (const [command] of others) await assert.rejects(run(`${command}; ${end}`), /^Error: bash has no /, `${command}; ${end}`);
-      const both = says({ continue: false, stopReason: "halt", hookSpecificOutput: { updatedInput: { command: "ls" } } });
-      assert.deepEqual(await run(`${both}; pure_nope`), { stop: "halt" });
+      }
       for (const nothing of ["{", "text", '{"hookSpecificOutput": {"additionalContext": "x"}}'])
         await assert.rejects(run(`echo '${nothing}'; exit $LASTEXITCODE`), /no value for \$LASTEXITCODE/, nothing);
     });

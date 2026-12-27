@@ -255,11 +255,7 @@ export function commandHook(spec: CommandHookSpec): Hook["run"] {
     if (variable === undefined && (command === undefined || (code !== 0 && code !== NOT_FOUND))) return answer();
     // What it did decide holds. When bash ended there, a check behind it may not have run: then only a refusal does.
     const said = decision(input.event, stdout);
-    if (said && code === 0) return said;
-    if (said?.block !== undefined || said?.stop !== undefined) {
-      const { input: _input, ask: _ask, ...refusal } = said;
-      return refusal;
-    }
+    if (said && (code === 0 || said.block !== undefined)) return said;
     throw new Error(variable !== undefined ? unsetProblem(variable) : missingProblem(command!));
   };
 }

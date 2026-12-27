@@ -82,7 +82,7 @@ does not pass as an empty one. The message has the name:
 - A command that bash does not find by its name, also when the hook ends with 0. A command with `||` anywhere, as in
   `jq . x.json || true`, and one that is called by a path fail only by the exit code.
 
-What the hook refused before that holds; a question or a changed input does only when it ended with 0. A hook that writes more than
+What the hook refused before that holds; a question, a changed input or `continue: false` does only when it ended with 0. A hook that writes more than
 1 MB to stderr fails too, as what bash said is not kept then. `"shell": "bash"` goes on in all these cases: a hook
 that names its shell runs without this and without the check at the start. Files that the command sources (`. ./lib.sh`) are held
 to the first too; scripts and programs that it starts are not. A failure that ends only a part of a pipe or a `$(...)` is not seen
