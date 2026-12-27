@@ -11,7 +11,7 @@ const fetch = (id) => ({ type: "approval_request", id, name: "mcp__web__fetch", 
 const yes = (id) => ({ type: "approve", id, allow: true });
 
 /** Approvals with these calls waiting; `sent` has the answers. */
-function setup(requests = [], { mode = "ask", bash = true } = {}) {
+function setup(requests = [], { mode = "ask", bash = true, onlyReads = (command) => command === "ls" } = {}) {
   const sent = [];
   const modes = [];
   const a = new Approvals(
@@ -19,6 +19,7 @@ function setup(requests = [], { mode = "ask", bash = true } = {}) {
     bash,
     mode,
     (m) => modes.push(m),
+    () => onlyReads,
   );
   for (const r of requests) a.ask(r);
   return { a, sent, modes };
@@ -39,7 +40,62 @@ describe("approvals", () => {
     assert.deepEqual(after("accept-edits"), [[yes("w")], ["s", "p"]]);
     assert.deepEqual(after("auto"), [[yes("s"), yes("w")], ["p"]]);
     const deny = (id) => ({ type: "approve", id, allow: false, reason: "plan mode: propose the change instead" });
-    assert.deepEqual(after("plan"), [[deny("s"), deny("w"), deny("p")], []]);
+    assert.deepEqual(after("plan"), [[yes("s"), deny("w"), deny("p")], []]);
+  });
+
+  test("plan mode runs a command that only reads; not another, one that a hook asks about, or another tool's", () => {
+    const { a } = setup([], { mode: "plan" });
+    assert.equal(gate(a, shell("1", "ls")), true);
+    assert.match(
+      gate(a, shell("2", "npm test")).deny,
+      /^plan mode: propose the change instead \(the only commands that run are those known to just read/,
+    );
+    assert.equal(typeof gate(a, shell("3", "ls", { reason: "a hook" })), "object");
+    assert.equal(typeof gate(a, { ...fetch("4"), input: { command: "ls" } }), "object");
+    const none = new Approvals(() => {}, true, "plan");
+    assert.equal(typeof gate(none, shell("5", "ls")), "object", "no command at all without the check");
+    assert.match(a.task("go")[1].text, /except those that only read files/);
+    assert.match(none.task("go")[1].text, /Edits and commands are denied/, "and the model is told so");
+    assert.equal(setup().a.task("go"), "go");
+  });
+
+  test("plan mode goes by the check as it is at each call and task: a hook that comes later counts", () => {
+    let check = (command) => command === "ls";
+    const a = new Approvals(
+      () => {},
+      true,
+      "plan",
+      undefined,
+      () => check,
+    );
+    assert.equal(gate(a, shell("1", "ls")), true);
+    check = undefined;
+    assert.equal(typeof gate(a, shell("2", "ls")), "object");
+    assert.match(a.task("go")[1].text, /Edits and commands are denied/);
+  });
+
+  test("a worker's command does not run unasked in plan mode, also one that waited when the mode came", () => {
+    const { a, sent } = setup();
+    const { name, input, permission } = shell("1", "ls");
+    const ls = (id) => a.gate(permission, { id, name, input }, undefined, "w1");
+    assert.equal(ls("1"), "ask");
+    a.ask(shell("1", "ls"));
+    a.mode = "plan";
+    a.settle();
+    assert.deepEqual(
+      sent.map(({ id, allow }) => [id, allow]),
+      [["1", false]],
+    );
+    assert.equal(typeof ls("2"), "object");
+    assert.equal(gate(a, shell("3", "ls")), true, "the agent's own does");
+  });
+
+  test("in plan mode a tool that may ask does, while a command that only reads runs", () => {
+    const { a } = setup([], { mode: "plan" });
+    const { name, input, permission } = fetch("1");
+    assert.equal(a.gate(permission, { id: "1", name, input }, undefined, undefined, true), "ask");
+    assert.equal(gate(a, shell("2", "ls")), true);
+    assert.equal(typeof gate(a, shell("3", "rm x")), "object");
   });
 
   test("the tools of a server that was closed or changed: no lasting yes counts for them, and their waiting calls are refused", () => {

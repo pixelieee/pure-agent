@@ -33,10 +33,12 @@ function die(msg) {
 
 // On Windows npm is a .cmd that needs a shell: run its CLI with this node instead.
 const npmCli = process.env.npm_execpath ?? path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+/** What `npm pack --json` may print: it lists every file, which is more than node's own limit of 1 MB. */
+const MAX_OUTPUT = 1 << 26;
 const npm = (args, cwd) =>
   process.platform === "win32"
-    ? execFileSync(process.execPath, [npmCli, ...args], { cwd, encoding: "utf8" })
-    : execFileSync("npm", args, { cwd, encoding: "utf8" });
+    ? execFileSync(process.execPath, [npmCli, ...args], { cwd, encoding: "utf8", maxBuffer: MAX_OUTPUT })
+    : execFileSync("npm", args, { cwd, encoding: "utf8", maxBuffer: MAX_OUTPUT });
 
 /** Unpack an npm tarball (gzip, ustar, pax paths) into `into`, without its leading `package/`. */
 function untgz(file, into) {

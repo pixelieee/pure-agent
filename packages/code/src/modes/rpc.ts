@@ -21,7 +21,6 @@ import { emit, type ModeContext, needsSetup, noProvider } from "./context.js";
 import { readAhead, readLines } from "../common/json-lines.js";
 import { jsonOutput, reportNotSaved } from "./json.js";
 import { LateMessages } from "./late-messages.js";
-import { taskIn } from "./permission-mode.js";
 import { contentOf } from "./rpc-content.js";
 import { reportMcp } from "./rpc-mcp-state.js";
 import type { RpcMessage } from "./rpc-message.js";
@@ -128,7 +127,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       return true;
     }
     if (inputClosed) return false;
-    begin(taskIn(approvals.mode, message));
+    begin(approvals.task(message));
     return true;
   };
   const late = new LateMessages(give);
@@ -179,7 +178,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       const by = ctx.opt.worker && (msg.by === "user" || msg.by === "lead") ? { by: msg.by } : {};
       if (current) current.send({ type: "steer", content, ...by });
       else if (msg.type === "prompt" && needsSetup(ctx)) error(noProvider(ctx)!);
-      else if (msg.type === "prompt") begin(taskIn(approvals.mode, content));
+      else if (msg.type === "prompt") begin(approvals.task(content));
       else error("nothing is running");
     } else if (msg.type === "approve") {
       if (typeof msg.id !== "string") error('approve needs a string "id"');

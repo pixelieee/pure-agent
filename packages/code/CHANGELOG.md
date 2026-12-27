@@ -33,6 +33,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   meanwhile is not overwritten.
 - `/mcp reload`, and `reload_mcp` over `--rpc`, read the declarations of the MCP servers again: new servers start, and those that
   are gone, turned off or changed close. A project's server that was edited can now be approved without starting pure again.
+- On macOS and Linux `plan` mode runs bash commands that surely only read files in the working directory, such as `ls`, `grep`
+  and `find`, so that a plan can be made from what is there.
 - The menu that opens at `/` offers your skills as `/skill:<name>`, and a misspelt skill name gets a suggestion.
 - `--rpc` clients can have a recording written down: `transcribe` sends it to the provider and the speech model that the
   client names, with the provider's own key and address, and replies with the words.

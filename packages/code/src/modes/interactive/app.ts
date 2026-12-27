@@ -68,7 +68,6 @@ import type { ProviderSetup } from "../../config/configure-provider.js";
 import { envHelp } from "../../config/credentials.js";
 import { thinkingView } from "../../config/settings.js";
 import { Approvals } from "../approvals.js";
-import { taskIn } from "../permission-mode.js";
 import { BtwPanel, type SideAnswer } from "./btw-panel.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
 import { type FormHost, ProviderForm, type ProviderChoice } from "./provider-form.js";
@@ -145,6 +144,8 @@ export interface InteractiveOptions {
   shell?: string;
   /** It is surely bash (see isBash), so an "always" can take commands apart. */
   bash: boolean;
+  /** The check of the commands that plan mode runs, as things are now (see Approvals). */
+  onlyReads?: () => ((command: string) => boolean) | undefined;
   /** The start card, drawn live (and again on resize) until the first output commits it. */
   header?: (columns: number, rows: number) => string[];
   /** How thinking shows, from the config (PURE_THINKING wins). */
@@ -283,7 +284,7 @@ export class Interactive {
   ) {
     const env = opts.env ?? process.env;
     const platform = opts.platform ?? process.platform;
-    this.approvals = new Approvals((answer) => this.run?.run.send(answer), opts.bash, "ask", opts.onMode);
+    this.approvals = new Approvals((answer) => this.run?.run.send(answer), opts.bash, "ask", opts.onMode, opts.onlyReads);
     this.settle = opts.settle ?? 500;
     this.modes = MODES.filter((m) => m !== "yolo" || opts.yolo);
     this.mode = opts.mode ?? "ask";
@@ -429,7 +430,7 @@ export class Interactive {
     }
     let run: Run;
     try {
-      run = this.host.start(taskIn(this.mode, text));
+      run = this.host.start(this.approvals.task(text));
     } catch (err) {
       return this.transcript.error(this.host.describeError(err));
     }
