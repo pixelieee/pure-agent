@@ -470,7 +470,7 @@ once there is one, the answer of the task that got it. Of a text over 4,000 char
 
 ## Repeat guard
 
-When a tool returns the same result for the same input several times in a row (3, 5, 8 and 12 times by
+When a tool returns the same result for the same input (a `shell` call's `description` aside) several times in a row (3, 5, 8 and 12 times by
 default), the model gets a `hook` notice after the result. The 13th repeat stops the task. `"repeatGuard":
 false` in the settings turns it off ([Configuration](configuration.md)).
 

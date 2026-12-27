@@ -55,13 +55,15 @@ const stepsOf = (input: unknown): Partial<Input["steps"][number]>[] | undefined 
   return Array.isArray(steps) ? steps : undefined;
 };
 
-/** Whether the last list in the conversation has steps left: the user still sees it, also after an interrupt or a restart. */
+/** Whether the last list in the conversation that was taken has steps left: the user still sees it, also after an interrupt or a restart. */
 function hasOpenList(log: readonly LogEvent[]): boolean {
+  const refused = new Set<string>(); // the calls after the place where this looks: their ids can come again before it
   for (let i = log.length - 1; i >= 0; i--) {
     const e = log[i]!;
+    if (e.type === "tool_result" && e.name === CHECKLIST) e.isError ? refused.add(e.id) : refused.delete(e.id);
     if (e.type !== "model_response") continue;
     for (const b of e.message.content) {
-      const steps = b.type === "tool_use" && b.name === CHECKLIST ? stepsOf(b.input) : undefined;
+      const steps = b.type === "tool_use" && b.name === CHECKLIST && !refused.has(b.id) ? stepsOf(b.input) : undefined;
       if (steps) return steps.some((s) => s?.status !== "done");
     }
   }

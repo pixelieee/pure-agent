@@ -60,6 +60,26 @@ test("an open list from before is known after another message, also to a new pro
   assert.match(after("done")[3], /sees no steps of this task yet/);
 });
 
+test("a list that was refused does not count as open", () => {
+  const list = (id, ...status) => ({ type: "model_response", message: { role: "assistant", content: [toolUse(id, "checklist", steps(...status))] } });
+  const result = (id, isError) => ({ type: "tool_result", id, name: "checklist", isError });
+  const first = (log) =>
+    checklistReminder(() => log)
+      .find((h) => h.event === "UserPromptSubmit")
+      .run({ event: "UserPromptSubmit", agent: "agent" })?.context;
+  assert.match(first([list("a", "active"), result("a", true)]), BEGIN);
+  assert.equal(first([list("a", "active"), result("a", false), list("b", "done"), result("b", true)]), undefined);
+});
+
+test("a sub-agent's calls bring no reminder", () => {
+  const hooks = checklistReminder(() => []);
+  const call = { name: "look", input: {} };
+  const said = Array.from({ length: 14 }, () =>
+    hooks.find((h) => h.event === "PostToolUse").run({ event: "PostToolUse", agent: "agent/explore#1", call }),
+  );
+  assert.deepEqual(said.filter(Boolean), []);
+});
+
 test("a list that is kept is not asked about; one that is not, after twelve calls; none once all is done", async () => {
   assert.deepEqual(await reminded([steps("active", "pending"), ...looks(8), steps("done", "active"), ...looks(8)]), []);
   const old = await reminded([steps("active", "pending"), ...looks(20)]);

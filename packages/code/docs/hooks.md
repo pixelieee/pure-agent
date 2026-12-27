@@ -123,7 +123,7 @@ A command reads one JSON object on stdin: `hook_event_name`, `cwd`, `session_id`
 `tool_use_id`, `tool_response` or `error` (and `refused`), `stop_hook_active`, `last_assistant_message`, `source`, `reason`,
 `trigger` and `custom_instructions` (`PreCompact`), `compact_summary` (`PostCompact`).
 `tool_use_id` may stand in a file's name; for a call of a sub-agent it is like `#2#call_1_0`.
-Tool names and input keys are pure's: `shell` with `command`, `edit` with `path` and `edits` (each with `old_text`, `new_text`
+Tool names and input keys are pure's: `shell` with `command` (and optionally `description`, the model's words on what it is for), `edit` with `path` and `edits` (each with `old_text`, `new_text`
 and optionally `replace_all`).
 
 It answers with its exit code and output:
