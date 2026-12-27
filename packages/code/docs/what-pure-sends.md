@@ -359,6 +359,10 @@ a last message that came before an error is there as well, and the files that it
 `With write and edit it had changed "a.ts", "b.ts"; still running then: a write of "c.ts"; a command may have changed
 others.` File names and errors are strings in quotes, of at most 200 and 2,000 characters; at most 50 files are named.
 `It did not read your last message.` is added when so, or `the user's last message to it` for one from `/swarm tell` or `steer_worker`.
+When nothing came from a busy worker for 5 minutes, and it does not wait for your answer, the lead gets, once until the worker's
+next sign: `Nothing has come from worker <name> for 5 minutes. Its shell call still runs: "<command>". If that can be right, end your
+turn and wait on; if not, stop it.` The command is a string in quotes, of at most 500 characters. It goes to the lead's provider,
+which can be another one than the worker's.
 What the user wrote to the worker stands before its last message, after `While it worked, the user told it (for
 the task as a whole, this counts as said to you):`, inside `<user-message>`.
 A message that comes as the worker finishes is its next task. The report then says `It has not read the user's last message to

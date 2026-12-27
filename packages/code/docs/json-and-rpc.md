@@ -307,7 +307,8 @@ same `req`. The events of a task, and its failure, do not.
 
   `state` is `working`, `done`, `stopped` or `failed`. `began` and `ended` are the times of its last task in ms since 1970
   (`began` is 0 for a worker that an older version kept); there is no `ended`
-  while it works, but `doing`, the tool it called last. `title` is there when the lead gave one. `open_worker` answers
+  while it works, but `doing`, the tool that runs, with its command or file as `detail`, and `since`, when that began. While its
+  model writes there are no `doing` and `detail`. `title` is there when the lead gave one. `open_worker` answers
   `{"type":"worker_opened","name","events":[...]}` with events as `open` has them. Their `id`s are the worker's own, without the
   prefix that they have while it works. For a worker at work they go to its last whole step; the rest came as live events.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one

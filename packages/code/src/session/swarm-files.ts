@@ -6,6 +6,7 @@ import type { LogEvent, Usage } from "@pure-agent/core";
 import { safe } from "../common/terminal-text.js";
 import { readLog } from "./saved-log.js";
 import { finished, type PastWorkers, taskCount } from "./swarm-earlier.js";
+import type { Doing } from "./worker-activity.js";
 
 /** What a worker may be called. */
 export const WORKER_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -17,7 +18,7 @@ const MAX_LABEL = 80;
 export const label = (s: string): string => [...safe(s).replace(/\s+/g, " ").trim()].slice(0, MAX_LABEL).join("");
 
 /** A worker as /swarm lists it. */
-export interface WorkerInfo {
+export interface WorkerInfo extends Partial<Doing> {
   name: string;
   role: string;
   /** A few words of the lead on what it does. */
@@ -27,15 +28,14 @@ export interface WorkerInfo {
   began: number;
   /** When that task ended; unset while it works. */
   ended?: number;
-  /** While it works: the last tool it called. */
-  doing?: string;
+
   tasks: number;
   turns: number;
   usage: Usage;
 }
 
-/** One that is kept beside its log. */
-export interface Saved extends Omit<WorkerInfo, "doing"> {
+/** One that is kept beside its log: without what it does now, which only a worker at work has. */
+export interface Saved extends Omit<WorkerInfo, keyof Doing> {
   /** The file of its role; undefined for a built-in one. Another agent can get the role's name. */
   roleFile?: string;
   /** The last of its tasks whose report is in the lead's saved log. */

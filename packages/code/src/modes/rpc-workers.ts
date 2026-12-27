@@ -6,6 +6,7 @@ import type { Swarm } from "../session/swarm.js";
 import { WorkerFiles, type WorkerInfo } from "../session/swarm-files.js";
 import { pastWorkers, swarmFolder } from "../session/swarm-mode.js";
 import type { ModeContext } from "./context.js";
+import { summarizeInput } from "./render.js";
 import { required, type RpcRequest } from "./rpc-message.js";
 
 function swarmOf({ session }: ModeContext): Swarm {
@@ -13,8 +14,11 @@ function swarmOf({ session }: ModeContext): Swarm {
   return session.swarm;
 }
 
+/** A worker as the client sees it: of a call's input, one line. */
+const row = ({ input, ...w }: WorkerInfo) => ({ ...w, ...(input === undefined ? {} : { detail: summarizeInput(input) }) });
+
 /** A worker as it is now. */
-const workerLine = (swarm: Swarm, name: string) => ({ type: "worker", ...swarm.list().find((w) => w.name === name)! });
+const workerLine = (swarm: Swarm, name: string) => ({ type: "worker", ...row(swarm.list().find((w) => w.name === name)!) });
 
 /** The conversation's workers and their files; those of an earlier swarm are there while swarm mode is off too. */
 function kept({ session }: ModeContext): { workers: WorkerInfo[]; files?: WorkerFiles } {
@@ -27,7 +31,7 @@ function kept({ session }: ModeContext): { workers: WorkerInfo[]; files?: Worker
 }
 
 export const WORKER_REQUESTS: Record<string, RpcRequest> = {
-  workers: { run: (ctx) => ({ type: "workers", workers: kept(ctx).workers }) },
+  workers: { run: (ctx) => ({ type: "workers", workers: kept(ctx).workers.map(row) }) },
 
   // What the worker saved: while it works, up to its last whole step.
   open_worker: {
