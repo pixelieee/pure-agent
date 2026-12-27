@@ -55,6 +55,7 @@ describe("tui files", () => {
     try {
       assert.deepEqual((await repoFiles(root)).sort(), EXPECTED);
       assert.equal((await repoFiles(root, { max: 3 })).length, 3);
+      assert.deepEqual(await repoFiles(root, { maxMs: 0 }), [], "the time is over before the first directory");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

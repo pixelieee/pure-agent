@@ -61,8 +61,8 @@ flags and variables that change it.
 
 Type `@` and a part of a path. A menu lists matching files: inside a git work tree, every file git would
 track (tracked and untracked, minus ignored files); elsewhere, a walk that skips `.git`, `node_modules`
-and what the root `.gitignore` names. Tab or Enter inserts the path as `@path` (quoted when it contains
-spaces).
+and what the root `.gitignore` names, and ends after 10 seconds. Tab or Enter inserts the path as `@path`
+(quoted when it contains spaces).
 
 The mention is text. pure does not attach the file; the model reads it with its `read` tool.
 

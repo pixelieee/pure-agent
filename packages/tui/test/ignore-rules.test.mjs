@@ -26,7 +26,15 @@ test("a rule with many stars takes no longer than another", () => {
   assert.deepEqual(out(`${"**/".repeat(20)}b\n`, [`${"a/".repeat(60)}c`]), []);
 });
 
-test("the rules over 100,000 characters are left out, but none in part", () => {
-  const rules = `first\n${"#".repeat(99_990)}\nsecond\n`;
-  assert.deepEqual(out(rules, ["first", "second", "sec"]), ["first"]);
+test("an emoji, or another character of two UTF-16 units, is one character", () => {
+  assert.deepEqual(out("🙂.txt\nd🙂/\n𠮷.txt\n", ["🙂.txt", "a/𠮷.txt", "d🙂/", "🙃.txt"]), ["🙂.txt", "a/𠮷.txt", "d🙂/"]);
+  assert.deepEqual(out("a?\n", ["a🙂", "a", "ab"]), ["a🙂", "ab"]);
+});
+
+test("a rule over 1,000 characters is left out, and so are the rules after 20,000 in all", () => {
+  const long = "x".repeat(1_000);
+  assert.deepEqual(out(`${long}\n${long}y\nafter\n`, [long, `${long}y`, "after"]), [long, "after"]);
+  const comments = `#${"#".repeat(30_000)}\n`;
+  const rules = `first\n${comments}${`${long}\n`.repeat(19)}second\n${long}\nthird\n`;
+  assert.deepEqual(out(rules, ["first", "second", "third"]), ["first", "second"]);
 });

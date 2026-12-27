@@ -3,21 +3,25 @@
 // there are. The globs of the search tools (glob-match.ts in @pure-agent/core) are matched the same way, but know lists,
 // braces and ignored case, and this package imports none of ours.
 
-/** As much of a .gitignore is read, in characters: the time for each path grows with it. */
-const MAX_TEXT = 100_000;
+/** A longer rule is left out, in characters: no name needs one, and the time for each path grows with it. */
+const MAX_RULE = 1_000;
+/** The rules that go beyond this many characters together are left out. Comments do not count. */
+const MAX_RULES = 20_000;
 
-/** A part of a rule. `folders` is `**` with a slash after it: whole folders, or none. A `star` is `*`, or `**` when it is `deep`. */
+/** A part of a rule. `one` is `?`, for one whole character, also an emoji. `folders` is `**` with a slash after it: whole folders, or none. A `star` is `*`, or `**` when it is `deep`. */
 type Part = { type: "char"; char: string } | { type: "one" } | { type: "star"; deep: boolean } | { type: "folders" };
 
 function partsOf(rule: string): Part[] {
   const parts: Part[] = [];
-  for (let i = 0; i < rule.length; i++) {
-    const char = rule[i]!;
-    if (rule.startsWith("**/", i)) {
+  const chars = [...rule]; // whole characters, as the path is read
+  for (let i = 0; i < chars.length; i++) {
+    const char = chars[i]!;
+    const stars = char === "*" && chars[i + 1] === "*";
+    if (stars && chars[i + 2] === "/") {
       // The folders themselves are a deep star and a slash, which `folders` can leave out.
       parts.push({ type: "folders" }, { type: "star", deep: true }, { type: "char", char: "/" });
       i += 2;
-    } else if (rule.startsWith("**", i)) {
+    } else if (stars) {
       parts.push({ type: "star", deep: true });
       i++;
     } else if (char === "*") parts.push({ type: "star", deep: false });
@@ -61,13 +65,14 @@ function matches(parts: Part[], path: string): boolean {
   return reached[parts.length] === 1;
 }
 
-/** A matcher for the common .gitignore forms: globs, `**`, a leading or inner `/`, a trailing `/`, `!`. What is over MAX_TEXT is left out. */
+/** A matcher for the common .gitignore forms: globs, `**`, a leading or inner `/`, a trailing `/`, `!`. Very long rules are left out. */
 export function gitignore(text: string): (path: string, dir: boolean) => boolean {
-  const read = text.length > MAX_TEXT ? text.slice(0, text.lastIndexOf("\n", MAX_TEXT) + 1) : text;
-  const rules = read
+  let length = 0;
+  const rules = text
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#"))
+    .filter((l) => l && !l.startsWith("#") && l.length <= MAX_RULE)
+    .filter((l) => (length += l.length) <= MAX_RULES)
     .map((line) => {
       let p = line;
       const negate = p.startsWith("!");
