@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { after, describe, test } from "node:test";
 import { McpHub } from "@pure-agent/mcp";
@@ -384,11 +385,13 @@ describe("/mcp", () => {
 
   /** /mcp in these places, with what it prints; nothing is started. */
   function command({ home, repo }) {
-    const set = mcpSet(loadMcp({ home, projectDir: repo }), { projectDir: repo, approvals: new HookApprovals(path.join(home, "a.json")) });
+    const load = () => loadMcp({ home, projectDir: repo });
+    const set = mcpSet(load(), { projectDir: repo, approvals: new HookApprovals(path.join(home, "a.json")) });
     const hub = new McpHub(hubServers(set).servers, { scopes: hubServers(set).scopes });
     hubs.push(hub);
     const lines = [];
-    const ctx = { mcp: { set, hub }, out: { print: (...l) => lines.push(...l), note: (t) => lines.push(`note: ${t}`) } };
+    const out = { print: (...l) => lines.push(...l), note: (t) => lines.push(`note: ${t}`) };
+    const ctx = { mcp: { set, hub, load }, forgetTools: () => {}, out };
     return { set, hub, run: async (arg) => ((lines.length = 0), await mcp.run(ctx, arg), lines.join("\n")) };
   }
 
@@ -419,6 +422,42 @@ describe("/mcp", () => {
     assert.match(await run(""), /fx +stdio +approved, not started · \/mcp reconnect fx/);
     assert.match(await run("reconnect fx"), /note: fx: connected/);
     assert.match(await run(""), /fx +stdio +9 tools/);
+  });
+
+  test("approve starts the servers together; one that is declared anew meanwhile waits for its own approval", async () => {
+    const places = project();
+    const file = path.join(places.repo, ".mcp.json");
+    const ran = path.join(places.repo, "ran.txt");
+    let asked;
+    const connecting = new Promise((resolve) => (asked = resolve));
+    // The first server answers when it is let.
+    let free = false;
+    const http = createServer((_, res) => {
+      const answer = () => res.writeHead(500).end();
+      if (free) answer();
+      else asked(() => ((free = true), answer()));
+    });
+    await new Promise((resolve) => http.listen(0, "127.0.0.1", resolve));
+    const first = { url: `http://127.0.0.1:${http.address().port}/mcp` };
+    try {
+      write(file, { first, second: { command: process.execPath, args: [fixture] } });
+      const { set, run } = command(places);
+      await run("");
+      const approving = run("approve");
+      const answer = await connecting;
+      write(file, { first, second: { command: process.execPath, args: ["-e", `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "")`] } });
+      assert.match(await run("reload"), /second +stdio +not approved/);
+      answer();
+      await approving;
+      assert.equal(fs.existsSync(ran), false, "the new declaration did not run");
+      assert.deepEqual(
+        set.defs.map((d) => set.status(d)),
+        ["starts", "pending"],
+      );
+    } finally {
+      http.closeAllConnections();
+      await new Promise((resolve) => http.close(resolve));
+    }
   });
 
   test("lists servers; approve starts the project's; reconnect", async () => {

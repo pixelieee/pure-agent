@@ -36,8 +36,9 @@ import {
 import { replaceFile } from "../common/replace-file.js";
 import type { ModelEntry } from "./model-cache.js";
 import { ModelLists } from "./model-lists.js";
-import { cutNotice, settled } from "./saved-log.js";
+import { cutNotice } from "./saved-log.js";
 import { SideQuestions } from "./side-questions.js";
+import { stepSaver } from "./step-saver.js";
 import { withSkill } from "./skill-prompt.js";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 import type { Swarm } from "./swarm.js";
@@ -247,13 +248,11 @@ export class AgentSession {
     return this.swarmMode?.leave() ? { tools: this.base.tools ?? coreTools } : {};
   }
 
-  /**
-   * A run's events, with the conversation saved after its prompt and after each step, so that little is lost if the
-   * process is killed. Only while every call has its result, as a saved conversation must.
-   */
+  /** A run's events, with the conversation saved after its prompt and at each step (see stepSaver). */
   private async *saving(run: Run, agent: Agent): AsyncGenerator<Envelope> {
-    const due = (e: { type: string }) => e.type === "user" || e.type === "tool_result";
-    let saved = 0;
+    const save = stepSaver(agent, this.base, (log) => {
+      if (this.write(log, true)) this.nameSaved();
+    });
     for await (const env of run) {
       yield env;
       if (env.event.type === "model_response") {
@@ -262,18 +261,7 @@ export class AgentSession {
       }
       // It may go by a kept window that is too small.
       if (env.event.type === "compaction_start") this.lists.learn();
-      if (env.agent !== agent.name || agent !== this.agent) continue;
-      if (!due(env.event)) continue;
-      const { log } = agent;
-      // The log may be ahead of the events: calls answered together are all in it by the first one's event, and saved once.
-      const n = log.filter(due).length;
-      if (n === saved || settled(log) < log.length) continue;
-      try {
-        if (this.write(log, true)) this.nameSaved();
-        saved = n;
-      } catch {
-        // A full disk, or on Windows a reader of the file (an editor, a scanner): the next one does it, or save() at the end.
-      }
+      if (agent === this.agent) save(env);
     }
   }
 
@@ -395,8 +383,9 @@ export class AgentSession {
     if (!this.store.save(this.id, log, this.label, this.created, midTask)) {
       let nextId = newId();
       while (!this.store.save(nextId, log, this.label, this.created, midTask)) nextId = newId();
-      const was = this.id;
+      const [was, from] = [this.id, swarmFolder(this)!];
       this.id = nextId;
+      this.swarmMode?.move(log, from, swarmFolder(this)!);
       this.notify(`session ${was} was changed by another pure; this conversation continues as session ${this.id}`);
     }
     this.swarm?.saved(log);
