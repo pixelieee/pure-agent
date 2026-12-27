@@ -7,7 +7,7 @@ import { bashCommand } from "./bash-command.js";
 import type { Hook, HookInput, HookResult } from "./hooks.js";
 import { startOf } from "./cut.js";
 import { defaultHookShell, hookProblem, maybeUnreadable } from "./hook-shell.js";
-import { findShell } from "./local.js";
+import { findShell } from "./find-shell.js";
 import { killTree, running, track } from "./process-tree.js";
 import { pathOnlyEnv, resolveProgram } from "./programs.js";
 
@@ -170,7 +170,7 @@ function runCommand(
       windowsHide: true,
     });
     const pid = child.pid;
-    if (pid !== undefined) track(pid);
+    if (pid !== undefined) track(pid, typeof args === "string" ? program : undefined);
     let stdout = "";
     let stderr = "";
     // Decode as a stream: a multi-byte character can be split across two chunks (#116).
@@ -193,17 +193,18 @@ function runCommand(
       if (err) reject(err);
       else resolve({ code, stdout, stderr });
     };
+    let stopping = false;
     const onAbort = () => {
+      stopping = true;
+      const stopped = () => finish(new Error("stopped"));
       // Only while it runs: once it has exited, its pid may be another process's.
-      if (pid !== undefined && running.has(pid)) killTree(pid, () => child.kill("SIGKILL"));
-      finish(new Error("stopped"));
+      if (pid !== undefined && running.has(pid)) void killTree(pid, () => child.kill("SIGKILL")).then(stopped);
+      else stopped();
     };
-    // Tracked until it is gone, not until the abort: on Windows taskkill takes a moment, and is itself ended if this
-    // process exits meanwhile. The exit handler then kills the tree.
     child.on("exit", () => pid !== undefined && running.delete(pid));
     signal.addEventListener("abort", onAbort, { once: true });
     child.on("error", (err) => finish(new Error(`could not start: ${err.message}`)));
-    child.on("close", (code) => finish(null, code));
+    child.on("close", (code) => stopping || finish(null, code));
   });
 }
 

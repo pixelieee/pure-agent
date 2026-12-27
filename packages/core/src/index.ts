@@ -25,7 +25,8 @@ export {
 } from "./deferred.js";
 export { defaultHookShell, hookProblem } from "./hook-shell.js";
 export { HOOK_EVENTS, HOOK_LIMITS, type Hook, type HookEvent, type HookInput, type HookRecord, type HookResult } from "./hooks.js";
-export { findShell, LocalExecutor, type LocalExecutorOptions, type Shell } from "./local.js";
+export { findShell, type Shell } from "./find-shell.js";
+export { LocalExecutor, type LocalExecutorOptions } from "./local.js";
 export {
   agentsMd,
   renderInstructions,

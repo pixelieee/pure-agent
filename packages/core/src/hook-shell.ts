@@ -1,6 +1,6 @@
 // The shell that a hook's string command runs in when it names none, and the signs that such a command was written for
 // another one. Only Windows has a choice: bash where there is one, as for shell commands, and else Windows PowerShell.
-import { findShell } from "./local.js";
+import { findShell } from "./find-shell.js";
 
 /** The shell on Windows for a string command that names none; undefined elsewhere, where it is always sh. */
 export function defaultHookShell(): "bash" | "powershell" | undefined {

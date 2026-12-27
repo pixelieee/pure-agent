@@ -5,6 +5,7 @@ import { AnthropicProvider, DEFAULT_MODEL, type JSONSchema, type ModelEvent, typ
 import { outputCap, type CompactionRecord, type ContextUsage } from "./compaction.js";
 import { asideMessages } from "./aside.js";
 import { stopBackground } from "./background.js";
+import { killsDone } from "./process-tree.js";
 import { CallIds, nextCallTurn, UsedCallIds } from "./call-ids.js";
 import { Channel } from "./channel.js";
 import { Compactor, type CompactionRun, type InstructionSource } from "./compactor.js";
@@ -363,6 +364,7 @@ export class Agent {
       .catch(async (err: unknown) => {
         const { aborted } = ctrl.signal; // as it failed: an interrupt while the background stops changes nothing
         await stopBackground(rt);
+        await killsDone(); // as at any other end of a run
         // An interrupt is not a failure; anything else ends the run's part of the log, as done would. A replay
         // reproduces a log and adds nothing to it.
         if (!aborted && !this.replay) {
