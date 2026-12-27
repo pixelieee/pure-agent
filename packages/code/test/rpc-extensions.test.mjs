@@ -89,6 +89,9 @@ describe("--rpc memory", () => {
     const after = await c.ask({ type: "forget", ...one.added });
     assert.deepEqual(texts(after), [`${two.added.line}\n`, ""]);
     assert.match(await error({ type: "forget", ...one.added }), /has no such line/);
+    assert.deepEqual(after.removed, { ...one.added, at: 0 });
+    assert.deepEqual(texts(await c.ask({ type: "restore_memory", ...after.removed })), texts(two));
+    assert.match(await error({ type: "restore_memory", ...one.added }), /needs "at"/);
     await c.close();
   });
 

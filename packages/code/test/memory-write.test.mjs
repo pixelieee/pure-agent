@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { MEMORY_LIMIT, readMemory } from "../dist/config/memory.js";
-import { addToMemory, removeFromMemory } from "../dist/config/memory-write.js";
+import { addToMemory, removeFromMemory, restoreToMemory } from "../dist/config/memory-write.js";
 import { tmp } from "./cli-harness.mjs";
 
 const NOW = new Date(2026, 0, 5, 23, 59);
@@ -116,4 +116,22 @@ test("removeFromMemory(): the last line that is the same to the letter, or an er
   removeFromMemory(home, cwd, added);
   assert.equal(now(), "- 2026-01-05: xy\nx\n");
   assert.throws(() => removeFromMemory(home, cwd, added), /has no such line/);
+});
+
+test("restoreToMemory(): a line that was taken out stands where it was, as it was", () => {
+  const { home, cwd, file, now } = place();
+  for (const all of ["# mine\n\n- 2026-01-05: x\nby hand\n", "a\r\nb\r\nc\r\n", `${"long ".repeat(200)}\nb\n`]) {
+    for (const line of all.split(/\r?\n/).filter(Boolean)) {
+      fs.writeFileSync(file, all);
+      const removed = removeFromMemory(home, cwd, { level: "global", line });
+      assert.ok(!now().split(/\r?\n/).includes(line));
+      restoreToMemory(home, cwd, removed);
+      assert.equal(now(), all);
+    }
+  }
+  // The file has become shorter meanwhile, and lost its last line end.
+  fs.writeFileSync(file, "a");
+  restoreToMemory(home, cwd, { level: "global", line: "z", at: 9 });
+  assert.equal(now(), "a\nz\n");
+  assert.throws(() => restoreToMemory(home, cwd, { level: "global", line: "z\ny", at: 0 }), /one line/);
 });

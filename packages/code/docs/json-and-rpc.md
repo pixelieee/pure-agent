@@ -214,6 +214,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"accept_memory","id":3,"text":"The server is on 4001","level":"global"}` | `memory` | Yes |
 | `{"type":"drop_memory","id":3}` | `memory` | Yes |
 | `{"type":"forget","level":"project","line":"- 2026-12-27: The staging server is on port 4000"}` | `memory` | Yes |
+| `{"type":"restore_memory","level":"project","line":"- 2026-12-27: The staging server is on port 4000","at":3}` | `memory` | Yes |
 | `{"type":"skills","reload":true}` | `skills` | Yes |
 | `{"type":"enable_skill","name":"deploy","enabled":false}` | `skills` | Yes |
 | `{"type":"hooks"}` | `hooks` | Yes |
@@ -493,7 +494,10 @@ same `req`. The events of a task, and its failure, do not.
   reply is `memory`, with the line as it stands in the file: `"added":{"level","line"}`. Send only what the user typed or
   agreed to. It is an `error`, and nothing is saved, for all that `/remember` refuses.
 - **`forget`.** Take a line out again: the last one in the file of this `level` that is `line` to the letter, such as `added` gave it.
-  The reply is `memory`; when there is no such line any more, it is an `error`.
+  The reply is `memory` with `"removed":{"level","line","at"}`, where `at` is how many lines of the file stood before it; when there is
+  no such line any more, it is an `error`.
+- **`restore_memory`.** Undo a `forget`: send back what its `removed` gave, and the line stands where it was, as it was. The reply is
+  `memory`.
 - **`skills`.** The [skills](skills.md):
   `{"type":"skills","skills":[{"name","description","source","path","modelInvocable","userInvocable","enabled"}],"loadable":true,"problems":[]}`.
   With `"reload":true` they are looked for again first, as `/skills reload` does, and the model hears of changes before its

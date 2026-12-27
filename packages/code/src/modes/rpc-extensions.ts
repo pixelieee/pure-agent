@@ -4,7 +4,7 @@
 // was shown by its hash, and is refused when that has changed.
 import { enableHook, removeHook, saveHook } from "../config/hook-file.js";
 import { MEMORY_LIMIT } from "../config/memory.js";
-import type { MemoryLine } from "../config/memory-write.js";
+import type { MemoryLine, RemovedLine } from "../config/memory-write.js";
 import { pureHome } from "../config/paths.js";
 import { enableSkill } from "../config/skills.js";
 import { readUserInstructions, saveUserInstructions } from "../config/user-instructions.js";
@@ -28,13 +28,14 @@ async function instructionsOf({ session }: ModeContext) {
 }
 
 /** The `memory` line: both files as they are now, also when the model gets none. */
-const memoryOf = ({ memory }: ModeContext, added?: MemoryLine) => ({
+const memoryOf = ({ memory }: ModeContext, { added, removed }: { added?: MemoryLine; removed?: RemovedLine } = {}) => ({
   type: "memory",
   off: memory.off !== undefined,
   limit: MEMORY_LIMIT,
   files: memory.read().map(({ given, ...file }) => ({ ...file, given: Buffer.byteLength(given) })),
   suggestions: memory.suggestions(),
   ...(added ? { added } : {}),
+  ...(removed ? { removed } : {}),
 });
 
 /** The number of a suggestion. */
@@ -92,11 +93,19 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
 
   memory: { run: (ctx) => memoryOf(ctx) },
 
-  remember: { run: (ctx, msg) => memoryOf(ctx, ctx.memory.add(levelIn(msg), required(msg, "text"))) },
+  remember: { run: (ctx, msg) => memoryOf(ctx, { added: ctx.memory.add(levelIn(msg), required(msg, "text")) }) },
 
   forget: {
     run(ctx, msg) {
-      ctx.memory.remove({ level: levelIn(msg), line: required(msg, "line") });
+      return memoryOf(ctx, { removed: ctx.memory.remove({ level: levelIn(msg), line: required(msg, "line") }) });
+    },
+  },
+
+  restore_memory: {
+    run(ctx, msg) {
+      const { at } = msg;
+      if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0) throw new Error('restore_memory needs "at" as "removed" gave it');
+      ctx.memory.restore({ level: levelIn(msg), line: required(msg, "line"), at });
       return memoryOf(ctx);
     },
   },
@@ -104,7 +113,7 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
   accept_memory: {
     run(ctx, msg) {
       const change = { ...(msg.level === undefined ? {} : { level: levelIn(msg) }), text: optional(msg, "text") };
-      return memoryOf(ctx, ctx.memory.accept(idIn(msg), change));
+      return memoryOf(ctx, { added: ctx.memory.accept(idIn(msg), change) });
     },
   },
 
