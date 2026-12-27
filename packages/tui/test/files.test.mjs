@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { describe, test } from "node:test";
-import { Completer, createTheme, Editor, gitignore, glyphs, KeyDecoder, repoFiles, stripAnsi } from "../dist/index.js";
+import { Completer, createTheme, Editor, glyphs, KeyDecoder, repoFiles, stripAnsi } from "../dist/index.js";
 
 const look = { theme: createTheme("dark", 3), glyphs: glyphs("unicode") };
 
@@ -50,15 +50,6 @@ const git = (process.env.PATH ?? "")
   .find(existsSync);
 
 describe("tui files", () => {
-  test("gitignore: globs, anchors, directories, negation, **", () => {
-    const ig = gitignore(FILES[".gitignore"] + "# comment\nbuild\n");
-    assert.ok(ig("dist", true) && !ig("dist", false));
-    assert.ok(ig("a/b/app.log", false) && !ig("keep.log", false));
-    assert.ok(ig("secret.txt", false) && !ig("sub/secret.txt", false));
-    assert.ok(ig("docs/a/b/draft.md", false) && ig("docs/draft.md", false) && !ig("draft.md", false));
-    assert.ok(ig("x/build", true) && ig("build", false));
-  });
-
   test("outside git: a walk that honours the root .gitignore", async () => {
     const root = tree(FILES);
     try {

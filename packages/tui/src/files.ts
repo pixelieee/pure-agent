@@ -4,6 +4,11 @@
 import { execFile } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { gitignore } from "./ignore-rules.js";
+
+/** After this many ms of comparing names, others get their turn: keys are still read while a large directory is walked. */
+const BUSY_MS = 50;
 
 export interface RepoFilesOptions {
   /** The git program, as an absolute path. Without it the directory is walked, as outside a git work tree. */
@@ -33,10 +38,15 @@ async function walk(root: string, max: number): Promise<string[]> {
   const ignored = gitignore(await readFile(join(root, ".gitignore"), "utf8").catch(() => ""));
   const out: string[] = [];
   const queue = [""];
+  let since = performance.now();
   while (queue.length && out.length < max) {
     const dir = queue.shift()!;
     const entries = await readdir(join(root, dir), { withFileTypes: true }).catch(() => []);
     for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      if (performance.now() - since > BUSY_MS) {
+        await nextTurn();
+        since = performance.now();
+      }
       const path = dir ? `${dir}/${e.name}` : e.name;
       if (e.name === ".git" || e.name === "node_modules" || ignored(path, e.isDirectory())) continue;
       if (e.isDirectory()) queue.push(path);
@@ -44,35 +54,4 @@ async function walk(root: string, max: number): Promise<string[]> {
     }
   }
   return out;
-}
-
-/** A matcher for the common .gitignore forms: globs, `**`, a leading or inner `/`, a trailing `/`, `!`. */
-export function gitignore(text: string): (path: string, dir: boolean) => boolean {
-  const rules = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#"))
-    .map((line) => {
-      let p = line;
-      const negate = p.startsWith("!");
-      if (negate) p = p.slice(1);
-      const dirOnly = p.endsWith("/");
-      if (dirOnly) p = p.slice(0, -1);
-      const anchored = p.includes("/");
-      p = p.replace(/^\//, "");
-      const body = p
-        .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-        .replace(/\*\*\//g, "\0")
-        .replace(/\*\*/g, "\x01")
-        .replace(/\*/g, "[^/]*")
-        .replace(/\?/g, "[^/]")
-        .replace(/\0/g, "(?:.*/)?")
-        .replace(/\x01/g, ".*");
-      return { negate, dirOnly, re: new RegExp(`^${anchored ? "" : "(?:.*/)?"}${body}$`) };
-    });
-  return (path, dir) => {
-    let out = false;
-    for (const r of rules) if ((dir || !r.dirOnly) && r.re.test(path)) out = !r.negate;
-    return out;
-  };
 }
