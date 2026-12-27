@@ -182,6 +182,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"models"}` | `models` | Yes |
 | `{"type":"sessions"}` | `sessions` | Yes |
 | `{"type":"search","text":"json parser","cwds":["/home/me/project"],"limit":40}` | `search` | Yes |
+| `{"type":"usage","days":30}` | `usage` | Yes |
 | `{"type":"open","id":"3fa91c07"}` | `opened` | `busy` |
 | `{"type":"rename","title":"..."}` | `state` | Yes |
 | `{"type":"name"}` | `name` | Yes |
@@ -273,6 +274,31 @@ same `req`. The events of a task, and its failure, do not.
   - `line` is the text around the words, on one line; `marks` says where they are in it (start and end, in UTF-16 units).
   - Each log is read anew, up to 32 MiB from its start. `cut` is the number of conversations that go on after that.
   - A new `search` ends the one that still runs, which is answered with an `error`.
+- **`usage`.** The tokens that the saved conversations of all your projects used today and on the days before, `days` in all (1
+  to 366; 30 when left out). They are read from disk, and none is opened. Other messages are read meanwhile. Unlike `sessions` and
+  `search`, the reply names conversations of every project, with their directories and titles. It is:
+
+  ```json
+  {"type":"usage","days":[{"day":"2026-12-27","provider":"openai","model":"gpt-6.3-astra","input":18240,"output":911,"cacheRead":12800,"cacheWrite":0,"turns":4}],"tasks":[{"id":"3fa91c07","cwd":"/home/me/project","title":"add a retry","input":18240,"output":911,"cacheRead":12800,"cacheWrite":0}],"more":false,"cut":0}
+  ```
+
+  - `days` has one entry for each day, provider and model, the latest day first. A day goes by your time zone. `input` includes
+    `cacheRead` and `cacheWrite`, as in `stats`. `turns` counts the model turns of conversations and swarm workers; sub-agents and the
+    summaries of a compaction add tokens only, a sub-agent on the day it ended. After 5,000 entries, what is left of a day is
+    in one without `provider` and `model`.
+  - `tasks` has the conversations that used most in that time, at most 20, the largest first, each with its workers and
+    sub-agents. `more` says whether there are others.
+  - Conversations from before pure had this request do not say when a model turn was, nor which provider answered: there is no
+    `provider`, nor a `model` for sub-agents and summaries. The `day` is known only when the conversation was started and last
+    saved on the same one; else the entry has no `day`, stands at the end, and counts if the conversation was last saved in that time.
+    In `tasks`, tokens without a time count only for a conversation that was started in that time: else they may be from before.
+  - What one conversation took over from another, as when two windows went on with the same one, counts once.
+  - `cut` is the number of conversations left out: one that can't be read, the oldest ones, when they were not reached in 5
+    seconds, and one whose logs hold more than what is left of a gigabyte. When not even the files were found in that time, it
+    is at least 1.
+  - Not in it, as pure does not save them: conversations without a saved session, or in a file of your choice (`--session`), side
+    questions, `/review`, names, answers that were cut off or failed on the way (their tokens come with the whole answer only), and
+    the sub-agents of a task that failed. pure knows no prices.
 - **`open`.** End this conversation and continue a saved one of this directory, by its whole id. The reply is
   `{"type":"opened","state":{...},"events":[...]}`: the `state` line, and the conversation so far as [events](#events)
   without envelopes, from its first task on. Each model turn comes as `text` and `tool_call` events and then its

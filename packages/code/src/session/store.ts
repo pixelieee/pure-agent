@@ -42,7 +42,7 @@ export function projectDir(home: string, cwd: string): string {
 export const newId = (): string => randomBytes(4).toString("hex");
 
 /** What a sidecar's name ends with, after the session's id. */
-const META = ".meta.json";
+export const META = ".meta.json";
 
 /** A text as a session's title: on one line, at most 200 characters. */
 export const sessionTitle = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, 200);
