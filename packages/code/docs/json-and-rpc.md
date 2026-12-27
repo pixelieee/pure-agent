@@ -461,6 +461,8 @@ same `req`. The events of a task, and its failure, do not.
     has them.
   - Your own hooks are listed with their whole commands too. A client that shows or keeps the list shows a key that is written
     in one.
+  - On Windows a hook whose `command` is a string and that names no `shell` has a `defaultShell`, `bash` or `powershell`: the one
+    that it runs in, which an approval covers too.
   - The `id` of one of your own hooks names it for `enable_hook`.
   - Only a project's hook has its `scripts`: the files in the project that the command names. Its `id` is the hash of
     the hook and of the content of these files. When `scripts` is empty, say so: the approval then covers the command only, and
@@ -473,7 +475,8 @@ same `req`. The events of a task, and its failure, do not.
   - `hook` has the `event`, the `matcher`, and the other [fields](hooks.md#format) but `type`: `command`, `shell`, `timeout`,
     `onFailure`, `name`, `enabled`. One that is off stays off when `enabled` is not given.
   - A changed hook has another `id`: go by the reply. When the file no longer has the `id`, it is an `error`, and so it is for a
-    hook that could not be used, or that is there already. Nothing is saved then.
+    hook that could not be used, that is there already, or whose command [bash would read differently](hooks.md#on-windows) on
+    Windows. Nothing is saved then.
 - **`remove_hook`.** Take a hook of your own out of the file. It does not run any more, at once. Two entries in the file that are the same
   hook have one `id`: `remove_hook` and `enable_hook` count for both, `save_hook` changes the first that is on.
 - **`approve_hooks`.** Approve the project's hooks with these ids, as `/hooks approve` does for all of them: they run from now on,

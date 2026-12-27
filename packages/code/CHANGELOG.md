@@ -93,6 +93,19 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- On Windows a hook's command that is a string runs in bash, as the commands of the `shell` tool do, and in PowerShell where
+  there is no bash. A hook written for PowerShell needs `"shell": "powershell"`. In bash a path with backslashes needs quotes
+  (`node "C:\hooks\guard.js"`) or `/`, `$env:NAME` is `$NAME`, `cmd /c` is `cmd //c`, and there is no `$input`; a hook that has
+  one of these is reported at the start and fails instead of running, and so does one that bash cannot read. A variable without
+  a value fails such a hook: write `${NAME:-}`, or add `"shell": "bash"`. So does a command that bash does not find, and one of
+  PowerShell such as `Get-Content` or `cat -Raw` is reported at the start. `sh` and `bash` as a hook's `shell` meant the first
+  one on PATH, and are the bash of the `shell` tool now. `/hooks`, and `hooks` over `--rpc` as `defaultShell`, show the shell
+  of a hook that names none.
+- A project's hook is checked for its approval before its matcher.
+- On Windows the approval of a project's hook also covers the shell that it runs in, so hooks whose command is a string and names
+  no `shell` have to be approved again.
+- A failed hook shows more than the first line of its error output, and a matcher such as `Bash.*`, which does not match
+  pure's `shell`, is reported at the start.
 - `/mcp approve` starts the servers that it approves together, no longer one after the other. One that is declared anew and read
   again (`/mcp reload`) meanwhile waits for its own approval.
 - With `--trust-hooks`, a swarm's workers run the project's hooks that the lead trusts as they are when the worker starts.

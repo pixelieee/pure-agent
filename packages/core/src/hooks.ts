@@ -99,6 +99,8 @@ export interface Hook {
    * an exact name, "a|b|c", or else a regular expression matched against the whole name. Default: all.
    */
   matcher?: string;
+  /** Whether it counts now. Asked each time, before its matcher is looked at: false skips the hook. It must not throw. Default: it does. */
+  active?(): boolean;
   /** Seconds, 1 to 600. Default 60. */
   timeout?: number;
   /**
@@ -255,7 +257,7 @@ export async function dispatch(hooks: readonly Hook[], input: HookInput, signal:
   const matching = hooks
     .map((hook, i) => ({ hook, name: nameOf(hook, i) }))
     .filter(({ hook }) => {
-      if (hook.event !== input.event) return false;
+      if (hook.event !== input.event || hook.active?.() === false) return false;
       let match = matchers.get(hook);
       if (!match) matchers.set(hook, (match = compile(hook)));
       return name === undefined || match(name);
