@@ -44,7 +44,7 @@ export class Memory {
     try {
       dropSuggestion(this.home, this.cwd, id);
     } catch {
-      // It is saved, which is what was asked for. It waits on, and goes the next time.
+      // It is saved, which is what was asked for. It waits on, and /memory shows it.
     }
     return line;
   }

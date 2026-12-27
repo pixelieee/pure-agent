@@ -69,11 +69,12 @@ describe("command registry", () => {
       { level: "project", path: "/pure/projects/x\x1b[2J/memory.md", text: "", bytes: 0, given: "" },
     ];
     findCommand("memory").run(
-      { out, memory: { off: "--no-context-files", read: () => files, suggestions: () => [], suggestionsProblem: () => undefined } },
+      { out, memory: { off: "--no-context-files", read: () => files, suggestions: () => [], suggestionsProblem: () => "x.json is broken" } },
       "",
     );
     const said = printed.join("\n");
     assert.match(said, /memory is off: --no-context-files/);
+    assert.match(said, /suggested can't be shown: x\.json is broken/);
     assert.match(said, /all projects 5,000 bytes · \/pure\/memory\.md\n +it is over 4,096 bytes/);
     assert.match(said, /this project empty · /);
     assert.ok(!said.includes("\x1b"), "control characters are made visible");

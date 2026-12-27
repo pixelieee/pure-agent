@@ -17,7 +17,7 @@ const DESCRIPTION =
 
 /** The hosts of the addresses in a command: `https://host/`, and `git@host:`. */
 const hostsIn = (command: string): string[] =>
-  [...command.matchAll(/\b[a-z][a-z\d+.-]{1,9}:\/\/(?:[^\s/@'"]*@)?([\w.-]+)|(?<=^|[\s'"])[\w.-]+@([\w.-]+):/gi)].map((m) =>
+  [...command.matchAll(/\b[a-z][a-z\d+.-]{1,9}:\/\/(?:[^\s/?#\\'"]*@)?([\w.-]+)|(?<=^|[\s'"])[\w.-]+@([\w.-]+):/gi)].map((m) =>
     (m[1] ?? m[2])!.toLowerCase(),
   );
 /** As many sources are named; that there are more is said. */
