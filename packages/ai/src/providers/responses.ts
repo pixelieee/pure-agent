@@ -1,12 +1,14 @@
 // The OpenAI Responses API over fetch, stateless (store: false): every turn sends the whole conversation,
 // with the model's encrypted reasoning passed back so it keeps its train of thought across tool calls.
-import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
+import type { ModelInfo, ModelRequest, Provider, Recording, SampleContext } from "../provider.js";
 import { EFFORT_LEVELS, fitEffort, type Effort, type ImageBlock, type ModelMessage } from "../types.js";
 import { contextWindowOf, effortsOf, familyOf, reasoningModel } from "../models/index.js";
 import { wellFormed } from "../well-formed.js";
 import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, type Draft } from "./common.js";
 import { ProviderError } from "./errors.js";
-import { events, modelList, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
+import { events, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
+import { modelList } from "./model-list.js";
+import { transcribe } from "./transcribe.js";
 
 export interface ResponsesProviderOptions extends Omit<HttpOptions, "provider" | "baseURL"> {
   /** Default "openai". */
@@ -232,6 +234,10 @@ export class ResponsesProvider implements Provider {
 
   warm(): Promise<void> {
     return warm(this.http);
+  }
+
+  transcribe(recording: Recording, signal: AbortSignal): Promise<string> {
+    return transcribe(this.http, recording, signal);
   }
 
   /** Models from /models, newest first. Only the built-in OpenAI provider filters for text models. */
