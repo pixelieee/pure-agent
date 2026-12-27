@@ -31,6 +31,17 @@ describe("checking a provider", () => {
     for (const api of ["chat", "responses", "anthropic"]) assert.deepEqual(await answered(models, api), { result: "ok", models: 2 });
   });
 
+  test("openai-compatible needs no key, but an address", async () => {
+    const stub = await stubServer(() => models);
+    const at = (env) => checkProvider("openai-compatible", { env, providers: {}, compat: false });
+    try {
+      assert.deepEqual(await at({ OPENAI_BASE_URL: stub.url }), { result: "ok", models: 2 });
+    } finally {
+      await stub.close();
+    }
+    assert.deepEqual(await at({}), { result: "wrong_address", message: "openai-compatible: OPENAI_BASE_URL is not set" });
+  });
+
   test("no model list is no failure", async () => {
     assert.deepEqual(await answered({ body: { data: [] } }), { result: "unknown" });
     assert.deepEqual(await answered(error(404, "no such route")), { result: "unknown", message: "x: 404 no such route" });
@@ -59,14 +70,35 @@ describe("checking a provider", () => {
       }
   });
 
+  test("an answer that has no end", async () => {
+    const mb = Buffer.alloc(1024 * 1024, "x");
+    const server = http.createServer((_, res) => {
+      const more = () => {
+        while (!res.destroyed && res.write(mb));
+      };
+      res.on("drain", more);
+      more();
+    });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    try {
+      const { result, message } = await check(`http://127.0.0.1:${server.address().port}/v1`);
+      assert.deepEqual([result, message], ["wrong_address", "x: the model list is larger than 16 MB"]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
   test("no address, or one that is none", async () => {
-    for (const api of ["chat", "responses", "anthropic"]) assert.equal((await check("no address", api)).result, "wrong_address", api);
+    for (const api of ["chat", "responses", "anthropic"])
+      for (const address of ["no address", "localhost:9/v1", "ftp://127.0.0.1/v1"])
+        assert.deepEqual(await check(address, api), { result: "wrong_address", message: "x: its address must start with http:// or https://" });
     const env = { OPENAI_API_KEY: KEY };
     assert.deepEqual(await checkProvider("openai-compatible", { ...COMPAT, env }), {
       result: "wrong_address",
       message: "openai-compatible: OPENAI_BASE_URL is not set",
     });
-    const bad = { ...COMPAT, env: { ...env, OPENAI_BASE_URL: "no address" } };
+    const bad = { ...COMPAT, env: { ...env, OPENAI_BASE_URL: "localhost:9/v1" } };
     assert.equal((await checkProvider("openai", bad)).result, "wrong_address");
     assert.deepEqual(await check("http://me:pass-88@127.0.0.1:1", "anthropic"), {
       result: "wrong_address",
@@ -161,7 +193,8 @@ describe("checking a provider", () => {
     assert.equal(said("The model api refused this key"), "The model api refused this key");
     assert.equal(said("no http://model:8080 nor model:8080 nor //model/x"), "no http://[address] nor [address] nor [address]/x");
     assert.equal(said("getaddrinfo ENOTFOUND model"), "getaddrinfo ENOTFOUND [address]");
-    assert.equal(said("chatty chat"), "chatty [address]");
+    assert.equal(said("no chat model at /chat/completions or chat/v1"), "no chat model at /[address]/completions or [address]/v1");
+    assert.equal(said("no route abcdefghijklmnopq", "http://h/abcdefghijklmnopq/v1"), "no route [address]");
     assert.equal(said("the gate-7 is shut", "http://gate-7/v1"), "the [address] is shut");
     assert.equal(said("failed again", "http://ai/v1"), "failed again");
   });
@@ -171,16 +204,19 @@ describe("checking a provider", () => {
     const said = (text) => withoutAddress(text, address);
     assert.equal(said("no team.example.com, no example.com"), "no [address], no [address]");
     assert.equal(said("port 8443, not 18443"), "port [address], not 18443");
-    assert.equal(said("tenant blue-7 is gone"), "[address] [address] is gone");
+    assert.equal(said("tenant blue-7 is gone"), "tenant [address] is gone");
     assert.equal(said("token tok-01234567... is old, and so is 56789abcdef"), "token [address]... is old, and so is [address]");
+    assert.equal(said("\u0130\u0130\u0130 tok-01234567 and more"), "\u0130\u0130\u0130 [address] and more");
+    const long = said(`${"a ".repeat(2_000 - 6)}tok-0123456789abcdef${" b".repeat(100_000)}`);
+    assert.ok(long.length < 4_100 && long.endsWith("a [address]"), long.slice(-40));
     assert.equal(withoutAddress("host 10.0.0.7 and 0.0.7", "http://10.0.0.7/v1"), "host [address] and 0.0.7");
   });
 
   test("the provider's name stays in front when it is a part of the address too", async () => {
-    const stub = await stubServer(() => error(401, "gate is shut"));
+    const stub = await stubServer(() => error(401, "gate-7 is shut"));
     try {
-      const providers = { gate: { api: "chat", baseURL: stub.url.replace("/v1", "/gate/v1") } };
-      assert.equal((await checkProvider("gate", { env: {}, providers, compat: false })).message, "gate: 401 [address] is shut");
+      const providers = { "gate-7": { api: "chat", baseURL: stub.url.replace("/v1", "/gate-7/v1") } };
+      assert.equal((await checkProvider("gate-7", { env: {}, providers, compat: false })).message, "gate-7: 401 [address] is shut");
     } finally {
       await stub.close();
     }

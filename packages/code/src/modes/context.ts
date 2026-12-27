@@ -6,23 +6,28 @@ import type { CliOptions } from "../cli/args.js";
 import type { PureConfig } from "../config/settings.js";
 import type { AgentSession } from "../session/agent-session.js";
 import type { AgentSet } from "../session/agent-set.js";
+import { providerProblem } from "../session/no-provider.js";
 import type { LineInput } from "./interactive/lines.js";
 import { jsonLine } from "../common/json-lines.js";
 import type { Approvals } from "./approvals.js";
 import type { PrettyRenderer } from "./render.js";
 import type { McpHub } from "@pure-agent/mcp";
 import type { HookSet } from "../config/hooks.js";
-import type { McpSet } from "../config/mcp.js";
+import type { McpDefs, McpSet } from "../config/mcp.js";
+import type { Memory } from "../config/memory-set.js";
 import type { SkillsResult } from "../config/skills.js";
 
 export type ModeName = "rpc" | "json" | "pretty";
 
-/** Decides a write/exec call, as core's CanUseTool does. `from`: the swarm worker that made it; absent for the session's own. */
+/**
+ * Decides a write/exec call, as core's CanUseTool does. `from`: the swarm worker that made it; absent for the session's own.
+ * `asksInPlan`: the user lets the tool ask in plan mode.
+ */
 export type Approve = (
   call: ToolCall,
   tool: Pick<Tool, "name" | "permission">,
   signal: AbortSignal,
-  opts?: { ask?: string; from?: string },
+  opts?: { ask?: string; from?: string; asksInPlan?: boolean },
 ) => boolean | "ask" | { deny: string } | Promise<boolean | "ask" | { deny: string }>;
 
 export interface ModeContext {
@@ -65,15 +70,30 @@ export interface ModeContext {
   hooks: HookSet;
   /** Skills found at startup or at the last /skills reload, with their problems; reload() looks again. */
   skills: SkillsResult & { reload(): SkillsResult };
+  /** The memory files, for the user to see and add to. */
+  memory: Memory;
   /** What a sub-agent or a swarm's worker can be. */
   agents: AgentSet;
-  /** MCP servers: what is declared and approved, and the live connections. */
-  mcp: { set: McpSet; hub: McpHub };
+  /** MCP servers: what is declared and approved, and the live connections. load() reads the files again (see reloadMcp). `since`: when servers were last started, by Date.now(). */
+  mcp: { set: McpSet; hub: McpHub; load(): McpDefs; since: number };
+  /** Tools whose names start like this may be others now: the user's "always" for them no longer counts. */
+  forgetTools: (prefix: string) => void;
 }
 
-/** No provider is set up: Anthropic is what is left when there is none, and it has no credentials either. */
-export const needsSetup = (ctx: Pick<ModeContext, "session" | "credentials" | "env">): boolean =>
-  ctx.session.providerName === "anthropic" && !ctx.credentials && !ctx.env.ANTHROPIC_API_KEY;
+type Setup = Pick<ModeContext, "session" | "credentials" | "env">;
+
+/** Whether Anthropic can be used: with a key, also one given to this process, or with a token or an `ant` profile. */
+export const anthropicReady = ({ credentials, env }: Pick<ModeContext, "credentials" | "env">): boolean => !!credentials || !!env.ANTHROPIC_API_KEY;
+
+/** No provider is set up: the chosen one can't be used, or none was; then Anthropic is what is left, and it has no credentials either. */
+export const needsSetup = (ctx: Setup): boolean =>
+  providerProblem(ctx.session) !== undefined || (ctx.session.providerName === "anthropic" && !anthropicReady(ctx));
+
+/** Why no request can go out, for a client; undefined when one can. */
+export function noProvider(ctx: Setup): string | undefined {
+  const problem = providerProblem(ctx.session);
+  return needsSetup(ctx) ? `no provider is set up${problem ? `: ${problem}` : ""}` : undefined;
+}
 
 /** One JSON object per line on stdout. */
 export const emit = (obj: object): void => void process.stdout.write(jsonLine(obj));

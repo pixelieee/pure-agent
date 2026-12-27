@@ -5,6 +5,7 @@ import { AnthropicProvider, DEFAULT_MODEL, type JSONSchema, type ModelEvent, typ
 import { outputCap, type CompactionRecord, type ContextUsage } from "./compaction.js";
 import { asideMessages } from "./aside.js";
 import { stopBackground } from "./background.js";
+import { killsDone } from "./process-tree.js";
 import { CallIds, nextCallTurn, UsedCallIds } from "./call-ids.js";
 import { Channel } from "./channel.js";
 import { Compactor, type CompactionRun, type InstructionSource } from "./compactor.js";
@@ -24,7 +25,7 @@ import { SystemPrompt } from "./system-prompt.js";
 import { agentTool, treeLimits, type AsToolOptions, type Nesting, type SubAgentHost } from "./sub-agent.js";
 import { ToolRunner } from "./tool-runner.js";
 import { coreTools } from "./tools/index.js";
-import type { AsideResult, Content, Effort, Envelope, Executor, Input, LogEvent, Message, ModelMessage, Run, RunResult, Tool } from "./types.js";
+import type { AsideResult, Content, Effort, Envelope, Executor, Input, LogEvent, Message, ModelResponse, Run, RunResult, Tool } from "./types.js";
 import { usageOf } from "./usage.js";
 import { checkSchema } from "./validate.js";
 
@@ -341,6 +342,7 @@ export class Agent {
       record: (ev) => this.record(ev, rt),
       fire: (input, opts) => this.fire(input, rt, opts),
       background: () => (rt.nested || this.replay ? undefined : this.options.background),
+      beforeTools: opts.beforeTools,
       ...(this.nesting ?? { depth: 0, ...treeLimits(this.options) }),
     });
 
@@ -363,6 +365,7 @@ export class Agent {
       .catch(async (err: unknown) => {
         const { aborted } = ctrl.signal; // as it failed: an interrupt while the background stops changes nothing
         await stopBackground(rt);
+        await killsDone(); // as at any other end of a run
         // An interrupt is not a failure; anything else ends the run's part of the log, as done would. A replay
         // reproduces a log and adds nothing to it.
         if (!aborted && !this.replay) {
@@ -396,10 +399,10 @@ export class Agent {
   }
 
   /** One model turn: from the replay log if there is one, otherwise streamed from the API. */
-  private async sample(rt: Runtime, toolChoice?: "none"): Promise<ModelMessage> {
+  private async sample(rt: Runtime, toolChoice?: "none"): Promise<ModelResponse> {
     const replayed = this.replay?.nextTurn();
     if (replayed) {
-      for (const b of replayed.content) if (b.type === "text") rt.emit({ type: "text", delta: b.text });
+      for (const b of replayed.message.content) if (b.type === "text") rt.emit({ type: "text", delta: b.text });
       return replayed;
     }
     const req = this.request(this.messages, this.meter.size());
@@ -411,7 +414,8 @@ export class Agent {
       rt.emit(e);
     };
     const message = await this.provider.sample(toolChoice ? { ...req, toolChoice } : req, { signal: rt.signal, emit });
-    return { ...message, content: rt.usedIds.name(message.content, this.nextTurn()) };
+    const content = rt.usedIds.name(message.content, this.nextTurn());
+    return { type: "model_response", message: { ...message, content }, provider: this.provider.name, time: Date.now() };
   }
 
   private nextTurn(): number {

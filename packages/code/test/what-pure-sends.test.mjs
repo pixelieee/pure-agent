@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, test } from "node:test";
-import { defaultSystemPrompt } from "@pure-agent/core";
+import { defaultSystemPrompt, renderInstructions } from "@pure-agent/core";
 import { BUILTIN_AGENTS } from "../dist/session/agents.js";
 import { BTW_PROMPT, repliedNote, REPLY_PROMPT } from "../dist/session/side-questions.js";
 import { NAME_PROMPT } from "../dist/session/naming.js";
@@ -17,6 +17,10 @@ describe("what-pure-sends.md", () => {
   test("the base system prompt, with its per-session values as placeholders", () => {
     const base = defaultSystemPrompt({ cwd: "<cwd>", platform: "linux", shell: "<shell>" }).replace("POSIX", "<platform>");
     quoted(`\`\`\`text\n${base}\n\`\`\``, "the base system prompt");
+  });
+  test("the memory section", () => {
+    const file = { path: "<file>", scope: "<user or project>", kind: "memory", text: "<the file's text>", bytes: 1, hash: "" };
+    quoted(`\`\`\`text\n${renderInstructions({ files: [file], skipped: [] })}\n\`\`\``, "the memory section");
   });
   test("the headless notice and the sub-agent, /review, /btw and reply prompts", () => {
     quoted(HEADLESS_NOTICE, "the headless notice");

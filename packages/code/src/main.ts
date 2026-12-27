@@ -28,22 +28,28 @@ import { compatNotice, compatReason, credentialSource } from "./config/endpoint.
 import { McpHub } from "@pure-agent/mcp";
 import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
 import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
-import { loadSkills } from "./config/skills.js";
+import { withMemory } from "./config/memory.js";
+import { Memory } from "./config/memory-set.js";
+import { enabledSkills, loadSkills } from "./config/skills.js";
+import { parseWorkerTrust, WORKER_TRUST, type WorkerTrust } from "./config/worker-trust.js";
 import { agentModel } from "./session/agent-model.js";
 import { AgentSet } from "./session/agent-set.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } from "./session/agents.js";
 import { oneLine } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistTool } from "./session/checklist.js";
+import { rememberTool } from "./session/remember-tool.js";
+import { suggested } from "./commands/memory.js";
+import { takeNodeSwitch } from "./config/own-node.js";
 import { pureHome } from "./config/paths.js";
 import { notThere } from "./config/not-there.js";
 import { loadConfig, parseProviders, readAgentSettings } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
-import { whyNotSaved } from "./config/providers.js";
-import { startEffort, startGuard, startModel } from "./session/start.js";
+import { startEffort, startGuard, startModel, startOrAsk } from "./session/start.js";
+import { NoProvider } from "./session/no-provider.js";
 import { Approvals, isBash } from "./modes/approvals.js";
 import { reportFailures } from "./modes/mcp-failures.js";
-import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
+import { anthropicReady, readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
 import { printPortrait } from "./modes/interactive/banner.js";
 import { runInteractive } from "./modes/interactive/index.js";
 import { askOnLine, askQuestionsOnLine, LineInput } from "./modes/interactive/lines.js";
@@ -55,6 +61,7 @@ import { AgentSession } from "./session/agent-session.js";
 import { cutNotice, readLog } from "./session/saved-log.js";
 import { SessionStore } from "./session/store.js";
 import { Swarm } from "./session/swarm.js";
+import type { MakeSwarm } from "./session/swarm-mode.js";
 import { swarmTools } from "./session/swarm-tools.js";
 import { packageVersion } from "./version.js";
 
@@ -86,6 +93,7 @@ if (opt.banner) await printPortrait().then(() => process.exit(0));
 
 // ---------- configuration ----------
 
+const nodeSwitch = takeNodeSwitch(process.env);
 const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "pretty";
 // Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
 // Keys saved by the first-run setup (only when the user chose to); the environment wins.
@@ -104,6 +112,9 @@ for (const problem of notThere(config, path.resolve(opt.cwd ?? "."))) warn(probl
 // A worker's lead may use a provider that no settings file has, or has otherwise: one set for that session only.
 if (opt.worker) config.providers = { ...config.providers, ...parseProviders(process.env[WORKER_PROVIDERS] ?? "{}") };
 delete process.env[WORKER_PROVIDERS];
+/** What a worker's lead lets it run of the project's. */
+const leadTrusts = opt.worker ? parseWorkerTrust(process.env[WORKER_TRUST]) : undefined;
+delete process.env[WORKER_TRUST];
 /** The value, or exit with its error. */
 const check = <T>(f: () => T): T => {
   try {
@@ -188,23 +199,27 @@ const env = process.env;
 useEnvProxy(); // HTTPS_PROXY etc., where Node supports it
 /** Where Anthropic credentials come from (see endpoint.ts); checked once at startup. */
 const credentials = await credentialSource();
+const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && process.stdout.isTTY === true;
 const {
   provider: providerName,
   why: providerWhy,
-  setting: providerSetting,
+  project: projectsProvider,
   model,
   client: provider,
-} = check(() => startModel({ provider: opt.provider, model: opt.model }, env, config, credentials !== null));
-// Said when something else was chosen for want of it, not when a flag or a variable did.
-const notSaved = /^(-|PURE_)/.test(providerWhy) || providerSetting ? undefined : whyNotSaved(config, env);
-if (notSaved) warn(notSaved);
+} = check(() => {
+  const args = [{ provider: opt.provider, model: opt.model }, env, config, credentials !== null] as const;
+  // The TUI starts with a setup when the provider can't be used, and a client can send one. Nobody else is asked.
+  const tui = interactiveTTY && !oneShot && !opt.plain && env.TERM !== "dumb";
+  return tui || mode === "rpc" ? startOrAsk({ flags: tui }, ...args) : startModel(...args);
+});
+if (projectsProvider) warn(projectsProvider.says);
 // Compatible mode is an Anthropic-protocol setting: other providers ignore it.
-const compatWhy = providerName === "anthropic" ? compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) : null;
+const compatWhy =
+  providerName === "anthropic" && !(provider instanceof NoProvider) ? compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) : null;
 const compat = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) !== null;
 // Said once on stderr in every mode, so a run with a weaker request is never silent.
 if (compatWhy) process.stderr.write(compatNotice(compatWhy) + "\n");
 
-const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && process.stdout.isTTY === true;
 /** Nobody can answer or approve: a one-shot run without a terminal on both ends, or --json. */
 const headless = oneShot && !interactiveTTY;
 /** ask_user is listed where someone can answer it (an --rpc client, a person at the terminal), with the default tools. */
@@ -224,8 +239,11 @@ const HEADLESS_DENIAL =
 /** What the modes share (see modes/context.ts); made once the session exists. */
 let context: ModeContext | undefined;
 // A hook's "ask" always goes to the person (or is denied without one), whatever --allow says.
-const canUseTool: CanUseTool = (call, tool, signal, opts) =>
-  !opts?.ask && allowed.has(tool.permission) ? true : context!.approve(call, tool, signal, opts);
+const canUseTool: CanUseTool = (call, tool, signal, opts) => {
+  // Its server was replaced while a hook looked at the call: an answer, and an "always", would be about the one there now.
+  if (!hub.serves(tool)) return { deny: "The server of this tool was closed or changed. The user did not decide about the call." };
+  return !opts?.ask && allowed.has(tool.permission) ? true : context!.approve(call, tool, signal, { ...opts, asksInPlan: hub.asksInPlan(tool) });
+};
 
 /** Ctrl+C: interrupt the running task, or quit. */
 function onInterrupt() {
@@ -248,12 +266,14 @@ process.on("SIGTERM", () => {
 // Hooks: the user's run; the project's once approved (/hooks), or with --trust-hooks for this run. None inside a
 // hook's own pure (PURE_HOOK_DEPTH), so a hook that runs pure can't loop.
 const projectDir = path.resolve(opt.cwd ?? ".");
-const hookDefs = opt["no-hooks"] || process.env.PURE_HOOK_DEPTH ? [] : loadHooks(pureHome(), projectDir, warn);
+const noHooks = opt["no-hooks"] === true || !!process.env.PURE_HOOK_DEPTH;
+const hookDefs = noHooks ? [] : loadHooks(pureHome(), projectDir, warn);
 const hooks = hookSet(hookDefs, {
   home: pureHome(),
   projectDir,
   approvals: new HookApprovals(path.join(pureHome(), "hook-approvals.json")),
-  trustProject: opt["trust-hooks"],
+  none: noHooks,
+  trust: opt["trust-hooks"] || leadTrusts?.hooks,
   fields: () => ({
     session_id: session?.id ?? "",
     transcript_path: opt.session ? path.resolve(opt.session) : session?.id ? store.file(session.id) : "",
@@ -273,6 +293,20 @@ if (skills.diagnostics.length)
     `${skills.diagnostics.length} problem${skills.diagnostics.length === 1 ? "" : "s"} with skills · ${interactiveTTY ? "/skills shows them" : skills.diagnostics[0]}`,
   );
 
+// Memory: ~/.pure/memory.md and the project's own. It goes with the instruction files, and is a part of pure, not of core.
+const memory = new Memory(
+  pureHome(),
+  projectDir,
+  opt["no-context-files"]
+    ? "--no-context-files"
+    : preset === "core"
+      ? "the core preset has none"
+      : config.memory === false
+        ? '"memory": false in your config.json'
+        : undefined,
+);
+if (!memory.off) for (const f of memory.read()) if (f.problem) warn(`${f.path} ${f.problem}`);
+
 // Sub-agents: the agent tool, unless --tools chose the tools or the preset is core. Built-ins, then .agents/agents/*.md files.
 const withFiles = periphery && !opt.worker;
 let agentFiles = withFiles;
@@ -285,7 +319,7 @@ const agents = new AgentSet(
     const { agents, diagnostics } = withSettings([...BUILTIN_AGENTS, ...files.agents], agentSettings);
     return { agents, diagnostics: [...problems, ...files.diagnostics, ...diagnostics] };
   },
-  (def) => agentModel(def, session, { anthropic: () => credentials !== null || !!env.ANTHROPIC_API_KEY, compaction: config.compaction }),
+  (def) => agentModel(def, session, { anthropic: () => anthropicReady(context ?? { credentials, env }), compaction: config.compaction }),
 );
 // Without the agent tool nothing here needs the files; a client that asks for the agents gets them all the same.
 agentFiles = true;
@@ -296,14 +330,12 @@ const rolesOf = (defs: readonly AgentDef[]) =>
 
 // MCP servers: ~/.pure/mcp.json and --mcp-config files start; the project's .mcp.json once approved (/mcp), or with
 // --trust-project-mcp for this run. They connect in the background; their tools reach the model as deferred tools.
-const mcpDefs = mcpSet(
-  opt["no-mcp"] || preset === "core" ? { defs: [], diagnostics: [] } : loadMcp({ home: pureHome(), projectDir, files: opt["mcp-config"] }),
-  {
-    projectDir,
-    approvals: new HookApprovals(path.join(pureHome(), "mcp-approvals.json")),
-    trustProject: opt["trust-project-mcp"],
-  },
-);
+const readMcp = () => loadMcp({ home: pureHome(), projectDir, files: opt["mcp-config"], off: opt["no-mcp"] || preset === "core" });
+const mcpDefs = mcpSet(readMcp(), {
+  projectDir,
+  approvals: new HookApprovals(path.join(pureHome(), "mcp-approvals.json")),
+  trust: opt["trust-project-mcp"] || leadTrusts?.mcp,
+});
 for (const d of mcpDefs.diagnostics) warn(d);
 const pendingMcp = mcpDefs.defs.filter((d) => mcpDefs.status(d) === "pending").length;
 if (pendingMcp)
@@ -330,11 +362,15 @@ process.on("exit", () => void hub.close());
 const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
 const mcpWait = check(() => parseMcpWait(process.env));
 
+const rules = agentsMd({ home: pureHome() });
+
 let session: AgentSession;
 /** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model unless their role has its own. */
-const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
+const makeSwarm: MakeSwarm = (dir, past) => {
   const swarm = new Swarm({
     dir,
+    past,
+    cwd: projectDir,
     offered: () => rolesOf(agents.offered),
     roles: () => rolesOf(agents.list),
     ...config.swarm,
@@ -348,7 +384,12 @@ const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
           ...(role.lean && !opt["no-context-files"] ? ["--no-context-files"] : []),
         ],
         // The keys are in the environment already.
-        env: { ...process.env, [WORKER_PROVIDERS]: JSON.stringify(session.providers) },
+        env: {
+          ...process.env,
+          ...nodeSwitch,
+          [WORKER_PROVIDERS]: JSON.stringify(session.providers),
+          [WORKER_TRUST]: JSON.stringify({ mcp: [...mcpDefs.trusted], hooks: [...hooks.trusted] } satisfies WorkerTrust),
+        },
       };
     },
     gate: (call, tool, signal, o) => {
@@ -364,6 +405,9 @@ const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
 const guard = check(() => startGuard(config));
 // Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
 const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome(), off: () => bypass.on })];
+/** The configured hooks that the agent has, to tell when they have changed. */
+let given = hooks.hooks;
+const agentHooks = () => [...guard, ...(given = hooks.hooks), ...protect];
 try {
   const executor =
     passEnv.length || config.shell
@@ -391,6 +435,16 @@ try {
                 ]),
             ...(canAsk ? [askUserTool] : []),
             ...(opt.checklist ? [checklistTool] : []),
+            ...(canAsk && !memory.off
+              ? [
+                  rememberTool(
+                    memory,
+                    () => ({ id: session.id, agent: session.agent }),
+                    // A client of --rpc sees the call, and asks for the list.
+                    (s) => mode !== "rpc" && session.notify(suggested(s)),
+                  ),
+                ]
+              : []),
           ]
         : tools,
       cwd: opt.cwd,
@@ -402,9 +456,9 @@ try {
       canUseTool,
       askUser: (questions, signal) => context!.askUser(questions, signal),
       showThinking: !opt["no-thinking"],
-      ...(guard.length || hooks.hooks.length || protect.length ? { hooks: [...guard, ...hooks.hooks, ...protect] } : {}),
-      ...(opt["no-context-files"] ? {} : { instructions: agentsMd({ home: pureHome() }) }),
-      ...(skills.skills.length ? { skills: skills.skills } : {}),
+      hooks: agentHooks(),
+      ...(opt["no-context-files"] ? {} : { instructions: memory.off ? rules : withMemory(rules, memory.read) }),
+      ...(enabledSkills(skills).length ? { skills: enabledSkills(skills) } : {}),
       ...(mcpDefs.defs.length && periphery ? { deferred: hub } : {}),
       ...(config.compaction ? { compaction: config.compaction } : {}),
     },
@@ -418,12 +472,19 @@ try {
     store,
     modelCache: path.join(pureHome(), "models.json"),
     providers: config.providers,
+    notes: config.notes,
     file: opt.session,
     ...(opt.worker ? { worker: true } : { swarm: makeSwarm }),
     // --no-session with -c or --resume: continue that conversation without saving over it.
     resume: log && { log, ...(opt["no-session"] ? {} : resumed), draw: !!resumed },
     // MCP servers with exposure "direct": their tools are declared to the model if connected by the first task.
     ...(mcpDefs.defs.length && periphery ? { direct: () => hub.directTools() } : {}),
+    renew: () => {
+      // The first server came after the start: from the next task on the agent has the tools that reach it.
+      const deferred = mcpDefs.defs.length && periphery && !session.agent.tools.some((t) => t.name === "tool_call");
+      const other = given !== hooks.hooks; // the user's hooks were changed
+      return deferred || other ? { ...(deferred ? { deferred: hub } : {}), ...(other ? { hooks: agentHooks() } : {}) } : undefined;
+    },
   });
 } catch (err) {
   fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));
@@ -452,8 +513,10 @@ const ctx: ModeContext = (context = {
   lines: new LineInput(onInterrupt),
   hooks,
   skills: { ...skills, reload: findSkills },
+  memory,
   agents,
-  mcp: { set: mcpDefs, hub },
+  mcp: { set: mcpDefs, hub, load: readMcp, since: Date.now() },
+  forgetTools: (prefix) => ctx.approvals.forgetTools(prefix),
 });
 if (interactiveTTY) {
   ctx.approve = askOnLine(ctx);

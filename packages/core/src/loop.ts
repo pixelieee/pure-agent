@@ -6,11 +6,12 @@ import type { CompactionRecord } from "./compaction.js";
 import type { CompactionRun, Compactor } from "./compactor.js";
 import { HOOK_LIMITS, type HookRecord } from "./hooks.js";
 import type { AgentOptions } from "./options.js";
+import { killsDone } from "./process-tree.js";
 import type { Replay } from "./replay.js";
 import { pause, TurnRetries } from "./retry.js";
 import type { Runtime } from "./runtime.js";
 import type { ToolRunner } from "./tool-runner.js";
-import type { Content, LogEvent, ModelMessage, RunResult, StopReason, Usage } from "./types.js";
+import type { Content, LogEvent, ModelResponse, RunResult, StopReason, Usage } from "./types.js";
 import { addUsage, emptyUsage, usageOf } from "./usage.js";
 
 /** The tool a run with `output` ends with. */
@@ -53,7 +54,7 @@ export interface LoopHost {
   /** Before each model turn: log what the model has to be told (deferred tools, background reports, notices). */
   logNews(rt: Runtime): void;
   /** One model turn. */
-  sample(rt: Runtime, toolChoice?: "none"): Promise<ModelMessage>;
+  sample(rt: Runtime, toolChoice?: "none"): Promise<ModelResponse>;
   /** What the compactor needs of a run. */
   compactionRun(rt: Runtime): CompactionRun;
   /** In a replay, apply a compaction recorded at this point, with the events around it. */
@@ -86,6 +87,7 @@ export class Loop {
     const finish = async (stop: StopReason): Promise<RunResult> => {
       const stopReason = stop === "interrupted" && rt.timedOut ? "timeout" : stop;
       await stopBackground(rt);
+      await killsDone(); // above all of hooks: a stopped one does not hold up the run until here
       const total = { ...usage };
       for (const c of rt.childRuns) for (const k of Object.keys(total) as (keyof Usage)[]) total[k] += c.usage[k];
       const r: RunResult = {
@@ -185,9 +187,9 @@ export class Loop {
       }
       turns++;
 
-      let message: ModelMessage;
+      let response: ModelResponse;
       try {
-        message = await this.host.sample(rt, wrapUp && !noChoice ? "none" : undefined);
+        response = await this.host.sample(rt, wrapUp && !noChoice ? "none" : undefined);
         retries = new TurnRetries();
         overflowed = false;
       } catch (err) {
@@ -221,13 +223,14 @@ export class Loop {
         throw err;
       }
 
+      const { message } = response;
       add(usageOf(message));
       for (const block of message.content) {
         const b = block as { type: string; from?: { model?: string }; to?: { model?: string } };
         if (b.type === "fallback") rt.emit({ type: "fallback", from: b.from?.model ?? "?", to: b.to?.model ?? "?" });
       }
 
-      rt.record({ type: "model_response", message });
+      rt.record(response);
       if (message.stop_reason === "refusal") return finish("refusal");
       const text = message.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
       if (text) result = text;

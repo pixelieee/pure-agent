@@ -78,7 +78,12 @@ export function createProvider(
     if (spec.keyEnv && !apiKey) throw new Error(`the ${name} provider needs ${spec.keyEnv}`);
     if (spec.api === "anthropic")
       // A third-party Messages endpoint: standard fields only (compatible mode).
-      return new AnthropicProvider({ client: ownClient({ baseURL: spec.baseURL, apiKey: apiKey ?? NO_KEY, ...retries }), compat: true });
+      return new AnthropicProvider({
+        name,
+        client: ownClient({ baseURL: spec.baseURL, apiKey: apiKey ?? NO_KEY, ...retries }),
+        compat: true,
+        hideAddress: true,
+      });
     if (spec.api === "responses") return new ResponsesProvider({ name, baseURL: spec.baseURL, apiKey, ...retries });
     return new ChatProvider({ name, baseURL: spec.baseURL, apiKey, ...retries });
   }

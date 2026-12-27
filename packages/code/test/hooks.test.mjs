@@ -4,7 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { defaultHookShell, findShell } from "@pure-agent/core";
 import { runCommand } from "../dist/commands/index.js";
+import { enableHook } from "../dist/config/hook-file.js";
 import { aliasMatcher, HookApprovals, hookHash, hookSet, loadHooks, parseHooks, scriptsOf } from "../dist/config/hooks.js";
 import { loadConfig } from "../dist/config/settings.js";
 import { AgentSession } from "../dist/session/agent-session.js";
@@ -54,6 +56,41 @@ describe("hook settings", () => {
     assert.equal(aliasMatcher("Bash.*"), "Bash.*", "a regex is left as written");
   });
 
+  test("a regular expression that names Claude Code's tool but not pure's is reported, and kept", () => {
+    const said = (matcher) => {
+      const warnings = [];
+      const hooks = { PreToolUse: [{ matcher, hooks: [{ type: "command", command: "x" }] }] };
+      assert.equal(parseHooks(hooks, "user", "cfg.json", (m) => warnings.push(m)).length, 1);
+      return warnings.join("\n");
+    };
+    assert.match(said("Bash.*"), /matcher "Bash\.\*" does not name shell, pure's name for Bash$/);
+    assert.match(said("^(Edit|MultiEdit)$"), /does not name edit, pure's name for Edit, MultiEdit$/);
+    assert.match(said("\\bBash\\b.*"), /does not name shell/);
+    const fine = ["Bash", "Bash|Edit", "*", ".*", "(shell|Bash)", "mcp__.*", "mcp__Read.*", "^(?!read|grep|glob|ls).*$", "(?!Bash$).*"];
+    for (const matcher of fine) assert.equal(said(matcher), "", matcher);
+    assert.match(said(`${"(".repeat(12)}.*${")*".repeat(12)}Bash`), /does not name shell/, "by its text, however long it would take to run");
+  });
+
+  test("on Windows a command that bash reads as another one is reported, and kept", { skip: defaultHookShell() !== "bash" }, () => {
+    const warnings = [];
+    const parse = (hook) => parseHooks({ Stop: [{ hooks: [{ type: "command", ...hook }] }] }, "user", "cfg.json", (m) => warnings.push(m));
+    assert.equal(parse({ command: "node hooks\\guard.js", onFailure: "block" }).length, 1);
+    assert.match(
+      warnings.join("\n"),
+      /^cfg\.json: hooks\.Stop\[0\]\.hooks\[0\] fails instead of running: bash drops the backslashes.*"shell": "powershell"/,
+    );
+    for (const hook of [{ command: "node hooks\\guard.js", shell: "powershell" }, { command: ["node", "hooks\\guard.js"] }]) parse(hook);
+    assert.equal(warnings.length, 1);
+  });
+
+  test("an approval covers the shell that a command runs in", () => {
+    const project = tmp();
+    const hash = (command, shell) => hookHash({ source: "project", file: "x", event: "Stop", command, ...(shell ? { shell } : {}) }, project);
+    const shell = defaultHookShell();
+    for (const named of ["sh", "bash", "powershell", "cmd"]) assert.notEqual(hash("x"), hash("x", named), `${named}, by default ${shell}`);
+    assert.equal(hash(["x"]), hash(["x"]));
+  });
+
   test("user, project and Claude Code files are read apart; hooks never merge into the settings", () => {
     const home = tmp();
     const project = tmp();
@@ -79,6 +116,20 @@ describe("hook settings", () => {
   });
 });
 
+test("the first example of the docs runs as written", { skip: findShell().name !== "bash" }, async () => {
+  const [home, project] = [tmp(), tmp()];
+  const guard = path.join(project, ".claude", "hooks", "guard.sh");
+  write(guard, '#!/bin/sh\ncase "$(cat)" in *"rm -rf"*) echo "not that" >&2; exit 2;; esac\n');
+  fs.chmodSync(guard, 0o755);
+  const command = '"$CLAUDE_PROJECT_DIR"/.claude/hooks/guard.sh';
+  write(path.join(home, "config.json"), { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command }] }] } });
+  const approvals = new HookApprovals(path.join(home, "hook-approvals.json"));
+  const [hook] = hookSet(loadHooks(home, project), { home, projectDir: project, approvals }).hooks;
+  const run = (command) => hook.run(input("PreToolUse", { call: { id: "t1", name: "shell", input: { command } } }), signal());
+  assert.deepEqual(await run("rm -rf build"), { block: "not that" });
+  assert.equal(await run("ls"), undefined);
+});
+
 describe("approval", () => {
   test("project hooks run once approved; an edit to the hook or its script needs approving again", async () => {
     const home = tmp();
@@ -101,8 +152,110 @@ describe("approval", () => {
     assert.notEqual(hookHash({ ...defs[0], timeout: 9 }, project), before);
     if (process.platform !== "win32") assert.equal(fs.statSync(approvals.file).mode & 0o777, 0o600);
 
-    const trusted = hookSet(defs, { home, projectDir: project, approvals, trustProject: true });
+    const trusted = hookSet(defs, { home, projectDir: project, approvals, trust: true });
     assert.equal(trusted.status(defs[0]), "runs");
+  });
+
+  test("revoke() takes an approval back, also one of --trust-hooks; what is edited later waits then", () => {
+    const [home, project] = [tmp(), tmp()];
+    const hooks = (...commands) => ({ Stop: [{ hooks: commands.map((command) => ({ type: "command", command })) }] });
+    write(path.join(project, "a.sh"), "one");
+    const defs = parseHooks(hooks("sh a.sh", "exit 0"), "project", "p", () => {});
+    const approvals = new HookApprovals(path.join(home, "a.json"));
+    const set = hookSet(defs, { home, projectDir: project, approvals });
+    const states = (s) => defs.map((d) => s.status(d));
+    approvals.approve(
+      project,
+      defs.map((d) => set.id(d)),
+    );
+    approvals.approve("/another", ["x"]);
+    set.revoke([set.id(defs[1])]);
+    assert.deepEqual(states(set), ["runs", "pending"]);
+    assert.equal(approvals.has("/another", "x"), true);
+    assert.throws(() => set.revoke(["x"]), /not taken back: this is not, or no longer, here/);
+
+    const trusting = hookSet(defs, { home, projectDir: project, approvals: new HookApprovals(path.join(home, "b.json")), trust: true });
+    trusting.revoke([trusting.id(defs[1])]);
+    assert.deepEqual(states(trusting), ["runs", "pending"]);
+    write(path.join(project, "a.sh"), "two");
+    assert.deepEqual(states(trusting), ["pending", "pending"]);
+  });
+
+  test("a project's hook that its file turns off is off; an approval of it does not cover it turned on", () => {
+    const project = tmp();
+    const [on, off] = [true, false].map(
+      (enabled) => parseHooks({ Stop: [{ hooks: [{ type: "command", command: "exit 0", enabled }] }] }, "project", "p", () => {})[0],
+    );
+    const set = hookSet([on, off], { home: tmp(), projectDir: project, approvals: new HookApprovals(path.join(tmp(), "a.json")) });
+    assert.deepEqual([set.status(on), set.status(off)], ["pending", "off"]);
+    assert.notEqual(set.id(on), set.id(off));
+    assert.throws(() => enableHook(tmp(), set.id(on), false), /this hook is not, or no longer, in/, "only the user's own are written");
+  });
+
+  test("the same hook in the user's file and in the project's has two ids", () => {
+    const raw = { Stop: [{ hooks: [{ type: "command", command: "exit 0" }] }] };
+    const defs = ["user", "project"].map((source) => parseHooks(raw, source, "p", () => {})[0]);
+    const set = hookSet(defs, { home: tmp(), projectDir: tmp(), approvals: new HookApprovals(path.join(tmp(), "a.json")) });
+    assert.notEqual(set.id(defs[0]), set.id(defs[1]));
+  });
+
+  test("refresh(): of two equal hooks, one on and one off, the one that is on is the one that was changed or turned off", async () => {
+    const home = tmp();
+    const file = path.join(home, "config.json");
+    const guard = (exit, more) => ({ type: "command", command: node(`process.exit(${exit})`), ...more });
+    const save = (...hooks) => write(file, { hooks: { PreToolUse: [{ hooks }] } });
+    const off = { enabled: false };
+    for (const [before, now, refuses] of [
+      [[guard(2), guard(2, off)], [guard(0), guard(2, off)], true], // changed: a running task keeps it as it was
+      [[guard(2, off), guard(2)], [guard(2), guard(2, off)], true], // in the other order
+      [[guard(2)], [guard(2, off), guard(2)], true], // one more that is off
+      [[guard(2), guard(2, off)], [guard(2, off), guard(2, off)], false], // turned off
+      [[guard(2), guard(2, off)], [guard(2, off)], false], // taken out
+    ]) {
+      save(...before);
+      const set = hookSet(loadHooks(home, home), { home, projectDir: home, approvals: new HookApprovals(path.join(home, "a.json")) });
+      const running = set.hooks;
+      save(...now);
+      set.refresh();
+      const said = await Promise.all(running.map((h) => h.run(input("PreToolUse", { call: { id: "1", name: "shell", input: {} } }), signal())));
+      assert.equal(
+        said.some((r) => r?.block !== undefined),
+        refuses,
+        JSON.stringify(now),
+      );
+    }
+  });
+
+  test("revoke() leaves no approval of an earlier version, which would run again when it comes back", () => {
+    const [home, project] = [tmp(), tmp()];
+    const script = path.join(project, "a.sh");
+    write(script, "one");
+    const defs = parseHooks({ Stop: [{ hooks: [{ type: "command", command: "sh a.sh" }] }] }, "project", "p", () => {});
+    const approvals = new HookApprovals(path.join(home, "a.json"));
+    const set = hookSet(defs, { home, projectDir: project, approvals });
+    approvals.approve(project, [set.id(defs[0])]);
+    write(script, "two");
+    assert.equal(set.status(defs[0]), "pending");
+    approvals.approve(project, [set.id(defs[0])]);
+    set.revoke([set.id(defs[0])]);
+    write(script, "one");
+    assert.equal(set.status(defs[0]), "pending");
+  });
+
+  test("an approval holds for the directory, however Windows spells it, and so does taking it back", { skip: process.platform !== "win32" }, () => {
+    const file = path.join(tmp(), "a.json");
+    const approvals = new HookApprovals(file);
+    write(file, JSON.stringify({ version: 1, projects: { "C:\\Work\\App": ["old"], "D:\\other": ["o"] } }));
+    approvals.approve("c:\\work\\app", ["new"]);
+    assert.deepEqual(
+      ["old", "new"].map((h) => approvals.has("C:\\work\\App", h)),
+      [true, true],
+    );
+    approvals.keep("C:\\WORK\\App", []);
+    assert.deepEqual(
+      [approvals.has("C:\\Work\\App", "old"), approvals.has("c:\\work\\app", "new"), approvals.has("D:\\other", "o")],
+      [false, false, true],
+    );
   });
 
   test("approve() takes the ids of what was shown, and refuses them all when one has changed since", () => {
@@ -115,16 +268,19 @@ describe("approval", () => {
     const defs = loadHooks(home, project);
     const set = hookSet(defs, { home, projectDir: project, approvals: new HookApprovals(path.join(home, "a.json")) });
     const states = () => defs.map((d) => set.status(d));
+    const active = () => set.hooks.map((hook) => hook.active?.());
+    assert.deepEqual(active(), [true, false, false], "asked before the matcher");
     const [mine, a, b] = defs.map((d) => set.id(d));
-    assert.equal(mine, undefined);
     write(path.join(project, "a.sh"), "two");
     assert.throws(() => set.approve([b, a]), /is not, or no longer, what waits for approval/);
-    assert.throws(() => set.approve([hookHash(defs[0], project)]), /is not, or no longer/, "a user's hook takes no approval");
+    for (const id of [mine, hookHash(defs[0], project)])
+      assert.throws(() => set.approve([id]), /is not, or no longer/, "a user's hook takes no approval");
     write(file, hooks("sh a.sh"));
-    assert.throws(() => set.approve([b]), /config\.json has changed since pure started/);
+    assert.throws(() => set.approve([b]), /config\.json has changed since pure read it/);
     assert.deepEqual(states(), ["runs", "pending", "pending"]);
     set.approve([set.id(defs[1])]);
     assert.deepEqual(states(), ["runs", "runs", "pending"]);
+    assert.deepEqual(active(), [true, true, false]);
   });
 
   test("/hooks lists the whole of each hook; approve takes what was listed, and lists again what has changed", async () => {
@@ -155,6 +311,16 @@ describe("approval", () => {
     assert.match(await run("approve"), /note: approved 2 project hooks; they run from now on/);
     assert.deepEqual(states(), ["runs", "runs"]);
     assert.match(await run("approve"), /note: no project hooks wait for approval/);
+  });
+
+  test("/hooks shows the shell of a hook that names none, where there is a choice", async () => {
+    const [home, cwd] = [tmp(), tmp()];
+    write(path.join(home, "config.json"), { hooks: { Stop: [{ hooks: ["x", ["x"]].map((command) => ({ type: "command", command })) }] } });
+    const set = hookSet(loadHooks(home, cwd), { home, projectDir: cwd, approvals: new HookApprovals(path.join(home, "a.json")) });
+    const lines = [];
+    await runCommand({ hooks: set, session: { agent: { executor: { cwd } } } }, { print: (...l) => lines.push(...l), note: () => {} }, "hooks", "");
+    const shell = defaultHookShell();
+    assert.deepEqual(lines.join("\n").match(/defaultShell: \w+/g), shell ? [`defaultShell: ${shell}`] : null, "of the string only");
   });
 
   test("the files a command names are found, however it is written", () => {

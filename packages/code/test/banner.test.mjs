@@ -2,11 +2,8 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-
-// Children read settings from PURE_HOME: an empty one keeps the user's own config out of the tests.
-process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "pure-home-"));
+import { runPure } from "./start-pure.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const b = await import("file:///" + path.join(root, "packages/code/dist/modes/interactive/banner.js"));
@@ -298,23 +295,13 @@ describe("start screen", () => {
   });
 
   test("piped input or output prints only the info, never the portrait", () => {
-    const r = spawnSync(process.execPath, [path.join(root, "packages/code/dist/main.js"), "-C", root], {
-      windowsHide: true,
-      input: "",
-      encoding: "utf8",
-      env: { ...process.env, ANTHROPIC_API_KEY: "x", ANTHROPIC_BASE_URL: "", NO_COLOR: "1" },
-      timeout: 20000,
-    });
+    const r = runPure(["-C", root], { input: "", env: { ANTHROPIC_API_KEY: "x", ANTHROPIC_BASE_URL: "" }, timeout: 20000 });
     assert.match(r.stdout, /^Pure Code v\d+\.\d+\.\d+\n/);
     assert.doesNotMatch(r.stdout, /@@@/);
   });
 
   test("pure --banner prints the full portrait and exits", () => {
-    const r = spawnSync(process.execPath, [path.join(root, "packages/code/dist/main.js"), "--banner"], {
-      windowsHide: true,
-      encoding: "utf8",
-      timeout: 20000,
-    });
+    const r = runPure(["--banner"], { timeout: 20000 });
     assert.equal(r.status, 0);
     assert.equal(
       r.stdout,

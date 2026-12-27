@@ -4,6 +4,7 @@ import { checkAnswer } from "./ask.js";
 import type { Background } from "./background.js";
 import type { CallIds, UsedCallIds } from "./call-ids.js";
 import type { DispatchOptions, HookInput, HookOutcome } from "./hooks.js";
+import type { StreamOptions } from "./options.js";
 import type { Nesting } from "./sub-agent.js";
 import type { AgentEvent, Answer, Content, Envelope, Input, LogEvent, RunResult } from "./types.js";
 
@@ -27,6 +28,8 @@ interface RunSetup extends Nesting {
   fire(input: Omit<HookInput, "agent" | "cwd">, opts: DispatchOptions): Promise<HookOutcome>;
   /** The background work this run answers for: the top level's, and none in a replay. */
   background(): Background | undefined;
+  /** What the app does before tools run (see StreamOptions). */
+  beforeTools?: StreamOptions["beforeTools"];
 }
 
 /** The state of a run. */

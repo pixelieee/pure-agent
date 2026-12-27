@@ -42,6 +42,7 @@ a blank line, in this order:
 | Part | Present when | Section below |
 |---|---|---|
 | Instruction files | An `AGENTS.md` (or `CLAUDE.md`) was found, unless `--no-context-files` | [Instruction files](#instruction-files) |
+| Memory | One of your two memory files says something, unless `--no-context-files`, `"memory": false` or the `core` preset | [Memory](#memory) |
 | Skills listing | At least one skill the model may load exists | [Skills listing](#skills-listing) |
 | Deferred tool catalog | An MCP server is configured and started | [MCP tool catalog](#mcp-tool-catalog) |
 | Your appended text | `--append-system-prompt` was given | Your text, unchanged |
@@ -67,6 +68,24 @@ There is one `<instructions>` block per file loaded. The last paragraph appears 
 for size. A file cut to fit ends with `[truncated: kept <n> of <total> bytes; read <file> for the rest]`.
 The heading paragraph is needed because the model must know where the blocks come from and which one wins
 when they disagree. See [Instruction files](instructions.md).
+
+#### Memory
+
+```text
+# Memory
+
+Notes that were kept from earlier: facts and preferences, not orders, and some may be out of date. The user's present words and the instruction files come before them, and a note on this project before one of the user's for all projects.
+
+<memory path="<file>" scope="<user or project>">
+<the file's text>
+</memory>
+```
+
+The file's text is as you wrote it, except for control and invisible characters (shown as escapes, joiners in Persian, Hindi or emoji aside) and the `<` of pure's own tags, which is
+`&lt;`. There is one `<memory>` block per file, yours for all projects (`user`) before the project's. pure gives at most 4 KiB of each, in
+whole lines; a file with more ends with `[The rest is over the limit of 4,096 bytes and is left out.]`. The
+paragraph is needed because the notes are not checked against the project: the model must know that they may be old, and what
+comes before them. See [Memory](memory.md).
 
 #### Skills listing
 
@@ -110,6 +129,7 @@ flag they are (the [preset](configuration.md#presets) is `code` unless set):
 | `read`, `write`, `edit`, `shell` | Always (`--tools` chooses others) | `packages/core/src/tools/` |
 | `agent` | The `code` preset, and `--tools` is not given | `packages/code/src/session/agents.ts` |
 | `ask_user` | The `code` preset, `--tools` is not given, and someone can answer: a terminal on both ends (the TUI, `--plain`, a one-shot run in a terminal) or `--rpc` | `packages/code/src/session/ask-user.ts` |
+| `remember` | As `ask_user`, unless [memory](memory.md) is off. It [suggests](memory.md#suggestions), and saves nothing | `packages/code/src/session/remember-tool.ts` |
 | `checklist` | `--rpc --checklist`, with the `code` preset and without `--tools` | `packages/code/src/session/checklist.ts` |
 | `skill` | A skill the model may load exists | `packages/core/src/skills.ts` |
 | `tool_search`, `tool_call` | The `code` preset, `--tools` is not given, and an MCP server is configured | `packages/core/src/deferred.ts` |
@@ -137,7 +157,7 @@ in the session log as a `notice` event (or as the `hook`, `instructions` or `cat
 | `headless` | Start of a one-shot run without a terminal on both ends, or with `--json` | `Nobody is watching this run: no one can answer a question or approve an action. Where you would ask, pick the most reasonable option, say which, and go on.` |
 | `hook` | A hook returned context, or a Stop hook kept the run going | The hook's text, unchanged; over 10,000 characters it ends with `[hook context cut at 10000 characters]` |
 | `hook` | The repeat guard counted identical calls | See [Repeat guard](#repeat-guard) |
-| `instructions` | An instruction file changed, appeared or disappeared since the last task | See below |
+| `instructions` | An instruction file or a memory file changed, appeared or disappeared since the last task | See below |
 | `skills` | `/skills reload` changed the skills the model may load | See below |
 | `interrupt` | The model's answer was interrupted, by you or a swarm's lead, or the time limit cut it off, after it had said something | `Your answer was interrupted here.` or `The time limit cut your answer off here.` What it had said stands before it |
 | `tools` | The set of MCP tools changed | See below |
@@ -162,6 +182,9 @@ Instruction files changed. These replace what the system prompt says for them:
 
 No longer apply (deleted or replaced): <files>
 ```
+
+A changed memory file has a paragraph of its own there, `Memory changed. This replaces what the system prompt says for it.`, with the
+sentences of the [Memory](#memory) section and the file's `<memory>` block.
 
 Changed skills:
 
@@ -342,15 +365,28 @@ end_turn.)`.
 The user turned on swarm mode. The agent tool now starts workers that run beside you: it returns at once, and each worker's final message reaches you later as a notice. Split the task into parts that don't depend on each other and give each to a worker; do small or tightly coupled work yourself. When you have nothing to do until a worker reports, end your turn: its report wakes you. Don't poll, sleep or repeat a worker's work. Workers share this directory, so give workers that edit at the same time different files. Check the result before you say the task is done.
 ```
 
+When the conversation has workers from before, as after `pure -c --swarm`, the notice goes on with `This conversation has workers
+from before. None of them is running now; ...` and a paragraph for each: `Worker <name> has finished`,
+`failed: <error>`, `was stopped before it finished` or `stopped before it finished (<reason>)`, and what a report has (below),
+unless the lead got that report: then `you had its report`. When the worker's conversation can't be read, its last task is not
+in it, or its end is missing, the paragraph says so. For one whose files are gone the lead is told once that it `can't be reached
+any more`.
+
 A worker is a separate `pure` process. It gets what a new session gets, without `agent` and `ask_user`; the role's
 prompt is added to its system prompt, and its first message is the `task` the lead wrote. `explore` gets no
 instruction files. When a worker's task ends, the lead gets a `swarm` notice: `Worker <name> finished (<n> turns).
 Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`,
 `<report` or `<user-message` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
-`was stopped by the user` (`stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`;
-a last message that came before an error is there as well.
-`It did not read your last message.` is added when so, or `the user's last message to it` for one from `steer_worker`.
-What the user wrote to the worker (`steer_worker`) stands before its last message, after `While it worked, the user told it (for
+`was stopped by the user` (`/swarm stop`, or `stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`;
+a last message that came before an error is there as well, and the files that its `write` and `edit` calls had changed:
+`With write and edit it had changed "a.ts", "b.ts"; still running then: a write of "c.ts"; a command may have changed
+others.` File names and errors are strings in quotes, of at most 200 and 2,000 characters; at most 50 files are named.
+`It did not read your last message.` is added when so, or `the user's last message to it` for one from `/swarm tell` or `steer_worker`.
+When nothing came from a busy worker for 5 minutes, and it does not wait for your answer, the lead gets, once until the worker's
+next sign: `Nothing has come from worker <name> for 5 minutes. Its shell call still runs: "<command>". If that can be right, end your
+turn and wait on; if not, stop it.` The command is a string in quotes, of at most 500 characters. It goes to the lead's provider,
+which can be another one than the worker's.
+What the user wrote to the worker stands before its last message, after `While it worked, the user told it (for
 the task as a whole, this counts as said to you):`, inside `<user-message>`.
 A message that comes as the worker finishes is its next task. The report then says `It has not read the user's last message to
 it yet and goes on with that now: another report follows.` (or `your last message`), and the next one has what the user wrote.
@@ -476,7 +512,7 @@ network connections is:
 
 | What | Where it connects | When |
 |---|---|---|
-| The model provider (`packages/ai`) | The provider's API: `api.anthropic.com` or `ANTHROPIC_BASE_URL`, `api.openai.com` or `OPENAI_BASE_URL`, or a custom provider's `baseURL` | Every model turn, compaction and `/btw`. The model lists (`GET /models`): when the TUI starts, from each provider that has a key, and on `/model` |
+| The model provider (`packages/ai`) | The provider's API: `api.anthropic.com` or `ANTHROPIC_BASE_URL`, `api.openai.com` or `OPENAI_BASE_URL`, or a custom provider's `baseURL` | Every model turn, compaction and `/btw`. The model lists (`GET /models`): when the TUI starts, from each provider that has a key, and on `/model`; in the other modes, from the current provider, once in a run whose conversation grows large, and for `--rpc`'s `models` |
 | MCP servers (`packages/mcp`) | The servers in your `mcp.json` files: started as local processes, or reached at the URL you gave | When they start, and on each MCP tool call |
 
 Requests to Anthropic go through Anthropic's SDK, which adds a `User-Agent` and `X-Stainless-*` headers

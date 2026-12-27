@@ -4,7 +4,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveModel } from "@pure-agent/ai";
-import { type Content, type ContextUsage, type Envelope, findProgram, type Permission, type Run, type ToolCall } from "@pure-agent/core";
+import { type Content, type ContextUsage, type Envelope, findProgram, type Run } from "@pure-agent/core";
 import {
   ALT_SCREEN,
   Pager,
@@ -61,6 +61,7 @@ import {
   stripAnsi,
   wrap,
 } from "@pure-agent/tui";
+import { inputTurn } from "../../common/input-turn.js";
 import { findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import type { ProviderSetup } from "../../config/configure-provider.js";
@@ -108,6 +109,8 @@ export interface Host {
   lastAside?(): { question: string; answer: SideAnswer } | undefined;
   /** /swarm: turn swarm mode on, before a task starts. Throws with a message for the user. */
   startSwarm?(): void;
+  /** Whether what follows /swarm steps in with one worker: the command does it, also while a task runs. */
+  workerStep?(arg: string): boolean;
   /** The swarm's busy workers, each with what it does now; and whether the lead has nothing to do but wait for them. */
   swarm?(): { workers: { name: string; doing: string }[]; waiting: boolean } | undefined;
 }
@@ -150,8 +153,11 @@ export interface InteractiveOptions {
   toolOutput?: "brief" | "full";
   /** The colour scheme (PURE_SCHEME wins). */
   scheme?: string;
-  /** No key for any provider: run the first-run setup, with the pure directory it may save to. */
-  firstRun?: { home: string };
+  /**
+   * No provider, or a chosen one that can't be used: run the first-run setup, with the pure directory it may save to.
+   * `problem` says why the chosen one can't be used. `official`: offer the official APIs that have their key too; whether Anthropic has credentials.
+   */
+  firstRun?: { home: string; problem?: string; official?: { anthropic: boolean } };
   /** How long, in ms, the keyboard must rest before a question that just came up takes keys. Default 500. */
   settle?: number;
 }
@@ -322,7 +328,7 @@ export class Interactive {
       onUpdate: () => this.draw(),
     });
     this.header = opts.header ?? null;
-    if (opts.firstRun) this.firstRunSetup(opts.firstRun.home, platform);
+    if (opts.firstRun) this.firstRunSetup(opts.firstRun, platform);
     this.transcript = new Transcript({
       look: this.look,
       width: () => this.width,
@@ -353,8 +359,8 @@ export class Interactive {
   }
 
   /** The approval gate, for the agent's canUseTool (see Approvals). "ask" raises an approval_request, which the prompt answers. */
-  gate(permission: Permission, call: ToolCall, hookAsk?: string): ReturnType<Approvals["gate"]> {
-    return this.approvals.gate(permission, call, hookAsk);
+  gate(...of: Parameters<Approvals["gate"]>): ReturnType<Approvals["gate"]> {
+    return this.approvals.gate(...of);
   }
 
   /** Lines from outside a command (a swarm worker ended, the swarm's table): muted, in the transcript. */
@@ -366,6 +372,12 @@ export class Interactive {
   /** Something the user should know that no command printed (a save that went elsewhere): a warning note. */
   notice(text: string): void {
     this.note(text, "warning");
+  }
+
+  /** Resolves once the keys pressed during a piece of blocking work have been handled. */
+  async inputRead(): Promise<void> {
+    await inputTurn();
+    await this.term.escDecided();
   }
 
   /** Run until the user exits. */
@@ -460,10 +472,11 @@ export class Interactive {
       if (i >= 0) this.pending.splice(i, 1);
     }
     if (e.type === "approval_request") {
+      const shown = this.approvals.shown(e);
       // Asked just before a switch to another mode: decided like the calls after it.
       if (this.approvals.ask(e))
         this.prompts.push(
-          new ApprovalPrompt(e, this.look, {
+          new ApprovalPrompt(shown, this.look, {
             hunks: this.transcript.hunksOf(e.name, e.input),
             shell: this.shell,
             bash: this.approvals.bash,
@@ -492,6 +505,11 @@ export class Interactive {
     this.prompts = this.prompts.filter((q) => q instanceof QuestionPrompt || this.approvals.waits(q.request.id));
   }
 
+  /** See Approvals.forgetTools; the event of each refusal takes its prompt away. */
+  forgetTools(prefix: string): void {
+    this.approvals.forgetTools(prefix);
+  }
+
   private interrupt(): void {
     this.run?.run.send({ type: "interrupt" });
   }
@@ -518,7 +536,7 @@ export class Interactive {
 
   /** /swarm <task>: the task goes to the agent as typed, with swarm mode on. */
   private swarm(task: string): boolean {
-    if (!this.host.startSwarm) return false;
+    if (!this.host.startSwarm || this.host.workerStep?.(task)) return false;
     if (this.run || this.busy) {
       this.note("/swarm waits for the task to finish (esc interrupts it)", "warning");
       return true;
@@ -785,15 +803,18 @@ export class Interactive {
     this.draw();
   }
 
-  private firstRunSetup(home: string, platform: string): void {
+  private firstRunSetup(o: NonNullable<InteractiveOptions["firstRun"]>, platform: string): void {
     const { list = [], credentialsFile = "" } = this.host.providers?.() ?? {};
     const own = list.filter((p) => !p.builtin);
-    this.overlay = new Setup(this.look, home, platform, own, (r) => {
+    // An official API whose key is set already can be chosen as it is.
+    const ready = o.official ? list.filter((p) => p.builtin && p.keySet) : [];
+    if (o.official?.anthropic) ready.push({ name: "anthropic", api: "anthropic", builtin: true, keySet: true, ownURL: false });
+    this.overlay = new Setup(this.look, o.home, platform, [...own, ...ready], o.problem, (r) => {
       if (r?.kind !== "own") return void this.setupDone(r);
       const { provider } = r;
       if (typeof provider !== "string" && provider.keySet) return void this.providerDone(provider.name);
       // The /provider form; Esc at its first step comes back here.
-      const done = (p: ProviderSetup | null) => (p ? void this.providerDone(p) : this.firstRunSetup(home, platform));
+      const done = (p: ProviderSetup | null) => (p ? void this.providerDone(p) : this.firstRunSetup(o, platform));
       this.overlay = new ProviderForm(this.look, own, this.formHost(credentialsFile), done, provider);
     });
   }

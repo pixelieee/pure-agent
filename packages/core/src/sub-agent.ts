@@ -4,7 +4,18 @@ import { endOf } from "./cut.js";
 import type { Gate } from "./gates.js";
 import type { Hook } from "./hooks.js";
 import type { AgentOptions, StreamOptions } from "./options.js";
-import { ToolError, type AgentEvent, type LogEvent, type Permission, type Run, type RunResult, type Tool, type ToolContext } from "./types.js";
+import {
+  ToolError,
+  type AgentEvent,
+  type LogEvent,
+  type ModelResponse,
+  type Permission,
+  type Run,
+  type RunResult,
+  type Tool,
+  type ToolContext,
+  type UsageOrigin,
+} from "./types.js";
 import { emptyUsage, spentBy } from "./usage.js";
 
 /**
@@ -170,20 +181,23 @@ export function agentTool(host: SubAgentHost, opts: AsToolOptions): Tool<{ task:
         event({ type: "subagent_start", path, depth, role: opts.name });
         // What the run has used so far, its own sub-agents' included: what a failed run still cost.
         const spent = emptyUsage();
+        let last: ModelResponse | undefined;
+        const origin = (): UsageOrigin => (last ? { provider: last.provider, model: last.message.model, time: Date.now() } : {});
         let r: RunResult;
         try {
           for await (const env of run) {
             spentBy(env.event, spent);
+            if (env.event.type === "model_response" && env.agent === path) last = env.event;
             ctx.emit(env);
           }
           r = await run.result;
         } catch (err) {
           const error = err instanceof Error ? err.message : String(err);
-          scope?.report({ path, usage: spent, stopReason: "error", error });
+          scope?.report({ path, usage: spent, stopReason: "error", error, ...origin() });
           event({ type: "subagent_end", path, stopReason: "error", usage: spent, error });
           throw err;
         }
-        scope?.report({ path, usage: r.usage, stopReason: r.stopReason });
+        scope?.report({ path, usage: r.usage, stopReason: r.stopReason, ...origin() });
         event({ type: "subagent_end", path, stopReason: r.stopReason, usage: r.usage });
         const max = limit(host.options.maxResultChars, 32_000, 100);
         const fit = (s: string) =>

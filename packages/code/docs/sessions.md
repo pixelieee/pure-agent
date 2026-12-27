@@ -14,9 +14,19 @@ pure saves every interactive conversation, so you can quit and continue later.
 | Any mode with `--no-session` | No. With `-c` or `--resume` it continues that session without saving over it |
 
 A conversation is saved when a task starts, after each step of it (once every tool call the model made has its
-result), and when it ends, also with an error or an interrupt. If pure is killed or its terminal is closed during a
-task, `pure -c` goes on from the last complete step. A command that was running then is not in the log, though what it
-changed stays. A session with no tasks is not written.
+result), and when it ends, also with an error or an interrupt. A step with a command, an edit, a sub-agent or another
+call that may change something (also one that needs no approval, such as a tool of an MCP server with `autoApprove: "all"` or a
+message to a swarm's worker) is also saved once all its calls are approved, before that call starts, and at each
+result. An interrupt during the save still stops the call.
+
+If pure is killed or its terminal is closed during a task, `pure -c` goes on from there. A call that was running
+then stands in the conversation as failed: the model is told that it may have run in full, in part or not at all, so
+that it checks before it makes the call again. When pure ends while a call waits for your approval, nothing of the step
+has run, and it is left out. A session with no tasks is not written.
+
+When a save fails during a task, as on a full disk, the task goes on and pure tries again at each step. When two in a row
+have failed, it tells you, once in a task: in the transcript, on stderr with `pure "task"`, and as a [`not_saved` line](json-and-rpc.md#events) in `--json` and
+`--rpc`.
 
 ## Continuing
 
@@ -55,7 +65,9 @@ pure: session 3fa91c07 was changed by another pure; this conversation continues 
 ```
 
 From then on this process saves to the new session, and an interactive session's `resume with:` line on
-exit names it. Each window keeps
+exit names it. The conversations of its swarm's workers are copied to the new session. One
+that is at work is copied again when it ends: when pure is killed before that, the new session has it as it was at the
+first copy. A worker started after the other window saved stays in the old session too. Each window keeps
 its own turns, one session each; pure does not merge them. To go on from what the other window saved, resume the
 session again, also in the window where it is open.
 
@@ -64,16 +76,18 @@ session again, also in the window where it is open.
 ```
 ~/.pure/sessions/<project>/<id>.jsonl         the conversation log
 ~/.pure/sessions/<project>/<id>.meta.json     a small summary for /resume
+~/.pure/sessions/<project>/<id>.swarm/        the conversations of its swarm's workers
 ```
 
 - `~/.pure` is `%USERPROFILE%\.pure` on Windows; `PURE_HOME` replaces it.
+- A summary counts only for the session that its file is named after; one with another `id` in it is left out of the list.
 - `<project>` is the working directory's base name plus the first 8 hex digits of a SHA-256 of its full
   path, for example `my-app-1a2b3c4d`. On Windows the path is lower-cased first.
 - `<id>` is 8 random hex digits, for example `3fa91c07`.
 - The files are readable only by you (mode 0600, in directories with mode 0700, on Linux and macOS).
 - The log is rewritten whole at each save, to a file beside it that then takes its place, so a killed pure leaves the
   old log or the new one. It can also leave a `<id>.jsonl.<number>-<8 hex digits>.tmp`, a copy of the conversation, which a later
-  pure in this directory removes. If the end of a log is missing all the same, pure leaves out the step it was in and
+  pure in this directory removes. If the last line of a log is cut all the same, pure leaves that line out and
   says so. It is not written when another process changed it since (see
   [The same session in two windows](#the-same-session-in-two-windows)).
 
@@ -114,8 +128,8 @@ standard tools.
 | `type` | Fields | Meaning |
 |---|---|---|
 | `user` | `content`, `steer?` | A prompt, or a steer (`steer: true`) delivered while a task ran. `content` is a string or an array of content blocks |
-| `model_response` | `message` | One model turn, in the Anthropic Messages format, whichever provider produced it: `content` blocks of type `text`, `thinking` or `tool_use`, plus `stop_reason` and `usage`. A `tool_use` block may have a `signature`: what the provider wants back with the call |
-| `partial_response` | `text` | An answer that an interrupt or the time limit cut off, as far as it had come, in place of `model_response` |
+| `model_response` | `message`, `provider?`, `time?` | One model turn, in the Anthropic Messages format, whichever provider produced it: `content` blocks of type `text`, `thinking` or `tool_use`, plus `model`, `stop_reason` and `usage`. A `tool_use` block may have a `signature`: what the provider wants back with the call. `provider` is the one that answered, and `time` when, in milliseconds since the epoch. Logs from before pure kept them lack both |
+| `partial_response` | `text` | An answer that an interrupt or the time limit cut off, as far as it had come, in place of `model_response`. The tokens it took are not known |
 | `tool_result` | `id`, `name`, `output`, `isError` | What a tool returned to the model |
 | `approval` | `id`, `allow`, `reason?` | The answer to an approval request |
 | `done` | `result`, `stopReason`, `turns`, `usage` | The end of a task |
