@@ -94,6 +94,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - The approval of a project's hook also covers scripts written as `/c/project/x.sh`, `~+/x.sh` or `/proc/self/cwd/x.sh`.
 - When you refuse a call with a reason, the model is also told that you refused it and that it did not run. The same for
   `approve` with a `reason` over `--rpc`.
+- Those MCP calls of a swarm's worker that ask, ask each time: "Yes, always" is not offered for them, and one given for the session's own calls
+  does not cover them.
 - A project's `skills.paths` can only name directories of its repository, and they are searched after yours.
 - With no provider set up, the error of a task also says how to use another one than Anthropic.
 - An MCP server over HTTP that has restarted goes on working: pure opens a new session when the old one is refused. One that
@@ -172,6 +174,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.
+- A long task with `-p`, `--json` or `--rpc`, and a swarm's worker, compacts the conversation before it is full, as the interactive
+  session does: pure now looks up the model's context window there too.
 - On Windows, a command that is stopped (timeout, interrupt, or pure exiting) takes the programs behind `npm run` with it;
   they went on and held their ports.
 - Saving a key replaces `credentials.json` as a whole: when pure is killed meanwhile, the old file is still there, and a key
