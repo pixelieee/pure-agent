@@ -335,6 +335,8 @@ same `req`. The events of a task, and its failure, do not.
 - **`aside`.** `{"type":"aside","text":"...","tools":[]}`: the answer to a side question, as [`/btw`](slash-commands.md#btw)
   gives it: from the conversation so far, nothing is kept, and `tools` names the tools it tried, which did not run. Other
   messages are read meanwhile.
+  - With `"stream":true` the words come as the model writes them, in lines `{"type":"aside_text","delta":"..."}` with the `req` of
+    the request, before the `aside` line, which has the whole answer.
   - With `"steer":true` the message is answered at once **and** goes to the running task, as `steer` does, with a
     [notice](what-pure-sends.md#answers-while-a-task-runs) of what was answered. When the task has ended by then, or
     ends before it takes the message, the message starts a new one. Several such messages reach the task in the order in

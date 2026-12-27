@@ -12,9 +12,16 @@ export interface RpcRequest {
   slow?: boolean;
   /**
    * The reply; undefined for none. Throws an error with a message for the client. `late` takes messages to the
-   * task; `gone` is aborted when nobody waits for the reply any more.
+   * task; `gone` is aborted when nobody waits for the reply any more; `tell` writes a line that belongs to the request, before
+   * the reply.
    */
-  run(ctx: ModeContext, msg: RpcMessage, late: LateMessages, gone: AbortSignal): object | undefined | Promise<object | undefined>;
+  run(
+    ctx: ModeContext,
+    msg: RpcMessage,
+    late: LateMessages,
+    gone: AbortSignal,
+    tell: (line: object) => void,
+  ): object | undefined | Promise<object | undefined>;
 }
 
 /** A string field that must be there. Throws when it is not, or is blank. */

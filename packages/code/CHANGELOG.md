@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `"stream": true` in an `aside` over `--rpc` sends the words of the answer as they come, in `aside_text` lines.
 - `askInPlan` in the declaration of an MCP server names tools that ask you in plan mode instead of being refused, each time. It
   counts in `~/.pure/mcp.json` and `--mcp-config` files; a project's `.mcp.json` can't set it.
 - Memory: pure gives the model the facts and preferences that you write in `~/.pure/memory.md`, and for one project in

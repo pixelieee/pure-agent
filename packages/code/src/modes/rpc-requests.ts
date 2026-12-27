@@ -257,17 +257,20 @@ const REQUESTS: Record<string, RpcRequest> = {
     },
   },
 
-  // A side question; with "steer", an answer at once to a message that the running task then gets as well.
+  // A side question; with "steer", an answer at once to a message that the running task then gets as well. With "stream" its
+  // words are told as they come.
   aside: {
     slow: true,
-    async run(ctx, msg, late) {
+    async run(ctx, msg, late, _gone, tell) {
       const { text: content, images } = contentOf(msg);
       withProvider(ctx);
       const line = ({ text, tools }: AsideResult) => ({ type: "aside", text: text.trim(), tools });
-      if (msg.steer !== undefined && typeof msg.steer !== "boolean") throw new Error('"steer" is true or false');
-      if (!msg.steer) return line(await ctx.session.side.ask(content, { images }));
+      for (const name of ["steer", "stream"])
+        if (msg[name] !== undefined && typeof msg[name] !== "boolean") throw new Error(`"${name}" is true or false`);
+      const opts = { images, ...(msg.stream === true && { onText: (delta: string) => tell({ type: "aside_text", delta }) }) };
+      if (!msg.steer) return line(await ctx.session.side.ask(content, opts));
       if (!ctx.current) throw new Error("nothing is running");
-      const { steered, ...said } = await late.pass(blocksOf(content, images), (signal) => ctx.session.side.reply(content, { images, signal }));
+      const { steered, ...said } = await late.pass(blocksOf(content, images), (signal) => ctx.session.side.reply(content, { ...opts, signal }));
       return { ...("error" in said ? { type: "error", message: said.error } : line(said.answer)), steered };
     },
   },

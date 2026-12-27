@@ -154,7 +154,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     const error = (message: string) => reply({ type: "error", message });
     const request = requestOf(msg.type);
     if (request) {
-      const answered = (async () => request.run(ctx, msg, late, gone.signal))().then(
+      const answered = (async () => request.run(ctx, msg, late, gone.signal, reply))().then(
         (line) => line && reply(line),
         (err: Error) => error(err.message),
       );
