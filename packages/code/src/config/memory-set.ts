@@ -11,6 +11,7 @@ import {
   replaceInMemory,
   restoreToMemory,
   saidIn,
+  textIn,
   writableFile,
 } from "./memory-write.js";
 
@@ -20,11 +21,18 @@ export interface MemoryChange {
   removed?: RemovedLine;
 }
 
+/** A change since pure started, with a number that no other one has. */
+export interface MadeChange extends MemoryChange {
+  n: number;
+}
+
+/** As many can be taken back. */
+const MAX_CHANGES = 50;
+
 export class Memory {
-  private last?: MemoryChange;
-  /** The last change that the model made by itself since pure started, with a number that no other has; none once it was taken back. */
-  byModel?: MemoryChange & { n: number };
-  private changes = 0;
+  /** What can be taken back, the oldest first. */
+  private changes: (MadeChange & { byModel: boolean })[] = [];
+  private made = 0;
 
   /** `home` is pure's folder, `cwd` where it runs; `off` says why the model gets no memory, if so. */
   constructor(
@@ -39,9 +47,16 @@ export class Memory {
   /** Add what the user said, with today's date. Throws for the user when it can't be saved. */
   add(level: MemoryFile["level"], text: string): MemoryLine {
     const added = addToMemory(this.home, this.cwd, level, text);
-    this.last = { added };
+    this.note({ added }, false);
     return added;
   }
+
+  private note(change: MemoryChange, byModel: boolean): void {
+    this.changes = [...this.changes, { ...change, n: ++this.made, byModel }].slice(-MAX_CHANGES);
+  }
+
+  /** The changes that the model made by itself and that nobody took back, the oldest first. */
+  saved = (): MadeChange[] => this.changes.filter((c) => c.byModel).map(({ byModel: _, ...change }) => change);
 
   /**
    * What the model keeps by itself: `text` as a new line, or in the place of the line that says `replaces`, or only that line
@@ -53,8 +68,7 @@ export class Memory {
       replaces === undefined
         ? { added: addToMemory(this.home, this.cwd, level, said ?? "") }
         : replaceInMemory(this.home, this.cwd, level, replaces, said);
-    this.last = change;
-    this.byModel = { n: ++this.changes, ...change };
+    this.note(change, true);
     return change;
   }
 
@@ -86,20 +100,30 @@ export class Memory {
 
   drop = (id: number): Suggestion => dropSuggestion(this.home, this.cwd, id);
 
+  /** Drop the suggestion that says this, of either level, if one waits. For the model, which takes back what it suggested. */
+  withdraw(said: string): boolean {
+    const waits = this.suggestions().find((s) => s.text === textIn(said.trim()));
+    if (waits) this.drop(waits.id);
+    return !!waits;
+  }
+
   /** Take a line out, and say where it was. Throws for the user when it is not there. */
   remove = (line: MemoryLine): RemovedLine => removeFromMemory(this.home, this.cwd, line);
 
   /** Put back what remove() took out. */
   restore = (line: RemovedLine): void => restoreToMemory(this.home, this.cwd, line);
 
-  /** Take back the last change that this process made, and say which. `n`: only that one of the model's. Throws when there is none. */
+  /**
+   * Take back a change made since pure started, and say which: the last one, or the model's own with the number `n`. Throws
+   * when there is none, or when its line was changed since: then the later change has to go first.
+   */
   undo(n?: number): MemoryChange {
-    const { last } = this;
-    if (!last || (n !== undefined && (this.byModel?.n !== n || this.byModel.added !== last.added || this.byModel.removed !== last.removed)))
-      throw new Error("nothing to take back: that goes for the last change of memory since pure started, once");
-    if (last.added) this.remove(last.added);
-    if (last.removed) this.restore(last.removed);
-    this.last = this.byModel = undefined;
-    return last;
+    const change = n === undefined ? this.changes.at(-1) : this.changes.find((c) => c.n === n && c.byModel);
+    if (!change) throw new Error("nothing to take back: that goes for changes of memory since pure started, each once");
+    if (change.added) this.remove(change.added);
+    if (change.removed) this.restore(change.removed);
+    this.changes = this.changes.filter((c) => c !== change);
+    const { added, removed } = change;
+    return { ...(added ? { added } : {}), ...(removed ? { removed } : {}) };
   }
 }

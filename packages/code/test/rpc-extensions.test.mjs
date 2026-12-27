@@ -57,7 +57,7 @@ describe("--rpc memory", () => {
     const mine = write(path.join(home, "memory.md"), "fact\n".repeat(1000));
     const c = await client(["-C", cwd], env);
     const { files, ...rest } = await c.ask({ type: "memory" });
-    assert.deepEqual(rest, { type: "memory", off: false, limit: 4096, suggestions: [], req: 1 });
+    assert.deepEqual(rest, { type: "memory", off: false, limit: 4096, suggestions: [], saved: [], req: 1 });
     const [one, two] = files;
     assert.deepEqual([one.level, one.path, one.text.length, one.bytes, one.given], ["global", mine, 5000, 5000, 4095]);
     assert.match(one.problem, /^is over 4,096 bytes/);

@@ -243,6 +243,10 @@ export function usable(raw: Record<string, unknown>, warn: (msg: string) => void
       const bad = Object.keys(v).filter((name) => !validAgent(v[name]));
       for (const name of bad) warn(`bad value for "agents.${name}"`);
       out[k] = Object.fromEntries(Object.entries(v).filter(([name]) => !bad.includes(name)));
+    } else if (k === "memory") {
+      // Whoever set it wanted less than the default.
+      out[k] = "ask";
+      warn('bad value for "memory"');
     } else warn(ok ? `bad value for "${k}"` : `unknown setting "${k}"`);
   }
   const unread = unreadIn(raw, file);

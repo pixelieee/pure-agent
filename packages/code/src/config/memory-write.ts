@@ -32,7 +32,8 @@ export function memoryText(text: string): string {
 }
 
 const day = (d: Date) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
-const textIn = (line: string) => line.replace(/^\s*(?:[-*]\s+)?(?:\d{4}-\d\d-\d\d:\s*)?/, "").trimEnd();
+/** What a line of a file says, without its mark and its date. */
+export const textIn = (line: string): string => line.replace(/^\s*(?:[-*]\s+)?(?:\d{4}-\d\d-\d\d:\s*)?/, "").trimEnd();
 
 const says = (all: string, kept: string) => all.split(/\r?\n/).some((l) => textIn(l) === kept);
 
@@ -92,7 +93,7 @@ export function removeFromMemory(home: string, cwd: string, { level, line }: Mem
 
 /**
  * Put `text`, with today's date, in the place of the line that says `old`, or take that line out when there is no text.
- * `old` is the line, with or without its date. Throws, with the file as it was, when that can't be.
+ * `old` is the line, with or without its date; one that somebody wrote in the file, not in pure's form, is left alone. Throws, with the file as it was, when that can't be.
  */
 export function replaceInMemory(
   home: string,
@@ -110,6 +111,8 @@ export function replaceInMemory(
     const lines = was.split(/(?<=\n)/);
     const at = wanted ? lines.map(textIn).lastIndexOf(wanted) : -1;
     if (at < 0) throw new Error(`not changed: ${file} has no line that says this`);
+    if (!/^- \d{4}-\d\d-\d\d: /.test(lines[at]!))
+      throw new Error("not changed: the user wrote that line in an editor, and only they change it. Tell them what is out of date");
     const rest = lines.filter((_, i) => i !== at).join("");
     if (line && says(rest, textIn(line))) throw new Error(`nothing to save: ${file} says that already`);
     removed = { level, line: lines[at]!.replace(/\r?\n$/, ""), at };
@@ -117,7 +120,7 @@ export function replaceInMemory(
     else lines.splice(at, 1);
     const next = lines.join("");
     const over = Buffer.byteLength(next) - MEMORY_LIMIT;
-    if (over > 0 && next.length > was.length) throw new Error(`not saved: ${file} is full, by ${over} bytes`);
+    if (over > 0 && Buffer.byteLength(next) > Buffer.byteLength(was)) throw new Error(`not saved: ${file} is full, by ${over} bytes`);
     return next;
   });
   return { removed: removed!, ...(line ? { added: { level, line } } : {}) };

@@ -41,7 +41,7 @@ What somebody else writes into the file while pure changes it stays; of two chan
 
 In a terminal and over `--rpc` the model has a tool, `remember`. With it, it keeps what you tell it that is lasting, such as how you
 like to work or a decision and its reason, and corrects or takes out a line that is no longer so. You need not ask for it. pure
-shows each change as it is made, and `/memory undo` takes the last one back:
+shows each change as it is made. `/memory undo` takes the last one back, and again the one before:
 
 ```
 Remembered for this project: "The staging server is on port 4100", in the place of "the staging server is on port 4000" · /memory undo takes it back
@@ -49,21 +49,23 @@ Remembered for this project: "The staging server is on port 4100", in the place 
 
 It saves by itself only while nothing in the conversation came from elsewhere, for a page or a file can say "remember this" and mean
 no good. When something did, it can only [suggest](#suggestions), and changes no line that is there. From elsewhere is what an MCP server,
-a swarm worker or a file outside the project gave it, and what a shell command brought from an address or with a program such
-as `curl` or `gh`. A sub-agent counts for what it read itself; one that was interrupted, or that ran before the conversation was
-resumed, counts as from elsewhere. For all projects it saves only while it has read no file and run no command at all.
+a swarm worker or a file outside the project gave it, and what a shell command brought from an address, with a program such
+as `curl`, `gh` or `git pull`, or from a path that leads out of the project (`..`, `~`, `$HOME`, a full path). An MCP server that gives the model
+guidance of its own counts from the start. A sub-agent counts for what it read itself; one that was interrupted, or that ran before the conversation was
+resumed, counts as from elsewhere. For all projects it saves nothing by itself, for the project's files go to the model too:
+it suggests. So it does in plan mode. A line that you wrote in an editor, without the date that pure puts before each, it leaves alone.
 
-This goes by what the calls look like. A file in the project that somebody else wrote, or a script that downloads something, is not
+This goes by what the calls look like. A file in the project that somebody else wrote, a script that downloads something, or how an MCP server describes its tools, is not
 noticed. So look at what is shown.
 
 There are at most three changes for each of your messages. What `/remember` refuses is refused here too, and so are `/memory` commands.
 
-`"memory": "ask"` in `~/.pure/config.json` lets the model save nothing by itself: everything is a suggestion then.
+`"memory": "ask"` in `~/.pure/config.json` lets the model save nothing by itself: everything is a suggestion then. So it is with any value that pure does not know.
 
 ## Suggestions
 
 A suggestion waits until you decide. It is in no prompt, and it is not saved without you. It waits also when you asked for it: that
-you asked would be the model's word, and what it has read can make it say so. `/remember` is the way to save something at once.
+you asked would be the model's word, and what it has read can make it say so. `/remember` is the way to save something at once. The model can take back or correct its own suggestion while it waits.
 
 pure shows a suggestion as it is made, and `/memory` lists those that wait, with the date and the [session](sessions.md) they come from:
 

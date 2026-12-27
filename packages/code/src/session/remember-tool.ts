@@ -5,7 +5,7 @@
 import { type LogEvent, type Tool, ToolError } from "@pure-agent/core";
 import type { Memory, MemoryChange } from "../config/memory-set.js";
 import type { Suggestion } from "../config/memory-suggestions.js";
-import { type Followed, onlyTheUser, outsideOf } from "./outside.js";
+import { type Followed, outsideOf } from "./outside.js";
 
 export const REMEMBER = "remember";
 
@@ -24,8 +24,8 @@ const SAVES = 3;
 export interface RememberOptions {
   /** The project's folder: files outside of it are from elsewhere. */
   root: string;
-  /** Whether the model may write by itself at all. */
-  saves: boolean;
+  /** Whether the model may write by itself now. */
+  saves: () => boolean;
   /** What the sub-agents did. Without it each counts as from elsewhere. */
   followed?: Followed;
   /** Hears of each suggestion and each change. */
@@ -54,7 +54,8 @@ export function rememberTool(
         },
         replaces: {
           type: "string",
-          description: "The line of memory that this corrects, as it stands there. Without `text` the line is taken out.",
+          description:
+            "The line of memory, or your suggestion that still waits, that this corrects, as it stands there. Without `text` it is taken out.",
         },
         level: {
           type: "string",
@@ -72,9 +73,14 @@ export function rememberTool(
       const messages = log.filter((e) => e.type === "user").length;
       if (last?.agent !== agent || last.messages !== messages) last = { agent, messages, saved: 0, suggested: false };
       const outside = outsideOf(log, root, followed);
-      // What goes to every project is worth more to somebody who wants to get something in, and a project's own files are not the user.
-      const alone = saves && !outside.length && (level === "project" || onlyTheUser(log));
+      // For all projects it only suggests: a project's own files are not the user, and what they say is in the prompt from the start.
+      const alone = level === "project" && !outside.length && saves();
       try {
+        if (replaces?.trim() && memory.withdraw(replaces)) {
+          last.suggested = false; // the place of the one that went is free
+          if (!text?.trim()) return "Done: that suggestion no longer waits for the user, and memory never had it.";
+          replaces = undefined;
+        }
         if (alone) {
           if (last.saved >= SAVES) throw new Error(`${SAVES} changes for each message of the user, and this one had them. Don't try again`);
           const change = memory.keep(level, { ...(text?.trim() ? { text } : {}), ...(replaces?.trim() ? { replaces } : {}) });

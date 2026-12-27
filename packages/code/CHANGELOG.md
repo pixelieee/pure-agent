@@ -17,7 +17,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   it out again; over `--rpc` it is `remember` and `forget`, and `restore_memory` puts a line back that was taken out. What looks
   like a key or a password is refused.
 - The model keeps memory with the `remember` tool: it adds a line, and corrects or takes out one that is no longer so, at most three
-  for each of your messages. pure shows each, and `/memory undo` takes the last change back; over `--rpc` it is `saved` in `memory`, and
+  for each of your messages. pure shows each, and `/memory undo` takes them back, the last first; over `--rpc` it is `saved` in `memory`, and
   `undo_memory`. It does so only while nothing in the conversation came from elsewhere, such as an MCP server, a web address or a file
   outside the project. Otherwise, and always with `"memory": "ask"`, it can only suggest a line, which waits, with the conversation and the
   outside sources it comes from, until you `/memory accept` or `/memory drop` it; over `--rpc` that is `accept_memory` and `drop_memory`.

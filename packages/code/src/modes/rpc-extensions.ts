@@ -34,7 +34,7 @@ const memoryOf = ({ memory }: ModeContext, { added, removed }: { added?: MemoryL
   limit: MEMORY_LIMIT,
   files: memory.read().map(({ given, ...file }) => ({ ...file, given: Buffer.byteLength(given) })),
   suggestions: memory.suggestions(),
-  ...(memory.byModel ? { saved: memory.byModel } : {}),
+  saved: memory.saved(),
   ...(added ? { added } : {}),
   ...(removed ? { removed } : {}),
 });
