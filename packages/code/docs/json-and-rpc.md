@@ -340,8 +340,8 @@ same `req`. The events of a task, and its failure, do not.
     so; the provider is in use all the same.
 
   pure puts neither the key nor the base URL in a reply, an error or a log of its own. An endpoint's error text is passed
-  on, less what [Keys and logs](permissions-and-security.md#keys-and-logs) says is taken out. For an
-  `anthropic` endpoint that can't be reached, the error names its host. What was saved is said on stderr. The next start
+  on, less what [Keys and logs](permissions-and-security.md#keys-and-logs) says is taken out. When the
+  address in `ANTHROPIC_BASE_URL` can't be reached, the error names its host. What was saved is said on stderr. The next start
   may still use something else: a key in the environment, `PURE_PROVIDER` and a project's own settings win.
 - **`check_provider`.** Ask a provider, by its name in `providers`, for its model list, with the key and the address that it
   has now, for example after a `setup`. The reply is

@@ -221,6 +221,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `SessionStart` hooks run again with the next prompt when an interrupt stopped them during the first one, also after a
   change of model or effort. Before, the conversation went on without their context.
 - When an endpoint quotes your API key in its error text, `pure` shows and saves `[API key]` in its place.
+- An endpoint's error names the address as `[address]`, as the docs say, and `[API key]` stands for the key in base64 too. With
+  the `chat` and `responses` formats, a model list or an error without an end no longer holds pure up.
 - Saving a key no longer overwrites a `credentials.json` that is there but can't be read or is not valid JSON, which
   lost every saved key: it stops with a message that names the file, and a start warns that the file is not used.
 - A saved `OPENAI_BASE_URL` is no longer combined with an `OPENAI_API_KEY` from the environment, which sent that key
@@ -270,6 +272,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   an empty one is skipped (#203).
 - A new key for a provider of your own replaces the saved one also when it goes to another variable; the old one stayed in
   `credentials.json`.
+- `glob` and `grep` with a pattern such as `a,b.txt` no longer find everything that starts with `a`.
 - A model that sends broken JSON in a tool call is told so, instead of that a field is missing which it did send.
 - The token counts in `/status` and in the `stats` of `--rpc` include compactions and sub-agents, which cost tokens as well.
 
