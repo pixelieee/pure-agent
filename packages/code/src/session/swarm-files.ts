@@ -5,7 +5,7 @@ import path from "node:path";
 import { type LogEvent, ToolError, type Usage } from "@pure-agent/core";
 import { replaceFile } from "../common/replace-file.js";
 import { safe } from "../common/terminal-text.js";
-import { readLog } from "./saved-log.js";
+import { readLog, savedEvents } from "./saved-log.js";
 import { finished, type PastWorkers, taskCount } from "./swarm-earlier.js";
 import type { Doing } from "./worker-activity.js";
 
@@ -61,10 +61,10 @@ export class WorkerFiles {
     return fs.existsSync(this.file(name, "jsonl"));
   }
 
-  /** Its conversation, up to the last whole step; `cut` when something after that is damaged. Throws when it can't be read. */
-  log(name: string): { log: LogEvent[]; cut: boolean } {
+  /** Its conversation; `cut` when the end is damaged. `working`: its last calls may still run. Throws when it can't be read. */
+  log(name: string, working = false): { log: LogEvent[]; cut: boolean } {
     let cut = false;
-    const log = readLog(fs.readFileSync(this.file(name, "jsonl"), "utf8"), () => (cut = true));
+    const log = (working ? savedEvents : readLog)(fs.readFileSync(this.file(name, "jsonl"), "utf8"), () => (cut = true));
     return { log, cut };
   }
 
