@@ -97,6 +97,8 @@ at most until 10 seconds after the start or the last reload (`PURE_MCP_WAIT`), a
   `autoApprove` covers it. The server's own hints (read-only, destructive) are never trusted on their own.
 - A stdio server inherits your environment without variables that look like secrets (`*TOKEN*`, `*SECRET*`,
   `*API_KEY*`, `*PASSWORD*`, ...). Give it a key through its `env`.
+- `ELECTRON_RUN_AS_NODE` is left out too: pure keeps it to itself. A server that runs on the Node inside an Electron app (its
+  `command` is that app's program) needs `"env": { "ELECTRON_RUN_AS_NODE": "1" }`.
 - A project's server may not set variables that change what runs (`PATH`, `NODE_OPTIONS`, `LD_PRELOAD`, ...);
   `/mcp` names any that were dropped.
 - Output over 20,000 characters is cut; the whole of it is saved under `~/.pure/mcp-output/`, and the model is
