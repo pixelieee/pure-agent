@@ -255,7 +255,7 @@ same `req`. The events of a task, and its failure, do not.
   - `mode` is a [permission mode](permissions-and-security.md#permission-modes): `ask`, `accept-edits`, `plan` or `auto`. It
     counts at once, also for a task that runs. The calls that wait for an answer are decided again, a sub-agent's and a
     worker's too: what the new mode runs is approved, `plan` refuses all but those of [`askInPlan`](mcp.md#fields) and, on
-    macOS and Linux, commands that only read, which run, and the rest go on waiting, as do those that a hook or a protected
+    macOS and Linux, commands that only read, which run unless they are a worker's, and the rest go on waiting, as do those that a hook or a protected
     path asks about. An `approval` event says what became of each. The calls of one model
     turn are checked together, before the first of them runs: those already let through still run (`interrupt` stops
     them). The mode stays after `open` and `reset`. `--rpc` starts in `ask`, whatever the `mode` setting says. `yolo`

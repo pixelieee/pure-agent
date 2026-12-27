@@ -74,6 +74,22 @@ describe("approvals", () => {
     assert.match(a.task("go")[1].text, /Edits and commands are denied/);
   });
 
+  test("a worker's command does not run unasked in plan mode, also one that waited when the mode came", () => {
+    const { a, sent } = setup();
+    const { name, input, permission } = shell("1", "ls");
+    const ls = (id) => a.gate(permission, { id, name, input }, undefined, "w1");
+    assert.equal(ls("1"), "ask");
+    a.ask(shell("1", "ls"));
+    a.mode = "plan";
+    a.settle();
+    assert.deepEqual(
+      sent.map(({ id, allow }) => [id, allow]),
+      [["1", false]],
+    );
+    assert.equal(typeof ls("2"), "object");
+    assert.equal(gate(a, shell("3", "ls")), true, "the agent's own does");
+  });
+
   test("in plan mode a tool that may ask does, while a command that only reads runs", () => {
     const { a } = setup([], { mode: "plan" });
     const { name, input, permission } = fetch("1");

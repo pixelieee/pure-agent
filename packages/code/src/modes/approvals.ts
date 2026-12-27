@@ -13,8 +13,10 @@ type Ask = Extract<Envelope["event"], { type: "approval_request" }>;
 
 /** What the gate knew of a call that it let ask, and the request does not say. */
 interface About {
-  /** The worker whose MCP call it is, when no hook asked; the request's `reason` is then not a hook's. */
+  /** The worker whose call it is. */
   from?: string;
+  /** It asks because a worker's MCP calls do, each time: the request's `reason` is then not a hook's. */
+  eachTime?: boolean;
   /** The user lets its tool ask in plan mode (see decide). */
   asksInPlan?: boolean;
 }
@@ -91,7 +93,8 @@ export class Approvals {
   /**
    * The gate, for the agent's canUseTool: what the mode says (see decide), but a call that an "always" rule covers runs
    * where the mode would ask. No rule covers a call that a hook asks about (`hookAsk`), one of a worker (`from`) that asks each
-   * time, nor one that asks in plan mode, as `asksInPlan` lets it.
+   * time, nor one that asks in plan mode, as `asksInPlan` lets it. A worker's command never runs unasked in plan mode: hooks that
+   * it read when it started are not known here.
    */
   gate(
     permission: Permission,
@@ -102,13 +105,13 @@ export class Approvals {
   ): ReturnType<typeof decide> {
     // What a call before it left under this id, of a worker that ended before it could ask, is not about this one.
     if (call.id !== undefined) this.about.delete(call.id);
-    const command = this.#mode === "plan" && !hookAsk ? commandOf(call) : undefined;
+    const command = this.#mode === "plan" && !hookAsk && from === undefined ? commandOf(call) : undefined;
     const reads = command === undefined ? undefined : this.onlyReads?.()?.(command);
     const decision = decide(this.#mode, permission, hookAsk, { asksInPlan, onlyReads: reads });
     if (decision !== "ask") return decision;
-    const worker = !hookAsk && asksEachTime(call.name, from) ? from : undefined;
-    if (!hookAsk && worker === undefined && this.#mode !== "plan" && this.covered(call)) return true;
-    if (call.id !== undefined && (worker !== undefined || asksInPlan)) this.about.set(call.id, { from: worker, asksInPlan });
+    const eachTime = !hookAsk && asksEachTime(call.name, from) !== undefined;
+    if (!hookAsk && !eachTime && this.#mode !== "plan" && this.covered(call)) return true;
+    if (call.id !== undefined && (from !== undefined || asksInPlan)) this.about.set(call.id, { from, eachTime, asksInPlan });
     return "ask";
   }
 
@@ -192,8 +195,8 @@ export class Approvals {
     for (const id of [...this.waiting.keys()]) this.reply(id, { allow: false, reason });
   }
 
-  private decideAgain({ request: { id, name, input, permission, reason }, from, asksInPlan }: Waiting): void {
-    const now = this.gate(permission, { name, input }, from === undefined ? reason : undefined, from, asksInPlan);
+  private decideAgain({ request: { id, name, input, permission, reason }, from, eachTime, asksInPlan }: Waiting): void {
+    const now = this.gate(permission, { name, input }, eachTime ? undefined : reason, from, asksInPlan);
     if (now !== "ask") this.reply(id, now === true ? { allow: true } : { allow: false, reason: now.deny });
   }
 

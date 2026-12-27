@@ -24,19 +24,30 @@ function project(t) {
   return cwd;
 }
 const PATH = path.join(os.tmpdir(), "programs");
-const checkFor = (cwd, more) => planCommands({ cwd, bash: true, hooks: [], env: { PATH }, ...more });
+const checkFor = (cwd, more) => planCommands({ cwd, bash: true, env: { PATH }, ...more, hooks: () => more?.hooks ?? [] })();
 
 test("on Windows plan mode runs no command", () => {
-  const check = (platform) => planCommands({ cwd: os.tmpdir(), bash: true, hooks: [], env: { PATH: "/usr/bin" }, platform });
+  const check = (platform) => planCommands({ cwd: os.tmpdir(), bash: true, hooks: () => [], env: { PATH: "/usr/bin" }, platform })();
   assert.equal(check("win32"), undefined);
   assert.equal(typeof check("linux"), "function");
 });
 
 test("a hook that guards what is read counts while it is on", () => {
   const guard = { source: "user", event: "PreToolUse", matcher: "read", command: "x" };
-  const check = (hook) => planCommands({ cwd: os.tmpdir(), bash: true, hooks: [hook], env: { PATH: "/usr/bin" }, platform: "linux" });
+  const check = (hook) => planCommands({ cwd: os.tmpdir(), bash: true, hooks: () => [hook], env: { PATH: "/usr/bin" }, platform: "linux" })();
   assert.equal(check(guard), undefined);
   assert.equal(typeof check({ ...guard, enabled: false }), "function");
+  // Claude Code's never run here, and their regular expressions come from the repository: this one would take minutes.
+  assert.equal(typeof check({ ...guard, source: "claude" }), "function");
+  assert.equal(typeof check({ ...guard, source: "claude", matcher: "(?:(?:.?){12}){20}!" }), "function");
+});
+
+test("the hooks count as they are when the check is asked for", () => {
+  let hooks = [];
+  const check = planCommands({ cwd: os.tmpdir(), bash: true, hooks: () => hooks, env: { PATH: "/usr/bin" }, platform: "linux" });
+  assert.equal(typeof check(), "function");
+  hooks = [{ source: "user", event: "PreToolUse", matcher: "read", command: "x" }];
+  assert.equal(check(), undefined);
 });
 
 describe("plan mode's commands", elsewhere, () => {
@@ -50,10 +61,9 @@ describe("plan mode's commands", elsewhere, () => {
       "cat src/*.txt",
       "cat near/*.txt | wc -l",
       "cat missing",
-      "grep -rn far .",
       "ls dangling",
     ])
-      assert.equal(runs(command), command !== "grep -rn far .", command);
+      assert.equal(runs(command), true, command);
     for (const command of [
       "cat far/c.txt",
       "ls far",
@@ -146,6 +156,39 @@ describe("staysInside()", elsewhere, () => {
       [cwd]: false,
     };
     for (const [p, stays] of Object.entries(all)) assert.equal(staysInside(cwd, p), stays, p);
+  });
+
+  test("a link with a full path goes up from where the links in it lead", (t) => {
+    const cwd = project(t);
+    fs.symlinkSync(path.join(cwd, "..", "other"), path.join(cwd, "out"));
+    fs.symlinkSync(`${cwd}/far/../other/c.txt`, path.join(cwd, "sly"));
+    fs.symlinkSync(`${cwd}/near/../a.txt`, path.join(cwd, "fair"));
+    fs.symlinkSync(`${cwd}-more/c.txt`, path.join(cwd, "beside"));
+    assert.deepEqual(
+      ["out", "sly", "fair", "beside"].map((p) => staysInside(cwd, p)),
+      [false, false, true, false],
+    );
+  });
+
+  test("a pattern finds a link whatever its name is written in", (t) => {
+    const cwd = project(t);
+    const link = (name) => fs.symlinkSync("../other/c.txt", path.join(cwd, name));
+    link("ΑΣx");
+    link("e\u0301x"); // é as two characters
+    const runs = checkFor(cwd);
+    for (const command of ["cat ΑΣ*", "cat \u00e9*"]) assert.equal(runs(command), false, command);
+    assert.equal(runs("cat a*"), true);
+    if (process.platform !== "linux") return; // macOS takes no such name
+    fs.symlinkSync("../other/c.txt", Buffer.concat([Buffer.from(`${cwd}/a`), Buffer.from([0xff])]));
+    assert.equal(runs("cat a*"), false);
+  });
+
+  test("grep -r runs on Linux alone: BSD's may follow links", (t) => {
+    const cwd = project(t);
+    const runs = (platform, command) => checkFor(cwd, { platform })(command);
+    for (const command of ["grep -r x src", "grep -nr x src", "grep --recursive x src"])
+      assert.deepEqual([runs("linux", command), runs("darwin", command)], [true, false], command);
+    for (const command of ["grep -n r src/b.txt", "ls -r src"]) assert.equal(runs("darwin", command), true, command);
   });
 
   test("a way up from a folder that is not there is not followed", (t) => {
