@@ -44,8 +44,8 @@ describe("no provider's errors show the key", () => {
       `compat: 401 ${hidden}`,
       "a body that is text; the model list",
     );
-    const cut = await failure(chat, { status: 400, body: `${"-".repeat(490)}${KEY}` });
-    assert.equal(cut.err.message, `compat: 400 ${"-".repeat(490)}${MARK}`, "not half a key where long text is cut");
+    const cut = await failure(chat, { status: 400, body: `${"-".repeat(495)}${KEY}, and more` });
+    assert.equal(cut.err.message, `compat: 400 ${"-".repeat(495)}${MARK}`, "not half a key, or half a mark, where long text is cut");
     assert.equal((await failure(chat, { sse: [{ error: { message: quoted, code: KEY } }] })).err.message, `compat: ${hidden}`);
     assert.equal((await failure(chat, { sse: [`no JSON ${KEY}`] })).err.message, `compat: unexpected stream data: no JSON ${MARK}`);
     const overflow = await failure(chat, { status: 400, body: { error: { message: `prompt is too long, ${KEY}` } } });

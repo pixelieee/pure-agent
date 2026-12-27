@@ -125,6 +125,13 @@ export function keyRemover(key: string | null | undefined, mark = KEY_MARK): Cle
   };
 }
 
+/** The first `max` characters of a cleaned text, and the rest of a mark that would be cut in two. */
+export function cutTo(text: string, max = text.length): string {
+  let end = max;
+  for (const m of text.matchAll(new RegExp(MARKS, "g"))) if (m.index < max && m.index + m[0].length > max) end = m.index + m[0].length;
+  return text.slice(0, end);
+}
+
 /** All of them, one after the other. */
 export const inTurn =
   (cleans: readonly Clean[]): Clean =>

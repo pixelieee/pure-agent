@@ -48,6 +48,8 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 - `ChatProvider` and `ResponsesProvider` read a model list up to 16 MB, and the body of an error up to a megabyte.
 - `[API key]` in an error now also stands for the key in base64, and `[header value]` for a value of
   `ANTHROPIC_CUSTOM_HEADERS`.
+- An endpoint's error names the address as `[address]`, as the docs say. `AnthropicProvider` does so with `hideAddress`,
+  which `createProvider` sets for a provider of your own.
 - `AnthropicProvider.listModels()` throws when a web page answers, instead of returning an empty list.
 
 ## [0.1.0] - 2026-12-17

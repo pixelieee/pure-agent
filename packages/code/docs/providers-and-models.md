@@ -9,7 +9,7 @@ pure speaks three model APIs through three built-in providers, and any host you 
 | `openai-compatible` | Chat Completions on any compatible host (DeepSeek, Kimi, GLM, Qwen, vLLM, Ollama, ...) | `OPENAI_BASE_URL`, and usually `OPENAI_API_KEY` | none: pass `-m` |
 
 pure never prints the value of `OPENAI_BASE_URL` or a custom provider's URL: `/status` shows the
-variable's name, or `providers.<name> in config.json`.
+variable's name, or `providers.<name> in config.json`, and an endpoint's error names the address as `[address]`.
 
 ## Choosing a provider
 

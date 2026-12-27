@@ -8,7 +8,8 @@ import tls from "node:tls";
 import type { SampleContext } from "../provider.js";
 import { wellFormed } from "../well-formed.js";
 import { ContextOverflowError, ProviderError, isTransientCode, isTransientStatus, overflowOf } from "./errors.js";
-import { keyRemover } from "./redact.js";
+import { cutTo, inTurn, keyRemover, type Clean } from "./redact.js";
+import { addressRemover } from "./redact-address.js";
 
 export interface HttpOptions {
   /** Provider name, used in errors (never the URL, which may be private). */
@@ -280,14 +281,20 @@ async function readErrorText(res: Response, idleMs: number, signal: AbortSignal)
   return text;
 }
 
+/** Takes the key and the address out of an error's text. The address of OpenAI's own API is no secret. */
+function cleaner({ apiKey, baseURL }: HttpOptions): Clean {
+  const isOpenAI = URL.canParse(baseURL) && new URL(baseURL).hostname === OPENAI_HOST;
+  return inTurn([keyRemover(apiKey), ...(isOpenAI ? [] : [addressRemover(baseURL)])]);
+}
+
 /** A field of an endpoint's error as text: hosts also send numbers, and objects. */
 const asText = (v: unknown): string | undefined =>
   v === undefined || v === null ? undefined : typeof v === "string" ? v : typeof v === "object" ? JSON.stringify(v) : String(v);
 
 /**
- * The error for an endpoint's own error text, which may quote the key: an overflow of the context window, or another
- * failure. `message` and `code` are as the endpoint sent them, of any type. `max`: how many characters to show. The key
- * is taken out before that cut, which could leave a piece of it. `retryable`: it may pass, after these retries.
+ * The error for an endpoint's own error text, which may quote the key and the address: an overflow of the context window, or another
+ * failure. `message` and `code` are as the endpoint sent them, of any type. `max`: how many characters to show. Both
+ * are taken out before that cut, which could leave a piece of them. `retryable`: it may pass, after these retries.
  */
 export function endpointError(
   opts: HttpOptions,
@@ -299,8 +306,8 @@ export function endpointError(
   const code = asText(info.code);
   // Told by the original words: a short key may be one of them.
   const overflow = overflowOf(opts.provider, info.status, prefix + text.slice(0, info.max), code);
-  const clean = keyRemover(opts.apiKey);
-  const said = prefix + clean(text).slice(0, info.max);
+  const clean = cleaner(opts);
+  const said = prefix + cutTo(clean(text), info.max);
   const shown = { status: info.status, code: code && clean(code) };
   if (overflow) return new ContextOverflowError(opts.provider, said, { ...shown, tokens: overflow.tokens, limit: overflow.limit });
   return new ProviderError(opts.provider, said, { ...shown, ...(info.retryable && { retryable: true, ...info.retryable }) });
@@ -343,7 +350,7 @@ function connectError(opts: HttpOptions, err: unknown, before: Before): Provider
   if ((err as { code?: string }).code === "ANSWER_TIMEOUT")
     return new ProviderError(opts.provider, (err as Error).message, { code: "ANSWER_TIMEOUT", retryable: true, ...before });
   const cause = (err as { cause?: { code?: string; message?: string } }).cause ?? (err as { code?: string; message?: string });
-  const why = cause?.code ?? cause?.message ?? (err instanceof Error ? err.message : String(err));
+  const why = cause?.code ?? cleaner(opts)(cause?.message ?? (err instanceof Error ? err.message : String(err)));
   const hint =
     !proxyOn && PROXY_VARS.some((v) => process.env[v])
       ? " — a proxy is set (HTTPS_PROXY) but this Node ignores it; run with NODE_USE_ENV_PROXY=1"
@@ -546,6 +553,6 @@ export function json<T>(opts: HttpOptions, data: string, what = "stream data"): 
   try {
     return JSON.parse(data) as T;
   } catch {
-    throw new ProviderError(opts.provider, `unexpected ${what}: ${keyRemover(opts.apiKey)(data).slice(0, 200)}`);
+    throw new ProviderError(opts.provider, `unexpected ${what}: ${cutTo(cleaner(opts)(data), 200)}`);
   }
 }

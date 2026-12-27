@@ -7,6 +7,7 @@ import { ANTHROPIC_EFFORTS } from "../models/anthropic.js";
 import { wellFormed } from "../well-formed.js";
 import { isForeign } from "./common.js";
 import { HEADER_MARK, headerSecrets, inTurn, keyRemover, redactValue, type Clean } from "./redact.js";
+import { addressRemover } from "./redact-address.js";
 
 export interface AnthropicProviderOptions {
   /** Default: `new Anthropic()`, which reads ANTHROPIC_API_KEY and friends. */
@@ -16,6 +17,8 @@ export interface AnthropicProviderOptions {
    * output_config (effort), cache_control, betas, fallbacks and eager_input_streaming. Default false.
    */
   compat?: boolean;
+  /** Put `[address]` for the client's base URL in errors, for an endpoint that may be private. Default false. */
+  hideAddress?: boolean;
 }
 
 /**
@@ -70,6 +73,7 @@ export class AnthropicProvider implements Provider {
       ...[apiKey, authToken].map((key) => keyRemover(key)),
       // The SDK sends these beside the key.
       ...headerSecrets(process.env.ANTHROPIC_CUSTOM_HEADERS).map((value) => keyRemover(value, HEADER_MARK)),
+      ...(options.hideAddress ? [addressRemover(this.client.baseURL)] : []),
     ]);
     // The SDK prints stream data that it can't parse. A logger of the caller's own is theirs.
     if (this.client.logger === console) {
@@ -129,7 +133,7 @@ export class AnthropicProvider implements Provider {
     }
   }
 
-  /** The endpoint's error text may quote the key, token or header it was sent. Errors are changed in place. */
+  /** The endpoint's error text may quote the key, token or header it was sent, and its address. Errors are changed in place. */
   private redact(value: unknown): unknown {
     return redactValue(value, this.clean);
   }
