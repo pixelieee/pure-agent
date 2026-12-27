@@ -72,13 +72,20 @@ packages/code/src/
 │                     replace-file.ts (a file is written whole or not at all), change-file.ts (a user's
 │                     file is changed, unless somebody else changed it meanwhile), quoted.ts (a model's words in a
 │                     notice), read-text.ts (without a byte order mark), json-problem.ts (where a text stops
-│                     being JSON)
+│                     being JSON),
+│                     without-address.ts (an endpoint's words without its address)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
+│                     worker-trust.ts (what a swarm's workers run without a saved approval),
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
-│                     hooks.ts, hook-scripts.ts (the files a hook names), mcp.ts, skills.ts, paths.ts
+│                     hooks.ts, hook-scripts.ts (the files a hook names), hook-file.ts (changing the user's
+│                     hooks), mcp.ts, mcp-file.ts (changing the
+│                     user's servers), skills.ts, user-instructions.ts (the user's AGENTS.md), paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
+│                     search.ts (words in saved conversations),
 │                     model-cache.ts, start.ts (what a start needs of the settings),
-│                     setup-provider.ts (switching to a provider once it is set up),
+│                     setup-provider.ts (switching to a provider once it is set up), check-provider.ts (whether
+│                     it answers),
+│                     skill-prompt.ts (`/skill:` in a prompt),
 │                     agents.ts (the `agent` tool), agent-model.ts (an agent's own model), agent-set.ts (the agents
 │                     now, and as the task began), agent-changes.ts (the user's files and setting), ask-user.ts, checklist.ts, side-questions.ts (/btw), naming.ts,
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
@@ -103,10 +110,10 @@ packages/code/src/
    ├─ print.ts        `pure "task"`: human-readable output, no TUI
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
-                     reply (rpc-settings.ts: those about the settings, rpc-agents.ts: about agents,
-                     rpc-extensions.ts: about instruction files, skills, hooks and MCP servers, rpc-workers.ts:
-                     about a swarm's workers),
-                     rpc-message.ts: what they share; rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
+                     reply (rpc-settings.ts: those about the settings, rpc-providers.ts: about one provider, rpc-agents.ts: about agents, rpc-extensions.ts: about
+                     instruction files, skills and hooks, rpc-mcp.ts: about MCP servers,
+                     rpc-search.ts: a search in saved conversations, rpc-workers.ts: about a swarm's workers), rpc-message.ts: what they share;
+                     rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
                      messages answered before the task gets them
 ```
 

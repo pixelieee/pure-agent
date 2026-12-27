@@ -23,7 +23,7 @@ Both are JSON objects with these optional fields:
 | `thinking` | `full`, `brief`, `hide` (what `/view` saves) | `full` |
 | `scheme` | a colour scheme: `pure`, `classic`, `one-dark`, `dracula`, `tokyo-night`, `catppuccin`, `github`, `nord`, `gruvbox`, `rose-pine`, `monokai` (what `/view` saves; `PURE_SCHEME` wins) | `pure` |
 | `toolOutput` | `brief`, `full` (what `/view` saves) | `brief` |
-| `skills` | `{ "paths": [...] }`: more directories to find [skills](skills.md) in. A project's are added to yours, and must lie in its repository | none |
+| `skills` | `{ "paths": [...] }`: more directories to find [skills](skills.md) in. A project's are added to yours, and must lie in its repository. `"disabled": [...]`: the names of skills to leave out, in your own file only | none |
 | `repeatGuard` | `false` turns off the guard against a tool that keeps returning the same result for the same input; `{ "notices": [3, 5, 8, 12], "stopAt": 13, "exempt": [], "resetAfter": [] }` changes it (`stopAt: false` never stops; `checklist` is always exempt) | on, with those numbers |
 | `compaction` | `{ "auto": false }` turns automatic compaction off; `{ "reserveTokens": n }` (1,024 to 1,000,000) is how much of the window to keep free: compaction starts past the window less this ([/compact](slash-commands.md#compact)) | on; max(16,384, 15% of the window) |
 | `shell` | The shell the `shell` tool runs in: a path to bash or PowerShell, or a name, looked up on PATH only (`pwsh`). User file only | bash; on Windows Git Bash, else Windows PowerShell ([Windows](windows-and-terminals.md#shell-commands)) |
@@ -140,7 +140,7 @@ A bad flag or value stops pure with exit status 2 and a one-line message, such a
 | `PURE_EFFORT` | Effort, as `-e` |
 | `PURE_HOME` | pure's directory, instead of `~/.pure` |
 | `PURE_PASS_ENV` | Comma-separated variable names shell commands may see, added to `--pass-env` |
-| `PURE_MCP_WAIT` | Seconds after the start that the first task of [`--rpc`](json-and-rpc.md) still waits for [MCP servers](mcp.md): 0 to 3600, default 10 |
+| `PURE_MCP_WAIT` | Seconds after the start, or a reload, that a task of [`--rpc`](json-and-rpc.md) still waits for [MCP servers](mcp.md): 0 to 3600, default 10 |
 | `PURE_COMPAT` | `1` turns on Anthropic compatible mode |
 | `PURE_THEME` | `dark`, `light`, `ansi` (the terminal's 16 colours), `none` (no colour), or `auto` |
 | `PURE_THINKING` | `full`, `brief` or `hide`: how the TUI shows thinking, over the config |
@@ -193,3 +193,6 @@ Everything pure keeps is under `~/.pure` (or `PURE_HOME`):
 | `sessions/<project>/` | Saved conversations; see [Sessions](sessions.md) |
 
 Delete any of them to reset it.
+
+While `edit` or `write` changes a file, a small file with the number of the process stands for it in `pure-locks` in the
+temporary folder (`pure-locks-<user id>` on Linux and macOS), so that another agent waits. It goes with the change.

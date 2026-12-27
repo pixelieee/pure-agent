@@ -418,6 +418,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
   );
   ctx.approve = (call, tool, _signal, opts) => ui.gate(tool.permission, call, opts?.ask);
   ctx.swarmNote = (text) => ui.inform([safe(text)]);
+  ctx.forgetTools = (prefix) => ui.forgetTools(prefix);
   ctx.askUser = () => "client";
   // Save notices go to the transcript while the TUI is up, and back to stderr once it is gone.
   const toStderr = session.notify;

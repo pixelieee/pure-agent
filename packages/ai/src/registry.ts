@@ -51,11 +51,11 @@ export function splitModel(spec: string | undefined, providers?: CustomProviders
  * ANTHROPIC_CUSTOM_HEADERS to every client it makes; they are for Anthropic, so the variable is away for that moment.
  * Don't call withOptions() on it: that makes a new client, which reads the variable again.
  */
-function ownClient(baseURL: string, apiKey: string): Anthropic {
+function ownClient(options: { baseURL: string; apiKey: string; maxRetries?: number }): Anthropic {
   const headers = process.env.ANTHROPIC_CUSTOM_HEADERS;
   delete process.env.ANTHROPIC_CUSTOM_HEADERS;
   try {
-    return new Anthropic({ baseURL, apiKey, authToken: null });
+    return new Anthropic({ ...options, authToken: null });
   } finally {
     if (headers !== undefined) process.env.ANTHROPIC_CUSTOM_HEADERS = headers;
   }
@@ -63,28 +63,34 @@ function ownClient(baseURL: string, apiKey: string): Anthropic {
 
 /**
  * The Provider for a name; undefined for anthropic (the Agent's default, which also handles compatible
- * mode). Throws when a provider lacks what it needs.
+ * mode). Throws when a provider lacks what it needs. `maxRetries`: retries of one request, else each provider's own number.
  */
-export function createProvider(name: ProviderName, env: Env, providers?: CustomProviders): Provider | undefined {
+export function createProvider(
+  name: ProviderName,
+  env: Env,
+  providers?: CustomProviders,
+  { maxRetries }: { maxRetries?: number } = {},
+): Provider | undefined {
+  const retries = maxRetries === undefined ? {} : { maxRetries };
   const spec = custom(name, providers);
   if (spec) {
     const apiKey = spec.keyEnv ? env[spec.keyEnv] : undefined;
     if (spec.keyEnv && !apiKey) throw new Error(`the ${name} provider needs ${spec.keyEnv}`);
     if (spec.api === "anthropic")
       // A third-party Messages endpoint: standard fields only (compatible mode).
-      return new AnthropicProvider({ client: ownClient(spec.baseURL, apiKey ?? NO_KEY), compat: true });
-    if (spec.api === "responses") return new ResponsesProvider({ name, baseURL: spec.baseURL, apiKey });
-    return new ChatProvider({ name, baseURL: spec.baseURL, apiKey });
+      return new AnthropicProvider({ client: ownClient({ baseURL: spec.baseURL, apiKey: apiKey ?? NO_KEY, ...retries }), compat: true });
+    if (spec.api === "responses") return new ResponsesProvider({ name, baseURL: spec.baseURL, apiKey, ...retries });
+    return new ChatProvider({ name, baseURL: spec.baseURL, apiKey, ...retries });
   }
   switch (name) {
     case "anthropic":
       return undefined;
     case "openai":
       if (!env.OPENAI_API_KEY) throw new Error("the openai provider needs OPENAI_API_KEY");
-      return new ResponsesProvider({ apiKey: env.OPENAI_API_KEY, ...(env.OPENAI_BASE_URL ? { baseURL: env.OPENAI_BASE_URL } : {}) });
+      return new ResponsesProvider({ apiKey: env.OPENAI_API_KEY, ...(env.OPENAI_BASE_URL ? { baseURL: env.OPENAI_BASE_URL } : {}), ...retries });
     case "openai-compatible":
       if (!env.OPENAI_BASE_URL) throw new Error("the openai-compatible provider needs OPENAI_BASE_URL (and usually OPENAI_API_KEY)");
-      return new ChatProvider({ baseURL: env.OPENAI_BASE_URL, apiKey: env.OPENAI_API_KEY });
+      return new ChatProvider({ baseURL: env.OPENAI_BASE_URL, apiKey: env.OPENAI_API_KEY, ...retries });
   }
   throw new Error(`unknown provider "${name}"`);
 }
