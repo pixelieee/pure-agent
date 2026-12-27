@@ -116,7 +116,8 @@ describe("tools", () => {
     const started = Date.now();
     const t = await shell.run({ command, timeout_seconds: secs }, ctx);
     assert.match(t, new RegExp(`timed out after ${secs}s`));
-    assert.ok(Date.now() - started < secs * 1000 + 2500, `took ${Date.now() - started} ms`);
+    // Before exec would stop waiting for the kill (10 s), with room for a busy machine.
+    assert.ok(Date.now() - started < secs * 1000 + 9000, `took ${Date.now() - started} ms`);
     const pid = Number(fs.readFileSync(path.join(dir, "child.pid"), "utf8").trim());
     await sleep(300);
     assert.throws(() => process.kill(pid, 0), /ESRCH/, `child ${pid} is still running`);
