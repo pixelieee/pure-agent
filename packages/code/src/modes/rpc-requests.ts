@@ -21,7 +21,7 @@ import { AGENT_REQUESTS } from "./rpc-agents.js";
 import { contentOf } from "./rpc-content.js";
 import { EXTENSION_REQUESTS } from "./rpc-extensions.js";
 import { optional, required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
-import { PROVIDER_REQUESTS } from "./rpc-providers.js";
+import { providerRequests } from "./rpc-providers.js";
 import { searchRequest } from "./rpc-search.js";
 import { SETTINGS_REQUESTS } from "./rpc-settings.js";
 import { WORKER_REQUESTS } from "./rpc-workers.js";
@@ -128,7 +128,7 @@ function setupOf(ctx: ModeContext, msg: RpcMessage): ProviderSetup {
 const REQUESTS: Record<string, RpcRequest> = {
   ...SETTINGS_REQUESTS,
   ...EXTENSION_REQUESTS,
-  ...PROVIDER_REQUESTS,
+  ...providerRequests(stateOf),
   search: searchRequest(),
   ...AGENT_REQUESTS,
   ...WORKER_REQUESTS,

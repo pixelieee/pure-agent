@@ -83,6 +83,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A `shell` setting (user file only) picks the shell the `shell` tool runs in.
 - The first-run setup lists the providers already in the settings, to use one at once, and adds an endpoint on the
   spot, by its API format, next to the official OpenAI and Anthropic keys. Until one is chosen, the start card and the status line say `no model yet`.
+- `--rpc` clients can forget a provider: `remove_provider` removes its saved key, and the entry of one of your own. The reply
+  says what stays because the environment sets it, and which provider is in use then.
 - `--rpc` clients can ask a provider for its model list before the first message: `check_provider` says how many models it
   has, or what is wrong with the key or the address.
 
@@ -264,6 +266,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   `/etc` (`/private/etc`), a usr-merged Linux's `/bin`, `/sbin` and `/lib`, and a home or Windows folder reached
   through a symlink, junction or 8.3 short name. On Windows, `SystemRoot` and `windir` are read in any case, and
   an empty one is skipped (#203).
+- A new key for a provider of your own replaces the saved one also when it goes to another variable; the old one stayed in
+  `credentials.json`.
 - A model that sends broken JSON in a tool call is told so, instead of that a field is missing which it did send.
 - The token counts in `/status` and in the `stats` of `--rpc` include compactions and sub-agents, which cost tokens as well.
 

@@ -183,6 +183,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"providers"}` | `providers` | Yes |
 | `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
 | `{"type":"check_provider","name":"openai"}` | `provider_check` | Yes |
+| `{"type":"remove_provider","name":"relay"}` | `provider_removed` | `busy` |
 | `{"type":"settings"}` | `settings` | Yes |
 | `{"type":"save_settings","settings":{"mode":"plan","swarm.workers":8}}` | `settings` | Yes |
 | `{"type":"instructions"}` | `instructions` | Yes |
@@ -352,13 +353,30 @@ same `req`. The events of a task, and its failure, do not.
   | `unknown` | It gives no model list (none, an empty one, or a 404). Many endpoints have none, so this is no failure: the first message will tell |
   | `no_key` | It has no key; nothing was sent |
   | `key_refused` | It refused the key |
-  | `wrong_address` | There is no address, or no such host, or what answers there is not a model API. A computer that is offline finds no host either |
+  | `wrong_address` | There is no address, it does not start with `http://` or `https://`, there is no such host, or what answers there is not a model API. A computer that is offline finds no host either |
   | `no_connection` | Nothing could be reached at the address |
   | `timed_out` | No answer in time |
   | `failed` | It answered with another error, such as a rate limit |
 
   All but `ok` and `no_key` may have a `message` with the original words, less the key and the address.
   When the address has a user name, a password or a query, the endpoint's words are left out: they could quote those.
+- **`remove_provider`.** Forget a provider, by its name in `providers`: its key goes from `~/.pure/credentials.json` and from
+  this process, with a base URL saved beside it. One of your own also goes from `providers` in
+  `~/.pure/config.json`. When it was the default there, `provider` and `model` go too. It cannot be undone. The reply is
+  `{"type":"provider_removed","name":"relay","kept":[],"state":{...}}`.
+  - `kept` names what is still there: `{"name":"OPENAI_API_KEY","reason":"environment"}` for a variable that your environment
+    sets, which pure does not change, `"shared"` for a key that another provider uses too, or `"unused"` for a saved key that is
+    named like one of this provider's, such as `RELAY_2_API_KEY`, but that no provider uses: an earlier pure may have left it, or
+    something else of yours may need it. For `anthropic` it may also be
+    `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS` or `ant profile`. With a key from the environment, `openai` and `anthropic`
+    can still be used.
+  - A request that is under way, such as a worker's or that of an `aside`, still ends with the old key. MCP servers that were
+    started with it, and other pure processes, keep it until they end. `reconnect_mcp` starts a server with the old key again;
+    `reload_mcp` reads its file anew.
+  - `state` is the `state` line, with the provider in use now. When the one that was in use is gone, that is the one the next
+    pure would start with; when there is none either, `provider` and `model` are `null`, and `prompt` is an error until a `setup`.
+  - A key of `openai` or `anthropic` that one of your own providers uses is not removed: the reply is an `error` that names
+    the provider, and nothing has changed. The same holds when a file can't be read or written, or does not hold a JSON object.
 - **`settings`.** Your [settings](configuration.md#settings-files), read anew. For each field, `value` is what the next pure
   started in this directory uses, with this environment and no flags. This process keeps what it started with: `state` has
   its model, effort and mode, and `set` changes them.
@@ -548,7 +566,7 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `"req" must be a string or a number` | Any other `req`; the message is not carried out |
 | `no provider is set up` | `prompt` with no provider to use (see `needsSetup` above) |
 | `nothing is running` | `steer`, `approve`, `answer`, `interrupt`, or `aside` with `steer`, with no task running |
-| `busy` | `set` with `model` or `effort`, `open`, `reset`, `compact` or `setup` while a task runs |
+| `busy` | `set` with `model` or `effort`, `open`, `reset`, `compact`, `setup` or `remove_provider` while a task runs |
 | `bad value for "<field>"` | `save_settings` with a value that the settings file does not take |
 | `not approved: ...` | `approve_hooks` or `approve_mcp` for something that has changed since it was listed, or is not there |
 | `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |
