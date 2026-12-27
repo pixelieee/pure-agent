@@ -260,7 +260,7 @@ The event format is documented for users in [JSON and RPC](../code/docs/json-and
 |---|---|
 | `read`, `write`, `edit`, `shell`, `ls`, `glob`, `grep` | The built-in tools |
 | `coreTools`, `allTools`, `readOnlyTools`, `toolsByName` | Sets of them |
-| `Tool`, `ToolContext`, `ToolError`, `Permission` | Writing your own: `read` tools run without approval and in parallel; `write` and `exec` pass the gates and run in order |
+| `Tool`, `ToolContext`, `ToolError`, `Permission` | Writing your own: `read` tools run without approval and, next to each other, in parallel; `write` and `exec` pass the gates and run one at a time, as do `read` tools with `mayChange` |
 | `ToolOutput` | What `run` returns: text, or text and image blocks. Anthropic gets the blocks as they are; OpenAI-style APIs get the text (an `[image]` line per image) with the images in a user message after it |
 | `validate(schema, value)` | The JSON Schema subset tool inputs are checked against |
 | `walk`, `globMatcher`, `matchesGlob`, `pathOf`, `relPath`, `truncate` | Helpers the built-in tools use |

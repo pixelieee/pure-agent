@@ -202,15 +202,14 @@ export class ToolRunner {
         throw err;
       }
     };
-    // Read-only tools (including read-only sub-agents) run in parallel; anything with side effects runs in order.
-    if (batch.every((a) => a.tool.permission === "read" && !a.tool.mayChange)) {
-      await before(0, batch.length);
-      await Promise.all(batch.map(exec));
-    } else
-      for (const [i, a] of batch.entries()) {
-        await before(i, 1);
-        await exec(a);
-      }
+    // In order, but neighbouring calls that only read (read-only sub-agents too) run together: nothing changes between them.
+    const onlyReads = (i: number) => i < batch.length && batch[i].tool.permission === "read" && !batch[i].tool.mayChange;
+    for (let at = 0, end = 0; at < batch.length; at = end) {
+      end = at + 1;
+      if (onlyReads(at)) while (onlyReads(end)) end++;
+      await before(at, end - at);
+      await Promise.all(batch.slice(at, end).map(exec));
+    }
     return stop;
   }
 }

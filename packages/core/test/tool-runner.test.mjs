@@ -190,6 +190,75 @@ describe("beforeTools", () => {
     assert.deepEqual(batches, [["spawn", "spawn"]]);
   });
 
+  test("calls that only read run together, before and after one that changes something", async () => {
+    const order = [];
+    const tool = (name, extra) => ({
+      name,
+      description: "",
+      permission: "read",
+      inputSchema: { type: "object" },
+      ...extra,
+      async run({ id }) {
+        order.push(`+${id}`);
+        await new Promise((r) => setImmediate(r));
+        order.push(`-${id}`);
+        return "ok";
+      },
+    });
+    const calls = [
+      ["look", 1],
+      ["look", 2],
+      ["change", 3],
+      ["write", 4],
+      ["look", 5],
+      ["look", 6],
+    ];
+    const content = calls.map(([name, id]) => toolUse(`c${id}`, name, { id }));
+    const agent = new Agent({
+      client: fakeClient((n) => (n === 1 ? { stop_reason: "tool_use", content } : { content: [text("done")] })),
+      tools: [tool("look"), tool("change", { mayChange: true }), tool("write", { permission: "write" })],
+      canUseTool: () => true,
+    });
+    await agent.run("go", { beforeTools: (tools) => void order.push(tools.map((t) => t.name).join("+")) });
+    assert.deepEqual(order, [
+      ...["look+look", "+1", "+2", "-1", "-2"],
+      ...["change", "+3", "-3"],
+      ...["write", "+4", "-4"],
+      ...["look+look", "+5", "+6", "-5", "-6"],
+    ]);
+  });
+
+  test("an interrupt during a call that may change something: the next one does not run, and each has its result", async () => {
+    const ran = [];
+    let run;
+    const change = {
+      name: "change",
+      description: "",
+      permission: "read",
+      mayChange: true,
+      inputSchema: { type: "object" },
+      async run({ id }) {
+        ran.push(id);
+        run.send({ type: "interrupt" });
+        return "ok";
+      },
+    };
+    const agent = new Agent({
+      client: fakeClient(() => ({ stop_reason: "tool_use", content: [toolUse("a", "change", { id: 1 }), toolUse("b", "change", { id: 2 })] })),
+      tools: [change],
+    });
+    run = agent.stream("go");
+    await run.result;
+    assert.deepEqual(ran, [1]);
+    assert.deepEqual(
+      agent.log.filter((e) => e.type === "tool_result").map((e) => [e.id, e.output.slice(0, 9)]),
+      [
+        ["a", "ok"],
+        ["b", "Cancelled"],
+      ],
+    );
+  });
+
   test("an interrupt while it is awaited: nothing runs", async () => {
     const { agent, seen } = setup([toolUse("a", "change", {})]);
     const run = agent.stream("go", { beforeTools: () => run.send({ type: "interrupt" }) });
