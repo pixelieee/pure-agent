@@ -61,6 +61,7 @@ import {
   stripAnsi,
   wrap,
 } from "@pure-agent/tui";
+import { inputTurn } from "../../common/input-turn.js";
 import { findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import type { ProviderSetup } from "../../config/configure-provider.js";
@@ -371,6 +372,12 @@ export class Interactive {
   /** Something the user should know that no command printed (a save that went elsewhere): a warning note. */
   notice(text: string): void {
     this.note(text, "warning");
+  }
+
+  /** Resolves once the keys pressed during a piece of blocking work have been handled. */
+  async inputRead(): Promise<void> {
+    await inputTurn();
+    await this.term.escDecided();
   }
 
   /** Run until the user exits. */

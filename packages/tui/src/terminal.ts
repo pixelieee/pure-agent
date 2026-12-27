@@ -57,6 +57,8 @@ export class Terminal {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private onEvent: (e: InputEvent) => void = () => {};
   private onResize: () => void = () => {};
+  /** Who waits in escDecided(). */
+  private deciding: (() => void)[] = [];
   private replies: ((data: string) => void)[] = [];
   private active = false;
   /** What replies to the keyboard query said: kitty flags, modifyOtherKeys level, and whether DA1 came after it. */
@@ -110,6 +112,19 @@ export class Terminal {
     this.proc.off("exit", this.restore);
     for (const s of SIGNALS) this.proc.off(s, this.signalled);
     this.active = false;
+    this.decided();
+  }
+
+  /**
+   * Resolves once an Esc that has been read has been handed out as a key, or as the start of the sequence it belongs to:
+   * alone, it is one only after the timeout. At once when there is none.
+   */
+  escDecided(): Promise<void> {
+    return this.active && this.decoder.pending ? new Promise((resolve) => this.deciding.push(resolve)) : Promise.resolve();
+  }
+
+  private decided(): void {
+    for (const resolve of this.deciding.splice(0)) resolve();
   }
 
   /**
@@ -190,6 +205,7 @@ export class Terminal {
       if (e.kind === "reply") this.reply(e.data);
       else this.onEvent(e);
     }
+    if (!this.decoder.pending) this.decided();
     if (this.decoder.pending) this.timer = setTimeout(() => this.dispatch(this.decoder.flush()), this.escTimeout);
     else if (this.decoder.inPaste) this.timer = setTimeout(() => this.dispatch(this.decoder.flush()), this.pasteTimeout);
     else if (this.burst?.pending) this.timer = setTimeout(() => this.release(), this.burst.interval);

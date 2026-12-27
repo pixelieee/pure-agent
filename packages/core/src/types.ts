@@ -142,6 +142,11 @@ export interface Tool<I = any> extends ToolDefinition {
   permission: Permission;
   /** Starts a sub-agent (asTool()): withheld from, and refused to, agents at the depth limit. */
   spawns?: boolean;
+  /**
+   * With `permission: "read"`: a call may change something all the same, though nobody has to approve it (a message to
+   * another process, a tool of a server that the user trusts). For who has to know what may have been done.
+   */
+  mayChange?: boolean;
   /** Return the output for the model. Throw ToolError for an expected failure the model should see. */
   run(input: I, ctx: ToolContext): Promise<ToolOutput>;
 }

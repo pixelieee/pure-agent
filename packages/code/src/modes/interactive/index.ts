@@ -430,6 +430,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
   // Save notices go to the transcript while the TUI is up, and back to stderr once it is gone.
   const toStderr = session.notify;
   session.notify = (text) => ui.notice(text);
+  session.inputRead = () => ui.inputRead();
   // Not while the chosen provider can't be used: the others are not asked for anything before the user picks one.
   if (!problem) void session.models();
   await ui.start();

@@ -75,7 +75,8 @@ packages/code/src/
 │                     being JSON),
 │                     without-address.ts (an endpoint's words without its address), log-lines.ts (some lines of a
 │                     large JSON Lines file), regular-file.ts (reading no pipe, and no longer than a signal
-│                     allows), or-aborted.ts (waiting for what can't be stopped)
+│                     allows), or-aborted.ts (waiting for what can't be stopped), input-turn.ts (letting in
+│                     what came during blocking work)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
 │                     worker-trust.ts (what a swarm's workers run without a saved approval),
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),

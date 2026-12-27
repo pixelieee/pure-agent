@@ -116,6 +116,27 @@ describe("tui terminal", () => {
     t.term.stop();
   });
 
+  test("escDecided: waits for a lone Esc to be handed out, and for nothing else", async (ctx) => {
+    ctx.mock.timers.enable({ apis: ["setTimeout"] });
+    const t = setup({ escTimeout: 5 });
+    t.start();
+    await t.term.escDecided();
+    t.input.emit("data", "a");
+    await t.term.escDecided();
+    t.input.emit("data", "\x1b");
+    let names;
+    const decided = t.term.escDecided().then(() => (names = t.events.map((e) => e.name)));
+    await Promise.resolve();
+    assert.equal(names, undefined);
+    ctx.mock.timers.tick(5);
+    await decided;
+    assert.deepEqual(names, ["a", "escape"]);
+    t.input.emit("data", "\x1b");
+    const stopped = t.term.escDecided();
+    t.term.stop();
+    await stopped;
+  });
+
   test("paste bursts are detected with a timer", (ctx) => {
     ctx.mock.timers.enable({ apis: ["setTimeout", "Date"] });
     const t = setup({ pasteInterval: 5 });
