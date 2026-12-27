@@ -6,7 +6,7 @@ import { StringDecoder } from "node:string_decoder";
 import { bashCommand } from "./bash-command.js";
 import type { Hook, HookInput, HookResult } from "./hooks.js";
 import { startOf } from "./cut.js";
-import { defaultHookShell, HOOK_SHELL, hookProblem, maybeUnreadable, SAMPLE, unsetProblem, unsetVariable } from "./hook-shell.js";
+import { defaultHookShell, HOOK_SHELL, hookProblem, maybeUnreadable, missingProblem, SAMPLE, unsetProblem, whatItMissed } from "./hook-shell.js";
 import { findShell } from "./find-shell.js";
 import { killTree, running, track } from "./process-tree.js";
 import { pathOnlyEnv, resolveProgram } from "./programs.js";
@@ -14,6 +14,8 @@ import { pathOnlyEnv, resolveProgram } from "./programs.js";
 const IS_WINDOWS = process.platform === "win32";
 /** Bytes kept of stdout and of stderr each. */
 const CAPTURE = 1024 * 1024;
+/** The exit code of bash for a command that there is none of. */
+const NOT_FOUND = 127;
 /** The most characters of stderr that a failure quotes. */
 const QUOTED = 500;
 
@@ -126,6 +128,16 @@ export function parseAnswer(event: HookInput["event"], code: number | null, stdo
   return Object.keys(r).length ? r : undefined;
 }
 
+/** What a hook decided by its stdout alone; undefined when it left the call as it was. */
+function decision(event: HookInput["event"], stdout: string): HookResult {
+  try {
+    const said = parseAnswer(event, 0, stdout, "");
+    return said && (said.block ?? said.ask ?? said.stop ?? said.input) !== undefined ? said : undefined;
+  } catch {
+    return undefined; // cut off
+  }
+}
+
 /** The program of a hook and its arguments; a command alone for bash or sh, which get it as bashCommand() says. */
 function argv(spec: CommandHookSpec): [string, string[] | string] {
   if (Array.isArray(spec.command)) {
@@ -233,10 +245,11 @@ export function commandHook(spec: CommandHookSpec): Hook["run"] {
       throw new Error(`bash can't read this command; one written for PowerShell needs "shell": "powershell": ${quoted(stderr)}`);
     if (code === 2) return answer();
     const sample = await runCommand({ command: SAMPLE, ...(spec.env ? { env: spec.env } : {}) }, cwd, "", signal);
-    const name = unsetVariable(stderr, sample.stderr);
-    if (!name) return answer();
-    const said = code === 0 ? answer() : undefined;
-    if (said?.block !== undefined || said?.ask !== undefined || said?.stop !== undefined) return said; // what it did decide holds
-    throw new Error(unsetProblem(name));
+    const { variable, command } = whatItMissed(spec.command as string, stderr, sample.stderr);
+    if (variable === undefined && (command === undefined || (code !== 0 && code !== NOT_FOUND))) return answer();
+    // What it did decide holds, whatever the exit code: that one is bash's own here.
+    const said = decision(input.event, stdout);
+    if (said) return said;
+    throw new Error(variable !== undefined ? unsetProblem(variable) : missingProblem(command!));
   };
 }
