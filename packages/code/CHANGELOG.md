@@ -84,7 +84,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - The first-run setup lists the providers already in the settings, to use one at once, and adds an endpoint on the
   spot, by its API format, next to the official OpenAI and Anthropic keys. Until one is chosen, the start card and the status line say `no model yet`.
 - `--rpc` clients can forget a provider: `remove_provider` removes its saved key, and the entry of one of your own. The reply
-  says what stays because the environment sets it, and which provider is in use then.
+  says what stays and why (`environment`, `shared` with another provider, or `unused`: saved, but no provider names it), and
+  which provider is in use then.
 - `--rpc` clients can ask a provider for its model list before the first message: `check_provider` says how many models it
   has, or what is wrong with the key or the address.
 

@@ -474,6 +474,12 @@ export class AgentSession {
     this.reconfigure({ model: name === "anthropic" ? resolveModel(id) : id, provider });
   }
 
+  /** Use no provider until switchModel() names one. `none` says why, and `provider` and `model` are what was chosen. */
+  useNone({ provider, model, none }: { provider: ProviderName; model: string; none: NoProvider }): void {
+    this.providerName = provider;
+    this.reconfigure({ model, provider: none });
+  }
+
   /** Set the effort. Returns the level used: the nearest one the model takes. `level` counts again with another model. */
   setEffort(level: Effort): Effort {
     this.effort = level;

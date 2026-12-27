@@ -92,7 +92,7 @@ the session log. The last step asks where to keep it:
   `credentials.json`, or when either of them has the `<NAME>_BASE_URL` that goes with it, pure picks another:
   `openai-api` gives `OPENAI_API_API_KEY`. A key typed for a provider whose own `keyEnv` is shared, does not end in
   `_API_KEY`, is set in your environment, or has such a `_BASE_URL` moves to another variable too, and `keyEnv`
-  changes with it. The key saved under the old name goes from the file, unless another provider uses it.
+  changes with it. The key saved under the old name goes from the file, with a base URL saved beside it, unless another provider uses it.
   Your environment still wins over what you save for `openai`; pure says so when that is the case.
   `openai`'s endpoint and key are saved together. If you change only the endpoint and the key comes from your
   environment, the endpoint is set for this session only: pure does not copy your key to disk unasked.

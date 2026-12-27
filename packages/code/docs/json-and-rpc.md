@@ -387,6 +387,8 @@ same `req`. The events of a task, and its failure, do not.
     `reload_mcp` reads its file anew.
   - `state` is the `state` line, with the provider in use now. When the one that was in use is gone, that is the one the next
     pure would start with; when there is none either, `provider` and `model` are `null`, and `prompt` is an error until a `setup`.
+    So it is, with a `problem`, when a provider is still chosen that can't be used, as `PURE_PROVIDER` may name the one that is
+    gone: another one that has its key is not used in its place.
   - A key of `openai` or `anthropic` that one of your own providers uses is not removed: the reply is an `error` that names
     the provider, and nothing has changed. The same holds when a file can't be read or written, or does not hold a JSON object.
 - **`settings`.** Your [settings](configuration.md#settings-files), read anew. For each field, `value` is what the next pure

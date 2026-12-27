@@ -3,10 +3,10 @@
 import { DEFAULT_MODEL, DEFAULT_MODELS, hasKey, isBuiltin, type Env } from "@pure-agent/ai";
 import { configureProvider, type ProviderContext, type ProviderSetup } from "../config/configure-provider.js";
 import { pureHome, tilde } from "../config/paths.js";
-import { startProvider } from "../config/providers.js";
 import { loadConfig, saveUserConfig, userConfigFile } from "../config/settings.js";
 import type { AgentSession } from "./agent-session.js";
-import { providerProblem } from "./no-provider.js";
+import { NoProvider, providerProblem } from "./no-provider.js";
+import { startOrAsk } from "./start.js";
 
 /**
  * What was done, in lines that never show a key or a URL; `pick`: the provider has no default model, so one is still to
@@ -59,26 +59,29 @@ export function applyProviderSetup(
 
 /**
  * After the provider `name` was removed (config/remove-provider.ts): when the session was using it, go on with what the
- * environment still gives it, else with the provider that the next pure would start with. When there is none, the session
- * is left on Anthropic without credentials, which every mode takes for "not set up".
+ * environment still gives it, else with the provider that the next pure would start with. When one is chosen that can't be
+ * used, as PURE_PROVIDER may still name the one that is gone, the session has none and says why, as at a start. When none
+ * is set up, it is left on Anthropic without credentials, which every mode takes for "not set up".
  */
 export function leaveProvider(session: AgentSession, env: Env, name: string, anthropic: boolean): void {
   const { providers, providerName: current } = session;
   if (current !== name && !(name === "openai" && current === "openai-compatible")) return;
-  const usable = (p: string) => {
-    if (p === "anthropic") return anthropic;
-    if (p === "openai-compatible" && !env.OPENAI_BASE_URL) return false;
-    return (isBuiltin(p) || Object.hasOwn(providers, p)) && hasKey(p, env, providers);
+  const usable = () => {
+    if (current === "anthropic") return anthropic;
+    if (current === "openai-compatible" && !env.OPENAI_BASE_URL) return false;
+    return (isBuiltin(current) || Object.hasOwn(providers, current)) && hasKey(current, env, providers);
   };
+  if (usable()) return session.switchModel(`${current}/${session.model}`, true);
   const next = () => {
     try {
       const config = loadConfig(pureHome(), session.agent.executor.cwd);
-      return startProvider({}, env, { ...config, providers }, anthropic);
-    } catch {
-      return undefined; // PURE_PROVIDER still names the one that is gone
+      return startOrAsk({ flags: true }, {}, env, { ...config, providers }, anthropic);
+    } catch (err) {
+      // It would not start at all: nothing else is used in its place either.
+      return { provider: "anthropic", model: DEFAULT_MODEL, client: new NoProvider((err as Error).message) };
     }
   };
-  const start = usable(current) ? { provider: current, model: session.model } : next();
-  const to = start?.model && usable(start.provider) ? `${start.provider}/${start.model}` : `anthropic/${DEFAULT_MODEL}`;
-  session.switchModel(to, true);
+  const { provider, model, client } = next();
+  if (client instanceof NoProvider) session.useNone({ provider, model, none: client });
+  else session.switchModel(`${provider}/${model}`, true);
 }
