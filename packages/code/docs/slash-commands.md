@@ -217,7 +217,13 @@ Split a task among workers that run at the same time. See [Swarm mode](subagents
 ```
 /swarm fix the failing tests, one worker per package   start the task in swarm mode
 /swarm                                                 list the workers: state, turns, tokens
+/swarm tell parser use the old date format             write to a worker that is at work
+/swarm stop parser                                     stop one worker; its conversation is kept
 ```
+
+`tell` and `stop` work while the task runs, and the agent learns of both. `tell` needs the name of a worker: `/swarm tell me
+what they found` is a task. While there are workers, `/swarm stop` with at most one word after it is never a task, and
+`stop` or `tell` with a part missing shows how to write it.
 
 Swarm mode stays on until `/new` or `/resume`.
 
