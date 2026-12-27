@@ -84,7 +84,8 @@ packages/code/src/
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
 │                     (the workers and their limits), swarm-mode.ts (turning it on and off), worker.ts (one
 │                     worker process), swarm-tools.ts (the lead's tools), swarm-files.ts (the workers on disk),
-│                     swarm-report.ts and swarm-earlier.ts (what the lead is told of a worker)
+│                     swarm-report.ts and swarm-earlier.ts (what the lead is told of a worker),
+│                     swarm-told.ts (which reports the lead's saved log has)
 ├─ commands/          one file per slash command, index.ts (the registry), parse.ts (matching,
 │                     completion, parsing a line), types.ts, shared.ts, format.ts
 └─ modes/

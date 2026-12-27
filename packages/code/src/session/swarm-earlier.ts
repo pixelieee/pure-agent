@@ -37,15 +37,24 @@ function tasksOf(log: readonly LogEvent[], cwd?: string): PastTask[] {
   return tasks;
 }
 
+/** How many tasks a worker's log has. */
+export const taskCount = (log: readonly LogEvent[]): number => log.filter((e) => e.type === "user" && !e.steer).length;
+
 /** Whether the last of a worker's `tasks` came to its own end, also when nobody was there to note it. */
 export function finished(log: readonly LogEvent[], tasks: number): boolean {
   const past = tasksOf(log);
   return past.length >= tasks && past.at(-1)?.done?.stopReason === "end_turn";
 }
 
-/**
- * The names of the workers that the lead with the log `lead` started, in that order. These are the conversation's workers.
- */
+/** The workers that a conversation has from before. */
+export interface PastWorkers {
+  /** Those whose start is in the lead's log, in that order. */
+  started: readonly string[];
+  /** The others in the folder are its workers too. The lead's log lacks a start when pure was killed before that step was saved. */
+  others: boolean;
+}
+
+/** The names of the workers that the lead with the log `lead` started, in that order. */
 export function startedWorkers(lead: readonly LogEvent[]): string[] {
   const calls = new Map<string, string>();
   const names = new Set<string>();
@@ -73,7 +82,7 @@ export interface EarlierWorker {
   state: "done" | "stopped" | "failed";
   /** How many tasks it was given. */
   tasks: number;
-  /** The last task whose report the lead took. */
+  /** The last task whose report is in the lead's log, as far as that was noted. */
   reported?: number;
   /** Its conversation; `cut` when the end of it is missing. Throws when it can't be read. */
   read(): { log: readonly LogEvent[]; cut: boolean };
@@ -102,13 +111,15 @@ function cameSoFar(w: EarlierWorker, lead: readonly LogEvent[], cwd?: string): s
   const past = tasksOf(log, cwd);
   // The log is saved after each step: a task that was killed in its first one is not in it.
   const last = past.length >= w.tasks ? past.at(-1) : undefined;
+  const noted = (w.reported ?? 0) >= w.tasks;
+  if (!last && noted) return `Worker ${w.name} ${ending(w.state, undefined)}; you had its report.`;
   if (!last) return `Worker ${w.name} ${ending(w.state, undefined)}. Its last task is not in its conversation: what it did on that is not known.`;
   const how = ending(w.state, last);
   const { changed, told, text, done } = last;
   const message = text && lastMessage(w.name, text);
-  // The lead's log decides, since pure can end before it is saved. Several tasks can end with the same words.
-  const had = message ? count(lead, message) >= past.filter((t) => t.text === text).length : (w.reported ?? 0) >= w.tasks;
-  if (had) return `Worker ${w.name} ${how}; you had its report.`;
+  // pure can end after the lead's log was saved, and before that was noted. Several tasks can end with the same words.
+  const inLog = message !== "" && count(lead, message) >= past.filter((t) => t.text === text).length;
+  if (inLog || noted) return `Worker ${w.name} ${how}; you had its report.`;
   const missing = cut || (!done && last.error === undefined) ? " What it did after its last saved step is not known." : "";
   const stop = w.state === "failed" ? "error" : (done?.stopReason ?? "error");
   return workerReport(w.name, `Worker ${w.name} ${how}.${missing}`, { stop, text, unread: [] }, changed, told, false);
@@ -119,11 +130,23 @@ function count(lead: readonly LogEvent[], message: string): number {
   return lead.reduce((n, e) => (e.type === "notice" && e.source === "swarm" ? n + e.content.split(message).length - 1 : n), 0);
 }
 
-/** The notice's part about the workers from before; undefined when there are none. `cwd`: the directory they worked in. */
-export function earlierWorkers(workers: readonly EarlierWorker[], lead: readonly LogEvent[], cwd?: string): string | undefined {
-  if (!workers.length) return undefined;
+/**
+ * The notice's part about the workers from before; undefined when there are none. `lost`: the names of those whose files are
+ * not there any more, which the lead is told once. `cwd`: the directory they worked in.
+ */
+export function earlierWorkers(
+  workers: readonly EarlierWorker[],
+  lost: readonly string[],
+  lead: readonly LogEvent[],
+  cwd?: string,
+): string | undefined {
+  const gone = lost
+    .map((name) => `Worker ${name} can't be reached any more: its conversation is lost, and what it did is not known.`)
+    .filter((text) => !count(lead, text));
+  if (!workers.length && !gone.length) return undefined;
   return [
     "This conversation has workers from before. None of them is running now; send goes on with one, from its own conversation:",
     ...workers.map((w) => line(w, lead, cwd)),
+    ...gone,
   ].join("\n\n");
 }

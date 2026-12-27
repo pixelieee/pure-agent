@@ -14,10 +14,11 @@ import {
   type Usage,
 } from "@pure-agent/core";
 import { sameAgent, type AgentDef } from "./agents.js";
-import { earlierWorkers } from "./swarm-earlier.js";
+import { earlierWorkers, type PastWorkers } from "./swarm-earlier.js";
 import { label, WORKER_NAME, WorkerFiles, type Saved, type WorkerInfo } from "./swarm-files.js";
 import { ChangedFiles, cantGoOn, failedWith, workerReport } from "./swarm-report.js";
-import { CHILD_ROOT, startWorker, type WorkerEnd, type WorkerMessage, type WorkerProcess, type WorkerStart } from "./worker.js";
+import { lastTask, type ReportedTask, Told } from "./swarm-told.js";
+import { CHILD_ROOT, prefixCallIds, startWorker, type WorkerEnd, type WorkerMessage, type WorkerProcess, type WorkerStart } from "./worker.js";
 
 export const SWARM_DEFAULTS = { workers: 4 } as const;
 /** A worker that failed this many times in a row is not started again. */
@@ -44,8 +45,8 @@ export interface SwarmOptions {
   dir: string;
   /** The directory that the workers work in. Default: this process's. */
   cwd?: string;
-  /** The workers that the lead has started in this conversation, in that order. Files of others in `dir` are left alone. */
-  started?: readonly string[];
+  /** The workers that the conversation has in `dir` already. Default: none. */
+  past?: PastWorkers;
   /** What a new worker can be, as the lead was told; the first is the default. Asked at each start. */
   offered(): readonly AgentDef[];
   /** The roles as they are now: a worker starts each of its tasks with its own role as it is then. */
@@ -95,8 +96,10 @@ let tasks = 0;
 
 export class Swarm implements Background {
   private readonly workers = new Map<string, Worker>();
-  /** `of`: the worker's task that a report is on. */
-  private readonly reports: { text: string; child?: NonNullable<BackgroundReport["children"]>[number]; of?: { worker: Worker; task: number } }[] = [];
+  private readonly reports: { text: string; child?: NonNullable<BackgroundReport["children"]>[number]; of?: ReportedTask<Worker> }[] = [];
+  private readonly told = new Told<Worker>();
+  /** The workers that the lead has started, and whose files are not there any more. */
+  private readonly lost: readonly string[] = [];
   /** The lead's run, from the last tool call: where events go and approvals come from. */
   private lead?: ToolContext;
   private readonly waiters = new Set<() => void>();
@@ -108,7 +111,9 @@ export class Swarm implements Background {
 
   constructor(private readonly o: SwarmOptions) {
     this.files = new WorkerFiles(o.dir);
-    for (const s of this.files.load(this.o.started ?? [])) this.add(s);
+    if (!o.past) return;
+    for (const s of this.files.load(o.past)) this.add(s);
+    this.lost = o.past.started.filter((name) => WORKER_NAME.test(name) && !this.workers.has(name));
   }
 
   /** A worker that does nothing yet. */
@@ -168,15 +173,15 @@ export class Swarm implements Background {
   take(): BackgroundReport | undefined {
     const got = this.reports.splice(0);
     if (!got.length) return undefined;
-    for (const { of } of got) if (of) this.took(of.worker, of.task);
-    return { content: got.map((r) => r.text).join("\n\n"), source: "swarm", children: got.flatMap((r) => (r.child ? [r.child] : [])) };
+    const content = got.map((r) => r.text).join("\n\n");
+    const tasks = got.flatMap((r) => r.of ?? []);
+    this.told.took(content, tasks);
+    return { content, source: "swarm", children: got.flatMap((r) => (r.child ? [r.child] : [])) };
   }
 
-  /** The lead has the reports on a worker up to that of its task `task`: a later session need not repeat them. */
-  private took(w: Worker, task: number): void {
-    if (w.reported === task) return;
-    w.reported = task;
-    this.files.save(w);
+  /** The lead's log was saved as `log`: a later session need not repeat the reports in it. */
+  saved(log: readonly LogEvent[]): void {
+    for (const w of this.told.saved(log)) this.files.save(w);
   }
 
   async wait(signal: AbortSignal): Promise<boolean> {
@@ -266,7 +271,6 @@ export class Swarm implements Background {
       );
     this.checkRoom();
     const kept = this.files.has(name);
-    if (!kept) [w.tasks, w.reported] = [0, undefined]; // they are counted by its conversation
     this.run(w, message);
     if (!kept) return `Sent, but ${name}'s earlier conversation is lost: it knows only this message. Its final message will reach you as a notice.`;
     return `Sent. ${name} goes on from its earlier work; its final message will reach you as a notice.`;
@@ -355,6 +359,8 @@ export class Swarm implements Background {
       const how = !named ? "is gone" : named.file && !w.roleFile ? "was saved by an earlier version of pure, without its file" : "is another one now";
       throw new ToolError(`${w.name}'s role ${w.role} ${how}. Start another worker.`);
     }
+    // By its conversation: a task that ended before its first save is not in it.
+    const number = (this.files.tasks(w.name) ?? w.tasks) + 1;
     this.files.make();
     const prompt = role.prompt ? this.files.writePrompt(w.name, role.prompt) : undefined;
     const process = startWorker({ ...this.o.launch(role, this.files.file(w.name, "jsonl"), prompt), task, onEvent: (env) => this.event(w, env) });
@@ -367,7 +373,8 @@ export class Swarm implements Background {
     w.byUser = false;
     w.gone = new AbortController();
     w.doing = undefined;
-    w.tasks++;
+    w.tasks = number;
+    if (w.reported !== undefined) w.reported = Math.min(w.reported, w.tasks - 1);
     w.now = { turns: 0, usage: zero() };
     w.changed = new ChangedFiles(this.o.cwd);
     this.files.save(w);
@@ -464,7 +471,7 @@ export class Swarm implements Background {
         stopReason: stopped ? "interrupted" : end.stop,
         ...(end.error ? { error: end.error } : {}),
       },
-      of: { worker: w, task: w.tasks },
+      of: lastTask(w),
     });
     this.o.note?.(head);
     if (goOn)
@@ -485,34 +492,9 @@ export class Swarm implements Background {
       const { name, state, tasks, reported } = w;
       return state === "working" ? [] : [{ worker: w, name, state, tasks, reported, read: () => this.files.log(name) }];
     });
-    const text = earlierWorkers(idle, lead, this.o.cwd);
-    for (const { worker } of idle) this.took(worker, worker.tasks);
+    const text = earlierWorkers(idle, this.lost, lead, this.o.cwd);
+    const tasks = idle.map((i) => lastTask(i.worker));
+    if (text) this.told.took(text, tasks);
     return text;
-  }
-}
-
-/** The hook events that belong to a tool call: the `id` of their records is the call's. */
-const CALL_HOOKS = new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure"]);
-
-/** An event of a worker with `prefix` before each id of a call, as core's CallIds does for a sub-agent's. */
-function prefixCallIds(prefix: string, e: Envelope["event"]): Envelope["event"] {
-  switch (e.type) {
-    case "tool_call":
-    case "tool_output":
-    case "tool_result":
-    case "approval_request":
-    case "approval":
-    case "question_request":
-      return { ...e, id: prefix + e.id };
-    case "hook":
-      return CALL_HOOKS.has(e.event) ? { ...e, id: prefix + e.id } : e;
-    case "model_response": {
-      const content = e.message.content.map((b) => (b.type === "tool_use" ? { ...b, id: prefix + b.id } : b));
-      return { ...e, message: { ...e.message, content } };
-    }
-    case "done":
-      return e.denied ? { ...e, denied: e.denied.map((d) => ({ ...d, id: prefix + d.id })) } : e;
-    default:
-      return e;
   }
 }

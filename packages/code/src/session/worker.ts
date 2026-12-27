@@ -190,3 +190,29 @@ export function startWorker(o: WorkerStart): WorkerProcess {
     stop,
   };
 }
+
+/** The hook events that belong to a tool call: the `id` of their records is the call's. */
+const CALL_HOOKS = new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure"]);
+
+/** An event of a worker with `prefix` before each id of a call, as core's CallIds does for a sub-agent's. */
+export function prefixCallIds(prefix: string, e: Envelope["event"]): Envelope["event"] {
+  switch (e.type) {
+    case "tool_call":
+    case "tool_output":
+    case "tool_result":
+    case "approval_request":
+    case "approval":
+    case "question_request":
+      return { ...e, id: prefix + e.id };
+    case "hook":
+      return CALL_HOOKS.has(e.event) ? { ...e, id: prefix + e.id } : e;
+    case "model_response": {
+      const content = e.message.content.map((b) => (b.type === "tool_use" ? { ...b, id: prefix + b.id } : b));
+      return { ...e, message: { ...e.message, content } };
+    }
+    case "done":
+      return e.denied ? { ...e, denied: e.denied.map((d) => ({ ...d, id: prefix + d.id })) } : e;
+    default:
+      return e;
+  }
+}

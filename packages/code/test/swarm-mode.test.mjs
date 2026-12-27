@@ -35,7 +35,7 @@ describe("SwarmMode", () => {
 
   test("the model hears of each change once, whether or not the notice before has reached the log (#266)", async () => {
     const { mode } = setup();
-    mode.start([], "dir");
+    mode.start([], { dir: "dir", own: true });
     assert.equal(mode.notice([]), SWARM_NOTICE);
     assert.equal(mode.notice([]), undefined);
     mode.off();
