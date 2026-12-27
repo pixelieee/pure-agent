@@ -63,6 +63,12 @@ describe("the workers from before", () => {
     assert.equal(c, "Worker c has finished; you had its report.");
   });
 
+  test("a file that a worker was writing when pure was killed is told of", () => {
+    const dir = path.join(tmp(), "swarm");
+    leave(dir, "a", { state: "working" }, task, said("I begin", write("x.txt")));
+    assert.match(told(dir), /still running then: a write of "x\.txt"/);
+  });
+
   test("a conversation that is damaged says so, and the others are told of", () => {
     const dir = path.join(tmp(), "swarm");
     leave(dir, "a", {}, task, said("x"), done({ no: "text" }));
