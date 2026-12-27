@@ -281,10 +281,11 @@ async function readErrorText(res: Response, idleMs: number, signal: AbortSignal)
   return text;
 }
 
-/** Takes the key and the address out of an error's text. The address of OpenAI's own API is no secret. */
-function cleaner({ apiKey, baseURL }: HttpOptions): Clean {
+/** Takes the key and the address out of the text of an error about `model`. The address of OpenAI's own API is no secret. */
+function cleaner({ apiKey, baseURL }: HttpOptions, model?: string): Clean {
   const isOpenAI = URL.canParse(baseURL) && new URL(baseURL).hostname === OPENAI_HOST;
-  return inTurn([keyRemover(apiKey), ...(isOpenAI ? [] : [addressRemover(baseURL)])]);
+  const withoutAddress = isOpenAI ? undefined : addressRemover(baseURL);
+  return inTurn([keyRemover(apiKey), (text) => withoutAddress?.(text, model) ?? text]);
 }
 
 /** A field of an endpoint's error as text: hosts also send numbers, and objects. */
@@ -294,19 +295,19 @@ const asText = (v: unknown): string | undefined =>
 /**
  * The error for an endpoint's own error text, which may quote the key and the address: an overflow of the context window, or another
  * failure. `message` and `code` are as the endpoint sent them, of any type. `max`: how many characters to show. Both
- * are taken out before that cut, which could leave a piece of them. `retryable`: it may pass, after these retries.
+ * are taken out before that cut, which could leave a piece of them. `retryable`: it may pass, after these retries. `model`: the one that was asked for.
  */
 export function endpointError(
   opts: HttpOptions,
   message: unknown,
-  info: { status?: number; code?: unknown; max?: number; retryable?: Before } = {},
+  info: { status?: number; code?: unknown; max?: number; retryable?: Before; model?: string } = {},
 ): ProviderError {
   const prefix = info.status === undefined ? "" : `${info.status} `;
   const text = asText(message) ?? "";
   const code = asText(info.code);
   // Told by the original words: a short key may be one of them.
   const overflow = overflowOf(opts.provider, info.status, prefix + text.slice(0, info.max), code);
-  const clean = cleaner(opts);
+  const clean = cleaner(opts, info.model);
   const said = prefix + cutTo(clean(text), info.max);
   const shown = { status: info.status, code: code && clean(code) };
   if (overflow) return new ContextOverflowError(opts.provider, said, { ...shown, tokens: overflow.tokens, limit: overflow.limit });
@@ -320,14 +321,12 @@ export function endpointError(
 export function streamError(opts: HttpOptions, res: Response, error: { message?: unknown; code?: unknown; type?: unknown }): ProviderError {
   const { message, code, type } = error;
   const transient = code !== "insufficient_quota" && (isTransientCode(code) || isTransientCode(type));
-  return endpointError(opts, message || "the stream reported an error", {
-    code: code ?? type,
-    retryable: transient ? (resent.get(res) ?? { retries: 0, timeouts: 0 }) : undefined,
-  });
+  const { before = { retries: 0, timeouts: 0 }, model } = accepted.get(res) ?? {};
+  return endpointError(opts, message || "the stream reported an error", { code: code ?? type, retryable: transient ? before : undefined, model });
 }
 
 /** The error message and code in a JSON error body ({error: {message, code}} and variants), else the text. */
-async function errorOf(opts: HttpOptions, res: Response, signal: AbortSignal): Promise<ProviderError> {
+async function errorOf(opts: HttpOptions, res: Response, signal: AbortSignal, model?: string): Promise<ProviderError> {
   const text = (await readErrorText(res, idleTimeout(opts), signal)).trim();
   let message = text || res.statusText || "request failed";
   let max: number | undefined = 500;
@@ -342,7 +341,7 @@ async function errorOf(opts: HttpOptions, res: Response, signal: AbortSignal): P
   } catch {
     // not JSON: keep the text
   }
-  return endpointError(opts, message, { status: res.status, code, max });
+  return endpointError(opts, message, { status: res.status, code, max, model });
 }
 
 function connectError(opts: HttpOptions, err: unknown, before: Before): ProviderError {
@@ -374,8 +373,8 @@ const RETRIES = { dropped: 10, busy: 10, timeout: 2, unreachable: 3 };
 
 /** The retries of a request so far, and how many of them followed no answer: the fields of ProviderError. */
 type Before = { retries: number; timeouts: number };
-/** What it took to get a response, for the errors of its stream. */
-const resent = new WeakMap<Response, Before>();
+/** What it took to get a response, and the model that was asked for: for the errors of its stream. */
+const accepted = new WeakMap<Response, { before: Before; model?: string }>();
 
 /**
  * Send a request and return the response once it is OK. This is the layer that retries a request until a response
@@ -390,6 +389,7 @@ export async function send(
   init: { method?: string; body?: unknown; warmUp?: boolean },
   ctx: Pick<SampleContext, "signal" | "emit">,
 ): Promise<Response> {
+  const { model } = (init.body ?? {}) as { model?: string };
   const total = opts.maxRetries ?? RETRIES.dropped;
   const failures = { dropped: 0, busy: 0, timeout: 0, unreachable: 0 };
   const url = new URL(opts.baseURL.replace(/\/+$/, "") + path);
@@ -419,10 +419,10 @@ export async function send(
     }
     if (res) {
       if (res.ok) {
-        resent.set(res, before);
+        accepted.set(res, { before, model });
         return res;
       }
-      failure = await errorOf(opts, res, ctx.signal);
+      failure = await errorOf(opts, res, ctx.signal, model);
       // A spent quota or a long cool-down won't clear within a retry budget.
       if (!isTransientStatus(res.status) || failure.code === "insufficient_quota") throw failure;
       wait = retryAfter(res);
@@ -457,7 +457,7 @@ export async function* events(
   signal: AbortSignal,
   complete?: (done: boolean) => boolean,
 ): AsyncGenerator<SSEEvent> {
-  const before = resent.get(res);
+  const before = accepted.get(res)?.before;
   const end = (done: boolean) => {
     if (signal.aborted) throw signal.reason;
     if (complete && !complete(done))
