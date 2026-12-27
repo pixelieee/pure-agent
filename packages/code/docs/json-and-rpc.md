@@ -169,6 +169,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"set","model":"openai/gpt-6.3-astra","effort":"low","mode":"plan","swarm":true}` | `state` | `mode` alone; else `busy` |
 | `{"type":"models"}` | `models` | Yes |
 | `{"type":"sessions"}` | `sessions` | Yes |
+| `{"type":"search","text":"json parser","cwds":["/home/me/project"],"limit":40}` | `search` | Yes |
 | `{"type":"open","id":"3fa91c07"}` | `opened` | `busy` |
 | `{"type":"rename","title":"..."}` | `state` | Yes |
 | `{"type":"name"}` | `name` | Yes |
@@ -183,14 +184,22 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"settings"}` | `settings` | Yes |
 | `{"type":"save_settings","settings":{"mode":"plan","swarm.workers":8}}` | `settings` | Yes |
 | `{"type":"instructions"}` | `instructions` | Yes |
+| `{"type":"user_instructions"}` | `user_instructions` | Yes |
+| `{"type":"save_user_instructions","text":"Answer briefly.\n","version":"e0b7…"}` | `user_instructions` | Yes |
 | `{"type":"skills","reload":true}` | `skills` | Yes |
+| `{"type":"enable_skill","name":"deploy","enabled":false}` | `skills` | Yes |
 | `{"type":"hooks"}` | `hooks` | Yes |
+| `{"type":"enable_hook","id":"77b2…","enabled":false}` | `hooks` | Yes |
+| `{"type":"save_hook","hook":{"event":"PostToolUse","matcher":"edit\|write","command":"npm run format","timeout":30}}` | `hooks` | Yes |
+| `{"type":"remove_hook","id":"77b2…"}` | `hooks` | Yes |
 | `{"type":"approve_hooks","ids":["5d41…"]}` | `hooks` | Yes |
+| `{"type":"revoke_hooks","ids":["5d41…"]}` | `hooks` | Yes |
 | `{"type":"mcp"}` | `mcp` | Yes |
 | `{"type":"reload_mcp"}` | `mcp` | Yes |
 | `{"type":"save_mcp","name":"docs","server":{"enabled":false},"version":"c41f…"}` | `mcp` | Yes |
 | `{"type":"remove_mcp","name":"docs","version":"c41f…"}` | `mcp` | Yes |
 | `{"type":"approve_mcp","ids":["9a0c…"]}` | `mcp` | Yes |
+| `{"type":"revoke_mcp","ids":["9a0c…"]}` | `mcp` | Yes |
 | `{"type":"reconnect_mcp","name":"docs"}` | `mcp` | Yes |
 | `{"type":"agents"}` | `agents` | Yes |
 | `{"type":"set_agent","name":"explore","model":"openai/gpt-6.3-astra","effort":"low"}` | `agents` | Yes |
@@ -233,6 +242,21 @@ same `req`. The events of a task, and its failure, do not.
 - **`sessions`.** `{"type":"sessions","cwd","sessions":[...]}`: the saved sessions of this directory, newest first, as in
   their [summary files](sessions.md#where-sessions-live). An absolute `"cwd"` lists another directory's; they can only be
   opened by a pure started there.
+- **`search`.** Find saved conversations by what was said in them, newest first:
+
+  ```json
+  {"type":"search","text":"json parser","hits":[{"id":"3fa91c07","cwd":"/home/me/project","title":"Fix the import","updated":1790000000000,"role":"assistant","event":14,"line":"the JSON parser stops at the first comma","marks":[[4,8],[9,15]]}],"more":false,"cut":0}
+  ```
+
+  - `cwds` are the directories whose conversations are searched, as absolute paths, at most 1000; without it, this one's. `limit` is 1 to 200,
+    default 40; `more` says that it was reached before all were read.
+  - Every word of `text` has to be in one message, a prompt or an answer, or in the title. Upper and lower case are the same, and
+    a word is also found inside a longer one. What tools were given and gave is not searched.
+  - There is one hit for a conversation: its newest message with the words. `event` is the place of that message in the
+    `events` that `open` gives, counted from 0. With `"role":"title"` only the title has the words, and there is no `event`.
+  - `line` is the text around the words, on one line; `marks` says where they are in it (start and end, in UTF-16 units).
+  - Each log is read anew, up to 32 MiB from its start. `cut` is the number of conversations that go on after that.
+  - A new `search` ends the one that still runs, which is answered with an `error`.
 - **`open`.** End this conversation and continue a saved one of this directory, by its whole id. The reply is
   `{"type":"opened","state":{...},"events":[...]}`: the `state` line, and the conversation so far as [events](#events)
   without envelopes, from its first task on. Each model turn comes as `text` and `tool_call` events and then its
@@ -356,36 +380,63 @@ same `req`. The events of a task, and its failure, do not.
   - `reason` is `empty`, `shadowed` (a `CLAUDE.md` beside an `AGENTS.md`), `budget` (over the size for all files together, so
     only named to the model), `too-large`, `outside-root` (a link out of the repository) or `unreadable`.
   - `off` is `true` with `--no-context-files`.
+- **`user_instructions`.** Your own instruction file, whole:
+  `{"type":"user_instructions","file":"/home/me/.pure/AGENTS.md","text":"Answer briefly.\n","version":"e0b7…"}`. It is
+  `~/.pure/AGENTS.md`, or `~/.agents/AGENTS.md` when only that one says something; other agents may read that one too, so show
+  `file`. When there is none, `text` is empty and `version` is `null`. It is an `error` when the file is over 1 MiB or not in UTF-8.
+- **`save_user_instructions`.** Put `text` in its place. `version` is that of the text that was changed, and has to be there: if
+  the file has changed since, nothing is saved, and the `error` says so. The reply is `user_instructions`. The model hears of the
+  change [as of any other](instructions.md). A project's files are not written.
 - **`skills`.** The [skills](skills.md):
-  `{"type":"skills","skills":[{"name","description","source","path","modelInvocable","userInvocable"}],"loadable":true,"problems":[]}`.
+  `{"type":"skills","skills":[{"name","description","source","path","modelInvocable","userInvocable","enabled"}],"loadable":true,"problems":[]}`.
   With `"reload":true` they are looked for again first, as `/skills reload` does, and the model hears of changes before its
   next turn.
   - `source` is `project`, `user`, or `path` for one from the `skills.paths` setting; `path` is the skill's directory.
   - `userInvocable`: a `prompt` that starts with `/skill:<name>` runs it. `modelInvocable`: the model may load it by itself.
   - `loadable` is `false` when the conversation began without a skill that the model may invoke. If one is there now, it can
     load it after a `reset`.
+  - `enabled` is `false` for one that is turned off: neither the model nor `/skill:<name>` has it.
   - `problems` says which files were skipped or have something that does not count, and why.
+- **`enable_skill`.** Turn the skill of this name off, or on again, whoever's it is. It is saved in `skills.disabled` of
+  `~/.pure/config.json`, so it holds in every project. The skills are looked for again, and the reply is `skills`.
 - **`hooks`.** The [hooks](hooks.md), as `/hooks` lists them, each with all that an approval covers:
 
   ```json
   {"type":"hooks","hooks":[{"source":"project","file":"/home/me/project/.pure/config.json","event":"PreToolUse","matcher":"shell","command":"sh check.sh","timeout":30,"id":"5d41…","scripts":["/home/me/project/check.sh"],"status":"pending"}]}
   ```
 
-  - `source` is `user`, `project`, or `claude` for Claude Code's, which are listed and never run. `status` is `runs`,
+  - `source` is `user`, `project`, or `claude` for Claude Code's, which are listed and never run. `status` is `runs`, `off`,
     `pending` (waits for approval) or `listed`.
   - `command` is a string or a list of strings. `matcher`, `shell`, `timeout`, `onFailure` and `name` are there when the hook
     has them.
   - Your own hooks are listed with their whole commands too. A client that shows or keeps the list shows a key that is written
     in one.
-  - Only a project's hook has an `id` and its `scripts`: the files in the project that the command names. The id is the hash of
+  - The `id` of one of your own hooks names it for `enable_hook`.
+  - Only a project's hook has its `scripts`: the files in the project that the command names. Its `id` is the hash of
     the hook and of the content of these files. When `scripts` is empty, say so: the approval then covers the command only, and
     a later change to what it runs is not noticed. One without an `id` names too much to check by now, and can't be approved.
+- **`enable_hook`.** Turn the hook of your own with this `id` off, or on again, at once: its `status` is `off`, and its entry in
+  `~/.pure/config.json` has `"enabled": false`. Another pure that runs already goes on as it was. It is an `error` when the file has
+  no such hook any more, and for a project's hook: `revoke_hooks` turns that one off.
+- **`save_hook`.** Add a hook to your own `~/.pure/config.json`, or with an `id` put it in the place of that one, whole. It is
+  given to the agent with the next task; until then the one that it replaces goes on in a task that runs.
+  - `hook` has the `event`, the `matcher`, and the other [fields](hooks.md#format) but `type`: `command`, `shell`, `timeout`,
+    `onFailure`, `name`, `enabled`. One that is off stays off when `enabled` is not given.
+  - A changed hook has another `id`: go by the reply. When the file no longer has the `id`, it is an `error`, and so it is for a
+    hook that could not be used, or that is there already. Nothing is saved then.
+- **`remove_hook`.** Take a hook of your own out of the file. It does not run any more, at once. Two entries in the file that are the same
+  hook have one `id`: `remove_hook` and `enable_hook` count for both, `save_hook` changes the first.
 - **`approve_hooks`.** Approve the project's hooks with these ids, as `/hooks approve` does for all of them: they run from now on,
   and at later starts. **An approval lets a repository's program run as you**, so show the user the whole hook, and send only the
   ids of what was shown. All are refused when one of the hooks or its scripts has changed since. After a change of a script, ask for
   `hooks` again and show them again; after a change of `.pure/config.json`, pure has to start again first, and the `error` says so.
   Values come as the files have them, also with control characters and characters that show nothing or turn the direction of
   the text: a client has to make those visible.
+- **`revoke_hooks`.** Take approvals back: the project's hooks with these ids do not run any more, here and at later starts, until
+  they are approved again. It is how a client turns a project's hook off. After it, `--trust-hooks` holds only for the other
+  hooks as they are now: one that is edited later waits for approval. Approvals of this project's hooks that are not listed now, such as
+  an earlier version of one, are taken back with them. When two pure change the approvals in the very same moment, one change can be lost: the reply
+  says what holds.
 - **`mcp`.** The [MCP servers](mcp.md):
 
   ```json
@@ -425,6 +476,8 @@ same `req`. The events of a task, and its failure, do not.
 - **`approve_mcp`.** Approve the project's servers with these ids, as `/mcp approve` does for all of them, and start them. The
   same holds as for `approve_hooks`, with `.mcp.json` as the file, and `reload_mcp` reads it again after a change; `autoApprove` in a declaration lets the server's tools run without asking, so show that too.
   The reply comes when each has connected or failed, and other messages are read meanwhile.
+- **`revoke_mcp`.** The same for the project's servers, as `revoke_hooks`: they are closed, and `pending` again. The reply does not
+  wait for that. Another pure that runs one goes on, and shows it as `ready`, until it gets a `reload_mcp`.
 - **`reconnect_mcp`.** Connect one server again, at once also when it has just failed. The reply is `mcp` too, with the `error` when it failed; it is an `error` line for
   a server that is not there, is off or waits for approval.
 - **`agents`.** What a [sub-agent](subagents.md) or a swarm's worker can be, read anew:
