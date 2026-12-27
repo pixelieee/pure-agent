@@ -114,7 +114,33 @@ describe("swarm mode", () => {
     let got = "";
     while (await swarm.wait(never)) got += `${swarm.take().content}\n`;
     assert.match(got, /It has not read your last message yet and goes on with that now: another report follows\.[\s\S]*did first[\s\S]*did second/);
+    assert.equal(swarm.list()[0].turns, 2, "one for each task");
+  });
+
+  test("a task that ended before its first save does not count, so a later one is told of as it ended", async () => {
+    const script = `${CHILD} on((m) => {
+      if (m.type !== "prompt") return;
+      if (m.content === "fail") return process.exit(1);
+      const end = { type: "done", stopReason: "end_turn", turns: 1, result: "did " + m.content, usage };
+      const log = [{ type: "user", content: m.content }, end].map((e) => JSON.stringify(e) + "\\n").join("");
+      require("fs").appendFileSync(process.argv[1], log);
+      say({ type: "user", content: m.content });
+      done("did " + m.content);
+    });`;
+    const { swarm, dir, ctx } = setup(script);
+    const report = async () => (await swarm.wait(never), swarm.take().content);
+    swarm.start("w", "one", undefined, ctx);
+    await report();
+    swarm.send("w", "fail", ctx);
+    const failed = await report();
+    assert.match(failed, /^Worker w failed/);
+    swarm.send("w", "two", ctx);
+    // The failed one had the number that this one has now: its report is not this one's.
+    swarm.saved([{ type: "notice", source: "swarm", content: failed }]);
+    assert.match(await report(), /did two/);
     assert.equal(swarm.list()[0].tasks, 2);
+    const later = setup("", { dir, past: { started: ["w"], others: false } }).swarm;
+    assert.match(later.earlier([]), /\n\nWorker w has finished\. Its last message:\n<report from="w">\ndid two\n/);
   });
 
   test("a worker goes on with the role it was started with, also in a later session, not with another one of that name", async () => {
@@ -139,7 +165,7 @@ describe("swarm mode", () => {
     now = [GENERAL, theirs];
     assert.throws(() => swarm.send("a", "more", ctx), /a's role scout is another one now\. Start another worker/);
     assert.throws(() => swarm.start("b", "x", "scout", ctx), /b's role scout is another one now/);
-    opts.started = ["a"];
+    opts.past = { started: ["a"], others: false };
     const later = setup("", { ...opts, dir }).swarm;
     assert.throws(() => later.send("a", "more", ctx), /a's role scout is another one now/);
     now = [GENERAL];

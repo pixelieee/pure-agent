@@ -386,6 +386,7 @@ export class AgentSession {
     if (this.file) {
       // A worker's log is pure's own file; any other --session file is the user's, with the mode they give it.
       replaceFile(this.file, Buffer.from(toJSONL(log), "utf8"), { ...(this.worker ? { mode: 0o600 } : {}), orInPlace: !midTask });
+      this.swarm?.saved(log);
       return true;
     }
     if (!this.id || !log.length) return false;
@@ -396,6 +397,7 @@ export class AgentSession {
       this.id = nextId;
       this.notify(`session ${was} was changed by another pure; this conversation continues as session ${this.id}`);
     }
+    this.swarm?.saved(log);
     return true;
   }
 

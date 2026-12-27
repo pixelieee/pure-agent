@@ -8,17 +8,16 @@ import { tmp } from "./cli-harness.mjs";
 
 const usage = { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
-test("workers are read in the order they were started, and only those", () => {
+test("workers are read in the order they were started, the others after them and only when they are the conversation's", () => {
   const files = new WorkerFiles(tmp());
   // b has had the last task.
   for (const [name, began] of Object.entries({ a: 1, b: 9, c: 5, other: 2 })) {
     files.save({ name, role: "general", state: "done", began, ended: 10, tasks: 1, turns: 1, usage });
     fs.writeFileSync(files.file(name, "jsonl"), '{"type":"user","content":"go"}\n');
   }
-  assert.deepEqual(
-    files.load(["b", "c", "../a", "gone", "a"]).map((w) => w.name),
-    ["b", "c", "a"],
-  );
+  const names = (started, others) => files.load({ started, others }).map((w) => w.name);
+  assert.deepEqual(names(["b", "c", "../a", "gone", "a"], false), ["b", "c", "a"]);
+  assert.deepEqual(names(["c"], true), ["c", "a", "other", "b"]);
 });
 
 test("a title and a role are a few words on one line, however they were saved", () => {
@@ -30,10 +29,11 @@ test("a title and a role are a few words on one line, however they were saved", 
   const kept = { name: "a", role: long, title: long, state: "done", tasks: 1, turns: 1, usage };
   fs.writeFileSync(files.file("a", "json"), JSON.stringify(kept));
   fs.writeFileSync(files.file("a", "jsonl"), "");
-  const [a] = files.load(["a"]);
+  const past = { started: ["a"], others: false };
+  const [a] = files.load(past);
   assert.deepEqual([a.title, a.role], [label(long), label(long)]);
   assert.equal(a.title.length, 80);
   fs.writeFileSync(files.file("a", "json"), JSON.stringify({ ...kept, title: { a: 1 } }));
-  assert.equal(files.load(["a"])[0].title, undefined);
+  assert.equal(files.load(past)[0].title, undefined);
   assert.match(swarmTable([{ ...a, role: "x\x1b[2J" }])[1], /^a +x\^\[\[2J +done/);
 });

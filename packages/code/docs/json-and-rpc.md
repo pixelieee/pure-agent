@@ -269,7 +269,7 @@ same `req`. The events of a task, and its failure, do not.
   and other messages are read meanwhile. The reply is the worker as it is then:
   `{"type":"worker",...}` with the fields of `workers`.
 - **`workers`, `open_worker`.** The workers of this conversation, in the order in which they were started, and what each did, also after
-  `open` and while swarm mode is off:
+  `open` and while swarm mode is off (with `--session <file>`, those whose start is in that file):
 
   ```json
   {"type":"workers","workers":[{"name":"parser","role":"general","title":"Fix the date parser","state":"done","began":1798340000000,"ended":1798340085000,"tasks":1,"turns":6,"usage":{"inputTokens":5210,"outputTokens":1804,"cacheReadTokens":22016,"cacheWriteTokens":0}}]}

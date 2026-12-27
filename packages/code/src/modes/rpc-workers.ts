@@ -2,9 +2,9 @@
 // opened again, and stepping in with one of them.
 import { replay } from "../session/store.js";
 import type { Swarm } from "../session/swarm.js";
-import { startedWorkers } from "../session/swarm-earlier.js";
+
 import { WorkerFiles, type WorkerInfo } from "../session/swarm-files.js";
-import { swarmFolder } from "../session/swarm-mode.js";
+import { pastWorkers, swarmFolder } from "../session/swarm-mode.js";
 import type { ModeContext } from "./context.js";
 import { required, type RpcRequest } from "./rpc-message.js";
 
@@ -19,9 +19,9 @@ const workerLine = (swarm: Swarm, name: string) => ({ type: "worker", ...swarm.l
 /** The conversation's workers and their files; those of an earlier swarm are there while swarm mode is off too. */
 function kept({ session }: ModeContext): { workers: WorkerInfo[]; files?: WorkerFiles } {
   if (session.swarm) return { workers: session.swarm.list(), files: session.swarm.files };
-  const dir = swarmFolder(session);
-  const files = dir === undefined ? undefined : new WorkerFiles(dir);
-  const saved = files?.load(startedWorkers(session.agent.log)) ?? [];
+  const folder = swarmFolder(session);
+  const files = folder && new WorkerFiles(folder.dir);
+  const saved = files?.load(pastWorkers(session.agent.log, folder)) ?? [];
   // Without what only the swarm needs of them.
   return { workers: saved.map(({ roleFile: _file, reported: _reported, ...w }) => w), files };
 }
