@@ -3,7 +3,7 @@
 import readline from "node:readline/promises";
 import type { Answer, AskUser } from "@pure-agent/core";
 import { complete } from "../../commands/parse.js";
-import { asksEachTime } from "../../session/swarm.js";
+import { asksEachTime } from "../../session/swarm-options.js";
 import type { Approve, ModeContext } from "../context.js";
 import { c } from "../../common/terminal-text.js";
 import { previewCall } from "../render.js";

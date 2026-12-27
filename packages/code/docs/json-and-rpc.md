@@ -48,7 +48,8 @@ Durable events are part of the conversation log and are saved in the session fil
 | `notice` | Durable | `content`, `source?` | Context the harness added for the model before its next turn |
 | `retry` | Durable | `reason`, `time` | A request failed and is being sent again. In the saved session too, with the time (ms since the epoch); the model never sees it |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
-| `subagent_start` | Live | `path`, `depth`, `role`, `title?` | A [sub-agent](subagents.md) or a swarm's worker started; its events follow with `agent` set to `path`. `role` is the agent it runs as: `general`, `explore` or one of your own. `title` is what the lead calls a worker's task, in a few words |
+| `subagent_queued` | Live | `path`, `depth`, `role`, `title?`, `after` | A swarm's worker waits to start: for the workers named in `after`, or for room when that is empty. Its `subagent_start` follows, or a `subagent_end` with the reason `interrupted` when it will not start |
+| `subagent_start` | Live | `path`, `depth`, `role`, `title?`, `after?` | A [sub-agent](subagents.md) or a swarm's worker started; its events follow with `agent` set to `path`. `role` is the agent it runs as: `general`, `explore` or one of your own. `title` is what the lead calls a worker's task, in a few words; `after` names the workers whose work it builds on |
 | `subagent_end` | Live | `path`, `stopReason`, `usage`, `error` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`, with its `provider`, its `model` and the `time` it ended). `stopReason` `"error"`: its run failed (`error` says why), and `usage` is what it spent before |
 | `failure` | Durable | `message`, `retryable`, `time` | The task failed, in place of `done`; the error line below follows. Kept in the saved session, so a failed task can be told apart from one still running |
 | `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
@@ -359,9 +360,10 @@ same `req`. The events of a task, and its failure, do not.
   {"type":"workers","workers":[{"name":"parser","role":"general","title":"Fix the date parser","state":"done","began":1798340000000,"ended":1798340085000,"tasks":1,"turns":6,"usage":{"inputTokens":5210,"outputTokens":1804,"cacheReadTokens":22016,"cacheWriteTokens":0}}]}
   ```
 
-  `state` is `working`, `done`, `stopped` or `failed`. `began` and `ended` are the times of its last task in ms since 1970
-  (`began` is 0 for a worker that an older version kept); there is no `ended`
-  while it works, but `doing`, the tool that runs, with its command or file as `detail`, and `since`, when that began. While its
+  `state` is `queued`, `working`, `done`, `stopped` or `failed`. One that is `queued` has not begun its
+  task: it waits for those named in `after`, or for room. `after` has the names of those whose work it builds on, in every state. `began` and `ended` are the
+  times of its last task in ms since 1970 (`began` is 0 before a worker's first, and for one that an older version kept); there is no `ended`
+  while it is `queued` or works, but `doing`, the tool that runs, with its command or file as `detail`, and `since`, when that began. While its
   model writes there are no `doing` and `detail`. `title` is there when the lead gave one. `open_worker` answers
   `{"type":"worker_opened","name","events":[...]}` with events as `open` has them. Their `id`s are the worker's own, without the
   prefix that they have while it works. For a worker at work they go to what it saved last, and a call that still runs has no

@@ -110,7 +110,7 @@ export interface Host {
   startSwarm?(): void;
   /** Whether what follows /swarm steps in with one worker: the command does it, also while a task runs. */
   workerStep?(arg: string): boolean;
-  /** The swarm's busy workers, each with what it does now; and whether the lead has nothing to do but wait for them. */
+  /** The swarm's workers that are busy or wait to start, each with what it does now; and whether the lead has nothing to do but wait for them. */
   swarm?(): { workers: { name: string; doing: string }[]; waiting: boolean } | undefined;
 }
 

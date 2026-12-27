@@ -8,6 +8,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- Swarm mode: a worker can build on others (`after`). It waits for them, starts by itself when they have finished, and gets what they said
+  last. A worker past the limit of busy ones waits for room instead of being refused. `--rpc` and `--json` have the event
+  `subagent_queued`, and `workers` the state `queued` with `after`.
 - `askInPlan` in the declaration of an MCP server names tools that ask you in plan mode instead of being refused, each time. It
   counts in `~/.pure/mcp.json` and `--mcp-config` files; a project's `.mcp.json` can't set it.
 - Memory: pure gives the model the facts and preferences that you write in `~/.pure/memory.md`, and for one project in

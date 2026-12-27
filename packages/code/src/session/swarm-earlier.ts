@@ -46,6 +46,16 @@ export function finished(log: readonly LogEvent[], tasks: number): boolean {
   return past.length >= tasks && past.at(-1)?.done?.stopReason === "end_turn";
 }
 
+/** What a worker said last and which files it changed, by its log; nothing when that can't be read. */
+export function lastTaskOf(read: () => readonly LogEvent[], cwd?: string): { text: string; changed: ChangedFiles } {
+  const none = { text: "", changed: new ChangedFiles(cwd) };
+  try {
+    return tasksOf(read(), cwd).at(-1) ?? none;
+  } catch {
+    return none;
+  }
+}
+
 /** The workers that a conversation has from before. */
 export interface PastWorkers {
   /** Those whose start is in the lead's log, in that order. */
@@ -64,7 +74,7 @@ export function startedWorkers(lead: readonly LogEvent[]): string[] {
         if (b.type !== "tool_use" || b.name !== "agent") continue;
         // Without a swarm, the tool of that name has the field `agent`, and starts no worker.
         const input = b.input as { name?: unknown; agent?: unknown } | null;
-        if (typeof input?.name === "string" && input.agent === undefined) calls.set(b.id, input.name);
+        if (typeof input?.name === "string" && input.agent === undefined) calls.set(b.id, input.name.toLowerCase());
         else calls.delete(b.id);
       }
     else if (e.type === "tool_result") {
@@ -141,7 +151,7 @@ export function earlierWorkers(
   cwd?: string,
 ): string | undefined {
   const gone = lost
-    .map((name) => `Worker ${name} can't be reached any more: its conversation is lost, and what it did is not known.`)
+    .map((name) => `Worker ${name} can't be reached any more: it never began, or its conversation is lost and what it did is not known.`)
     .filter((text) => !count(lead, text));
   if (!workers.length && !gone.length) return undefined;
   return [

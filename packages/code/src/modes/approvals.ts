@@ -2,7 +2,7 @@
 // for an answer. The TUI and --rpc both decide by this, for the agent's own calls, its sub-agents' and its workers'.
 import type { Content, Envelope, Input, Permission, ToolCall } from "@pure-agent/core";
 import { type Always, alwaysOf, type ApprovalAnswer, type CommandRule, commandRules, type Mode, rulesAllow } from "@pure-agent/tui";
-import { asksEachTime } from "../session/swarm.js";
+import { asksEachTime } from "../session/swarm-options.js";
 import { decide, taskIn } from "./permission-mode.js";
 
 /** What the model gets for a call that the user refused with a reason: the reason alone would not say that it never ran. */

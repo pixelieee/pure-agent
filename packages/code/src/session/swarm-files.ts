@@ -24,8 +24,11 @@ export interface WorkerInfo extends Partial<Doing> {
   role: string;
   /** A few words of the lead on what it does. */
   title?: string;
-  state: "working" | "done" | "stopped" | "failed";
-  /** When its last task began, in ms since 1970. 0 for one that an earlier version kept. */
+  /** "queued": its task has not begun. */
+  state: "queued" | "working" | "done" | "stopped" | "failed";
+  /** Those whose work it builds on. */
+  after?: string[];
+  /** When its last task began, in ms since 1970. 0 for one that never began, or that an earlier version kept. */
   began: number;
   /** When that task ended; unset while it works. */
   ended?: number;
@@ -111,10 +114,10 @@ export class WorkerFiles {
     replaceFile(file, Buffer.from(data), { mode: 0o600, orInPlace: true });
   }
 
-  save({ name, role, roleFile, title, state, began, ended, tasks, reported, turns, usage }: Saved): void {
+  save({ name, role, roleFile, title, after, state, began, ended, tasks, reported, turns, usage }: Saved): void {
     try {
       this.check(name);
-      const saved: Saved = { name, role, roleFile, title, state, began, ended, tasks, reported, turns, usage };
+      const saved: Saved = { name, role, roleFile, title, after, state, began, ended, tasks, reported, turns, usage };
       this.write(this.file(name, "json"), `${JSON.stringify(saved)}\n`);
     } catch {
       // Its log is what matters; without this file only a later session does not know the worker.
@@ -159,6 +162,7 @@ export class WorkerFiles {
         role: label(String(s.role)),
         ...(typeof s.roleFile === "string" ? { roleFile: s.roleFile } : {}),
         ...(title ? { title } : {}),
+        ...(Array.isArray(s.after) && s.after.length ? { after: s.after.filter((n) => WORKER_NAME.test(String(n))) } : {}),
         state: s.state === "failed" || s.state === "done" ? s.state : s.state === "working" && this.finished(name, tasks) ? "done" : "stopped",
         began: Number(s.began) || 0,
         // One whose end nobody noted: when it last saved.

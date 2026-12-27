@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { LogEvent, Tool } from "@pure-agent/core";
-import { SWARM_NOTICE, SWARM_OFF, SWARM_ON, type Swarm } from "./swarm.js";
+import type { Swarm } from "./swarm.js";
+import { SWARM_NOTICE, SWARM_OFF, SWARM_ON } from "./swarm-words.js";
 import { type PastWorkers, startedWorkers } from "./swarm-earlier.js";
 import { notCopied, WORKER_NAME, WorkerFiles } from "./swarm-files.js";
 

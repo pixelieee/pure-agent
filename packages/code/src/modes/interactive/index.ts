@@ -372,8 +372,9 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
         if (!swarm) return undefined;
         const workers = swarm
           .list()
-          .filter((x) => x.state === "working")
+          .filter((x) => x.state === "working" || x.state === "queued")
           .map((x) => {
+            if (x.state === "queued") return { name: x.name, doing: x.after ? `waits for ${x.after.join(", ")}` : "waits for room" };
             const used = x.usage.inputTokens + x.usage.cacheWriteTokens + x.usage.outputTokens;
             const what = x.doing ? `${safe(x.doing)} ${summarizeInput(x.input, 40)}`.trim() : "thinking";
             const time = duration(Date.now() - (x.since ?? x.began), false);
