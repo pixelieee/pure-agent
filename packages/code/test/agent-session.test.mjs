@@ -4,12 +4,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { fromJSONL } from "@pure-agent/core";
+import { Agent, fromJSONL } from "@pure-agent/core";
 import { stubServer } from "../../../test/helpers.mjs";
 import { runCommand } from "../dist/commands/index.js";
 import { applyProviderSetup, useProvider } from "../dist/session/setup-provider.js";
 import { runJson } from "../dist/modes/json.js";
 import { AgentSession } from "../dist/session/agent-session.js";
+import { cacheKey } from "../dist/session/model-cache.js";
 import { SessionStore } from "../dist/session/store.js";
 
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-session-")));
@@ -191,6 +192,135 @@ describe("AgentSession", () => {
     assert.equal(session.providerName, "local");
     assert.equal(session.label, "local/qwen3");
     assert.throws(() => session.switchModel("keyed/x"), /needs NOT_SET_KEY/);
+  });
+
+  test("a session learns the model's window by itself, so that it compacts in every mode", async () => {
+    const file = path.join(tmp(), "models.json");
+    let asked = 0;
+    const api = fakeProvider();
+    const { sample } = api;
+    let input = 1_000;
+    api.sample = async (req) => ({ ...(await sample(req)), usage: { input_tokens: input, output_tokens: 1 } });
+    api.listModels = async () => (asked++, [{ id: "m1", contextWindow: 40_000 }]);
+    const run = async (s, text) => {
+      for await (const _ of s.stream(text));
+    };
+    const first = make({ api, modelCache: file }).session;
+    await run(first, "short");
+    assert.equal(asked, 0, "a short conversation needs no list");
+    input = 30_000;
+    await run(first, "one"); // asked for after its response
+    await run(first, "two");
+    assert.equal(asked, 1);
+    assert.deepEqual(
+      first.agent.log.filter((e) => e.type === "compaction").map((e) => e.trigger),
+      ["auto"],
+    );
+    // The next run has the list from the start, and asks once whether it still holds.
+    api.listModels = async () => (asked++, [{ id: "m1", contextWindow: 50_000 }]);
+    const { session } = make({ api, modelCache: file });
+    assert.equal(session.modelInfo().contextWindow, 40_000);
+    await run(session, "one");
+    assert.ok(api.requests.at(-1).maxTokens < 40_000);
+    assert.equal(session.modelInfo().contextWindow, 50_000);
+    // Once, not at every task, also for a model that the list does not have.
+    session.switchModel("m2");
+    await run(session, "two");
+    await run(session, "three");
+    assert.equal(asked, 2);
+  });
+
+  test("a kept window that is too small is asked for when a compaction starts, however short the conversation is", async () => {
+    const file = path.join(tmp(), "models.json");
+    const api = fakeProvider();
+    const { sample } = api;
+    api.sample = async (req) => ({ ...(await sample(req)), usage: { input_tokens: 15_800, output_tokens: 1 } });
+    api.listModels = async () => [{ id: "m1", contextWindow: 32_000 }];
+    await make({ api, modelCache: file }).session.models();
+    let asked = 0;
+    api.listModels = async () => (asked++, [{ id: "m1", contextWindow: 200_000 }]);
+    const { session } = make({ api, modelCache: file });
+    for await (const _ of session.stream("one"));
+    assert.equal(asked, 0);
+    for await (const _ of session.stream("two"));
+    assert.deepEqual([asked, session.modelInfo().contextWindow], [1, 200_000]);
+  });
+
+  test("a list file of another shape does no harm, and what can be read of it counts", () => {
+    const file = path.join(tmp(), "models.json");
+    const rows = [null, 7, { id: "m2" }, { id: "m1", provider: "openai", name: 3, contextWindow: "big", efforts: 5 }];
+    const key = cacheKey("openai", {});
+    for (const lists of [null, [], { [key]: { id: "m1" } }, { [key]: rows }]) {
+      fs.writeFileSync(file, JSON.stringify(lists));
+      const { session } = make({ modelCache: file });
+      assert.equal(session.effortUsed, "high");
+      assert.equal(session.modelInfo()?.contextWindow, undefined);
+      assert.equal(session.modelInfo()?.id, lists?.[key] === rows ? "m1" : undefined);
+    }
+  });
+
+  test("writing the list file removes what a killed pure left beside it", async () => {
+    const dir = tmp();
+    const file = path.join(dir, "models.json");
+    const left = `${file}.4242-0123abcd.tmp`;
+    fs.writeFileSync(left, "[");
+    fs.utimesSync(left, 0, 0);
+    const api = fakeProvider();
+    api.listModels = async () => [{ id: "m1", contextWindow: 32_000 }];
+    await make({ api, modelCache: file }).session.models();
+    assert.deepEqual(fs.readdirSync(dir), ["models.json"]);
+  });
+
+  test("a sub-agent's large conversation counts too", async () => {
+    let asked = 0;
+    const api = fakeProvider();
+    const { sample } = api;
+    api.sample = async (req) => {
+      const m = await sample(req);
+      if (req.system.includes("helper")) return { ...m, usage: { input_tokens: 30_000, output_tokens: 1 } };
+      if (req.messages.length > 1) return m;
+      return { ...m, content: [{ type: "tool_use", id: "t1", name: "help", input: { task: "look" } }], stop_reason: "tool_use" };
+    };
+    api.listModels = async () => (asked++, [{ id: "m1", contextWindow: 40_000 }]);
+    const help = new Agent({ name: "help", provider: api, model: "m1", tools: [], system: "a helper" }).asTool({
+      name: "help",
+      description: "helps",
+    });
+    const { session } = make({ api, agent: { cwd: tmp(), tools: [help] } });
+    for await (const _ of session.stream("go"));
+    assert.equal(asked, 1);
+    assert.equal(session.modelInfo().contextWindow, 40_000);
+  });
+
+  test("a swarm's worker reads the kept lists and writes none", async () => {
+    const file = path.join(tmp(), "models.json");
+    const api = fakeProvider();
+    const list = (contextWindow) => (api.listModels = async () => [{ id: "m1", contextWindow }]);
+    list(1000);
+    await make({ api, modelCache: file }).session.models();
+    const kept = fs.readFileSync(file, "utf8");
+    list(2000);
+    const { session } = make({ api, modelCache: file, worker: true });
+    assert.equal(session.modelInfo().contextWindow, 1000);
+    await session.models();
+    session.forgetModels("openai", true);
+    await session.models();
+    assert.equal(fs.readFileSync(file, "utf8"), kept);
+  });
+
+  test("a provider's new address: what was known of its models is not of it, but the last run's list there is", async () => {
+    const file = path.join(tmp(), "models.json");
+    const env = {};
+    const api = { ...fakeProvider(), listModels: async () => [{ id: "m1", contextWindow: 1000, efforts: ["low"] }] };
+    const { session } = make({ api, env, modelCache: file });
+    await session.models();
+    assert.deepEqual([session.modelInfo().contextWindow, session.effortUsed], [1000, "low"]);
+    env.OPENAI_BASE_URL = "https://other.example/v1";
+    session.forgetModels("openai", true);
+    assert.deepEqual([session.modelInfo(), session.effortUsed], [undefined, "high"]);
+    delete env.OPENAI_BASE_URL;
+    session.forgetModels("openai", true);
+    assert.equal(session.modelInfo().contextWindow, 1000);
   });
 
   test("a session-only provider's models stay in memory until setup is saved (#228)", async () => {

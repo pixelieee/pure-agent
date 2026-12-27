@@ -158,6 +158,62 @@ describe("approvals", () => {
     assert.equal(gate(a, shell("x", "npm publish")), "ask");
   });
 
+  test('a worker\'s MCP call asks each time, whatever "always" was said to; the mode still counts', () => {
+    const { a } = setup([fetch("1")]);
+    a.answer("1", { allow: true, always: true });
+    const workers = () => a.gate("exec", fetch("2"), undefined, "w1");
+    assert.deepEqual([gate(a, fetch("2")), workers()], [true, "ask"]);
+    a.mode = "auto";
+    assert.equal(workers(), true);
+  });
+
+  test("a worker's MCP call that waits: a new mode answers it, no rule does, and what a hook asks about goes on waiting", () => {
+    const each = "a worker's MCP calls ask each time";
+    /** The mode's answers to three calls of a worker: one by itself, one that a hook asks about, one whose hook says the same words. */
+    const after = (change) => {
+      const { a, sent } = setup();
+      for (const [id, hook] of [
+        ["w", undefined],
+        ["h", "a protected path"],
+        ["s", each],
+      ]) {
+        assert.equal(a.gate("exec", fetch(id), hook, "w1"), "ask");
+        assert.equal(a.ask({ ...fetch(id), reason: hook ?? each }), true);
+      }
+      change(a);
+      return sent;
+    };
+    const set = (mode) => (a) => {
+      a.mode = mode;
+      a.settle();
+    };
+    assert.deepEqual(after(set("accept-edits")), []);
+    assert.deepEqual(after(set("auto")), [yes("w")]);
+    assert.deepEqual(
+      after(set("plan")).map((s) => [s.id, s.allow]),
+      [
+        ["w", false],
+        ["h", false],
+        ["s", false],
+      ],
+    );
+    const always = (a) => {
+      a.ask(fetch("own"));
+      a.answer("own", { allow: true, always: true });
+    };
+    assert.deepEqual(after(always), [yes("own")], "always, for the session's own tool of that name");
+  });
+
+  test("a hook's question goes on waiting in a new mode, also when a worker's call with its id was let ask and never did", () => {
+    const { a, sent } = setup();
+    assert.equal(a.gate("exec", fetch("same"), undefined, "w1"), "ask");
+    assert.equal(a.gate("exec", fetch("same"), "a protected path", "w1"), "ask");
+    a.ask({ ...fetch("same"), reason: "a protected path" });
+    a.mode = "auto";
+    a.settle();
+    assert.deepEqual([sent, a.waits("same")], [[], true]);
+  });
+
   test("a denial, and an answer to a call that does not wait, make no rule", () => {
     const { a, sent } = setup([shell("1", "ls"), shell("2", "ls")]);
     a.answer("1", { allow: false, always: true, reason: "no" });

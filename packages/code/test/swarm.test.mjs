@@ -8,7 +8,7 @@ import { parseArgs, workerArgs } from "../dist/cli/args.js";
 import { loadConfig } from "../dist/config/settings.js";
 import { ChangedFiles } from "../dist/session/swarm-report.js";
 import { Swarm } from "../dist/session/swarm.js";
-import { api, baseURL, client, jsonRun, start, tmp } from "./cli-harness.mjs";
+import { api, baseURL, client, jsonRun, root, start, tmp } from "./cli-harness.mjs";
 
 const GENERAL = { name: "general", description: "", source: "builtin" };
 
@@ -606,5 +606,36 @@ describe("swarm mode", () => {
       assert.equal(await swarm.wait(never), true);
       assert.match(swarm.take().content, new RegExp(`Worker w${i} failed: "the worker wrote a line that is not an event`));
     }
+  });
+
+  test('a worker\'s MCP calls ask each time: no "always" goes from a worker to the session, or back', async () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const fx = { command: process.execPath, args: [path.join(root, "packages/mcp/test/fixtures/server.mjs")] };
+    fs.writeFileSync(path.join(home, "mcp.json"), JSON.stringify({ mcpServers: { fx } }));
+    const c = await client(["-C", cwd, "--swarm"], { PURE_HOME: home });
+    await c.until((l) => l.type === "mcp_state" && l.state === "ready");
+    const echo = (id) => ({ tool: { id, name: "tool_call", input: { name: "mcp__fx__echo", arguments: { text: "hi" } } } });
+    const start = (name) => ({ tool: { id: name, name: "agent", input: { name, task: "look" } } });
+    /** One task of the session, with these answers of the model for it and its worker. Each call that asks gets "always". */
+    const asked = async (lead, worker) => {
+      api.reply = ({ tools }) => (tools.some((t) => t.name === "stop") ? lead : worker).shift() ?? { text: "ok" };
+      c.send({ type: "prompt", content: "go" });
+      const asks = [];
+      for (;;) {
+        const { agent, event: e } = await c.until((l) => ["approval_request", "done"].includes(l.event?.type));
+        if (e.type === "done" && agent === "agent") return asks;
+        if (e.type === "done") continue;
+        asks.push([agent, e.always, e.reason]);
+        c.send({ type: "approve", id: e.id, allow: true, always: true });
+      }
+    };
+    const each = "a worker's MCP calls ask each time";
+    assert.deepEqual(await asked([start("w1")], [echo("a"), echo("b")]), [
+      ["agent/w1", undefined, each],
+      ["agent/w1", undefined, each],
+    ]);
+    assert.deepEqual(await asked([echo("c"), echo("d")], []), [["agent", "mcp__fx__echo", undefined]]);
+    assert.deepEqual(await asked([start("w2")], [echo("e")]), [["agent/w2", undefined, each]]);
+    await c.close();
   });
 });
