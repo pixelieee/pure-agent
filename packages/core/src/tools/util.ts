@@ -107,9 +107,22 @@ async function* walkFrom(exec: Executor, dir: string, signal: AbortSignal, depth
   }
 }
 
-/** Glob (`**`, `*`, `?`, `{a,b}`) to RegExp over forward-slash relative paths. */
+/** Where a glob's braces are that have a partner. */
+function bracePairs(glob: string): Set<number> {
+  const open: number[] = [];
+  const pairs = new Set<number>();
+  for (let i = 0; i < glob.length; i++) {
+    if (glob[i] === "{") open.push(i);
+    else if (glob[i] === "}" && open.length) pairs.add(open.pop()!).add(i);
+  }
+  return pairs;
+}
+
+/** Glob (`**`, `*`, `?`, `{a,b}`) to RegExp over forward-slash relative paths. A brace without its partner is a brace. */
 export function globToRegExp(glob: string, ignoreCase = false): RegExp {
+  const pairs = bracePairs(glob);
   let re = "";
+  let depth = 0;
   for (let i = 0; i < glob.length; i++) {
     const ch = glob[i];
     if (ch === "*") {
@@ -119,16 +132,39 @@ export function globToRegExp(glob: string, ignoreCase = false): RegExp {
         i += slash ? 2 : 1;
       } else re += "[^/]*";
     } else if (ch === "?") re += "[^/]";
-    else if (ch === "{") re += "(?:";
-    else if (ch === "}") re += ")";
-    else if (ch === ",") re += "|";
-    else re += ch.replace(/[.+^$()|[\]\\]/g, "\\$&");
+    else if (ch === "{" && pairs.has(i)) {
+      re += "(?:";
+      depth++;
+    } else if (ch === "}" && pairs.has(i)) {
+      re += ")";
+      depth--;
+    } else if (ch === "," && depth) re += "|";
+    else re += ch.replace(/[.+^$(){}|[\]\\]/g, "\\$&");
   }
   return new RegExp(`^${re}$`, ignoreCase ? "i" : "");
 }
 
-/** A pattern without "/" matches the file name at any depth. */
+/** The patterns between the commas outside braces; none when there is no such comma. */
+function listed(glob: string): string[] {
+  const pairs = bracePairs(glob);
+  const items: string[] = [];
+  let from = 0;
+  let depth = 0;
+  for (let i = 0; i < glob.length; i++) {
+    if (pairs.has(i)) depth += glob[i] === "{" ? 1 : -1;
+    else if (glob[i] === "," && !depth) {
+      items.push(glob.slice(from, i));
+      from = i + 1;
+    }
+  }
+  return from ? [...items, glob.slice(from)].map((item) => item.trim()) : [];
+}
+
+/**
+ * Whether the glob, or one of a list of globs, matches the path. A comma outside braces may be part of a name (`a,b.txt`) or
+ * separate the globs of a list (`*.ts,*.js`): both are tried. A glob without "/" matches the file name at any depth.
+ */
 export function matchesGlob(relative: string, glob: string, ignoreCase = false): boolean {
-  const re = globToRegExp(glob, ignoreCase);
-  return glob.includes("/") ? re.test(relative) : re.test(relative.slice(relative.lastIndexOf("/") + 1));
+  const name = relative.slice(relative.lastIndexOf("/") + 1);
+  return [glob, ...listed(glob)].some((one) => globToRegExp(one, ignoreCase).test(one.includes("/") ? relative : name));
 }
