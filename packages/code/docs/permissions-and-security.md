@@ -107,7 +107,7 @@ repository. It can only make `mode` stricter than yours, in the order `plan`, `a
 is ignored, with a warning when pure starts. An `--rpc` client learns from
 [`settings`](json-and-rpc.md#requests) whether the mode is yours or the repository's.
 Its `skills.paths` can only name directories of the repository. A project file cannot set
-`providers`, `protectedPaths`, `shell`, `swarm`, `agents`, `--allow`, `--pass-env` or keys, and its
+`providers`, `protectedPaths`, `shell`, `swarm`, `agents`, `memory`, `--allow`, `--pass-env` or keys, and its
 [agent files](subagents.md#agents) no model. Its hooks run only after you approve them; see [Hooks](hooks.md).
 
 ## What is confined

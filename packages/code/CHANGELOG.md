@@ -8,6 +8,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- Memory: pure gives the model the facts and preferences that you write in `~/.pure/memory.md`, and for one project in
+  `~/.pure/projects/<project>/memory.md`, up to 4 KiB each. `/memory`, and `memory` over `--rpc`, show the files.
+  `"memory": false` or `--no-context-files` turns it off.
 - `--rpc` clients can search the saved conversations of one or more directories: `search` gives a line around the words, and the
   place in the conversation.
 - `save_hook` and `remove_hook` over `--rpc` add, change and remove your own hooks; the next task goes by them.

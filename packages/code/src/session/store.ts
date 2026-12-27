@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { toJSONL, type LogEvent } from "@pure-agent/core";
 import { ownText } from "../common/blocks.js";
+import { projectName } from "../common/project-name.js";
 import { replaceFile, sweepTemporary } from "../common/replace-file.js";
 import { readLog } from "./saved-log.js";
 
@@ -26,17 +27,8 @@ export interface SessionMeta {
   turns: number;
 }
 
-/** The folder for one project: its base name plus a short hash of the full path, so it is readable and unique. */
-export function projectDir(home: string, cwd: string): string {
-  const abs = path.resolve(cwd);
-  const key = process.platform === "win32" ? abs.toLowerCase() : abs;
-  const name =
-    path
-      .basename(abs)
-      .replace(/[^\w.-]+/g, "-")
-      .slice(0, 40) || "root";
-  return path.join(home, "sessions", `${name}-${createHash("sha256").update(key).digest("hex").slice(0, 8)}`);
-}
+/** The folder with the conversations of one directory. */
+export const projectDir = (home: string, cwd: string): string => path.join(home, "sessions", projectName(cwd));
 
 /** A new session id: 8 random hex digits (`3fa91c07`); the sidecar keeps the times. */
 export const newId = (): string => randomBytes(4).toString("hex");

@@ -66,7 +66,7 @@ Options:
       --no-thinking          don't stream thinking summaries
       --no-hooks             run no hooks (from ~/.pure/config.json or .pure/config.json)
       --trust-hooks          run this project's hooks without approval, for this run only
-      --no-context-files     don't read AGENTS.md (or CLAUDE.md) instruction files
+      --no-context-files     don't read AGENTS.md (or CLAUDE.md) instruction files, nor memory
       --mcp-config <file>    also start the MCP servers in this mcp.json (repeatable)
       --no-mcp               start no MCP servers
       --trust-project-mcp    start this project's MCP servers (.mcp.json) without approval, for this run only
