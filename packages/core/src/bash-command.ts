@@ -5,8 +5,12 @@ import path from "node:path";
 import { envVar } from "./programs.js";
 
 const VARIABLE = "PURE_COMMAND";
-/** Runs what is in the variable, which the command itself no longer sees. Fails in a shell that did not get the variable. */
-const RUN = `eval "unset ${VARIABLE};\${${VARIABLE}?the shell did not get its command}"`;
+/**
+ * Runs what is in the variable, which the command itself no longer sees. Fails in a shell that did not get the variable.
+ * The line after it keeps the shell there: it runs its last command in its own place, and when that is a script, nothing
+ * would link the programs below it to the one that pure started, and a stop would miss them (see windows-tree.ts).
+ */
+const RUN = `eval "unset ${VARIABLE};\${${VARIABLE}?the shell did not get its command}"\n#`;
 
 export interface BashCommand {
   args: string[];
