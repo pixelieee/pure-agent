@@ -342,17 +342,24 @@ describe("cli: --json and --rpc", () => {
     assert.equal(fs.existsSync(path.join(cwd, "x.txt")), false);
   });
 
-  test("--rpc: a task that can't be saved says so once", async () => {
+  test("--rpc and --json: a task that can't be saved says so once", async () => {
     const home = tmp();
     fs.writeFileSync(path.join(home, "sessions"), "not a directory");
     let turns = 0;
     api.reply = () => (++turns < 4 ? { tool: { id: `t${turns}`, name: "write", input: { path: "x.txt", content: `${turns}` } } } : { text: "done" });
-    const p = await client(["--save", "-y", "-C", tmp()], { PURE_HOME: home });
+    const args = ["--save", "-y", "-C", tmp()];
+    const p = await client(args, { PURE_HOME: home });
     await p.run("go");
     const told = p.seen.filter((l) => l.type === "not_saved");
     assert.equal(told.length, 1);
     assert.match(told[0].message, /^cannot save the conversation: .*pure tries again at each step\.$/s);
     await p.close();
+    turns = 0;
+    const { output } = await jsonRun([...args, "go"], { PURE_HOME: home });
+    assert.deepEqual(
+      output.filter((l) => l.type === "not_saved"),
+      told,
+    );
   });
 
   test("a client that goes away mid-task stops it, and the conversation is saved", async () => {

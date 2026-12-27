@@ -1004,9 +1004,11 @@ describe("AgentSession", () => {
     });
     const answer = api.sample;
     let turns = 0;
+    let two = false;
     api.sample = async (req) => {
       const m = await answer(req);
-      return ++turns % 3 ? { ...m, stop_reason: "tool_use", content: [{ type: "tool_use", id: `t${turns}`, name: "change", input: {} }] } : m;
+      const ids = two ? [`t${turns}a`, `t${turns}b`] : [`t${turns}`];
+      return ++turns % 3 ? { ...m, stop_reason: "tool_use", content: ids.map((id) => ({ type: "tool_use", id, name: "change", input: {} })) } : m;
     };
     session.newSession();
     const notes = [];
@@ -1029,6 +1031,21 @@ describe("AgentSession", () => {
     };
     for await (const _ of session.stream("once more"));
     assert.ok(saves > 3);
+    assert.equal(notes.length, 3);
+    // Nor is a moment in which the save at a result and the one before the next call both fail: they save the same.
+    const failed = new Set();
+    let tries = 0;
+    session.store.save = (id, log, ...more) => {
+      if (log.at(-1).type === "tool_result" && (failed.size === 0 || failed.has(log.length))) {
+        failed.add(log.length);
+        tries++;
+        throw new Error("EPERM");
+      }
+      return save(id, log, ...more);
+    };
+    two = true;
+    for await (const _ of session.stream("and again"));
+    assert.equal(tries, 2);
     assert.equal(notes.length, 3);
   });
 

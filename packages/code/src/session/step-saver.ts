@@ -18,7 +18,7 @@ export interface StepSaver {
 export interface StepSaverHost {
   /** Save the log. When it throws, the next step saves again. */
   write(log: LogEvent[]): void;
-  /** Two `write`s in a row have failed, for the first time in the run. */
+  /** Two saves in a row have failed, for the first time in the run. The same save tried twice counts as one. */
   failed(err: unknown): void;
   /** Resolves once the input that came in during a `write` has been handled: it blocks. */
   inputRead(): Promise<void>;
@@ -39,7 +39,9 @@ export function stepSaver(agent: Agent, host: StepSaverHost): StepSaver {
   let saved = 0;
   /** Where the last step that may have changed something is in the log. */
   let changing = -1;
-  let [failing, told] = [false, false];
+  /** What the last save, if it failed, was to save (its `n`); -1 when it did not. */
+  let failing = -1;
+  let told = false;
   const save = (startsChange = false) => {
     const { log } = agent;
     const step = lastTurn(log);
@@ -52,14 +54,15 @@ export function stepSaver(agent: Agent, host: StepSaverHost): StepSaver {
     try {
       host.write(log);
       saved = n;
-      failing = false;
+      failing = -1;
     } catch (err) {
       // On Windows a reader of the file (an editor, a scanner) is enough, and the next save does it: only then is it told.
-      if (failing && !told) {
+      // Before a call and at the result before it, the same is saved within a moment: that is one save.
+      if (!told && failing !== -1 && failing !== n) {
         told = true;
         host.failed(err);
       }
-      failing = true;
+      failing = n;
     }
   };
   return {
