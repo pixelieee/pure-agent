@@ -5,9 +5,11 @@
 //     {"type":"approve","id":"toolu_…","allow":true}   ("always":true remembers it; with a "req", the state is its reply)
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}
-//     state, set, models, sessions, open, rename, name, reset, providers, setup, check_provider, aside,
-//     steer_worker, stop_worker, settings, save_settings, instructions, skills, hooks, approve_hooks,
-//     mcp, approve_mcp, reconnect_mcp, agents, set_agent, save_agent, remove_agent, compact: requests with one reply each (rpc-requests.ts)
+//     state, set, models, sessions, search, open, rename, name, reset, providers, setup, check_provider, aside,
+//     steer_worker, stop_worker, settings, save_settings, instructions, user_instructions,
+//     save_user_instructions, skills, enable_skill, hooks, enable_hook, save_hook, remove_hook,
+//     approve_hooks, revoke_hooks, mcp, reload_mcp, save_mcp, remove_mcp, approve_mcp, revoke_mcp,
+//     reconnect_mcp, agents, set_agent, save_agent, remove_agent, compact: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, {"type":"mcp_state",...} for the MCP servers,
 //   and {"type":"error","message"}.
@@ -30,7 +32,7 @@ const CLOSED = "The client closed its input.";
 /** How long the replies that wait for the network may still take once the input is closed (and the session has ended). */
 const LATE_REPLIES_MS = 3000;
 
-/** `mcpWait`: how many ms after the start the first task still waits for the MCP servers. The tools of a later one are announced to the model. */
+/** `mcpWait`: how many ms after the start, or a reload, a task still waits for the MCP servers. The tools of a later one are announced to the model. */
 export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> {
   const { approvals, session } = ctx;
   /** Questions (ask_user) still waiting for an answer. */
@@ -68,8 +70,6 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     },
   };
 
-  let waiting = true;
-  const servers = ctx.mcp.hub.ready(mcpWait).then(() => void (waiting = false));
   const none = needsSetup(ctx);
   emit({
     type: "ready",
@@ -96,8 +96,11 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
   const begin = (task: Content): void => {
     stopping = false;
     const start = () => {
-      if (waiting) session.withSkill(task); // one that is not there is said now, not after the wait
-      return runAfter(servers, () => session.stream(task));
+      const { hub, since } = ctx.mcp;
+      const left = since + mcpWait - Date.now();
+      const waits = left > 0 && hub.status().some((s) => s.state === "connecting");
+      if (waits) session.withSkill(task); // one that is not there is said now, not after the wait
+      return runAfter(waits ? hub.ready(left) : Promise.resolve(), () => session.stream(task));
     };
     const mine = runTask(ctx, task, out, start).then((end) => {
       approvals.clear();
