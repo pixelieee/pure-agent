@@ -1,7 +1,9 @@
-// What the user and the project give the agent besides its tools, over --rpc: the instruction files, the skills and the hooks;
+// What the user and the project give the agent besides its tools, over --rpc: the instruction files, the memory, the
+// skills and the hooks;
 // the MCP servers are in rpc-mcp.ts. Approving a project's hooks lets its programs run, so an approval names what the client
 // was shown by its hash, and is refused when that has changed.
 import { enableHook, removeHook, saveHook } from "../config/hook-file.js";
+import { MEMORY_LIMIT } from "../config/memory.js";
 import { pureHome } from "../config/paths.js";
 import { enableSkill } from "../config/skills.js";
 import { readUserInstructions, saveUserInstructions } from "../config/user-instructions.js";
@@ -17,10 +19,20 @@ async function instructionsOf({ session }: ModeContext) {
   return {
     type: "instructions",
     off: found === undefined,
-    files: (found?.files ?? []).map((f) => ({ path: f.path, source: f.scope, bytes: f.bytes, ...(f.truncated ? { truncated: true } : {}) })),
+    files: (found?.files ?? []).flatMap((f) =>
+      f.kind === "memory" ? [] : [{ path: f.path, source: f.scope, bytes: f.bytes, ...(f.truncated ? { truncated: true } : {}) }],
+    ),
     skipped: found?.skipped ?? [],
   };
 }
+
+/** The `memory` line: both files as they are now, also when the model gets none. */
+const memoryOf = ({ memory }: ModeContext) => ({
+  type: "memory",
+  off: memory.off !== undefined,
+  limit: MEMORY_LIMIT,
+  files: memory.read().map(({ given, ...file }) => ({ ...file, given: Buffer.byteLength(given) })),
+});
 
 /** The `skills` line: those found at the start, or at the last reload. */
 const skillsOf = (ctx: ModeContext) => ({
@@ -62,6 +74,8 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
       return { type: "user_instructions", ...saveUserInstructions(pureHome(), msg.text, version) };
     },
   },
+
+  memory: { run: memoryOf },
 
   skills: {
     run(ctx, msg) {

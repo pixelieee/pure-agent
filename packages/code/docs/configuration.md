@@ -30,6 +30,7 @@ Both are JSON objects with these optional fields:
 | `protectedPaths` | More names whose writes always ask ([protected paths](permissions-and-security.md#protected-paths)), at any depth. They add to the built-in list. User file only | none |
 | `swarm` | [Swarm mode](subagents.md#swarm-mode): `{ "workers": 4, "tokens": 500000 }`: how many workers are busy at once (1 to 16), and the tokens all of them may use in a conversation. User file only | 4 workers, no token limit |
 | `agents` | The model and effort of [sub-agents and workers](subagents.md#agents), by the agent's name: `{ "explore": { "model": "openai/gpt-6.3-astra", "effort": "low" } }`. User file only | The main agent's |
+| `memory` | `false` gives the model no [memory](memory.md). User file only | `true` |
 | `providers` | Your own providers: name → `api`, `baseURL`, `keyEnv`, `model` ([details](providers-and-models.md#your-own-providers)). User file only | none |
 
 ```json
@@ -68,7 +69,7 @@ A preset chooses which layer pure runs as. Each is named after the package whose
 | Preset | Tools the model gets | Also |
 |---|---|---|
 | `code` (default) | `read`, `write`, `edit`, `shell`; `agent` ([sub-agents](subagents.md)); `ask_user` when someone can answer; the tools of your [MCP servers](mcp.md) | All of pure |
-| `core` | `read`, `write`, `edit`, `shell`: the tools of `@pure-agent/core` | No sub-agents and no `ask_user`; MCP servers don't start |
+| `core` | `read`, `write`, `edit`, `shell`: the tools of `@pure-agent/core` | No sub-agents, no `ask_user` and no [memory](memory.md); MCP servers don't start |
 
 In both, your AGENTS.md (or CLAUDE.md), [skills](skills.md) and [hooks](hooks.md) apply: they are yours, not pure's.
 `--tools` names the tools in either preset, and then pure adds none of its own.
@@ -115,7 +116,7 @@ Choose one with `--preset core`, or `"preset": "core"` in a settings file.
 | `--json-schema <json\|@file>` | One task: the answer is JSON in this shape, [alone on stdout](quickstart.md#one-task-from-the-shell) |
 | `--swarm` | [Swarm mode](subagents.md#swarm-mode): the agent splits the task among workers that run at the same time |
 | `--no-thinking` | Do not ask the provider for thinking |
-| `--no-context-files` | Read no [instruction files](instructions.md) (`AGENTS.md`, `CLAUDE.md`) |
+| `--no-context-files` | Read no [instruction files](instructions.md) (`AGENTS.md`, `CLAUDE.md`) and no [memory](memory.md) |
 | `--no-hooks` | Run no [hooks](hooks.md) |
 | `--trust-hooks` | Run this project's hooks without approval, for this run only |
 | `--mcp-config <file>` | Also start the [MCP servers](mcp.md) in this file (repeatable) |
@@ -184,6 +185,8 @@ Everything pure keeps is under `~/.pure` (or `PURE_HOME`):
 |---|---|
 | `config.json` | User settings |
 | `AGENTS.md` | Your own [instructions](instructions.md), in every project |
+| `memory.md` | Your [memory](memory.md) for all projects |
+| `projects/<project>/memory.md` | Your memory for one project |
 | `skills/` | Your own [skills](skills.md) |
 | `hook-approvals.json` | The project [hooks](hooks.md) you approved, by project |
 | `mcp.json` | Your [MCP servers](mcp.md) |

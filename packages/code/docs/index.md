@@ -23,6 +23,7 @@ to. It is built on Pure Agent Core (`@pure-agent/core`).
 | [Permissions and security](permissions-and-security.md) | Permission modes, `--allow`, secret scrubbing, what is and is not a sandbox |
 | [What pure sends](what-pure-sends.md) | Every text pure adds to the model's context, where requests go, how to see the exact request |
 | [Instruction files](instructions.md) | `AGENTS.md`: which files are read, the size budget, edits during a conversation |
+| [Memory](memory.md) | Facts and preferences for later conversations: the two files, their limit, turning it off |
 | [Skills](skills.md) | `SKILL.md` directories: where they are found, how the model loads them, `/skill:name` |
 | [Sub-agents](subagents.md) | The `agent` tool: `explore`, `general` and your own agents; limits; [swarm mode](subagents.md#swarm-mode), workers side by side |
 | [MCP servers](mcp.md) | `mcp.json` and `.mcp.json`: stdio and HTTP servers, approving a project's, `/mcp` |

@@ -113,7 +113,8 @@ repository root (`CLAUDE.md` where a directory has no `AGENTS.md`), and the user
 32 KiB budget. They are read at the first run into the end of the system prompt and stay there, so the request
 prefix never changes; a file edited later is sent as an `instructions` notice at the next run, and a resumed
 log keeps its snapshot. Each read is an `instructions` log event. Any `InstructionLoader` works:
-`(executor, signal) => Promise<{ files, skipped }>`.
+`(executor, signal) => Promise<{ files, skipped }>`. A file with `kind: "memory"` is given after the others in a section of its
+own, as notes from earlier that may be out of date, not as orders.
 
 ### Skills
 

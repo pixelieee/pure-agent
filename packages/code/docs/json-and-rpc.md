@@ -202,6 +202,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"instructions"}` | `instructions` | Yes |
 | `{"type":"user_instructions"}` | `user_instructions` | Yes |
 | `{"type":"save_user_instructions","text":"Answer briefly.\n","version":"e0b7…"}` | `user_instructions` | Yes |
+| `{"type":"memory"}` | `memory` | Yes |
 | `{"type":"skills","reload":true}` | `skills` | Yes |
 | `{"type":"enable_skill","name":"deploy","enabled":false}` | `skills` | Yes |
 | `{"type":"hooks"}` | `hooks` | Yes |
@@ -428,7 +429,7 @@ same `req`. The events of a task, and its failure, do not.
   ```
 
   - The fields are `provider`, `model`, `effort`, `mode`, `thinking`, `toolOutput`, `compaction.auto`,
-    `compaction.reserveTokens`, `repeatGuard`, `protectedPaths`, `shell`, `swarm.workers` and `swarm.tokens`; the example
+    `compaction.reserveTokens`, `repeatGuard`, `protectedPaths`, `shell`, `swarm.workers`, `swarm.tokens` and `memory`; the example
     shows three.
   - `source` is `user`, `project`, `environment` (`variable` names it) or `default`. `user` is what your file says, also when
     something else wins; it is left out when your file says nothing.
@@ -463,6 +464,13 @@ same `req`. The events of a task, and its failure, do not.
 - **`save_user_instructions`.** Put `text` in its place. `version` is that of the text that was changed, and has to be there: if
   the file has changed since, nothing is saved, and the `error` says so. The reply is `user_instructions`. The model hears of the
   change [as of any other](instructions.md). A project's files are not written.
+- **`memory`.** The two [memory](memory.md) files as they are now, the global one first:
+  `{"type":"memory","off":false,"limit":4096,"files":[{"level","path","text","bytes","given","problem"}]}`.
+  - `level` is `global` (all projects) or `project`. A file that is not there is listed too, with an empty `text` and 0 `bytes`.
+  - `text` is the whole file, and `bytes` its size. `given` is how many bytes of it, from the start, the model gets: at most `limit`.
+  - `problem` is there when the file, or a part of it, is not used, and says why in words that follow the path.
+  - `off` is `true` when the model gets no memory: with `--no-context-files`, the `core` preset or `"memory": false`.
+  - Nothing here writes the files: open them in an editor.
 - **`skills`.** The [skills](skills.md):
   `{"type":"skills","skills":[{"name","description","source","path","modelInvocable","userInvocable","enabled"}],"loadable":true,"problems":[]}`.
   With `"reload":true` they are looked for again first, as `/skills reload` does, and the model hears of changes before its

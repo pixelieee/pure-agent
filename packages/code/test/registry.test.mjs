@@ -38,6 +38,7 @@ describe("command registry", () => {
         "status",
         "tools",
         "skills",
+        "memory",
         "mcp",
         "hooks",
         "review",
@@ -53,8 +54,23 @@ describe("command registry", () => {
     for (const c of COMMANDS) assert.ok(c.summary && typeof c.run === "function", c.name);
     assert.deepEqual(
       COMMANDS.filter((c) => c.whileBusy).map((c) => c.name),
-      ["help", "view", "status", "tools", "skills", "mcp", "hooks", "swarm", "btw", "rename", "exit"],
+      ["help", "view", "status", "tools", "skills", "memory", "mcp", "hooks", "swarm", "btw", "rename", "exit"],
     );
+  });
+
+  test("/memory: each file with its path and size, what is wrong with it, and whether it is off", () => {
+    const { printed, out } = recorder();
+    const files = [
+      { level: "global", path: "/pure/memory.md", text: "a", bytes: 5000, given: "a", problem: "is over 4,096 bytes" },
+      { level: "project", path: "/pure/projects/x\x1b[2J/memory.md", text: "", bytes: 0, given: "" },
+    ];
+    findCommand("memory").run({ out, memory: { off: "--no-context-files", read: () => files } }, "");
+    const said = printed.join("\n");
+    assert.match(said, /memory is off: --no-context-files/);
+    assert.match(said, /all projects 5,000 bytes · \/pure\/memory\.md\n +it is over 4,096 bytes/);
+    assert.match(said, /this project empty · /);
+    assert.ok(!said.includes("\x1b"), "control characters are made visible");
+    assert.match(said, /edit the files in any editor/);
   });
 
   test("a front end with pickers takes over the commands that have one", () => {

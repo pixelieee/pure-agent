@@ -28,6 +28,7 @@ import { compatNotice, compatReason, credentialSource } from "./config/endpoint.
 import { McpHub } from "@pure-agent/mcp";
 import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
 import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
+import { readMemory, withMemory } from "./config/memory.js";
 import { enabledSkills, loadSkills } from "./config/skills.js";
 import { parseWorkerTrust, WORKER_TRUST, type WorkerTrust } from "./config/worker-trust.js";
 import { agentModel } from "./session/agent-model.js";
@@ -287,6 +288,19 @@ if (skills.diagnostics.length)
     `${skills.diagnostics.length} problem${skills.diagnostics.length === 1 ? "" : "s"} with skills · ${interactiveTTY ? "/skills shows them" : skills.diagnostics[0]}`,
   );
 
+// Memory: ~/.pure/memory.md and the project's own. It goes with the instruction files, and is a part of pure, not of core.
+const memory: ModeContext["memory"] = {
+  off: opt["no-context-files"]
+    ? "--no-context-files"
+    : preset === "core"
+      ? "the core preset has none"
+      : config.memory === false
+        ? '"memory": false in your config.json'
+        : undefined,
+  read: () => readMemory(pureHome(), projectDir),
+};
+if (!memory.off) for (const f of memory.read()) if (f.problem) warn(`${f.path} ${f.problem}`);
+
 // Sub-agents: the agent tool, unless --tools chose the tools or the preset is core. Built-ins, then .agents/agents/*.md files.
 const withFiles = periphery && !opt.worker;
 let agentFiles = withFiles;
@@ -341,6 +355,8 @@ process.on("exit", () => void hub.close());
 // Commands don't inherit variables that look like secrets (see LocalExecutor), except these.
 const passEnv = check(() => parsePassEnv(opt["pass-env"], process.env));
 const mcpWait = check(() => parseMcpWait(process.env));
+
+const rules = agentsMd({ home: pureHome() });
 
 let session: AgentSession;
 /** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model unless their role has its own. */
@@ -424,7 +440,7 @@ try {
       askUser: (questions, signal) => context!.askUser(questions, signal),
       showThinking: !opt["no-thinking"],
       hooks: agentHooks(),
-      ...(opt["no-context-files"] ? {} : { instructions: agentsMd({ home: pureHome() }) }),
+      ...(opt["no-context-files"] ? {} : { instructions: memory.off ? rules : withMemory(rules, memory.read) }),
       ...(enabledSkills(skills).length ? { skills: enabledSkills(skills) } : {}),
       ...(mcpDefs.defs.length && periphery ? { deferred: hub } : {}),
       ...(config.compaction ? { compaction: config.compaction } : {}),
@@ -480,6 +496,7 @@ const ctx: ModeContext = (context = {
   lines: new LineInput(onInterrupt),
   hooks,
   skills: { ...skills, reload: findSkills },
+  memory,
   agents,
   mcp: { set: mcpDefs, hub, load: readMcp, since: Date.now() },
   forgetTools: (prefix) => ctx.approvals.forgetTools(prefix),

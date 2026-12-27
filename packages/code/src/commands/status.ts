@@ -50,7 +50,7 @@ export const status: SlashCommand = {
       const files = new Map<string, number>();
       for (const e of ins) {
         if (e.reason === "start") files.clear();
-        for (const f of e.files) files.set(f.path, f.bytes);
+        for (const f of e.files) if (f.kind !== "memory") files.set(f.path, f.bytes);
         for (const p of e.removed ?? []) files.delete(p);
       }
       const over = ins.at(-1)!.skipped.filter((s) => s.reason === "budget" || s.reason === "too-large").length;

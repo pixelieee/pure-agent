@@ -14,6 +14,7 @@ Enter runs. Commands work in the TUI and in `--plain` mode. They are not availab
 | `/status` | Model, usage, cache hits and context | Yes |
 | `/tools` | List the tools the agent can use | Yes |
 | `/skills [reload]` | List the [skills](skills.md), or look for them again | Yes |
+| `/memory` | Show the [memory](memory.md) files, their sizes and how to edit them | Yes |
 | `/skill:<name> [text]` | Run a skill: your text with its instructions | Waits |
 | `/mcp [approve \| reconnect <name> \| reload]` | List the MCP servers, approve this project's, connect one again, or read their files again ([MCP servers](mcp.md)) | Yes |
 | `/hooks [approve]` | List the hooks, or approve this project's ([Hooks](hooks.md)) | Yes |
