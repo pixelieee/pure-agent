@@ -181,6 +181,14 @@ describe("the workers from before", () => {
 
       first = null;
       const saved = kept[0] === "--save";
+      // Also while swarm mode is off.
+      const again = await client(["-C", cwd, ...(saved ? ["-c"] : at)], env);
+      const { workers } = await again.ask({ type: "workers" });
+      await again.close();
+      assert.deepEqual(
+        workers.map((w) => w.name),
+        saved ? ["w"] : [],
+      );
       await jsonRun(["-C", cwd, "--swarm", ...(saved ? ["-c"] : at), "go on"], env);
       assert.match(first, /turned on swarm mode/);
       if (saved) assert.match(first, /Worker w has finished\. Its last message:.*port 4711/);

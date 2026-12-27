@@ -23,6 +23,12 @@ export function swarmFolder({ file, id, store }: { file?: string; id: string | n
   return id ? { dir: path.join(store.dir, `${id}.swarm`), own: true } : undefined;
 }
 
+/** The workers that the conversation `log` has in its folder. */
+export const pastWorkers = (log: readonly LogEvent[], folder?: SwarmFolder): PastWorkers => ({
+  started: startedWorkers(log),
+  others: folder?.own ?? false,
+});
+
 /** Swarm mode of one conversation after the other. */
 export class SwarmMode {
   /** The swarm while the mode is on. */
@@ -45,7 +51,7 @@ export class SwarmMode {
   /** Turn it on for the conversation `log`; `folder` keeps the workers' logs, else a temporary one does. */
   start(log: readonly LogEvent[], folder?: SwarmFolder): { swarm: Swarm; tools: Tool[] } {
     const dir = folder?.dir ?? (this.temp = path.join(os.tmpdir(), `pure-swarm-${randomBytes(8).toString("hex")}`));
-    const made = this.make(dir, { started: startedWorkers(log), others: folder?.own ?? false });
+    const made = this.make(dir, pastWorkers(log, folder));
     this.swarm = made.swarm;
     this.news = true;
     return made;

@@ -2,8 +2,6 @@
 // with its own saved conversation. The user turns it on (/swarm, --swarm). The lead starts workers and goes on; a
 // worker's last message comes back as a notice, and the lead's run stays open while any worker is busy.
 // Limits are enforced here: how many work at once, tokens for all of them, failures in a row.
-import fs from "node:fs";
-import path from "node:path";
 import {
   ToolError,
   type Background,
@@ -16,8 +14,8 @@ import {
   type Usage,
 } from "@pure-agent/core";
 import { sameAgent, type AgentDef } from "./agents.js";
-import { readLog } from "./saved-log.js";
-import { earlierWorkers, finished, type PastWorkers, taskCount } from "./swarm-earlier.js";
+import { earlierWorkers, type PastWorkers } from "./swarm-earlier.js";
+import { label, WORKER_NAME, WorkerFiles, type Saved, type WorkerInfo } from "./swarm-files.js";
 import { ChangedFiles, cantGoOn, failedWith, workerReport } from "./swarm-report.js";
 import { lastTask, type ReportedTask, Told } from "./swarm-told.js";
 import { CHILD_ROOT, prefixCallIds, startWorker, type WorkerEnd, type WorkerMessage, type WorkerProcess, type WorkerStart } from "./worker.js";
@@ -25,8 +23,6 @@ import { CHILD_ROOT, prefixCallIds, startWorker, type WorkerEnd, type WorkerMess
 export const SWARM_DEFAULTS = { workers: 4 } as const;
 /** A worker that failed this many times in a row is not started again. */
 const MAX_FAILURES = 3;
-
-const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 /** How the notice that turns swarm mode on begins, in this and earlier versions: a log that has it had a swarm. */
 export const SWARM_ON = "The user turned on swarm mode.";
@@ -73,26 +69,9 @@ export interface SwarmOptions {
   note?(text: string): void;
 }
 
-/** A worker as /swarm lists it. */
-export interface WorkerInfo {
-  name: string;
-  role: string;
-  state: "working" | "done" | "stopped" | "failed";
-  /** While it works: the last tool it called. */
+interface Worker extends Saved {
+  /** The last tool it called. */
   doing?: string;
-  tasks: number;
-  turns: number;
-  usage: Usage;
-}
-
-/** Kept beside each log, so a later session on the same conversation can go on with the worker. */
-type Saved = Omit<WorkerInfo, "doing"> & Pick<Worker, "roleFile" | "reported">;
-
-interface Worker extends WorkerInfo {
-  /** The file of its role; undefined for a built-in one. Another agent can get the role's name. */
-  roleFile?: string;
-  /** The last of its tasks whose report is in the lead's saved log. */
-  reported?: number;
   failures: number;
   /** Stands before the ids of its calls here: two workers', and two tasks', can be the same. */
   prefix: string;
@@ -127,24 +106,56 @@ export class Swarm implements Background {
   private readonly reports: { text: string; child?: NonNullable<BackgroundReport["children"]>[number]; of?: ReportedTask<Worker> }[] = [];
   private readonly told = new Told<Worker>();
   /** The workers that the lead has started, and whose files are not there any more. */
-  private readonly lost: string[] = [];
+  private readonly lost: readonly string[] = [];
   /** The lead's run, from the last tool call: where events go and approvals come from. */
   private lead?: ToolContext;
   private readonly waiters = new Set<() => void>();
   private waiting = 0;
   private closed = false;
   private reported = true;
+  /** What it keeps on disk. */
+  readonly files: WorkerFiles;
 
   constructor(private readonly o: SwarmOptions) {
-    this.load();
+    this.files = new WorkerFiles(o.dir);
+    if (!o.past) return;
+    for (const s of this.files.load(o.past)) this.add(s);
+    this.lost = o.past.started.filter((name) => WORKER_NAME.test(name) && !this.workers.has(name));
+  }
+
+  /** A worker that does nothing yet. */
+  private add(info: Saved): Worker {
+    const w: Worker = {
+      ...info,
+      failures: 0,
+      prefix: "",
+      now: { turns: 0, usage: zero() },
+      told: [],
+      changed: new ChangedFiles(this.o.cwd),
+      asked: new Set(),
+    };
+    this.workers.set(w.name, w);
+    return w;
   }
 
   /** The workers, in the order they were started. */
   list(): WorkerInfo[] {
-    return [...this.workers.values()].map(({ name, role, state, doing, tasks, turns, usage, now }) => {
+    return [...this.workers.values()].map(({ name, role, title, state, began, ended, doing, tasks, turns, usage, now }) => {
       const all = { ...usage };
       add(all, now.usage);
-      return { name, role, state, ...(state === "working" && doing ? { doing } : {}), tasks, turns: turns + now.turns, usage: all };
+      const working = state === "working";
+      return {
+        name,
+        role,
+        ...(title ? { title } : {}),
+        state,
+        began,
+        ...(ended !== undefined && !working ? { ended } : {}),
+        ...(working && doing ? { doing } : {}),
+        tasks,
+        turns: turns + now.turns,
+        usage: all,
+      };
     });
   }
 
@@ -182,7 +193,7 @@ export class Swarm implements Background {
 
   /** The lead's log was saved as `log`: a later session need not repeat the reports in it. */
   saved(log: readonly LogEvent[]): void {
-    for (const w of this.told.saved(log)) this.save(w);
+    for (const w of this.told.saved(log)) this.files.save(w);
   }
 
   async wait(signal: AbortSignal): Promise<boolean> {
@@ -224,34 +235,30 @@ export class Swarm implements Background {
 
   // ---------- what the tools do ----------
 
-  /** Start a new worker on a task. */
-  start(name: string, task: string, role: string | undefined, ctx: ToolContext): string {
-    if (!NAME.test(name)) throw new ToolError("A worker's name is lowercase letters, digits, - and _, at most 32 characters.");
+  /** Start a new worker on a task. `title`: a few words on it, for the user. */
+  start(name: string, task: string, role: string | undefined, ctx: ToolContext, title?: string): string {
+    if (!WORKER_NAME.test(name)) throw new ToolError("A worker's name is lowercase letters, digits, - and _, at most 32 characters.");
     if (this.workers.has(name)) throw new ToolError(`There is a worker ${name} already. Use send for a follow-up, or another name.`);
     const roles = this.o.offered();
     const def = role === undefined ? roles[0]! : roles.find((r) => r.name === role);
     if (!def) throw new ToolError(`No role named ${role}. Roles: ${roles.map((r) => r.name).join(", ")}`);
     if (!task.trim()) throw new ToolError("The task is empty: say what the worker is to do.");
     // Its record is damaged or missing: a new worker must not go on with that conversation.
-    if (fs.existsSync(this.file(name, "jsonl"))) throw new ToolError(`An earlier worker was named ${name}. Use another name.`);
+    if (this.files.has(name)) throw new ToolError(`An earlier worker was named ${name}. Use another name.`);
     this.checkRoom();
     this.bind(ctx);
-    const w: Worker = {
+    const short = label(title ?? "");
+    const w = this.add({
       name,
       role: def.name,
       roleFile: def.file,
+      ...(short ? { title: short } : {}),
       state: "done",
+      began: 0,
       tasks: 0,
       turns: 0,
       usage: zero(),
-      failures: 0,
-      prefix: "",
-      now: { turns: 0, usage: zero() },
-      told: [],
-      changed: new ChangedFiles(this.o.cwd),
-      asked: new Set(),
-    };
-    this.workers.set(name, w);
+    });
     try {
       this.run(w, task);
     } catch (err) {
@@ -275,7 +282,7 @@ export class Swarm implements Background {
         `${name} failed ${MAX_FAILURES} times in a row, so it is not started again. Do the work yourself, or start another worker.`,
       );
     this.checkRoom();
-    const kept = fs.existsSync(this.file(name, "jsonl"));
+    const kept = this.files.has(name);
     this.run(w, message);
     if (!kept) return `Sent, but ${name}'s earlier conversation is lost: it knows only this message. Its final message will reach you as a notice.`;
     return `Sent. ${name} goes on from its earlier work; its final message will reach you as a notice.`;
@@ -355,11 +362,6 @@ export class Swarm implements Background {
 
   // ---------- a worker's process ----------
 
-  private file(name: string, ext: string): string {
-    // The prefix keeps names Windows reserves (con, nul) usable.
-    return path.join(this.o.dir, `w-${name}.${ext}`);
-  }
-
   private run(w: Worker, task: string): void {
     const roles = this.o.roles();
     const role = roles.find((r) => sameAgent(r, { name: w.role, file: w.roleFile }));
@@ -370,14 +372,15 @@ export class Swarm implements Background {
       throw new ToolError(`${w.name}'s role ${w.role} ${how}. Start another worker.`);
     }
     // By its conversation: a task that ended before its first save is not in it.
-    const number = this.tasksOf(w) + 1;
-    fs.mkdirSync(this.o.dir, { recursive: true, mode: 0o700 });
-    let prompt: string | undefined;
-    if (role.prompt) fs.writeFileSync((prompt = this.file(w.name, "prompt.md")), role.prompt, { mode: 0o600 });
-    const process = startWorker({ ...this.o.launch(role, this.file(w.name, "jsonl"), prompt), task, onEvent: (env) => this.event(w, env) });
+    const number = (this.files.tasks(w.name) ?? w.tasks) + 1;
+    this.files.make();
+    const prompt = role.prompt ? this.files.writePrompt(w.name, role.prompt) : undefined;
+    const process = startWorker({ ...this.o.launch(role, this.files.file(w.name, "jsonl"), prompt), task, onEvent: (env) => this.event(w, env) });
     w.process = process;
     w.prefix = `${w.name}#${++tasks}#`;
     w.state = "working";
+    w.began = Date.now();
+    w.ended = undefined;
     w.stopping = false;
     w.byUser = false;
     w.gone = new AbortController();
@@ -386,8 +389,9 @@ export class Swarm implements Background {
     if (w.reported !== undefined) w.reported = Math.min(w.reported, w.tasks - 1);
     w.now = { turns: 0, usage: zero() };
     w.changed = new ChangedFiles(this.o.cwd);
-    this.save(w);
-    this.emit(w, { type: "subagent_start", path: `${this.lead?.agent}/${w.name}`, depth: 1, role: w.role });
+    this.files.save(w);
+    const { role: as, title } = w;
+    this.emit(w, { type: "subagent_start", path: `${this.lead?.agent}/${w.name}`, depth: 1, role: as, ...(title ? { title } : {}) });
     void process.ended.then((end) => this.ended(w, end));
   }
 
@@ -446,8 +450,9 @@ export class Swarm implements Background {
     const stopped = end.stop !== "end_turn" && (w.stopping === true || end.stop === "interrupted");
     w.failures = end.stop === "error" && !stopped ? w.failures + 1 : 0;
     w.state = stopped ? "stopped" : end.stop === "error" ? "failed" : "done";
+    w.ended = Date.now();
     this.reported = false;
-    this.save(w);
+    this.files.save(w);
     this.emit(w, {
       type: "subagent_end",
       path: `${this.lead?.agent}/${w.name}`,
@@ -492,100 +497,17 @@ export class Swarm implements Background {
     for (const go of [...this.waiters]) go();
   }
 
-  // ---------- on disk ----------
-
-  private save(w: Worker): void {
-    const { name, role, roleFile, state, tasks, reported, turns, usage } = w;
-    try {
-      const saved: Saved = { name, role, roleFile, state, tasks, reported, turns, usage };
-      fs.writeFileSync(this.file(name, "json"), `${JSON.stringify(saved)}\n`, { mode: 0o600 });
-    } catch {
-      // Its log is what matters; without this file only a later session does not know the worker.
-    }
-  }
+  // ---------- from before ----------
 
   /** What the lead, whose log is `lead`, has to know of the workers from before when it begins with this swarm. */
   earlier(lead: readonly LogEvent[]): string | undefined {
     const idle = [...this.workers.values()].flatMap((w) => {
       const { name, state, tasks, reported } = w;
-      return state === "working" ? [] : [{ worker: w, name, state, tasks, reported, read: () => this.logOf(name) }];
+      return state === "working" ? [] : [{ worker: w, name, state, tasks, reported, read: () => this.files.log(name) }];
     });
     const text = earlierWorkers(idle, this.lost, lead, this.o.cwd);
     const tasks = idle.map((i) => lastTask(i.worker));
     if (text) this.told.took(text, tasks);
     return text;
-  }
-
-  /** How many tasks a worker's conversation has; when it can't be read, how many it was given. */
-  private tasksOf(w: Worker): number {
-    try {
-      return fs.existsSync(this.file(w.name, "jsonl")) ? taskCount(this.logOf(w.name).log) : 0;
-    } catch {
-      return w.tasks;
-    }
-  }
-
-  /** A worker's saved conversation. Throws when it can't be read. */
-  private logOf(name: string): { log: LogEvent[]; cut: boolean } {
-    let cut = false;
-    const log = readLog(fs.readFileSync(this.file(name, "jsonl"), "utf8"), () => (cut = true));
-    return { log, cut };
-  }
-
-  /** "working" on disk: pure itself ended without a word, and the worker with it, if it had not just finished. */
-  private finished(name: string, tasks: number): boolean {
-    try {
-      return finished(this.logOf(name).log, tasks);
-    } catch {
-      return false;
-    }
-  }
-
-  /** The workers of an earlier session on this conversation: those that its log has first, in that order. */
-  private load(): void {
-    const { started, others } = this.o.past ?? { started: [], others: false };
-    const names = started.filter((name) => NAME.test(name));
-    for (const name of new Set([...names, ...(others ? this.inFolder() : [])])) this.loadOne(name);
-    this.lost.push(...names.filter((name) => !this.workers.has(name)));
-  }
-
-  /** The names that the files in the folder have. */
-  private inFolder(): string[] {
-    try {
-      const names = fs.readdirSync(this.o.dir).flatMap((f) => /^w-(.+)\.json$/.exec(f)?.[1] ?? []);
-      return names.filter((name) => NAME.test(name)).sort();
-    } catch {
-      return []; // it is made with the first worker
-    }
-  }
-
-  private loadOne(name: string): void {
-    try {
-      const s = JSON.parse(fs.readFileSync(this.file(name, "json"), "utf8")) as Saved;
-      if (s.name !== name || !fs.existsSync(this.file(name, "jsonl"))) return;
-      const usage = zero();
-      for (const k of Object.keys(usage) as (keyof Usage)[]) usage[k] = Number(s.usage?.[k]) || 0;
-      const tasks = Number(s.tasks) || 0;
-      const ended = s.state === "working" && this.finished(name, tasks) ? "done" : "stopped";
-      const state = s.state === "failed" || s.state === "done" ? s.state : ended;
-      this.workers.set(s.name, {
-        name: s.name,
-        role: String(s.role),
-        ...(typeof s.roleFile === "string" ? { roleFile: s.roleFile } : {}),
-        state,
-        tasks,
-        ...(Number(s.reported) ? { reported: Number(s.reported) } : {}),
-        turns: Number(s.turns) || 0,
-        usage,
-        failures: 0,
-        prefix: "",
-        now: { turns: 0, usage: zero() },
-        told: [],
-        changed: new ChangedFiles(this.o.cwd),
-        asked: new Set(),
-      });
-    } catch {
-      // A damaged file hides that worker; its log stays on disk.
-    }
   }
 }
