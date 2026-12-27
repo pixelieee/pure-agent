@@ -175,7 +175,7 @@ describe("the workers from before", () => {
       const { id } = await c.event("approval_request");
       c.send({ type: "approve", id, allow: true });
       await c.until((l) => l.event?.type === "subagent_end");
-      c.kill();
+      c.kill("SIGKILL"); // at SIGTERM pure would still save the step
       await c.exited;
       fs.writeFileSync(path.join(cwd, "stop"), "");
 
