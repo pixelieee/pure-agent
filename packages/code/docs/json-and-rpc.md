@@ -35,7 +35,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `user` | Durable | `content`, `steer?`, `by?` | The task, or a steer delivered at a step boundary. For a swarm's worker, `by` says who wrote the steer: `user` (`steer_worker`) or `lead` |
 | `thinking` | Live | `delta` | A piece of the model's thinking |
 | `text` | Live | `delta` | A piece of the model's answer |
-| `model_response` | Durable | `message`, `provider`, `time` | The whole model turn, in the Anthropic Messages format (`model`, `content`, `stop_reason`, `usage`), which provider answered, and when |
+| `model_response` | Durable | `message`, `provider`, `time` | The whole model turn, in the Anthropic Messages format (`model`, `content`, `stop_reason`, `usage`), which provider answered, and when. A `tool_use` block may have a `signature`: what the provider wants back with the call |
 | `partial_response` | Durable | `text` | An interrupt or the time limit cut the model's answer off: its text so far, in place of `model_response`. The model sees it with the next prompt, with a `notice` that says so. The tokens it took are not known: neither the log nor a `usage` has them |
 | `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
 | `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. They stop, and say so, after 1,000,000 characters of one call. Its `tool_result` still holds what the model gets |

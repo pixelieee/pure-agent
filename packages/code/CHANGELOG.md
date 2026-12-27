@@ -100,6 +100,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `--rpc` clients can forget a provider: `remove_provider` removes its saved key, and the entry of one of your own. The reply
   says what stays and why (`environment`, `shared` with another provider, or `unused`: saved, but no provider names it), and
   which provider is in use then.
+- Gemini can be a provider of your own through Google's Chat Completions endpoint, tool calls included, which has not been
+  tried with the endpoint itself yet; see [Your own providers](docs/providers-and-models.md#your-own-providers).
 - `--rpc` clients can ask a provider for its model list before the first message: `check_provider` says how many models it
   has, or what is wrong with the key or the address.
 - `usage` over `--rpc`: the tokens that the saved conversations of all projects used, by day, provider and model, and the

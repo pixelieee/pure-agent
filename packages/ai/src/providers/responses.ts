@@ -4,7 +4,7 @@ import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provid
 import { EFFORT_LEVELS, fitEffort, type Effort, type ImageBlock, type ModelMessage } from "../types.js";
 import { contextWindowOf, effortsOf, familyOf, reasoningModel } from "../models/index.js";
 import { wellFormed } from "../well-formed.js";
-import { imageLead, ownThinking, resultImages, resultTextWithImages, toMessage, type Draft } from "./common.js";
+import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, type Draft } from "./common.js";
 import { ProviderError } from "./errors.js";
 import { events, modelList, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
 
@@ -48,7 +48,7 @@ export function toResponsesInput(req: ModelRequest, reasoning = true): unknown[]
       else if (b.type === "tool_use")
         out.push({ type: "function_call", call_id: b.id, name: b.name, arguments: JSON.stringify(wellFormed(b.input ?? {})) });
       else if (b.type === "thinking") {
-        const state = ownThinking(b, PROTOCOL);
+        const state = ownState(b, PROTOCOL);
         if (!state || !reasoning) continue; // another API's thinking, none to send back, or a model that doesn't reason
         const summary = b.thinking ? [{ type: "summary_text", text: b.thinking }] : [];
         for (const enc of JSON.parse(state) as string[]) out.push({ type: "reasoning", summary, encrypted_content: enc });

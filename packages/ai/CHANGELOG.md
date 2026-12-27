@@ -12,6 +12,9 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   `api.openai.com` (only there, at most 64 characters), so requests of one conversation find their cached prefix more
   often.
 - `API_NAMES` and `apiOf(name, providers)`: the API format a provider speaks, for display.
+- `ChatProvider` works with tool calls of Gemini through Google's Chat Completions endpoint: the `extra_content` of a call
+  (Gemini's thought signature) is kept as `ToolUseBlock.signature` and goes back with the call, to the host that gave it, unless the model refuses it. Its model ids
+  are shown and sent without `models/`. This follows recorded answers; it has not been tried with Google's own endpoint.
 - `createProvider(name, env, providers, { maxRetries })`: how often a request is sent again, instead of the provider's own
   number.
 - `brokenArguments(input)`: why the arguments of a tool call were not valid JSON.
@@ -26,6 +29,8 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   the most.
 - `ProviderError.retries`, on a `retryable` error: how often the provider had already sent the request again, and
   `timeouts`, how many of those followed no answer. `@pure-agent/core` counts them towards its own limits.
+- `ChatProvider` leaves out a refused `reasoning_effort` for that model and level only, and recognizes a refusal in Gemini's
+  words ("Thinking level MEDIUM is not supported"). It left the field out of every later request before.
 
 ### Fixed
 
@@ -55,6 +60,7 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   which `createProvider` sets for a provider of your own. The name of the model that was asked for stays readable, and so
   does a host whose name only holds that of the endpoint. A password and the values of a query in the address are hidden too,
   in each way to write them.
+- An error body that is an array around the error, as Gemini sends it, shows its message instead of the JSON.
 - `AnthropicProvider.listModels()` throws when a web page answers, instead of returning an empty list.
 
 ## [0.1.0] - 2026-12-17

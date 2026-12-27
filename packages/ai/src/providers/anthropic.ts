@@ -24,15 +24,20 @@ export interface AnthropicProviderOptions {
 }
 
 /**
- * The history without thinking that another provider wrote (its signature would be rejected). Returned as is
- * when there is none, so an Anthropic-only conversation is sent unchanged.
+ * The history without what only another API understands: thinking that it wrote (its signature would be rejected), and the
+ * state that it put on a call. Returned as is when there is none, so an Anthropic-only conversation is sent unchanged.
  */
-function withoutForeignThinking(messages: Message[]): Message[] {
+function withoutForeignState(messages: Message[]): Message[] {
   const foreign = (m: Message) => Array.isArray(m.content) && m.content.some(isForeign);
   if (!messages.some(foreign)) return messages;
   return messages.map((m) => {
     if (!foreign(m)) return m;
-    const content = (m.content as ContentBlock[]).filter((b) => !isForeign(b));
+    const content = (m.content as ContentBlock[]).flatMap((b): ContentBlock[] => {
+      if (!isForeign(b)) return [b];
+      if (b.type === "thinking") return [];
+      const { signature: _, ...call } = b;
+      return [call];
+    });
     return { ...m, content: content.length ? content : [{ type: "text" as const, text: "(no output)" }] } as Message;
   });
 }
@@ -152,7 +157,7 @@ export class AnthropicProvider implements Provider {
       max_tokens: req.maxTokens,
       system: req.system,
       // Our message types have the Messages API's JSON shape: sent as they are.
-      messages: withoutForeignThinking(req.messages) as unknown as Anthropic.Beta.BetaMessageParam[],
+      messages: withoutForeignState(req.messages) as unknown as Anthropic.Beta.BetaMessageParam[],
       ...(req.tools.length
         ? {
             tools: req.tools.map((t) => ({
