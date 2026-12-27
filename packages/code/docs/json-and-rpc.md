@@ -484,7 +484,8 @@ same `req`. The events of a task, and its failure, do not.
   - `suggestions` are what the model [suggests](memory.md#suggestions), the oldest first. `time` is in ms since the epoch, `session` the saved
     conversation it comes from, when it is saved. `outside` lists what that one had read that neither the user nor the project wrote, such as
     `mcp:docs` or `example.com`: show it. Ask for `memory` after a `tool_result` of `remember` to see a new one.
-- **`accept_memory`.** Save the suggestion with this `id`; `text` and `level`, which may be left out, change it. The reply is `memory`
+- **`accept_memory`.** Save the suggestion with this `id`; `text` and `level`, which may be left out, change it. Send the `text` that the
+  user saw, and just that is saved. The reply is `memory`
   with `added`, as for `remember`. When it can't be saved, it is an `error` and the suggestion goes on waiting. Send it only when the user
   has seen the text and agreed.
 - **`drop_memory`.** Take the suggestion off the list. The reply is `memory`.

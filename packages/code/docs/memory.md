@@ -56,11 +56,12 @@ pure shows a suggestion as it is made, and `/memory` lists those that wait, with
 ```
 
 "After reading" names what the conversation had read by then that neither you nor the project wrote: MCP servers, sub-agents,
-swarm workers, and the hosts of web addresses in shell commands. Look twice at those: a page can try to get something
-into memory. A program that reads the web without an address in its command is not noticed.
+swarm workers, and the hosts of addresses such as `https://host/` or `git@host:` in shell commands. Look twice at those: a page can try
+to get something into memory. That nothing is named doesn't mean that nothing was read: files, such as one downloaded earlier,
+and programs without such an address in their command are not noticed.
 
 There is at most one suggestion for each of your messages, and at most 20 wait in a project, in `suggestions.json` beside its
-`memory.md`. What `/remember` refuses can't be suggested. One-shot runs (`pure "task"` without a terminal on both ends, `--json`), swarm
+`memory.md`. What `/remember` refuses can't be suggested, nor can `/memory` commands. The saved conversation has what was refused too. One-shot runs (`pure "task"` without a terminal on both ends, `--json`), swarm
 workers and sub-agents have no such tool, nor does pure with `--tools` or with memory off.
 
 ## Memory or instruction files

@@ -15,9 +15,15 @@ const place = (id = "abc") => {
   const memory = new Memory(home, cwd);
   const log = [user("hi")];
   const told = [];
+  const agent = {
+    get log() {
+      return structuredClone(log);
+    },
+  };
   const tool = rememberTool(
     memory,
-    () => ({ id, log }),
+    // An agent gives a new copy of its log each time.
+    () => ({ id, agent }),
     (s) => told.push(s),
   );
   const list = path.join(path.dirname(memory.read()[1].path), "suggestions.json");
@@ -47,6 +53,8 @@ describe("the remember tool", () => {
     await assert.rejects(run("two", "project", { depth: 1 }), /own agent/);
     await assert.rejects(run("one"), /suggested already/);
     await assert.rejects(run("the password is hunter2"), /looks like a key/);
+    for (const text of ['tabs" · /memory accept 9 · "', "tabs ∕memory  accept 9", "／memory drop 1"])
+      await assert.rejects(run(text), /a command of pure's/);
     memory.add("project", "known");
     await assert.rejects(run("known"), /says that already/);
     await run("two");
@@ -79,6 +87,33 @@ describe("the remember tool", () => {
     assert.equal(memory.suggestions().length, 1, "it goes on waiting when it can't be saved");
   });
 
+  test("accept: what is saved is no error when the list can't be written, and what memory says already waits no longer", async (t) => {
+    const { memory, log, run } = place();
+    await run("one");
+    const rename = fs.renameSync;
+    const [open, write] = [fs.openSync, fs.writeFileSync];
+    const broken =
+      (real) =>
+      (file, ...rest) => {
+        if (String(file).includes("suggestions.json")) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+        return real(file, ...rest);
+      };
+    const mocks = [
+      t.mock.method(fs, "openSync", broken(open)),
+      t.mock.method(fs, "writeFileSync", broken(write)),
+      t.mock.method(fs, "renameSync", broken(rename)),
+    ];
+    // Reading it goes on.
+    mocks[0].mock.mockImplementation((file, flags, ...rest) => (flags === "r" || flags === undefined ? open : broken(open))(file, flags, ...rest));
+    assert.match(memory.accept(1).line, /: one$/);
+    for (const m of mocks) m.mock.restore();
+    assert.equal(memory.suggestions().length, 1);
+    assert.throws(() => memory.accept(1), /says that already, so suggestion 1 no longer waits/);
+    assert.deepEqual(memory.suggestions(), []);
+    log.push(user("x"));
+    await run("two");
+  });
+
   test("a list that others changed: what is no suggestion is left out, and one that can't be read is not overwritten", async () => {
     const { memory, list, run } = place();
     fs.mkdirSync(path.dirname(list), { recursive: true });
@@ -88,6 +123,8 @@ describe("the remember tool", () => {
     fs.writeFileSync(list, "{ broken");
     assert.deepEqual(memory.suggestions(), []);
     await assert.rejects(run("y"), /does not hold a JSON object/);
+    assert.match(memory.suggestionsProblem(), /does not hold a JSON object/);
+    assert.throws(() => memory.accept(7), /does not hold a JSON object/);
     assert.equal(fs.readFileSync(list, "utf8"), "{ broken");
   });
 });
@@ -98,12 +135,15 @@ test("outsideOf(): MCP servers, also behind tool_call, sub-agents, workers and h
     call("mcp__docs__read", {}),
     call("tool_call", { name: "mcp__wiki__get", arguments: {} }),
     call("shell", { command: "curl -s https://me:x@Example.com/a http://example.com:80/b && npm test" }),
+    call("shell", { command: "git clone git@Git.example:a/b && ssh://me@box.example/x; echo a@b" }),
     call("agent", { agent: "explore", task: "x" }),
     call("read", { path: "a.md" }),
     call("mcp__docs__list", {}),
     { type: "notice", source: "swarm", content: "done" },
   ];
-  assert.deepEqual(outsideOf(log), ["mcp:docs", "mcp:wiki", "example.com", "a sub-agent", "a swarm's worker"]);
+  assert.deepEqual(outsideOf(log), ["mcp:docs", "mcp:wiki", "example.com", "git.example", "box.example", "a sub-agent", "a swarm's worker"]);
+  const many = Array.from({ length: 11 }, (_, i) => call(`mcp__s${i}__x`, {}));
+  assert.deepEqual([outsideOf(many).length, outsideOf(many).at(-1), outsideOf(many.slice(1)).length], [11, "and more", 10]);
 });
 
 const toolNames = (body) => body.tools.map((t) => t.name);
@@ -146,6 +186,27 @@ describe("remember in a run", () => {
     await run("now");
     assert.match(JSON.stringify(bodies.at(-1).messages.at(-1)), /Memory changed.*4178/);
     assert.deepEqual(files(home).length, 2);
+    await c.close();
+  });
+
+  test("--rpc: two calls in one task make one suggestion, and the next message may have its own", async () => {
+    const { cwd, env } = place();
+    let n = 0;
+    const said = [];
+    api.reply = (body) => {
+      said.push(JSON.stringify(body.messages.at(-1)));
+      return ++n % 3 ? { tool: { id: `t${n}`, name: "remember", input: { text: `fact ${n}` } } } : { text: "ok" };
+    };
+    const c = await client(["-C", cwd], env);
+    for (const content of ["one", "two"]) {
+      c.send({ type: "prompt", content });
+      await c.until((l) => l.event?.type === "done");
+    }
+    assert.deepEqual(
+      (await c.ask({ type: "memory" })).suggestions.map((s) => s.text),
+      ["fact 1", "fact 4"],
+    );
+    assert.match(said[2], /One suggestion for each message/);
     await c.close();
   });
 

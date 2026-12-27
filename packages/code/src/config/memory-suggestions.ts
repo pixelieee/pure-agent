@@ -1,7 +1,7 @@
 // What the model suggests to remember, until the user accepts or drops it. It waits in a file beside the project's memory,
 // for both levels, and never goes to a model from there.
 import path from "node:path";
-import { changeJson, textOf } from "../common/change-file.js";
+import { changeJson, jsonToChange, textOf } from "../common/change-file.js";
 import { readMemory, type MemoryFile } from "./memory.js";
 import { memoryText, saidIn, writableFile } from "./memory-write.js";
 
@@ -47,9 +47,22 @@ export function readSuggestions(home: string, cwd: string): Suggestion[] {
   }
 }
 
+/** Why the list can't be read, for the user; undefined when it can. */
+export function suggestionsProblem(home: string, cwd: string): string | undefined {
+  try {
+    jsonToChange(fileIn(home, cwd));
+    return undefined;
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
 /** Put one in the list. Throws, with a message for the model, when memory could not take it, it is there already, or too many wait. */
 export function addSuggestion(home: string, cwd: string, s: Omit<Suggestion, "id">): Suggestion {
   const text = memoryText(s.text);
+  // Shown to the user beside pure's own commands for it, which it must not pass for; a slash can be any that looks like one.
+  if (/memory\W*\s(?:accept|drop|undo)\b/i.test(text.normalize("NFKC")))
+    throw new Error("it names a command of pure's, which the user could take for pure's own words");
   if (saidIn(writableFile(home, cwd, s.level), text)) throw new Error("memory says that already");
   writableFile(home, cwd, "project"); // the list lies in the same folder
   let made: Suggestion | undefined;
@@ -64,9 +77,9 @@ export function addSuggestion(home: string, cwd: string, s: Omit<Suggestion, "id
   return made!;
 }
 
-/** The one with this number. Throws for the user when it no longer waits. */
+/** The one with this number. Throws for the user when it no longer waits, or the list can't be read. */
 export function suggestion(home: string, cwd: string, id: number): Suggestion {
-  const found = readSuggestions(home, cwd).find((s) => s.id === id);
+  const found = listed(jsonToChange(fileIn(home, cwd))).find((s) => s.id === id);
   if (!found) throw new Error(`no suggestion ${id} waits`);
   return found;
 }

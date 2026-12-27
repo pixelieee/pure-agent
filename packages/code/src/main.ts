@@ -436,7 +436,7 @@ try {
               ? [
                   rememberTool(
                     memory,
-                    () => ({ id: session.id, log: session.agent.log }),
+                    () => ({ id: session.id, agent: session.agent }),
                     // A client of --rpc sees the call, and asks for the list.
                     (s) => mode !== "rpc" && session.notify(suggested(s)),
                   ),

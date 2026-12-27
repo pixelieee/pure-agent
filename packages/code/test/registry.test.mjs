@@ -68,7 +68,10 @@ describe("command registry", () => {
       { level: "global", path: "/pure/memory.md", text: "a", bytes: 5000, given: "a", problem: "is over 4,096 bytes" },
       { level: "project", path: "/pure/projects/x\x1b[2J/memory.md", text: "", bytes: 0, given: "" },
     ];
-    findCommand("memory").run({ out, memory: { off: "--no-context-files", read: () => files, suggestions: () => [] } }, "");
+    findCommand("memory").run(
+      { out, memory: { off: "--no-context-files", read: () => files, suggestions: () => [], suggestionsProblem: () => undefined } },
+      "",
+    );
     const said = printed.join("\n");
     assert.match(said, /memory is off: --no-context-files/);
     assert.match(said, /all projects 5,000 bytes · \/pure\/memory\.md\n +it is over 4,096 bytes/);

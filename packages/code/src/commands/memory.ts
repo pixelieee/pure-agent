@@ -10,7 +10,7 @@ const scope = (level: MemoryFile["level"]) => (level === "global" ? "all project
 
 /** What the user is told when the model has suggested something. */
 export const suggested = (s: Suggestion): string =>
-  `Remember for ${scope(s.level)}? "${exact(s.text)}"${s.outside.length ? ` (after reading ${exact(s.outside.join(", "))})` : ""} · /memory accept ${s.id} · /memory drop ${s.id}`;
+  `Remember for ${scope(s.level)}? "${exact(s.text).replaceAll('"', '\\"')}"${s.outside.length ? ` (after reading ${exact(s.outside.join(", "))})` : ""} · /memory accept ${s.id} · /memory drop ${s.id}`;
 
 /** A line that was saved, with the way back. */
 export function saved(out: CommandOutput, { level, line }: { level: MemoryFile["level"]; line: string }, off?: string): void {
@@ -40,6 +40,8 @@ export const memory: SlashCommand = {
       out.print(`  ${c.bold(scope(f.level))} ${c.gray(`${size} ·`)} ${safe(tilde(f.path))}`);
       if (f.problem) out.print(c.yellow(`    it ${safe(f.problem)}`));
     }
+    const problem = memory.suggestionsProblem();
+    if (problem) out.print(c.yellow(`what the model suggested can't be shown: ${safe(problem)}`));
     const waiting = memory.suggestions();
     if (waiting.length) out.print(c.bold("suggested, not saved"));
     for (const s of waiting) {
