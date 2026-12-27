@@ -154,6 +154,7 @@ the model is never handed a cut or partial result as if it were whole:
 | `read`, `ls` | 30,000 characters (`read` also 2,000 lines unless the model asks for more) | The same marker; for lines, how many more there are |
 | `grep` | 200 matches; lines cut at 300 characters (ending in `…`) | A last line such as `[skipped 2 binary files; 1 line cut at 300 characters; stopped at 200 matches]` |
 | `glob` | 500 paths | A last line such as `[stopped at 500 files]` |
+| A glob for `glob` or `grep` | 2,000 characters | An error that says so; nothing is searched |
 
 `grep` skips binary files and files over 1,000,000 characters. `glob` and `grep` do not enter `.git`,
 `node_modules`, `dist`, `build`, `out`, `.next`, `__pycache__`, `.venv`, `venv`, `target`, `.idea` or

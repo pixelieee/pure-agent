@@ -58,7 +58,9 @@ pure: session 3fa91c07 was changed by another pure; this conversation continues 
 ```
 
 From then on this process saves to the new session, and an interactive session's `resume with:` line on
-exit names it. Each window keeps
+exit names it. The conversations of its swarm's workers are copied to the new session. One
+that is at work is copied again when it ends: when pure is killed before that, the new session has it as it was at the
+first copy. A worker started after the other window saved stays in the old session too. Each window keeps
 its own turns, one session each; pure does not merge them. To go on from what the other window saved, resume the
 session again, also in the window where it is open.
 

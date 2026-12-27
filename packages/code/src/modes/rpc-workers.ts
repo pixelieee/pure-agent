@@ -21,13 +21,14 @@ const row = ({ input, ...w }: WorkerInfo) => ({ ...w, ...(input === undefined ? 
 const workerLine = (swarm: Swarm, name: string) => ({ type: "worker", ...row(swarm.list().find((w) => w.name === name)!) });
 
 /** The conversation's workers and their files; those of an earlier swarm are there while swarm mode is off too. */
-function kept({ session }: ModeContext): { workers: WorkerInfo[]; files?: WorkerFiles } {
-  if (session.swarm) return { workers: session.swarm.list(), files: session.swarm.files };
+function kept({ session }: ModeContext): { workers: WorkerInfo[]; filesOf(name: string): WorkerFiles | undefined } {
+  const { swarm } = session;
+  if (swarm) return { workers: swarm.list(), filesOf: (name) => swarm.filesOf(name) };
   const folder = swarmFolder(session);
   const files = folder && new WorkerFiles(folder.dir);
   const saved = files?.load(pastWorkers(session.agent.log, folder)) ?? [];
   // Without what only the swarm needs of them.
-  return { workers: saved.map(({ roleFile: _file, reported: _reported, ...w }) => w), files };
+  return { workers: saved.map(({ roleFile: _file, reported: _reported, ...w }) => w), filesOf: () => files };
 }
 
 export const WORKER_REQUESTS: Record<string, RpcRequest> = {
@@ -37,8 +38,9 @@ export const WORKER_REQUESTS: Record<string, RpcRequest> = {
   open_worker: {
     run(ctx, msg) {
       const name = required(msg, "name");
-      const { workers, files } = kept(ctx);
+      const { workers, filesOf } = kept(ctx);
       const worker = workers.find((w) => w.name === name);
+      const files = filesOf(name);
       if (!files || !worker) throw new Error(`this conversation has no worker ${name}`);
       const log = files.has(name) ? files.log(name, worker.state === "working").log : []; // it has only just started
       return { type: "worker_opened", name, events: replay(log, Infinity, true) };
