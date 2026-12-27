@@ -92,6 +92,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   compaction still stopped (#246).
 - In a glob, a comma outside braces is part of a name or separates whole patterns: `a,b.txt` found everything that starts
   with `a`. And `{` without its `}` is a plain character; it was an error.
+- A glob with many stars is matched in a time that grows with its length and the path's; it could take minutes. `globMatcher(glob)`
+  gives a function for many paths and takes the place of `globToRegExp`, which is gone.
 - A call whose arguments are not valid JSON is answered with that and where the JSON breaks, instead of `input.path is required`.
 - Windows: a path in Git Bash's form (`/c/work/a.txt`), as `pwd` prints it there, is still refused by the file tools, but the
   error names the path to use.
