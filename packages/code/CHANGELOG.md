@@ -98,6 +98,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   that is saved, or named by `-P`, `-m`, `PURE_PROVIDER` or `PURE_MODEL`, and lacks its key or is not there. A one-shot run,
   `--json` and `--plain` end with exit code 2 and say what is missing; the TUI opens the setup; `--rpc` starts with `needsSetup`
   and the reason as `problem`, in `ready` and `state`. A script that relied on the other key has to name its provider.
+  The same holds when your `config.json` can't be read, or its `provider` is no name, and no flag or variable names one.
+- `PURE_MODEL` without a provider's name goes to the provider that the saved model names, as `-m` does.
+- `/model corp/some-model`, and `set` over `--rpc`, are refused when `corp` is no provider and an official API is in use, or when
+  its entry has a mistake.
 - A provider or model in a project's settings that can't be used here is ignored with a warning that names the file.
 - `-m corp/some-model` is an error when `corp` is no provider that is set up and the model would go to the official Anthropic or
   OpenAI API.
@@ -160,6 +164,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- A new key for a provider whose `keyEnv` is a variable of a built-in one, such as `OPENAI_BASE_URL`, gets a variable of its own.
+  It was written over the saved address.
+- Saving only another model keeps what another pure has changed in that provider meanwhile.
+- `openai-compatible` without a key is asked by `check_provider`, which answered `no_key`.
 - Coloured lines of `/tools`, `/mcp`, `/hooks` and the like wrap between words and keep their indent in a narrow window.
 - An agent's file that can't be read is skipped with a warning.
 - An agent's file with its `tools` as a YAML list is skipped with a warning; before, the agent had no tools.

@@ -6,7 +6,7 @@ import { pureHome } from "../config/paths.js";
 import { removeProvider } from "../config/remove-provider.js";
 import { checkProvider } from "../session/check-provider.js";
 import { leaveProvider } from "../session/setup-provider.js";
-import type { ModeContext } from "./context.js";
+import { anthropicReady, type ModeContext } from "./context.js";
 import { required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
 
 /** The provider that a line names. Throws when there is none of that name. */
@@ -22,13 +22,9 @@ export const providerRequests = (stateOf: (ctx: ModeContext) => object): Record<
     slow: true,
     async run(ctx, msg) {
       const name = providerOf(ctx, msg);
-      const { env, session, compat, credentials } = ctx;
-      const none = name === "anthropic" && !credentials && !env.ANTHROPIC_API_KEY;
-      return {
-        type: "provider_check",
-        name,
-        ...(none ? { result: "no_key" } : await checkProvider(name, { env, providers: session.providers, compat })),
-      };
+      const { env, session, compat } = ctx;
+      const checked = await checkProvider(name, { env, providers: session.providers, compat, anthropic: anthropicReady(ctx) });
+      return { type: "provider_check", name, ...checked };
     },
   },
 
@@ -46,8 +42,8 @@ export const providerRequests = (stateOf: (ctx: ModeContext) => object): Record<
         const left = ctx.credentials;
         if (left && !kept.some((k) => k.name === left)) kept.push({ name: left, reason: "environment" });
       }
-      leaveProvider(session, env, name, ctx.credentials !== null);
-      return { type: "provider_removed", name, kept, state: stateOf(ctx) };
+      const notice = leaveProvider(session, env, name, { flags: ctx.opt, anthropic: anthropicReady(ctx) });
+      return { type: "provider_removed", name, kept, notice, state: stateOf(ctx) };
     },
   },
 });

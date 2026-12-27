@@ -40,7 +40,7 @@ describe("config files", () => {
     write(userConfigFile(home), "{ nope");
     assert.deepEqual(
       readConfig(userConfigFile(home), (w) => warnings.push(w)),
-      {},
+      { notes: { unread: { what: userConfigFile(home), why: "it is not valid JSON (line 1, column 3)" } } },
     );
     assert.match(warnings.at(-1), /config\.json is not valid JSON \(line \d+, column \d+\); it is ignored$/);
     assert.deepEqual(

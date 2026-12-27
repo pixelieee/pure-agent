@@ -1,8 +1,9 @@
 // Whether a provider can be reached with its key: its model list is asked for, and a failure is put into one of a few
 // kinds that a front end can act on. For --rpc's `check_provider`.
 import Anthropic from "@anthropic-ai/sdk";
-import { AnthropicProvider, apiOf, createProvider, hasKey, type CustomProviders, type Env, type Provider, type ProviderName } from "@pure-agent/ai";
+import { AnthropicProvider, apiOf, createProvider, type CustomProviders, type Env, type Provider, type ProviderName } from "@pure-agent/ai";
 import { withoutAddress } from "../common/without-address.js";
+import { unusable } from "../config/providers.js";
 
 /**
  * What a check found.
@@ -26,6 +27,8 @@ export interface CheckContext {
   providers: CustomProviders;
   /** Anthropic-compatible mode. */
   compat: boolean;
+  /** Whether there are credentials for Anthropic; left out, they are not looked at. */
+  anthropic?: boolean;
 }
 
 /** How long a provider may take to answer. */
@@ -84,8 +87,9 @@ export async function checkProvider(
   ctx: CheckContext,
   signal: AbortSignal = AbortSignal.timeout(LIMIT_MS),
 ): Promise<ProviderCheck> {
-  if (name !== "anthropic" && !hasKey(name, ctx.env, ctx.providers)) return { result: "no_key" };
-  if (name === "openai-compatible" && !ctx.env.OPENAI_BASE_URL) return { result: "wrong_address", message: `${name}: OPENAI_BASE_URL is not set` };
+  const gap = unusable(name, ctx);
+  if (gap?.lacks === "key") return { result: "no_key" };
+  if (gap) return { result: gap.lacks === "address" ? "wrong_address" : "failed", message: `${name}: ${gap.why}` };
   const address = addressOf(name, ctx);
   if (address) {
     const url = URL.canParse(address) ? new URL(address) : undefined;

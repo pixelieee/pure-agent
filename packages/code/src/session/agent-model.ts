@@ -2,6 +2,7 @@
 // fork, and for the command line of a swarm's worker. What can't be used is an error that names the agent.
 import { AnthropicProvider, createProvider, EFFORT_LEVELS, fitEffort, resolveModel, splitModel, type Effort } from "@pure-agent/ai";
 import { ToolError, type AgentOptions } from "@pure-agent/core";
+import { unusable } from "../config/providers.js";
 import type { AgentSession } from "./agent-session.js";
 import type { AgentDef } from "./agents.js";
 
@@ -43,7 +44,8 @@ export function agentModel(
   if (!AGENT_MODEL.test(spec)) throw cannot(`it needs its provider before it, as in openai/${spec}`);
   const { provider, model: id } = splitModel(spec, session.providers);
   if (!provider || !id) throw cannot(`there is no provider ${spec.split("/")[0]}`);
-  if (provider === "anthropic" && !anthropic()) throw cannot("there are no credentials for anthropic");
+  const gap = unusable(provider, { env: session.env, providers: session.providers, anthropic: anthropic() });
+  if (gap) throw cannot(gap.why);
   const model = provider === "anthropic" ? resolveModel(id) : id;
   let api: AgentOptions["provider"];
   try {

@@ -258,7 +258,7 @@ describe("--rpc: setting up a provider", () => {
       for (const msg of [{ type: "prompt", content: "hi" }, { type: "aside", content: "hi" }, { type: "name" }, { type: "compact" }])
         assert.equal((await c.ask(msg)).message, `no provider is set up: ${problem}`, msg.type);
       assert.match((await c.ask({ type: "set", model: "claude-a" })).message, /^no provider is in use: name it too/);
-      assert.match((await c.ask({ type: "set", model: "corp/m" })).message, /needs CORP_API_KEY/);
+      assert.match((await c.ask({ type: "set", model: "corp/m" })).message, /the corp provider can.t be used: CORP_API_KEY is not set/);
       assert.equal((await c.ask({ type: "providers" })).providers.at(-1).configured, false);
 
       const set = await c.ask({ type: "setup", provider: "corp", key: KEY, save: true });

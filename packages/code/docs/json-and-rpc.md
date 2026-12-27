@@ -363,7 +363,7 @@ same `req`. The events of a task, and its failure, do not.
   |---|---|
   | `ok` | It gave a model list with this many `models`. Some services give it to anyone, so only the first message proves the key |
   | `unknown` | It gives no model list (none, an empty one, or a 404). Many endpoints have none, so this is no failure: the first message will tell |
-  | `no_key` | It has no key; nothing was sent |
+  | `no_key` | It has no key; nothing was sent. `openai-compatible` needs none, so it is asked without one |
   | `key_refused` | It refused the key |
   | `wrong_address` | There is no address, it does not start with `http://` or `https://`, there is no such host, or what answers there is not a model API. A computer that is offline finds no host either |
   | `no_connection` | Nothing could be reached at the address |
@@ -375,7 +375,8 @@ same `req`. The events of a task, and its failure, do not.
 - **`remove_provider`.** Forget a provider, by its name in `providers`: its key goes from `~/.pure/credentials.json` and from
   this process, with a base URL saved beside it. One of your own also goes from `providers` in
   `~/.pure/config.json`. When it was the default there, `provider` and `model` go too. It cannot be undone. The reply is
-  `{"type":"provider_removed","name":"relay","kept":[],"state":{...}}`.
+  `{"type":"provider_removed","name":"relay","kept":[],"state":{...}}`, with a `notice` for the user when a project's file has
+  named the provider that is used now, or one that can't be used.
   - `kept` names what is still there: `{"name":"OPENAI_API_KEY","reason":"environment"}` for a variable that your environment
     sets, which pure does not change, `"shared"` for a key that another provider uses too, or `"unused"` for a saved key that is
     named like one of this provider's, such as `RELAY_2_API_KEY`, but that no provider uses: an earlier pure may have left it, or
@@ -385,10 +386,10 @@ same `req`. The events of a task, and its failure, do not.
   - A request that is under way, such as a worker's or that of an `aside`, still ends with the old key. MCP servers that were
     started with it, and other pure processes, keep it until they end. `reconnect_mcp` starts a server with the old key again;
     `reload_mcp` reads its file anew.
-  - `state` is the `state` line, with the provider in use now. When the one that was in use is gone, that is the one the next
-    pure would start with; when there is none either, `provider` and `model` are `null`, and `prompt` is an error until a `setup`.
+  - `state` is the `state` line, with the provider in use now. When the one that was in use is gone, that is the one that `-P` or
+    `-m` named at the start, if it is still there, else the one the next pure would start with; when there is none either, `provider` and `model` are `null`, and `prompt` is an error until a `setup`.
     So it is, with a `problem`, when a provider is still chosen that can't be used, as `PURE_PROVIDER` may name the one that is
-    gone: another one that has its key is not used in its place.
+    gone: another one that has its key is not used in its place. A `problem` that was there before stays while its cause does.
   - A key of `openai` or `anthropic` that one of your own providers uses is not removed: the reply is an `error` that names
     the provider, and nothing has changed. The same holds when a file can't be read or written, or does not hold a JSON object.
 - **`settings`.** Your [settings](configuration.md#settings-files), read anew. For each field, `value` is what the next pure

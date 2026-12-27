@@ -5,18 +5,19 @@
 // The lines that drive a task (prompt, steer, approve, answer, interrupt) are in rpc.ts. A client writes these lines, so
 // every field is checked here.
 import path from "node:path";
-import { API_NAMES, EFFORT_LEVELS, hasKey, splitModel, type CustomProvider, type Effort } from "@pure-agent/ai";
+import { API_NAMES, EFFORT_LEVELS, splitModel, type CustomProvider, type Effort } from "@pure-agent/ai";
 import type { AsideResult } from "@pure-agent/core";
 import { blocksOf } from "../common/blocks.js";
 import { BASE_URL, configureKey, PROVIDER_NAME, type ProviderSetup } from "../config/configure-provider.js";
 import { KEY_VARS } from "../config/credentials.js";
 import { pureHome } from "../config/paths.js";
+import { unusable } from "../config/providers.js";
 import type { ModelEntry } from "../session/model-cache.js";
 import { applyProviderSetup, useProvider } from "../session/setup-provider.js";
 import { nameConversation } from "../session/naming.js";
 import { providerProblem } from "../session/no-provider.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
-import { type ModeContext, needsSetup, noProvider } from "./context.js";
+import { anthropicReady, type ModeContext, needsSetup, noProvider } from "./context.js";
 import { SAFE_MODES } from "./permission-mode.js";
 import { AGENT_REQUESTS } from "./rpc-agents.js";
 import { contentOf } from "./rpc-content.js";
@@ -88,8 +89,9 @@ async function allModels({ session, typed }: ModeContext): Promise<ModelEntry[]>
   return [...models, ...(await Promise.all(missing.map((name) => session.modelsOf(name, models)))).flat()];
 }
 
-/** Whether Anthropic can be used: with a key, or what was found at startup (a token, an `ant` profile). */
-const anthropicReady = (ctx: ModeContext): boolean => !!ctx.credentials || !!ctx.env.ANTHROPIC_API_KEY;
+/** Whether a provider can be used as things are here. */
+const ready = (ctx: ModeContext, name: string): boolean =>
+  !unusable(name, { env: ctx.env, providers: ctx.session.providers, anthropic: anthropicReady(ctx) });
 
 /** The key of a `setup` line, as a paste may give it; undefined for none. The errors never show it. */
 function keyOf(msg: RpcMessage): string | undefined {
@@ -122,8 +124,7 @@ function setupOf(ctx: ModeContext, msg: RpcMessage): ProviderSetup {
     if (!PROVIDER_NAME.test(name)) throw new Error('"provider" takes letters, digits, - and _, starting with a letter');
     if (!api || !baseURL) throw new Error(`there is no provider ${name} yet: a new one needs "api" and "baseURL"`);
   }
-  const has = name === "anthropic" ? anthropicReady(ctx) : hasKey(name, env, session.providers);
-  if (!key && (builtin || there) && !has) throw new Error(`${name} needs a "key"`);
+  if (!key && (builtin || there) && !ready(ctx, name)) throw new Error(`${name} needs a "key"`);
   // The TUI's form says that the current key goes to the new address; here nobody would.
   const moved = baseURL || (official && env.OPENAI_BASE_URL);
   if (!key && moved && (builtin || there?.keyEnv)) throw new Error('a new "baseURL" needs its "key"');
@@ -182,9 +183,9 @@ const REQUESTS: Record<string, RpcRequest> = {
       return {
         type: "providers",
         providers: [
-          { name: "openai", configured: hasKey("openai", env), baseURLSet: !!env.OPENAI_BASE_URL },
-          { name: "anthropic", configured: anthropicReady(ctx), baseURLSet: !!env.ANTHROPIC_BASE_URL },
-          ...Object.keys(session.providers).map((name) => ({ name, configured: hasKey(name, env, session.providers), baseURLSet: true })),
+          { name: "openai", configured: ready(ctx, "openai"), baseURLSet: !!env.OPENAI_BASE_URL },
+          { name: "anthropic", configured: ready(ctx, "anthropic"), baseURLSet: !!env.ANTHROPIC_BASE_URL },
+          ...Object.keys(session.providers).map((name) => ({ name, configured: ready(ctx, name), baseURLSet: true })),
         ],
       };
     },

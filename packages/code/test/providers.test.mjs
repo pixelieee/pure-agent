@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
 import { stubServer } from "../../../test/helpers.mjs";
 import { loadCredentials } from "../dist/config/credentials.js";
-import { readConfig, userConfigFile } from "../dist/config/settings.js";
+import { loadConfig, readConfig, userConfigFile } from "../dist/config/settings.js";
 import { providerKeyEnv } from "../dist/config/configure-provider.js";
 import { startProvider } from "../dist/config/providers.js";
 import { describeError } from "../dist/modes/errors.js";
@@ -227,6 +227,76 @@ describe("custom providers", () => {
       assert.equal(start(flags, env, config).model, "nope/m");
   });
 
+  test("a provider that the saved model names stays chosen when a flag or a variable names only another model", () => {
+    const start = (flags, env, model) => startProvider(flags, env, { providers, model }, true);
+    for (const [flags, env] of [
+      [{ model: "m2" }, {}],
+      [{}, { PURE_MODEL: "m2" }],
+    ]) {
+      const { provider, model } = start(flags, env, "local/m");
+      assert.deepEqual([provider, model], ["local", "m2"]);
+      assert.throws(() => start(flags, env, "corp/m"), { message: 'the saved model "corp/m" can\'t be used: CORP_KEY is not set' });
+      assert.throws(() => start(flags, env, "nope/m"), /^Error: the saved model "nope\/m" can't be used: "nope" is no provider that is set up/);
+    }
+    assert.equal(start({}, { PURE_MODEL: "m2" }, "local/m").setting, "model");
+  });
+
+  test("settings of the user's that can't be read name no provider, and nothing is used in its place", async () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const file = userConfigFile(home);
+    const start = (text, flags = {}, env = {}) => {
+      fs.writeFileSync(file, text);
+      return startProvider(flags, { OPENAI_API_KEY: "o", ...env }, loadConfig(home, cwd), true).provider;
+    };
+    const cases = [
+      ['{"provider":"local",}', `${file} can't be used: it is not valid JSON (line 1, column 21)`],
+      ["[]", `${file} can't be used: it should hold a JSON object`],
+      ['{"provider":"my corp"}', `"provider" in ${file} can't be used: a provider's name has letters, digits, _ and - only`],
+      ['{"model":"corp/my model"}', `"model" in ${file} can't be used: a model's name has no spaces`],
+    ];
+    const all = () => {
+      for (const [text, message] of cases) {
+        assert.throws(() => start(text), { message });
+        assert.throws(() => start(text, { model: "m" }), { message });
+        // A flag or a variable that names one decides.
+        const named = [start(text, { provider: "openai" }), start(text, { model: "openai/m" }), start(text, {}, { PURE_PROVIDER: "openai" })];
+        assert.deepEqual(named, ["openai", "openai", "openai"]);
+      }
+    };
+    all();
+    assert.equal(start(cases[0][0], {}, { PURE_MODEL: "openai/m" }), "openai");
+    // Fields that name none are no choice.
+    for (const text of ['{"provider":""}', '{"provider":null}', '{"model":"my model"}', '{"theme":1}']) assert.equal(start(text), "anthropic");
+    // A project's file does not stand in for the user's.
+    fs.mkdirSync(path.join(cwd, ".pure"));
+    fs.writeFileSync(path.join(cwd, ".pure", "config.json"), '{"provider":"openai"}');
+    all();
+
+    const stub = await stubServer(() => ({ status: 500, body: {} }));
+    const env = {
+      PURE_HOME: home,
+      ANTHROPIC_API_KEY: "made-up-a",
+      ANTHROPIC_BASE_URL: stub.url,
+      OPENAI_API_KEY: "made-up-o",
+      OPENAI_BASE_URL: stub.url,
+    };
+    try {
+      for (const [text, message] of cases) {
+        fs.writeFileSync(file, text);
+        const r = await run(["-j", "-C", cwd, "hi"], env);
+        assert.deepEqual([r.code, r.out], [2, ""], text);
+        assert.ok(r.err.includes(`pure: ${message}\n`), r.err);
+        const rpc = await run(["--rpc", "-C", cwd], env);
+        assert.equal(rpc.code, 0, rpc.err);
+        const ready = rpc.events.find((e) => e.type === "ready");
+        assert.deepEqual([ready.needsSetup, ready.problem], [true, message]);
+      }
+      assert.deepEqual(stub.requests, []);
+    } finally {
+      await stub.close();
+    }
+  });
+
   test("a project's provider: said when it decides, and when it can't be used the user's own counts", () => {
     const file = "p/.pure/config.json";
     const start = (theirs, user = {}, env = {}, flags = {}) => {
@@ -241,6 +311,10 @@ describe("custom providers", () => {
     ]);
     assert.deepEqual(start({ model: "local/m" }), ["local", "m", { used: true, says: `${file}: its provider "local" is used; you have saved none` }]);
     assert.equal(start({ provider: "local" }, { provider: "openai" })[2].says, `${file}: its provider "local" comes before yours, "openai"`);
+    assert.equal(
+      start({ provider: "local" }, { model: "openai/x" }, { OPENAI_API_KEY: "o" })[2].says,
+      `${file}: its provider "local" comes before yours, "openai"`,
+    );
     // Nothing to say: it is the user's, or what would be used anyway, or a flag decides.
     assert.equal(start({ provider: "local" }, { provider: "local" })[2], undefined);
     assert.equal(start({ provider: "anthropic" })[2], undefined);

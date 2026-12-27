@@ -1169,7 +1169,7 @@ describe("cli interactive", () => {
 
     await t.type("/model\r");
     await t.type("relay\x1b[B\r"); // same id, different provider, missing key
-    assert.match(await t.screen(), /the relay provider needs RELAY_KEY/);
+    assert.match(await t.screen(), /the relay provider can't be used: RELAY_KEY is not set/);
     assert.equal(session.label, "corp/test-model");
     assert.equal(session.effort, "high");
     assert.deepEqual(ran.at(-1), ["model", "relay/test-model"]);

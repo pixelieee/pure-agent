@@ -34,6 +34,8 @@ import {
   type Usage,
 } from "@pure-agent/core";
 import { replaceFile } from "../common/replace-file.js";
+import { strayPrefix, unusable } from "../config/providers.js";
+import type { ConfigNotes } from "../config/settings.js";
 import type { ModelEntry } from "./model-cache.js";
 import { ModelLists } from "./model-lists.js";
 import { cutNotice, settled } from "./saved-log.js";
@@ -77,6 +79,8 @@ export interface AgentSessionOptions {
   modelCache?: string;
   /** The user's own providers, from their settings. */
   providers?: CustomProviders;
+  /** What the settings files say besides: a provider with a mistake in its entry is none, but its name is known. */
+  notes?: ConfigNotes;
   /** A conversation to continue: its log, and its id and creation time in the store when it came from there. */
   resume?: { log: LogEvent[]; id?: string; created?: number; draw?: boolean };
   /**
@@ -114,6 +118,7 @@ export class AgentSession {
   private readonly sessionOnly = new Set<string>();
   /** The user's own providers; /provider adds to them. */
   providers: CustomProviders;
+  private readonly notes?: ConfigNotes;
   /** A loaded log the front end should draw once (after -c, --resume or /resume). */
   private pendingReplay: LogEvent[] | null = null;
   private readonly lists: ModelLists;
@@ -137,6 +142,7 @@ export class AgentSession {
     if (o.swarm) this.swarmMode = new SwarmMode(o.swarm, (text) => this.notify(text));
     this.worker = o.worker === true;
     this.providers = { ...o.providers };
+    this.notes = o.notes;
     this.providerName = o.provider;
     this.providerWhy = o.providerWhy;
     this.effort = this.sentEffort = o.effort;
@@ -467,7 +473,12 @@ export class AgentSession {
     if (!id) throw new Error("which model? /model <id> or <provider>/<id>");
     const none = this.agent.provider instanceof NoProvider;
     if (none && !given) throw new Error(`no provider is in use: name it too, as in <provider>/${id}`);
+    const has = { env: this.env, providers: this.providers, notes: this.notes };
+    const stray = given ? undefined : strayPrefix(id, name, has);
+    if (stray) throw new Error(stray);
     if (!fresh && !none && name === this.providerName) return this.reconfigure({ model: this.providerName === "anthropic" ? resolveModel(id) : id });
+    const gap = unusable(name, has);
+    if (gap) throw new Error(`the ${name} provider can't be used: ${gap.why}`);
     // createProvider gives undefined for anthropic: build the Agent's default here, or the fork keeps the old provider.
     const provider = createProvider(name, this.env, this.providers) ?? new AnthropicProvider({ compat: this.compat });
     this.providerName = name;
@@ -537,6 +548,7 @@ export class AgentSession {
 
   /** The current provider for a request of another kind: what it learns there about a model does not change the agent's. */
   providerBeside(): Provider {
+    if (this.agent.provider instanceof NoProvider) return this.agent.provider;
     return createProvider(this.providerName, this.env, this.providers) ?? this.agent.provider;
   }
 

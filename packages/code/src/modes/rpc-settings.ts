@@ -2,11 +2,11 @@
 // `save_settings` changes single fields of ~/.pure/config.json. This process keeps what it started with (`set` changes that).
 // Keys and base URLs are no settings here: `setup` takes them, and nothing shows them.
 import path from "node:path";
-import { hasKey, isProvider, resolveModel, type Env } from "@pure-agent/ai";
+import { isProvider, resolveModel, type Env } from "@pure-agent/ai";
 import { findProgram, findShell } from "@pure-agent/core";
 import { loadCredentials } from "../config/credentials.js";
 import { pureHome } from "../config/paths.js";
-import { defaultModel, startProvider } from "../config/providers.js";
+import { defaultModel, startProvider, unusable } from "../config/providers.js";
 import {
   isSetting,
   mergeConfigs,
@@ -22,7 +22,7 @@ import {
 import { REPEAT_GUARD_DEFAULTS } from "../session/repeat-guard.js";
 import { startEffort, startGuard, startModel } from "../session/start.js";
 import { SWARM_DEFAULTS } from "../session/swarm.js";
-import type { ModeContext } from "./context.js";
+import { anthropicReady, type ModeContext } from "./context.js";
 import type { RpcMessage, RpcRequest } from "./rpc-message.js";
 
 /** The settings a client sees and may change: a field of the settings file, or one field inside it. */
@@ -74,7 +74,7 @@ function nextEnv(ctx: ModeContext, home: string, { providers }: PureConfig): Env
 }
 
 /** Whether the next start finds credentials for Anthropic. */
-const anthropicAt = (ctx: ModeContext, env: Env) => ctx.credentials !== null || !!env.ANTHROPIC_API_KEY;
+const anthropicAt = ({ credentials }: ModeContext, env: Env) => anthropicReady({ credentials, env });
 
 /** What `f` throws, for the user; undefined when it does not. */
 function problemOf(f: () => unknown): string | undefined {
@@ -204,6 +204,9 @@ function checkModel(ctx: ModeContext, user: PureConfig, changes: PureConfig): vo
   if ("provider" in changes && changes.provider !== user.provider && !("model" in changes))
     throw new Error('another "provider" needs its "model" too, or null for the provider\'s default');
   const next: PureConfig = { ...user, ...changes };
+  // What could not be read there is replaced.
+  const { unread, ...notes } = user.notes ?? {};
+  if (unread?.setting && unread.setting in changes) next.notes = notes;
   const { provider, model, providers } = next;
   if (provider && !isProvider(provider, providers)) throw new Error(`there is no provider ${provider}: setup adds one`);
   if (provider && !model && !defaultModel(provider, providers)) throw new Error(`${provider} has no default model: "model" needs an id`);
@@ -216,7 +219,7 @@ function checkModel(ctx: ModeContext, user: PureConfig, changes: PureConfig): vo
     at(next, { ...env, PURE_PROVIDER: undefined, PURE_MODEL: undefined }) ??
     (at(mergeConfigs({ user, project }), env) ? undefined : at(mergeConfigs({ user: next, project }), env));
   // Anthropic is told of its key only once it is used, and `openai-compatible` has no setup.
-  const noKey = provider && provider !== "openai-compatible" && !hasKey(provider, env, providers);
+  const noKey = provider && unusable(provider, { env, providers })?.lacks === "key";
   if (problem) throw new Error(`pure would not start with these: ${problem}${noKey ? "; save its key first, with setup" : ""}`);
 }
 

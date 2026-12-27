@@ -77,13 +77,30 @@ describe("--rpc requests", () => {
       [{ model: "a b" }, /no spaces/],
       [{ model: "openai/" }, /^"model" needs an id after "openai\/"$/],
       [{ model: "claude-c", effort: "huge" }, /effort is one of/],
-      [{ model: "openai/gpt-x", effort: "high" }, /OPENAI_API_KEY/],
+      [{ model: "openai/gpt-x", effort: "high" }, /^the openai provider can't be used: OPENAI_API_KEY is not set$/],
     ])
       assert.match((await c.ask({ type: "set", ...msg })).message, why);
     const after = await c.ask({ type: "state" });
     assert.deepEqual([after.model, after.effort], ["claude-b", "medium"], "a refused set changes nothing");
     await c.close();
     assert.equal(fs.existsSync(path.join(home, "config.json")), false);
+  });
+
+  test("set: a model whose prefix is no provider does not go to an official API, nor one of a bad entry to another provider", async () => {
+    const home = tmp();
+    const own = { api: "chat", baseURL: "http://127.0.0.1:1/v1", model: "m" };
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ providers: { local: own, corp: { ...own, api: "odd" } } }));
+    const c = await client(["-C", tmp(), "-m", "claude-a"], { PURE_HOME: home, ANTHROPIC_BASE_URL: "" });
+    const set = async (model) => {
+      const line = await c.ask({ type: "set", model });
+      return line.message ?? `${line.provider}/${line.model}`;
+    };
+    assert.match(await set("gone/m"), /^"gone" is no provider that is set up \(anthropic, openai, openai-compatible, local\)$/);
+    assert.equal(await set("local/m"), "local/m");
+    assert.equal(await set("vendor/m"), "local/vendor/m", "an id with a slash");
+    assert.equal(await set("corp/m"), 'the provider "corp" in config.json can\'t be used: bad value for "api"');
+    assert.equal((await c.ask({ type: "state" })).model, "vendor/m");
+    await c.close();
   });
 
   test("models: what the provider says of each; the state then knows the window", async () => {

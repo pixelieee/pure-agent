@@ -76,9 +76,12 @@ export interface ModeContext {
 
 type Setup = Pick<ModeContext, "session" | "credentials" | "env">;
 
+/** Whether Anthropic can be used: with a key, also one given to this process, or with a token or an `ant` profile. */
+export const anthropicReady = ({ credentials, env }: Pick<ModeContext, "credentials" | "env">): boolean => !!credentials || !!env.ANTHROPIC_API_KEY;
+
 /** No provider is set up: the chosen one can't be used, or none was; then Anthropic is what is left, and it has no credentials either. */
 export const needsSetup = (ctx: Setup): boolean =>
-  providerProblem(ctx.session) !== undefined || (ctx.session.providerName === "anthropic" && !ctx.credentials && !ctx.env.ANTHROPIC_API_KEY);
+  providerProblem(ctx.session) !== undefined || (ctx.session.providerName === "anthropic" && !anthropicReady(ctx));
 
 /** Why no request can go out, for a client; undefined when one can. */
 export function noProvider(ctx: Setup): string | undefined {

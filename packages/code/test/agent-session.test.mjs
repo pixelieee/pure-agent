@@ -191,7 +191,7 @@ describe("AgentSession", () => {
     session.switchModel("local/qwen3");
     assert.equal(session.providerName, "local");
     assert.equal(session.label, "local/qwen3");
-    assert.throws(() => session.switchModel("keyed/x"), /needs NOT_SET_KEY/);
+    assert.throws(() => session.switchModel("keyed/x"), /keyed provider can.t be used: NOT_SET_KEY is not set/);
   });
 
   test("a session learns the model's window by itself, so that it compacts in every mode", async () => {
@@ -515,7 +515,7 @@ describe("AgentSession", () => {
     assert.equal(last.effort, "low");
     assert.equal(last.messages.length, 3); // one, ok m1, two
     assert.throws(() => session.switchModel("openai/"), /which model\?/);
-    assert.throws(() => session.switchModel("openai-compatible/x"), /needs OPENAI_BASE_URL/);
+    assert.throws(() => session.switchModel("openai-compatible/x"), /can.t be used: OPENAI_BASE_URL is not set/);
     assert.equal(session.providerName, "openai");
   });
 

@@ -44,7 +44,7 @@ import { startEffort, startGuard, startModel, startOrAsk } from "./session/start
 import { NoProvider } from "./session/no-provider.js";
 import { Approvals, isBash } from "./modes/approvals.js";
 import { reportFailures } from "./modes/mcp-failures.js";
-import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
+import { anthropicReady, readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
 import { printPortrait } from "./modes/interactive/banner.js";
 import { runInteractive } from "./modes/interactive/index.js";
 import { askOnLine, askQuestionsOnLine, LineInput } from "./modes/interactive/lines.js";
@@ -299,7 +299,7 @@ const agents = new AgentSet(
     const { agents, diagnostics } = withSettings([...BUILTIN_AGENTS, ...files.agents], agentSettings);
     return { agents, diagnostics: [...problems, ...files.diagnostics, ...diagnostics] };
   },
-  (def) => agentModel(def, session, { anthropic: () => credentials !== null || !!env.ANTHROPIC_API_KEY, compaction: config.compaction }),
+  (def) => agentModel(def, session, { anthropic: () => anthropicReady(context ?? { credentials, env }), compaction: config.compaction }),
 );
 // Without the agent tool nothing here needs the files; a client that asks for the agents gets them all the same.
 agentFiles = true;
@@ -439,6 +439,7 @@ try {
     store,
     modelCache: path.join(pureHome(), "models.json"),
     providers: config.providers,
+    notes: config.notes,
     file: opt.session,
     ...(opt.worker ? { worker: true } : { swarm: makeSwarm }),
     // --no-session with -c or --resume: continue that conversation without saving over it.

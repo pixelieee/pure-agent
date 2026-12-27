@@ -63,6 +63,8 @@ export interface PureConfig {
 export interface ConfigNotes {
   /** The user's own providers that can't be used, and why. */
   badProviders?: Record<string, string>;
+  /** The user's file may name a provider, but which one can't be told: what is wrong, and in which field when it is one. */
+  unread?: { setting?: "provider" | "model"; what: string; why: string };
   /** The project's settings file when it has a `provider` or a `model`, which of them, and what the user has saved instead. */
   project?: { file: string; provider: boolean; model: boolean; user: Pick<PureConfig, "provider" | "model"> };
 }
@@ -167,28 +169,30 @@ export function thinkingView(v: string | undefined): PureConfig["thinking"] {
 export const userConfigFile = (home: string) => path.join(home, "config.json");
 export const projectConfigFile = (cwd: string) => path.join(cwd, ".pure", "config.json");
 
-/** The object in a settings file, empty when there is no file. Undefined, and why through `warn`, when it can't be used. */
-function objectIn(file: string, warn: (msg: string) => void): Record<string, unknown> | undefined {
+/** The object in a settings file, empty when there is no file; or what is wrong with the file. */
+function objectIn(file: string): { raw: Record<string, unknown> } | { raw?: undefined; problem: string } {
   let text: string;
   try {
     text = readText(file);
   } catch (err) {
     const { code } = err as NodeJS.ErrnoException;
-    if (code === "ENOENT") return {};
-    return void warn(`${file} cannot be read (${code}); it is ignored`);
+    return code === "ENOENT" ? { raw: {} } : { problem: `cannot be read (${code})` };
   }
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
-    return void warn(`${file} is ${jsonProblem(text)}; it is ignored`);
+    return { problem: `is ${jsonProblem(text)}` };
   }
-  return isObject(raw) ? raw : void warn(`${file} should hold a JSON object; it is ignored`);
+  return isObject(raw) ? { raw } : { problem: "should hold a JSON object" };
 }
 
 /** One file's settings; unknown or malformed fields are left out and reported through `warn`. */
 export function readConfig(file: string, warn: (msg: string) => void = () => {}): PureConfig {
-  return usable(objectIn(file, warn) ?? {}, (msg) => warn(`${file}: ${msg}, ignored`));
+  const got = objectIn(file);
+  if (got.raw) return usable(got.raw, (msg) => warn(`${file}: ${msg}, ignored`), file);
+  warn(`${file} ${got.problem}; it is ignored`);
+  return { notes: { unread: { what: file, why: `it ${got.problem}` } } };
 }
 
 /**
@@ -197,14 +201,28 @@ export function readConfig(file: string, warn: (msg: string) => void = () => {})
  */
 export function readAgentSettings(home: string, was: PureConfig["agents"], warn: (msg: string) => void): PureConfig["agents"] {
   const file = userConfigFile(home);
-  const raw = objectIn(file, warn);
-  if (!raw) return was;
+  const got = objectIn(file);
+  if (!got.raw) {
+    warn(`${file} ${got.problem}; it is ignored`);
+    return was;
+  }
+  const { raw } = got;
   return raw.agents === undefined ? undefined : usable({ agents: raw.agents }, (msg) => warn(`${file}: ${msg}, ignored`)).agents;
 }
 
-/** The settings in a file's object; unknown or malformed fields are left out and reported through `warn`. */
-export function usable(raw: Record<string, unknown>, warn: (msg: string) => void = () => {}): PureConfig {
+/** What a file says of the provider when that can't be used as it is written; a field that is empty names none. */
+function unreadIn({ provider, model }: Record<string, unknown>, file: string): ConfigNotes["unread"] {
+  if (FIELDS.provider(provider)) return undefined;
+  if (provider !== undefined && provider !== null && provider !== "")
+    return { setting: "provider", what: `"provider" in ${file}`, why: "a provider's name has letters, digits, _ and - only" };
+  if (typeof model !== "string" || !model.includes("/") || FIELDS.model(model)) return undefined;
+  return { setting: "model", what: `"model" in ${file}`, why: "a model's name has no spaces" };
+}
+
+/** The settings in the object of `file`; unknown or malformed fields are left out and reported through `warn`. */
+export function usable(raw: Record<string, unknown>, warn: (msg: string) => void = () => {}, file = "config.json"): PureConfig {
   const out: Record<string, unknown> = {};
+  const notes: ConfigNotes = {};
   for (const [k, given] of Object.entries(raw)) {
     let v = given;
     if (k === "providers" && isObject(v)) {
@@ -212,7 +230,7 @@ export function usable(raw: Record<string, unknown>, warn: (msg: string) => void
       const bad = new Map(Object.entries(v).map(([name, p]) => [name, providerProblem(name, p)]));
       for (const [name, problem] of bad) if (problem) warn(`providers.${name}: ${problem}`);
       const badProviders = Object.fromEntries([...bad].flatMap(([name, problem]) => (problem ? [[name, problem]] : [])));
-      if (Object.keys(badProviders).length) out.notes = { badProviders };
+      if (Object.keys(badProviders).length) notes.badProviders = badProviders;
       v = Object.fromEntries(Object.entries(v).filter(([name]) => !bad.get(name)));
     }
     const ok = Object.hasOwn(FIELDS, k) ? FIELDS[k as SettingName] : undefined;
@@ -224,6 +242,9 @@ export function usable(raw: Record<string, unknown>, warn: (msg: string) => void
       out[k] = Object.fromEntries(Object.entries(v).filter(([name]) => !bad.includes(name)));
     } else warn(ok ? `bad value for "${k}"` : `unknown setting "${k}"`);
   }
+  const unread = unreadIn(raw, file);
+  if (unread) notes.unread = unread;
+  if (Object.keys(notes).length) out.notes = notes;
   return out as PureConfig;
 }
 
