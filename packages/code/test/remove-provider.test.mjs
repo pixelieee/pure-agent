@@ -10,14 +10,14 @@ const KEY = "typed-secret-0123456789";
 const URL_X = "https://x.example/v1";
 const own = (more = {}) => ({ api: "chat", baseURL: URL_X, keyEnv: "X_API_KEY", model: "m1", ...more });
 
-/** pure --rpc on a machine without credentials but those in these files and in `env`. */
-async function start({ config, credentials, env = {} }) {
+/** pure --rpc on a machine without credentials but those in these files and in `env`; `args`: more of the command line. */
+async function start({ config, credentials, env = {}, args = [] }) {
   const home = tmp();
   const put = (name, value) => value && fs.writeFileSync(path.join(home, name), JSON.stringify(value));
   put("config.json", config);
   put("credentials.json", credentials);
   const none = { ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_BASE_URL: "", ANTHROPIC_CONFIG_DIR: home, ANTHROPIC_PROFILE: "" };
-  const c = await client(["-C", tmp()], { PURE_HOME: home, ...none, ...env });
+  const c = await client(["-C", tmp(), ...args], { PURE_HOME: home, ...none, ...env });
   const read = (name) => (fs.existsSync(path.join(home, name)) ? JSON.parse(fs.readFileSync(path.join(home, name), "utf8")) : undefined);
   const remove = (name) => c.ask({ type: "remove_provider", name });
   const inUse = ({ state }) => [state.provider, state.model];
@@ -227,8 +227,13 @@ describe("--rpc: removing a provider", () => {
 
   test("a next provider that has no address is not switched to", async () => {
     const env = { OPENAI_API_KEY: "from-the-shell", OPENAI_BASE_URL: "", PURE_PROVIDER: "openai-compatible", PURE_MODEL: "m7" };
-    const { c, read, remove, inUse } = await start({ config: { providers: { x: own() } }, credentials: { X_API_KEY: KEY }, env });
-    await c.ask({ type: "setup", provider: "x", model: "m1", save: false });
+    const { c, read, remove, inUse } = await start({
+      config: { providers: { x: own() } },
+      credentials: { X_API_KEY: KEY },
+      env,
+      args: ["-m", "x/m1"],
+    });
+    assert.equal(c.ready.provider, "x");
     const reply = await remove("x");
     assert.deepEqual([reply.type, inUse(reply)], ["provider_removed", [null, null]], reply.message);
     await c.close();
