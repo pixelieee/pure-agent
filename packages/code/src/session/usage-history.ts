@@ -1,11 +1,9 @@
 // What the saved conversations of all projects used: tokens by day and model, and the conversations that used most. The
 // logs are read from disk line by line, and only the lines that hold tokens; no conversation is opened.
 import { createHash } from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import { addUsage, emptyUsage, usageOf, type LogEvent, type Usage } from "@pure-agent/core";
 import { linesThatStart } from "../common/log-lines.js";
-import { savedIn, type SessionMeta } from "./store.js";
+import { type About, aboutOf, conversationsSince, type ConversationFiles, logsOf } from "./conversation-files.js";
 
 /** Tokens as a client gets them: `input` has those read from and written to the prompt cache in it. */
 interface Tokens {
@@ -25,7 +23,10 @@ export interface DayUsage extends Tokens {
   turns: number;
 }
 
-/** What one conversation used, its workers and sub-agents included. */
+/**
+ * What one conversation used, its workers and sub-agents included. What has no time counts only when the conversation
+ * began in the time asked for: else it may be from before.
+ */
 export interface TaskUsage extends Tokens {
   id: string;
   cwd: string;
@@ -39,11 +40,11 @@ export interface UsageHistory {
   tasks: TaskUsage[];
   /** There are more conversations than `tasks` has. */
   more: boolean;
-  /** Conversations left out: past the limits, the oldest of them, or not readable. */
+  /** Conversations left out: past the limits, or not readable. */
   cut: number;
 }
 
-/** What may be read for one answer. */
+/** What may be read for one answer, and how long it may take, the search for the files included. */
 export interface HistoryLimits {
   bytes: number;
   ms: number;
@@ -51,11 +52,14 @@ export interface HistoryLimits {
 
 const LIMITS: HistoryLimits = { bytes: 1024 ** 3, ms: 5_000 };
 const MAX_TASKS = 20;
+/** Past this many entries in `days`, what is left of a day stands in one without a provider and a model. */
+const MAX_ROWS = 5_000;
+/** Characters of a provider's or a model's name. */
+const MAX_NAME = 200;
+/** So many conversations are read together. */
+const TOGETHER = 8;
 /** How the lines begin that hold tokens: toJSONL() writes an event's type first. */
 const WITH_TOKENS = ["model_response", "compaction", "done"].map((type) => `{"type":"${type}"`);
-
-/** The limits are reached, or nobody waits for the answer. */
-class Enough extends Error {}
 
 /** Tokens that a line of a log records. */
 interface Spent {
@@ -66,21 +70,27 @@ interface Spent {
   time?: number;
 }
 
-/** The same with what a damaged or foreign file may hold taken out. */
-function checked({ usage, turns, provider, model, time }: Spent): Spent | undefined {
-  if (!Object.values(usage).every((n) => Number.isFinite(n) && n >= 0)) return undefined;
-  const text = (v: unknown) => (typeof v === "string" ? v : undefined);
-  return { usage, turns, provider: text(provider), model: text(model), time: Number.isFinite(time) ? time : undefined };
+/** The entry with what a damaged or foreign file may hold taken out; nothing when its four numbers are no token counts. */
+function checked(usage: Partial<Usage> | undefined, turns: number, from: { provider?: unknown; model?: unknown; time?: unknown }): Spent[] {
+  const { inputTokens = -1, outputTokens = -1, cacheReadTokens = -1, cacheWriteTokens = -1 } = usage ?? {};
+  const counts = { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens };
+  if (!Object.values(counts).every((n) => Number.isSafeInteger(n) && n >= 0)) return [];
+  const name = (v: unknown) => (typeof v === "string" ? v.slice(0, MAX_NAME) : undefined);
+  const time = typeof from.time === "number" && Number.isFinite(new Date(from.time).getTime()) ? from.time : undefined;
+  return [{ usage: counts, turns, provider: name(from.provider), model: name(from.model), time }];
 }
 
-/** What an event records. A sub-agent stands in its caller's `done`; a worker, whose path has no number, has its own log. */
-function spentIn(e: LogEvent): Spent[] {
-  if (e.type === "model_response") return [{ usage: usageOf(e.message), turns: 1, provider: e.provider, model: e.message.model, time: e.time }];
-  if (e.type === "compaction") return e.usage ? [{ usage: e.usage, turns: 0, provider: e.provider, model: e.model, time: e.time }] : [];
-  if (e.type !== "done") return [];
-  return (e.children ?? [])
-    .filter((c) => /#\d+$/.test(c.path))
-    .map(({ usage, provider, model, time }) => ({ usage, turns: 0, provider, model, time }));
+/** What a line records. A sub-agent stands in its caller's `done`; a worker, whose path has no number, has its own log. */
+function spentIn(line: string): Spent[] {
+  try {
+    const e = JSON.parse(line) as LogEvent;
+    if (e.type === "model_response") return checked(usageOf(e.message), 1, { ...e, model: e.message.model });
+    if (e.type === "compaction") return checked(e.usage, 0, e);
+    if (e.type !== "done" || !Array.isArray(e.children)) return [];
+    return e.children.flatMap((c) => (/#\d+$/.test(c?.path) ? checked(c.usage, 0, c) : []));
+  } catch {
+    return []; // cut while it was written, or no such event
+  }
 }
 
 const dayOf = (time: number): string => {
@@ -96,94 +106,121 @@ const tokens = (u: Usage): Tokens => ({
   cacheWrite: u.cacheWriteTokens,
 });
 
-/** The log of a conversation, and those of its workers. */
-async function logsOf(dir: string, id: string): Promise<string[]> {
-  const swarm = path.join(dir, `${id}.swarm`);
-  const workers = await fs.promises.readdir(swarm).catch(() => []);
-  return [path.join(dir, `${id}.jsonl`), ...workers.filter((f) => f.endsWith(".jsonl")).map((f) => path.join(swarm, f))];
+/** A conversation with the lines of its logs that hold tokens. */
+interface Read {
+  files: ConversationFiles;
+  about: About;
+  /** Each line by a hash of it. */
+  lines: { hash: string; spent: Spent[] }[];
+}
+
+async function read(files: ConversationFiles, logs: readonly string[], signal: AbortSignal): Promise<Read> {
+  const about = await aboutOf(files, signal);
+  const lines: Read["lines"] = [];
+  for (const log of logs)
+    for await (const line of linesThatStart(log, WITH_TOKENS, signal))
+      lines.push({ hash: createHash("sha256").update(line).digest("base64"), spent: spentIn(line) });
+  return { files, about, lines };
+}
+
+/** What one model used on one day, as far as it was added up. */
+interface Row {
+  origin: Pick<DayUsage, "day" | "provider" | "model">;
+  usage: Usage;
+  turns: number;
+}
+
+/** Adds up conversations, the latest first. */
+class Totals {
+  /** The lines counted so far. One that stands in two conversations is a copy: the second went on from the first. */
+  private readonly counted = new Set<string>();
+  private readonly rows = new Map<string, Row>();
+  private readonly tasks: (TaskUsage & { all: number })[] = [];
+
+  /** What was used from `since` on, up to `end`: a later time is a wrong one, and counts as none. */
+  constructor(
+    private readonly since: number,
+    private readonly end: number,
+  ) {}
+
+  add({ files, about, lines }: Read): void {
+    const { created } = about;
+    const began = created !== undefined && created >= this.since;
+    const only = created !== undefined && dayOf(created) === dayOf(files.updated) ? dayOf(created) : undefined;
+    const total = emptyUsage();
+    const fresh = lines.filter(({ hash }) => !this.counted.has(hash));
+    for (const { usage, turns, provider, model, time } of fresh.flatMap((l) => l.spent)) {
+      const known = time !== undefined && time < this.end;
+      if (known && time < this.since) continue;
+      const row = this.row(known ? dayOf(time) : only, provider, model);
+      addUsage(usage, row.usage);
+      row.turns += turns;
+      if (known || began) addUsage(usage, total);
+    }
+    for (const { hash } of fresh) this.counted.add(hash);
+    const t = tokens(total);
+    if (t.input + t.output) this.tasks.push({ id: files.id, cwd: about.cwd, title: about.title, ...t, all: t.input + t.output });
+  }
+
+  private row(day?: string, provider?: string, model?: string): Row {
+    const key = JSON.stringify([day, provider, model]);
+    const there = this.rows.get(key);
+    if (there) return there;
+    if (this.rows.size >= MAX_ROWS && (provider ?? model) !== undefined) return this.row(day);
+    const row: Row = { origin: { day, provider, model }, usage: emptyUsage(), turns: 0 };
+    this.rows.set(key, row);
+    return row;
+  }
+
+  result(): Omit<UsageHistory, "cut"> {
+    this.tasks.sort((a, b) => b.all - a.all);
+    return {
+      days: [...this.rows.values()]
+        .map(({ origin, usage, turns }) => ({ ...origin, ...tokens(usage), turns }))
+        .sort((a, b) => (b.day ?? "").localeCompare(a.day ?? "") || b.input + b.output - a.input - a.output),
+      tasks: this.tasks.slice(0, MAX_TASKS).map(({ all: _, ...task }) => task),
+      more: this.tasks.length > MAX_TASKS,
+    };
+  }
 }
 
 /**
- * What was used since the start of the day `days - 1` days ago. The newest conversations are read first, until the limits
- * are reached. Lines from before pure logged their time count for the day of their conversation if it began and ended on
- * one, and else without a day, if it was last saved in that time.
+ * What was used since the start of the day `days - 1` days ago. The latest conversations are read first, until the time is
+ * over or `gone` is aborted; one with more bytes than are left is passed over. Lines from before pure logged their time
+ * count for the day of their conversation if it began and ended on one, and else without a day.
  */
-export async function usageHistory(home: string, days: number, signal: AbortSignal, limits = LIMITS): Promise<UsageHistory> {
-  const since = new Date();
-  since.setHours(0, 0, 0, 0);
-  since.setDate(since.getDate() - (days - 1));
-  const root = path.join(home, "sessions");
-  const projects = await fs.promises.readdir(root).catch(() => []);
-  const saved = projects
-    .flatMap((p) => savedIn(path.join(root, p)).map((meta) => ({ dir: path.join(root, p), meta })))
-    .filter(({ meta }) => meta.updated >= since.getTime())
-    .sort((a, b) => b.meta.updated - a.meta.updated);
-
-  const until = Date.now() + limits.ms;
-  let bytes = limits.bytes;
-  const onBytes = (n: number) => {
-    bytes -= n;
-    if (bytes < 0 || Date.now() >= until || signal.aborted) throw new Enough();
-  };
-  /** The lines counted so far. One that stands in two conversations is a copy: the second went on from the first. */
-  const counted = new Set<string>();
-  const rows = new Map<string, { origin: Pick<DayUsage, "day" | "provider" | "model">; usage: Usage; turns: number }>();
-  const tasks: (TaskUsage & { all: number })[] = [];
-  let cut = 0;
-
-  const read = async (dir: string, meta: SessionMeta) => {
-    const mine = new Set<string>();
-    const spent: Spent[] = [];
-    for (const file of await logsOf(dir, meta.id))
-      for await (const line of linesThatStart(file, WITH_TOKENS, onBytes)) {
-        const key = createHash("sha256").update(line).digest("base64");
-        if (counted.has(key)) continue;
-        mine.add(key);
-        try {
-          spent.push(...spentIn(JSON.parse(line) as LogEvent).flatMap((s) => checked(s) ?? []));
-        } catch {
-          // A line that was cut while it was written.
-        }
-      }
-    return { mine, spent };
-  };
-
-  for (const [i, { dir, meta }] of saved.entries()) {
-    let found: Awaited<ReturnType<typeof read>>;
-    try {
-      found = await read(dir, meta);
-    } catch (err) {
-      if (err instanceof Enough) {
-        cut += saved.length - i;
+export async function usageHistory(home: string, days: number, gone: AbortSignal, limits = LIMITS): Promise<UsageHistory> {
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(new Error("the time for reading is over")), limits.ms);
+  const signal = AbortSignal.any([gone, late.signal]);
+  const now = new Date();
+  const midnight = (after: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + after).getTime();
+  const since = midnight(1 - days);
+  const totals = new Totals(since, midnight(1));
+  try {
+    const { found, unread } = await conversationsSince(home, since, signal);
+    let cut = unread;
+    let bytes = limits.bytes;
+    for (let i = 0; i < found.length; i += TOGETHER) {
+      if (signal.aborted) {
+        cut += found.length - i;
         break;
       }
-      cut++;
-      continue;
+      const some = found.slice(i, i + TOGETHER);
+      const logs = await Promise.allSettled(some.map((c) => logsOf(c, signal)));
+      const reads = some.map((c, n) => {
+        const log = logs[n]!;
+        if (log.status === "rejected" || log.value.bytes > bytes) return undefined;
+        bytes -= log.value.bytes;
+        return read(c, log.value.files, signal);
+      });
+      for (const r of await Promise.allSettled(reads)) {
+        if (r.status === "fulfilled" && r.value) totals.add(r.value);
+        else cut++;
+      }
     }
-    for (const key of found.mine) counted.add(key);
-    const [first, last] = [dayOf(meta.created), dayOf(meta.updated)];
-    const total = emptyUsage();
-    for (const { usage, turns, provider, model, time } of found.spent) {
-      if (time !== undefined && time < since.getTime()) continue;
-      const day = time !== undefined ? dayOf(time) : first === last ? first : undefined;
-      const key = JSON.stringify([day, provider, model]);
-      const row = rows.get(key) ?? { origin: { day, provider, model }, usage: emptyUsage(), turns: 0 };
-      rows.set(key, row);
-      addUsage(usage, row.usage);
-      row.turns += turns;
-      addUsage(usage, total);
-    }
-    const t = tokens(total);
-    if (t.input + t.output) tasks.push({ id: meta.id, cwd: meta.cwd, title: meta.title, ...t, all: t.input + t.output });
+    return { ...totals.result(), cut };
+  } finally {
+    clearTimeout(timer);
   }
-
-  tasks.sort((a, b) => b.all - a.all);
-  return {
-    days: [...rows.values()]
-      .map(({ origin, usage, turns }) => ({ ...origin, ...tokens(usage), turns }))
-      .sort((a, b) => (b.day ?? "").localeCompare(a.day ?? "") || b.input + b.output - a.input - a.output),
-    tasks: tasks.slice(0, MAX_TASKS).map(({ all: _, ...task }) => task),
-    more: tasks.length > MAX_TASKS,
-    cut,
-  };
 }

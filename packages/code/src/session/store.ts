@@ -42,7 +42,7 @@ export function projectDir(home: string, cwd: string): string {
 export const newId = (): string => randomBytes(4).toString("hex");
 
 /** What a sidecar's name ends with, after the session's id. */
-const META = ".meta.json";
+export const META = ".meta.json";
 
 /** A text as a session's title: on one line, at most 200 characters. */
 export const sessionTitle = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, 200);
@@ -66,37 +66,6 @@ interface Fingerprint {
 }
 
 const fingerprint = (bytes: Buffer): Fingerprint => ({ size: bytes.length, hash: createHash("sha256").update(bytes).digest("hex") });
-
-/** The sidecar of a session in a project's folder, if it has been saved. */
-function metaIn(dir: string, id: string): SessionMeta | undefined {
-  try {
-    const meta = JSON.parse(fs.readFileSync(path.join(dir, `${id}${META}`), "utf8")) as SessionMeta;
-    return meta.id === id ? meta : undefined; // the file's name says whose it is
-  } catch {
-    return undefined;
-  }
-}
-
-/** The sessions saved in one project's folder, newest first. */
-export function savedIn(dir: string): SessionMeta[] {
-  let names: string[];
-  try {
-    names = fs.readdirSync(dir).filter((n) => n.endsWith(META));
-  } catch {
-    return [];
-  }
-  const out: SessionMeta[] = [];
-  for (const n of names) {
-    const m = metaIn(dir, n.slice(0, -META.length));
-    try {
-      // During a task only the log is written: its time says when the session was last saved.
-      if (m) out.push({ ...m, updated: Math.max(m.updated, Math.round(fs.statSync(path.join(dir, `${m.id}.jsonl`)).mtimeMs)) });
-    } catch {
-      // No log. A damaged sidecar hides the session from the list as well; its log stays on disk.
-    }
-  }
-  return out.sort((a, b) => b.updated - a.updated);
-}
 
 export class SessionStore {
   readonly dir: string;
@@ -184,7 +153,12 @@ export class SessionStore {
 
   /** A session's sidecar, if it has been saved. */
   meta(id: string): SessionMeta | undefined {
-    return metaIn(this.dir, id);
+    try {
+      const meta = JSON.parse(fs.readFileSync(path.join(this.dir, `${id}${META}`), "utf8")) as SessionMeta;
+      return meta.id === id ? meta : undefined; // the file's name says whose it is
+    } catch {
+      return undefined;
+    }
   }
 
   /** Give a saved session a name, shown in place of its first prompt. False when it has not been saved yet. */
@@ -197,7 +171,23 @@ export class SessionStore {
 
   /** This project's sessions, newest first. */
   list(): SessionMeta[] {
-    return savedIn(this.dir);
+    let names: string[];
+    try {
+      names = fs.readdirSync(this.dir).filter((n) => n.endsWith(META));
+    } catch {
+      return [];
+    }
+    const out: SessionMeta[] = [];
+    for (const n of names) {
+      const m = this.meta(n.slice(0, -META.length));
+      try {
+        // During a task only the log is written: its time says when the session was last saved.
+        if (m) out.push({ ...m, updated: Math.max(m.updated, Math.round(fs.statSync(this.file(m.id)).mtimeMs)) });
+      } catch {
+        // No log. A damaged sidecar hides the session from the list as well; its log stays on disk.
+      }
+    }
+    return out.sort((a, b) => b.updated - a.updated);
   }
 
   /** A session by id, unique id prefix, or 1-based place in `list()`. */
