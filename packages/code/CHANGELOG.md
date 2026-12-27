@@ -195,6 +195,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Run inside an Electron app, pure keeps that app's `ELECTRON_RUN_AS_NODE` to itself: a command, a hook or an MCP server can
+  start another Electron program again.
 - Asked for a swarm while swarm mode is off, the model uses its own sub-agents and says how to turn the mode on, and does not
   look for another program's.
 - The title of a swarm's worker is in the user's language.
