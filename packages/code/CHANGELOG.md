@@ -189,6 +189,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - When a conversation with a swarm goes on in a later session, the lead is told that its workers no longer run, how far each
   came, and the last message of one whose report was lost, as when pure was killed. Before, it took them for running. Its
   workers are the ones that this conversation started.
+- A swarm's worker does not start when the folder of the workers, or a file of that worker, is a link.
+- The list of saved sessions leaves out one whose summary has another id than its file's name.
 - When a swarm's worker fails or is stopped, the lead is told which files it had changed, which of its `write` and
   `edit` calls still ran, and what it said last. Before, a failed one left only its error.
 - Two workers of a swarm that edit one file at the same time no longer lose a change.

@@ -95,7 +95,7 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
   conversation in `<session>.swarm/` beside the session's log. In a later session on the same conversation
   (`pure -c --swarm`), the lead is told how far each came and can still write to them (with `--session <file>`, those whose start is in that file); without `--swarm` it is told that swarm mode is off. With
   `--no-session`, or `--rpc` without `--save`, the workers' conversations are in a temporary folder, removed at the end;
-  when pure is killed, the folder stays.
+  when pure is killed, the folder stays. A worker does not start when that folder, or a file of the worker in it, is a link.
 - **Results come to the lead.** A worker's last message reaches it as a notice. For one that failed, was stopped or came to
   a limit, the notice names the files it had changed as well. The lead's task stays open while a
   worker is busy. A message you send while the lead only waits reaches it at once.
