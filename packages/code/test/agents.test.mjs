@@ -263,6 +263,21 @@ describe("the agent tool", () => {
     assert.deepEqual(started, ["I am scout", "I am new", "I am other"]);
   });
 
+  test("while swarm mode is off the model knows that there is one, and who turns it on", () => {
+    const agents = new AgentSet(
+      () => ({ agents: [{ name: "scout", description: "d", tools: ["read"], source: "user" }], diagnostics: [] }),
+      () => undefined,
+    );
+    const { description } = agentTool(
+      agents,
+      () => undefined,
+      () => "base",
+    );
+    assert.match(description, /swarm.*is off.*only the user.*\/swarm <task>/s);
+    // The list of the agents stays last.
+    assert.match(description, /\nAgents:\n- scout: d$/);
+  });
+
   test("an agent whose effort changes during a task goes on counting its runs", async () => {
     const def = { name: "scout", description: "d", tools: ["read"], source: "user" };
     let runs = 0;
