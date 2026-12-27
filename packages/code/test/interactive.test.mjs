@@ -9,6 +9,8 @@ import { createProvider, resolveModel } from "@pure-agent/ai";
 import xterm from "@xterm/headless";
 import { stubServer } from "../../../test/helpers.mjs";
 import { runCommand } from "../dist/commands/index.js";
+import { suggested } from "../dist/commands/memory.js";
+import { Memory } from "../dist/config/memory-set.js";
 import { credentialsFile } from "../dist/config/credentials.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 import { Interactive } from "../dist/modes/interactive/app.js";
@@ -160,6 +162,26 @@ describe("cli interactive", () => {
       if (!/[\u1100 字]/.test(filler)) assert.match(screen, /\\u/, "a character that shows nothing is written out");
       t.ui.exit();
     }
+  });
+
+  test("what the model suggests to remember is shown as it is made, and /memory accept saves it while the task runs", async () => {
+    const memory = new Memory(mkdtempSync(join(tmpdir(), "pure-mem-")), mkdtempSync(join(tmpdir(), "pure-mem-")));
+    const t = setup({ cols: 80, rows: 60, hostOver: { command: (name, arg, out) => runCommand({ memory }, out, name, arg) } });
+    await t.type("the pond is port 4177\r");
+    const text = "The test server is called the pond and runs on port 4177.";
+    t.runs[0].push({ type: "tool_call", id: "m1", name: "remember", input: { text } });
+    t.ui.notice(suggested(memory.suggest({ level: "project", text, time: Date.now(), session: "3fa91c07", outside: ["example.com"] })));
+    t.runs[0].push({ type: "tool_result", id: "m1", name: "remember", output: "Suggested, not saved: …", isError: false });
+    const flat = (s) => s.replace(/\s+/g, " ");
+    assert.match(
+      flat(await t.screen()),
+      /Remember for this project\? "The test .*4177\." \(after reading example\.com\) · \/memory accept 1 · \/memory drop 1 ● Suggest to remember/,
+    );
+    await t.type("/memory\r");
+    assert.match(flat(await t.screen()), /suggested, not saved 1 The test server .* session 3fa91c07 · after reading example\.com/);
+    await t.type("/memory accept 1\r");
+    assert.match(flat(await t.screen()), /remembered for this project: - \d{4}-\d\d-\d\d: The test server/);
+    assert.match(memory.read()[1].text, /4177\.\n$/);
   });
 
   test("a prompt starts a task; the dock and status line are drawn", async () => {

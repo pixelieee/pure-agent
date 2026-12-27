@@ -2,7 +2,7 @@
 // here. A line that can't be saved as it should be is not saved at all, and the error says why.
 import fs from "node:fs";
 import path from "node:path";
-import { changeFile } from "../common/change-file.js";
+import { changeFile, textOf } from "../common/change-file.js";
 import { inside } from "../common/repo-root.js";
 import { hasSecret } from "../common/secret-text.js";
 import { MEMORY_LIMIT, type MemoryFile, readMemory } from "./memory.js";
@@ -34,8 +34,13 @@ export function memoryText(text: string): string {
 const day = (d: Date) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
 const textIn = (line: string) => line.replace(/^\s*(?:[-*]\s+)?(?:\d{4}-\d\d-\d\d:\s*)?/, "").trimEnd();
 
+const says = (all: string, kept: string) => all.split(/\r?\n/).some((l) => textIn(l) === kept);
+
+/** Whether a line of the file has this text, whatever its date. */
+export const saidIn = (file: string, kept: string): boolean => says(textOf(file) ?? "", kept);
+
 /** The file of a level, when it can be written. Throws for the user when it can't. */
-function fileOf(home: string, cwd: string, level: MemoryFile["level"]): string {
+export function writableFile(home: string, cwd: string, level: MemoryFile["level"]): string {
   const f = readMemory(home, cwd).find((f) => f.level === level)!;
   if (f.problem && f.given === f.text) throw new Error(`not saved: ${f.path} ${f.problem}`);
   const dir = path.dirname(f.path);
@@ -48,9 +53,9 @@ function fileOf(home: string, cwd: string, level: MemoryFile["level"]): string {
 export function addToMemory(home: string, cwd: string, level: MemoryFile["level"], text: string, now = new Date()): MemoryLine {
   const kept = memoryText(text);
   const line = `- ${day(now)}: ${kept}`;
-  const file = fileOf(home, cwd, level);
+  const file = writableFile(home, cwd, level);
   changeFile(file, (was = "") => {
-    if (was.split(/\r?\n/).some((l) => textIn(l) === kept)) throw new Error(`nothing to save: ${file} says that already`);
+    if (says(was, kept)) throw new Error(`nothing to save: ${file} says that already`);
     const end = was.includes("\r\n") ? "\r\n" : "\n";
     const next = `${was}${!was || was.endsWith("\n") ? "" : end}${line}${end}`;
     const [has, over] = [Buffer.byteLength(was), Buffer.byteLength(next) - MEMORY_LIMIT];
@@ -65,7 +70,7 @@ export function addToMemory(home: string, cwd: string, level: MemoryFile["level"
 
 /** Take a line out of a file: the last one that is `line` to the letter. Throws when there is none. */
 export function removeFromMemory(home: string, cwd: string, { level, line }: MemoryLine): void {
-  const file = fileOf(home, cwd, level);
+  const file = writableFile(home, cwd, level);
   changeFile(file, (was = "") => {
     const lines = was.split(/(?<=\n)/);
     const at = lines.map((l) => l.replace(/\r?\n$/, "")).lastIndexOf(line);

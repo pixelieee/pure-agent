@@ -1,5 +1,7 @@
-// The memory of where pure runs, for the commands and --rpc: reading it, adding a line, and taking the last one back.
+// The memory of where pure runs, for the commands, --rpc and the remember tool: reading it, adding a line, taking the last one
+// back, and what the model suggests.
 import { type MemoryFile, readMemory } from "./memory.js";
+import { addSuggestion, dropSuggestion, readSuggestions, type Suggestion, suggestion } from "./memory-suggestions.js";
 import { addToMemory, type MemoryLine, removeFromMemory } from "./memory-write.js";
 
 export class Memory {
@@ -20,6 +22,22 @@ export class Memory {
     this.last = addToMemory(this.home, this.cwd, level, text);
     return this.last;
   }
+
+  /** What the model suggested, and waits. */
+  suggestions = (): Suggestion[] => readSuggestions(this.home, this.cwd);
+
+  /** Put a suggestion of the model's in the list; nothing goes into memory. Throws, for the model, when it can't be. */
+  suggest = (s: Omit<Suggestion, "id">): Suggestion => addSuggestion(this.home, this.cwd, s);
+
+  /** Add a suggestion to memory, as it is or as the user changed it. It goes on waiting when it can't be saved. */
+  accept(id: number, change: { level?: MemoryFile["level"]; text?: string } = {}): MemoryLine {
+    const s = suggestion(this.home, this.cwd, id);
+    const line = this.add(change.level ?? s.level, change.text ?? s.text);
+    dropSuggestion(this.home, this.cwd, id);
+    return line;
+  }
+
+  drop = (id: number): Suggestion => dropSuggestion(this.home, this.cwd, id);
 
   /** Take a line out. Throws for the user when it is not there. */
   remove(line: MemoryLine): void {

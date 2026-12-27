@@ -204,6 +204,8 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"save_user_instructions","text":"Answer briefly.\n","version":"e0b7…"}` | `user_instructions` | Yes |
 | `{"type":"memory"}` | `memory` | Yes |
 | `{"type":"remember","text":"The staging server is on port 4000","level":"project"}` | `memory` | Yes |
+| `{"type":"accept_memory","id":3,"text":"The server is on 4001","level":"global"}` | `memory` | Yes |
+| `{"type":"drop_memory","id":3}` | `memory` | Yes |
 | `{"type":"forget","level":"project","line":"- 2026-12-27: The staging server is on port 4000"}` | `memory` | Yes |
 | `{"type":"skills","reload":true}` | `skills` | Yes |
 | `{"type":"enable_skill","name":"deploy","enabled":false}` | `skills` | Yes |
@@ -467,11 +469,18 @@ same `req`. The events of a task, and its failure, do not.
   the file has changed since, nothing is saved, and the `error` says so. The reply is `user_instructions`. The model hears of the
   change [as of any other](instructions.md). A project's files are not written.
 - **`memory`.** The two [memory](memory.md) files as they are now, the global one first:
-  `{"type":"memory","off":false,"limit":4096,"files":[{"level","path","text","bytes","given","problem"}]}`.
+  `{"type":"memory","off":false,"limit":4096,"files":[{"level","path","text","bytes","given","problem"}],"suggestions":[{"id","level","text","time","session","outside"}]}`.
   - `level` is `global` (all projects) or `project`. A file that is not there is listed too, with an empty `text` and 0 `bytes`.
   - `text` is the whole file, and `bytes` its size. `given` is how many bytes of it, from the start, the model gets: at most `limit`.
   - `problem` is there when the file, or a part of it, is not used, and says why in words that follow the path.
   - `off` is `true` when a new conversation gets no memory: with `--no-context-files`, the `core` preset or `"memory": false`.
+  - `suggestions` are what the model [suggests](memory.md#suggestions), the oldest first. `time` is in ms since the epoch, `session` the saved
+    conversation it comes from, when it is saved. `outside` lists what that one had read that neither the user nor the project wrote, such as
+    `mcp:docs` or `example.com`: show it. Ask for `memory` after a `tool_result` of `remember` to see a new one.
+- **`accept_memory`.** Save the suggestion with this `id`; `text` and `level`, which may be left out, change it. The reply is `memory`
+  with `added`, as for `remember`. When it can't be saved, it is an `error` and the suggestion goes on waiting. Send it only when the user
+  has seen the text and agreed.
+- **`drop_memory`.** Take the suggestion off the list. The reply is `memory`.
 - **`remember`.** Add `text` to a memory file, as [`/remember`](memory.md#remember) does: `level` is `project` (the default) or `global`. The
   reply is `memory`, with the line as it stands in the file: `"added":{"level","line"}`. Send only what the user typed or
   agreed to. It is an `error`, and nothing is saved, for all that `/remember` refuses.

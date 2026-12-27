@@ -86,7 +86,7 @@ packages/code/src/
 │                     hooks), mcp.ts, mcp-file.ts (changing the
 │                     user's servers), skills.ts, user-instructions.ts (the user's AGENTS.md),
 │                     memory.ts (the memory files), memory-write.ts (adding a
-│                     line to one), memory-set.ts (both, for the commands), paths.ts
+│                     line to one), memory-suggestions.ts (what the model suggests), memory-set.ts (all of it, for the commands), paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
 │                     step-saver.ts (when a run is saved),
 │                     search.ts (words in saved conversations), usage-history.ts (what they used),
@@ -98,7 +98,7 @@ packages/code/src/
 │                     it answers),
 │                     skill-prompt.ts (`/skill:` in a prompt),
 │                     agents.ts (the `agent` tool), agent-model.ts (an agent's own model), agent-set.ts (the agents
-│                     now, and as the task began), agent-changes.ts (the user's files and setting), ask-user.ts, checklist.ts, side-questions.ts (/btw), naming.ts,
+│                     now, and as the task began), agent-changes.ts (the user's files and setting), ask-user.ts, checklist.ts, remember-tool.ts, side-questions.ts (/btw), naming.ts,
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
 │                     (the workers and their limits), swarm-mode.ts (turning it on and off), worker.ts (one
 │                     worker process), swarm-tools.ts (the lead's tools), swarm-files.ts (the workers on disk),
