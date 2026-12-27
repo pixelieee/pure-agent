@@ -57,8 +57,8 @@ export function suggestionsProblem(home: string, cwd: string): string | undefine
   }
 }
 
-/** A command of pure's that changes something. A suggestion is shown beside such commands and must not pass for one; the slash can be any sign. */
-const COMMAND = /[^\p{L}\p{N}\s,.;:()'-]\s*(?:memory\s+(?:accept|drop|undo)|(?:mcp|hooks)\s+approve|remember\s)/iu;
+/** A command of pure's that changes something. A suggestion is shown beside such commands and must not pass for one; the slash can be any sign, before `remember` one that looks like it. */
+const COMMAND = /[^\p{L}\p{N}\s,.;:()'-]\s*(?:memory\s+(?:accept|drop|undo)|(?:mcp|hooks)\s+approve)|[/\\\u2044\u2215\u29f8]\s*remember\s/iu;
 
 /** Put one in the list. Throws, with a message for the model, when memory could not take it, it is there already, or too many wait. */
 export function addSuggestion(home: string, cwd: string, s: Omit<Suggestion, "id">): Suggestion {
