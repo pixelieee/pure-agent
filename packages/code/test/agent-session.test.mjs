@@ -789,6 +789,35 @@ describe("AgentSession", () => {
     assert.deepEqual(ids.sort(), ["abc12345", fork].sort());
   });
 
+  test("--json: done names the fork saved after a SessionEnd hook", async (t) => {
+    const cwd = tmp();
+    const store = new SessionStore(tmp(), cwd);
+    store.save("abc12345", [{ type: "user", content: "start" }], "x", 1);
+    // A function, not a command: a process may not be up in the 1.5 s that these hooks have.
+    const hook = () => {
+      assert.equal(session.id, "abc12345", "until then the session is the one it was");
+      fs.appendFileSync(store.file("abc12345"), "\n");
+      throw new Error("the log names a hook that failed, so there is something to save");
+    };
+    const { session } = make({
+      store,
+      agent: { cwd, tools: [], hooks: [{ event: "SessionEnd", run: hook }] },
+      resume: { log: store.load("abc12345"), id: "abc12345", created: 1 },
+    });
+    const notify = t.mock.method(session, "notify", () => {});
+    const write = t.mock.method(process.stdout, "write", () => true);
+    const exit = t.mock.method(process, "exit", () => {});
+    await runJson({ session, agents: { offer() {} }, lines: { close() {} } }, "hi");
+    const { event } = JSON.parse(write.mock.calls.at(-1).arguments[0]);
+    write.mock.restore();
+    assert.deepEqual(exit.mock.calls[0].arguments, [0]);
+    assert.match(notify.mock.calls[0].arguments[0], /was changed by another pure/);
+    assert.equal(event.type, "done");
+    assert.notEqual(event.sessionId, "abc12345");
+    const last = store.load(event.sessionId).at(-1);
+    assert.deepEqual([last.event, last.failed], ["SessionEnd", "the log names a hook that failed, so there is something to save"]);
+  });
+
   test("a failed SessionEnd fork keeps the saved id on the session and on done", async (t) => {
     const hook = () => {
       fs.appendFileSync(file, "\n");
