@@ -11,8 +11,19 @@ const refusal = (reason: string): string => `The user refused this call, so it d
 /** A call that asks, as the front end gets it. */
 type Ask = Extract<Envelope["event"], { type: "approval_request" }>;
 
-/** A call that waits for the user. `from`: the worker whose MCP call it is, when no hook asked; its `reason` is then not a hook's. */
-type Waiting = { request: Ask; from?: string };
+/** What the gate knew of a call that it let ask, and the request does not say. */
+interface About {
+  /** The worker whose MCP call it is, when no hook asked; the request's `reason` is then not a hook's. */
+  from?: string;
+  /** The user lets its tool ask in plan mode (see decide). */
+  asksInPlan?: boolean;
+}
+
+/** A call that waits for the user. `offered`: whether it asked with an "always", which an answer can only then mean. */
+type Waiting = About & { request: Ask; offered: boolean };
+
+/** Why a call that asks in plan mode has no "always": the mode is there so that nothing runs unasked. */
+const EACH_TIME_IN_PLAN = "in plan mode this tool asks each time";
 
 /** The command of a shell call; undefined for any other call. */
 const commandOf = (call: Pick<ToolCall, "name" | "input">): string | undefined => {
@@ -33,8 +44,8 @@ export class Approvals {
   private readonly rules: CommandRule[] = [];
   private readonly tools = new Set<string>();
   private readonly waiting = new Map<string, Waiting>();
-  /** Workers' MCP calls that the gate just let ask, with their worker, until they do: the request itself does not say it. */
-  private readonly workers = new Map<string, string>();
+  /** Of the calls that the gate just let ask, until they do. */
+  private readonly about = new Map<string, About>();
 
   /**
    * `send` gives an answer to the running task. `bash`: see isBash. `onMode` is called with each new mode, "always" for
@@ -51,7 +62,13 @@ export class Approvals {
 
   /** What "always" would cover for a call that asks; undefined when it asks each time. */
   always(request: Ask): Always | undefined {
-    return alwaysOf(request, this.bash);
+    return this.#mode === "plan" ? undefined : alwaysOf(request, this.bash);
+  }
+
+  /** A request, before `ask` gets it, as the user is to see it: one that plan mode lets ask says why there is no "always". */
+  shown(request: Ask): Ask {
+    const each = this.#mode === "plan" && !request.reason && this.about.get(request.id)?.asksInPlan;
+    return each ? { ...request, reason: EACH_TIME_IN_PLAN } : request;
   }
 
   get mode(): Mode {
@@ -66,20 +83,31 @@ export class Approvals {
 
   /**
    * The gate, for the agent's canUseTool: what the mode says (see decide), but a call that an "always" rule covers runs
-   * where the mode would ask. No rule covers a call that a hook asks about (`hookAsk`), nor one of a worker (`from`) that asks each time.
+   * where the mode would ask. No rule covers a call that a hook asks about (`hookAsk`), one of a worker (`from`) that asks each
+   * time, nor one that asks in plan mode, as `asksInPlan` lets it.
    */
-  gate(permission: Permission, call: Pick<ToolCall, "name" | "input"> & { id?: string }, hookAsk?: string, from?: string): ReturnType<typeof decide> {
+  gate(
+    permission: Permission,
+    call: Pick<ToolCall, "name" | "input"> & { id?: string },
+    hookAsk?: string,
+    from?: string,
+    asksInPlan = false,
+  ): ReturnType<typeof decide> {
     // What a call before it left under this id, of a worker that ended before it could ask, is not about this one.
-    if (call.id !== undefined) this.workers.delete(call.id);
-    const decision = decide(this.#mode, permission, hookAsk);
-    if (decision !== "ask" || hookAsk) return decision;
-    if (from !== undefined && asksEachTime(call.name, from)) {
-      if (call.id !== undefined) this.workers.set(call.id, from);
-      return decision;
-    }
+    if (call.id !== undefined) this.about.delete(call.id);
+    const decision = decide(this.#mode, permission, hookAsk, asksInPlan);
+    if (decision !== "ask") return decision;
+    const worker = !hookAsk && asksEachTime(call.name, from) ? from : undefined;
+    if (!hookAsk && worker === undefined && this.#mode !== "plan" && this.covered(call)) return true;
+    if (call.id !== undefined && (worker !== undefined || asksInPlan)) this.about.set(call.id, { from: worker, asksInPlan });
+    return "ask";
+  }
+
+  /** Whether an "always" rule covers a call. */
+  private covered(call: Pick<ToolCall, "name" | "input">): boolean {
     if (this.tools.has(call.name)) return true;
     const command = commandOf(call);
-    return command !== undefined && rulesAllow(this.rules, command, this.bash) ? true : "ask";
+    return command !== undefined && rulesAllow(this.rules, command, this.bash);
   }
 
   /**
@@ -88,13 +116,13 @@ export class Approvals {
    * refusal cannot say so either, the first may be. Core gives no two calls one id.
    */
   ask(request: Ask): boolean {
-    const from = this.workers.get(request.id);
-    this.workers.delete(request.id);
+    const about = this.about.get(request.id);
+    this.about.delete(request.id);
     if (this.waits(request.id)) {
       this.send({ type: "approve", id: request.id, allow: false, reason: "Another call with the same id waits for an answer." });
       return false;
     }
-    const waiting = { request, from };
+    const waiting = { ...about, request, offered: this.always(request) !== undefined };
     this.waiting.set(request.id, waiting);
     this.decideAgain(waiting);
     return this.waits(request.id);
@@ -113,7 +141,7 @@ export class Approvals {
   /** The task is over, and nothing of it waits any more. */
   clear(): void {
     this.waiting.clear();
-    this.workers.clear();
+    this.about.clear();
   }
 
   /**
@@ -126,10 +154,10 @@ export class Approvals {
 
   /** The same for an answer whose reason is in the words for the model already, as a worker gets it from its lead. */
   reply(id: string, { allow, always, reason }: ApprovalAnswer): void {
-    const request = this.waiting.get(id)?.request;
-    if (!request) return;
+    const waiting = this.waiting.get(id);
+    if (!waiting) return;
     this.waiting.delete(id);
-    const remembered = allow && always && this.remember(request);
+    const remembered = allow && always && waiting.offered && this.remember(waiting.request);
     this.send({ type: "approve", id, allow, ...(reason ? { reason } : {}) });
     if (remembered) this.settle();
   }
@@ -155,8 +183,8 @@ export class Approvals {
     for (const id of [...this.waiting.keys()]) this.reply(id, { allow: false, reason });
   }
 
-  private decideAgain({ request: { id, name, input, permission, reason }, from }: Waiting): void {
-    const now = this.gate(permission, { name, input }, from === undefined ? reason : undefined, from);
+  private decideAgain({ request: { id, name, input, permission, reason }, from, asksInPlan }: Waiting): void {
+    const now = this.gate(permission, { name, input }, from === undefined ? reason : undefined, from, asksInPlan);
     if (now !== "ask") this.reply(id, now === true ? { allow: true } : { allow: false, reason: now.deny });
   }
 

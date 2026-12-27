@@ -74,6 +74,34 @@ describe("--rpc reload_mcp", () => {
     }
   });
 
+  test("plan mode asks about the tools that the app names in askInPlan, and refuses the others and a project's", async () => {
+    const { cwd, env, home, theirs } = place();
+    const app = path.join(home, "app.json");
+    declare(app, { fx: { ...server, askInPlan: ["echo"] } });
+    declare(theirs, { px: { ...server, askInPlan: ["echo"] } });
+    const c = await client(["-C", cwd, "--mcp-config", app, "--trust-project-mcp"], env);
+    await c.ask({ type: "set", mode: "plan" });
+    /** The request of a call, answered with yes; and what the model got. */
+    const call = async (name) => {
+      const replies = [{ tool: { id: "t1", name: "tool_call", input: { name, arguments: { text: "hi" } } } }];
+      api.reply = () => replies.shift() ?? { text: "ok" };
+      c.send({ type: "prompt", content: "go" });
+      let e = await c.event("approval_request", "tool_result");
+      const asked = e.type === "approval_request" && { name: e.name, always: e.always, reason: e.reason };
+      if (asked) {
+        c.send({ type: "approve", id: e.id, allow: true, always: true });
+        e = await c.event("tool_result");
+      }
+      await c.event("done");
+      return [asked, e.output];
+    };
+    const asked = { name: "mcp__fx__echo", always: undefined, reason: "in plan mode this tool asks each time" };
+    assert.deepEqual(await call("mcp__fx__echo"), [asked, "echo: hi"]);
+    assert.deepEqual(await call("mcp__fx__echo"), [asked, "echo: hi"], "a yes is for one call");
+    for (const name of ["mcp__fx__env", "mcp__px__echo"]) assert.deepEqual(await call(name), [false, "plan mode: propose the change instead"], name);
+    await c.close();
+  });
+
   test("a server that still runs after another pure took its approval back is shown so, until a reload closes it", async () => {
     const { cwd, env, theirs } = place();
     declare(theirs, { fx: server });

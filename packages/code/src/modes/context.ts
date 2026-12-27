@@ -19,12 +19,15 @@ import type { SkillsResult } from "../config/skills.js";
 
 export type ModeName = "rpc" | "json" | "pretty";
 
-/** Decides a write/exec call, as core's CanUseTool does. `from`: the swarm worker that made it; absent for the session's own. */
+/**
+ * Decides a write/exec call, as core's CanUseTool does. `from`: the swarm worker that made it; absent for the session's own.
+ * `asksInPlan`: the user lets the tool ask in plan mode.
+ */
 export type Approve = (
   call: ToolCall,
   tool: Pick<Tool, "name" | "permission">,
   signal: AbortSignal,
-  opts?: { ask?: string; from?: string },
+  opts?: { ask?: string; from?: string; asksInPlan?: boolean },
 ) => boolean | "ask" | { deny: string } | Promise<boolean | "ask" | { deny: string }>;
 
 export interface ModeContext {

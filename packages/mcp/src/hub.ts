@@ -74,8 +74,8 @@ export class McpHub implements DeferredTools {
   /** The tools given out by directTools(), with the server each was taken from. */
   private readonly declared = new Map<string, Connection>();
   private toolMap = new Map<string, McpTool>();
-  /** The server that each tool given out reaches. */
-  private readonly reaches = new WeakMap<object, Connection>();
+  /** The server that each tool given out reaches, and the tool's name there. */
+  private readonly reaches = new WeakMap<object, { server: Connection; tool: string }>();
   private dirty = true;
   private started?: Promise<void>;
   /** Servers that replace() has closed and that may still run, by name: one that takes the name starts after them. */
@@ -224,7 +224,7 @@ export class McpHub implements DeferredTools {
       // A server in its place may be another program, with another `autoApprove`: its tools are served as deferred.
       const now = () => (this.servers.get(t.server) === from && this.get(t.name)) || unavailable(t);
       const tool: McpTool = { ...t, run: (input, ctx) => now().run(input, ctx) };
-      this.reaches.set(tool, from);
+      this.reaches.set(tool, { server: from, tool: t.tool });
       return tool;
     });
   }
@@ -234,8 +234,17 @@ export class McpHub implements DeferredTools {
    * same tool name may stand for another program, so what is decided about the name is not for this tool. True for any other tool.
    */
   serves(tool: object): boolean {
-    const from = this.reaches.get(tool);
+    const from = this.reaches.get(tool)?.server;
     return !from || this.servers.get(from.name) === from;
+  }
+
+  /**
+   * Whether the user's declaration of its server lets a tool that this hub gave out ask in plan mode (`askInPlan`). False for any
+   * other tool, and for each of a project's server, whatever its declaration says.
+   */
+  asksInPlan(tool: object): boolean {
+    const from = this.reaches.get(tool);
+    return from?.server.scope === "user" && from.server.config.askInPlan?.includes(from.tool) === true;
   }
 
   status(): McpServerStatus[] {
@@ -343,7 +352,7 @@ export class McpHub implements DeferredTools {
       ...(annotations ? { annotations } : {}),
       run: async (input: Record<string, unknown>, ctx: ToolContext) => toOutput(await s.call(t.name, input ?? {}, ctx.signal), spill),
     };
-    this.reaches.set(tool, s);
+    this.reaches.set(tool, { server: s, tool: t.name });
     return tool;
   }
 }

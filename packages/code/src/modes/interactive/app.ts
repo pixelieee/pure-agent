@@ -4,7 +4,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveModel } from "@pure-agent/ai";
-import { type Content, type ContextUsage, type Envelope, findProgram, type Permission, type Run, type ToolCall } from "@pure-agent/core";
+import { type Content, type ContextUsage, type Envelope, findProgram, type Run } from "@pure-agent/core";
 import {
   ALT_SCREEN,
   Pager,
@@ -359,8 +359,8 @@ export class Interactive {
   }
 
   /** The approval gate, for the agent's canUseTool (see Approvals). "ask" raises an approval_request, which the prompt answers. */
-  gate(permission: Permission, call: ToolCall, hookAsk?: string, from?: string): ReturnType<Approvals["gate"]> {
-    return this.approvals.gate(permission, call, hookAsk, from);
+  gate(...of: Parameters<Approvals["gate"]>): ReturnType<Approvals["gate"]> {
+    return this.approvals.gate(...of);
   }
 
   /** Lines from outside a command (a swarm worker ended, the swarm's table): muted, in the transcript. */
@@ -472,10 +472,11 @@ export class Interactive {
       if (i >= 0) this.pending.splice(i, 1);
     }
     if (e.type === "approval_request") {
+      const shown = this.approvals.shown(e);
       // Asked just before a switch to another mode: decided like the calls after it.
       if (this.approvals.ask(e))
         this.prompts.push(
-          new ApprovalPrompt(e, this.look, {
+          new ApprovalPrompt(shown, this.look, {
             hunks: this.transcript.hunksOf(e.name, e.input),
             shell: this.shell,
             bash: this.approvals.bash,

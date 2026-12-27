@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/mcp` are recorded here. The format follows
 
 ### Added
 
+- `askInPlan` in a declaration, and `McpHub.asksInPlan(tool)`: the tools of a user's server that a gate may ask about while it
+  refuses all others that need approval. Never one of a project's server.
 - `McpHub.serves(tool)`: whether a tool still is one of the server that is declared now, after `replace()`.
 - `McpHub.replace(servers, about?)`: go by other declarations while the hub is in use. `toolPrefix(server)`: what the names of a
   server's tools start with.
