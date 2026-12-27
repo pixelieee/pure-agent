@@ -83,6 +83,22 @@ describe("transcribe", () => {
     }
   });
 
+  test("an answer that is too large is not read to its end, and an error names the model that was asked for", async () => {
+    const stub = await stubServer((_, n) =>
+      n === 1 ? { body: { text: "a".repeat(5 * 1024 * 1024) } } : { status: 404, body: { error: { message: "no whisper-9000x here" } } },
+    );
+    try {
+      await assert.rejects(
+        new ChatProvider({ name: "relay", baseURL: stub.url }).transcribe(recording(), signal),
+        /^ProviderError: relay: the answer is larger than 4 MB$|^Error: relay: the answer is larger than 4 MB$/,
+      );
+      const inAddress = new ChatProvider({ name: "relay", baseURL: `${stub.url}/whisper-9000x` });
+      await assert.rejects(inAddress.transcribe(recording({ model: "whisper-9000x" }), signal), /404 no whisper-9000x here/);
+    } finally {
+      await stub.close();
+    }
+  });
+
   test("an answer that stops half way ends in a ProviderError, and an interrupt ends the wait", async () => {
     const { url, close } = await rawServer((socket) => {
       socket.write('HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 50\r\n\r\n{"text":');

@@ -406,7 +406,7 @@ export async function send(
   init: { method?: string; body?: unknown; form?: FormData; warmUp?: boolean },
   ctx: Pick<SampleContext, "signal" | "emit">,
 ): Promise<Response> {
-  const { model } = (init.body ?? {}) as { model?: string };
+  const model = init.form ? String(init.form.get("model")) : (init.body as { model?: string } | undefined)?.model;
   const total = opts.maxRetries ?? RETRIES.dropped;
   const failures = { dropped: 0, busy: 0, timeout: 0, unreachable: 0 };
   const url = new URL(opts.baseURL.replace(/\/+$/, "") + path);
