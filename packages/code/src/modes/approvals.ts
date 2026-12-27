@@ -2,13 +2,17 @@
 // for an answer. The TUI and --rpc both decide by this, for the agent's own calls, its sub-agents' and its workers'.
 import type { Envelope, Input, Permission, ToolCall } from "@pure-agent/core";
 import { type Always, alwaysOf, type ApprovalAnswer, type CommandRule, commandRules, type Mode, rulesAllow } from "@pure-agent/tui";
+import { asksEachTime } from "../session/swarm.js";
 import { decide } from "./permission-mode.js";
 
 /** What the model gets for a call that the user refused with a reason: the reason alone would not say that it never ran. */
 const refusal = (reason: string): string => `The user refused this call, so it did not run. Their reason: ${reason}`;
 
-/** A call that waits for the user. */
-type Waiting = Extract<Envelope["event"], { type: "approval_request" }>;
+/** A call that asks, as the front end gets it. */
+type Ask = Extract<Envelope["event"], { type: "approval_request" }>;
+
+/** A call that waits for the user. `from`: the worker whose MCP call it is, when no hook asked; its `reason` is then not a hook's. */
+type Waiting = { request: Ask; from?: string };
 
 /** The command of a shell call; undefined for any other call. */
 const commandOf = (call: Pick<ToolCall, "name" | "input">): string | undefined => {
@@ -29,6 +33,8 @@ export class Approvals {
   private readonly rules: CommandRule[] = [];
   private readonly tools = new Set<string>();
   private readonly waiting = new Map<string, Waiting>();
+  /** Workers' MCP calls that the gate just let ask, with their worker, until they do: the request itself does not say it. */
+  private readonly workers = new Map<string, string>();
 
   /**
    * `send` gives an answer to the running task. `bash`: see isBash. `onMode` is called with each new mode, "always" for
@@ -43,8 +49,8 @@ export class Approvals {
     this.#mode = mode;
   }
 
-  /** What "always" would cover for a call that asks; undefined when a hook asks. */
-  always(request: Waiting): Always | undefined {
+  /** What "always" would cover for a call that asks; undefined when it asks each time. */
+  always(request: Ask): Always | undefined {
     return alwaysOf(request, this.bash);
   }
 
@@ -60,11 +66,17 @@ export class Approvals {
 
   /**
    * The gate, for the agent's canUseTool: what the mode says (see decide), but a call that an "always" rule covers runs
-   * where the mode would ask. No rule covers a call that a hook asks about (`hookAsk`).
+   * where the mode would ask. No rule covers a call that a hook asks about (`hookAsk`), nor one of a worker (`from`) that asks each time.
    */
-  gate(permission: Permission, call: Pick<ToolCall, "name" | "input">, hookAsk?: string): ReturnType<typeof decide> {
+  gate(permission: Permission, call: Pick<ToolCall, "name" | "input"> & { id?: string }, hookAsk?: string, from?: string): ReturnType<typeof decide> {
+    // What a call before it left under this id, of a worker that ended before it could ask, is not about this one.
+    if (call.id !== undefined) this.workers.delete(call.id);
     const decision = decide(this.#mode, permission, hookAsk);
     if (decision !== "ask" || hookAsk) return decision;
+    if (from !== undefined && asksEachTime(call.name, from)) {
+      if (call.id !== undefined) this.workers.set(call.id, from);
+      return decision;
+    }
     if (this.tools.has(call.name)) return true;
     const command = commandOf(call);
     return command !== undefined && rulesAllow(this.rules, command, this.bash) ? true : "ask";
@@ -75,13 +87,16 @@ export class Approvals {
    * result is true. While another call waits under its id, an answer could not say which it is for: it is refused, and as the
    * refusal cannot say so either, the first may be. Core gives no two calls one id.
    */
-  ask(request: Waiting): boolean {
+  ask(request: Ask): boolean {
+    const from = this.workers.get(request.id);
+    this.workers.delete(request.id);
     if (this.waits(request.id)) {
       this.send({ type: "approve", id: request.id, allow: false, reason: "Another call with the same id waits for an answer." });
       return false;
     }
-    this.waiting.set(request.id, request);
-    this.decideAgain(request);
+    const waiting = { request, from };
+    this.waiting.set(request.id, waiting);
+    this.decideAgain(waiting);
     return this.waits(request.id);
   }
 
@@ -98,6 +113,7 @@ export class Approvals {
   /** The task is over, and nothing of it waits any more. */
   clear(): void {
     this.waiting.clear();
+    this.workers.clear();
   }
 
   /**
@@ -110,7 +126,7 @@ export class Approvals {
 
   /** The same for an answer whose reason is in the words for the model already, as a worker gets it from its lead. */
   reply(id: string, { allow, always, reason }: ApprovalAnswer): void {
-    const request = this.waiting.get(id);
+    const request = this.waiting.get(id)?.request;
     if (!request) return;
     this.waiting.delete(id);
     const remembered = allow && always && this.remember(request);
@@ -120,7 +136,7 @@ export class Approvals {
 
   /** Decide the waiting calls again, after a change of the mode: what still has to be asked goes on waiting. */
   settle(): void {
-    for (const request of [...this.waiting.values()]) this.decideAgain(request);
+    for (const waiting of [...this.waiting.values()]) this.decideAgain(waiting);
   }
 
   /**
@@ -129,9 +145,9 @@ export class Approvals {
    */
   forgetTools(prefix: string): void {
     for (const name of [...this.tools]) if (name.startsWith(prefix)) this.tools.delete(name);
-    for (const { id, name } of [...this.waiting.values()])
-      if (name.startsWith(prefix))
-        this.answer(id, { allow: false, reason: "The server of this tool was closed or changed. The user did not decide about the call." });
+    for (const { request } of [...this.waiting.values()])
+      if (request.name.startsWith(prefix))
+        this.answer(request.id, { allow: false, reason: "The server of this tool was closed or changed. The user did not decide about the call." });
   }
 
   /** Refuse every waiting call. */
@@ -139,13 +155,13 @@ export class Approvals {
     for (const id of [...this.waiting.keys()]) this.reply(id, { allow: false, reason });
   }
 
-  private decideAgain({ id, name, input, permission, reason }: Waiting): void {
-    const now = this.gate(permission, { name, input }, reason);
+  private decideAgain({ request: { id, name, input, permission, reason }, from }: Waiting): void {
+    const now = this.gate(permission, { name, input }, from === undefined ? reason : undefined, from);
     if (now !== "ask") this.reply(id, now === true ? { allow: true } : { allow: false, reason: now.deny });
   }
 
-  /** Add the rule that "always" stands for; false when there is none for this call (a hook asked). */
-  private remember(request: Waiting): boolean {
+  /** Add the rule that "always" stands for; false when there is none for this call: it asks each time. */
+  private remember(request: Ask): boolean {
     const always = this.always(request);
     if (!always) return false;
     if (always.kind === "commands" || always.kind === "exact") this.rules.push(...commandRules(commandOf(request) ?? "", this.bash));
