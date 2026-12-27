@@ -29,16 +29,17 @@ const STRICT: ReadonlyMap<string, KnownCommand> = new Map([
         "--sort= --time= --time-style=",
     }),
   ],
+  // Not -r: BSD's, as on macOS, and BusyBox's may follow the links that they find.
   [
     "grep",
     readerWith({
-      flags: "abcEFGhHiIlLnoPqrsTUvwxzZ",
+      flags: "abcEFGhHiIlLnoPqsTUvwxzZ",
       values: "ABCem",
       options:
         "--after-context= --basic-regexp --before-context= --binary-files= --byte-offset --color= --colour= --context= --count --exclude-dir= " +
         "--exclude= --extended-regexp --files-with-matches --files-without-match --fixed-strings --ignore-case --include= --initial-tab " +
         "--invert-match --label= --line-buffered --line-number --line-regexp --max-count= --no-filename --no-ignore-case --no-messages " +
-        "--null --null-data --only-matching --perl-regexp --quiet --recursive --regexp= --silent --text --with-filename --word-regexp",
+        "--null --null-data --only-matching --perl-regexp --quiet --regexp= --silent --text --with-filename --word-regexp",
     }),
   ],
   [

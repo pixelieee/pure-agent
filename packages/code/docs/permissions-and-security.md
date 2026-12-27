@@ -84,7 +84,7 @@ A command runs in `plan` mode when pure can tell that it only reads files in the
 - It runs in bash on macOS or Linux. On Windows, and in other shells, `plan` denies every command.
 - Each command in it is `cat`, `cut`, `echo`, `find`, `grep`, `head`, `ls`, `pwd`, `rg`, `sed -n` with line numbers, `sort`,
   `tail`, `tr`, `uniq` or `wc`, with options from a short list. An option that writes, runs a program, reads its arguments from
-  a file, follows links (`grep -R`, `ls -L`; on macOS `grep -r` too) or never ends (`tail -f`) is not on it. They may be chained and piped into each
+  a file, follows links (`grep -r`, `ls -L`) or never ends (`tail -f`) is not on it. They may be chained and piped into each
   other, and `2>/dev/null` and `2>&1` are fine. `git` is not among them: a repository's configuration can name programs for it.
 - Each path in it stays in the working directory, and so do the links on it. A pattern counts as every file in its folder,
   and may stand only in the last part of a path (`src/*.ts`).

@@ -67,7 +67,8 @@ describe("plan mode's commands", elsewhere, () => {
     for (const command of [
       "cat far/c.txt",
       "ls far",
-      "grep -r x far",
+      "grep x far/c.txt",
+      "grep -r x .",
       "ls && cat far/c.txt",
       "cat mixed/*",
       "ls ./*",
@@ -175,20 +176,13 @@ describe("staysInside()", elsewhere, () => {
     const link = (name) => fs.symlinkSync("../other/c.txt", path.join(cwd, name));
     link("ΑΣx");
     link("e\u0301x"); // é as two characters
+    link("\u00f4\u0323x"); // ô with a dot below, which its two-part form puts first
     const runs = checkFor(cwd);
-    for (const command of ["cat ΑΣ*", "cat \u00e9*"]) assert.equal(runs(command), false, command);
+    for (const command of ["cat ΑΣ*", "cat \u00e9*", "cat \u00f4*"]) assert.equal(runs(command), false, command);
     assert.equal(runs("cat a*"), true);
     if (process.platform !== "linux") return; // macOS takes no such name
     fs.symlinkSync("../other/c.txt", Buffer.concat([Buffer.from(`${cwd}/a`), Buffer.from([0xff])]));
     assert.equal(runs("cat a*"), false);
-  });
-
-  test("grep -r runs on Linux alone: BSD's may follow links", (t) => {
-    const cwd = project(t);
-    const runs = (platform, command) => checkFor(cwd, { platform })(command);
-    for (const command of ["grep -r x src", "grep -nr x src", "grep --recursive x src"])
-      assert.deepEqual([runs("linux", command), runs("darwin", command)], [true, false], command);
-    for (const command of ["grep -n r src/b.txt", "ls -r src"]) assert.equal(runs("darwin", command), true, command);
   });
 
   test("a way up from a folder that is not there is not followed", (t) => {

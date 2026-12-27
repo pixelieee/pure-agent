@@ -8,8 +8,6 @@ import type { HookDef } from "../config/hooks.js";
 const READ_TOOLS = ["read", "grep", "glob", "ls"];
 /** Variables of `rg` and older `grep` that add options to every command. */
 const ADD_OPTIONS = ["RIPGREP_CONFIG_PATH", "GREP_OPTIONS"];
-/** `grep -r`, also among other options. BSD's, as on macOS, may follow the links that it finds. */
-const RECURSIVE = /^-([^-].*)?r|^--rec/;
 
 /**
  * Whether a hook looks at calls that read files, but not at commands. A regular expression of the project's is not run: it may.
@@ -39,15 +37,13 @@ export function planCommands(o: {
   platform?: NodeJS.Platform;
   env: Record<string, string | undefined>;
 }): () => ((command: string) => boolean) | undefined {
-  const platform = o.platform ?? process.platform;
-  const ownProgram = platform === "win32" || !o.bash ? undefined : projectPrograms(o.cwd, o.env);
+  const ownProgram = (o.platform ?? process.platform) === "win32" || !o.bash ? undefined : projectPrograms(o.cwd, o.env);
   if (!ownProgram) return () => undefined;
   const extraOptions = ADD_OPTIONS.some((name) => o.env[name]);
   const check = (command: string): boolean =>
     readCommands(command)?.every(
       ([name, ...words]) =>
         !(extraOptions && (name.text === "rg" || name.text === "grep")) &&
-        !(platform !== "linux" && name.text === "grep" && words.some(({ text }) => RECURSIVE.test(text))) &&
         !ownProgram(name.text) &&
         words.every((word) => (word.glob ? patternStays : staysInside)(o.cwd, word.text)),
     ) ?? false;

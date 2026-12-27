@@ -63,5 +63,6 @@ export function contentStaysInside(root: string, dir: string, start = ""): boole
   }
   // Node cannot give a name that is not UTF-8 as it is, so nothing can be said of the file.
   if (names.some((name) => name.includes("\ufffd"))) return false;
-  return names.filter((name) => plain(name).startsWith(plain(start))).every((name) => staysInside(root, path.join(dir, name)));
+  const mayMatch = (name: string) => name.startsWith(start) || plain(name).startsWith(plain(start));
+  return names.filter(mayMatch).every((name) => staysInside(root, path.join(dir, name)));
 }
