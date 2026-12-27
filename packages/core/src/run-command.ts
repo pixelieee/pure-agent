@@ -5,7 +5,7 @@ import type { Socket } from "node:net";
 import type { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { OutputBuffer } from "./output-buffer.js";
-import { killTree, running, track } from "./process-tree.js";
+import { KILL_MS, killTree, running, track } from "./process-tree.js";
 import type { ExecOptions, ExecResult } from "./types.js";
 
 /** Characters kept of each of a command's two outputs (see OutputBuffer): one that prints without end must not fill the memory. */
@@ -19,8 +19,6 @@ const QUIET_MS = 1_500;
 const LINGER_MS = 10_000;
 /** The same once the command was killed, and how long to wait at most when it is stopped after its shell has ended. */
 const LAST_WORDS_MS = 250;
-/** How long to wait for a command to be gone after it was killed. */
-const KILL_MS = 5_000;
 
 /** What the model is told of a background process that holds the outputs: it was left alone, or the wait for that was stopped. */
 const LEFT_RUNNING = "(a background process that the command started is still running; what it prints from here on is not shown)";
@@ -40,7 +38,7 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
   return new Promise((resolve) => {
     const child = spawn(program, args, { cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env });
     const pid = child.pid;
-    if (pid !== undefined) track(pid);
+    if (pid !== undefined) track(pid, program);
     let killed: string | undefined;
     let exited = false;
     /** Stopped after the command had ended: its outputs are about to be closed. */
@@ -70,13 +68,18 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
     const stdout = collect(child.stdout);
     const stderr = collect(child.stderr);
 
+    /** While what the command started is being killed: its end alone is not the end of that. */
+    let killing: Promise<void> | undefined;
+    const settle = (exitCode: number | null, note?: string) => {
+      if (killing) void killing.then(() => finish(exitCode, note));
+      else finish(exitCode, note);
+    };
     const finish = (exitCode: number | null, note = "") => {
       if (done) return;
       done = true;
       clearTimeout(quiet);
       timers.forEach(clearTimeout);
       signal?.removeEventListener("abort", onAbort);
-      if (pid !== undefined) running.delete(pid);
       stdout.end();
       stderr.end();
       const err = String(stderr.kept);
@@ -100,7 +103,7 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
       if (done || closing) return;
       if (killed) {
         close();
-        return finish(child.exitCode);
+        return settle(child.exitCode);
       }
       // It goes on, and closing its output would end it: that is read and dropped, for as long as this process has other
       // reasons to run.
@@ -133,7 +136,7 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
         return void timers.push(setTimeout(giveUp, LAST_WORDS_MS));
       }
       killed = why;
-      if (pid !== undefined) killTree(pid, () => child.kill("SIGKILL"));
+      if (pid !== undefined) killing = killTree(pid, () => child.kill("SIGKILL"));
       else child.kill("SIGKILL");
       timers.push(
         setTimeout(() => {
@@ -156,6 +159,6 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
       timers.push(setTimeout(leave, LINGER_MS));
     });
     child.on("error", (err) => finish(null, err.message));
-    child.on("close", (code) => finish(code));
+    child.on("close", (code) => settle(code));
   });
 }
