@@ -42,6 +42,6 @@ UTF-8, or is a link to somewhere outside `~/.pure` is not used, and pure says wh
 [preset](configuration.md#presets) has no memory.
 
 This counts for new conversations. One that began with memory, and that you go on with (`-c`, `/resume`), keeps it in its system
-prompt.
+prompt, with the setting at most until it is [compacted](slash-commands.md#compact).
 
 An `--rpc` client reads both files with [`memory`](json-and-rpc.md#requests).

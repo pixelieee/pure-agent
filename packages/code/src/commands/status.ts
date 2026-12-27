@@ -49,7 +49,7 @@ export const status: SlashCommand = {
     if (ins.length) {
       const used = new Map<string, (typeof ins)[number]["files"][number]>();
       for (const e of ins) {
-        if (e.reason === "start") used.clear();
+        if (e.reason !== "change") used.clear(); // the others name every file
         for (const f of e.files) used.set(f.path, f);
         for (const p of e.removed ?? []) used.delete(p);
       }
@@ -73,7 +73,7 @@ export const status: SlashCommand = {
         row(
           out,
           "memory",
-          `${plural(memory.length, "file")} ${c.gray(`· ${size(memory)} bytes${cut ? ` · ${cut} over the limit, given in part` : ""}`)}`,
+          `${plural(memory.length, "file")} ${c.gray(`· ${size(memory)} bytes${cut ? ` · ${cut} over the limit, not given in full` : ""}`)}`,
         );
         list(memory);
       }

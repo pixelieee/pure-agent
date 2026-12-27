@@ -100,13 +100,20 @@ describe("command registry", () => {
       side: { stats: { count: 0 } },
       agent: { log },
     };
-    findCommand("status").run(fakeCtx({ session, out, env: {}, mcp: { set: { defs: [] } } }), "");
+    const ctx = fakeCtx({ session, out, env: {}, mcp: { set: { defs: [] } } });
+    findCommand("status").run(ctx, "");
     const said = printed.join("\n");
     assert.match(
       said,
-      /AGENTS\.md +1 file · 100 bytes\n +\/r\/AGENTS\.md\nmemory +1 file · 5k bytes · 1 over the limit, given in part\n +\/pure\/memory\.md\n/,
+      /AGENTS\.md +1 file · 100 bytes\n +\/r\/AGENTS\.md\nmemory +1 file · 5k bytes · 1 over the limit, not given in full\n +\/pure\/memory\.md\n/,
     );
     assert.ok(!said.includes("secret") && !said.includes("gone.md"));
+    // A compaction reads all files again: what it doesn't name is no longer in use.
+    log.push({ type: "instructions", reason: "compact", skipped: [], files: [file("/r/AGENTS.md")] });
+    printed.length = 0;
+    findCommand("status").run(ctx, "");
+    assert.match(printed.join("\n"), /AGENTS\.md +1 file/);
+    assert.ok(!printed.join("\n").includes("memory"));
   });
 
   test("a front end with pickers takes over the commands that have one", () => {
