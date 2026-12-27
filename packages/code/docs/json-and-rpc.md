@@ -497,7 +497,9 @@ same `req`. The events of a task, and its failure, do not.
   The reply is `memory` with `"removed":{"level","line","at"}`, where `at` is how many lines of the file stood before it; when there is
   no such line any more, it is an `error`.
 - **`restore_memory`.** Undo a `forget`: send back what its `removed` gave, and the line stands where it was, as it was. The reply is
-  `memory`.
+  `memory`. The place is a number of lines, so a line that was added above it meanwhile moves it, and sent twice the line is there
+  twice. It ends as the file's lines usually do, also where they are mixed or the last one had no end. Its length, the limit of the
+  file and secrets are not checked: the line was there before.
 - **`skills`.** The [skills](skills.md):
   `{"type":"skills","skills":[{"name","description","source","path","modelInvocable","userInvocable","enabled"}],"loadable":true,"problems":[]}`.
   With `"reload":true` they are looked for again first, as `/skills reload` does, and the model hears of changes before its

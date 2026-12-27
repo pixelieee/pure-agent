@@ -95,7 +95,7 @@ export function removeFromMemory(home: string, cwd: string, { level, line }: Mem
  * Nothing is checked that was no reason to take it out, such as its length: the user had it there.
  */
 export function restoreToMemory(home: string, cwd: string, { level, line, at }: RemovedLine): void {
-  if (!line.trim() || /[\r\n]/.test(line)) throw new Error("not saved: what is put back is one line of a file");
+  if (!line.trim() || line.includes("\n")) throw new Error("not saved: what is put back is one line of a file");
   changeFile(writableFile(home, cwd, level), (was = "") => {
     const end = was.includes("\r\n") ? "\r\n" : "\n";
     const lines = was.split(/(?<=\n)/).filter(Boolean);

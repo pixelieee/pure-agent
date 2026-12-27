@@ -120,7 +120,7 @@ test("removeFromMemory(): the last line that is the same to the letter, or an er
 
 test("restoreToMemory(): a line that was taken out stands where it was, as it was", () => {
   const { home, cwd, file, now } = place();
-  for (const all of ["# mine\n\n- 2026-01-05: x\nby hand\n", "a\r\nb\r\nc\r\n", `${"long ".repeat(200)}\nb\n`]) {
+  for (const all of ["# mine\n\n- 2026-01-05: x\nby hand\n", "a\r\nb\r\nc\r\n", `${"long ".repeat(200)}\nb\n`, "a\rb\nc\n", "a\r\r\nb\r\n"]) {
     for (const line of all.split(/\r?\n/).filter(Boolean)) {
       fs.writeFileSync(file, all);
       const removed = removeFromMemory(home, cwd, { level: "global", line });
