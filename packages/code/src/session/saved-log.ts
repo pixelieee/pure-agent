@@ -4,20 +4,26 @@ import { fromJSONL, type LogEvent } from "@pure-agent/core";
 
 /** What the model is told of a call that was running, or waiting to run, when pure was killed. */
 export const LOST_RESULT =
-  "pure ended before it had the result of this call. The call may have run in full, in part or not at all: check what it did before you make it again.";
+  "pure has no result of this call. The call may have run in full, in part or not at all: check what it did before you make it again.";
 
-/** The tool calls of a log's last model turn, and those of them that have no result yet. Between tasks none is open. */
-export function lastCalls(log: readonly LogEvent[]): { calls: ToolUseBlock[]; open: ToolUseBlock[] } {
+/**
+ * The tool calls of a log's last model turn, and those of them that have no result yet. Between tasks none is open.
+ * `undecided`: the open ones without a record of whether they may run.
+ */
+export function lastCalls(log: readonly LogEvent[]): { calls: ToolUseBlock[]; open: ToolUseBlock[]; undecided: ToolUseBlock[] } {
   let at = log.length - 1;
   while (at >= 0 && log[at]!.type !== "model_response") at--;
   const turn = log[at];
   // A refused response may hold a call that is never answered; the model does not see it again (see fold()).
-  if (turn?.type !== "model_response" || turn.message.stop_reason === "refusal") return { calls: [], open: [] };
+  if (turn?.type !== "model_response" || turn.message.stop_reason === "refusal") return { calls: [], open: [], undecided: [] };
   const calls = turn.message.content.filter((b) => b.type === "tool_use");
-  // One result for each call: some models use an id twice in a turn.
-  const answered = log.slice(at).flatMap((e) => (e.type === "tool_result" ? [e.id] : []));
-  const take = (id: string) => answered.includes(id) && answered.splice(answered.indexOf(id), 1);
-  return { calls, open: calls.filter((b) => !take(b.id)) };
+  const without = (type: "tool_result" | "approval") => {
+    const ids = log.slice(at).flatMap((e) => (e.type === type ? [e.id] : []));
+    // One event for each call: some models use an id twice in a turn.
+    return calls.filter((b) => !(ids.includes(b.id) && ids.splice(ids.indexOf(b.id), 1)));
+  };
+  const open = without("tool_result");
+  return { calls, open, undecided: without("approval").filter((b) => open.includes(b)) };
 }
 
 /**

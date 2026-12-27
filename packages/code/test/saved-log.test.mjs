@@ -13,16 +13,19 @@ const result = (id) => ({ type: "tool_result", id, name: "x", output: "o", isErr
 const approval = { type: "approval", id: "b", allow: true };
 
 describe("saved logs", () => {
-  test("lastCalls: the calls of the last turn, and those without a result", () => {
+  test("lastCalls: the calls of the last turn, those without a result, and those nobody has decided on", () => {
     const ids = (log) => Object.values(lastCalls(log)).map((l) => l.map((c) => c.id).join());
-    assert.deepEqual(ids([]), ["", ""]);
-    assert.deepEqual(ids([user]), ["", ""]);
-    assert.deepEqual(ids([user, calls("a", "b"), result("a"), approval]), ["a,b", "b"]);
-    assert.deepEqual(ids([user, calls("a", "b"), result("a"), approval, result("b")]), ["a,b", ""]);
-    assert.deepEqual(ids([user, calls("a"), result("a"), calls("b")]), ["b", "b"]);
-    assert.deepEqual(ids([user, calls("a", "a"), result("a")]), ["a,a", "a"], "an id used twice");
+    assert.deepEqual(ids([]), ["", "", ""]);
+    assert.deepEqual(ids([user]), ["", "", ""]);
+    assert.deepEqual(ids([user, calls("a", "b")]), ["a,b", "a,b", "a,b"]);
+    assert.deepEqual(ids([user, calls("a", "b"), approval]), ["a,b", "a,b", "a"]);
+    assert.deepEqual(ids([user, calls("a", "b"), result("a"), approval]), ["a,b", "b", ""]);
+    assert.deepEqual(ids([user, calls("a", "b"), result("a"), approval, result("b")]), ["a,b", "", ""]);
+    assert.deepEqual(ids([user, calls("a"), result("a"), calls("b")]), ["b", "b", "b"]);
+    assert.deepEqual(ids([user, calls("a", "a"), result("a")]), ["a,a", "a", "a"], "an id used twice");
+    assert.deepEqual(ids([user, calls("b", "b"), approval]), ["b,b", "b,b", "b"], "an id used twice, one of them decided");
     const refused = { type: "model_response", message: { ...calls("a").message, stop_reason: "refusal" } };
-    assert.deepEqual(ids([user, refused, { type: "done" }]), ["", ""], "a refused call is never answered");
+    assert.deepEqual(ids([user, refused, { type: "done" }]), ["", "", ""], "a refused call is never answered");
   });
 
   test("readLog: a call without a result gets one that says it may have run", () => {

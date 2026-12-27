@@ -745,33 +745,66 @@ describe("AgentSession", () => {
     assert.equal(writes.callCount(), 2, "the prompt, and the step");
   });
 
-  test("a step that may change something is saved when it begins and when it is complete, one that only reads once", async (t) => {
-    const saves = async (name) => {
-      // A call that changes something takes until the step has been saved.
-      let begun;
-      const saved = new Promise((ok) => (begun = ok));
-      const reads = name === "look";
-      const run = async () => (reads || (await saved), "ok");
-      const tool = { name, description: "", inputSchema: { type: "object" }, permission: reads ? "read" : "exec", run };
-      const { session, api } = make({ agent: { cwd: tmp(), tools: [tool] } });
+  describe("a step is saved, beside its end,", () => {
+    /**
+     * A task with one step of these calls: how many results are in the log at each save after the first, which is the
+     * prompt's, and how many saves there were at each question for an approval. With `waits`, each call takes until
+     * what came before it has been saved.
+     */
+    const saves = async (t, calls, { waits = true, ...agent } = {}) => {
+      const seen = [];
+      let calling = 0;
+      let look = () => {};
+      const work = async () => {
+        const wanted = 2 + calling++; // the prompt, the beginning, and a result for each call before this one
+        if (waits) await new Promise((ok) => (look = () => seen.length >= wanted && ok())());
+        return "ok";
+      };
+      const tool = (name, permission, more) => ({ name, description: "", inputSchema: { type: "object" }, permission, run: work, ...more });
+      const tools = [tool("look", "read"), tool("change", "exec"), tool("agent", "read", { spawns: true })];
+      const hidden = { find: tool("find", "read"), send: tool("send", "exec") };
+      const deferred = { list: () => Object.values(hidden), get: (name) => hidden[name] };
+      const { session, api } = make({ agent: { cwd: tmp(), tools, deferred, ...agent } });
       const answer = api.sample;
       let turns = 0;
       api.sample = async (req) => {
         const m = await answer(req);
-        const content = ["a", "b", "c"].map((id) => ({ type: "tool_use", id, name, input: {} }));
+        const content = calls.map((c, i) => ({ type: "tool_use", id: `t${i}`, name: c.name ?? c, input: c.input ?? {} }));
         return ++turns > 1 ? m : { ...m, stop_reason: "tool_use", content };
       };
       session.newSession();
       const save = session.store.save.bind(session.store);
-      const { mock } = t.mock.method(session.store, "save", (...args) => {
-        if (mock.callCount() === 1) begun();
-        return save(...args);
+      t.mock.method(session.store, "save", (id, log, ...more) => {
+        seen.push(log.filter((e) => e.type === "tool_result").length);
+        look();
+        return save(id, log, ...more);
       });
-      for await (const _ of session.stream("go"));
-      return mock.callCount();
+      const asked = [];
+      const run = session.stream("go");
+      for await (const { event } of run) {
+        if (event.type !== "approval_request") continue;
+        asked.push(seen.length);
+        run.send({ type: "approve", id: event.id, allow: true });
+      }
+      return { seen: seen.slice(1), asked };
     };
-    assert.equal(await saves("look"), 2, "the prompt, and the step");
-    assert.equal(await saves("change"), 3, "the prompt, the step's beginning, and its end");
+
+    const find = { name: "tool_call", input: { name: "find" } };
+    const send = { name: "tool_call", input: { name: "send" } };
+
+    test("not when it only reads", async (t) => {
+      assert.deepEqual((await saves(t, ["look", find], { waits: false })).seen, [2]);
+    });
+
+    test("when it begins and at each result, when a call may change something", async (t) => {
+      assert.deepEqual((await saves(t, ["change", "look", "change"])).seen, [0, 1, 2, 3]);
+      assert.deepEqual((await saves(t, [send])).seen, [0, 1], "a deferred tool");
+      assert.deepEqual((await saves(t, ["agent"])).seen, [0, 1], "a sub-agent");
+    });
+
+    test("not while a call waits for an approval, as none has run then", async (t) => {
+      assert.deepEqual(await saves(t, ["change", find, send], { canUseTool: "ask" }), { seen: [0, 1, 2, 3], asked: [1, 1] });
+    });
   });
 
   test("a save that fails during a task is quiet; the one at the end tells", async () => {

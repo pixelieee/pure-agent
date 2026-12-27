@@ -248,7 +248,7 @@ export class AgentSession {
 
   /** A run's events, with the conversation saved after its prompt and at each step (see stepSaver). */
   private async *saving(run: Run, agent: Agent): AsyncGenerator<Envelope> {
-    const save = stepSaver(agent, (log) => {
+    const save = stepSaver(agent, this.base, (log) => {
       if (this.write(log, true)) this.nameSaved();
     });
     for await (const env of run) {
