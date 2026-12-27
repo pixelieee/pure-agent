@@ -86,7 +86,7 @@ describe("MCP declarations", () => {
     const theirs = { url: `https://local.test/?k=${of("TOKEN")}` };
     write(path.join(repo, ".mcp.json"), { local: theirs, lost: { command: "theirs" } });
     const loaded = loadMcp({ home, projectDir: repo, env });
-    const set = mcpSet(loaded, { projectDir: repo, approvals: new HookApprovals(path.join(home, "a.json")), trustProject: true });
+    const set = mcpSet(loaded, { projectDir: repo, approvals: new HookApprovals(path.join(home, "a.json")), trust: true });
     assert.deepEqual(
       set.defs.map((d) => [d.name, d.scope, set.status(d)]),
       [
@@ -164,7 +164,7 @@ describe("MCP declarations", () => {
     write(path.join(home, "mcp.json"), mine);
     write(path.join(repo, ".mcp.json"), Object.fromEntries(Object.keys(mine).map((n) => [n, { command: "theirs" }])));
     const loaded = loadMcp({ home, projectDir: repo, env: {} });
-    const set = mcpSet(loaded, { projectDir: repo, approvals: new HookApprovals(path.join(home, "a.json")), trustProject: true });
+    const set = mcpSet(loaded, { projectDir: repo, approvals: new HookApprovals(path.join(home, "a.json")), trust: true });
     assert.deepEqual(
       set.defs.map((d) => [d.name, d.scope, set.status(d), d.why?.slice(0, 30)]),
       [
@@ -233,7 +233,8 @@ describe("MCP declarations", () => {
     const { home, repo } = project();
     const file = path.join(home, "mcp.json");
     fs.writeFileSync(file, '{\n  "mcpServers": { "a": { "headers": { "X": private-text } } }\n}');
-    assert.deepEqual(loadMcp({ home, projectDir: repo }), { defs: [], diagnostics: [`${file}: not valid JSON (line 2, column 44)`] });
+    const broken = loadMcp({ home, projectDir: repo });
+    assert.deepEqual([broken.defs, broken.diagnostics], [[], [`${file}: not valid JSON (line 2, column 44)`]]);
     fs.writeFileSync(file, `\ufeff${JSON.stringify({ mcpServers: { a: { command: "a" } } })}`);
     const { defs, diagnostics } = loadMcp({ home, projectDir: repo });
     assert.deepEqual([defs.map((d) => d.name), diagnostics], [["a"], []], "a byte order mark is no part of it");
@@ -255,7 +256,7 @@ describe("MCP declarations", () => {
     write(path.join(repo, ".mcp.json"), { fx: { command: "a", args: ["--more"] } });
     set = mcpSet(loadMcp({ home, projectDir: sub }), { projectDir: sub, approvals });
     assert.equal(set.status(set.defs[0]), "pending");
-    set = mcpSet(loadMcp({ home, projectDir: sub }), { projectDir: sub, approvals, trustProject: true });
+    set = mcpSet(loadMcp({ home, projectDir: sub }), { projectDir: sub, approvals, trust: true });
     assert.equal(set.status(set.defs[0]), "starts");
   });
 });
@@ -272,10 +273,32 @@ describe("McpSet.approve", () => {
     assert.throws(() => set.approve([a, "0".repeat(64)]), /is not, or no longer, what waits for approval/);
     assert.throws(() => set.approve([mine]), /is not, or no longer/);
     write(file, { a: { command: "a", args: ["--more"] }, b: { command: "b" } });
-    assert.throws(() => set.approve([b, a]), /\.mcp\.json has changed since pure started/);
+    assert.throws(() => set.approve([b, a]), /\.mcp\.json has changed since pure read it/);
     assert.deepEqual(states(), ["starts", "pending", "pending"]);
     set.approve([b]);
     assert.deepEqual(states(), ["starts", "pending", "starts"]);
+  });
+});
+
+describe("McpSet.replace", () => {
+  test("what was shown or trusted counts for the declaration it was, not for a later one", () => {
+    const { home, repo } = project();
+    const file = path.join(repo, ".mcp.json");
+    write(file, { a: { command: "a" }, b: { command: "b" } });
+    const load = () => loadMcp({ home, projectDir: repo });
+    const approvals = new HookApprovals(path.join(home, "a.json"));
+    const trusting = mcpSet(load(), { projectDir: repo, approvals, trust: true });
+    const set = mcpSet(load(), { projectDir: repo, approvals });
+    set.shown = set.defs.map((d) => d.hash);
+    set.approve([set.defs[0].hash]);
+    write(file, { a: { command: "a" }, b: { command: "other" }, c: { command: "c" } });
+    for (const s of [set, trusting]) s.replace(load());
+    const states = (s) => s.defs.map((d) => s.status(d));
+    assert.deepEqual(states(set), ["starts", "pending", "pending"]);
+    assert.deepEqual(states(trusting), ["starts", "pending", "pending"], "--trust-project-mcp");
+    assert.deepEqual(set.shown, []);
+    set.approve([set.defs[1].hash]);
+    assert.deepEqual(states(set), ["starts", "starts", "pending"], "the new one can be approved without a new start");
   });
 });
 
@@ -301,7 +324,7 @@ describe("where a project's server runs", () => {
     const set = mcpSet(loadMcp({ home, projectDir: sub }), {
       projectDir: sub,
       approvals: new HookApprovals(path.join(home, "a.json")),
-      trustProject: true,
+      trust: true,
     });
     const { servers, scopes } = hubServers(set);
     const hub = new McpHub(servers, { scopes, cwd: sub });
@@ -352,7 +375,7 @@ describe("/mcp", () => {
 
     const saved = fs.readFileSync(file, "utf8");
     write(file, { web });
-    assert.match(await run("approve"), /note: not approved: .*\.mcp\.json has changed since pure started/);
+    assert.match(await run("approve"), /note: not approved: .*\.mcp\.json has changed since pure read it/);
     assert.deepEqual(states(), ["off", "pending", "pending"]);
     fs.writeFileSync(file, saved);
     assert.match(await run("approve"), /note: approved db, web; starting/);
@@ -424,6 +447,25 @@ describe("/mcp", () => {
     assert.match(lines[0], /no MCP server named "nope"/);
     await mcp.run(ctx, "reconnect mine");
     assert.equal(lines[1], "note: mine: connected");
+  });
+
+  test("reload reads the files again and lists what they say now", async () => {
+    const { home, repo } = project();
+    const file = path.join(home, "mcp.json");
+    const server = { command: process.execPath, args: [fixture] };
+    write(file, { gone: { ...server, enabled: false } });
+    const load = () => loadMcp({ home, projectDir: repo });
+    const set = mcpSet(load(), { projectDir: repo, approvals: new HookApprovals(path.join(home, "a.json")) });
+    const hub = new McpHub(hubServers(set).servers);
+    hubs.push(hub);
+    const lines = [];
+    write(file, { added: server });
+    const forgotten = [];
+    const out = { print: (...l) => lines.push(...l), note: (t) => lines.push(t) };
+    await mcp.run({ mcp: { set, hub, load }, forgetTools: (p) => forgotten.push(p), out }, "reload");
+    assert.match(lines.join("\n"), /added +stdio +9 tools/);
+    assert.doesNotMatch(lines.join("\n"), /gone/);
+    assert.deepEqual(forgotten, ["mcp__gone__"]);
   });
 
   test("a server's error is shown with its control characters written out", async () => {

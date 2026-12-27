@@ -153,6 +153,11 @@ export class Swarm implements Background {
     return this.waiting ? this.busy().map((w) => w.name) : [];
   }
 
+  /** Whether any worker is at work. */
+  get active(): boolean {
+    return this.busy().length > 0;
+  }
+
   private busy(): Worker[] {
     return [...this.workers.values()].filter((w) => w.state === "working");
   }
