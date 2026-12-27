@@ -5,12 +5,19 @@ import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { bashCommand } from "./bash-command.js";
 import type { Hook, HookInput, HookResult } from "./hooks.js";
+import { startOf } from "./cut.js";
+import { defaultHookShell, HOOK_SHELL, hookProblem, maybeUnreadable, missingProblem, SAMPLE, unsetProblem, whatItMissed } from "./hook-shell.js";
+import { findShell } from "./find-shell.js";
 import { killTree, running, track } from "./process-tree.js";
 import { pathOnlyEnv, resolveProgram } from "./programs.js";
 
 const IS_WINDOWS = process.platform === "win32";
 /** Bytes kept of stdout and of stderr each. */
 const CAPTURE = 1024 * 1024;
+/** The exit code of bash for a command that there is none of. */
+const NOT_FOUND = 127;
+/** The most characters of stderr that a failure quotes. */
+const QUOTED = 500;
 
 export interface CommandHookSpec {
   /** A string runs in `shell`; an array runs the program directly, without a shell: a path, or a name on PATH. */
@@ -19,7 +26,10 @@ export interface CommandHookSpec {
   cwd?: string;
   /** Added to this process's environment. */
   env?: Record<string, string>;
-  /** For a string command. Default "sh" on POSIX, "powershell" on Windows. */
+  /**
+   * For a string command. Default "sh". On Windows "sh" and "bash" are the bash that findShell() finds, and the default is
+   * PowerShell where there is none. Without it, a command that bash would read as another one fails (hookProblem()).
+   */
   shell?: "sh" | "bash" | "powershell" | "cmd";
   /** Extra stdin fields, such as Claude Code's `session_id` and `transcript_path`. */
   fields?: Record<string, unknown>;
@@ -55,6 +65,15 @@ export function wireInput(input: HookInput, fields: Record<string, unknown> = {}
 const GATE = new Set(["UserPromptSubmit", "PreToolUse", "Stop", "PreCompact"]);
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
+/** What a failed command said, on one line. More than its first: PowerShell and node name the place before the problem. */
+function quoted(stderr: string): string {
+  const said = stderr
+    .trim()
+    .split(/\s*\n\s*/)
+    .join(" | ");
+  return said.length > QUOTED ? `${startOf(said, QUOTED)}…` : said;
+}
+
 /**
  * A command's answer as a HookResult, by Claude Code's rules:
  * - exit 2 refuses (stderr is the reason); after a tool runs, stderr goes to the model instead;
@@ -72,8 +91,8 @@ export function parseAnswer(event: HookInput["event"], code: number | null, stdo
     return GATE.has(event) ? { block: reason } : after ? { context: reason } : undefined;
   }
   if (code !== 0) {
-    const first = stderr.trim().split("\n")[0];
-    throw new Error(`exited with code ${code ?? "(killed)"}${first ? `: ${first}` : ""}`);
+    const said = quoted(stderr);
+    throw new Error(`exited with code ${code ?? "(killed)"}${said ? `: ${said}` : ""}`);
   }
   const out = stdout.trim();
   if (!out.startsWith("{"))
@@ -109,17 +128,37 @@ export function parseAnswer(event: HookInput["event"], code: number | null, stdo
   return Object.keys(r).length ? r : undefined;
 }
 
+/** What a hook decided by its stdout alone; undefined when it left the call as it was. */
+function decision(event: HookInput["event"], stdout: string): HookResult {
+  try {
+    const said = parseAnswer(event, 0, stdout, "");
+    return said && (said.block ?? said.ask ?? said.stop ?? said.input) !== undefined ? said : undefined;
+  } catch {
+    return undefined; // cut off
+  }
+}
+
 /** The program of a hook and its arguments; a command alone for bash or sh, which get it as bashCommand() says. */
 function argv(spec: CommandHookSpec): [string, string[] | string] {
   if (Array.isArray(spec.command)) {
     if (!spec.command.length || typeof spec.command[0] !== "string") throw new TypeError("A command hook needs a program to run.");
     return [spec.command[0], spec.command.slice(1)];
   }
-  const shell = spec.shell ?? (IS_WINDOWS ? "powershell" : "sh");
-  if (shell === "powershell") return ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", spec.command]];
-  if (shell === "cmd") return ["cmd.exe", ["/d", "/s", "/c", spec.command]];
-  return [shell === "bash" ? "bash" : "/bin/sh", spec.command];
+  const { shell, command } = spec;
+  const problem = shell ? undefined : hookProblem(command);
+  if (problem) throw new Error(problem);
+  if (shell === "cmd") return ["cmd.exe", ["/d", "/s", "/c", command]];
+  if (shell !== "powershell") {
+    if (!IS_WINDOWS) return [shell === "bash" ? "bash" : "/bin/sh", command];
+    const found = findShell();
+    if (found.name === "bash") return [found.path, command];
+    if (shell) throw new Error(`there is no bash for a hook with "shell": "${shell}" (Git for Windows has one)`);
+  }
+  return ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command]];
 }
+
+/** Whether it runs in bash without having asked for it: a command written for another shell must not pass in silence there. */
+const inBashByDefault = (spec: CommandHookSpec): boolean => typeof spec.command === "string" && !spec.shell && defaultHookShell() === "bash";
 
 /** Run a command with JSON on stdin; resolves with its exit code and output, killing it (and its children) on abort. */
 function runCommand(
@@ -138,7 +177,10 @@ function runCommand(
     } catch (err) {
       return reject(new Error(`could not start: ${(err as Error).message}`));
     }
-    const call = typeof args === "string" ? bashCommand(args, program) : { args, env: {} };
+    const byDefault = inBashByDefault(spec);
+    // -u ends the shell at a variable without a value. Set here and not as an option, it leaves the file of BASH_ENV alone.
+    const call = typeof args === "string" ? bashCommand(byDefault ? `set -u; ${args}` : args, program) : { args, env: {} };
+    if (byDefault) call.args.push(HOOK_SHELL);
     const child = spawn(program, call.args, {
       cwd,
       env: { ...env, ...call.env },
@@ -146,7 +188,7 @@ function runCommand(
       windowsHide: true,
     });
     const pid = child.pid;
-    if (pid !== undefined) track(pid);
+    if (pid !== undefined) track(pid, typeof args === "string" ? program : undefined);
     let stdout = "";
     let stderr = "";
     // Decode as a stream: a multi-byte character can be split across two chunks (#116).
@@ -169,28 +211,51 @@ function runCommand(
       if (err) reject(err);
       else resolve({ code, stdout, stderr });
     };
+    let stopping = false;
     const onAbort = () => {
+      stopping = true;
+      const stopped = () => finish(new Error("stopped"));
       // Only while it runs: once it has exited, its pid may be another process's.
-      if (pid !== undefined && running.has(pid)) killTree(pid, () => child.kill("SIGKILL"));
-      finish(new Error("stopped"));
+      if (pid !== undefined && running.has(pid)) void killTree(pid, () => child.kill("SIGKILL")).then(stopped);
+      else stopped();
     };
-    // Tracked until it is gone, not until the abort: on Windows taskkill takes a moment, and is itself ended if this
-    // process exits meanwhile. The exit handler then kills the tree.
     child.on("exit", () => pid !== undefined && running.delete(pid));
     signal.addEventListener("abort", onAbort, { once: true });
     child.on("error", (err) => finish(new Error(`could not start: ${err.message}`)));
-    child.on("close", (code) => finish(null, code));
+    child.on("close", (code) => stopping || finish(null, code));
   });
 }
+
+/** Whether bash can read a command. It does not run it. */
+const readable = async (command: string, cwd: string, signal: AbortSignal): Promise<boolean> =>
+  (await runCommand({ command: [findShell().path, "-n"] }, cwd, `${command}\n`, signal)).code === 0;
 
 /**
  * A hook that runs a command and speaks Claude Code's hook protocol. Use it as a Hook's `run`:
  * `{ event: "PreToolUse", matcher: "shell", run: commandHook({ command: "./check.sh" }) }`.
  */
 export function commandHook(spec: CommandHookSpec): Hook["run"] {
-  argv(spec); // a bad spec fails when the hook is made, not when it first fires
+  if (Array.isArray(spec.command)) argv(spec); // a bad spec fails when the hook is made, not when it first fires
   return async (input, signal) => {
-    const { code, stdout, stderr } = await runCommand(spec, spec.cwd ?? input.cwd, JSON.stringify(wireInput(input, spec.fields)), signal);
-    return parseAnswer(input.event, code, stdout, stderr);
+    const cwd = spec.cwd ?? input.cwd;
+    const { code, stdout, stderr } = await runCommand(spec, cwd, JSON.stringify(wireInput(input, spec.fields)), signal);
+    const answer = () => parseAnswer(input.event, code, stdout, stderr);
+    if (!inBashByDefault(spec)) return answer();
+    if (code === 0 && stderr.length >= CAPTURE) {
+      const said = decision(input.event, stdout);
+      if (said) return said;
+      throw new Error('it wrote more to stderr than pure keeps, so whether bash ran all of it can\'t be told: write less, or add "shell": "bash"');
+    }
+    if (!stderr.includes(`${HOOK_SHELL}: `)) return answer();
+    if (maybeUnreadable(code, stderr) && !(await readable(spec.command as string, cwd, signal)))
+      throw new Error(`bash can't read this command; one written for PowerShell needs "shell": "powershell": ${quoted(stderr)}`);
+    if (code === 2) return answer();
+    const sample = await runCommand({ command: SAMPLE, ...(spec.env ? { env: spec.env } : {}) }, cwd, "", signal);
+    const { variable, command } = whatItMissed(spec.command as string, stderr, sample.stderr);
+    if (variable === undefined && (command === undefined || (code !== 0 && code !== NOT_FOUND))) return answer();
+    // What it did decide holds. When bash ended there, a check behind it may not have run: then only a refusal does.
+    const said = decision(input.event, stdout);
+    if (said && (code === 0 || said.block !== undefined)) return said;
+    throw new Error(variable !== undefined ? unsetProblem(variable) : missingProblem(command!));
   };
 }

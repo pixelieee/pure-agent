@@ -19,7 +19,7 @@ function setup(requests = [], { mode = "ask", bash = true, onlyReads = (command)
     bash,
     mode,
     (m) => modes.push(m),
-    onlyReads,
+    () => onlyReads,
   );
   for (const r of requests) a.ask(r);
   return { a, sent, modes };
@@ -57,6 +57,42 @@ describe("approvals", () => {
     assert.match(a.task("go")[1].text, /except those that only read files/);
     assert.match(none.task("go")[1].text, /Edits and commands are denied/, "and the model is told so");
     assert.equal(setup().a.task("go"), "go");
+  });
+
+  test("plan mode goes by the check as it is at each call and task: a hook that comes later counts", () => {
+    let check = (command) => command === "ls";
+    const a = new Approvals(
+      () => {},
+      true,
+      "plan",
+      undefined,
+      () => check,
+    );
+    assert.equal(gate(a, shell("1", "ls")), true);
+    check = undefined;
+    assert.equal(typeof gate(a, shell("2", "ls")), "object");
+    assert.match(a.task("go")[1].text, /Edits and commands are denied/);
+  });
+
+  test("in plan mode a tool that may ask does, while a command that only reads runs", () => {
+    const { a } = setup([], { mode: "plan" });
+    const { name, input, permission } = fetch("1");
+    assert.equal(a.gate(permission, { id: "1", name, input }, undefined, undefined, true), "ask");
+    assert.equal(gate(a, shell("2", "ls")), true);
+    assert.equal(typeof gate(a, shell("3", "rm x")), "object");
+  });
+
+  test("the tools of a server that was closed or changed: no lasting yes counts for them, and their waiting calls are refused", () => {
+    const { a, sent } = setup([fetch("1"), shell("s", "ls")]);
+    a.answer("1", { allow: true, always: true });
+    assert.equal(gate(a, fetch("2")), true);
+    a.ask({ ...fetch("3"), name: "mcp__web__other" });
+    a.ask({ ...fetch("4"), name: "mcp__web2__fetch" });
+    a.forgetTools("mcp__web__");
+    assert.equal(gate(a, fetch("5")), "ask");
+    assert.deepEqual([a.waits("3"), a.waits("4"), a.waits("s")], [false, true, true]);
+    assert.deepEqual([sent.at(-1).id, sent.at(-1).allow], ["3", false]);
+    assert.match(sent.at(-1).reason, /^The server of this tool was closed or changed\./, "not that the user refused it");
   });
 
   test("always, a command: its prefix from then on, for the calls that wait too, whoever made them", () => {
@@ -161,6 +197,105 @@ describe("approvals", () => {
     assert.deepEqual(ran, ["git status"]);
     assert.equal(gate(a, shell("x", "git status")), true);
     assert.equal(gate(a, shell("x", "npm publish")), "ask");
+  });
+
+  test('a worker\'s MCP call asks each time, whatever "always" was said to; the mode still counts', () => {
+    const { a } = setup([fetch("1")]);
+    a.answer("1", { allow: true, always: true });
+    const workers = () => a.gate("exec", fetch("2"), undefined, "w1");
+    assert.deepEqual([gate(a, fetch("2")), workers()], [true, "ask"]);
+    a.mode = "auto";
+    assert.equal(workers(), true);
+  });
+
+  test("a worker's MCP call that waits: a new mode answers it, no rule does, and what a hook asks about goes on waiting", () => {
+    const each = "a worker's MCP calls ask each time";
+    /** The mode's answers to three calls of a worker: one by itself, one that a hook asks about, one whose hook says the same words. */
+    const after = (change) => {
+      const { a, sent } = setup();
+      for (const [id, hook] of [
+        ["w", undefined],
+        ["h", "a protected path"],
+        ["s", each],
+      ]) {
+        assert.equal(a.gate("exec", fetch(id), hook, "w1"), "ask");
+        assert.equal(a.ask({ ...fetch(id), reason: hook ?? each }), true);
+      }
+      change(a);
+      return sent;
+    };
+    const set = (mode) => (a) => {
+      a.mode = mode;
+      a.settle();
+    };
+    assert.deepEqual(after(set("accept-edits")), []);
+    assert.deepEqual(after(set("auto")), [yes("w")]);
+    assert.deepEqual(
+      after(set("plan")).map((s) => [s.id, s.allow]),
+      [
+        ["w", false],
+        ["h", false],
+        ["s", false],
+      ],
+    );
+    const always = (a) => {
+      a.ask(fetch("own"));
+      a.answer("own", { allow: true, always: true });
+    };
+    assert.deepEqual(after(always), [yes("own")], "always, for the session's own tool of that name");
+  });
+
+  test('a tool that may ask in plan mode: asks there whatever "always" was said to, and one yes is for one call', () => {
+    const { a, sent } = setup([fetch("1")]);
+    const may = (id) => a.gate("exec", fetch(id), undefined, undefined, true);
+    a.answer("1", { allow: true, always: true });
+    assert.equal(may("2"), true);
+    a.mode = "plan";
+    assert.equal(typeof gate(a, fetch("2")), "object", "refused without the setting");
+    assert.equal(may("2"), "ask");
+    const shown = a.shown(fetch("2"));
+    assert.deepEqual([shown.reason, a.always(shown)], ["in plan mode this tool asks each time", undefined]);
+    assert.equal(a.ask(fetch("2")), true);
+    const other = { ...fetch("3"), name: "mcp__web__open" };
+    assert.equal(a.gate("exec", other, undefined, undefined, true), "ask");
+    a.ask(other);
+    a.answer("3", { allow: true, always: true });
+    a.gate("exec", { ...other, id: "4" }, undefined, undefined, true);
+    a.ask({ ...other, id: "4" });
+    assert.deepEqual([sent, a.waits("2")], [[yes("1"), yes("3")], true]);
+    a.mode = "ask";
+    assert.equal(gate(a, other), "ask", "no rule was made in plan mode");
+    a.answer("4", { allow: true, always: true });
+    assert.equal(gate(a, other), "ask", "nor by an answer in another mode, as the call asked without an always");
+  });
+
+  test("a call that waits when plan mode is set goes on waiting if its tool may ask there, and is refused if not", () => {
+    const { a, sent } = setup();
+    assert.deepEqual([a.gate("exec", fetch("may"), undefined, undefined, true), gate(a, fetch("not"))], ["ask", "ask"]);
+    assert.equal(a.gate("exec", fetch("hook"), "a hook", undefined, true), "ask");
+    a.ask(a.shown(fetch("may")));
+    a.ask(fetch("not"));
+    a.ask({ ...fetch("hook"), reason: "a hook" });
+    a.mode = "plan";
+    a.settle();
+    assert.deepEqual(
+      sent.map((s) => [s.id, s.allow]),
+      [["not", false]],
+    );
+    assert.deepEqual([a.waits("may"), a.waits("hook")], [true, true]);
+    a.mode = "auto";
+    a.settle();
+    assert.deepEqual([sent.slice(1), a.waits("hook")], [[yes("may")], true]);
+  });
+
+  test("a hook's question goes on waiting in a new mode, also when a worker's call with its id was let ask and never did", () => {
+    const { a, sent } = setup();
+    assert.equal(a.gate("exec", fetch("same"), undefined, "w1"), "ask");
+    assert.equal(a.gate("exec", fetch("same"), "a protected path", "w1"), "ask");
+    a.ask({ ...fetch("same"), reason: "a protected path" });
+    a.mode = "auto";
+    a.settle();
+    assert.deepEqual([sent, a.waits("same")], [[], true]);
   });
 
   test("a denial, and an answer to a call that does not wait, make no rule", () => {

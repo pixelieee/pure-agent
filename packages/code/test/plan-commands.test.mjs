@@ -32,6 +32,13 @@ test("on Windows plan mode runs no command", () => {
   assert.equal(typeof check("linux"), "function");
 });
 
+test("a hook that guards what is read counts while it is on", () => {
+  const guard = { source: "user", event: "PreToolUse", matcher: "read", command: "x" };
+  const check = (hook) => planCommands({ cwd: os.tmpdir(), bash: true, hooks: [hook], env: { PATH: "/usr/bin" }, platform: "linux" });
+  assert.equal(check(guard), undefined);
+  assert.equal(typeof check({ ...guard, enabled: false }), "function");
+});
+
 describe("plan mode's commands", elsewhere, () => {
   test("a command runs when each path in it stays in the working directory, links and all", (t) => {
     const runs = checkFor(project(t));

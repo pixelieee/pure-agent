@@ -53,6 +53,15 @@ export interface ModelInfo {
   created?: number;
 }
 
+/** A recording to write down. */
+export interface Recording {
+  data: Uint8Array;
+  /** One of `AUDIO_ENDINGS`, such as "audio/webm"; what follows a ";" doesn't matter. */
+  mediaType: string;
+  /** The speech model, by the provider's own id. */
+  model: string;
+}
+
 export interface Provider {
   /** "anthropic", "openai", or a name the user gave their own provider. */
   readonly name: string;
@@ -64,6 +73,8 @@ export interface Provider {
   sample(request: ModelRequest, ctx: SampleContext): Promise<ModelMessage>;
   /** Models from the API's model list, when it has one. */
   listModels?(signal?: AbortSignal): Promise<ModelInfo[]>;
+  /** The words of a recording, where the API has speech to text; "" when nothing is said. */
+  transcribe?(recording: Recording, signal: AbortSignal): Promise<string>;
   /** Open a connection ahead of the first call, so it starts warm. Never throws. */
   warm?(): Promise<void>;
 }

@@ -1,4 +1,5 @@
 import path from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { endOf, startOf } from "../cut.js";
 import type { DirEntry, Executor } from "../types.js";
 
@@ -66,9 +67,23 @@ export function closingNote(skipped: readonly string[], other: readonly string[]
   return parts.length ? `\n[${parts.join("; ")}]` : "";
 }
 
-/** Files under `dir`, sorted, outside IGNORED_DIRS. What else the walk leaves out is counted in `skips`. */
+/** What a walk does with the files it finds may keep the process busy; after this many ms, others get their turn. */
+const BUSY_MS = 50;
+
+/**
+ * Files under `dir`, sorted, outside IGNORED_DIRS. What else the walk leaves out is counted in `skips`. An abort ends it,
+ * also when the caller only computes between the files.
+ */
 export async function* walk(exec: Executor, dir: string, signal: AbortSignal, skips: WalkSkips = noSkips()): AsyncGenerator<string> {
-  yield* walkFrom(exec, dir, signal, 0, skips);
+  let since = performance.now();
+  for await (const file of walkFrom(exec, dir, signal, 0, skips)) {
+    if (performance.now() - since > BUSY_MS) {
+      await nextTurn();
+      if (signal.aborted) return;
+      since = performance.now();
+    }
+    yield file;
+  }
 }
 
 async function* walkFrom(exec: Executor, dir: string, signal: AbortSignal, depth: number, skips: WalkSkips): AsyncGenerator<string> {
@@ -105,30 +120,4 @@ async function* walkFrom(exec: Executor, dir: string, signal: AbortSignal, depth
       yield full;
     }
   }
-}
-
-/** Glob (`**`, `*`, `?`, `{a,b}`) to RegExp over forward-slash relative paths. */
-export function globToRegExp(glob: string, ignoreCase = false): RegExp {
-  let re = "";
-  for (let i = 0; i < glob.length; i++) {
-    const ch = glob[i];
-    if (ch === "*") {
-      if (glob[i + 1] === "*") {
-        const slash = glob[i + 2] === "/";
-        re += slash ? "(?:.*/)?" : ".*";
-        i += slash ? 2 : 1;
-      } else re += "[^/]*";
-    } else if (ch === "?") re += "[^/]";
-    else if (ch === "{") re += "(?:";
-    else if (ch === "}") re += ")";
-    else if (ch === ",") re += "|";
-    else re += ch.replace(/[.+^$()|[\]\\]/g, "\\$&");
-  }
-  return new RegExp(`^${re}$`, ignoreCase ? "i" : "");
-}
-
-/** A pattern without "/" matches the file name at any depth. */
-export function matchesGlob(relative: string, glob: string, ignoreCase = false): boolean {
-  const re = globToRegExp(glob, ignoreCase);
-  return glob.includes("/") ? re.test(relative) : re.test(relative.slice(relative.lastIndexOf("/") + 1));
 }

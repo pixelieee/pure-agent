@@ -1,5 +1,6 @@
 // Changing a file of the user's that an editor, or another pure, may change at the same time: the change goes by what the
-// file holds at the last moment, and a version says which text somebody has read.
+// file holds just before it is written, and a version says which text somebody has read. There is no lock: of two changes in the
+// very same moment one can be lost.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -42,4 +43,28 @@ export function changeFile(file: string, change: (text: string | undefined) => s
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     saved = replaceFile(file, data, { mode: 0o600, orInPlace: true, still: () => textOf(file) === text });
   }
+}
+
+/**
+ * The same for a file that holds a JSON object, which `change` gets as it is, with the fields that pure does not know or
+ * cannot use; empty when there is no file. One that can't be read as such is left alone: a new file would lose what is in it.
+ */
+export function changeJson(file: string, change: (was: Record<string, unknown>) => Record<string, unknown>, version?: string | null): void {
+  changeFile(file, (text) => `${JSON.stringify(change(objectIn(file, text)), null, 2)}\n`, version);
+}
+
+/** What such a file holds, to go by before it is changed. Throws like changeJson when it can't be read. */
+export const jsonToChange = (file: string): Record<string, unknown> => objectIn(file, textOf(file));
+
+function objectIn(file: string, text: string | undefined): Record<string, unknown> {
+  if (text === undefined) return {};
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    // Said below.
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    throw new Error(`${file} does not hold a JSON object; nothing was saved, so nothing in it is lost: fix or move it, then try again`);
+  return raw as Record<string, unknown>;
 }

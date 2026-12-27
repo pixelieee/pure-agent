@@ -22,6 +22,11 @@ export interface McpServerConfig {
   exposure?: "deferred" | "direct";
   /** Tools that run without approval: "readOnly" for those the server marks read-only, "all", or "none" (default). */
   autoApprove?: "none" | "readOnly" | "all";
+  /**
+   * Tools, by the names that the server gives them, that an agent which only plans may ask the user to run, where it is refused
+   * all others that need approval. It approves nothing. Counts for a server of the user's only (see McpScope).
+   */
+  askInPlan?: string[];
   /** Per phase, in seconds, 1 to 3,600. Defaults: connect 30, list 30, call 300 (reset by progress, at most 3,600). */
   timeouts?: { connectSec?: number; listSec?: number; callSec?: number };
 }
@@ -42,6 +47,7 @@ export const SERVER_KEYS: ReadonlySet<string> = new Set([
   "enabled",
   "exposure",
   "autoApprove",
+  "askInPlan",
   "timeouts",
   "type",
 ]);
@@ -73,6 +79,7 @@ export function checkServer(name: string, cfg: unknown): string[] {
   if (c.exposure !== undefined && c.exposure !== "deferred" && c.exposure !== "direct") out.push(`${name}: "exposure" is "deferred" or "direct"`);
   if (c.autoApprove !== undefined && !["none", "readOnly", "all"].includes(c.autoApprove as string))
     out.push(`${name}: "autoApprove" is "none", "readOnly" or "all"`);
+  if (c.askInPlan !== undefined && !strings(c.askInPlan)) out.push(`${name}: "askInPlan" must be a list of tool names`);
   if (c.timeouts !== undefined) {
     const t = c.timeouts as Record<string, unknown>;
     if (
@@ -88,6 +95,9 @@ export function checkServer(name: string, cfg: unknown): string[] {
 /** Seconds from a declaration, clamped to 1 to 3,600, in milliseconds. */
 export const seconds = (v: number | undefined, fallback: number) => 1000 * Math.min(3600, Math.max(1, Number.isFinite(v) ? v! : fallback));
 
+/** What the names of a server's tools start with. No other server's do: a name has no "__" in it, and no "_" at its end. */
+export const toolPrefix = (server: string): string => `mcp__${server}__`;
+
 /** Longest tool name the model sees: OpenAI's limit. */
 export const MAX_TOOL_NAME = 64;
 
@@ -97,7 +107,7 @@ export const MAX_TOOL_NAME = 64;
  * digits of a hash of the server and tool names, so the same tool always gets the same name.
  */
 export function mcpToolName(server: string, tool: string, taken?: ReadonlySet<string>): string {
-  const name = `mcp__${server}__${tool.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+  const name = `${toolPrefix(server)}${tool.replace(/[^A-Za-z0-9_-]/g, "_")}`;
   if (name.length <= MAX_TOOL_NAME && !taken?.has(name)) return name;
   const hash = createHash("sha256").update(`${server}\0${tool}`).digest("hex").slice(0, 8);
   return `${name.slice(0, MAX_TOOL_NAME - 9)}_${hash}`;

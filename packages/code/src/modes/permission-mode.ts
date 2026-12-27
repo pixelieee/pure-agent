@@ -13,12 +13,21 @@ const PLAN_COMMANDS =
 
 /**
  * What a mode does with a call: true runs it, "ask" asks the user, `deny` refuses it with a reason for the model. A call
- * that a hook asks about (`hookAsk`; a protected path is one) never runs unasked. `onlyReads`: whether it is a command
- * that surely only reads files, which plan mode runs too; undefined when it runs no command, or this is none.
+ * that a hook asks about (`hookAsk`; a protected path is one) never runs unasked. `asksInPlan`: the user lets this tool ask
+ * where plan mode would refuse it. `onlyReads`: whether it is a command that surely only reads files, which plan mode runs
+ * too; undefined when it runs no command, or this is none.
  */
-export function decide(mode: Mode, permission: Permission, hookAsk?: string, onlyReads?: boolean): true | "ask" | { deny: string } {
+export function decide(
+  mode: Mode,
+  permission: Permission,
+  hookAsk?: string,
+  { asksInPlan = false, onlyReads }: { asksInPlan?: boolean; onlyReads?: boolean } = {},
+): true | "ask" | { deny: string } {
   if (permission === "read" && !hookAsk) return true;
-  if (mode === "plan") return onlyReads && !hookAsk ? true : { deny: PLAN_DENIAL + (onlyReads === false ? PLAN_COMMANDS : "") };
+  if (mode === "plan") {
+    if (onlyReads && !hookAsk) return true;
+    return asksInPlan ? "ask" : { deny: PLAN_DENIAL + (onlyReads === false ? PLAN_COMMANDS : "") };
+  }
   if (hookAsk) return "ask";
   return mode === "auto" || mode === "yolo" || (mode === "accept-edits" && permission === "write") ? true : "ask";
 }

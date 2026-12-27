@@ -5,18 +5,21 @@
 //     {"type":"approve","id":"toolu_…","allow":true}   ("always":true remembers it; with a "req", the state is its reply)
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}
-//     state, set, models, sessions, open, rename, name, reset, providers, setup, aside,
-//     steer_worker, stop_worker, settings, save_settings, instructions, skills, hooks, approve_hooks,
-//     mcp, approve_mcp, reconnect_mcp, agents, set_agent, save_agent, remove_agent, compact: requests with one reply each (rpc-requests.ts)
+//     state, set, models, sessions, search, usage, open, rename, name, reset, providers, setup, check_provider, remove_provider, aside,
+//     workers, open_worker, steer_worker, stop_worker, settings, save_settings, instructions, user_instructions,
+//     save_user_instructions, memory, remember, forget, restore_memory, accept_memory, drop_memory, skills, enable_skill, hooks,
+//     enable_hook, save_hook, remove_hook, approve_hooks, revoke_hooks, mcp, reload_mcp, save_mcp, remove_mcp, approve_mcp, revoke_mcp,
+//     reconnect_mcp, agents, set_agent, save_agent, remove_agent, compact, transcribe: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, {"type":"mcp_state",...} for the MCP servers,
-//   and {"type":"error","message"}.
+//   {"type":"not_saved","message"} and {"type":"error","message"}.
 import type { ContentBlock } from "@pure-agent/ai";
 import type { Content } from "@pure-agent/core";
 import { blocksOf } from "../common/blocks.js";
-import { emit, type ModeContext, needsSetup } from "./context.js";
+import { providerProblem } from "../session/no-provider.js";
+import { emit, type ModeContext, needsSetup, noProvider } from "./context.js";
 import { readAhead, readLines } from "../common/json-lines.js";
-import { jsonOutput } from "./json.js";
+import { jsonOutput, reportNotSaved } from "./json.js";
 import { LateMessages } from "./late-messages.js";
 import { contentOf } from "./rpc-content.js";
 import { reportMcp } from "./rpc-mcp-state.js";
@@ -29,7 +32,7 @@ const CLOSED = "The client closed its input.";
 /** How long the replies that wait for the network may still take once the input is closed (and the session has ended). */
 const LATE_REPLIES_MS = 3000;
 
-/** `mcpWait`: how many ms after the start the first task still waits for the MCP servers. The tools of a later one are announced to the model. */
+/** `mcpWait`: how many ms after the start, or a reload, a task still waits for the MCP servers. The tools of a later one are announced to the model. */
 export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> {
   const { approvals, session } = ctx;
   /** Questions (ask_user) still waiting for an answer. */
@@ -42,7 +45,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
   let stopping = false;
   ctx.askUser = () => (inputClosed ? { dismissed: true, reason: CLOSED } : "client");
   ctx.approve = (call, tool, _signal, opts) => {
-    const decision = approvals.gate(tool.permission, call, opts?.ask);
+    const decision = approvals.gate(tool.permission, call, opts?.ask, opts?.from, opts?.asksInPlan);
     if (decision !== "ask" || !inputClosed) return decision;
     // Nobody can approve any more: deny, and end the run instead of letting the model retry.
     ctx.current?.send({ type: "interrupt" });
@@ -54,9 +57,10 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     event: (env: Parameters<typeof json.event>[0]) => {
       const e = env.event;
       if (e.type === "approval_request") {
-        const always = approvals.always(e);
+        const shown = approvals.shown(e);
+        const always = approvals.always(shown);
         // One that is refused because its id is taken is not shown: the client's answer is for the other.
-        if (!approvals.waits(e.id)) emit({ ...env, event: { ...e, ...(always ? { always: always.text } : {}) } });
+        if (!approvals.waits(e.id)) emit({ ...env, event: { ...shown, always: always?.text } }); // in place of what a worker says of its own
         approvals.ask(e);
         return;
       }
@@ -67,36 +71,41 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     },
   };
 
-  let waiting = true;
-  const servers = ctx.mcp.hub.ready(mcpWait).then(() => void (waiting = false));
   const none = needsSetup(ctx);
   emit({
     type: "ready",
     provider: none ? null : session.providerName,
     model: none ? null : session.model,
     ...(none ? { needsSetup: true } : {}),
+    problem: providerProblem(session),
     effort: session.effortUsed,
     session: session.id,
     cwd: session.agent.executor.cwd,
     tools: session.agent.tools.map((t) => t.name),
   });
   reportMcp(ctx);
+  reportNotSaved(ctx);
   // The client is gone: stop the task and end the input, so the session is saved. Unhandled, the error would exit at once.
   process.stdout.on("error", () => {
     gone.abort();
     ctx.current?.send({ type: "interrupt" });
     process.stdin.destroy();
   });
-  /** Aborted when nobody waits for a request any more, which a model endpoint could hold for ever. */
+  /** Aborted when the client no longer reads. */
   const gone = new AbortController();
+  /** For a request that the loop below waits for, which a model endpoint could hold for ever: aborted also once the input is closed. */
+  const overdue = new AbortController();
   const { lines, ended } = readAhead(readLines(process.stdin));
-  void ended.then(() => setTimeout(() => gone.abort(), LATE_REPLIES_MS));
+  void ended.then(() => setTimeout(() => overdue.abort(), LATE_REPLIES_MS));
   let running: Promise<void> | null = null;
   const begin = (task: Content): void => {
     stopping = false;
     const start = () => {
-      if (waiting) session.withSkill(task); // one that is not there is said now, not after the wait
-      return runAfter(servers, () => session.stream(task));
+      const { hub, since } = ctx.mcp;
+      const left = since + mcpWait - Date.now();
+      const waits = left > 0 && hub.status().some((s) => s.state === "connecting");
+      if (waits) session.withSkill(task); // one that is not there is said now, not after the wait
+      return runAfter(waits ? hub.ready(left) : Promise.resolve(), () => session.stream(task));
     };
     const mine = runTask(ctx, task, out, start).then((end) => {
       approvals.clear();
@@ -122,6 +131,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     return true;
   };
   const late = new LateMessages(give);
+  const awaited = AbortSignal.any([gone.signal, overdue.signal]);
   /** The requests whose reply waits for the network. */
   let slow: Promise<unknown> = Promise.resolve();
   for await (const line of lines) {
@@ -146,7 +156,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     const error = (message: string) => reply({ type: "error", message });
     const request = requestOf(msg.type);
     if (request) {
-      const answered = (async () => request.run(ctx, msg, late, gone.signal))().then(
+      const answered = (async () => request.run(ctx, msg, late, request.slow ? gone.signal : awaited))().then(
         (line) => line && reply(line),
         (err: Error) => error(err.message),
       );
@@ -164,8 +174,10 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
         error((err as Error).message);
         continue;
       }
-      if (current) current.send({ type: "steer", content });
-      else if (msg.type === "prompt" && needsSetup(ctx)) error("no provider is set up");
+      // To a worker, its lead writes as well as the user.
+      const by = ctx.opt.worker && (msg.by === "user" || msg.by === "lead") ? { by: msg.by } : {};
+      if (current) current.send({ type: "steer", content, ...by });
+      else if (msg.type === "prompt" && needsSetup(ctx)) error(noProvider(ctx)!);
       else if (msg.type === "prompt") begin(approvals.task(content));
       else error("nothing is running");
     } else if (msg.type === "approve") {

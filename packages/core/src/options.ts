@@ -134,4 +134,12 @@ export interface StreamOptions {
   signal?: AbortSignal;
   /** Event path of this run. Set by asTool() for nested agents. With one, its calls have ids like `#2#call_1_0` outside the log. */
   path?: string;
+  /**
+   * Awaited each time tools are about to run, with those that will: once for tools that run together, and for each one of
+   * those that run in turn. Every call of the model's answer has been checked by then, and what needs an approval has it.
+   * The log holds the calls and the approvals, and the results so far, so an app can save it before anything (more) is
+   * changed. An interrupt or the timeout ends the wait, and none of the rest runs; when it throws, none of the rest runs
+   * either, and the run fails with that error. Not for a sub-agent's tools, nor for results that a replay has.
+   */
+  beforeTools?(tools: readonly Tool[]): void | Promise<void>;
 }

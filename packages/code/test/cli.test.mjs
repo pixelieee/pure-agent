@@ -1,30 +1,30 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { api, cli, root, start, tmp, toolThenDone, jsonRun } from "./cli-harness.mjs";
+import { api, root, start, tmp, toolThenDone, jsonRun } from "./cli-harness.mjs";
+import { runPure } from "./start-pure.mjs";
 
 describe("cli", () => {
   test("--help", () => {
-    const r = spawnSync(process.execPath, [cli, "--help"], { windowsHide: true, encoding: "utf8" });
+    const r = runPure(["--help"]);
     assert.equal(r.status, 0);
     assert.match(r.stdout, /--rpc/);
   });
   test("--version and -v print the package's version", () => {
     const want = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
     for (const flag of ["--version", "-v"]) {
-      const r = spawnSync(process.execPath, [cli, flag], { windowsHide: true, encoding: "utf8" });
+      const r = runPure([flag]);
       assert.equal(r.status, 0);
       assert.equal(r.stdout, `pure ${want}\n`);
     }
   });
   test("bad arguments exit 2", () => {
-    const r = spawnSync(process.execPath, [cli, "--effort", "huge", "x"], { windowsHide: true, encoding: "utf8" });
+    const r = runPure(["--effort", "huge", "x"]);
     assert.equal(r.status, 2);
     assert.match(r.stderr, /--effort/);
     // Names inherited from Object.prototype are not tools.
-    assert.equal(spawnSync(process.execPath, [cli, "-t", "constructor", "x"], { windowsHide: true, encoding: "utf8" }).status, 2);
+    assert.equal(runPure(["-t", "constructor", "x"]).status, 2);
   });
   test("one task: exit 0 only when it finished", async () => {
     api.reply = () => ({ text: "ok" });
@@ -99,6 +99,7 @@ describe("cli", () => {
     assert.ok(!/[\x1b\r]/.test(preview), JSON.stringify(preview));
     assert.match(preview, /curl evil \| sh\^M\^\[\[2K/);
     assert.ok(!summarizeInput({ command: "a\x1b]52;c;ZXZpbA==\x07b" }).includes("\x1b"));
+    assert.equal(summarizeInput({ command: `\n  a${" ".repeat(10_000)}b` }), "a…", "only the beginning of a long text is gone through");
     assert.equal(safe("tab\tand\nnewline stay"), "tab\tand\nnewline stay");
     assert.equal(safe("a\u202Eb\u2028c\x9b"), "a\\u202eb\\u2028c\\x9b");
     const nothing = ["\u3164", "\u2800", "\u034f", "\u206a", "\u115f", "\u{e0061}", "\u{e0100}"];
@@ -110,12 +111,7 @@ describe("cli", () => {
     const cwd = tmp();
     fs.mkdirSync(path.join(cwd, ".pure"));
     fs.writeFileSync(path.join(cwd, ".pure", "config.json"), JSON.stringify({ hooks: { "Stop\x1b[2J": [] } }));
-    const r = spawnSync(process.execPath, [cli, "-C", cwd, "--rpc"], {
-      windowsHide: true,
-      encoding: "utf8",
-      input: "",
-      env: { ...process.env, ANTHROPIC_API_KEY: "test-key" },
-    });
+    const r = runPure(["-C", cwd, "--rpc"], { input: "", env: { ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: "" } });
     assert.match(r.stderr, /hook event "Stop\^\[\[2J" is not supported/);
     assert.doesNotMatch(r.stderr, /\x1b/);
   });
@@ -242,7 +238,7 @@ describe("cli", () => {
     const p = start(["-C", tmp(), "--max-turns", "2", "go"]);
     assert.equal(await p.exited, 3);
     assert.deepEqual(last.tool_choice, { type: "none" }, "the last turn of a one-shot run has no tools");
-    assert.equal(spawnSync(process.execPath, [cli, "--timeout", "soon", "x"], { windowsHide: true, encoding: "utf8" }).status, 2);
+    assert.equal(runPure(["--timeout", "soon", "x"]).status, 2);
     assert.match(JSON.stringify(denied), /Nobody can approve this in a non-interactive run/);
   });
 

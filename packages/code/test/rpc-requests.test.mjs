@@ -77,13 +77,30 @@ describe("--rpc requests", () => {
       [{ model: "a b" }, /no spaces/],
       [{ model: "openai/" }, /^"model" needs an id after "openai\/"$/],
       [{ model: "claude-c", effort: "huge" }, /effort is one of/],
-      [{ model: "openai/gpt-x", effort: "high" }, /OPENAI_API_KEY/],
+      [{ model: "openai/gpt-x", effort: "high" }, /^the openai provider can't be used: OPENAI_API_KEY is not set$/],
     ])
       assert.match((await c.ask({ type: "set", ...msg })).message, why);
     const after = await c.ask({ type: "state" });
     assert.deepEqual([after.model, after.effort], ["claude-b", "medium"], "a refused set changes nothing");
     await c.close();
     assert.equal(fs.existsSync(path.join(home, "config.json")), false);
+  });
+
+  test("set: a model whose prefix is no provider does not go to an official API, nor one of a bad entry to another provider", async () => {
+    const home = tmp();
+    const own = { api: "chat", baseURL: "http://127.0.0.1:1/v1", model: "m" };
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ providers: { local: own, corp: { ...own, api: "odd" } } }));
+    const c = await client(["-C", tmp(), "-m", "claude-a"], { PURE_HOME: home, ANTHROPIC_BASE_URL: "" });
+    const set = async (model) => {
+      const line = await c.ask({ type: "set", model });
+      return line.message ?? `${line.provider}/${line.model}`;
+    };
+    assert.match(await set("gone/m"), /^"gone" is no provider that is set up \(anthropic, openai, openai-compatible, local\)$/);
+    assert.equal(await set("local/m"), "local/m");
+    assert.equal(await set("vendor/m"), "local/vendor/m", "an id with a slash");
+    assert.equal(await set("corp/m"), 'the provider "corp" in config.json can\'t be used: bad value for "api"');
+    assert.equal((await c.ask({ type: "state" })).model, "vendor/m");
+    await c.close();
   });
 
   test("models: what the provider says of each; the state then knows the window", async () => {
@@ -146,18 +163,24 @@ describe("--rpc requests", () => {
     const stub = await stubServer((req) => (req.method === "GET" ? (asked(), new Promise(() => {})) : { status: 400 }));
     t.after(() => stub.close());
     const home = tmp();
-    const mark = path.join(home, "ended");
-    const command = [process.execPath, "-e", "fs.writeFileSync(process.argv[1], '')", mark];
+    const log = path.join(home, "s.jsonl");
+    // The log names a hook that failed, also one that was stopped after the 1.5 s it has: a slow start changes nothing here.
+    const command = [process.execPath, "-e", "process.exit(1)"];
     fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ hooks: { SessionEnd: [{ hooks: [{ type: "command", command }] }] } }));
-    const c = await client(["-C", tmp()], { PURE_HOME: home, PURE_HOOK_DEPTH: "", ANTHROPIC_BASE_URL: stub.url });
+    const c = await client(["-C", tmp(), "--session", log], { PURE_HOME: home, PURE_HOOK_DEPTH: "", ANTHROPIC_BASE_URL: stub.url });
     c.send({ type: "prompt", content: "go" }); // SessionEnd is for a conversation that began
     await c.event("failure");
     c.send({ type: "models" });
     await request;
-    const closed = Date.now();
     await c.close();
-    assert.ok(Date.now() - closed < 12_000, "less than the 15 s that a model list may take");
-    assert.ok(fs.existsSync(mark));
+    const last = JSON.parse(fs.readFileSync(log, "utf8").trim().split("\n").at(-1));
+    assert.equal(last.event, "SessionEnd");
+    assert.match(last.failed, /^(exited with|timed out)/, "the hook's program was started");
+    // pure gives up on the list after 15 s and replies: had the exit waited for it, the reply would be there.
+    await assert.rejects(
+      c.until((l) => l.type === "models"),
+      /pure ended before the line/,
+    );
   });
 
   test("sessions: this directory's, or another's; no other session is opened by that", async () => {
