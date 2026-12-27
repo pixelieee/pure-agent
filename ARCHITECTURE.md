@@ -82,6 +82,7 @@ packages/code/src/
 │                     hooks), mcp.ts, mcp-file.ts (changing the
 │                     user's servers), skills.ts, user-instructions.ts (the user's AGENTS.md), paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
+│                     step-saver.ts (when a run is saved),
 │                     search.ts (words in saved conversations),
 │                     model-lists.ts (each provider's models, the current model's window), model-cache.ts,
 │                     start.ts (what a start needs of the settings),
