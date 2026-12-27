@@ -38,12 +38,12 @@ const textIn = (line: string) => line.replace(/^\s*(?:[-*]\s+)?(?:\d{4}-\d\d-\d\
 function fileOf(home: string, cwd: string, level: MemoryFile["level"]): string {
   const f = readMemory(home, cwd).find((f) => f.level === level)!;
   if (f.problem && f.given === f.text) throw new Error(`not saved: ${f.path} ${f.problem}`);
-  const dir = path.dirname(f.path);
+  const [root, dir] = [path.resolve(home), path.dirname(path.resolve(f.path))];
   // Of a folder that is still to be made (see changeFile) the part that is there: nothing is to be made behind a link.
   let there = dir;
-  while (there !== home && !fs.lstatSync(there, { throwIfNoEntry: false })) there = path.dirname(there);
-  if (there !== home && !inside(fs.realpathSync.native(home), fs.realpathSync.native(there)))
-    throw new Error(`not saved: ${there} is a link out of pure's folder`);
+  while (there !== root && !fs.lstatSync(there, { throwIfNoEntry: false })) there = path.dirname(there);
+  const isLinkOut = () => !fs.existsSync(there) || !inside(fs.realpathSync.native(root), fs.realpathSync.native(there));
+  if (there !== root && isLinkOut()) throw new Error(`not saved: ${there} is a link out of pure's folder`);
   return f.path;
 }
 
