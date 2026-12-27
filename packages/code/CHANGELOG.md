@@ -9,7 +9,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 ### Added
 
 - The model says what each shell command is for, in your language: `description` in the input of `shell`, for a client of `--rpc` to show
-  in place of the command. Where you are asked, the command itself is shown as before.
+  as the title of the step. Where you are asked, the command itself is shown as before.
 - With `--checklist` the model is reminded of the list when it works without one, and when the list has not changed for long.
 - `askInPlan` in the declaration of an MCP server names tools that ask you in plan mode instead of being refused, each time. It
   counts in `~/.pure/mcp.json` and `--mcp-config` files; a project's `.mcp.json` can't set it.

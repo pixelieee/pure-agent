@@ -17,7 +17,7 @@ async function reminded(calls, prompts = 1) {
     const list = calls[at];
     return { stop_reason: "tool_use", content: [toolUse(`t${n}`, list ? "checklist" : "look", list ?? {})] };
   });
-  const agent = new Agent({ client, tools: [look, checklistTool], hooks: checklistReminder(), system: "s" });
+  const agent = new Agent({ client, tools: [look, checklistTool], hooks: checklistReminder(() => agent.log), system: "s" });
   for (let i = 0; i < prompts; i++) await agent.run("go");
   return agent.log.flatMap((e, i) =>
     e.type === "hook" ? [[agent.log.slice(0, i).filter((x) => x.type === "tool_result" && x.name === "look").length, e.context]] : [],
@@ -32,6 +32,22 @@ test("three calls without a list: it is asked for one, once for each message", a
     [3, 9],
   );
   assert.match(all[0][1], /sees no steps of this task yet.*`checklist` now/);
+});
+
+test("an open list from before is known after another message, also to a new process; one that was done is not asked to go on", () => {
+  /** What is said at each of three calls after a message, in a conversation that has a list already. */
+  const after = (status) => {
+    const log = [
+      { type: "user", content: "go" },
+      { type: "model_response", message: { role: "assistant", content: [toolUse("t", "checklist", steps("done", status))] } },
+    ];
+    const hooks = checklistReminder(() => log);
+    const run = (event, more) => hooks.find((h) => h.event === event).run({ event, agent: "agent", ...more })?.context;
+    run("UserPromptSubmit", {});
+    return [1, 2, 3].map(() => run("PostToolUse", { call: { name: "look", input: {} } }));
+  };
+  assert.deepEqual(after("active"), [undefined, undefined, undefined]);
+  assert.match(after("done")[2], /sees no steps of this task yet/);
 });
 
 test("a list that is kept is not asked about; one that is not, after twelve calls; none once all is done", async () => {

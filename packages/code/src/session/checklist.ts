@@ -1,6 +1,6 @@
 // The checklist tool: the model writes down its steps and ticks them off, and the client shows the list. Listed with
 // --checklist, for a client of --rpc that draws it; the list is the input of the latest call.
-import type { Hook, HookInput, HookResult, Tool } from "@pure-agent/core";
+import type { Hook, HookInput, HookResult, LogEvent, Tool } from "@pure-agent/core";
 
 export const CHECKLIST = "checklist";
 
@@ -50,19 +50,37 @@ const NO_LIST = 3;
 /** So many calls since the last list with steps left, and it is asked whether the list still holds. */
 const OLD_LIST = 12;
 
+const stepsOf = (input: unknown): Partial<Input["steps"][number]>[] | undefined => {
+  const steps = (input as Partial<Input> | undefined)?.steps;
+  return Array.isArray(steps) ? steps : undefined;
+};
+
+/** Whether the last list in the conversation has steps left: the user still sees it, also after an interrupt or a restart. */
+function hasOpenList(log: readonly LogEvent[]): boolean {
+  for (let i = log.length - 1; i >= 0; i--) {
+    const e = log[i]!;
+    if (e.type !== "model_response") continue;
+    for (const b of e.message.content) {
+      const steps = b.type === "tool_use" && b.name === CHECKLIST ? stepsOf(b.input) : undefined;
+      if (steps) return steps.some((s) => s?.status !== "done");
+    }
+  }
+  return false;
+}
+
 /**
  * Hooks that remind the model of the list: once for each message of the user when it works without one, and once for each
- * list that it lets grow old. Only the session's own agent has the tool. Listed together with it.
+ * list that it lets grow old. Only for an agent that has the tool; its sub-agents don't count. `log`: its conversation.
  */
-export function checklistReminder(): Hook[] {
+export function checklistReminder(log: () => readonly LogEvent[]): Hook[] {
   let calls = 0;
   let list: "none" | "open" | "done" = "none";
   let reminded = false;
   const count = ({ call, agent }: HookInput): HookResult => {
     if (!call || agent.includes("/")) return;
     if (call.name === CHECKLIST) {
-      const steps = (call.input as Partial<Input> | undefined)?.steps;
-      if (!Array.isArray(steps)) return;
+      const steps = stepsOf(call.input);
+      if (!steps) return;
       list = steps.every((s) => s?.status === "done") ? "done" : "open";
       calls = 0;
       reminded = false;
@@ -80,7 +98,7 @@ export function checklistReminder(): Hook[] {
   };
   const again = () => {
     calls = 0;
-    list = "none";
+    list = hasOpenList(log()) ? "open" : "none";
     reminded = false;
   };
   const name = "checklist";

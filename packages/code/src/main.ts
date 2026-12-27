@@ -406,8 +406,8 @@ const makeSwarm: MakeSwarm = (dir, past) => {
 const guard = check(() => startGuard(config));
 // Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
 const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome(), off: () => bypass.on })];
-/** A client that shows the list of steps is to have one. */
-const reminder = opt.checklist && preset !== "core" ? checklistReminder() : [];
+/** A client that shows the list of steps is to have one, from an agent that has the tool for it. */
+const reminder = opt.checklist && periphery ? checklistReminder(() => session.agent.log) : [];
 /** The configured hooks that the agent has, to tell when they have changed, and their definitions. */
 let given = hooks.hooks;
 let givenDefs = [...hooks.defs];
