@@ -97,5 +97,5 @@ The model's `write` and `edit` always ask before they change a memory file, as f
 This counts for new conversations. One that began with memory, and that you go on with (`-c`, `/resume`), keeps it in its system
 prompt, with the setting at most until it is [compacted](slash-commands.md#compact).
 
-An `--rpc` client reads both files with [`memory`](json-and-rpc.md#requests), adds and takes out lines with `remember` and `forget`, and
-decides on suggestions with `accept_memory` and `drop_memory`.
+An `--rpc` client reads both files with [`memory`](json-and-rpc.md#requests), adds and takes out lines with `remember`, `forget`
+and `restore_memory`, and decides on suggestions with `accept_memory` and `drop_memory`.

@@ -71,13 +71,35 @@ export function addToMemory(home: string, cwd: string, level: MemoryFile["level"
   return { level, line };
 }
 
+/** A line that was taken out, and how many lines of the file stood before it. */
+export interface RemovedLine extends MemoryLine {
+  at: number;
+}
+
 /** Take a line out of a file: the last one that is `line` to the letter. Throws when there is none. */
-export function removeFromMemory(home: string, cwd: string, { level, line }: MemoryLine): void {
+export function removeFromMemory(home: string, cwd: string, { level, line }: MemoryLine): RemovedLine {
   const file = writableFile(home, cwd, level);
+  let from = 0;
   changeFile(file, (was = "") => {
     const lines = was.split(/(?<=\n)/);
     const at = lines.map((l) => l.replace(/\r?\n$/, "")).lastIndexOf(line);
     if (at < 0) throw new Error(`nothing to take back: ${file} has no such line any more`);
+    from = at;
     return lines.filter((_, i) => i !== at).join("");
+  });
+  return { level, line, at: from };
+}
+
+/**
+ * Put a line back that removeFromMemory took out, as it was and at its place, or at the end of a file that is shorter by now.
+ * Nothing is checked that was no reason to take it out, such as its length: the user had it there.
+ */
+export function restoreToMemory(home: string, cwd: string, { level, line, at }: RemovedLine): void {
+  if (!line.trim() || line.includes("\n")) throw new Error("not saved: what is put back is one line of a file");
+  changeFile(writableFile(home, cwd, level), (was = "") => {
+    const end = was.includes("\r\n") ? "\r\n" : "\n";
+    const lines = was.split(/(?<=\n)/).filter(Boolean);
+    const before = lines.slice(0, at).join("");
+    return `${before}${!before || before.endsWith("\n") ? "" : end}${line}${end}${lines.slice(at).join("")}`;
   });
 }
