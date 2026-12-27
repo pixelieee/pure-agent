@@ -156,7 +156,9 @@ describe("--rpc requests", () => {
     c.send({ type: "models" });
     await request;
     await c.close();
-    assert.equal(JSON.parse(fs.readFileSync(log, "utf8").trim().split("\n").at(-1)).event, "SessionEnd");
+    const last = JSON.parse(fs.readFileSync(log, "utf8").trim().split("\n").at(-1));
+    assert.equal(last.event, "SessionEnd");
+    assert.match(last.failed, /^(exited with|timed out)/, "the hook's program was started");
     // pure gives up on the list after 15 s and replies: had the exit waited for it, the reply would be there.
     await assert.rejects(
       c.until((l) => l.type === "models"),
