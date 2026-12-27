@@ -40,11 +40,12 @@ What somebody else writes into the file while pure changes it stays; of two chan
 ## What the model keeps
 
 In a terminal and over `--rpc` the model has a tool, `remember`. With it, it keeps what you tell it that is lasting, such as how you
-like to work or a decision and its reason, and corrects or takes out a line that is no longer so. You need not ask for it. pure
-shows each change as it is made. `/memory undo` takes the last one back, and again the one before:
+like to work or a decision and its reason, and corrects or takes out a line of its own that is no longer so. You need not ask for it. pure
+shows each change as it is made. `/memory undo` takes the last one back, and again the one before. A line
+that you have changed or taken out since stays as you left it:
 
 ```
-Remembered for this project: "The staging server is on port 4100", in the place of "the staging server is on port 4000" · /memory undo takes it back
+Remembered for this project: "The tests need Node 22", in the place of "The tests need Node 20" · /memory undo takes it back
 ```
 
 It saves by itself only while nothing in the conversation came from elsewhere, for a page or a file can say "remember this" and mean
@@ -53,19 +54,21 @@ a swarm worker or a file outside the project gave it, and what a shell command b
 as `curl`, `gh` or `git pull`, or from a path that leads out of the project (`..`, `~`, `$HOME`, a full path). An MCP server that gives the model
 guidance of its own counts from the start. A sub-agent counts for what it read itself; one that was interrupted, or that ran before the conversation was
 resumed, counts as from elsewhere. For all projects it saves nothing by itself, for the project's files go to the model too:
-it suggests. So it does in plan mode. A line that you wrote in an editor, without the date that pure puts before each, it leaves alone.
+it suggests. So it does in plan mode. A line that is yours it leaves alone, and tells you when it is out of date: one that you wrote or changed in an editor, saved with `/remember`, or accepted as a suggestion. `by-model.json` beside
+the project's `memory.md` says which lines are the model's, as hashes; without it all are yours.
 
-This goes by what the calls look like. A file in the project that somebody else wrote, a script that downloads something, or how an MCP server describes its tools, is not
-noticed. So look at what is shown.
+This goes by what the calls look like: common programs and plain paths. What is not noticed: a file in the project that somebody else wrote, a script or a package manager that
+downloads something, a path that a command puts together, how any MCP server describes its tools (the model gets that before it uses one), and what a [hook](hooks.md) adds. So look at what is shown.
 
-There are at most three changes for each of your messages. What `/remember` refuses is refused here too, and so are `/memory` commands.
+There are at most three changes for each of your messages, and one suggestion, which it can correct twice. What `/remember` refuses is refused here too, and so are `/memory` commands.
 
-`"memory": "ask"` in `~/.pure/config.json` lets the model save nothing by itself: everything is a suggestion then. So it is with any value that pure does not know.
+`"memory": "ask"` in `~/.pure/config.json` lets the model save nothing by itself: everything is a suggestion then. So it is with any value that pure does not know, and while that file can't be read.
 
 ## Suggestions
 
 A suggestion waits until you decide. It is in no prompt, and it is not saved without you. It waits also when you asked for it: that
-you asked would be the model's word, and what it has read can make it say so. `/remember` is the way to save something at once. The model can take back or correct its own suggestion while it waits.
+you asked would be the model's word, and what it has read can make it say so. `/remember` is the way to save something at once. The model can take back or correct what it
+suggested in this conversation while it waits; what it corrects waits as before, for the same projects.
 
 pure shows a suggestion as it is made, and `/memory` lists those that wait, with the date and the [session](sessions.md) they come from:
 

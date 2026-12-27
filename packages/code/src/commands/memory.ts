@@ -1,7 +1,7 @@
 import { exact } from "@pure-agent/tui";
 import { c, safe } from "../common/terminal-text.js";
 import type { MemoryFile } from "../config/memory.js";
-import type { MemoryChange } from "../config/memory-set.js";
+import type { MemoryChange } from "../config/memory-changes.js";
 import type { Suggestion } from "../config/memory-suggestions.js";
 import { tilde } from "../config/paths.js";
 import type { CommandOutput, SlashCommand } from "./types.js";
@@ -9,9 +9,9 @@ import type { CommandOutput, SlashCommand } from "./types.js";
 const HOW = "/memory accept <n> [--global | --project] [other words] · /memory drop <n>";
 const scope = (level: MemoryFile["level"]) => (level === "global" ? "all projects" : "this project");
 
-/** What the user is told when the model has suggested something. */
-export const suggested = (s: Suggestion): string =>
-  `Remember for ${scope(s.level)}? "${exact(s.text).replaceAll('"', '\\"')}"${s.outside.length ? ` (after reading ${exact(s.outside.join(", "))})` : ""} · /memory accept ${s.id} · /memory drop ${s.id}`;
+/** What the user is told when the model has suggested something, in the place of the suggestion `instead` if that is given. */
+export const suggested = (s: Suggestion, instead?: Suggestion): string =>
+  `Remember for ${scope(s.level)}? "${exact(s.text).replaceAll('"', '\\"')}"${s.outside.length ? ` (after reading ${exact(s.outside.join(", "))})` : ""}${instead ? `, in the place of suggestion ${instead.id}: "${exact(instead.text).replaceAll('"', '\\"')}"` : ""} · /memory accept ${s.id} · /memory drop ${s.id}`;
 
 const quoted = (line: string) => `"${exact(line.replace(/^- (?:\d{4}-\d\d-\d\d: )?/, "")).replaceAll('"', '\\"')}"`;
 

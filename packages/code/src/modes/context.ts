@@ -42,7 +42,7 @@ export interface ModeContext {
   allowed: Set<Permission>;
   /** --yolo: writes to protected paths don't ask while `on`; the TUI's yolo mode sets it, and a mode set over --rpc ends it. */
   bypass: { on: boolean };
-  /** The permission mode, "always" rules and waiting calls of --rpc, which its client answers; the TUI keeps its own. */
+  /** The permission mode, "always" rules and waiting calls of --rpc, which its client answers; the TUI keeps its own, and only its mode is here too. */
   approvals: Approvals;
   /** Anthropic-compatible mode (see config/endpoint.ts). */
   compat: boolean;

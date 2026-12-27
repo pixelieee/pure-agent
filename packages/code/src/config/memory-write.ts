@@ -31,7 +31,8 @@ export function memoryText(text: string): string {
   return kept;
 }
 
-const day = (d: Date) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+/** The day as it stands before a line. */
+export const day = (d: Date): string => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
 /** What a line of a file says, without its mark and its date. */
 export const textIn = (line: string): string => line.replace(/^\s*(?:[-*]\s+)?(?:\d{4}-\d\d-\d\d:\s*)?/, "").trimEnd();
 
@@ -39,6 +40,29 @@ const says = (all: string, kept: string) => all.split(/\r?\n/).some((l) => textI
 
 /** Whether a line of the file has this text, whatever its date. */
 export const saidIn = (file: string, kept: string): boolean => says(textOf(file) ?? "", kept);
+
+/** What `said` can mean when somebody names a line by it: the words as they are, or without a mark and a date before them. */
+export const sayings = (said: string): string[] => [...new Set([said.trim(), textIn(said.trim())])].filter(Boolean);
+
+const textAt = (home: string, cwd: string, level: MemoryFile["level"]) => textOf(readMemory(home, cwd).find((f) => f.level === level)!.path) ?? "";
+
+/** Whether the file of a level says this now; not when it can't be read. */
+export function saysIt(home: string, cwd: string, level: MemoryFile["level"], kept: string): boolean {
+  try {
+    return says(textAt(home, cwd, level), kept);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a line stands in its file, to the letter; also when that can't be read. */
+export function hasLine(home: string, cwd: string, { level, line }: MemoryLine): boolean {
+  try {
+    return textAt(home, cwd, level).split(/\r?\n/).includes(line);
+  } catch {
+    return true;
+  }
+}
 
 /** The file of a level, when it can be written. Throws for the user when it can't. */
 export function writableFile(home: string, cwd: string, level: MemoryFile["level"]): string {
@@ -93,29 +117,31 @@ export function removeFromMemory(home: string, cwd: string, { level, line }: Mem
 
 /**
  * Put `text`, with today's date, in the place of the line that says `old`, or take that line out when there is no text.
- * `old` is the line, with or without its date; one that somebody wrote in the file, not in pure's form, is left alone. Throws, with the file as it was, when that can't be.
+ * `old` is the line, with or without its date; one that is not the model's by `isOwn` is left alone. Throws, with the file as it was, when that can't be.
  */
 export function replaceInMemory(
   home: string,
   cwd: string,
   level: MemoryFile["level"],
   old: string,
-  text?: string,
+  text: string | undefined,
+  isOwn: (line: MemoryLine) => boolean,
   now = new Date(),
 ): { removed: RemovedLine; added?: MemoryLine } {
-  const wanted = textIn(old.trim());
   const line = text === undefined ? undefined : `- ${day(now)}: ${memoryText(text)}`;
   const file = writableFile(home, cwd, level);
   let removed: RemovedLine | undefined;
   changeFile(file, (was = "") => {
     const lines = was.split(/(?<=\n)/);
-    const at = wanted ? lines.map(textIn).lastIndexOf(wanted) : -1;
+    const texts = lines.map(textIn);
+    const at = Math.max(-1, ...sayings(old).map((s) => texts.lastIndexOf(s)));
     if (at < 0) throw new Error(`not changed: ${file} has no line that says this`);
-    if (!/^- \d{4}-\d\d-\d\d: /.test(lines[at]!))
-      throw new Error("not changed: the user wrote that line in an editor, and only they change it. Tell them what is out of date");
+    const found = lines[at]!.replace(/\r?\n$/, "");
+    if (!isOwn({ level, line: found }))
+      throw new Error(`not changed: that line is the user's, and only they change it. Tell them which one, and that they can do it in ${file}`);
     const rest = lines.filter((_, i) => i !== at).join("");
     if (line && says(rest, textIn(line))) throw new Error(`nothing to save: ${file} says that already`);
-    removed = { level, line: lines[at]!.replace(/\r?\n$/, ""), at };
+    removed = { level, line: found, at };
     if (line) lines[at] = lines[at]!.replace(/^.*/, () => line);
     else lines.splice(at, 1);
     const next = lines.join("");

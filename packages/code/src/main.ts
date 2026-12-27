@@ -451,7 +451,7 @@ try {
                     saves: () => config.memory !== "ask" && context?.approvals.mode !== "plan",
                     followed,
                     // A client of --rpc sees the call, and asks for `memory`.
-                    told: (is) => mode !== "rpc" && session.notify("id" in is ? suggested(is) : kept(is)),
+                    told: (is, instead) => mode !== "rpc" && session.notify("id" in is ? suggested(is, instead) : kept(is)),
                   }),
                 ]
               : []),

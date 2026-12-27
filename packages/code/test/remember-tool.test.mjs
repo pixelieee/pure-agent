@@ -7,7 +7,8 @@ import { kept, suggested } from "../dist/commands/memory.js";
 import { Memory } from "../dist/config/memory-set.js";
 import { followSubAgents, outsideOf } from "../dist/session/outside.js";
 import { rememberTool } from "../dist/session/remember-tool.js";
-import { api, client, jsonRun, tmp } from "./cli-harness.mjs";
+import { api, baseURL, client, jsonRun, tmp } from "./cli-harness.mjs";
+import { startPure } from "./start-pure.mjs";
 
 const user = (content) => ({ type: "user", content });
 const call = (name, input) => ({ type: "model_response", message: { role: "assistant", content: [{ type: "tool_use", id: "1", name, input }] } });
@@ -158,7 +159,8 @@ describe("the remember tool where it may save nothing by itself", () => {
 });
 
 describe("the remember tool where nothing from outside was read", () => {
-  const texts = (memory) => memory.read().map((f) => f.text.replace(/\d{4}-\d\d-\d\d/g, "DAY"));
+  const texts = (memory) => memory.read().map((f) => f.text.replace(/(?<=^- )\d{4}-\d\d-\d\d/gm, "DAY"));
+  const numbers = (memory) => memory.saved().map((c) => c.n);
 
   test("saves at once, tells the user, and takes it back", async () => {
     const { memory, told, tool } = place("abc", true);
@@ -195,21 +197,110 @@ describe("the remember tool where nothing from outside was read", () => {
     const { memory, tool } = place("abc", true);
     await tool.run({ text: "port 1" }, {});
     await tool.run({ text: "port 2", replaces: "port 1" }, {});
-    assert.throws(() => memory.undo(1), /no such line any more/);
+    assert.deepEqual(numbers(memory), [2], "the first can't be taken back now");
+    assert.throws(() => memory.undo(1), /changed again since then/);
     memory.undo(2);
+    assert.deepEqual(numbers(memory), [1]);
     memory.undo(1);
     assert.equal(texts(memory)[1], "");
   });
 
-  test("a line that the user wrote in an editor is left alone", async () => {
+  test("a line that somebody took out does not stand in the way of the changes before it", async () => {
+    const { memory, tool } = place("abc", true);
+    await tool.run({ text: "one" }, {});
+    await tool.run({ text: "two" }, {});
+    const file = memory.read()[1].path;
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/.*two\n/, ""));
+    assert.deepEqual(numbers(memory), [1]);
+    assert.throws(() => memory.undo(), /"two" was changed again.*the next undo goes to the change before it/);
+    assert.deepEqual(memory.undo().added.line.slice(14), "one");
+    assert.throws(() => memory.undo(), /nothing to take back/);
+    // The same through `forget` of --rpc.
+    const { added } = memory.keep("project", { text: "three" });
+    memory.remove(added);
+    assert.deepEqual(numbers(memory), []);
+  });
+
+  test("the same line added, taken out and added again: only the last of the three can be taken back, then the one before", async () => {
+    const { memory } = place("abc", true);
+    memory.keep("project", { text: "x" });
+    memory.keep("project", { replaces: "x" });
+    memory.keep("project", { text: "x" });
+    assert.deepEqual(numbers(memory), [3]);
+    assert.throws(() => memory.undo(1), /changed again/);
+    assert.equal(texts(memory)[1], "- DAY: x\n");
+    for (const [n, text] of [
+      [3, ""],
+      [2, "- DAY: x\n"],
+      [1, ""],
+    ]) {
+      memory.undo(n);
+      assert.equal(texts(memory)[1], text);
+    }
+  });
+
+  test("a line that was forgotten and written again is not put back twice", async () => {
+    const { memory } = place("abc", true);
+    memory.keep("project", { text: "x" });
+    memory.keep("project", { text: "y", replaces: "x" });
+    const file = memory.read()[1].path;
+    fs.appendFileSync(file, "- x\n");
+    memory.undo();
+    assert.equal(texts(memory)[1], "- x\n");
+  });
+
+  test("a line that is the user's is left alone, however it came there", async () => {
     const { memory, tool } = place("abc", true);
     memory.add("project", "by command");
     const file = memory.read()[1].path;
     fs.appendFileSync(file, "- by hand\n");
-    await assert.rejects(tool.run({ text: "x", replaces: "by hand" }, {}), /the user wrote that line in an editor/);
-    await assert.rejects(tool.run({ replaces: "by hand" }, {}), /only they change it/);
-    await tool.run({ text: "corrected", replaces: "by command" }, {});
-    assert.equal(texts(memory)[1], "- DAY: corrected\n- by hand\n");
+    const theirs = async (line) => {
+      await assert.rejects(tool.run({ text: "x", replaces: line }, {}), /that line is the user's/);
+      await assert.rejects(tool.run({ replaces: line }, {}), /only they change it/);
+    };
+    await theirs("by hand");
+    await theirs("by command");
+    assert.equal(texts(memory)[1], "- DAY: by command\n- by hand\n");
+    // One of its own, reworded by hand with its date, and one that the user accepted.
+    await tool.run({ text: "its own" }, {});
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("its own", "now mine"));
+    await theirs("now mine");
+    memory.accept(memory.suggest({ text: "accepted", level: "project", time: 0, outside: [] }).id);
+    await theirs("accepted");
+  });
+
+  test("its own lines are known in a later session too; one that it took out and the user wrote again is the user's", async () => {
+    const { home, cwd, memory, tool } = place("abc", true);
+    await tool.run({ text: "port 1" }, {});
+    const later = new Memory(home, cwd);
+    later.keep("project", { text: "port 2", replaces: "port 1" });
+    later.keep("project", { replaces: "port 2" });
+    later.add("project", "port 2");
+    assert.throws(() => later.keep("project", { replaces: "port 2" }), /that line is the user's/);
+    later.keep("project", { text: "port 3" });
+    const list = path.join(path.dirname(memory.read()[1].path), "by-model.json");
+    assert.doesNotMatch(fs.readFileSync(list, "utf8"), /port/);
+    fs.writeFileSync(list, "{");
+    assert.throws(() => later.keep("project", { replaces: "port 3" }), /that line is the user's/, "when that can't be told");
+  });
+
+  test("a level that is none is refused with what it can be", async () => {
+    const { tool } = place("abc", true);
+    for (const level of ["GLOBAL", null, ""]) await assert.rejects(tool.run({ text: "x", level }, {}), /`level` is "project" or "global"/);
+  });
+
+  test("the user hears which suggestion a new one stands for", async () => {
+    const { memory } = place();
+    const heard = [];
+    const { run } = rememberTool(memory, () => ({ id: "abc", agent: { log: [user("hi")] } }), {
+      root: tmp(),
+      saves: () => false,
+      told: (is, instead) => heard.push(suggested(is, instead)),
+    });
+    await run({ text: "tabs" }, {});
+    await run({ text: "spaces", replaces: "tabs" }, {});
+    assert.doesNotMatch(heard[0], /in the place of/);
+    assert.match(heard[1], /\? "spaces", in the place of suggestion 1: "tabs" · \/memory accept 2 /);
   });
 
   test("a date that the model writes before the text is left out: the line has its own", async () => {
@@ -218,12 +309,16 @@ describe("the remember tool where nothing from outside was read", () => {
     await tool.run({ text: "- 2026-01-02: port 2", replaces: "2026-01-02: port 1" }, {});
     assert.equal(texts(memory)[1], "- DAY: port 2\n");
     assert.doesNotMatch(memory.read()[1].text, /2026-01-02/);
+    const today = memory.read()[1].text.slice(2, 12);
+    await tool.run({ text: `${today}: port 3`, replaces: `${today}: port 2` }, {});
+    assert.equal(texts(memory)[1], "- DAY: port 3\n");
   });
 
   test("it takes back or corrects what it suggested and nobody accepted yet", async () => {
-    const { memory, tool } = place("abc", true);
+    const { memory, log, tool } = place("abc", true);
     await tool.run({ text: "titles in English", level: "global" }, {});
     await tool.run({ text: "titles in German", replaces: "titles in English", level: "global" }, {});
+    log.push(user("next"));
     assert.deepEqual(
       memory.suggestions().map((s) => s.text),
       ["titles in German"],
@@ -231,13 +326,117 @@ describe("the remember tool where nothing from outside was read", () => {
     assert.match(await tool.run({ replaces: "titles in German", level: "global" }, {}), /^Done/);
     assert.deepEqual([memory.suggestions(), texts(memory)], [[], ["", ""]]);
     await tool.run({ text: "titles in French", level: "global" }, {});
-    assert.match(await tool.run({ text: "here: titles in Dutch", replaces: "titles in French" }, {}), /^Saved/, "now for this project");
+    assert.match(
+      await tool.run({ text: "here: titles in Dutch", replaces: "titles in French", level: "project" }, {}),
+      /^Saved/,
+      "now for this project",
+    );
     assert.deepEqual([memory.suggestions(), texts(memory)[1]], [[], "- DAY: here: titles in Dutch\n"]);
+  });
+
+  test("a date that is what the text is about stays, and the line is found by it", async () => {
+    const { memory, tool } = place("abc", true);
+    await tool.run({ text: "2027-01-15: the release goes out" }, {});
+    assert.equal(texts(memory)[1], "- DAY: 2027-01-15: the release goes out\n");
+    await tool.run({ text: "2027-02-01: the release goes out", replaces: "2027-01-15: the release goes out" }, {});
+    assert.equal(texts(memory)[1], "- DAY: 2027-02-01: the release goes out\n");
+    await tool.run({ replaces: memory.read()[1].text.trim() }, {});
+    assert.equal(texts(memory)[1], "");
+  });
+
+  const says = (memory) => memory.suggestions().map((s) => [s.level, s.text]);
+
+  test("a correction that is refused leaves the suggestion as it was", async () => {
+    const { memory, log, tool, told } = place("abc", true);
+    await tool.run({ text: "titles in English", level: "global" }, {});
+    const refused = (input, why) => assert.rejects(tool.run({ replaces: "titles in English", ...input }, {}), why);
+    await refused({ text: "x".repeat(501) }, /over 500/);
+    await refused({ text: "the password is hunter2" }, /looks like a key/);
+    for (const text of ["a", "b", "c"]) await tool.run({ text }, {});
+    await refused({ text: "d", level: "project" }, /3 changes for each message/);
+    assert.deepEqual(says(memory), [["global", "titles in English"]]);
+    // Corrections count too.
+    await tool.run({ text: "titles 2", replaces: "titles in English" }, {});
+    await tool.run({ text: "titles 3", replaces: "titles 2" }, {});
+    await assert.rejects(tool.run({ text: "titles 4", replaces: "titles 3" }, {}), /3 times for each message/);
+    await tool.run({ replaces: "titles 3" }, {});
+    await assert.rejects(tool.run({ text: "titles 5", level: "global" }, {}), /3 times for each message/);
+    assert.equal(told.length, 6);
+    log.push(user("next"));
+    await tool.run({ text: "titles 5", level: "global" }, {});
+    assert.deepEqual(says(memory), [["global", "titles 5"]]);
+  });
+
+  test("a corrected suggestion for all projects is one for all projects still", async () => {
+    const { memory, tool } = place("abc", true);
+    await tool.run({ text: "titles in English", level: "global" }, {});
+    assert.match(await tool.run({ text: "titles in German", replaces: "titles in English" }, {}), /^Suggested/);
+    assert.deepEqual([says(memory), texts(memory)], [[["global", "titles in German"]], ["", ""]]);
+  });
+
+  test("what another conversation suggested is not its to take back", async () => {
+    const { memory, tool, reset } = place(null, true);
+    memory.suggest({ text: "theirs", level: "global", time: 1, session: "xyz", outside: [] });
+    await tool.run({ text: "mine", level: "global" }, {});
+    await assert.rejects(tool.run({ replaces: "theirs" }, {}), /no line that says this/);
+    reset();
+    await assert.rejects(tool.run({ replaces: "mine" }, {}), /no line that says this/);
+    assert.deepEqual(says(memory), [
+      ["global", "theirs"],
+      ["global", "mine"],
+    ]);
+    // A saved one that is opened again knows its own.
+    const later = place("xyz", true);
+    later.memory.suggest({ text: "theirs", level: "global", time: 1, session: "xyz", outside: [] });
+    assert.match(await later.tool.run({ replaces: "theirs" }, {}), /^Done/);
+  });
+
+  test("forgetting what waits: the same words in memory go too, or it says that they are there", async () => {
+    const one = place("abc", true);
+    await one.tool.run({ text: "titles in English", level: "global" }, {});
+    one.memory.keep("project", { text: "titles in English" });
+    assert.match(await one.tool.run({ replaces: "titles in English" }, {}), /^Done.*memory does not say it/);
+    assert.deepEqual([says(one.memory), texts(one.memory)], [[], ["", ""]]);
+    assert.equal(one.told.length, 2, "the user hears of the line that went");
+
+    for (const [there, saves] of [
+      ["global", true],
+      ["project", false],
+    ]) {
+      const p = place("abc", saves);
+      await p.tool.run({ text: "tabs", level: there === "global" ? "project" : "global" }, {});
+      if (saves) p.memory.undo(), p.memory.suggest({ text: "tabs", level: "project", time: 1, session: "abc", outside: [] });
+      p.memory.add(there, "tabs");
+      assert.match(
+        await p.tool.run({ replaces: "tabs" }, {}),
+        new RegExp(`no longer waits. But memory for ${there === "global" ? "all projects" : "this project"} says the same`),
+      );
+      assert.deepEqual(says(p.memory), []);
+      assert.equal(
+        p.memory
+          .read()
+          .map((f) => f.text)
+          .join("")
+          .includes("tabs"),
+        true,
+      );
+    }
+
+    const hand = place("abc", true);
+    await hand.tool.run({ text: "tabs", level: "global" }, {});
+    hand.memory.add("project", "x");
+    fs.appendFileSync(hand.memory.read()[1].path, "- tabs\n");
+    assert.match(await hand.tool.run({ replaces: "tabs" }, {}), /But memory for this project says the same/);
+
+    const corrected = place("abc", true);
+    await corrected.tool.run({ text: "tabs", level: "global" }, {});
+    corrected.memory.add("project", "tabs");
+    assert.match(await corrected.tool.run({ text: "spaces", replaces: "tabs" }, {}), /^Suggested.*Memory for this project still says the old words/);
   });
 
   test("a full file: a line of fewer characters but more bytes does not get in", async () => {
     const { memory, tool } = place("abc", true);
-    memory.add("project", "x".repeat(100));
+    memory.keep("project", { text: "x".repeat(100) });
     const file = memory.read()[1].path;
     fs.appendFileSync(file, `${"y".repeat(4096 - fs.statSync(file).size - 1)}\n`);
     await assert.rejects(tool.run({ text: "\u6c34".repeat(60), replaces: "x".repeat(100) }, {}), /is full, by \d+ bytes/);
@@ -246,7 +445,7 @@ describe("the remember tool where nothing from outside was read", () => {
 
   test("corrects a line, and takes one out; what was there comes back", async () => {
     const { memory, log, told, tool } = place("abc", true);
-    for (const text of ["first", "the port is 4000", "last"]) memory.add("project", text);
+    for (const text of ["first", "the port is 4000", "last"]) memory.keep("project", { text });
     await tool.run({ text: "the port is 4100", replaces: "the port is 4000" }, {});
     const now = "- DAY: first\n- DAY: the port is 4100\n- DAY: last\n";
     assert.equal(texts(memory)[1], now);
@@ -482,6 +681,57 @@ describe("remember in a run", () => {
     await c.close();
   });
 
+  test("in the terminal: plan mode only suggests, and out of it the model saves again", { timeout: 60_000 }, async (t) => {
+    const { home, cwd, env } = place();
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ mode: "plan" }));
+    api.reply = (body) => {
+      const text = JSON.stringify(body.messages.at(-1).content).includes("second task") ? "kept later" : "kept in plan mode";
+      return JSON.stringify(body.messages.at(-1)).includes("tool_result")
+        ? { text: "all done" }
+        : { tool: { id: `t${text.length}`, name: "remember", input: { text } } };
+    };
+    const terminal = `Object.assign(process.stdin, { isTTY: true, setRawMode() {} }); Object.assign(process.stdout, { isTTY: true, columns: 200, rows: 40 });`;
+    const child = startPure(["-C", cwd, "--model", "test-model"], {
+      nodeArgs: ["--import", `data:text/javascript,${encodeURIComponent(terminal)}`],
+      signal: t.signal,
+      env: { ...env, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL, OPENAI_BASE_URL: "", TERM: "xterm-256color", COLORFGBG: "15;0" },
+    });
+    child.on("error", () => {}); // the test ran out of time
+    const closed = new Promise((resolve) => child.on("close", resolve));
+    let out = "";
+    let look = () => {};
+    for (const s of [child.stdout, child.stderr]) s.on("data", (d) => ((out += d), look()));
+    const shows = (re) =>
+      new Promise((resolve, reject) => {
+        look = () => re.test(out) && resolve();
+        void closed.then(() => reject(new Error(`pure ended: ${out}`)));
+        look();
+      });
+    /** Text and Enter in one piece would be a paste. */
+    const send = async (text) => {
+      child.stdin.write(text);
+      await shows(new RegExp(text));
+      child.stdin.write("\r");
+    };
+    try {
+      await shows(/proposes a plan/);
+      await send("first task");
+      await shows(/kept in plan mode[\s\S]*all done/);
+      const memory = new Memory(home, cwd);
+      assert.deepEqual([memory.read()[1].text, memory.suggestions().map((s) => s.text)], ["", ["kept in plan mode"]]);
+      out = "";
+      child.stdin.write("\x1b[Z");
+      await shows(/auto/);
+      out = "";
+      await send("second task");
+      await shows(/kept later[\s\S]*all done/);
+      assert.match(memory.read()[1].text, /: kept later\n$/);
+    } finally {
+      child.kill();
+      await closed;
+    }
+  });
+
   test("--rpc: after a sub-agent that read only the project, the model corrects what it kept", async () => {
     const { cwd, env } = place();
     const uses = [
@@ -500,7 +750,7 @@ describe("remember in a run", () => {
     c.send({ type: "prompt", content: "the pond is on 4177. No, on 4180" });
     await c.until((l) => l.agent === "agent" && l.event?.type === "done");
     const { saved, files: now } = await c.ask({ type: "memory" });
-    assert.deepEqual([looked, saved.map((s) => s.n)], [true, [1, 2]]);
+    assert.deepEqual([looked, saved.map((s) => s.n)], [true, [2]], "the first is in the second: it comes back when that is taken back");
     assert.match(now[1].text, /4180/);
     assert.doesNotMatch(now[1].text, /4177/);
     await c.close();

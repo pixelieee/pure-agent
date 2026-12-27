@@ -101,6 +101,31 @@ describe("config files", () => {
     assert.match(warnings.at(-1), /bad value for "shell"/);
   });
 
+  test("a value of `memory` that pure does not know means that the model only suggests, and the warning says so", () => {
+    const home = tmp();
+    for (const [memory, taken] of [
+      [true, true],
+      [false, false],
+      ["ask", "ask"],
+      ["off", "ask"],
+      [0, "ask"],
+      [null, "ask"],
+    ]) {
+      write(userConfigFile(home), { memory });
+      const warnings = [];
+      assert.equal(loadConfig(home, tmp(), (w) => warnings.push(w)).memory, taken);
+      if (memory === taken) assert.deepEqual(warnings, []);
+      else assert.match(warnings.join("\n"), /^.*: bad value for "memory", "ask" is taken$/);
+    }
+  });
+
+  test("while the user's file can't be read, the model saves nothing by itself: the file may say so", () => {
+    const home = tmp();
+    fs.writeFileSync(userConfigFile(home), '{ "memory": "ask", }');
+    assert.equal(loadConfig(home, tmp()).memory, "ask");
+    assert.equal(loadConfig(tmp(), tmp()).memory, undefined, "without a file nothing is said");
+  });
+
   test("the agents' models are read from the user file only", () => {
     const [home, cwd] = [tmp(), tmp()];
     const agents = { explore: { model: "openai/small", effort: "low" }, general: {} };

@@ -490,7 +490,7 @@ same `req`. The events of a task, and its failure, do not.
   the file has changed since, nothing is saved, and the `error` says so. The reply is `user_instructions`. The model hears of the
   change [as of any other](instructions.md). A project's files are not written.
 - **`memory`.** The two [memory](memory.md) files as they are now, the global one first:
-  `{"type":"memory","off":false,"limit":4096,"files":[{"level","path","text","bytes","given","problem"}],"suggestions":[{"id","level","text","time","session","outside"}]}`.
+  `{"type":"memory","off":false,"limit":4096,"files":[{"level","path","text","bytes","given","problem"}],"suggestions":[{"id","level","text","time","session","outside"}],"saved":[{"n","added","removed"}]}`.
   - `level` is `global` (all projects) or `project`. A file that is not there is listed too, with an empty `text` and 0 `bytes`.
   - `text` is the whole file, and `bytes` its size. `given` is how many bytes of it, from the start, the model gets: at most `limit`.
   - `problem` is there when the file, or a part of it, is not used, and says why in words that follow the path.
@@ -498,11 +498,12 @@ same `req`. The events of a task, and its failure, do not.
   - `suggestions` are what the model [suggests](memory.md#suggestions), the oldest first. `time` is in ms since the epoch, `session` the saved
     conversation it comes from, when it is saved. `outside` lists what that one had read that neither the user nor the project wrote, such as
     `mcp:docs` or `example.com`: show it. Ask for `memory` after a `tool_result` of `remember` to see a new one.
-  - `saved` lists the changes that the model [made by itself](memory.md#what-the-model-keeps) since pure started, the oldest first, without those that
-    were taken back: `{"n":2,"added":{"level","line"},"removed":{"level","line","at"}}`, with `added`, `removed` or both. A higher `n` than before
-    is a new one: show the user what was saved, with a way to take it back.
-- **`undo_memory`.** Take back the change that `saved` gave with this `n`, whichever it is. The reply is `memory`. When its line is no longer there, such as
-  after a later change of the same line, it is an `error`.
+  - `saved` lists the changes that the model [made by itself](memory.md#what-the-model-keeps) since pure started and that can
+    be taken back, the oldest first, at most the last 50: `{"n":2,"added":{"level","line"},"removed":{"level","line","at"}}`, with `added`, `removed` or both. A higher `n` than before
+    is a new one: show the user what was saved, as plain text (a line that went stands there as it was in the file), with a way to take it back. A client that does not show `saved` leaves the user without a word of
+    it: set `"memory": "ask"` then. One whose line was changed again since is not in the list; it comes back when the later change is taken back.
+- **`undo_memory`.** Take back the change that `saved` gave with this `n`, whichever it is. The reply is `memory`. When its line was changed again since, it is
+  an `error`: take back the later change first.
 - **`accept_memory`.** Save the suggestion with this `id`; `text` and `level`, which may be left out, change it. Send the `text` that the
   user saw, and just that is saved. The reply is `memory`
   with `added`, as for `remember`. When it can't be saved, it is an `error` and the suggestion goes on waiting. Send it only when the user
