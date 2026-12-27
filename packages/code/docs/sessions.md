@@ -64,9 +64,11 @@ session again, also in the window where it is open.
 ```
 ~/.pure/sessions/<project>/<id>.jsonl         the conversation log
 ~/.pure/sessions/<project>/<id>.meta.json     a small summary for /resume
+~/.pure/sessions/<project>/<id>.swarm/        the conversations of its swarm's workers
 ```
 
 - `~/.pure` is `%USERPROFILE%\.pure` on Windows; `PURE_HOME` replaces it.
+- A summary counts only for the session that its file is named after; one with another `id` in it is left out of the list.
 - `<project>` is the working directory's base name plus the first 8 hex digits of a SHA-256 of its full
   path, for example `my-app-1a2b3c4d`. On Windows the path is lower-cased first.
 - `<id>` is 8 random hex digits, for example `3fa91c07`.

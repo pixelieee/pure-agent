@@ -108,6 +108,8 @@ export interface Host {
   lastAside?(): { question: string; answer: SideAnswer } | undefined;
   /** /swarm: turn swarm mode on, before a task starts. Throws with a message for the user. */
   startSwarm?(): void;
+  /** Whether what follows /swarm steps in with one worker: the command does it, also while a task runs. */
+  workerStep?(arg: string): boolean;
   /** The swarm's busy workers, each with what it does now; and whether the lead has nothing to do but wait for them. */
   swarm?(): { workers: { name: string; doing: string }[]; waiting: boolean } | undefined;
 }
@@ -356,8 +358,8 @@ export class Interactive {
   }
 
   /** The approval gate, for the agent's canUseTool (see Approvals). "ask" raises an approval_request, which the prompt answers. */
-  gate(permission: Permission, call: ToolCall, hookAsk?: string): ReturnType<Approvals["gate"]> {
-    return this.approvals.gate(permission, call, hookAsk);
+  gate(permission: Permission, call: ToolCall, hookAsk?: string, from?: string): ReturnType<Approvals["gate"]> {
+    return this.approvals.gate(permission, call, hookAsk, from);
   }
 
   /** Lines from outside a command (a swarm worker ended, the swarm's table): muted, in the transcript. */
@@ -526,7 +528,7 @@ export class Interactive {
 
   /** /swarm <task>: the task goes to the agent as typed, with swarm mode on. */
   private swarm(task: string): boolean {
-    if (!this.host.startSwarm) return false;
+    if (!this.host.startSwarm || this.host.workerStep?.(task)) return false;
     if (this.run || this.busy) {
       this.note("/swarm waits for the task to finish (esc interrupts it)", "warning");
       return true;

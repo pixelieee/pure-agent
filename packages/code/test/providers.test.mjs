@@ -761,6 +761,62 @@ describe("cli with other providers", () => {
 });
 
 describe("a chosen provider without its key", () => {
+  test("the TUI asks no other provider for its models before one is chosen in the setup", { timeout: 60_000 }, async (t) => {
+    let asked;
+    const first = new Promise((resolve) => (asked = resolve));
+    const stub = await stubServer((r) => (asked(r.url), { body: { data: [{ id: "listed-model" }] } }));
+    const home = tmp();
+    const corp = { api: "chat", baseURL: `${stub.url}/corp`, keyEnv: "CORP_KEY", model: "m" };
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ provider: "corp", model: "m", providers: { corp } }));
+    // The real command, whose pipes pass for a terminal.
+    const terminal = `Object.assign(process.stdin, { isTTY: true, setRawMode() {} }); Object.assign(process.stdout, { isTTY: true, columns: 100, rows: 40 });`;
+    const child = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(terminal)}`, cli, "-C", tmp()], {
+      windowsHide: true,
+      signal: t.signal,
+      env: {
+        ...process.env,
+        PURE_HOME: home,
+        PURE_PROVIDER: "",
+        PURE_MODEL: "",
+        CORP_KEY: "",
+        ANTHROPIC_API_KEY: "made-up-a",
+        ANTHROPIC_BASE_URL: stub.url,
+        OPENAI_API_KEY: "made-up-o",
+        OPENAI_BASE_URL: stub.url,
+        TERM: "xterm-256color",
+        COLORFGBG: "15;0",
+        NO_COLOR: "1",
+      },
+    });
+    child.on("error", () => {}); // the test ran out of time
+    const closed = new Promise((resolve) => child.on("close", resolve));
+    let out = "";
+    let look = () => {};
+    child.stdout.on("data", (d) => ((out += d), look()));
+    child.stderr.on("data", (d) => (out += d));
+    const shows = (re) =>
+      new Promise((resolve, reject) => {
+        look = () => re.test(out) && resolve();
+        void closed.then(() => reject(new Error(`pure ended: ${out}`)));
+        look();
+      });
+    try {
+      await shows(/the saved provider "corp" can't be used: CORP_KEY is not set[\s\S]*An official API key/);
+      child.stdin.write("2");
+      await shows(/using openai\//);
+      assert.deepEqual(stub.requests, []);
+      // Now that OpenAI is chosen, the picker does ask it: what was sent before would have come here too.
+      child.stdin.write("/model");
+      await shows(/list the models/);
+      child.stdin.write("\r");
+      assert.match(await first, /\/models$/);
+    } finally {
+      child.kill();
+      await closed;
+      await stub.close();
+    }
+  });
+
   test("nothing goes to another one that has its key: not in a one-shot run, not over --rpc", async () => {
     const stub = await stubServer(() => ({ status: 500, body: {} }));
     const home = tmp();

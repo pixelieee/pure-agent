@@ -435,4 +435,30 @@ describe("http transport", () => {
       server.close();
     }
   });
+
+  test("a model list or an error that never ends is read up to a limit, and its connection closed", async () => {
+    // Megabytes of a JSON text without an end, for as long as somebody reads.
+    let closed = 0;
+    const server = http.createServer((req, res) => {
+      const more = () => {
+        while (!res.destroyed && res.write("x".repeat(1024 * 1024)));
+      };
+      res.writeHead(req.url.includes("refused") ? 400 : 200, { "content-type": "application/json" });
+      res.write('{"data":[{"id":"');
+      res.on("drain", more).on("close", () => closed++);
+      more();
+    });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    try {
+      const at = (path) => opts(`http://127.0.0.1:${server.address().port}/${path}`);
+      for (const Adapter of [ChatProvider, ResponsesProvider]) {
+        await assert.rejects(new Adapter(at("v1")).listModels(), /: the model list is larger than 16 MB$/);
+        await assert.rejects(new Adapter(at("refused")).listModels(), /: 400 /);
+      }
+      while (closed < 4) await new Promise((ok) => setImmediate(ok));
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
 });

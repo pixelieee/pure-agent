@@ -53,6 +53,9 @@ export function changeJson(file: string, change: (was: Record<string, unknown>) 
   changeFile(file, (text) => `${JSON.stringify(change(objectIn(file, text)), null, 2)}\n`, version);
 }
 
+/** What such a file holds, to go by before it is changed. Throws like changeJson when it can't be read. */
+export const jsonToChange = (file: string): Record<string, unknown> => objectIn(file, textOf(file));
+
 function objectIn(file: string, text: string | undefined): Record<string, unknown> {
   if (text === undefined) return {};
   let raw: unknown;

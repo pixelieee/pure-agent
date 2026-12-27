@@ -1,9 +1,10 @@
 // Setting up a provider in a running session, for /provider and --rpc's `setup`: its key and endpoint
-// (config/configure-provider.ts), then the session's switch to it.
-import { DEFAULT_MODELS, isBuiltin } from "@pure-agent/ai";
+// (config/configure-provider.ts), then the session's switch to it. And the switch away from one that was removed.
+import { DEFAULT_MODEL, DEFAULT_MODELS, hasKey, isBuiltin, type Env } from "@pure-agent/ai";
 import { configureProvider, type ProviderContext, type ProviderSetup } from "../config/configure-provider.js";
 import { pureHome, tilde } from "../config/paths.js";
-import { saveUserConfig, userConfigFile } from "../config/settings.js";
+import { startProvider } from "../config/providers.js";
+import { loadConfig, saveUserConfig, userConfigFile } from "../config/settings.js";
 import type { AgentSession } from "./agent-session.js";
 import { providerProblem } from "./no-provider.js";
 
@@ -54,4 +55,30 @@ export function applyProviderSetup(
   deps.forgetModels?.(r.name, saved);
   const used = deps.useProvider(r.name, saved);
   return { ...used, lines: [...lines, ...used.lines] };
+}
+
+/**
+ * After the provider `name` was removed (config/remove-provider.ts): when the session was using it, go on with what the
+ * environment still gives it, else with the provider that the next pure would start with. When there is none, the session
+ * is left on Anthropic without credentials, which every mode takes for "not set up".
+ */
+export function leaveProvider(session: AgentSession, env: Env, name: string, anthropic: boolean): void {
+  const { providers, providerName: current } = session;
+  if (current !== name && !(name === "openai" && current === "openai-compatible")) return;
+  const usable = (p: string) => {
+    if (p === "anthropic") return anthropic;
+    if (p === "openai-compatible" && !env.OPENAI_BASE_URL) return false;
+    return (isBuiltin(p) || Object.hasOwn(providers, p)) && hasKey(p, env, providers);
+  };
+  const next = () => {
+    try {
+      const config = loadConfig(pureHome(), session.agent.executor.cwd);
+      return startProvider({}, env, { ...config, providers }, anthropic);
+    } catch {
+      return undefined; // PURE_PROVIDER still names the one that is gone
+    }
+  };
+  const start = usable(current) ? { provider: current, model: session.model } : next();
+  const to = start?.model && usable(start.provider) ? `${start.provider}/${start.model}` : `anthropic/${DEFAULT_MODEL}`;
+  session.switchModel(to, true);
 }

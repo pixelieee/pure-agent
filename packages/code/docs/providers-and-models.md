@@ -9,7 +9,7 @@ pure speaks three model APIs through three built-in providers, and any host you 
 | `openai-compatible` | Chat Completions on any compatible host (DeepSeek, Kimi, GLM, Qwen, vLLM, Ollama, ...) | `OPENAI_BASE_URL`, and usually `OPENAI_API_KEY` | none: pass `-m` |
 
 pure never prints the value of `OPENAI_BASE_URL` or a custom provider's URL: `/status` shows the
-variable's name, or `providers.<name> in config.json`.
+variable's name, or `providers.<name> in config.json`, and an endpoint's error names the address as `[address]`.
 
 ## Choosing a provider
 
@@ -146,11 +146,15 @@ whether the TUI shows it.
 `/model` asks each provider for its models: the current provider's, plus OpenAI's and your own
 providers' when their keys are set. The picker groups them by provider. The lists are kept in
 `~/.pure/models.json` (keyed by provider and a hash of its base URL, never the URL). While a
-provider has settings for **This session only**, lists stay in memory. `/model` opens at
+provider has settings for **This session only**, lists stay in memory; the workers of a [swarm](subagents.md#swarm-mode) never write the file. `/model` opens at
 once with the last run's lists while the providers are asked again in the background. With no saved lists,
 it waits for the current provider and then up to 3 seconds for the others; a provider that does not answer
 within 15 seconds keeps its saved list, if any. pure adds what the APIs do not report, such as the context window and effort
 levels of OpenAI models; the context window feeds the `ctx` share on the status line.
+
+In every mode, pure asks the current provider once per run when a conversation, also a sub-agent's, reaches 16,000
+tokens: [compaction](slash-commands.md#compact) needs the context window. Until the answer comes, the last run's list
+counts.
 
 Custom providers with `api: "responses"` list every model ID their `/models` endpoint returns.
 

@@ -377,3 +377,96 @@ describe("--rpc enable_hook", () => {
     await c.close();
   });
 });
+
+describe("--rpc save_hook and remove_hook", () => {
+  const say = (text) => [process.execPath, "-e", `console.log("${text}")`];
+  const event = "UserPromptSubmit";
+
+  test("a hook is added, changed and removed; the next task goes by it", async () => {
+    const { home, cwd, env } = place();
+    const file = path.join(home, "config.json");
+    const read = () => JSON.parse(fs.readFileSync(file, "utf8"));
+    const bodies = [];
+    api.reply = (body) => (bodies.push(JSON.stringify(body.messages.at(-1))), { text: "ok" });
+    const c = await client(["-C", cwd], env);
+    const heard = async () => (await c.run("go"), ["one", "two", "six"].filter((t) => bodies.at(-1).includes(t)));
+    const save = (hook, id) => c.ask({ type: "save_hook", hook, ...(id ? { id } : {}) });
+    assert.deepEqual(await heard(), []);
+
+    const [one] = (await save({ event, command: say("one"), timeout: 20, name: "first" })).hooks;
+    assert.deepEqual([one.status, one.source, one.name, one.file], ["runs", "user", "first", file]);
+    assert.deepEqual(read(), { hooks: { [event]: [{ hooks: [{ type: "command", command: say("one"), timeout: 20, name: "first" }] }] } });
+    await save({ event, command: say("two") });
+    assert.deepEqual(await heard(), ["one", "two"]);
+
+    const { hooks } = await save({ event, command: say("six") }, one.id);
+    assert.deepEqual(
+      hooks.map((h) => h.command),
+      [say("six"), say("two")],
+      "in its place, whole",
+    );
+    assert.equal(hooks[0].timeout, undefined);
+    assert.deepEqual(await heard(), ["two", "six"]);
+    assert.match((await save({ event, command: say("one") }, one.id)).message, /^not saved: this hook is not, or no longer, in/);
+
+    assert.equal((await c.ask({ type: "remove_hook", id: hooks[0].id })).hooks.length, 1);
+    assert.deepEqual(await heard(), ["two"]);
+    assert.match((await c.ask({ type: "remove_hook", id: hooks[0].id })).message, /not, or no longer, in/);
+    assert.deepEqual((await c.ask({ type: "remove_hook", id: hooks[1].id })).hooks, []);
+    assert.deepEqual(read(), {});
+    assert.deepEqual(await heard(), []);
+    await c.close();
+  });
+
+  test("a guard that is changed during a task guards the rest of it; one that is removed stops at once", async () => {
+    const { cwd, env } = place();
+    const c = await client(["-C", cwd], env);
+    const guard = { event: "PreToolUse", matcher: "write", command: [process.execPath, "-e", "process.exit(2)"] };
+    const [{ id }] = (await c.ask({ type: "save_hook", hook: guard })).hooks;
+    // By turns: a command that waits for approval, in which the hooks change, and a write.
+    let n = 0;
+    api.reply = () => {
+      n++;
+      if (n > 4) return { text: "ok" };
+      const call = n % 2 ? { name: "shell", input: { command: "echo" } } : { name: "write", input: { path: "x", content: "x" } };
+      return { tool: { id: `t${n}`, ...call } };
+    };
+    c.send({ type: "prompt", content: "go" });
+    /** Change the hooks while the command waits, refuse it, and say what comes of the write. */
+    const during = async (change) => {
+      const command = await c.event("approval_request");
+      assert.equal(command.name, "shell");
+      const reply = await c.ask(change);
+      c.send({ type: "approve", id: command.id, allow: false });
+      await c.event("tool_result");
+      const write = await c.event("approval_request", "tool_result");
+      if (write.type === "approval_request") c.send({ type: "approve", id: write.id, allow: false });
+      return { asked: write.type === "approval_request", hooks: reply.hooks };
+    };
+    const changed = await during({ type: "save_hook", id, hook: { ...guard, timeout: 9 } });
+    assert.deepEqual([changed.asked, changed.hooks[0].status], [false, "runs"], "the hook refused it");
+    const removed = await during({ type: "remove_hook", id: changed.hooks[0].id });
+    assert.deepEqual([removed.asked, removed.hooks], [true, []]);
+    await c.event("done");
+    await c.close();
+  });
+
+  test("one that could not be used is an error to show; --no-hooks saves it and runs none", async () => {
+    const { home, cwd, env } = place();
+    const c = await client(["-C", cwd, "--no-hooks"], env);
+    const save = (hook, id) => c.ask({ type: "save_hook", hook, id });
+    for (const [hook, error] of [
+      [undefined, /save_hook needs an object "hook"/],
+      [{ command: "x" }, /not saved: a hook needs an "event" \(supported: SessionStart/],
+      [{ event: "Nope", command: "x" }, /not saved: hook event "Nope" is not supported/],
+      [{ event, command: " " }, /not saved: "command" should be a string or a list of strings$/],
+      [{ event, command: "x", matcher: "(" }, /not saved: matcher "\(" is not a valid regular expression$/],
+      [{ event, command: "x", timeOut: 3 }, /not saved: unknown field "timeOut"/],
+    ])
+      assert.match((await save(hook)).message, error);
+    assert.equal(fs.existsSync(path.join(home, "config.json")), false);
+    assert.deepEqual((await save({ event, command: "exit 0" })).hooks, []);
+    assert.ok(fs.existsSync(path.join(home, "config.json")));
+    await c.close();
+  });
+});

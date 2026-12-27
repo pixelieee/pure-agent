@@ -1,7 +1,7 @@
 // The requests of `pure --rpc` that ask about the session or change it: its state, models, saved sessions, provider,
 // and side questions. Each gets one reply. The requests about the settings are in rpc-settings.ts, those about one
-// provider in rpc-providers.ts, those about instruction files, skills, hooks and MCP servers in rpc-extensions.ts, and
-// those about agents in rpc-agents.ts.
+// provider in rpc-providers.ts, those about instruction files, skills, hooks and MCP servers in rpc-extensions.ts,
+// those about agents in rpc-agents.ts, and those about a swarm's workers in rpc-workers.ts.
 // The lines that drive a task (prompt, steer, approve, answer, interrupt) are in rpc.ts. A client writes these lines, so
 // every field is checked here.
 import path from "node:path";
@@ -16,15 +16,16 @@ import { applyProviderSetup, useProvider } from "../session/setup-provider.js";
 import { nameConversation } from "../session/naming.js";
 import { providerProblem } from "../session/no-provider.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
-import type { Swarm } from "../session/swarm.js";
 import { type ModeContext, needsSetup, noProvider } from "./context.js";
 import { SAFE_MODES } from "./permission-mode.js";
 import { AGENT_REQUESTS } from "./rpc-agents.js";
 import { contentOf } from "./rpc-content.js";
 import { EXTENSION_REQUESTS } from "./rpc-extensions.js";
 import { optional, required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
-import { PROVIDER_REQUESTS } from "./rpc-providers.js";
+import { providerRequests } from "./rpc-providers.js";
+import { searchRequest } from "./rpc-search.js";
 import { SETTINGS_REQUESTS } from "./rpc-settings.js";
+import { WORKER_REQUESTS } from "./rpc-workers.js";
 
 /** The "model" of a line, if it has one. */
 function modelId(msg: RpcMessage): string | undefined {
@@ -132,19 +133,13 @@ function setupOf(ctx: ModeContext, msg: RpcMessage): ProviderSetup {
   return { name, builtin, save: msg.save, key, model, baseURL, ...(there ? {} : { api: api as CustomProvider["api"] | undefined }) };
 }
 
-function swarmOf({ session }: ModeContext): Swarm {
-  if (!session.swarm) throw new Error("swarm mode is off");
-  return session.swarm;
-}
-
-/** A worker as it is now. */
-const workerLine = (swarm: Swarm, name: string) => ({ type: "worker", ...swarm.list().find((w) => w.name === name)! });
-
 const REQUESTS: Record<string, RpcRequest> = {
   ...SETTINGS_REQUESTS,
   ...EXTENSION_REQUESTS,
-  ...PROVIDER_REQUESTS,
+  ...providerRequests(stateOf),
+  search: searchRequest(),
   ...AGENT_REQUESTS,
+  ...WORKER_REQUESTS,
   state: { run: stateOf },
 
   // For this process only: the user's settings keep their defaults. A mode decides about the calls that wait for an answer
@@ -280,24 +275,6 @@ const REQUESTS: Record<string, RpcRequest> = {
     async run(ctx) {
       withProvider(ctx);
       return { type: "name", ...(await nameConversation(ctx.session)) };
-    },
-  },
-
-  // The user steps in with one worker of the swarm: a message to it while it works, or its end.
-  steer_worker: {
-    run(ctx, msg) {
-      const [swarm, name] = [swarmOf(ctx), required(msg, "name")];
-      swarm.tell(name, required(msg, "content"));
-      return workerLine(swarm, name);
-    },
-  },
-
-  stop_worker: {
-    slow: true, // until its process has exited
-    async run(ctx, msg) {
-      const [swarm, name] = [swarmOf(ctx), required(msg, "name")];
-      await swarm.stopWorker(name, true);
-      return workerLine(swarm, name);
     },
   },
 

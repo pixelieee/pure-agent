@@ -77,10 +77,14 @@ packages/code/src/
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
 │                     worker-trust.ts (what a swarm's workers run without a saved approval),
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
-│                     hooks.ts, hook-scripts.ts (the files a hook names), mcp.ts, mcp-file.ts (changing the
+│                     remove-provider.ts (forgetting one),
+│                     hooks.ts, hook-scripts.ts (the files a hook names), hook-file.ts (changing the user's
+│                     hooks), mcp.ts, mcp-file.ts (changing the
 │                     user's servers), skills.ts, user-instructions.ts (the user's AGENTS.md), paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
-│                     model-cache.ts, start.ts (what a start needs of the settings), no-provider.ts (while the
+│                     search.ts (words in saved conversations),
+│                     model-lists.ts (each provider's models, the current model's window), model-cache.ts,
+│                     start.ts (what a start needs of the settings), no-provider.ts (while the
 │                     chosen provider can't be used),
 │                     setup-provider.ts (switching to a provider once it is set up), check-provider.ts (whether
 │                     it answers),
@@ -89,7 +93,10 @@ packages/code/src/
 │                     now, and as the task began), agent-changes.ts (the user's files and setting), ask-user.ts, checklist.ts, side-questions.ts (/btw), naming.ts,
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
 │                     (the workers and their limits), swarm-mode.ts (turning it on and off), worker.ts (one
-│                     worker process), swarm-tools.ts (the lead's tools)
+│                     worker process), swarm-tools.ts (the lead's tools), swarm-files.ts (the workers on disk),
+│                     swarm-report.ts and swarm-earlier.ts (what the lead is told of a worker),
+│                     swarm-told.ts (which reports the lead's saved log has),
+│                     worker-activity.ts (what a worker does now, and when it is silent for long)
 ├─ commands/          one file per slash command, index.ts (the registry), parse.ts (matching,
 │                     completion, parsing a line), types.ts, shared.ts, format.ts
 └─ modes/
@@ -108,7 +115,8 @@ packages/code/src/
    ├─ json.ts         `pure --json`: one event per line
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
                      reply (rpc-settings.ts: those about the settings, rpc-providers.ts: about one provider, rpc-agents.ts: about agents, rpc-extensions.ts: about
-                     instruction files, skills and hooks, rpc-mcp.ts: about MCP servers), rpc-message.ts: what they share;
+                     instruction files, skills and hooks, rpc-mcp.ts: about MCP servers,
+                     rpc-search.ts: a search in saved conversations, rpc-workers.ts: about a swarm's workers), rpc-message.ts: what they share;
                      rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
                      messages answered before the task gets them
 ```
