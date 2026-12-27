@@ -55,6 +55,9 @@ describe("the user's hooks in config.json", () => {
     const h = home({ hooks: { Stop: [{ hooks: [entry("a"), entry("a", { enabled: false })] }] } });
     saveHook(h.dir, { event: "Stop", command: "b" }, h.ids()[0]);
     assert.deepEqual(h.read().hooks.Stop[0].hooks, [entry("b"), entry("a", { enabled: false })]);
+    const other = home({ hooks: { Stop: [{ hooks: [entry("a", { enabled: false }), entry("a")] }] } });
+    saveHook(other.dir, { event: "Stop", command: "b" }, other.ids()[0]);
+    assert.deepEqual(other.read().hooks.Stop[0].hooks, [entry("a", { enabled: false }), entry("b")], "the one that is on");
   });
 
   test("the same hook twice, or in a file that is not as it should be, is refused", () => {

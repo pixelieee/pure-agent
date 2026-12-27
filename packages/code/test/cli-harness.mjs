@@ -18,7 +18,7 @@ export const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpd
 export const cli = path.join(root, "packages/code/dist/main.js");
 
 // A fake Messages API on localhost. `api.reply` decides each response from the request body; a promise
-// holds it back.
+// holds it back. `tool` is one call, `tools` several in one response.
 // `api.models` is its model list.
 export const api = { reply: () => ({ text: "hi" }), models: [] };
 /** Where the fake API listens; set before the tests run. */
@@ -36,12 +36,12 @@ const server = http.createServer((req, res) => {
       res.writeHead(r.status, { "content-type": "application/json" });
       return res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: r.error } }));
     }
-    const block = r.tool
-      ? {
-          start: { type: "tool_use", id: r.tool.id, name: r.tool.name, input: {} },
-          delta: { type: "input_json_delta", partial_json: JSON.stringify(r.tool.input) },
-        }
-      : { start: { type: "text", text: "" }, delta: { type: "text_delta", text: r.text } };
+    const calls = r.tools ?? (r.tool ? [r.tool] : []);
+    const blocks = calls.map((t) => ({
+      start: { type: "tool_use", id: t.id, name: t.name, input: {} },
+      delta: { type: "input_json_delta", partial_json: JSON.stringify(t.input) },
+    }));
+    if (!blocks.length) blocks.push({ start: { type: "text", text: "" }, delta: { type: "text_delta", text: r.text } });
     const events = [
       {
         type: "message_start",
@@ -55,10 +55,12 @@ const server = http.createServer((req, res) => {
           usage: { input_tokens: 1, output_tokens: 1 },
         },
       },
-      { type: "content_block_start", index: 0, content_block: block.start },
-      { type: "content_block_delta", index: 0, delta: block.delta },
-      { type: "content_block_stop", index: 0 },
-      { type: "message_delta", delta: { stop_reason: r.stop ?? (r.tool ? "tool_use" : "end_turn") }, usage: { output_tokens: 1 } },
+      ...blocks.flatMap((block, index) => [
+        { type: "content_block_start", index, content_block: block.start },
+        { type: "content_block_delta", index, delta: block.delta },
+        { type: "content_block_stop", index },
+      ]),
+      { type: "message_delta", delta: { stop_reason: r.stop ?? (calls.length ? "tool_use" : "end_turn") }, usage: { output_tokens: 1 } },
       { type: "message_stop" },
     ];
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -140,6 +142,7 @@ export async function client(args = [], env = {}) {
     },
     run: async (content, more) => (send({ type: "prompt", content, ...more }), event("done")),
     kill: (signal) => p.child.kill(signal),
+    exited: p.exited,
     close: async () => (p.child.stdin.end(), assert.equal(await p.exited, 0, p.stderr())),
     /** Everything it has written, on both streams. */
     output: () => JSON.stringify([ready, ...seen]) + p.stderr(),

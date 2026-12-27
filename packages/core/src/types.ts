@@ -271,7 +271,7 @@ export type LiveEvent =
    */
   | { type: "compaction_paused"; reason: "breaker" | "refill" }
   /** A sub-agent started (asTool()); its own events follow under `path`. `role`: what kind of agent it is, the tool's name. */
-  | { type: "subagent_start"; path: string; depth: number; role: string }
+  | { type: "subagent_start"; path: string; depth: number; role: string; title?: string }
   /**
    * A sub-agent ended; its usage is also in the caller's result. "error": its run failed (a provider error), with
    * the message in `error` and the usage of what it did before.

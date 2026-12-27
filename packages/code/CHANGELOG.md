@@ -53,6 +53,11 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   command.
 - `--rpc` clients can have the model give a conversation a short name, in place of its first prompt: `name`. It is asked only
   then, and never replaces a name that was given.
+- The rows of a swarm's workers show the command or file of the call that runs, and for how long; `workers` over `--rpc` has them
+  as `detail` and `since`. The lead is told when nothing came from a worker for 5 minutes, so that it can stop it.
+- `/swarm stop <worker>` and `/swarm tell <worker> <message>`: step in with one worker while the task runs.
+- `--rpc` clients can list a swarm's workers (`workers`) and read what one did (`open_worker`), also in a conversation that was
+  opened again. A worker has a `title`, a few words of the lead on its task, also in `subagent_start`.
 - `--rpc` clients can write to a swarm's worker or stop it: `steer_worker`, `stop_worker`.
 - `--rpc` clients can turn swarm mode on and off with `set` (`swarm`), and `state` says whether it is on.
 - `user` events with a message to a swarm's worker at work (`steer`) say who wrote it: `by` is `user` or `lead`.
@@ -78,6 +83,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A `shell` setting (user file only) picks the shell the `shell` tool runs in.
 - The first-run setup lists the providers already in the settings, to use one at once, and adds an endpoint on the
   spot, by its API format, next to the official OpenAI and Anthropic keys. Until one is chosen, the start card and the status line say `no model yet`.
+- `--rpc` clients can forget a provider: `remove_provider` removes its saved key, and the entry of one of your own. The reply
+  says what stays because the environment sets it, and which provider is in use then.
 - `--rpc` clients can ask a provider for its model list before the first message: `check_provider` says how many models it
   has, or what is wrong with the key or the address.
 
@@ -171,12 +178,19 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.
+- A long task with `-p`, `--json` or `--rpc`, and a swarm's worker, compacts the conversation before it is full, as the interactive
+  session does: pure now looks up the model's context window there too.
 - On Windows, a command that is stopped (timeout, interrupt, or pure exiting) takes the programs behind `npm run` with it;
   they went on and held their ports.
 - Saving a key replaces `credentials.json` as a whole: when pure is killed meanwhile, the old file is still there, and a key
   that another pure saves at the same time is kept.
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
+- When a conversation with a swarm goes on in a later session, the lead is told that its workers no longer run, how far each
+  came, and the last message of one whose report was lost, as when pure was killed. Before, it took them for running. Its
+  workers are the ones that this conversation started.
+- When a swarm's worker fails or is stopped, the lead is told which files it had changed, which of its `write` and
+  `edit` calls still ran, and what it said last. Before, a failed one left only its error.
 - Two workers of a swarm that edit one file at the same time no longer lose a change.
 - What the user tells a swarm's worker (`steer_worker`) reaches the lead with the worker's report. Before, the lead did not
   learn of it, and could undo what the worker had done. When a worker finishes and goes on with a message that it had not
@@ -205,6 +219,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `SessionStart` hooks run again with the next prompt when an interrupt stopped them during the first one, also after a
   change of model or effort. Before, the conversation went on without their context.
 - When an endpoint quotes your API key in its error text, `pure` shows and saves `[API key]` in its place.
+- An endpoint's error names the address as `[address]`, as the docs say, and `[API key]` stands for the key in base64 too. With
+  the `chat` and `responses` formats, a model list or an error without an end no longer holds pure up.
 - Saving a key no longer overwrites a `credentials.json` that is there but can't be read or is not valid JSON, which
   lost every saved key: it stops with a message that names the file, and a start warns that the file is not used.
 - A saved `OPENAI_BASE_URL` is no longer combined with an `OPENAI_API_KEY` from the environment, which sent that key
@@ -252,6 +268,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   `/etc` (`/private/etc`), a usr-merged Linux's `/bin`, `/sbin` and `/lib`, and a home or Windows folder reached
   through a symlink, junction or 8.3 short name. On Windows, `SystemRoot` and `windir` are read in any case, and
   an empty one is skipped (#203).
+- A new key for a provider of your own replaces the saved one also when it goes to another variable; the old one stayed in
+  `credentials.json`.
 - `glob` and `grep` with a pattern such as `a,b.txt` no longer find everything that starts with `a`.
 - `glob` and `grep` with a file pattern of many stars no longer take minutes.
 - A model that sends broken JSON in a tool call is told so, instead of that a field is missing which it did send.

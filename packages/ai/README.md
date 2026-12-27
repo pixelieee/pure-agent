@@ -63,11 +63,11 @@ end_turn, 11 output tokens
 |---|---|
 | `Provider` | The interface: `name`, `sample(request, ctx)`, optional `listModels(signal)` and `warm()` |
 | `ModelRequest`, `SampleContext`, `ModelInfo` | A turn's request, the streaming context, a model as `listModels` reports it |
-| `AnthropicProvider` | Anthropic Messages. Options: `client` (an `Anthropic` instance), `compat` (send only standard fields, for Anthropic-compatible endpoints) |
+| `AnthropicProvider` | Anthropic Messages. Options: `client` (an `Anthropic` instance), `compat` (send only standard fields, for Anthropic-compatible endpoints), `hideAddress` (`[address]` stands for the client's base URL in errors) |
 | `ResponsesProvider` | OpenAI Responses. Options: `apiKey`, `baseURL`, `name`, plus the HTTP options |
 | `ChatProvider` | Chat Completions. Options: `baseURL`, `apiKey`, `name`, `reasoningEffort`, plus the HTTP options |
 | `HttpOptions` | `maxRetries` (see below), `retryBaseMs` (500), `idleTimeoutMs` (no response or a pause in the stream: 60 s for api.openai.com, else 120 s), `connectTimeoutMs` (30 s), `headers` |
-| `ProviderError` | A failed call: `provider`, `status`, `code`, `retryable`, `retries`, `timeouts`. Its message never contains the base URL |
+| `ProviderError` | A failed call: `provider`, `status`, `code`, `retryable`, `retries`, `timeouts`. Its message never contains the base URL, unless that is OpenAI's own: `[address]` stands in its place |
 | `ContextOverflowError` | A `ProviderError` for a request larger than the context window, from every provider; `tokens` and `limit` when the API gave them. `isContextOverflow(err)` tests for it |
 | `overflowOf(provider, status, message, code?)` | The overflow error for an API error's text and code, or `undefined`: for a provider of your own |
 | `estimateTokens(text \| blocks)`, `estimateMessages(messages)` | A token estimate with no tokenizer: one per CJK character, UTF-8 bytes / 4 for other text, 1,600 per image |

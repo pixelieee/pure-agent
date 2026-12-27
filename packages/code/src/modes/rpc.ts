@@ -5,8 +5,8 @@
 //     {"type":"approve","id":"toolu_…","allow":true}   ("always":true remembers it; with a "req", the state is its reply)
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}
-//     state, set, models, sessions, search, open, rename, name, reset, providers, setup, check_provider, aside,
-//     steer_worker, stop_worker, settings, save_settings, instructions, user_instructions,
+//     state, set, models, sessions, search, open, rename, name, reset, providers, setup, check_provider, remove_provider, aside,
+//     workers, open_worker, steer_worker, stop_worker, settings, save_settings, instructions, user_instructions,
 //     save_user_instructions, skills, enable_skill, hooks, enable_hook, save_hook, remove_hook,
 //     approve_hooks, revoke_hooks, mcp, reload_mcp, save_mcp, remove_mcp, approve_mcp, revoke_mcp,
 //     reconnect_mcp, agents, set_agent, save_agent, remove_agent, compact: requests with one reply each (rpc-requests.ts)

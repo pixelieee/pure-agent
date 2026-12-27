@@ -52,6 +52,7 @@ describe("approvals", () => {
     assert.equal(gate(a, fetch("5")), "ask");
     assert.deepEqual([a.waits("3"), a.waits("4"), a.waits("s")], [false, true, true]);
     assert.deepEqual([sent.at(-1).id, sent.at(-1).allow], ["3", false]);
+    assert.match(sent.at(-1).reason, /^The server of this tool was closed or changed\./, "not that the user refused it");
   });
 
   test("always, a command: its prefix from then on, for the calls that wait too, whoever made them", () => {
