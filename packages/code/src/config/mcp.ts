@@ -101,6 +101,12 @@ function readFile(file: string, scope: McpScope, diagnostics: string[], env: Env
       const { headers: _, ...rest } = config;
       config = rest;
     }
+    if (scope === "project" && config.askInPlan) {
+      // What plan mode lets through is for the user to say, and approving a server does not say it.
+      say("askInPlan is ignored in a project's .mcp.json; set it in ~/.pure/mcp.json");
+      const { askInPlan: _, ...rest } = config;
+      config = rest;
+    }
     if (scope === "project") {
       // Not looked for in the command: a script in it may use variables of its own.
       const names = variablesIn([config.url ?? "", ...Object.values(config.env ?? {})]);

@@ -205,6 +205,45 @@ describe("approvals", () => {
     assert.deepEqual(after(always), [yes("own")], "always, for the session's own tool of that name");
   });
 
+  test('a tool that may ask in plan mode: asks there whatever "always" was said to, and one yes is for one call', () => {
+    const { a, sent } = setup([fetch("1")]);
+    const may = (id) => a.gate("exec", fetch(id), undefined, undefined, true);
+    a.answer("1", { allow: true, always: true });
+    assert.equal(may("2"), true);
+    a.mode = "plan";
+    assert.equal(typeof gate(a, fetch("2")), "object", "refused without the setting");
+    assert.equal(may("2"), "ask");
+    const shown = a.shown(fetch("2"));
+    assert.deepEqual([shown.reason, a.always(shown)], ["in plan mode this tool asks each time", undefined]);
+    assert.equal(a.ask(fetch("2")), true);
+    const other = { ...fetch("3"), name: "mcp__web__open" };
+    assert.equal(a.gate("exec", other, undefined, undefined, true), "ask");
+    a.ask(other);
+    a.answer("3", { allow: true, always: true });
+    assert.deepEqual([sent, a.waits("2")], [[yes("1"), yes("3")], true]);
+    a.mode = "ask";
+    assert.equal(gate(a, other), "ask", "no rule was made in plan mode");
+  });
+
+  test("a call that waits when plan mode is set goes on waiting if its tool may ask there, and is refused if not", () => {
+    const { a, sent } = setup();
+    assert.deepEqual([a.gate("exec", fetch("may"), undefined, undefined, true), gate(a, fetch("not"))], ["ask", "ask"]);
+    assert.equal(a.gate("exec", fetch("hook"), "a hook", undefined, true), "ask");
+    a.ask(a.shown(fetch("may")));
+    a.ask(fetch("not"));
+    a.ask({ ...fetch("hook"), reason: "a hook" });
+    a.mode = "plan";
+    a.settle();
+    assert.deepEqual(
+      sent.map((s) => [s.id, s.allow]),
+      [["not", false]],
+    );
+    assert.deepEqual([a.waits("may"), a.waits("hook")], [true, true]);
+    a.mode = "auto";
+    a.settle();
+    assert.deepEqual([sent.slice(1), a.waits("hook")], [[yes("may")], true]);
+  });
+
   test("a hook's question goes on waiting in a new mode, also when a worker's call with its id was let ask and never did", () => {
     const { a, sent } = setup();
     assert.equal(a.gate("exec", fetch("same"), undefined, "w1"), "ask");

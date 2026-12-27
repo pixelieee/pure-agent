@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `askInPlan` in the declaration of an MCP server names tools that ask you in plan mode instead of being refused, each time. It
+  counts in `~/.pure/mcp.json` and `--mcp-config` files; a project's `.mcp.json` can't set it.
 - Memory: pure gives the model the facts and preferences that you write in `~/.pure/memory.md`, and for one project in
   `~/.pure/projects/<project>/memory.md`, up to 4 KiB each. `/memory`, and `memory` over `--rpc`, show the files.
   `"memory": false` or `--no-context-files` turns it off.
