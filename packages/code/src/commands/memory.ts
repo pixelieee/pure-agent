@@ -1,28 +1,54 @@
+import { exact } from "@pure-agent/tui";
 import { c, safe } from "../common/terminal-text.js";
+import type { MemoryFile } from "../config/memory.js";
+import type { Suggestion } from "../config/memory-suggestions.js";
 import { tilde } from "../config/paths.js";
-import type { SlashCommand } from "./types.js";
+import type { CommandOutput, SlashCommand } from "./types.js";
+
+const HOW = "/memory accept <n> [--global | --project] [other words] · /memory drop <n>";
+const scope = (level: MemoryFile["level"]) => (level === "global" ? "all projects" : "this project");
+
+/** What the user is told when the model has suggested something. */
+export const suggested = (s: Suggestion): string =>
+  `Remember for ${scope(s.level)}? "${exact(s.text)}"${s.outside.length ? ` (after reading ${exact(s.outside.join(", "))})` : ""} · /memory accept ${s.id} · /memory drop ${s.id}`;
+
+/** A line that was saved, with the way back. */
+export function saved(out: CommandOutput, { level, line }: { level: MemoryFile["level"]; line: string }, off?: string): void {
+  out.print(`remembered for ${scope(level)}: ${safe(line)}`, c.gray("/memory undo takes it out again"));
+  if (off) out.print(c.yellow(`memory is off, so the model does not get it: ${off}`));
+}
 
 export const memory: SlashCommand = {
   name: "memory",
-  args: "[undo]",
-  summary: "what later conversations are told: the files, and how to edit them; undo takes the last /remember back",
+  args: "[accept <n> | drop <n> | undo]",
+  summary: "what later conversations are told: the files, and what waits for your yes; undo takes the last line out again",
   whileBusy: true,
   run({ out, memory }, arg) {
-    if (arg === "undo") {
-      try {
-        out.print(`taken out again: ${safe(memory.undo().line)}`);
-      } catch (err) {
-        out.print(c.red(safe((err as Error).message)));
-      }
-      return;
+    const [, verb, id, level, text] = /^(accept|drop|undo)(?:\s+(\d{1,9}))?(?:\s+--(global|project)(?=\s|$))?(?:\s+([\s\S]+))?$/.exec(arg) ?? [];
+    try {
+      if (arg === "undo") return out.print(`taken out again: ${safe(memory.undo().line)}`);
+      if (verb === "accept" && id)
+        return saved(out, memory.accept(Number(id), { level: level as MemoryFile["level"] | undefined, text }), memory.off);
+      if (verb === "drop" && id && !level && !text) return out.print(`dropped: ${exact(memory.drop(Number(id)).text)}`);
+    } catch (err) {
+      return out.print(c.red(safe((err as Error).message)));
     }
-    if (arg) return out.print(c.gray("/memory shows the files · /memory undo takes the last /remember back"));
+    if (arg) return out.print(c.gray(`/memory shows the files and what waits · ${HOW} · /memory undo`));
     if (memory.off) out.print(c.yellow(`memory is off: ${memory.off}`));
     for (const f of memory.read()) {
       const size = f.bytes ? `${f.bytes.toLocaleString("en-US")} bytes` : "empty";
-      out.print(`  ${c.bold(f.level === "global" ? "all projects" : "this project")} ${c.gray(`${size} ·`)} ${safe(tilde(f.path))}`);
+      out.print(`  ${c.bold(scope(f.level))} ${c.gray(`${size} ·`)} ${safe(tilde(f.path))}`);
       if (f.problem) out.print(c.yellow(`    it ${safe(f.problem)}`));
     }
+    const waiting = memory.suggestions();
+    if (waiting.length) out.print(c.bold("suggested, not saved"));
+    for (const s of waiting) {
+      out.print(`  ${s.id}  ${exact(s.text)}`);
+      const from = [scope(s.level), new Date(s.time).toLocaleDateString("sv"), ...(s.session ? [`session ${s.session}`] : [])];
+      if (s.outside.length) from.push(`after reading ${s.outside.join(", ")}`);
+      out.print(c.gray(`     ${exact(from.join(" · "))}`));
+    }
+    if (waiting.length) out.print(c.gray(HOW));
     out.print(c.gray("/remember <text> adds a line · edit the files in any editor, or make them; your next message goes by them"));
   },
 };

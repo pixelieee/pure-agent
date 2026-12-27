@@ -2,7 +2,7 @@
 
 Memory is what you want pure to know in later conversations: facts and preferences, such as "the staging server is
 on port 4000" or "answers in short sentences, please". It is two files that you write, in an editor or with `/remember`. The model
-has no tool to add to them.
+can only [suggest](#suggestions) a line.
 
 | File | For |
 |---|---|
@@ -37,6 +37,32 @@ A line is not saved, and pure says why, when
 
 What somebody else writes into the file while pure changes it stays; of two changes in the very same moment one can be lost.
 
+## Suggestions
+
+In a terminal and over `--rpc` the model has a tool, `remember`, that suggests one line for memory: when you ask it to remember
+something, or when you tell it something lasting. The suggestion waits until you decide. It is in no prompt, and
+nothing is saved without you.
+
+It waits also when you asked for it. That you asked would be the model's word, and a page or a file that it has read can make it say so.
+`/remember` is the way to save something at once.
+
+pure shows a suggestion as it is made, and `/memory` lists those that wait, with the date and the [session](sessions.md) they come from:
+
+```
+/memory accept 3                          save it
+/memory accept 3 --global                 save it for all projects
+/memory accept 3 the server is on 4001    save it in other words
+/memory drop 3                            forget it
+```
+
+"After reading" names what the conversation had read by then that neither you nor the project wrote: MCP servers, sub-agents,
+swarm workers, and the hosts of web addresses in shell commands. Look twice at those: a page can try to get something
+into memory. A program that reads the web without an address in its command is not noticed.
+
+There is at most one suggestion for each of your messages, and at most 20 wait in a project, in `suggestions.json` beside its
+`memory.md`. What `/remember` refuses can't be suggested. One-shot runs (`pure "task"` without a terminal on both ends, `--json`), swarm
+workers and sub-agents have no such tool, nor does pure with `--tools` or with memory off.
+
 ## Memory or instruction files
 
 Rules for how to work belong in [`AGENTS.md`](instructions.md): the model is told to follow them, and a project's are shared
@@ -70,4 +96,5 @@ The model's `write` and `edit` always ask before they change a memory file, as f
 This counts for new conversations. One that began with memory, and that you go on with (`-c`, `/resume`), keeps it in its system
 prompt, with the setting at most until it is [compacted](slash-commands.md#compact).
 
-An `--rpc` client reads both files with [`memory`](json-and-rpc.md#requests), and adds and takes out lines with `remember` and `forget`.
+An `--rpc` client reads both files with [`memory`](json-and-rpc.md#requests), adds and takes out lines with `remember` and `forget`, and
+decides on suggestions with `accept_memory` and `drop_memory`.
