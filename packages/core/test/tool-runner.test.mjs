@@ -82,6 +82,12 @@ describe("beforeTools", () => {
     assert.match(agent.log.find((e) => e.type === "tool_result").output, /^Cancelled/);
   });
 
+  test("the timeout ends the wait for one that never ends", async () => {
+    const { agent, seen } = setup([toolUse("a", "change", {})], { timeout: 50 });
+    assert.equal((await agent.run("go", { beforeTools: () => new Promise(() => {}) })).stopReason, "timeout");
+    assert.deepEqual(seen, []);
+  });
+
   test("when it throws, nothing runs, each call has a result, and the conversation can go on", async () => {
     for (const beforeTools of [
       () => {
