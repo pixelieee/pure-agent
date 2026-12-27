@@ -314,9 +314,9 @@ describe("pure -c", () => {
   const saw = reply;
   afterEach(() => void (reply = saw));
   // Async: the fake API runs in this process, so a blocking spawn would never get its answers.
-  const run = (args, home, cwd, started = () => {}) =>
+  const run = (args, home, cwd, started = () => {}, nodeArgs = []) =>
     new Promise((resolve) => {
-      const child = spawn(process.execPath, [cli, "-C", cwd, ...args], {
+      const child = spawn(process.execPath, [...nodeArgs, cli, "-C", cwd, ...args], {
         windowsHide: true,
         env: {
           ...process.env,
@@ -405,8 +405,15 @@ describe("pure -c", () => {
     const script = `require("fs").appendFileSync(${JSON.stringify(log)}, "ran;"); require("net").connect(${server.address().port}, "127.0.0.1").on("error", () => {}).on("close", () => process.exit()).resume()`;
     fs.writeFileSync(path.join(cwd, "deploy.js"), script);
     reply = (n) => (n === 1 ? { tool: { id: "t1", name: "shell", input: { command: "node deploy.js" } } } : { text: "done" });
+    // A slow disk: a command that did not wait for the save would run, and be killed, before the save is done.
+    const slowDisk = `import fs from "node:fs";
+      const sync = fs.fsyncSync;
+      fs.fsyncSync = (fd) => (Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400), sync(fd));`;
     let child;
-    const killed = run(["--allow", "all", "deploy it"], home, cwd, (c) => (child = c));
+    const killed = run(["--allow", "all", "deploy it"], home, cwd, (c) => (child = c), [
+      "--import",
+      `data:text/javascript,${encodeURIComponent(slowDisk)}`,
+    ]);
     const socket = await connected;
     const gone = new Promise((ok) => child.once("exit", ok));
     child.kill("SIGKILL");

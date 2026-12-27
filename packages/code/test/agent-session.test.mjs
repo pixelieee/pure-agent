@@ -963,6 +963,33 @@ describe("AgentSession", () => {
 
     test("not while a call waits for an approval, as none has run then", async (t) => {
       assert.deepEqual(await saves(t, ["change", find, send], { canUseTool: "ask" }), { seen: [0, 1, 2, 3], asked: [1, 1] });
+      const hooks = [{ event: "PreToolUse", matcher: "look", run: () => ({ ask: "a hook wants to know" }) }];
+      assert.deepEqual(await saves(t, ["change", "look"], { canUseTool: "ask", hooks }), { seen: [0, 1, 2], asked: [1, 1] });
+    });
+
+    test("before a call that may change something starts, however late the run's events are read", async () => {
+      const saved = () => fromJSONL(fs.readFileSync(session.store.file(session.id), "utf8")).map((e) => e.type);
+      let atStart;
+      let started;
+      const running = new Promise((ok) => (started = ok));
+      const run = async () => {
+        atStart = saved();
+        started();
+        return "ok";
+      };
+      const { session, api } = make({
+        agent: { cwd: tmp(), tools: [{ name: "change", description: "", permission: "exec", inputSchema: { type: "object" }, run }] },
+      });
+      const answer = api.sample;
+      let turns = 0;
+      api.sample = async (req) => {
+        const m = await answer(req);
+        return ++turns > 1 ? m : { ...m, stop_reason: "tool_use", content: [{ type: "tool_use", id: "a", name: "change", input: {} }] };
+      };
+      session.newSession();
+      // Whoever reads the events is still at the model's answer when the call starts.
+      for await (const { event } of session.stream("go")) if (event.type === "model_response") await running;
+      assert.deepEqual(atStart, ["user", "model_response"]);
     });
   });
 

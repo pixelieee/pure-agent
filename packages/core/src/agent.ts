@@ -342,6 +342,7 @@ export class Agent {
       record: (ev) => this.record(ev, rt),
       fire: (input, opts) => this.fire(input, rt, opts),
       background: () => (rt.nested || this.replay ? undefined : this.options.background),
+      beforeTools: opts.beforeTools,
       ...(this.nesting ?? { depth: 0, ...treeLimits(this.options) }),
     });
 

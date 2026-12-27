@@ -23,6 +23,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   counts the work's usage. A run that ends with an error has no usage, as before.
 - `LocalExecutor` options take `shell`, a path to bash or PowerShell; `findShell()` and `executor.shellPath`
   say which one runs.
+- `beforeTools`, an option of `stream()` and `run()`: awaited each time tools are about to run, with the calls approved and in
+  the log, so that an app can save it before anything is changed.
 - `AgentOptions.cacheKey`, put on every request: by default a random key per agent, kept by `fork()`,
   `continueWith()` and sub-agents, which share the conversation's prefix.
 - `usageOf`, `spentBy`, `addUsage` and `emptyUsage`: the tokens of a response or an event, and their sum.
