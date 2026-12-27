@@ -7,8 +7,8 @@
 //     {"type":"interrupt"}
 //     state, set, models, sessions, search, usage, open, rename, name, reset, providers, setup, check_provider, remove_provider, aside,
 //     workers, open_worker, steer_worker, stop_worker, settings, save_settings, instructions, user_instructions,
-//     save_user_instructions, memory, remember, forget, accept_memory, drop_memory, skills, enable_skill, hooks, enable_hook, save_hook, remove_hook,
-//     approve_hooks, revoke_hooks, mcp, reload_mcp, save_mcp, remove_mcp, approve_mcp, revoke_mcp,
+//     save_user_instructions, memory, remember, forget, restore_memory, accept_memory, drop_memory, skills, enable_skill, hooks,
+//     enable_hook, save_hook, remove_hook, approve_hooks, revoke_hooks, mcp, reload_mcp, save_mcp, remove_mcp, approve_mcp, revoke_mcp,
 //     reconnect_mcp, agents, set_agent, save_agent, remove_agent, compact: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, {"type":"mcp_state",...} for the MCP servers,
@@ -46,7 +46,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
   let stopping = false;
   ctx.askUser = () => (inputClosed ? { dismissed: true, reason: CLOSED } : "client");
   ctx.approve = (call, tool, _signal, opts) => {
-    const decision = approvals.gate(tool.permission, call, opts?.ask, opts?.from);
+    const decision = approvals.gate(tool.permission, call, opts?.ask, opts?.from, opts?.asksInPlan);
     if (decision !== "ask" || !inputClosed) return decision;
     // Nobody can approve any more: deny, and end the run instead of letting the model retry.
     ctx.current?.send({ type: "interrupt" });
@@ -58,9 +58,10 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     event: (env: Parameters<typeof json.event>[0]) => {
       const e = env.event;
       if (e.type === "approval_request") {
-        const always = approvals.always(e);
+        const shown = approvals.shown(e);
+        const always = approvals.always(shown);
         // One that is refused because its id is taken is not shown: the client's answer is for the other.
-        if (!approvals.waits(e.id)) emit({ ...env, event: { ...e, always: always?.text } }); // in place of what a worker says of its own
+        if (!approvals.waits(e.id)) emit({ ...env, event: { ...shown, always: always?.text } }); // in place of what a worker says of its own
         approvals.ask(e);
         return;
       }

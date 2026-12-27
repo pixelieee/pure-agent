@@ -110,6 +110,27 @@ describe("MCP declarations", () => {
     assert.match(loaded.diagnostics[1], /local: \$\{TOKEN\} stays as it is written/);
   });
 
+  test("askInPlan counts in the user's files, --mcp-config too; in a project's it is left out, and approves nothing with it", () => {
+    const { home, repo } = project();
+    const extra = path.join(home, "app.json");
+    const server = (command) => ({ command, askInPlan: ["open"] });
+    write(path.join(home, "mcp.json"), { mine: server("m"), both: { command: "b" } });
+    write(extra, { app: server("a") });
+    write(path.join(repo, ".mcp.json"), { theirs: server("t"), both: server("other") });
+    const { defs, diagnostics } = loadMcp({ home, projectDir: repo, files: [extra] });
+    assert.deepEqual(
+      defs.map((d) => [d.name, d.declared.askInPlan, d.config.askInPlan]),
+      [
+        ["mine", ["open"], ["open"]],
+        ["both", undefined, undefined],
+        ["app", ["open"], ["open"]],
+        ["theirs", undefined, undefined],
+      ],
+    );
+    assert.equal(diagnostics.length, 2);
+    for (const said of diagnostics) assert.match(said, /askInPlan is ignored in a project's \.mcp\.json/);
+  });
+
   test("files of other programs: an unknown key is left out with a word, `disabled` and `streamable-http` are understood", () => {
     const { home, repo } = project();
     write(path.join(home, "mcp.json"), {

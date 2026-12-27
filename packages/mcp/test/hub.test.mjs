@@ -721,4 +721,15 @@ describe("McpHub.replace", () => {
     assert.equal(hub.list()[0].name, echo.name, "served as deferred");
     assert.equal(hub.get(echo.name).permission, "exec");
   });
+
+  test("askInPlan: the tools that a user's server names, declared or deferred; none of a project's server", async () => {
+    const config = server({ exposure: "direct", askInPlan: ["echo", "dotted.name", "gone"] });
+    const hub = hubOf({ fx: config, theirs: config }, { scopes: { theirs: "project" } });
+    await hub.start();
+    const asks = (tools) => tools.filter((t) => hub.asksInPlan(t)).map((t) => t.name);
+    assert.deepEqual(asks(hub.directTools()), ["mcp__fx__echo", "mcp__fx__dotted_name"]);
+    assert.equal(hub.asksInPlan(hub.get("mcp__fx__echo")), true);
+    assert.equal(hub.get("mcp__fx__echo").permission, "exec", "it approves nothing");
+    assert.equal(hub.asksInPlan({ ...hub.get("mcp__fx__echo") }), false, "not one that the hub did not give out");
+  });
 });

@@ -20,6 +20,16 @@ describe("permission modes", () => {
     assert.deepEqual(decide("plan", "read", "why"), refused);
   });
 
+  test("a tool that may ask in plan mode: a question there and never a yes, and no change in the other modes", () => {
+    for (const permission of ["write", "exec"])
+      for (const hook of [undefined, "why"]) {
+        assert.equal(decide("plan", permission, hook, true), "ask");
+        for (const mode of ["ask", "accept-edits", "auto", "yolo"])
+          assert.equal(decide(mode, permission, hook, true), decide(mode, permission, hook));
+      }
+    assert.equal(decide("plan", "read", "why", true), "ask");
+  });
+
   test("only plan mode adds to the task; yolo is not among the modes a client may set", () => {
     assert.equal(taskIn("auto", "go"), "go");
     assert.deepEqual(

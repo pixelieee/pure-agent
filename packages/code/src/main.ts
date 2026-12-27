@@ -242,7 +242,7 @@ let context: ModeContext | undefined;
 const canUseTool: CanUseTool = (call, tool, signal, opts) => {
   // Its server was replaced while a hook looked at the call: an answer, and an "always", would be about the one there now.
   if (!hub.serves(tool)) return { deny: "The server of this tool was closed or changed. The user did not decide about the call." };
-  return !opts?.ask && allowed.has(tool.permission) ? true : context!.approve(call, tool, signal, opts);
+  return !opts?.ask && allowed.has(tool.permission) ? true : context!.approve(call, tool, signal, { ...opts, asksInPlan: hub.asksInPlan(tool) });
 };
 
 /** Ctrl+C: interrupt the running task, or quit. */

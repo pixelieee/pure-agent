@@ -214,6 +214,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"accept_memory","id":3,"text":"The server is on 4001","level":"global"}` | `memory` | Yes |
 | `{"type":"drop_memory","id":3}` | `memory` | Yes |
 | `{"type":"forget","level":"project","line":"- 2026-12-27: The staging server is on port 4000"}` | `memory` | Yes |
+| `{"type":"restore_memory","level":"project","line":"- 2026-12-27: The staging server is on port 4000","at":3}` | `memory` | Yes |
 | `{"type":"skills","reload":true}` | `skills` | Yes |
 | `{"type":"enable_skill","name":"deploy","enabled":false}` | `skills` | Yes |
 | `{"type":"hooks"}` | `hooks` | Yes |
@@ -252,8 +253,8 @@ same `req`. The events of a task, and its failure, do not.
     it takes. The level you gave comes back with a model that takes it.
   - `mode` is a [permission mode](permissions-and-security.md#permission-modes): `ask`, `accept-edits`, `plan` or `auto`. It
     counts at once, also for a task that runs. The calls that wait for an answer are decided again, a sub-agent's and a
-    worker's too: what the new mode runs is approved, `plan` refuses all of them, and the rest go on waiting, as do those
-    that a hook or a protected path asks about. An `approval` event says what became of each. The calls of one model
+    worker's too: what the new mode runs is approved, `plan` refuses all but those of [`askInPlan`](mcp.md#fields), and the
+    rest go on waiting, as do those that a hook or a protected path asks about. An `approval` event says what became of each. The calls of one model
     turn are checked together, before the first of them runs: those already let through still run (`interrupt` stops
     them). The mode stays after `open` and `reset`. `--rpc` starts in `ask`, whatever the `mode` setting says. `yolo`
     cannot be set; after `--yolo`, setting any mode puts the protected paths back. What `--allow` covers runs in every mode.
@@ -493,7 +494,12 @@ same `req`. The events of a task, and its failure, do not.
   reply is `memory`, with the line as it stands in the file: `"added":{"level","line"}`. Send only what the user typed or
   agreed to. It is an `error`, and nothing is saved, for all that `/remember` refuses.
 - **`forget`.** Take a line out again: the last one in the file of this `level` that is `line` to the letter, such as `added` gave it.
-  The reply is `memory`; when there is no such line any more, it is an `error`.
+  The reply is `memory` with `"removed":{"level","line","at"}`, where `at` is how many lines of the file stood before it; when there is
+  no such line any more, it is an `error`.
+- **`restore_memory`.** Undo a `forget`: send back what its `removed` gave, and the line stands where it was, as it was. The reply is
+  `memory`. The place is a number of lines, so a line that was added above it meanwhile moves it, and sent twice the line is there
+  twice. It ends as the file's lines usually do, also where they are mixed or the last one had no end. Its length, the limit of the
+  file and secrets are not checked: the line was there before.
 - **`skills`.** The [skills](skills.md):
   `{"type":"skills","skills":[{"name","description","source","path","modelInvocable","userInvocable","enabled"}],"loadable":true,"problems":[]}`.
   With `"reload":true` they are looked for again first, as `/skills reload` does, and the model hears of changes before its
@@ -652,7 +658,7 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 ### Approvals
 
 Calls that neither `--allow` nor the [permission mode](#requests) covers become `approval_request` events; `plan` mode
-refuses them without one, and the [protected paths](permissions-and-security.md#protected-paths) ask in the other modes. A [swarm](subagents.md#swarm-mode)
+refuses them without one, except those of MCP tools that [`askInPlan`](mcp.md#fields) names, and the [protected paths](permissions-and-security.md#protected-paths) ask in the other modes. A [swarm](subagents.md#swarm-mode)
 worker's request has `agent` `agent/<worker>`: take the worker's name from there, not from the `id`. The task waits until you
 answer with the same `id`. A typical sequence:
 
@@ -687,9 +693,9 @@ answer with the same `id`. A typical sequence:
 
 With a `req` the reply is a `state` line, as the `mode` may have changed; without one there is none. Other calls that
 wait and are covered, a sub-agent's or a worker's too, are approved at once. What was allowed holds until the process
-ends, also after `open` and `reset`; it is not saved, and `plan` mode refuses such calls all the same. A request
-without `always` has a `reason`: what a hook or a protected path asks about, and those MCP calls of a worker that
-ask, ask each time. `"always":true` then approves this one call.
+ends, also after `open` and `reset`; it is not saved, and `plan` mode refuses such calls, or asks, all the same. A request
+without `always` has a `reason`: what a hook or a protected path asks about, those MCP calls of a worker that
+ask, and those that `plan` mode lets ask, ask each time. `"always":true` then approves this one call.
 
 ### Questions
 
@@ -735,7 +741,8 @@ not see its last list any more, and starts another.
 
 Close stdin to end the session. pure denies pending approvals (reason "The client closed its input."),
 lets the running task finish, denies any approval it asks for after that and stops it, saves the session
-if there is one, and exits with status 0.
+if there is one, and exits with status 0. A tool of [`askInPlan`](mcp.md#fields) asks in `plan` mode too, so there it also stops
+the task, where the call of any other tool is only refused.
 
 Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do. Only `/skill:<name> [text]` works in a prompt:
 it goes with the [skill's](skills.md) instructions.

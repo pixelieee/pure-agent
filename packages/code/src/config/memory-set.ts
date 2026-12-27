@@ -2,7 +2,16 @@
 // back, and what the model suggests.
 import { type MemoryFile, readMemory } from "./memory.js";
 import { addSuggestion, dropSuggestion, readSuggestions, type Suggestion, suggestion, suggestionsProblem } from "./memory-suggestions.js";
-import { addToMemory, type MemoryLine, memoryText, removeFromMemory, saidIn, writableFile } from "./memory-write.js";
+import {
+  addToMemory,
+  type MemoryLine,
+  memoryText,
+  type RemovedLine,
+  removeFromMemory,
+  restoreToMemory,
+  saidIn,
+  writableFile,
+} from "./memory-write.js";
 
 export class Memory {
   private last?: MemoryLine;
@@ -51,10 +60,11 @@ export class Memory {
 
   drop = (id: number): Suggestion => dropSuggestion(this.home, this.cwd, id);
 
-  /** Take a line out. Throws for the user when it is not there. */
-  remove(line: MemoryLine): void {
-    removeFromMemory(this.home, this.cwd, line);
-  }
+  /** Take a line out, and say where it was. Throws for the user when it is not there. */
+  remove = (line: MemoryLine): RemovedLine => removeFromMemory(this.home, this.cwd, line);
+
+  /** Put back what remove() took out. */
+  restore = (line: RemovedLine): void => restoreToMemory(this.home, this.cwd, line);
 
   /** Take the last line out that this process added, and say which. Throws when there is none. */
   undo(): MemoryLine {
