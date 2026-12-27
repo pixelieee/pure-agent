@@ -398,6 +398,7 @@ export class Swarm implements Background {
       const how = !named ? "is gone" : named.file && !w.roleFile ? "was saved by an earlier version of pure, without its file" : "is another one now";
       throw new ToolError(`${w.name}'s role ${w.role} ${how}. Start another worker.`);
     }
+    this.files.check(w.name);
     // By its conversation: a task that ended before its first save is not in it.
     const number = (this.files.tasks(w.name) ?? w.tasks) + 1;
     this.files.make();
