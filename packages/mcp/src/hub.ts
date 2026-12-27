@@ -80,6 +80,8 @@ export class McpHub implements DeferredTools {
   private started?: Promise<void>;
   /** Servers that replace() has closed and that may still run, by name: one that takes the name starts after them. */
   private readonly ending = new Map<string, Promise<void>>();
+  /** One shared startup per replacement while the server it replaces is still ending. */
+  private readonly opening = new WeakMap<Connection, Promise<void>>();
   /** What the replace() calls so far have started and closed. */
   private replaced: Promise<void> = Promise.resolve();
 
@@ -128,22 +130,27 @@ export class McpHub implements DeferredTools {
       if (!same) fresh.push(conn);
     }
     const gone = [...before.values()].filter((s) => this.servers.get(s.name) !== s);
-    for (const s of gone)
-      this.ending.set(
-        s.name,
-        Promise.allSettled([this.ending.get(s.name), s.close()]).then(() => {}),
-      );
-    const closing = gone.map((s) => this.ending.get(s.name));
-    this.changed();
-    const starting = fresh
-      .filter((s) => s.state === "connecting")
-      .map(async (s) => {
-        await this.ending.get(s.name);
-        await s.connect();
+    const pendingClose = gone.map((s) => {
+      const prev = this.ending.get(s.name);
+      let closed!: () => void;
+      const doneClosing = new Promise<void>((resolve) => {
+        closed = resolve;
       });
+      this.ending.set(s.name, doneClosing);
+      return { s, prev, doneClosing, closed };
+    });
+    for (const { s, prev, doneClosing, closed } of pendingClose) {
+      void Promise.allSettled([prev, s.close()]).then(() => {
+        if (this.ending.get(s.name) === doneClosing) this.ending.delete(s.name);
+        closed();
+      });
+    }
+    const closing = pendingClose.map(({ doneClosing }) => doneClosing);
+    this.changed();
+    const starting = fresh.filter((s) => s.state === "connecting").map((s) => this.open(s, false));
     // Those that stay and that start() has not been asked for: they are started now, and the new ones as said above.
     const rest = [...this.servers.values()].filter((s) => s.state === "connecting" && !fresh.includes(s));
-    this.started ??= Promise.allSettled(rest.map((s) => s.connect())).then(() => {});
+    this.started ??= Promise.allSettled(rest.map((s) => this.open(s, false))).then(() => {});
     const done = Promise.allSettled([...closing, ...starting]).then(() => {});
     this.replaced = Promise.all([this.replaced, done]).then(() => {});
     return { closed: gone.map((s) => s.name), done };
@@ -151,7 +158,9 @@ export class McpHub implements DeferredTools {
 
   /** Connect every enabled server, in parallel. Resolves when all have connected or failed; never rejects. */
   start(): Promise<void> {
-    this.started ??= Promise.allSettled([...this.servers.values()].filter((s) => s.state === "connecting").map((s) => s.connect())).then(() => {});
+    this.started ??= Promise.allSettled([...this.servers.values()].filter((s) => s.state === "connecting").map((s) => this.open(s, false))).then(
+      () => {},
+    );
     return this.started;
   }
 
@@ -257,7 +266,7 @@ export class McpHub implements DeferredTools {
   async reconnect(name: string): Promise<void> {
     const s = this.servers.get(name);
     if (!s) throw new Error(`No MCP server named ${name}.`);
-    await s.connect(true);
+    await this.open(s, true);
   }
 
   /** Start a server declared with `enabled: false` (one the user has just approved). Rejects like reconnect(). */
@@ -265,12 +274,34 @@ export class McpHub implements DeferredTools {
     const s = this.servers.get(name);
     if (!s) throw new Error(`No MCP server named ${name}.`);
     if (s.state === "disabled") s.state = "connecting";
-    await s.connect(true);
+    const task = this.open(s, true);
+    this.replaced = Promise.allSettled([this.replaced, task]).then(() => {});
+    await task;
+  }
+
+  /** Start `s` once any server it replaces has ended, sharing that startup with callers that arrive meanwhile. */
+  private open(s: Connection, force: boolean): Promise<void> {
+    if (s.state === "disabled" || s.state === "closed") return s.connect(force);
+    const active = this.opening.get(s);
+    if (active) return active;
+    const end = this.ending.get(s.name);
+    if (!end) return s.connect(force);
+    let task!: Promise<void>;
+    task = (async () => {
+      try {
+        await end;
+        await s.connect(force);
+      } finally {
+        if (this.opening.get(s) === task) this.opening.delete(s);
+      }
+    })();
+    this.opening.set(s, task);
+    return task;
   }
 
   /** Stop every server (stdio processes end), within 5 s each. */
   async close(): Promise<void> {
-    await Promise.allSettled([...this.servers.values()].map((s) => s.close()));
+    await Promise.allSettled([...[...this.servers.values()].map((s) => s.close()), ...this.ending.values()]);
   }
 
   private changed(): void {

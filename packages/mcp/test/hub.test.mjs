@@ -483,6 +483,225 @@ describe("McpHub.replace", () => {
     assert.equal(hub.status()[0].state, "ready");
   });
 
+  test("reconnect() waits for the server it replaces to end and starts it once", async (t) => {
+    const hub = hubOf({ fx: server() });
+    await hub.start();
+    const steps = [];
+    let end;
+    const mayEnd = new Promise((resolve) => (end = resolve));
+    t.after(() => end());
+    const { start, close } = StdioClientTransport.prototype;
+    t.mock.method(StdioClientTransport.prototype, "start", async function () {
+      steps.push("start");
+      await start.call(this);
+    });
+    t.mock.method(StdioClientTransport.prototype, "close", async function () {
+      await mayEnd;
+      await close.call(this);
+      steps.push("closed");
+    });
+    const { done } = hub.replace({ fx: server({ env: { A: "1" } }) });
+    const reconnected = hub.reconnect("fx");
+    for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+    assert.deepEqual(steps, [], "replacement must not start before old server closes");
+    end();
+    await Promise.all([done, reconnected]);
+    assert.deepEqual(steps, ["closed", "start"], "replacement starts once after old server closes");
+    assert.equal(hub.status()[0].state, "ready");
+    assert.equal(await hub.get("mcp__fx__echo").run({ text: "ok" }, ctx()), "echo: ok");
+    // Once replacement startup has settled, a later explicit reconnect still reconnects.
+    await hub.reconnect("fx");
+    assert.deepEqual(steps, ["closed", "start", "closed", "start"]);
+  });
+
+  test("enable() waits for the server it replaces to end before starting", async (t) => {
+    const hub = hubOf({ fx: server() });
+    await hub.start();
+    const steps = [];
+    let end;
+    const mayEnd = new Promise((resolve) => (end = resolve));
+    t.after(() => end());
+    const { start, close } = StdioClientTransport.prototype;
+    t.mock.method(StdioClientTransport.prototype, "start", async function () {
+      steps.push("start");
+      await start.call(this);
+    });
+    t.mock.method(StdioClientTransport.prototype, "close", async function () {
+      await mayEnd;
+      await close.call(this);
+      steps.push("closed");
+    });
+    const { done } = hub.replace({ fx: server({ enabled: false, env: { A: "1" } }) });
+    const enabled = hub.enable("fx");
+    const also = hub.reconnect("fx");
+    for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+    assert.deepEqual(steps, [], "disabled replacement enabled during teardown must wait");
+    end();
+    await Promise.all([done, enabled, also]);
+    assert.deepEqual(steps, ["closed", "start"], "starts once after teardown");
+    assert.equal(hub.status()[0].state, "ready");
+  });
+
+  test("a second replacement during teardown does not inherit the first replacement's startup", async (t) => {
+    const hub = hubOf({ fx: server() });
+    await hub.start();
+    const steps = [];
+    let end;
+    const mayEnd = new Promise((resolve) => (end = resolve));
+    t.after(() => end());
+    const { start, close } = StdioClientTransport.prototype;
+    t.mock.method(StdioClientTransport.prototype, "start", async function () {
+      steps.push("start");
+      await start.call(this);
+    });
+    t.mock.method(StdioClientTransport.prototype, "close", async function () {
+      await mayEnd;
+      await close.call(this);
+      steps.push("closed");
+    });
+    hub.replace({ fx: server({ env: { A: "1" } }) });
+    const firstReconnect = hub.reconnect("fx");
+    void firstReconnect.catch(() => {});
+    hub.replace({ fx: server({ env: { A: "2" } }) });
+    const secondReconnect = hub.reconnect("fx");
+    for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+    assert.deepEqual(steps, []);
+    end();
+    await assert.rejects(firstReconnect, /closed/);
+    await Promise.all([hub.ready(60_000), secondReconnect]);
+    assert.deepEqual(steps, ["closed", "start"]);
+    assert.equal(hub.status()[0].state, "ready");
+  });
+
+  test("reconnect() on a disabled replacement does not poison a later enable()", async () => {
+    const hub = hubOf({ fx: server() });
+    await hub.start();
+    const { done } = hub.replace({ fx: server({ enabled: false, env: { A: "1" } }) });
+    const first = hub.reconnect("fx").catch((err) => err.message);
+    await done;
+    await hub.enable("fx");
+    assert.match(await first, /disabled/);
+    assert.equal(hub.status()[0].state, "ready");
+    assert.equal(await hub.get("mcp__fx__echo").run({ text: "ok" }, ctx()), "echo: ok");
+  });
+
+  test("an onChange listener that reconnects or calls start() during multi-server replace() waits for teardown", async (t) => {
+    const hub = hubOf({ other: server(), fx: server() });
+    await hub.start();
+    const steps = [];
+    let end;
+    const mayEnd = new Promise((resolve) => (end = resolve));
+    t.after(() => end());
+    const { start, close } = StdioClientTransport.prototype;
+    let closeCount = 0;
+    t.mock.method(StdioClientTransport.prototype, "start", async function () {
+      steps.push("start");
+      await start.call(this);
+    });
+    t.mock.method(StdioClientTransport.prototype, "close", async function () {
+      const idx = ++closeCount;
+      if (idx === 2) await mayEnd;
+      await close.call(this);
+      steps.push(`closed:${idx}`);
+    });
+    let reconnected;
+    const unsub = hub.onChange(() => {
+      if (reconnected) return;
+      unsub();
+      reconnected = hub.reconnect("fx");
+    });
+    const { done } = hub.replace({ fx: server({ env: { A: "1" } }) });
+    for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+    assert.ok(reconnected, "listener fired synchronously while first server closed");
+    assert.equal(steps.includes("start"), false, "fx replacement must wait for fx teardown");
+    end();
+    await Promise.all([done, reconnected]);
+    assert.equal(steps.filter((s) => s === "start").length, 1, "replacement starts once");
+    assert.ok(steps.indexOf("closed:2") < steps.indexOf("start"), "fx closes before its replacement starts");
+    assert.equal(hub.status()[0].state, "ready");
+  });
+
+  test("reentrant start() from an onChange listener during replace() waits for teardown", async (t) => {
+    const hub = hubOf({ fx: server({ enabled: false }) });
+    await hub.enable("fx");
+    const steps = [];
+    let end;
+    const mayEnd = new Promise((resolve) => (end = resolve));
+    t.after(() => end());
+    const { start, close } = StdioClientTransport.prototype;
+    t.mock.method(StdioClientTransport.prototype, "start", async function () {
+      steps.push("start");
+      await start.call(this);
+    });
+    t.mock.method(StdioClientTransport.prototype, "close", async function () {
+      await mayEnd;
+      await close.call(this);
+      steps.push("closed");
+    });
+    let started;
+    const unsub = hub.onChange(() => {
+      if (started) return;
+      unsub();
+      started = hub.start();
+    });
+    const { done } = hub.replace({ fx: server({ env: { A: "1" } }) });
+    for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+    assert.ok(started);
+    assert.deepEqual(steps, [], "reentrant start() must wait for old server to close");
+    end();
+    await Promise.all([done, started]);
+    assert.deepEqual(steps, ["closed", "start"]);
+    assert.equal(hub.status()[0].state, "ready");
+  });
+
+  test("ready() waits for an enabled replacement past teardown, and close() waits for ending servers", async (t) => {
+    const hub = hubOf({ fx: server() });
+    await hub.start();
+    const { done } = hub.replace({ fx: server({ enabled: false, env: { A: "1" } }) });
+    await done;
+    let releaseStart;
+    const mayStart = new Promise((resolve) => (releaseStart = resolve));
+    t.after(() => releaseStart());
+    const { start, close } = StdioClientTransport.prototype;
+    t.mock.method(StdioClientTransport.prototype, "start", async function () {
+      await mayStart;
+      await start.call(this);
+    });
+    const enabled = hub.enable("fx");
+    let readyDone = false;
+    const waiting = hub.ready(60_000).then(() => {
+      readyDone = true;
+    });
+    for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+    assert.equal(readyDone, false, "ready() waits while enabled replacement is connecting after teardown");
+    releaseStart();
+    await waiting;
+    assert.equal(readyDone, true);
+    assert.equal(hub.status()[0].state, "ready");
+    await enabled;
+
+    // Also verify close() waits for a server still ending from replace().
+    let end2;
+    const mayEnd2 = new Promise((resolve) => (end2 = resolve));
+    t.after(() => end2());
+    let secondClosed = false;
+    t.mock.method(StdioClientTransport.prototype, "close", async function () {
+      await mayEnd2;
+      await close.call(this);
+      secondClosed = true;
+    });
+    hub.replace({});
+    let hubClosed = false;
+    const closing = hub.close().then(() => {
+      hubClosed = true;
+    });
+    for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+    assert.equal(hubClosed, false, "close() waits for ending server from replace()");
+    end2();
+    await closing;
+    assert.equal(secondClosed, true);
+  });
+
   test("a declared tool is not the tool of the server that comes in its place, which has rights of its own", async () => {
     const hub = hubOf({ fx: server({ exposure: "direct", autoApprove: "all" }) });
     await hub.start();
