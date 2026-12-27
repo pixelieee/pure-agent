@@ -166,6 +166,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Asked for a swarm while swarm mode is off, the model uses its own sub-agents and says how to turn the mode on, and does not
+  look for another program's.
+- The title of a swarm's worker is in the user's language.
 - A new key for a provider whose `keyEnv` is a variable of a built-in one, such as `OPENAI_BASE_URL`, gets a variable of its own.
   It was written over the saved address.
 - Saving only another model keeps what another pure has changed in that provider meanwhile.
@@ -242,6 +245,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   stops a model list that is still loading (#227).
 - `SessionStart` hooks run again with the next prompt when an interrupt stopped them during the first one, also after a
   change of model or effort. Before, the conversation went on without their context.
+- Outside a git repository, `@` compares names with the rules of the `.gitignore` in a short time, also when a rule has many
+  stars. Keys are read while a large directory is listed, which takes 10 seconds at most.
 - When an endpoint quotes your API key in its error text, `pure` shows and saves `[API key]` in its place.
 - An endpoint's error names the address as `[address]`, as the docs say, and `[API key]` stands for the key in base64 too. With
   the `chat` and `responses` formats, a model list or an error without an end no longer holds pure up.

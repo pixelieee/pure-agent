@@ -27,7 +27,7 @@ export function swarmTools(swarm: Swarm, offered: () => readonly AgentDef[]): To
         type: "object" as const,
         properties: {
           name: text("A short name for the worker, such as parser or test-fixes: lowercase letters, digits, - and _"),
-          title: text("What it does in a few words, for the user, such as Fix the date parser"),
+          title: text("What it does in a few words, for the user and in their language, such as Fix the date parser"),
           task: text("The complete task, with all the context it needs"),
           role: { type: "string" as const, enum: roles.map((r) => r.name), description: `Default: ${roles[0]!.name}` },
         },

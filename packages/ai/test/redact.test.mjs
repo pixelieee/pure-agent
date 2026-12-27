@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
 import { AnthropicProvider, ChatProvider, ContextOverflowError, createProvider, ProviderError, ResponsesProvider } from "@pure-agent/ai";
 import { stubServer } from "../../../test/helpers.mjs";
-import { inTurn, keyRemover, redactValue } from "../dist/providers/redact.js";
+import { HEADER_MARK, inTurn, keyRemover, redactValue } from "../dist/providers/redact.js";
 
 const redactKey = (text, key) => keyRemover(key)(text);
 
@@ -260,7 +260,18 @@ describe("redactKey()", () => {
 
   test("a short key only where it stands alone", () => {
     assert.equal(redacted("bad key abc: abcde, xabc (abc)", "abc"), `bad key ${MARK}: abcde, xabc (${MARK})`);
+    assert.equal(redacted("密钥abc错误, éabc", "abc"), `密钥${MARK}错误, éabc`);
+    assert.equal(redacted("密钥sk-t***55bN错误"), `密钥${MARK}错误`);
   });
+});
+
+test("a short key or header value that is alone in base64", () => {
+  for (const mark of [MARK, HEADER_MARK])
+    for (const secret of ["token", "s3cret-9"])
+      for (const form of ["base64", "base64url"]) {
+        const text = Buffer.from(secret).toString(form);
+        assert.equal(keyRemover(secret, mark)(`refused ${text}, not x${text.slice(0, 5)}`), `refused ${mark}, not x${text.slice(0, 5)}`);
+      }
 });
 
 test("the key in base64, wherever it stands in what was encoded", () => {
