@@ -5,7 +5,7 @@ import path from "node:path";
 import { changeFile } from "../common/change-file.js";
 import { inside } from "../common/repo-root.js";
 import { hasSecret } from "../common/secret-text.js";
-import { MEMORY_LIMIT, type MemoryFile, readMemory } from "./memory.js";
+import { JOINER, MEMORY_LIMIT, type MemoryFile, readMemory } from "./memory.js";
 
 /** The longest text of one line, in characters. */
 const MAX_TEXT = 500;
@@ -17,14 +17,14 @@ export interface MemoryLine {
 }
 
 /** Characters that show nothing or steer the screen. */
-const UNSEEN = /(?!\ufe0f)[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Default_Ignorable_Code_Point}]/gu;
+const UNSEEN = new RegExp(`(?!\\ufe0f|${JOINER})[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Co}\\p{Default_Ignorable_Code_Point}]`, "gu");
 
 /** The text of a line as it is kept: on one line, and nothing in it that can't be seen. Throws when it can't be kept. */
 export function memoryText(text: string): string {
   const kept = text.replace(/\s+/g, " ").replace(UNSEEN, "").trim();
   if (!kept) throw new Error("nothing to remember: the text is empty");
   if (kept.length > MAX_TEXT) throw new Error(`not saved: over ${MAX_TEXT} characters; one fact or preference at a time`);
-  if (hasSecret(kept))
+  if (hasSecret(kept.replace(/[\u200c\u200d]/g, "")))
     throw new Error(
       "not saved: this looks like a key, a password or another secret, and memory goes to the model's provider with every conversation. Say where it is kept instead",
     );
@@ -39,8 +39,11 @@ function fileOf(home: string, cwd: string, level: MemoryFile["level"]): string {
   const f = readMemory(home, cwd).find((f) => f.level === level)!;
   if (f.problem && f.given === f.text) throw new Error(`not saved: ${f.path} ${f.problem}`);
   const dir = path.dirname(f.path);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (!inside(fs.realpathSync.native(home), fs.realpathSync.native(dir))) throw new Error(`not saved: ${dir} is a link out of pure's folder`);
+  // Of a folder that is still to be made (see changeFile) the part that is there: nothing is to be made behind a link.
+  let there = dir;
+  while (there !== home && !fs.lstatSync(there, { throwIfNoEntry: false })) there = path.dirname(there);
+  if (there !== home && !inside(fs.realpathSync.native(home), fs.realpathSync.native(there)))
+    throw new Error(`not saved: ${there} is a link out of pure's folder`);
   return f.path;
 }
 

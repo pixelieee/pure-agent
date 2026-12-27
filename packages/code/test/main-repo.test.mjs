@@ -39,6 +39,12 @@ describe("mainRepo()", () => {
     git(path.join(main, "part"), "worktree", "add", "-q", "-b", "wt", wt);
     assert.equal(mainRepo(path.join(main, "part"), home), path.join(main, "part"));
     assert.equal(mainRepo(wt, home), path.join(main, "part"));
+    // The settings are a file that somebody can have sent: one line of many spaces is read as fast as any.
+    const settings = path.join(main, ".git", "modules", "part", "config");
+    fs.writeFileSync(settings, `[core]\n\tworktree = ${" ".repeat(12_000)}""a\n`);
+    const start = process.cpuUsage();
+    assert.equal(mainRepo(wt, home), path.join(main, ".git", "modules", "part"));
+    assert.ok(process.cpuUsage(start).user < 2e6, "under two seconds of work");
   });
 
   test("outside a repository, or in one that holds the home directory: the folder itself", () => {

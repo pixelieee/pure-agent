@@ -51,7 +51,12 @@ function workFolder(git: string): string | undefined {
   const config = path.join(git, "config");
   const stat = fs.statSync(config, { throwIfNoEntry: false });
   if (!stat?.isFile() || stat.size > MAX_BYTES) return undefined;
-  const at = named(config, /^\s*worktree\s*=\s*"?([^"\r\n]+?)"?\s*$/im.exec(readText(config))?.[1] ?? "");
+  // Line by line: one pattern for all of it could take hours on a file that was made for that.
+  const lines = readText(config)
+    .split("\n")
+    .map((line) => ({ name: line.split("=", 1)[0]!.trim().toLowerCase(), value: line.slice(line.indexOf("=") + 1).trim() }));
+  const value = lines.find(({ name }) => name === "worktree")?.value ?? "";
+  const at = named(config, value.replace(/^"([^"]*)"$/, "$1"));
   const back = at && pathIn(path.join(at, ".git"), "gitdir:");
   return back && real(back) === real(git) ? at : undefined;
 }

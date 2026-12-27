@@ -2,7 +2,7 @@
 
 Memory is what you want pure to know in later conversations: facts and preferences, such as "the staging server is
 on port 4000" or "answers in short sentences, please". It is two files that you write, in an editor or with `/remember`. The model
-can't add to them.
+has no tool to add to them.
 
 | File | For |
 |---|---|
@@ -35,7 +35,7 @@ A line is not saved, and pure says why, when
 - the file would go over its limit: nothing in it is dropped to make room,
 - the file can't be used (see below).
 
-What somebody else writes into the file at the same time stays.
+What somebody else writes into the file while pure changes it stays; of two changes in the very same moment one can be lost.
 
 ## Memory or instruction files
 

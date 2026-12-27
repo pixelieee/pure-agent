@@ -19,6 +19,12 @@ test("hasSecret: keys, passwords and card numbers", () => {
     "db at postgres://app:s3cret@db.local/shop",
     "deploy with a8f3k2m9x7q4w1e6r5t0",
     "card 4111 1111 1111 1111",
+    "PASS=hunter2",
+    "DB_PASS: hunter2",
+    "pw: hunter2",
+    "curl with Authorization: Bearer abcdefghijklmnopqrst",
+    "clone https://abcdefghijklmnopqrst@git.example/x",
+    "the token limit is 4096, the token is abc123",
     `-----${"BEGIN"} RSA PRIVATE KEY-----`,
   ])
     assert.equal(hasSecret(text), true, text);
@@ -36,6 +42,18 @@ test("hasSecret: what people note down", () => {
     "src/components/checkout/PaymentMethodSelector.tsx holds the form",
     'calls the test server "the pond"; see https://example.com/docs/getting-started-with-pure',
     "uses node 20.11 and pnpm@9.1.2",
+    "the token limit is 4096",
+    "max token count is 8192 per request",
+    "JWT token lifetime is 3600 seconds",
+    "the password policy: at least 12 characters",
+    "sort_key is created_at",
+    "foreign_key: orders.customer_id",
+    "令牌上限是 4096",
+    "token 的有效期是 15 分钟",
+    "验证码功能: 用 Redis 存",
+    "the bug came with commit 235abe3d0c1f4b5a69788796a5b4c3d2e1f00112",
+    "the test tenant is 3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b",
+    "clone with ssh://git@github.com/x/y",
   ])
     assert.equal(hasSecret(text), false, text);
 });

@@ -29,7 +29,7 @@ export class Memory {
   /** Take the last line out that this process added, and say which. Throws when there is none. */
   undo(): MemoryLine {
     const line = this.last;
-    if (!line) throw new Error("nothing to take back: nothing was remembered since pure started");
+    if (!line) throw new Error("nothing to take back: that goes for the last line remembered since pure started, once");
     this.remove(line);
     this.last = undefined;
     return line;

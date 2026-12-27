@@ -22,6 +22,8 @@ describe("addToMemory()", () => {
     fs.writeFileSync(file, "# Mine\r\nno newline at the end");
     add("like this ✔️");
     assert.equal(now(), "# Mine\r\nno newline at the end\r\n- 2026-01-05: like this ✔️\r\n");
+    assert.match(add("a\u200db \u200cc").line, /: ab c$/);
+    for (const text of ["می\u200cخواهد", "👨\u200d👩\u200d👧 in commits"]) assert.ok(add(text).line.endsWith(text), "joiners belong to the spelling");
     add("here", "project");
     assert.equal(readMemory(home, cwd)[1].text, "- 2026-01-05: here\n");
   });
@@ -62,6 +64,11 @@ describe("addToMemory()", () => {
     fs.symlinkSync(outside, dir, "junction");
     assert.throws(() => add("x", "project"), /is a link out of pure's folder/);
     assert.deepEqual(fs.readdirSync(outside), []);
+    fs.rmSync(dir);
+    fs.rmdirSync(path.dirname(dir));
+    fs.symlinkSync(outside, path.dirname(dir), "junction");
+    assert.throws(() => add("x", "project"), /projects is a link out of pure's folder/);
+    assert.deepEqual(fs.readdirSync(outside), [], "nor is a folder made there");
   });
 
   test("what somebody else wrote meanwhile stays", (t) => {

@@ -7,7 +7,7 @@ import path from "node:path";
 import type { InstructionFile, InstructionLoader } from "@pure-agent/core";
 import { versionOf } from "../common/change-file.js";
 import { mainRepo } from "../common/main-repo.js";
-import { quoted } from "../common/quoted.js";
+import { quotedNotes } from "../common/quoted.js";
 import { projectName } from "../common/project-name.js";
 import { inside } from "../common/repo-root.js";
 import { safe } from "../common/terminal-text.js";
@@ -84,8 +84,19 @@ export const readMemory = (home: string, cwd: string): MemoryFile[] => [
   readOne(home, "project", path.join(home, "projects", projectName(mainRepo(cwd)), "memory.md")),
 ];
 
+/** A character that joins or parts two others, as Persian, Hindi and composed emoji need it; nowhere else, as it can't be seen. */
+export const JOINER = "(?<=[^\\x00-\\x7f\\s\\u200c\\u200d])[\\u200c\\u200d](?=[^\\x00-\\x7f\\s\\u200c\\u200d])";
+const JOINERS = new RegExp(`(${JOINER})`, "u");
+
 /** Text that stays what it is, notes: no tag in it ends its section or starts another, and control characters are in sight. */
-const harmless = (text: string) => quoted(safe(text.replaceAll("\r\n", "\n")));
+const harmless = (text: string) =>
+  quotedNotes(
+    text
+      .replaceAll("\r\n", "\n")
+      .split(JOINERS)
+      .map((part, i) => (i % 2 ? part : safe(part)))
+      .join(""),
+  );
 
 /** A file as the model gets it; none when it says nothing. */
 function toModel({ level, path, text, bytes, given }: MemoryFile): InstructionFile[] {

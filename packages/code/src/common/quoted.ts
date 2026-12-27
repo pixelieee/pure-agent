@@ -5,12 +5,16 @@ const ODD = "\\p{C}\\p{M}\\p{Default_Ignorable_Code_Point}";
 /** What a reader sees as no more than space. */
 const GAP = `[\\s${ODD}]*`;
 const HIDDEN = `[${ODD}]*`;
-const NAMES = ["notice", "report", "user-message", "memory", "instructions"].map((name) => [...name].join(HIDDEN)).join("|");
-/** The `<` of one of these tags. */
-const TAG = new RegExp(`<(?=${GAP}(?:/${GAP})?(?:${NAMES})\\b)`, "giu");
+/** The `<` of a tag with one of these names. */
+const tagOf = (...names: string[]) => new RegExp(`<(?=${GAP}(?:/${GAP})?(?:${names.map((name) => [...name].join(HIDDEN)).join("|")})\\b)`, "giu");
+const NOTICE_TAG = tagOf("notice", "report", "user-message");
+const SECTION_TAG = tagOf("memory", "instructions");
 
-/** The text with pure's own tags made harmless: it can't end the notice or section it stands in, nor start one of its own. */
-export const quoted = (s: string): string => s.replace(TAG, "&lt;");
+/** The text with the tags of notices made harmless: it can't end the notice it stands in, nor start one of its own. */
+export const quoted = (s: string): string => s.replace(NOTICE_TAG, "&lt;");
+
+/** The same for text in the memory section, which it can't end either. Not for notices: `#include <memory>` is C++. */
+export const quotedNotes = (s: string): string => quoted(s).replace(SECTION_TAG, "&lt;");
 
 /** Characters that show nothing or break a line; JSON writes most control characters as escapes, but not these. */
 const UNSEEN = /[\p{C}\p{Zl}\p{Zp}]/gu;
