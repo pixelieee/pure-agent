@@ -191,7 +191,7 @@ describe("AgentSession", () => {
     session.switchModel("local/qwen3");
     assert.equal(session.providerName, "local");
     assert.equal(session.label, "local/qwen3");
-    assert.throws(() => session.switchModel("keyed/x"), /needs NOT_SET_KEY/);
+    assert.throws(() => session.switchModel("keyed/x"), /keyed provider can.t be used: NOT_SET_KEY is not set/);
   });
 
   test("a session learns the model's window by itself, so that it compacts in every mode", async () => {
@@ -515,7 +515,7 @@ describe("AgentSession", () => {
     assert.equal(last.effort, "low");
     assert.equal(last.messages.length, 3); // one, ok m1, two
     assert.throws(() => session.switchModel("openai/"), /which model\?/);
-    assert.throws(() => session.switchModel("openai-compatible/x"), /needs OPENAI_BASE_URL/);
+    assert.throws(() => session.switchModel("openai-compatible/x"), /can.t be used: OPENAI_BASE_URL is not set/);
     assert.equal(session.providerName, "openai");
   });
 
@@ -789,6 +789,35 @@ describe("AgentSession", () => {
     assert.deepEqual(ids.sort(), ["abc12345", fork].sort());
   });
 
+  test("--json: done names the fork saved after a SessionEnd hook", async (t) => {
+    const cwd = tmp();
+    const store = new SessionStore(tmp(), cwd);
+    store.save("abc12345", [{ type: "user", content: "start" }], "x", 1);
+    // A function, not a command: a process may not be up in the 1.5 s that these hooks have.
+    const hook = () => {
+      assert.equal(session.id, "abc12345", "until then the session is the one it was");
+      fs.appendFileSync(store.file("abc12345"), "\n");
+      throw new Error("the log names a hook that failed, so there is something to save");
+    };
+    const { session } = make({
+      store,
+      agent: { cwd, tools: [], hooks: [{ event: "SessionEnd", run: hook }] },
+      resume: { log: store.load("abc12345"), id: "abc12345", created: 1 },
+    });
+    const notify = t.mock.method(session, "notify", () => {});
+    const write = t.mock.method(process.stdout, "write", () => true);
+    const exit = t.mock.method(process, "exit", () => {});
+    await runJson({ session, agents: { offer() {} }, lines: { close() {} } }, "hi");
+    const { event } = JSON.parse(write.mock.calls.at(-1).arguments[0]);
+    write.mock.restore();
+    assert.deepEqual(exit.mock.calls[0].arguments, [0]);
+    assert.match(notify.mock.calls[0].arguments[0], /was changed by another pure/);
+    assert.equal(event.type, "done");
+    assert.notEqual(event.sessionId, "abc12345");
+    const last = store.load(event.sessionId).at(-1);
+    assert.deepEqual([last.event, last.failed], ["SessionEnd", "the log names a hook that failed, so there is something to save"]);
+  });
+
   test("a failed SessionEnd fork keeps the saved id on the session and on done", async (t) => {
     const hook = () => {
       fs.appendFileSync(file, "\n");
@@ -873,6 +902,68 @@ describe("AgentSession", () => {
     const writes = t.mock.method(session.store, "save").mock;
     for await (const _ of session.stream("go"));
     assert.equal(writes.callCount(), 2, "the prompt, and the step");
+  });
+
+  describe("a step is saved, beside its end,", () => {
+    /**
+     * A task with one step of these calls: how many results are in the log at each save after the first, which is the
+     * prompt's, and how many saves there were at each question for an approval. With `waits`, each call takes until
+     * what came before it has been saved.
+     */
+    const saves = async (t, calls, { waits = true, ...agent } = {}) => {
+      const seen = [];
+      let calling = 0;
+      let look = () => {};
+      const work = async () => {
+        const wanted = 2 + calling++; // the prompt, the beginning, and a result for each call before this one
+        if (waits) await new Promise((ok) => (look = () => seen.length >= wanted && ok())());
+        return "ok";
+      };
+      const tool = (name, permission, more) => ({ name, description: "", inputSchema: { type: "object" }, permission, run: work, ...more });
+      const tools = [tool("look", "read"), tool("change", "exec"), tool("agent", "read", { spawns: true })];
+      const hidden = { find: tool("find", "read"), send: tool("send", "exec") };
+      const deferred = { list: () => Object.values(hidden), get: (name) => hidden[name] };
+      const { session, api } = make({ agent: { cwd: tmp(), tools, deferred, ...agent } });
+      const answer = api.sample;
+      let turns = 0;
+      api.sample = async (req) => {
+        const m = await answer(req);
+        const content = calls.map((c, i) => ({ type: "tool_use", id: `t${i}`, name: c.name ?? c, input: c.input ?? {} }));
+        return ++turns > 1 ? m : { ...m, stop_reason: "tool_use", content };
+      };
+      session.newSession();
+      const save = session.store.save.bind(session.store);
+      t.mock.method(session.store, "save", (id, log, ...more) => {
+        seen.push(log.filter((e) => e.type === "tool_result").length);
+        look();
+        return save(id, log, ...more);
+      });
+      const asked = [];
+      const run = session.stream("go");
+      for await (const { event } of run) {
+        if (event.type !== "approval_request") continue;
+        asked.push(seen.length);
+        run.send({ type: "approve", id: event.id, allow: true });
+      }
+      return { seen: seen.slice(1), asked };
+    };
+
+    const find = { name: "tool_call", input: { name: "find" } };
+    const send = { name: "tool_call", input: { name: "send" } };
+
+    test("not when it only reads", async (t) => {
+      assert.deepEqual((await saves(t, ["look", find], { waits: false })).seen, [2]);
+    });
+
+    test("when it begins and at each result, when a call may change something", async (t) => {
+      assert.deepEqual((await saves(t, ["change", "look", "change"])).seen, [0, 1, 2, 3]);
+      assert.deepEqual((await saves(t, [send])).seen, [0, 1], "a deferred tool");
+      assert.deepEqual((await saves(t, ["agent"])).seen, [0, 1], "a sub-agent");
+    });
+
+    test("not while a call waits for an approval, as none has run then", async (t) => {
+      assert.deepEqual(await saves(t, ["change", find, send], { canUseTool: "ask" }), { seen: [0, 1, 2, 3], asked: [1, 1] });
+    });
   });
 
   test("a save that fails during a task is quiet; the one at the end tells", async () => {

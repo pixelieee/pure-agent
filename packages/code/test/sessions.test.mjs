@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -192,6 +193,24 @@ describe("session store", () => {
     assert.equal(new SessionStore(home, home).load("abc12345").length, 4, "what the other one saved is kept");
   });
 
+  test("a sidecar counts only for the session that its file is named after", () => {
+    const store = new SessionStore(tmp(), tmp());
+    store.save("aaaaaaaa", [user("one")], "m", 1);
+    store.save("bbbbbbbb", [user("two")], "m", 1);
+    const file = path.join(store.dir, "bbbbbbbb.meta.json");
+    const meta = JSON.parse(fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(path.join(store.dir, "..", "other.jsonl"), fs.readFileSync(store.file("bbbbbbbb")));
+    for (const id of ["../other", "aaaaaaaa", 7]) {
+      fs.writeFileSync(file, JSON.stringify({ ...meta, id, updated: Date.now() + 60_000 }));
+      assert.deepEqual(
+        store.list().map((m) => m.title),
+        ["one"],
+      );
+      assert.equal(store.find("../other"), undefined);
+      assert.equal(store.rename("bbbbbbbb", "a name"), false);
+    }
+  });
+
   test("project folders and ids", () => {
     assert.notEqual(projectDir("/h", "/a/app"), projectDir("/h", "/b/app"));
     assert.match(path.basename(projectDir("/h", "/a/my app")), /^my-app-[0-9a-f]{8}$/);
@@ -375,7 +394,33 @@ describe("pure -c", () => {
     assert.equal(store.list().length, 1);
   });
 
-  test("a session whose last line was cut off goes on from the last whole step, and says so", async () => {
+  test("a command that ran when pure was killed: -c tells the model that it was made", async () => {
+    const home = tmp();
+    const cwd = tmp();
+    const log = path.join(cwd, "ran.txt");
+    // The command connects to this test, so that the test knows when it runs, and ends when the test lets go of it.
+    const server = net.createServer();
+    const connected = new Promise((ok) => server.once("connection", ok));
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    const script = `require("fs").appendFileSync(${JSON.stringify(log)}, "ran;"); require("net").connect(${server.address().port}, "127.0.0.1").on("error", () => {}).on("close", () => process.exit()).resume()`;
+    fs.writeFileSync(path.join(cwd, "deploy.js"), script);
+    reply = (n) => (n === 1 ? { tool: { id: "t1", name: "shell", input: { command: "node deploy.js" } } } : { text: "done" });
+    let child;
+    const killed = run(["--allow", "all", "deploy it"], home, cwd, (c) => (child = c));
+    const socket = await connected;
+    const gone = new Promise((ok) => child.once("exit", ok));
+    child.kill("SIGKILL");
+    await gone;
+    socket.destroy();
+    await killed;
+    server.close();
+    const r = await run(["-c", "go on"], home, cwd);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(sent, /node deploy\.js[\s\S]*may have run in full, in part or not at all[\s\S]*go on/);
+    assert.equal(fs.readFileSync(log, "utf8"), "ran;");
+  });
+
+  test("a session whose last line was cut off goes on without it, and says so", async () => {
     const home = tmp();
     const cwd = tmp();
     const store = new SessionStore(home, cwd);

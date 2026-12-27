@@ -15,7 +15,7 @@ import {
 } from "@pure-agent/core";
 import { sameAgent, type AgentDef } from "./agents.js";
 import { earlierWorkers, type PastWorkers } from "./swarm-earlier.js";
-import { label, WORKER_NAME, WorkerFiles, type Saved, type WorkerInfo } from "./swarm-files.js";
+import { label, notCopied, WORKER_NAME, WorkerFiles, type Saved, type WorkerInfo } from "./swarm-files.js";
 import { ChangedFiles, cantGoOn, failedWith, workerReport } from "./swarm-report.js";
 import { lastTask, type ReportedTask, Told } from "./swarm-told.js";
 import { Activity, silentFor } from "./worker-activity.js";
@@ -102,6 +102,8 @@ interface Worker extends Saved {
   byUser?: boolean;
   /** Aborts when its process has exited: nobody needs an answer to its questions any more. */
   gone?: AbortController;
+  /** The files that its process writes, when the swarm's own are others by now (see Swarm.moveTo). */
+  writes?: WorkerFiles;
 }
 
 const zero = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
@@ -127,13 +129,24 @@ export class Swarm implements Background {
   private closed = false;
   private reported = true;
   /** What it keeps on disk. */
-  readonly files: WorkerFiles;
+  private files: WorkerFiles;
 
   constructor(private readonly o: SwarmOptions) {
     this.files = new WorkerFiles(o.dir);
     if (!o.past) return;
     for (const s of this.files.load(o.past)) this.add(s);
     this.lost = o.past.started.filter((name) => WORKER_NAME.test(name) && !this.workers.has(name));
+  }
+
+  /** The files that have the worker `name` as it is now: those that its process writes, while it is at work. */
+  filesOf(name: string): WorkerFiles {
+    return this.workers.get(name)?.writes ?? this.files;
+  }
+
+  /** The conversation goes on elsewhere, and `files` has a copy of each worker. One at work is copied again when it ends. */
+  moveTo(files: WorkerFiles): void {
+    for (const w of this.workers.values()) if (w.process) w.writes ??= this.files;
+    this.files = files;
   }
 
   /** A worker that does nothing yet. */
@@ -398,6 +411,7 @@ export class Swarm implements Background {
       const how = !named ? "is gone" : named.file && !w.roleFile ? "was saved by an earlier version of pure, without its file" : "is another one now";
       throw new ToolError(`${w.name}'s role ${w.role} ${how}. Start another worker.`);
     }
+    this.files.check(w.name);
     // By its conversation: a task that ended before its first save is not in it.
     const number = (this.files.tasks(w.name) ?? w.tasks) + 1;
     this.files.make();
@@ -510,6 +524,13 @@ export class Swarm implements Background {
     w.state = stopped ? "stopped" : end.stop === "error" ? "failed" : "done";
     w.ended = Date.now();
     this.reported = false;
+    if (w.writes)
+      try {
+        this.files.copy(w.writes, w.name);
+      } catch (err) {
+        this.o.note?.(notCopied(w.name, err));
+      }
+    w.writes = undefined;
     this.files.save(w);
     this.emit(w, {
       type: "subagent_end",
@@ -559,9 +580,10 @@ export class Swarm implements Background {
 
   /** What the lead, whose log is `lead`, has to know of the workers from before when it begins with this swarm. */
   earlier(lead: readonly LogEvent[]): string | undefined {
+    // Read as they are: a call that was running when pure was killed is told as such, not as one that failed.
     const idle = [...this.workers.values()].flatMap((w) => {
       const { name, state, tasks, reported } = w;
-      return state === "working" ? [] : [{ worker: w, name, state, tasks, reported, read: () => this.files.log(name) }];
+      return state === "working" ? [] : [{ worker: w, name, state, tasks, reported, read: () => this.files.log(name, true) }];
     });
     const text = earlierWorkers(idle, this.lost, lead, this.o.cwd);
     const tasks = idle.map((i) => lastTask(i.worker));

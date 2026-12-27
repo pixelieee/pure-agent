@@ -84,7 +84,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - The first-run setup lists the providers already in the settings, to use one at once, and adds an endpoint on the
   spot, by its API format, next to the official OpenAI and Anthropic keys. Until one is chosen, the start card and the status line say `no model yet`.
 - `--rpc` clients can forget a provider: `remove_provider` removes its saved key, and the entry of one of your own. The reply
-  says what stays because the environment sets it, and which provider is in use then.
+  says what stays and why (`environment`, `shared` with another provider, or `unused`: saved, but no provider names it), and
+  which provider is in use then.
 - `--rpc` clients can ask a provider for its model list before the first message: `check_provider` says how many models it
   has, or what is wrong with the key or the address.
 
@@ -102,9 +103,23 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   no `shell` have to be approved again.
 - A failed hook shows more than the first line of its error output, and a matcher such as `Bash.*`, which does not match
   pure's `shell`, is reported at the start.
+- `/mcp approve` starts the servers that it approves together, no longer one after the other. One that is declared anew and read
+  again (`/mcp reload`) meanwhile waits for its own approval.
 - With `--trust-hooks`, a swarm's workers run the project's hooks that the lead trusts as they are when the worker starts.
 - On Windows an approval holds for the directory in whatever case its path is written.
 - With `--trust-project-mcp`, a swarm's workers start the project's servers that the lead has.
+- **When the provider you chose can't be used, pure no longer goes on with another key that it finds.** This holds for a provider
+  that is saved, or named by `-P`, `-m`, `PURE_PROVIDER` or `PURE_MODEL`, and lacks its key or is not there. A one-shot run,
+  `--json` and `--plain` end with exit code 2 and say what is missing; the TUI opens the setup; `--rpc` starts with `needsSetup`
+  and the reason as `problem`, in `ready` and `state`. A script that relied on the other key has to name its provider.
+  The same holds when your `config.json` can't be read, or its `provider` is no name, and no flag or variable names one.
+- `PURE_MODEL` without a provider's name goes to the provider that the saved model names, as `-m` does.
+- `/model corp/some-model`, and `set` over `--rpc`, are refused when `corp` is no provider and an official API is in use, or when
+  its entry has a mistake.
+- A provider or model in a project's settings that can't be used here is ignored with a warning that names the file.
+- `-m corp/some-model` is an error when `corp` is no provider that is set up and the model would go to the official Anthropic or
+  OpenAI API.
+- `save_settings` over `--rpc` refuses a `provider` whose key is not there yet, and says so: save the key first, with `setup`.
 - A `shell` or `scheme` setting that names something which is not there, and a missing directory in `skills.paths`, are said at the
   start. A `config.json` that is not valid JSON is reported with the line and column of the problem.
 - The approval of a project's hook also covers scripts written as `/c/project/x.sh`, `~+/x.sh` or `/proc/self/cwd/x.sh`.
@@ -163,17 +178,24 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Asked for a swarm while swarm mode is off, the model uses its own sub-agents and says how to turn the mode on, and does not
+  look for another program's.
+- The title of a swarm's worker is in the user's language.
+- A new key for a provider whose `keyEnv` is a variable of a built-in one, such as `OPENAI_BASE_URL`, gets a variable of its own.
+  It was written over the saved address.
+- Saving only another model keeps what another pure has changed in that provider meanwhile.
+- `openai-compatible` without a key is asked by `check_provider`, which answered `no_key`.
 - Coloured lines of `/tools`, `/mcp`, `/hooks` and the like wrap between words and keep their indent in a narrow window.
 - An agent's file that can't be read is skipped with a warning.
 - An agent's file with its `tools` as a YAML list is skipped with a warning; before, the agent had no tools.
 - Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.
 - `ANTHROPIC_CUSTOM_HEADERS` applies to Anthropic only, not to a provider of your own with `"api": "anthropic"`.
-- A saved provider that can't be used, as its key is not set or its name is unknown, is said so at the start. `/status` says
-  `settings` when the saved provider was chosen, not `PURE_PROVIDER`.
+- `/status` says `settings` when the saved provider was chosen, not `PURE_PROVIDER`.
+- A saved `openai-compatible` provider without `OPENAI_API_KEY` is used: it needs only its `OPENAI_BASE_URL`.
 - Each warning about a settings file, a skill or an MCP server is one line, whatever names it quotes.
 - One bad entry in `providers` no longer takes the others with it, and the warning says what is wrong with it. pure does not
   start with a model of such a provider (`-m corp/c1`), instead of sending it to another one.
-- A project whose `provider` is not the one you saved is named at the start.
+- A project whose `provider` is not the one you saved is named at the start, also when you have saved none.
 - A hook's text in the transcript is shown without its control characters and wrapped.
 - An `mcp.json` that is not valid JSON is reported with the line and column of the problem, by `/mcp` also when there is no
   other file. A byte order mark in one is no error.
@@ -201,6 +223,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - When a conversation with a swarm goes on in a later session, the lead is told that its workers no longer run, how far each
   came, and the last message of one whose report was lost, as when pure was killed. Before, it took them for running. Its
   workers are the ones that this conversation started.
+- A conversation that goes on as a new session, because another pure saved the same one, keeps its swarm's workers.
+- A swarm's worker does not start when the folder of the workers, or a file of that worker, is a link.
+- The list of saved sessions leaves out one whose summary has another id than its file's name.
 - When a swarm's worker fails or is stopped, the lead is told which files it had changed, which of its `write` and
   `edit` calls still ran, and what it said last. Before, a failed one left only its error.
 - Two workers of a swarm that edit one file at the same time no longer lose a change.
@@ -212,6 +237,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   the lead still gets that message. The ids of its calls are the same in every event of `--json` and `--rpc`.
 - What a worker or a side question says always stays inside its notice, as text.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
+- When pure is killed while a command or an edit runs, `pure -c` tells the model that the call was made and that its result is
+  not known. The step used to be left out, so the model did not know of it and made the call again.
 - A save looks once more, right before it replaces the log, whether another `pure` saved the session meanwhile, and then
   goes on under a new id. Before, two saves at the same moment could cost the turns of one of them.
 - The effort sent is the one shown: after a switch to a model that does not take the current level, its nearest level was
@@ -230,7 +257,11 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   stops a model list that is still loading (#227).
 - `SessionStart` hooks run again with the next prompt when an interrupt stopped them during the first one, also after a
   change of model or effort. Before, the conversation went on without their context.
+- Outside a git repository, `@` compares names with the rules of the `.gitignore` in a short time, also when a rule has many
+  stars. Keys are read while a large directory is listed, which takes 10 seconds at most.
 - When an endpoint quotes your API key in its error text, `pure` shows and saves `[API key]` in its place.
+- An endpoint's error names the address as `[address]`, as the docs say, and `[API key]` stands for the key in base64 too. With
+  the `chat` and `responses` formats, a model list or an error without an end no longer holds pure up.
 - Saving a key no longer overwrites a `credentials.json` that is there but can't be read or is not valid JSON, which
   lost every saved key: it stops with a message that names the file, and a start warns that the file is not used.
 - A saved `OPENAI_BASE_URL` is no longer combined with an `OPENAI_API_KEY` from the environment, which sent that key
@@ -280,6 +311,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   an empty one is skipped (#203).
 - A new key for a provider of your own replaces the saved one also when it goes to another variable; the old one stayed in
   `credentials.json`.
+- `glob` and `grep` with a pattern such as `a,b.txt` no longer find everything that starts with `a`.
+- `glob` and `grep` with a file pattern of many stars no longer take minutes.
 - A model that sends broken JSON in a tool call is told so, instead of that a field is missing which it did send.
 - The token counts in `/status` and in the `stats` of `--rpc` include compactions and sub-agents, which cost tokens as well.
 

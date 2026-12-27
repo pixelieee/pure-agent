@@ -77,7 +77,8 @@ path in `agent`, between `subagent_start` and `subagent_end`.
 
 In swarm mode the main agent leads and gives parts of the task to workers that run beside it. You turn it on, with
 `/swarm <task>` or `pure --swarm "<task>"`, or as a client of `--rpc` with
-[`set`](json-and-rpc.md#requests); the model never does.
+[`set`](json-and-rpc.md#requests); the model never does. While it is off, the model knows of it: asked for a swarm, it does the
+task with sub-agents and says how to turn swarm mode on.
 
 ```
 pure --swarm -y "fix the failing tests, one worker per module"
@@ -95,7 +96,7 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
   conversation in `<session>.swarm/` beside the session's log. In a later session on the same conversation
   (`pure -c --swarm`), the lead is told how far each came and can still write to them (with `--session <file>`, those whose start is in that file); without `--swarm` it is told that swarm mode is off. With
   `--no-session`, or `--rpc` without `--save`, the workers' conversations are in a temporary folder, removed at the end;
-  when pure is killed, the folder stays.
+  when pure is killed, the folder stays. A worker does not start when that folder, or a file of the worker in it, is a link.
 - **Results come to the lead.** A worker's last message reaches it as a notice. For one that failed, was stopped or came to
   a limit, the notice names the files it had changed as well. The lead's task stays open while a
   worker is busy. A message you send while the lead only waits reaches it at once.
@@ -107,7 +108,7 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
 - **You can step in with one worker**: `/swarm tell <name> <message>` and `/swarm stop <name>`.
 - **When the lead's task ends, its workers stop**, also by an interrupt, a limit or an error, and if pure itself is
   killed. What they changed stays, and so do their conversations. A worker that has not stopped after 8 seconds is
-  killed; its conversation is then kept up to the last step whose tool calls had all finished.
+  killed; its conversation is kept, and a call that was still running stands in it as failed, with a note that it may have run.
 - **Hooks run in workers too.** For hooks a worker's task is a session of its own: `SessionStart`, `UserPromptSubmit`,
   `Stop` and `SessionEnd` run for each.
 - **Workers share your directory.** The lead is told to give workers that edit at the same time different files;

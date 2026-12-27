@@ -31,6 +31,17 @@ describe("checking a provider", () => {
     for (const api of ["chat", "responses", "anthropic"]) assert.deepEqual(await answered(models, api), { result: "ok", models: 2 });
   });
 
+  test("openai-compatible needs no key, but an address", async () => {
+    const stub = await stubServer(() => models);
+    const at = (env) => checkProvider("openai-compatible", { env, providers: {}, compat: false });
+    try {
+      assert.deepEqual(await at({ OPENAI_BASE_URL: stub.url }), { result: "ok", models: 2 });
+    } finally {
+      await stub.close();
+    }
+    assert.deepEqual(await at({}), { result: "wrong_address", message: "openai-compatible: OPENAI_BASE_URL is not set" });
+  });
+
   test("no model list is no failure", async () => {
     assert.deepEqual(await answered({ body: { data: [] } }), { result: "unknown" });
     assert.deepEqual(await answered(error(404, "no such route")), { result: "unknown", message: "x: 404 no such route" });
@@ -57,6 +68,25 @@ describe("checking a provider", () => {
         if (api !== "anthropic" || !body.startsWith("{")) assert.equal(result, "wrong_address", `${api} ${body}`);
         assert.match(message ?? "unexpected model list", /unexpected model list/);
       }
+  });
+
+  test("an answer that has no end", async () => {
+    const mb = Buffer.alloc(1024 * 1024, "x");
+    const server = http.createServer((_, res) => {
+      const more = () => {
+        while (!res.destroyed && res.write(mb));
+      };
+      res.on("drain", more);
+      more();
+    });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    try {
+      const { result, message } = await check(`http://127.0.0.1:${server.address().port}/v1`);
+      assert.deepEqual([result, message], ["wrong_address", "x: the model list is larger than 16 MB"]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 
   test("no address, or one that is none", async () => {

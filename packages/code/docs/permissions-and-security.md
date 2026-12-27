@@ -154,6 +154,7 @@ the model is never handed a cut or partial result as if it were whole:
 | `read`, `ls` | 30,000 characters (`read` also 2,000 lines unless the model asks for more) | The same marker; for lines, how many more there are |
 | `grep` | 200 matches; lines cut at 300 characters (ending in `…`) | A last line such as `[skipped 2 binary files; 1 line cut at 300 characters; stopped at 200 matches]` |
 | `glob` | 500 paths | A last line such as `[stopped at 500 files]` |
+| A glob for `glob` or `grep` | 2,000 characters | An error that says so; nothing is searched |
 
 `grep` skips binary files and files over 1,000,000 characters. `glob` and `grep` do not enter `.git`,
 `node_modules`, `dist`, `build`, `out`, `.next`, `__pycache__`, `.venv`, `venv`, `target`, `.idea` or
@@ -203,7 +204,8 @@ and your shell profile.
 - When an endpoint quotes the key it was sent in its error text, pure shows and saves `[API key]` in its place: for the
   whole key, its first and last characters around a mask (`sk-abc***wxyz`), and any 12 or more of its characters in a
   row. A few characters without a mask ("ends in wxyz") stay. A key under 8 characters is replaced only where it stands
-  alone; for a placeholder such as `ollama`, that is also the ordinary word.
+  alone; for a placeholder such as `ollama`, that is also the ordinary word. The values of `ANTHROPIC_CUSTOM_HEADERS`, those
+  of 8 characters or more, are `[header value]` in an error of Anthropic's.
 - A saved endpoint and its key (`OPENAI_BASE_URL` and `OPENAI_API_KEY`, say) are used together or not at all. If
   the environment sets either of them to something else, or sets the provider's `*_AUTH_TOKEN`, pure uses neither saved
   value and says so on stderr (unless the environment sets both an endpoint and a key or token), so a

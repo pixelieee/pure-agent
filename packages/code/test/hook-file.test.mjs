@@ -70,6 +70,24 @@ describe("the user's hooks in config.json", () => {
     assert.equal(h.ids().length, 1);
   });
 
+  test("a change goes by the file as another client leaves it meanwhile: whether the hook is on, and its other fields", (t) => {
+    const { fsyncSync } = fs;
+    for (const event of ["Stop", "PreToolUse"]) {
+      const h = home({ hooks: { Stop: [{ hooks: [entry("a", { enabled: false, before: 1 })] }] } });
+      const [id] = h.ids();
+      let others = 1;
+      // While the new file goes to the disk, the other client turns the hook on in the old one.
+      const { mock } = t.mock.method(fs, "fsyncSync", (fd) => {
+        fsyncSync(fd);
+        if (others-- > 0)
+          fs.writeFileSync(path.join(h.dir, "config.json"), JSON.stringify({ hooks: { Stop: [{ hooks: [entry("a", { after: 1 })] }] } }));
+      });
+      saveHook(h.dir, { event, command: "a2" }, id);
+      mock.restore();
+      assert.deepEqual(h.read().hooks, { [event]: [{ hooks: [entry("a2", { after: 1 })] }] }, event);
+    }
+  });
+
   test("the same hook twice, or in a file that is not as it should be, is refused", () => {
     const h = home({ hooks: { Stop: [{ hooks: [entry("a"), entry("b")] }] } });
     const before = h.read();

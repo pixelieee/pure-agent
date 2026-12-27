@@ -1,8 +1,8 @@
-// First run: no key for any provider. A short setup in the input's place: a provider already in the settings, the user's
+// First run: no key for any provider, or the chosen one can't be used. A short setup in the input's place: a provider already in the settings, the user's
 // own endpoint, by the API format it speaks (provider-form.ts takes over), or an official API's key. For a key it either explains which environment
 // variable to set (the default) or takes the key now, for this session only or saved to a file the user explicitly
 // chose. Keys are never stored otherwise.
-import { hints, keyId, Picker, type InputEvent, type Look, type PickerResult } from "@pure-agent/tui";
+import { hints, keyId, Picker, type InputEvent, type Look, type PickerResult, wrap } from "@pure-agent/tui";
 import { credentialsFile, KEY_VARS, type SetupProvider } from "../../config/credentials.js";
 import { formatItems, formatOf, type ProviderApi, type ProviderChoice, providerItems } from "./provider-form.js";
 
@@ -28,6 +28,8 @@ export class Setup {
     private readonly platform: string,
     /** The user's own providers, from their settings. */
     private readonly own: ProviderChoice[],
+    /** Why the provider that was chosen can't be used, when one was. */
+    private readonly problem: string | undefined,
     private readonly done: (r: SetupResult | null) => void,
   ) {
     this.picker = this.providers();
@@ -110,8 +112,12 @@ export class Setup {
   }
 
   render(width: number): { lines: string[]; cursor?: { row: number; col: number } } {
-    if (this.step !== "key") return this.picker.render(width);
     const { theme: t } = this.look;
+    if (this.step !== "key") {
+      const { lines } = this.picker.render(width);
+      const why = this.step === "provider" && this.problem ? wrap(`  ${this.problem}`, width, true).map((l) => t.fg("warning", l)) : [];
+      return { lines: [lines[0]!, ...why, ...lines.slice(1)] };
+    }
     const dots = "•".repeat(Math.min(this.key.length, Math.max(1, width - 30)));
     const field = `  ${t.fg("muted", "Key:")} ${dots}${this.key ? t.fg("muted", `  ${this.key.length} characters`) : t.fg("muted", "paste it here (hidden)")}`;
     const where = this.save ? `it will be saved to ${credentialsFile(this.home)}, ${this.private}` : "it is kept in memory for this session only";

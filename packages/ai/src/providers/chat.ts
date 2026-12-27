@@ -6,7 +6,7 @@ import { familyOf } from "../models/index.js";
 import { wellFormed } from "../well-formed.js";
 import { imageLead, ownThinking, resultImages, resultTextWithImages, toMessage, turnStart, type Draft } from "./common.js";
 import { ProviderError } from "./errors.js";
-import { events, forList, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
+import { events, modelList, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
 
 /** A model as `GET /models` lists it; providers add fields beyond OpenAI's `id`. */
 interface ListedModel {
@@ -191,8 +191,7 @@ export class ChatProvider implements Provider {
   }
 
   async listModels(signal: AbortSignal = new AbortController().signal): Promise<ModelInfo[]> {
-    const res = await send(forList(this.http), "/models", { method: "GET" }, { signal, emit: () => {} });
-    const body = json<{ data?: ListedModel[] }>(this.http, await res.text(), "model list");
+    const body = await modelList<{ data?: ListedModel[] }>(this.http, signal);
     return (body.data ?? []).map((m) => ({
       id: String(m.id),
       provider: this.name,

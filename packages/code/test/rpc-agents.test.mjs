@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { agentText } from "../dist/session/agent-changes.js";
+import { agentText, saveAgentFile } from "../dist/session/agent-changes.js";
 import { loadAgents } from "../dist/session/agents.js";
 import { api, baseURL, client, tmp } from "./cli-harness.mjs";
 
@@ -58,7 +58,7 @@ describe("--rpc agents", () => {
     assert.equal(line.problems.length, 2);
     assert.match(
       line.problems.join("\n"),
-      /theirs\.md: "model" only count.*\nThe agent mine can't use its model nokey\/m: .* needs PURE_TEST_NO_SUCH_KEY/,
+      /theirs\.md: "model" only count.*\nThe agent mine can't use its model nokey\/m: PURE_TEST_NO_SUCH_KEY is not set/,
     );
     await refused(c, { type: "set_agent", name: "theirs", effort: "low" }, /theirs is this project's agent/);
     await refused(c, { type: "remove_agent", name: "theirs" }, /the agent theirs is in .*theirs\.md: change it there/);
@@ -168,6 +168,25 @@ describe("--rpc agents", () => {
     assert.deepEqual(fs.readdirSync(path.join(home, "agents")), ["broken.md"]);
     await c.close();
   });
+});
+
+test("another name for an agent whose file is edited meanwhile is refused, and the edit stays", (t) => {
+  const home = tmp();
+  const dir = path.join(home, "agents");
+  const agent = { name: "old", description: "Looks", prompt: "p" };
+  const file = write(path.join(dir, "old.md"), agentText(agent));
+  const edited = agentText({ ...agent, prompt: "edited" });
+  const { fsyncSync } = fs;
+  t.mock.method(fs, "fsyncSync", (fd) => {
+    fsyncSync(fd);
+    fs.writeFileSync(file, edited);
+  });
+  const was = { name: "old", file };
+  assert.throws(() => saveAgentFile(home, { ...agent, name: "new" }, was), /old\.md has changed since it was read; nothing was saved/);
+  assert.deepEqual([fs.readdirSync(dir), fs.readFileSync(file, "utf8")], [["old.md"], edited]);
+  t.mock.reset();
+  saveAgentFile(home, { ...agent, name: "new" }, was);
+  assert.deepEqual(fs.readdirSync(dir), ["new.md"]);
 });
 
 test("an agent's file reads back as it was given", () => {

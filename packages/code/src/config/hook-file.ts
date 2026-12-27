@@ -66,16 +66,17 @@ export function removeHook(home: string, id: string): void {
 export function saveHook(home: string, hook: Json, id?: string): void {
   const { event, matcher, ...given } = hook;
   const unknown = Object.keys(given).filter((name) => !FIELDS.includes(name));
-  let entry: Json = { type: "command", ...given };
-  const problem = unknown.length ? `unknown field "${unknown[0]}"` : checkHook(event, matcher, entry);
+  const asGiven: Json = { type: "command", ...given };
+  const problem = unknown.length ? `unknown field "${unknown[0]}"` : checkHook(event, matcher, asGiven);
   if (problem) throw new Error(`not saved: ${problem}`);
-  if (entry.enabled === true) delete entry.enabled;
+  if (asGiven.enabled === true) delete asGiven.enabled;
   const groupOf = (e: Json) => ({ ...(matcher ? { matcher } : {}), hooks: [e] });
-  const [def] = parseHooks({ [event as string]: [groupOf(entry)] }, "user", "", () => {});
+  const [def] = parseHooks({ [event as string]: [groupOf(asGiven)] }, "user", "", () => {});
   const next = ownId(def!);
   changeHooks(home, (was) => {
     if (next !== id && replaced(was, next, (e) => [e]).found) throw new Error("not saved: there is the same hook already");
     let hooks = was;
+    let entry = asGiven; // anew each time: this runs again when the file has changed meanwhile
     let done = false;
     let placed = false;
     let anyOn = false;
@@ -85,7 +86,7 @@ export function saveHook(home: string, hook: Json, id?: string): void {
         if (done || (anyOn && old.enabled === false)) return [old]; // the same hook once more: only one of them is changed
         done = true;
         const kept = Object.entries(old).filter(([name]) => name !== "type" && !FIELDS.includes(name));
-        entry = { ...entry, ...Object.fromEntries(kept), ...(old.enabled === false && given.enabled === undefined ? { enabled: false } : {}) };
+        entry = { ...asGiven, ...Object.fromEntries(kept), ...(old.enabled === false && given.enabled === undefined ? { enabled: false } : {}) };
         if (oldEvent !== event || matcherOf(oldMatcher) !== matcherOf(matcher)) return [];
         placed = true;
         return [entry];

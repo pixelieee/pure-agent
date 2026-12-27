@@ -36,6 +36,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   refusal. A variable without a value fails such a command too (`set -u`), also in a pipe or `$(...)`: `${NAME:-}`, or
   `shell: "bash"`, goes on without one. `hookProblem()` tells of the first four beforehand, and `defaultHookShell()` which shell it is.
 - The failure of a command hook quotes up to 500 characters of its stderr, not only the first line.
+- **Breaking:** `globToRegExp` is gone. `globMatcher(glob)` gives a function that matches many paths, and `matchesGlob` stays.
 - Programs are looked up on PATH only, in its absolute entries: the program of a `commandHook()` list, the shells, and what
   `LocalExecutor` uses to stop a command. One in the working directory needs its path (`./tool`). On Windows, a `cmd.exe`
   that a hook starts looks names up the same way.
@@ -99,6 +100,10 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - `Agent.reset()` also clears the cached context size and the history of automatic compaction. Before, the next
   conversation could start with the old size, which cut its output cap or compacted it at once, or with automatic
   compaction still stopped (#246).
+- In a glob, a comma outside braces is part of a name or separates whole patterns: `a,b.txt` found everything that starts
+  with `a`. And `{` without its `}` is a plain character; it was an error.
+- A glob with many stars is matched in a time that grows with its length and the path's; it could take minutes. One
+  over 2,000 characters is an error, and an interrupt ends `glob` and `grep` also in a folder with very many files.
 - A call whose arguments are not valid JSON is answered with that and where the JSON breaks, instead of `input.path is required`.
 - Windows: a path in Git Bash's form (`/c/work/a.txt`), as `pwd` prints it there, is still refused by the file tools, but the
   error names the path to use.

@@ -27,6 +27,21 @@ function setup({ env = {}, providers = {}, saved } = {}) {
   };
 }
 
+test("a new model is saved beside what another pure makes of the provider meanwhile", (t) => {
+  const own = { api: "chat", baseURL: RELAY, keyEnv: "RELAY_API_KEY", model: "m1" };
+  const s = setup({ env: { RELAY_API_KEY: "k-1" }, providers: { relay: own } });
+  const theirs = { ...own, baseURL: "https://moved.test/v1" };
+  const { fsyncSync } = fs;
+  let others = 1;
+  // While the new file goes to the disk, the other pure changes the old one.
+  t.mock.method(fs, "fsyncSync", (fd) => {
+    fsyncSync(fd);
+    if (others-- > 0) fs.writeFileSync(userConfigFile(s.home), JSON.stringify({ providers: { relay: theirs } }));
+  });
+  s.edit("relay", { model: "m2" });
+  assert.deepEqual(s.config(), { relay: { ...theirs, model: "m2" } });
+});
+
 describe("a new provider's key variable", () => {
   test("is named after the provider", () => {
     const t = setup();
