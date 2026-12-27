@@ -6,6 +6,7 @@ import path from "node:path";
 import type { LogEvent, Tool } from "@pure-agent/core";
 import { SWARM_NOTICE, SWARM_OFF, SWARM_ON, type Swarm } from "./swarm.js";
 import { type PastWorkers, startedWorkers } from "./swarm-earlier.js";
+import { notCopied, WORKER_NAME, WorkerFiles } from "./swarm-files.js";
 
 /** Makes a swarm, its workers' logs in `dir`, and the tools the lead gets for it. `past`: the workers it has already. */
 export type MakeSwarm = (dir: string, past: PastWorkers) => { swarm: Swarm; tools: Tool[] };
@@ -55,6 +56,22 @@ export class SwarmMode {
     this.swarm = made.swarm;
     this.news = true;
     return made;
+  }
+
+  /**
+   * The conversation `log` goes on in the folder `to`: its workers' files are copied there. Those in `from` stay for the
+   * conversation that another pure goes on with.
+   */
+  move(log: readonly LogEvent[], from: SwarmFolder, to: SwarmFolder): void {
+    const [old, files] = [new WorkerFiles(from.dir), new WorkerFiles(to.dir)];
+    // Without a swarm, those in the log: the others in the folder may be the other pure's.
+    for (const name of this.swarm?.list().map((w) => w.name) ?? startedWorkers(log))
+      try {
+        if (WORKER_NAME.test(name)) files.copy(old, name);
+      } catch (err) {
+        this.warn(notCopied(name, err));
+      }
+    this.swarm?.moveTo(files);
   }
 
   /** What the model must be told before its next task, if anything: that it is on, or off after it believed it on. */

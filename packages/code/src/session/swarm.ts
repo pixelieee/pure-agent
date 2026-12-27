@@ -15,7 +15,7 @@ import {
 } from "@pure-agent/core";
 import { sameAgent, type AgentDef } from "./agents.js";
 import { earlierWorkers, type PastWorkers } from "./swarm-earlier.js";
-import { label, WORKER_NAME, WorkerFiles, type Saved, type WorkerInfo } from "./swarm-files.js";
+import { label, notCopied, WORKER_NAME, WorkerFiles, type Saved, type WorkerInfo } from "./swarm-files.js";
 import { ChangedFiles, cantGoOn, failedWith, workerReport } from "./swarm-report.js";
 import { lastTask, type ReportedTask, Told } from "./swarm-told.js";
 import { Activity, silentFor } from "./worker-activity.js";
@@ -102,6 +102,8 @@ interface Worker extends Saved {
   byUser?: boolean;
   /** Aborts when its process has exited: nobody needs an answer to its questions any more. */
   gone?: AbortController;
+  /** The files that its process writes, when the swarm's own are others by now (see Swarm.moveTo). */
+  writes?: WorkerFiles;
 }
 
 const zero = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
@@ -126,14 +128,24 @@ export class Swarm implements Background {
   private waiting = 0;
   private closed = false;
   private reported = true;
-  /** What it keeps on disk. */
-  readonly files: WorkerFiles;
+  private kept: WorkerFiles;
 
   constructor(private readonly o: SwarmOptions) {
-    this.files = new WorkerFiles(o.dir);
+    this.kept = new WorkerFiles(o.dir);
     if (!o.past) return;
     for (const s of this.files.load(o.past)) this.add(s);
     this.lost = o.past.started.filter((name) => WORKER_NAME.test(name) && !this.workers.has(name));
+  }
+
+  /** What it keeps on disk. */
+  get files(): WorkerFiles {
+    return this.kept;
+  }
+
+  /** The conversation goes on elsewhere, and `files` has a copy of each worker. One at work is copied again when it ends. */
+  moveTo(files: WorkerFiles): void {
+    for (const w of this.workers.values()) if (w.process) w.writes ??= this.kept;
+    this.kept = files;
   }
 
   /** A worker that does nothing yet. */
@@ -510,6 +522,13 @@ export class Swarm implements Background {
     w.state = stopped ? "stopped" : end.stop === "error" ? "failed" : "done";
     w.ended = Date.now();
     this.reported = false;
+    if (w.writes)
+      try {
+        this.files.copy(w.writes, w.name);
+      } catch (err) {
+        this.o.note?.(notCopied(w.name, err));
+      }
+    w.writes = undefined;
     this.files.save(w);
     this.emit(w, {
       type: "subagent_end",

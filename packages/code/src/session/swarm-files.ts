@@ -42,6 +42,10 @@ export interface Saved extends Omit<WorkerInfo, keyof Doing> {
   reported?: number;
 }
 
+/** For the user: the conversation of the worker `name` did not come along to the session's new folder. */
+export const notCopied = (name: string, err: unknown): string =>
+  `worker ${name}'s conversation could not be copied to the new session (${(err as NodeJS.ErrnoException).code})`;
+
 /** The workers' files in `dir`, which is made when the first is written. */
 export class WorkerFiles {
   constructor(private readonly dir: string) {}
@@ -81,6 +85,13 @@ export class WorkerFiles {
 
   make(): void {
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+  }
+
+  /** Copy the files of the worker `name` here from the folder `other`; what is not there is left out. Throws when it can't. */
+  copy(other: WorkerFiles, name: string): void {
+    this.make();
+    for (const ext of ["jsonl", "json"] as const)
+      if (fs.existsSync(other.file(name, ext))) fs.copyFileSync(other.file(name, ext), this.file(name, ext));
   }
 
   save({ name, role, roleFile, title, state, began, ended, tasks, reported, turns, usage }: Saved): void {
