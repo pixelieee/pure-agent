@@ -24,9 +24,19 @@ const MAX_TEXT = 64 * 1024;
 /** What endpoints put for the characters they leave out: `sk-abc***wxyz`, `sk-abc...wxyz`. */
 const MASK = /[*•●·…]+|\.{3,}|[xX]{4,}/g;
 
-const wordChar = (c: string | undefined): boolean => c !== undefined && /[\p{L}\p{N}_]/u.test(c);
-/** Whether a word may start at `i`. In text that is still JSON, the letter of an escape (`\n`) is not one. */
-const opens = (text: string, i: number): boolean => !wordChar(text[i - 1]) || /\\(?:[bfnrt]|u[0-9a-f]{4})$/i.test(text.slice(Math.max(0, i - 6), i));
+/**
+ * What may be a part of the same name as the character beside it, as the inside of a class of a regular expression. Other
+ * alphabets are not: Chinese, for one, has no space between a name and the sentence around it.
+ */
+export const NAME_CHARS = String.raw`\p{Script=Latin}0-9`;
+/** An escape whose last letter is no part of the name after it: of JSON (`\n`), of an address (`%2F`), or a colour. */
+export const ESCAPE = String.raw`(?:\\[bfnrt]|\\u[0-9a-f]{4}|%[0-9a-f]{2}|(?:\x1b|\\u001b)\[[\d;]*m)`;
+
+const WORD_CHAR = new RegExp(`[${NAME_CHARS}_]`, "u");
+const ENDS_IN_ESCAPE = new RegExp(`${ESCAPE}$`, "i");
+const wordChar = (c: string | undefined): boolean => c !== undefined && WORD_CHAR.test(c);
+/** Whether a word may start at `i`. */
+const opens = (text: string, i: number): boolean => !wordChar(text[i - 1]) || ENDS_IN_ESCAPE.test(text.slice(Math.max(0, i - 24), i));
 
 /** The shortened forms: the key's first characters, a mask, its last ones; at least three of the key's in all. */
 function withoutMasked(text: string, key: string, mark: string): string {
@@ -116,13 +126,23 @@ export function keyRemover(key: string | null | undefined, mark = KEY_MARK): Cle
       .split(MARKS)
       .map((part, i) => (i % 2 ? part : clean(part)))
       .join("");
-  return (text) => {
-    // What is cut off may have left a piece of the key at the end: that goes too.
-    const cut = text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) : text;
-    let out = cut;
+  return cutFirst(bare.length, (text) => {
+    let out = text;
     for (const form of forms) out = unmarked(out, (part) => without(part, form, mark));
     for (const form of encoded) out = unmarked(out, (part) => withoutPieces(part, form, mark, urlLetters(part)));
-    return cut === text ? out : out.slice(0, -2 * bare.length);
+    return out;
+  });
+}
+
+/**
+ * Cleans no more than the first MAX_TEXT characters, and drops the rest. The cut may have left a piece at the end of what
+ * `clean` takes out, which has up to `length` characters: that goes too, also in base64.
+ */
+export function cutFirst(length: number, clean: Clean): Clean {
+  return (text) => {
+    if (text.length <= MAX_TEXT) return clean(text);
+    const out = clean(text.slice(0, MAX_TEXT));
+    return cutTo(out, Math.max(0, out.length - 2 * length));
   };
 }
 
