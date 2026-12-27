@@ -34,7 +34,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   backslashes needs quotes or `/`, `$env:NAME` is `$NAME`, `cmd /c` is `cmd //c`, and there is no `$input`: without `shell`, a
   command that has one of these fails with a message instead of running, and one that bash cannot read is a failure, not a
   refusal. A variable without a value fails such a command too (`set -u`), also in a pipe or `$(...)`: `${NAME:-}`, or
-  `shell: "bash"`, goes on without one. So does a command that bash does not find, unless there is a `||`. What the hook decided
+  `shell: "bash"`, goes on without one. So does a command that bash does not find, unless there is a `||`. What the hook refused
   before that holds. `hookProblem()` tells of the first four and of the commands of PowerShell beforehand, and
   `defaultHookShell()` which shell it is.
 - The failure of a command hook quotes up to 500 characters of its stderr, not only the first line.

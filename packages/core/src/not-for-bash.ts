@@ -1,5 +1,7 @@
 // Reads a hook's command as bash does, as far as is needed to tell one that was written for PowerShell or cmd.
 
+import { startOf } from "./cut.js";
+
 /** For a hook in PowerShell: there `-Command` makes 1 of a program's exit code 2, which then refuses nothing. */
 export const POWERSHELL = '"shell": "powershell" (with "; exit $LASTEXITCODE" at the end if a program\'s exit code 2 is to refuse)';
 /** `cmd` with a switch of one slash; those before it may have two. The quote may be the end of a quoted path of cmd. */
@@ -9,7 +11,15 @@ const KEEPS_SWITCHES = /\bMSYS(?:_NO_PATHCONV|2_ARG_CONV_EXCL)=/;
 /** A command of PowerShell, verb and noun: any with two capitals, `Get-Content`, and those that hooks use most in any case. */
 const CMDLETS = [/^[A-Z][A-Za-z]+-[A-Z][A-Za-z]+(?![\w./\\(=-])/, /^(?:get|select|out|write|convertfrom|convertto)-[a-z]+(?![\w./\\(=-])/i];
 /** `type` with words that are no options, in front of a pipe. bash has a `type` of its own, which tells what a command is. */
-const TYPE = /^type((?:\s+(?!-)(?:"[^"]*"|'[^']*'|[^\s|;&<>()"']+))+)\s*\|(?!\|)/i;
+const TYPE = /^type((?:[ \t]+(?!-)(?:"[^"]*"|'[^']*'|[^\s|;&<>()"']+))+)[ \t]*\|(?!\|)/i;
+/** A parameter of PowerShell behind a name that both shells know: Git Bash's own program ends there, and gives a pipe nothing. */
+const PARAMETER = new RegExp(
+  "^(?:cat|cp|diff|ls|mv|ps|rm|sleep|sort|tee)[ \\t](?:\"[^\"]*\"|'[^']*'|[^|;&\\n\"'])*?(?<=[ \\t])-" +
+    "(?:Append|Depth|Descending|Destination|Directory|Encoding|ErrorAction|Exclude|File|FilePath|Filter|Force|Include|LiteralPath|" +
+    "Name|Path|Property|Raw|Recurse|Seconds|Tail|TotalCount|Unique|Wait)(?![\\w-])",
+);
+/** `where` with a condition: Windows has a program of that name, which looks for files. */
+const WHERE = /^where[ \t]*(?:\{|\S+[ \t]+-(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch)\b)/i;
 /** The words of bash after which a command starts. */
 const BEFORE_COMMAND = new Set(["if", "then", "else", "elif", "while", "until", "do", "time", "!", "{"]);
 
@@ -38,6 +48,9 @@ function sets(command: string, name: string): boolean {
 function otherCommand(text: string): string | undefined {
   const cmdlet = CMDLETS.map((c) => c.exec(text.slice(0, 80))?.[0]).find(Boolean);
   if (cmdlet) return `${cmdlet} is a command of PowerShell: add ${POWERSHELL}, write it for bash, or add "shell": "bash" if it is a program of yours`;
+  const other = PARAMETER.exec(text)?.[0] ?? WHERE.exec(text)?.[0];
+  if (other)
+    return `"${startOf(other, 80)}" is written for PowerShell: add ${POWERSHELL}, write it for bash, or add "shell": "bash" if it is meant so`;
   if (/[./\\]/.test(TYPE.exec(text)?.[1] ?? "")) return `bash prints no file with "type": write cat FILE, or add ${POWERSHELL}`;
   return undefined;
 }
@@ -145,7 +158,7 @@ function scan(command: string): { problem?: string; orElse: boolean } {
  * Why bash would read a command as another one than was meant, and how to write it; undefined when it reads it as it stands.
  * It looks for a backslash outside quotes before a letter or a digit or after a drive, which bash drops, for `$env:NAME` and
  * `$input`, for `cmd /c`, where Git Bash makes a path of the switch: cmd then does nothing, and reports success, and for commands
- * of PowerShell and `type FILE |`, which give a pipe nothing. A command inside of one, `$(...)`, is read as well, but not one in
+ * of PowerShell, its parameters on names that bash has too, and `type FILE |`, which give a pipe nothing. A command inside of one, `$(...)`, is read as well, but not one in
  * quotes for another shell (`sh -c '...'`). Nobody may have approved the command yet, so its time grows only as its length does.
  */
 export const notForBash = (command: string): string | undefined => scan(command).problem;

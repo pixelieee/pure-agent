@@ -105,6 +105,33 @@ describe("notForBash", () => {
     for (const command of [...fine, ...words, ...patterns]) assert.equal(notForBash(command), undefined, command);
   });
 
+  test("a parameter of PowerShell is told on a name that bash has too", () => {
+    const forms = [
+      "cat -Raw rules.json | x",
+      "cat rules.json -Encoding utf8 | x",
+      "x | cat 'a b' -Raw",
+      "ls -Recurse -Filter *.env | x",
+      "x | sort -Unique",
+      "x | where { $_ }",
+      "x | where Name -like *.env",
+    ];
+    for (const command of forms) assert.match(notForBash(command) ?? "", /^"\w+.*" is written for PowerShell: add "shell": "powershell"/, command);
+    const fine = [
+      "ls -Rla",
+      "ls -Alh | sort -Vru",
+      "diff -raw a b",
+      "cat 'a -Filter b'",
+      "cat a | x -Raw",
+      "cat a; x -Filter b",
+      "cat a-Raw",
+      "sort -Uniquely",
+      "echo -Name",
+      "where git",
+      "find . -Name x",
+    ];
+    for (const command of fine) assert.equal(notForBash(command), undefined, command);
+  });
+
   test("type in front of a pipe is told when it names a file", () => {
     for (const command of ["type rules.json | x", "type 'a b/c' | x", 'x; type "$dir/rules" y | x', "TYPE a.txt|x"])
       assert.match(notForBash(command) ?? "", /write cat FILE, or add "shell": "powershell"/, command);
@@ -158,6 +185,9 @@ describe("notForBash", () => {
       "type a.b ",
       "type 'a.b' ",
       ";type a",
+      "type a\n",
+      "cat 'a' ",
+      ";cat -Ra",
       ";type '....",
       ";Get-",
       ";case x in ",

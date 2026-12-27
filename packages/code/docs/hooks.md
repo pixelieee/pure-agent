@@ -70,7 +70,7 @@ PowerShell needs `"shell": "powershell"`, and one written for cmd `"shell": "cmd
 | `cmd /c "hooks\guard.bat"` | `cmd //c "hooks\guard.bat"`: Git Bash makes a path of `/c`, as of such a switch of any program for Windows |
 | `& "C:\hooks\guard.ps1"` | `powershell -File "C:\hooks\guard.ps1"` |
 | `$out = node guard.js; exit $LASTEXITCODE` | `out=$(node guard.js); exit $?` |
-| `Get-Content rules.json \| node guard.js`, also with `gc` or `type` | `cat rules.json \| node guard.js` |
+| `Get-Content rules.json \| node guard.js`, also with `gc`, `type` or `cat -Raw` | `cat rules.json \| node guard.js` |
 | `'some text' \| node guard.js` | `echo 'some text' \| node guard.js` |
 | `node guard.js *.env` | `node guard.js "*.env"`: bash puts the names of the files there |
 
@@ -79,10 +79,11 @@ does not pass as an empty one. The message has the name:
 
 - A variable without a value (`set -u`), also when only a part of a pipe or a `$(...)` ended there. Write `${NAME:-}` for one that
   may be empty, such as `[ -n "${CI:-}" ]`. `$USER` is one on Windows: use `$USERNAME`.
-- A command that bash does not find, also when the hook ends with 0. A command with `||` anywhere, as in `jq . x.json || true`,
-  fails only by its exit code.
+- A command that bash does not find by its name, also when the hook ends with 0. A command with `||` anywhere, as in
+  `jq . x.json || true`, and one that is called by a path fail only by the exit code.
 
-What the hook decided before that holds: a refusal, a question, a changed input. `"shell": "bash"` goes on in both cases: a hook
+What the hook refused before that holds; a question or a changed input does only when it ended with 0. A hook that writes more than
+1 MB to stderr fails too, as what bash said is not kept then. `"shell": "bash"` goes on in all these cases: a hook
 that names its shell runs without this and without the check at the start. Files that the command sources (`. ./lib.sh`) are held
 to the first too; scripts and programs that it starts are not. A failure that ends only a part of a pipe or a `$(...)` is not seen
 inside a sourced file, or when the command throws the error output of that part away (`2>/dev/null`).
@@ -90,8 +91,10 @@ inside a sourced file, or when the command throws the error output of that part 
 With `"shell": "powershell"` a program's exit code 2 becomes 1 and refuses nothing. End the command with `; exit $LASTEXITCODE`:
 `node hooks\guard.js; exit $LASTEXITCODE`.
 
-A command with one of the first four, with a command of PowerShell by its full name, or with `type FILE |` is reported at the start
-and fails instead of running, also inside `$(...)`; one that bash cannot read, or that misses something, fails when it is run.
+A command with one of the first four, with a command of PowerShell by its full name, with one of its usual parameters behind a name
+that bash has too (`cat -Raw`, `ls -Recurse`, `sort -Unique`), or with `type FILE |` is reported at the start and fails instead
+of running, also inside `$(...)`; one that bash cannot read, or that misses something, fails when it is run. This finds the usual
+forms, not every one: a hook that was written for PowerShell should name it.
 None of them refuses anything by that, unless `onFailure` is `block`. Commands in quotes for another shell, as in `sh -c '...'`
 and `eval '...'`, are not checked at the start: use `/` in their paths.
 

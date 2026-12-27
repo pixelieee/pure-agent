@@ -240,16 +240,26 @@ export function commandHook(spec: CommandHookSpec): Hook["run"] {
     const cwd = spec.cwd ?? input.cwd;
     const { code, stdout, stderr } = await runCommand(spec, cwd, JSON.stringify(wireInput(input, spec.fields)), signal);
     const answer = () => parseAnswer(input.event, code, stdout, stderr);
-    if (!inBashByDefault(spec) || !stderr.includes(`${HOOK_SHELL}: `)) return answer();
+    if (!inBashByDefault(spec)) return answer();
+    if (code === 0 && stderr.length >= CAPTURE) {
+      const said = decision(input.event, stdout);
+      if (said) return said;
+      throw new Error('it wrote more to stderr than pure keeps, so whether bash ran all of it can\'t be told: write less, or add "shell": "bash"');
+    }
+    if (!stderr.includes(`${HOOK_SHELL}: `)) return answer();
     if (maybeUnreadable(code, stderr) && !(await readable(spec.command as string, cwd, signal)))
       throw new Error(`bash can't read this command; one written for PowerShell needs "shell": "powershell": ${quoted(stderr)}`);
     if (code === 2) return answer();
     const sample = await runCommand({ command: SAMPLE, ...(spec.env ? { env: spec.env } : {}) }, cwd, "", signal);
     const { variable, command } = whatItMissed(spec.command as string, stderr, sample.stderr);
     if (variable === undefined && (command === undefined || (code !== 0 && code !== NOT_FOUND))) return answer();
-    // What it did decide holds, whatever the exit code: that one is bash's own here.
+    // What it did decide holds. When bash ended there, a check behind it may not have run: then only a refusal does.
     const said = decision(input.event, stdout);
-    if (said) return said;
+    if (said && code === 0) return said;
+    if (said?.block !== undefined || said?.stop !== undefined) {
+      const { input: _input, ask: _ask, ...refusal } = said;
+      return refusal;
+    }
     throw new Error(variable !== undefined ? unsetProblem(variable) : missingProblem(command!));
   };
 }
