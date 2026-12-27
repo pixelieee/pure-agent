@@ -12,7 +12,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   last. A worker past the limit of busy ones waits for room instead of being refused. `--rpc` and `--json` have the event
   `subagent_queued`, and `workers` the state `queued` with `after`.
 - Swarm mode: a worker knows who else works beside it and on what, and ends with a short message. The lead gets the start
-  and the end of one over 6,000 characters (was the last 32,000), reads the rest with its new tool `report`, and learns which files the
+  and the end of one over 6,000 characters (was the last 32,000), reads the rest with its new tool `report`, also of an earlier task, and learns which files the
   worker changed also when it finished.
 - `askInPlan` in the declaration of an MCP server names tools that ask you in plan mode instead of being refused, each time. It
   counts in `~/.pure/mcp.json` and `--mcp-config` files; a project's `.mcp.json` can't set it.

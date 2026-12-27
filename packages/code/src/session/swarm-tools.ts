@@ -63,19 +63,22 @@ export function swarmTools(swarm: Swarm, offered: () => readonly AgentDef[]): To
     inputSchema: { type: "object", properties: { to: text("The worker's name") }, required: ["to"] },
     run: async ({ to }) => swarm.stopWorker(to),
   };
-  const report: Tool<{ name: string; from?: number }> = {
+  const report: Tool<{ name: string; task?: number; offset?: number }> = {
     name: "report",
-    description: "Read all of a worker's last message, when its notice says that characters were left out and you need them.",
+    description: "Read all of a worker's last message in a task, when its notice says that characters were left out and you need them.",
     permission: "read",
     inputSchema: {
       type: "object",
       properties: {
         name: text("The worker's name"),
-        from: { type: "integer", description: "The character to begin at, for a very long one. Default: 0" },
+        task: { type: "integer", description: "The number of the task, as the notice has it. Default: the last one that ended" },
+        // Not `from`: a notice has the worker's name under that word, and a model gave it here.
+        offset: { type: "integer", description: "The character to begin at, for a very long one. Default: 0" },
       },
       required: ["name"],
     },
-    run: async ({ name, from }) => swarm.report(name, Math.max(0, Math.floor(Number(from) || 0))),
+    run: async ({ name, task, offset }) =>
+      swarm.report(name, Math.max(0, Math.floor(Number(offset) || 0)), task === undefined ? undefined : Math.floor(Number(task) || 0)),
   };
   return [agent, send, stop, report] as Tool[];
 }

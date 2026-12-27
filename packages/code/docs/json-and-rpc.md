@@ -361,9 +361,9 @@ same `req`. The events of a task, and its failure, do not.
   ```
 
   `state` is `queued`, `working`, `done`, `stopped` or `failed`. One that is `queued` has not begun its
-  task: it waits for those named in `after`, or for room. `after` has the names of those whose work it builds on, in every state. `began` and `ended` are the
+  task: it waits for those named in `after`, or for room. `after` has the names of those whose work it builds on, in every state; one that was given up and that the lead starts without them has none. `began` and `ended` are the
   times of its last task in ms since 1970 (`began` is 0 before a worker's first, and for one that an older version kept); there is no `ended`
-  while it is `queued` or works, but `doing`, the tool that runs, with its command or file as `detail`, and `since`, when that began. While its
+  for one that never began, nor while it is `queued` or works, but then `doing`, the tool that runs, with its command or file as `detail`, and `since`, when that began. While its
   model writes there are no `doing` and `detail`. `title` is there when the lead gave one. `open_worker` answers
   `{"type":"worker_opened","name","events":[...]}` with events as `open` has them. Their `id`s are the worker's own, without the
   prefix that they have while it works. For a worker at work they go to what it saved last, and a call that still runs has no

@@ -47,6 +47,9 @@ export function finished(log: readonly LogEvent[], tasks: number): boolean {
   return past.length >= tasks && past.at(-1)?.done?.stopReason === "end_turn";
 }
 
+/** What a worker said last in its task number `task`, by its log; undefined when that has no such task. Throws when it can't be read. */
+export const saidIn = (log: readonly LogEvent[], task: number): string | undefined => tasksOf(log)[task - 1]?.text;
+
 /** What a worker's last task came to, by its log; undefined when that can't be read or has none. */
 export function lastTaskOf(read: () => readonly LogEvent[], cwd?: string): Work | undefined {
   try {
@@ -131,7 +134,7 @@ function cameSoFar(w: EarlierWorker, lead: readonly LogEvent[], cwd?: string): s
   if (inLog || noted) return `Worker ${w.name} ${how}; you had its report.`;
   const missing = cut || (!done && last.error === undefined) ? " What it did after its last saved step is not known." : "";
   const stop = w.state === "failed" ? "error" : (done?.stopReason ?? "error");
-  return workerReport(w.name, `Worker ${w.name} ${how}.${missing}`, { stop, text, unread: [] }, changed, told, false);
+  return workerReport(w.name, past.length, `Worker ${w.name} ${how}.${missing}`, { stop, text, unread: [] }, changed, told, false);
 }
 
 /** The sum of `times` over the swarm's notices in the lead's log. */

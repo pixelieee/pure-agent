@@ -46,8 +46,8 @@ export interface Worker extends Saved {
   works: (Work | undefined)[];
   /** What its role adds to its system prompt; unset before its first process. */
   brief?: { text?: string };
-  /** What it said last in this process, for those that build on its work. */
-  said?: string;
+  /** What it said last in this process, and in which of its tasks. */
+  said?: { task: number; text: string };
   /** The files that its process writes, when the swarm's own are others by now (see Swarm.moveTo). */
   writes?: WorkerFiles;
 }
