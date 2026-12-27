@@ -57,6 +57,9 @@ Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pu
 Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` set to it. Programs are looked up on
 PATH only, also by `cmd` and in npm scripts on Windows: write `./tool` (`.\tool` in `cmd`) for one in the project directory.
 
+A hook that runs on the Node inside an Electron app has to set `ELECTRON_RUN_AS_NODE=1` itself: pure keeps that variable to itself.
+Without it the program starts as an app that never ends, so the hook runs into its time limit, which is a failure and no refusal.
+
 ### On Windows
 
 A string command without `shell` runs in Git Bash where there is one; `/hooks` shows the shell. A command written for
