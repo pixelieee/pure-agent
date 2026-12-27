@@ -7,7 +7,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { commandHook, HOOK_EVENTS, type CommandHookSpec, type Hook, type HookEvent } from "@pure-agent/core";
+import { commandHook, defaultHookShell, HOOK_EVENTS, hookProblem, type CommandHookSpec, type Hook, type HookEvent } from "@pure-agent/core";
 import { changeFile } from "../common/change-file.js";
 import { readText } from "../common/read-text.js";
 import { scriptsOf } from "./hook-scripts.js";
@@ -52,6 +52,16 @@ export function aliasMatcher(matcher: string): string {
   return [...new Set(matcher.split("|").map((n) => TOOL_ALIASES[n] ?? n))].join("|");
 }
 
+/**
+ * Claude Code's tools that a regular expression names without pure's name for them. It goes by the expression's text; one
+ * that leaves tools out (`(?!`) is taken as meant.
+ */
+function missedTools(matcher: string): string[] {
+  if (/^[\w.-]+(\|[\w.-]+)*$/.test(matcher) || /\(\?<?!/.test(matcher)) return [];
+  const names = new Set(matcher.replace(/\\./g, " ").match(/\w+/g));
+  return Object.keys(TOOL_ALIASES).filter((name) => names.has(name) && !names.has(TOOL_ALIASES[name]!));
+}
+
 const EVENTS = new Set<string>([...HOOK_EVENTS, "SubagentStop"]);
 const SHELLS = new Set(["sh", "bash", "powershell", "cmd"]);
 
@@ -83,13 +93,17 @@ function entryProblem({ type, command, timeout, shell, onFailure, name, enabled 
   return undefined;
 }
 
+/** Why the command of an entry would fail in the shell that it runs in; undefined when nothing tells so. */
+const shellProblem = ({ command, shell }: Record<string, unknown>): string | undefined =>
+  typeof command === "string" && !shell ? hookProblem(command) : undefined;
+
 const supported = `supported: ${[...EVENTS].join(", ")}`;
 
 /** Why a hook can't be used, in words for the user; undefined when it can. */
 export function checkHook(event: unknown, matcher: unknown, entry: Record<string, unknown>): string | undefined {
   if (typeof event !== "string") return `a hook needs an "event" (${supported})`;
   if (!EVENTS.has(event)) return `hook event "${event}" is not supported (${supported})`;
-  return matcherProblem(matcher) ?? entryProblem(entry);
+  return matcherProblem(matcher) ?? entryProblem(entry) ?? shellProblem(entry);
 }
 
 /** The hooks in one settings object's "hooks" field; what can't be used is reported through `warn`. */
@@ -112,11 +126,16 @@ export function parseHooks(raw: unknown, source: HookSource, file: string, warn:
       const wrong = matcherProblem(group.matcher);
       if (wrong) return warn(`${where}: ${wrong}; ignored`);
       const matcher = group.matcher ? aliasMatcher(group.matcher as string) : undefined;
+      const missed = matcher ? missedTools(matcher) : [];
+      const names = [...new Set(missed.map((n) => TOOL_ALIASES[n]))].join(", ");
+      if (names) warn(`${where}: matcher "${group.matcher}" does not name ${names}, pure's name for ${missed.join(", ")}`);
       group.hooks.forEach((h, i) => {
         const at = `${where}.hooks[${i}]`;
         if (!isObject(h)) return warn(`${at} should be an object; ignored`);
         const problem = entryProblem(h);
         if (problem) return warn(`${at}: ${problem}; ignored`);
+        const fails = shellProblem(h);
+        if (fails) warn(`${at} fails instead of running: ${fails}`); // it stays, for its onFailure
         out.push({
           source,
           file,
@@ -171,12 +190,14 @@ function filesOf(command: string | string[], projectDir: string): string[] | und
 }
 
 /**
- * What an approval is bound to: the hook as configured, and the content of the files it names. When these can't be told
+ * What an approval is bound to: the hook as configured, the shell it runs in, and the content of the files it names. When these can't be told
  * any more, it is another hash each time, which no approval has.
  */
 export function hookHash(def: HookDef, projectDir: string): string {
   const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
-  const { event, matcher, command, shell, timeout, onFailure, enabled } = def;
+  const { event, matcher, command, timeout, onFailure, enabled } = def;
+  const byDefault = def.shell || typeof command !== "string" ? undefined : defaultHookShell();
+  const shell = byDefault ? `default: ${byDefault}` : def.shell; // the one it runs in; named, it runs with fewer checks
   const found = filesOf(command, projectDir);
   if (!found) return randomUUID();
   const files = found.map((file) => {
@@ -347,6 +368,7 @@ export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
           name: def.name ?? `${key}#${count.get(key)}`,
           event,
           ...(def.matcher ? { matcher: def.matcher } : {}),
+          active: () => live(def),
           ...(def.timeout !== undefined ? { timeout: def.timeout } : {}),
           ...(def.onFailure ? { onFailure: def.onFailure } : {}),
           run: (input, signal) => {

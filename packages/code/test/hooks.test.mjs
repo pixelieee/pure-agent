@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { defaultHookShell, findShell } from "@pure-agent/core";
 import { runCommand } from "../dist/commands/index.js";
 import { enableHook } from "../dist/config/hook-file.js";
 import { aliasMatcher, HookApprovals, hookHash, hookSet, loadHooks, parseHooks, scriptsOf } from "../dist/config/hooks.js";
@@ -55,6 +56,41 @@ describe("hook settings", () => {
     assert.equal(aliasMatcher("Bash.*"), "Bash.*", "a regex is left as written");
   });
 
+  test("a regular expression that names Claude Code's tool but not pure's is reported, and kept", () => {
+    const said = (matcher) => {
+      const warnings = [];
+      const hooks = { PreToolUse: [{ matcher, hooks: [{ type: "command", command: "x" }] }] };
+      assert.equal(parseHooks(hooks, "user", "cfg.json", (m) => warnings.push(m)).length, 1);
+      return warnings.join("\n");
+    };
+    assert.match(said("Bash.*"), /matcher "Bash\.\*" does not name shell, pure's name for Bash$/);
+    assert.match(said("^(Edit|MultiEdit)$"), /does not name edit, pure's name for Edit, MultiEdit$/);
+    assert.match(said("\\bBash\\b.*"), /does not name shell/);
+    const fine = ["Bash", "Bash|Edit", "*", ".*", "(shell|Bash)", "mcp__.*", "mcp__Read.*", "^(?!read|grep|glob|ls).*$", "(?!Bash$).*"];
+    for (const matcher of fine) assert.equal(said(matcher), "", matcher);
+    assert.match(said(`${"(".repeat(12)}.*${")*".repeat(12)}Bash`), /does not name shell/, "by its text, however long it would take to run");
+  });
+
+  test("on Windows a command that bash reads as another one is reported, and kept", { skip: defaultHookShell() !== "bash" }, () => {
+    const warnings = [];
+    const parse = (hook) => parseHooks({ Stop: [{ hooks: [{ type: "command", ...hook }] }] }, "user", "cfg.json", (m) => warnings.push(m));
+    assert.equal(parse({ command: "node hooks\\guard.js", onFailure: "block" }).length, 1);
+    assert.match(
+      warnings.join("\n"),
+      /^cfg\.json: hooks\.Stop\[0\]\.hooks\[0\] fails instead of running: bash drops the backslashes.*"shell": "powershell"/,
+    );
+    for (const hook of [{ command: "node hooks\\guard.js", shell: "powershell" }, { command: ["node", "hooks\\guard.js"] }]) parse(hook);
+    assert.equal(warnings.length, 1);
+  });
+
+  test("an approval covers the shell that a command runs in", () => {
+    const project = tmp();
+    const hash = (command, shell) => hookHash({ source: "project", file: "x", event: "Stop", command, ...(shell ? { shell } : {}) }, project);
+    const shell = defaultHookShell();
+    for (const named of ["sh", "bash", "powershell", "cmd"]) assert.notEqual(hash("x"), hash("x", named), `${named}, by default ${shell}`);
+    assert.equal(hash(["x"]), hash(["x"]));
+  });
+
   test("user, project and Claude Code files are read apart; hooks never merge into the settings", () => {
     const home = tmp();
     const project = tmp();
@@ -78,6 +114,20 @@ describe("hook settings", () => {
     );
     assert.deepEqual(warnings, []);
   });
+});
+
+test("the first example of the docs runs as written", { skip: findShell().name !== "bash" }, async () => {
+  const [home, project] = [tmp(), tmp()];
+  const guard = path.join(project, ".claude", "hooks", "guard.sh");
+  write(guard, '#!/bin/sh\ncase "$(cat)" in *"rm -rf"*) echo "not that" >&2; exit 2;; esac\n');
+  fs.chmodSync(guard, 0o755);
+  const command = '"$CLAUDE_PROJECT_DIR"/.claude/hooks/guard.sh';
+  write(path.join(home, "config.json"), { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command }] }] } });
+  const approvals = new HookApprovals(path.join(home, "hook-approvals.json"));
+  const [hook] = hookSet(loadHooks(home, project), { home, projectDir: project, approvals }).hooks;
+  const run = (command) => hook.run(input("PreToolUse", { call: { id: "t1", name: "shell", input: { command } } }), signal());
+  assert.deepEqual(await run("rm -rf build"), { block: "not that" });
+  assert.equal(await run("ls"), undefined);
 });
 
 describe("approval", () => {
@@ -218,6 +268,8 @@ describe("approval", () => {
     const defs = loadHooks(home, project);
     const set = hookSet(defs, { home, projectDir: project, approvals: new HookApprovals(path.join(home, "a.json")) });
     const states = () => defs.map((d) => set.status(d));
+    const active = () => set.hooks.map((hook) => hook.active?.());
+    assert.deepEqual(active(), [true, false, false], "asked before the matcher");
     const [mine, a, b] = defs.map((d) => set.id(d));
     write(path.join(project, "a.sh"), "two");
     assert.throws(() => set.approve([b, a]), /is not, or no longer, what waits for approval/);
@@ -228,6 +280,7 @@ describe("approval", () => {
     assert.deepEqual(states(), ["runs", "pending", "pending"]);
     set.approve([set.id(defs[1])]);
     assert.deepEqual(states(), ["runs", "runs", "pending"]);
+    assert.deepEqual(active(), [true, true, false]);
   });
 
   test("/hooks lists the whole of each hook; approve takes what was listed, and lists again what has changed", async () => {
@@ -258,6 +311,16 @@ describe("approval", () => {
     assert.match(await run("approve"), /note: approved 2 project hooks; they run from now on/);
     assert.deepEqual(states(), ["runs", "runs"]);
     assert.match(await run("approve"), /note: no project hooks wait for approval/);
+  });
+
+  test("/hooks shows the shell of a hook that names none, where there is a choice", async () => {
+    const [home, cwd] = [tmp(), tmp()];
+    write(path.join(home, "config.json"), { hooks: { Stop: [{ hooks: ["x", ["x"]].map((command) => ({ type: "command", command })) }] } });
+    const set = hookSet(loadHooks(home, cwd), { home, projectDir: cwd, approvals: new HookApprovals(path.join(home, "a.json")) });
+    const lines = [];
+    await runCommand({ hooks: set, session: { agent: { executor: { cwd } } } }, { print: (...l) => lines.push(...l), note: () => {} }, "hooks", "");
+    const shell = defaultHookShell();
+    assert.deepEqual(lines.join("\n").match(/defaultShell: \w+/g), shell ? [`defaultShell: ${shell}`] : null, "of the string only");
   });
 
   test("the files a command names are found, however it is written", () => {

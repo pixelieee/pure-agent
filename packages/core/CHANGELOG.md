@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Added
 
+- A `Hook` may have `active()`: whether it counts now, asked before its matcher is looked at.
 - `DeferredTools.unavailable()`: sources that give no tools now, and why. `tool_search` names them when it does not find a tool.
 - `findProgram` and `resolveProgram`: the program that a name stands for on PATH. `pathOnlyEnv`: an environment in which
   Windows looks names up on PATH only.
@@ -30,6 +31,16 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
+- On Windows the string command of a `commandHook()` runs in the bash that `findShell()` finds, as shell commands do, and in
+  PowerShell only where there is none or with `shell: "powershell"`. `sh` and `bash` are that bash too. In bash a path with
+  backslashes needs quotes or `/`, `$env:NAME` is `$NAME`, `cmd /c` is `cmd //c`, and there is no `$input`: without `shell`, a
+  command that has one of these fails with a message instead of running, and one that bash cannot read is a failure, not a
+  refusal. A variable without a value fails such a command too (`set -u`), also in a pipe or `$(...)`: `${NAME:-}`, or
+  `shell: "bash"`, goes on without one. So does a command that bash does not find, unless there is a `||`. What the hook refused
+  before that holds. It also fails when it ends with 0 and wrote more than 1 MB to stderr. `hookProblem()` tells of the
+  first four and of the usual commands and parameters of PowerShell beforehand, and `defaultHookShell()` which shell it
+  is.
+- The failure of a command hook quotes up to 500 characters of its stderr, not only the first line.
 - **Breaking:** `globToRegExp` is gone. `globMatcher(glob)` gives a function that matches many paths, and `matchesGlob` stays.
 - Programs are looked up on PATH only, in its absolute entries: the program of a `commandHook()` list, the shells, and what
   `LocalExecutor` uses to stop a command. One in the working directory needs its path (`./tool`). On Windows, a `cmd.exe`
