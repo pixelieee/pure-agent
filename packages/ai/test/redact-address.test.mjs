@@ -6,9 +6,9 @@ import { stubServer } from "../../../test/helpers.mjs";
 import { addressRemover } from "../dist/providers/redact-address.js";
 
 describe("addressRemover()", () => {
-  const cases = (baseURL, texts) => {
+  const cases = (baseURL, texts, model) => {
     const clean = addressRemover(baseURL);
-    for (const [text, expected] of Object.entries(texts)) assert.equal(clean(text), expected, `${baseURL}: ${text}`);
+    for (const [text, expected] of Object.entries(texts)) assert.equal(clean(text, model), expected, `${baseURL}: ${text}`);
   };
 
   test("the address, its host and its path, in any case and as JSON writes them", () => {
@@ -45,6 +45,34 @@ describe("addressRemover()", () => {
     cases("https://someone:pass-word-1@gate.example/v1?sig=abcd-efgh-1", {
       "refused pass-word-1 with abcd-efgh-1 at gate.example": "refused [address] with [address] at [address]",
     });
+  });
+
+  test("a host is told from a longer name, and found after an escape", () => {
+    cases("https://ai.example/v1", {
+      "openai.example, my-ai.example and ai.examples": "openai.example, my-ai.example and ai.examples",
+      "eu.ai.example, ai.example.": "eu.[address], [address].",
+      '{"at":"\\nai.example"} https%3A%2F%2Fai.example%2Fv1': '{"at":"\\n[address]"} https%3A%2F%2F[address]%2Fv1',
+    });
+    cases("http://10.0.0.3:8000/v1", { "10.0.0.31, 110.0.0.3 and 10.0.0.3:80001": "10.0.0.31, 110.0.0.3 and [address]:80001" });
+  });
+
+  test("a password and the values of a query, also short ones and words, plain and in base64", () => {
+    const base64 = (text) => Buffer.from(text).toString("base64");
+    cases("https://someone:hunter@gate.example/v1?key=opensesame&v=q7", {
+      "hunter and opensesame and q7 are wrong; the hunters and q71 stay": "[address] and [address] and [address] are wrong; the hunters and q71 stay",
+      [`Basic ${base64("someone:hunter")} or ${base64("hunter")} or ${base64("opensesame")}`]: "Basic [address] or [address] or [address]",
+    });
+    cases("https://someone:p%C3%A4ss@gate.example/v1", { [`päss or p%C3%A4ss or ${base64("someone:päss")}`]: "[address] or [address] or [address]" });
+  });
+
+  test("the model's name stays, also when it is a part of the path", () => {
+    const url = "https://gate.example/deployments/gpt-4.1-mini-eu/v1";
+    const texts = {
+      "The model `gpt-4.1-mini-eu` does not exist at /deployments/gpt-4.1-mini-eu/v1.": "The model `gpt-4.1-mini-eu` does not exist at [address].",
+      "no gpt-4.1-mini-eu-2 here": "no [address]-2 here",
+    };
+    cases(url, texts, "gpt-4.1-mini-eu");
+    cases(url, { "no gpt-4.1-mini-eu": "no [address]" }, "another");
   });
 
   test("no address: the text stays", () => {

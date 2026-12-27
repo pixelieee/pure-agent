@@ -106,8 +106,9 @@ function without(text: string, key: string, mark: string): string {
 export function keyRemover(key: string | null | undefined, mark = KEY_MARK): Clean {
   const bare = key?.trim();
   if (!bare || bare === NO_KEY) return (text) => text;
-  // The second form is the key inside JSON text.
-  const forms = [...new Set([bare, JSON.stringify(bare).slice(1, -1)])];
+  const base64 = Buffer.from(bare).toString("base64");
+  // As it is, inside JSON text, and by itself in base64, with and without the padding: that may be too short for a piece.
+  const forms = [...new Set([bare, JSON.stringify(bare).slice(1, -1), base64, base64.replace(/=+$/, ""), Buffer.from(bare).toString("base64url")])];
   const encoded = base64Forms(bare);
   // Every second part is a mark.
   const unmarked = (text: string, clean: Clean) =>

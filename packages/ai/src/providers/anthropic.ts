@@ -7,7 +7,7 @@ import { ANTHROPIC_EFFORTS } from "../models/anthropic.js";
 import { wellFormed } from "../well-formed.js";
 import { isForeign } from "./common.js";
 import { HEADER_MARK, headerSecrets, inTurn, keyRemover, redactValue, type Clean } from "./redact.js";
-import { addressRemover } from "./redact-address.js";
+import { type AddressRemover, addressRemover } from "./redact-address.js";
 
 export interface AnthropicProviderOptions {
   /** Default: `new Anthropic()`, which reads ANTHROPIC_API_KEY and friends. */
@@ -62,8 +62,10 @@ export class AnthropicProvider implements Provider {
   readonly name = "anthropic";
   readonly client: Anthropic;
   readonly compat: boolean;
-  /** Takes what the endpoint was sent, and may quote in its error text, out of that. */
+  /** Takes the keys and header values that the endpoint was sent, and may quote in its error text, out of that. */
   private readonly clean: Clean;
+  /** The same for its address, when that is to be hidden. */
+  private readonly withoutAddress: AddressRemover;
 
   constructor(options: AnthropicProviderOptions = {}) {
     this.client = options.client ?? new Anthropic();
@@ -73,8 +75,8 @@ export class AnthropicProvider implements Provider {
       ...[apiKey, authToken].map((key) => keyRemover(key)),
       // The SDK sends these beside the key.
       ...headerSecrets(process.env.ANTHROPIC_CUSTOM_HEADERS).map((value) => keyRemover(value, HEADER_MARK)),
-      ...(options.hideAddress ? [addressRemover(this.client.baseURL)] : []),
     ]);
+    this.withoutAddress = options.hideAddress ? addressRemover(this.client.baseURL) : (text) => text;
     // The SDK prints stream data that it can't parse. A logger of the caller's own is theirs.
     if (this.client.logger === console) {
       const print =
@@ -107,9 +109,9 @@ export class AnthropicProvider implements Provider {
       if (err instanceof Anthropic.APIError) {
         const type = apiErrorType(err);
         const overflow = overflowOf(this.name, err.status, err.message, type, { strict413: true });
-        if (overflow) throw this.redact(Object.assign(overflow, { cause: err }));
+        if (overflow) throw this.redact(Object.assign(overflow, { cause: err }), req.model);
       }
-      this.redact(err);
+      this.redact(err, req.model);
       // Failures before the stream connects (credentials, config, HTTP errors) are final.
       // Once connected (HTTP 200), a dropped connection, empty/truncated stream, parse error or
       // transient mid-stream SSE error (`overloaded_error` / `api_error`) retries the turn.
@@ -134,8 +136,8 @@ export class AnthropicProvider implements Provider {
   }
 
   /** The endpoint's error text may quote the key, token or header it was sent, and its address. Errors are changed in place. */
-  private redact(value: unknown): unknown {
-    return redactValue(value, this.clean);
+  private redact(value: unknown, model?: string): unknown {
+    return redactValue(value, (text) => this.withoutAddress(this.clean(text), model));
   }
 
   /** The request body. Field order is kept stable: it is part of the prompt-cache prefix. */
