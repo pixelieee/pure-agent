@@ -33,8 +33,15 @@ const memoryOf = ({ memory }: ModeContext, added?: MemoryLine) => ({
   off: memory.off !== undefined,
   limit: MEMORY_LIMIT,
   files: memory.read().map(({ given, ...file }) => ({ ...file, given: Buffer.byteLength(given) })),
+  suggestions: memory.suggestions(),
   ...(added ? { added } : {}),
 });
+
+/** The number of a suggestion. */
+const idIn = ({ type, id }: RpcMessage): number => {
+  if (typeof id !== "number" || !Number.isSafeInteger(id)) throw new Error(`${String(type)} needs the "id" of a suggestion, a number`);
+  return id;
+};
 
 const levelIn = ({ type, level }: RpcMessage): MemoryLine["level"] => {
   if (level === undefined || level === "project") return "project";
@@ -90,6 +97,20 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
   forget: {
     run(ctx, msg) {
       ctx.memory.remove({ level: levelIn(msg), line: required(msg, "line") });
+      return memoryOf(ctx);
+    },
+  },
+
+  accept_memory: {
+    run(ctx, msg) {
+      const change = { ...(msg.level === undefined ? {} : { level: levelIn(msg) }), text: optional(msg, "text") };
+      return memoryOf(ctx, ctx.memory.accept(idIn(msg), change));
+    },
+  },
+
+  drop_memory: {
+    run(ctx, msg) {
+      ctx.memory.drop(idIn(msg));
       return memoryOf(ctx);
     },
   },

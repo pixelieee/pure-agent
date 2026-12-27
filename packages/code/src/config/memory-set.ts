@@ -1,6 +1,8 @@
-// The memory of where pure runs, for the commands and --rpc: reading it, adding a line, and taking the last one back.
+// The memory of where pure runs, for the commands, --rpc and the remember tool: reading it, adding a line, taking the last one
+// back, and what the model suggests.
 import { type MemoryFile, readMemory } from "./memory.js";
-import { addToMemory, type MemoryLine, removeFromMemory } from "./memory-write.js";
+import { addSuggestion, dropSuggestion, readSuggestions, type Suggestion, suggestion, suggestionsProblem } from "./memory-suggestions.js";
+import { addToMemory, type MemoryLine, memoryText, removeFromMemory, saidIn, writableFile } from "./memory-write.js";
 
 export class Memory {
   private last?: MemoryLine;
@@ -20,6 +22,34 @@ export class Memory {
     this.last = addToMemory(this.home, this.cwd, level, text);
     return this.last;
   }
+
+  /** What the model suggested, and waits. */
+  suggestions = (): Suggestion[] => readSuggestions(this.home, this.cwd);
+
+  /** Why what waits can't be read, if so. */
+  suggestionsProblem = (): string | undefined => suggestionsProblem(this.home, this.cwd);
+
+  /** Put a suggestion of the model's in the list; nothing goes into memory. Throws, for the model, when it can't be. */
+  suggest = (s: Omit<Suggestion, "id">): Suggestion => addSuggestion(this.home, this.cwd, s);
+
+  /** Add a suggestion to memory, as it is or as the user changed it. It goes on waiting when it can't be saved. */
+  accept(id: number, change: { level?: MemoryFile["level"]; text?: string } = {}): MemoryLine {
+    const s = suggestion(this.home, this.cwd, id);
+    const [level, text] = [change.level ?? s.level, change.text ?? s.text];
+    if (saidIn(writableFile(this.home, this.cwd, level), memoryText(text))) {
+      dropSuggestion(this.home, this.cwd, id);
+      throw new Error(`memory says that already, so suggestion ${id} no longer waits`);
+    }
+    const line = this.add(level, text);
+    try {
+      dropSuggestion(this.home, this.cwd, id);
+    } catch {
+      // It is saved, which is what was asked for. It waits on, and /memory shows it.
+    }
+    return line;
+  }
+
+  drop = (id: number): Suggestion => dropSuggestion(this.home, this.cwd, id);
 
   /** Take a line out. Throws for the user when it is not there. */
   remove(line: MemoryLine): void {

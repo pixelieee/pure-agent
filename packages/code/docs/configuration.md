@@ -68,7 +68,7 @@ A preset chooses which layer pure runs as. Each is named after the package whose
 
 | Preset | Tools the model gets | Also |
 |---|---|---|
-| `code` (default) | `read`, `write`, `edit`, `shell`; `agent` ([sub-agents](subagents.md)); `ask_user` when someone can answer; the tools of your [MCP servers](mcp.md) | All of pure |
+| `code` (default) | `read`, `write`, `edit`, `shell`; `agent` ([sub-agents](subagents.md)); `ask_user` and `remember` ([memory](memory.md#suggestions)) when someone can answer; the tools of your [MCP servers](mcp.md) | All of pure |
 | `core` | `read`, `write`, `edit`, `shell`: the tools of `@pure-agent/core` | No sub-agents, no `ask_user` and no [memory](memory.md); MCP servers don't start |
 
 In both, your AGENTS.md (or CLAUDE.md), [skills](skills.md) and [hooks](hooks.md) apply: they are yours, not pure's.

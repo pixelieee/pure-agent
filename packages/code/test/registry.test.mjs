@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { COMMANDS, findCommand, runCommand } from "../dist/commands/index.js";
+import { suggested } from "../dist/commands/memory.js";
 import { Memory } from "../dist/config/memory-set.js";
 import { tmp } from "./cli-harness.mjs";
 
@@ -67,9 +68,13 @@ describe("command registry", () => {
       { level: "global", path: "/pure/memory.md", text: "a", bytes: 5000, given: "a", problem: "is over 4,096 bytes" },
       { level: "project", path: "/pure/projects/x\x1b[2J/memory.md", text: "", bytes: 0, given: "" },
     ];
-    findCommand("memory").run({ out, memory: { off: "--no-context-files", read: () => files } }, "");
+    findCommand("memory").run(
+      { out, memory: { off: "--no-context-files", read: () => files, suggestions: () => [], suggestionsProblem: () => "x.json is broken" } },
+      "",
+    );
     const said = printed.join("\n");
     assert.match(said, /memory is off: --no-context-files/);
+    assert.match(said, /suggested can't be shown: x\.json is broken/);
     assert.match(said, /all projects 5,000 bytes · \/pure\/memory\.md\n +it is over 4,096 bytes/);
     assert.match(said, /this project empty · /);
     assert.ok(!said.includes("\x1b"), "control characters are made visible");
@@ -97,6 +102,38 @@ describe("command registry", () => {
     assert.match(say("remember", "the password is hunter2"), /^not saved: this looks like a key/);
     assert.match(say("memory", "drop"), /\/memory undo/);
     assert.deepEqual(texts(), ["- DAY: short answers\n", "- DAY: port 4000\n"]);
+  });
+
+  test("/memory lists what is suggested with where it comes from; accept, also with other words, and drop", () => {
+    const memory = new Memory(tmp(), tmp());
+    const say = (arg) => {
+      const { printed, out } = recorder();
+      findCommand("memory").run({ out, memory }, arg);
+      return printed.join("\n");
+    };
+    const time = new Date(2026, 0, 5).getTime();
+    const texts = () => memory.read().map((f) => f.text.replace(/\d{4}-\d\d-\d\d/, "DAY"));
+    for (const [i, text] of ["one", "two", "three", "four"].entries())
+      memory.suggest({ level: "project", text, time, session: "abc", outside: i ? [] : ["mcp:do\x1b[2Jcs"] });
+    const said = say("");
+    assert.match(
+      said,
+      /suggested, not saved\n {2}1 {2}one\n +this project · 2026-01-05 · session abc · after reading mcp:do\^\[\[2Jcs\n {2}2 {2}two\n/,
+    );
+    assert.match(say("accept 1"), /^remembered for this project: .*: one\n/);
+    assert.match(say("accept 2 --global 2 of them"), /^remembered for all projects: .*: 2 of them\n/);
+    assert.match(say("drop 3"), /^dropped: three$/);
+    assert.match(say("drop 3"), /no suggestion 3 waits/);
+    for (const arg of ["accept", "accept x", "drop", "drop 4 please", "no"]) assert.match(say(arg), /\/memory accept <n>/, arg);
+    assert.deepEqual(texts(), ["- DAY: 2 of them\n", "- DAY: one\n"]);
+    assert.deepEqual(
+      memory.suggestions().map((s) => s.text),
+      ["four"],
+    );
+    assert.equal(
+      suggested({ id: 4, level: "global", text: "a\u200bb", time, outside: ["example.com"] }),
+      'Remember for all projects? "a\\u200bb" (after reading example.com) · /memory accept 4 · /memory drop 4',
+    );
   });
 
   test("/status names the memory files in use, apart from the instruction files", () => {
