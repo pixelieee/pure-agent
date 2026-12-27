@@ -171,6 +171,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.
 - A long task with `-p`, `--json` or `--rpc`, and a swarm's worker, compacts the conversation before it is full, as the interactive
   session does: pure now looks up the model's context window there too.
+- On Windows, a command that is stopped (timeout, interrupt, or pure exiting) takes the programs behind `npm run` with it;
+  they went on and held their ports.
 - Saving a key replaces `credentials.json` as a whole: when pure is killed meanwhile, the old file is still there, and a key
   that another pure saves at the same time is kept.
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
