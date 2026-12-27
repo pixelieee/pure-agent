@@ -219,7 +219,7 @@ Split a task among workers that run at the same time. See [Swarm mode](subagents
 
 ```
 /swarm fix the failing tests, one worker per package   start the task in swarm mode
-/swarm                                                 list the workers: state, turns, tokens
+/swarm                                                 list the workers: state (or what one waits for), turns, tokens
 /swarm tell parser use the old date format             write to a worker that is at work
 /swarm stop parser                                     stop one worker; its conversation is kept
 ```

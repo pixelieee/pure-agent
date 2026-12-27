@@ -8,7 +8,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Added
 
-- The live event `subagent_queued`: an agent of a swarm waits to start.
+- The live event `subagent_queued`: an agent of a swarm waits to start. `subagent_start` may say in `after` whose work it builds on.
 - An `InstructionFile` may have the `kind` `memory`: it goes to the model after the instructions, as notes and not as orders.
 - When instruction files are only deleted, the notice to the model no longer begins with "Instruction files changed".
 - A `Hook` may have `active()`: whether it counts now, asked before its matcher is looked at.

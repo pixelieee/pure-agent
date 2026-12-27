@@ -100,7 +100,8 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
 - **Workers can build on each other.** The lead names in `after` the workers whose work a new one needs. It is accepted at once,
   waits, and starts by itself when all of them have finished. Its task then begins with what each of them said last (of a long message, the last 6,000 characters)
   and the files they changed, and the lead is not woken for a report that a waiting worker gets. When one of them fails, is stopped or comes to a
-  limit, those that wait for it do not start, and the lead is told.
+  limit, those that wait for it do not start, and the lead is told. A worker that got more to do while another waits for it hands over
+  all of its tasks since then. A finished worker whose next message still waits for room can be stopped too: that message is dropped, and its earlier work stands.
 - **Results come to the lead.** A worker's last message reaches it as a notice. For one that failed, was stopped or came to
   a limit, the notice names the files it had changed as well. The lead's task stays open while a
   worker is busy or waits to start. A message you send while the lead only waits reaches it at once.
@@ -122,7 +123,7 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
 | Limit | Value |
 |---|---|
 | Busy workers | 4; one more waits for room and starts by itself. `swarm.workers` in [the settings](configuration.md) |
-| Waiting workers | 16; a start past it is refused |
+| Waiting workers | 16; one more that would have to wait is refused |
 | Tokens of all workers in a conversation | None unless you set `swarm.tokens`. Counts input not read from the cache, and output; at the limit, workers stop and no more start. Needs a provider that reports token usage |
 | Failures in a row | After 3, a worker is not started again |
 | Depth | Workers can't start sub-agents or ask you questions |

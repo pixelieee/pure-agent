@@ -1,6 +1,7 @@
 // What the lead is told of the workers that a conversation had before, when it goes on with a swarm: how far each came,
 // as its own saved conversation says, and the last message of those whose report never reached the lead.
 import type { LogEvent } from "@pure-agent/core";
+import type { Work } from "./swarm-queue.js";
 import { ChangedFiles, failedWith, lastMessage, workerReport } from "./swarm-report.js";
 import { replay } from "./store.js";
 
@@ -46,13 +47,12 @@ export function finished(log: readonly LogEvent[], tasks: number): boolean {
   return past.length >= tasks && past.at(-1)?.done?.stopReason === "end_turn";
 }
 
-/** What a worker said last and which files it changed, by its log; nothing when that can't be read. */
-export function lastTaskOf(read: () => readonly LogEvent[], cwd?: string): { text: string; changed: ChangedFiles } {
-  const none = { text: "", changed: new ChangedFiles(cwd) };
+/** What a worker's last task came to, by its log; undefined when that can't be read or has none. */
+export function lastTaskOf(read: () => readonly LogEvent[], cwd?: string): Work | undefined {
   try {
-    return tasksOf(read(), cwd).at(-1) ?? none;
+    return tasksOf(read(), cwd).at(-1);
   } catch {
-    return none;
+    return undefined;
   }
 }
 

@@ -39,6 +39,7 @@ export function swarmTools(swarm: Swarm, offered: () => readonly AgentDef[]): To
         required: ["name", "task"],
       };
     },
+    // Calls of one message run in their order up to the first wait, and start() has none: one can name another above it.
     run: async ({ name, task, role, title, after }, ctx) => swarm.start(name, task, role, ctx, title, after),
   };
   const send: Tool<{ to: string; message: string }> = {

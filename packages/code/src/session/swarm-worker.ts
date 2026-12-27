@@ -1,7 +1,7 @@
 // What a swarm knows of one of its workers, and how tokens are counted.
 import type { Usage } from "@pure-agent/core";
 import type { Saved, WorkerFiles, WorkerInfo } from "./swarm-files.js";
-import type { Waiting } from "./swarm-queue.js";
+import type { Waiting, Work } from "./swarm-queue.js";
 import { ChangedFiles } from "./swarm-report.js";
 import { Activity } from "./worker-activity.js";
 import type { WorkerProcess } from "./worker.js";
@@ -37,8 +37,12 @@ export interface Worker extends Saved {
   gone?: AbortController;
   /** Its task while that has not begun; also of one that will not begin by itself any more. */
   waits?: Waiting;
-  /** It came to a limit before its task was done, though it is "done". */
-  unfinished?: boolean;
+  /** It never began. */
+  fresh?: boolean;
+  /** While it waits with a further task: what it was before. */
+  earlier?: WorkerInfo["state"];
+  /** What its tasks before the last one came to, while another worker waits for it. */
+  works: (Work | undefined)[];
   /** What it said last in this process, for those that build on its work. */
   said?: string;
   /** The files that its process writes, when the swarm's own are others by now (see Swarm.moveTo). */
@@ -61,6 +65,7 @@ export const newWorker = (info: Saved, cwd?: string): Worker => ({
   prefix: "",
   now: { turns: 0, usage: zero() },
   told: [],
+  works: [],
   changed: new ChangedFiles(cwd),
   activity: new Activity(),
   sign: 0,
