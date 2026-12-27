@@ -409,3 +409,91 @@ describe("McpHub over stdio", () => {
     await assert.rejects(direct[0].run({ text: "d" }, ctx()), /no longer available/);
   });
 });
+
+describe("McpHub.replace", () => {
+  const states = (hub) => Object.fromEntries(hub.status().map((s) => [s.name, s.state]));
+
+  test("closes what is gone, off or changed, starts what is new or on, and leaves the rest alone", async () => {
+    const env = { A: "1" };
+    const hub = hubOf({ same: server({ env }), gone: server(), changed: server(), off: server(), on: server({ enabled: false }) });
+    await hub.start();
+    const before = new Map(hub.servers);
+    const next = { fresh: server(), on: server(), off: server({ enabled: false }), changed: server({ env }), same: server({ env }) };
+    const { closed, done } = hub.replace(next);
+    assert.deepEqual(closed.sort(), ["changed", "gone", "off", "on"]);
+    assert.deepEqual(states(hub), { fresh: "connecting", on: "connecting", off: "disabled", changed: "connecting", same: "ready" });
+    assert.deepEqual([...new Set(hub.list().map((t) => t.source))], ["mcp:same"], "at once");
+    await done;
+    assert.deepEqual(states(hub), { fresh: "ready", on: "ready", off: "disabled", changed: "ready", same: "ready" });
+    assert.equal(hub.servers.get("same"), before.get("same"), "the same connection");
+    assert.equal(before.get("gone").state, "closed");
+  });
+
+  test("one that was declared off and then enabled is on: only turning it off closes it", async () => {
+    const hub = hubOf({ fx: server({ enabled: false }) }, { scopes: { fx: "project" } });
+    await hub.enable("fx");
+    assert.deepEqual(hub.replace({ fx: server() }, { scopes: { fx: "project" } }).closed, []);
+    assert.deepEqual(hub.replace({ fx: server() }, { scopes: { fx: "user" } }).closed, ["fx"], "from another file it is another server");
+    const { closed, done } = hub.replace({ fx: server({ enabled: false }) });
+    assert.deepEqual([closed, states(hub)], [["fx"], { fx: "disabled" }]);
+    await done;
+  });
+
+  test("a new process starts once the one it replaces has ended", async (t) => {
+    const hub = hubOf({ fx: server() });
+    await hub.start();
+    const steps = [];
+    const { start, close } = StdioClientTransport.prototype;
+    t.mock.method(StdioClientTransport.prototype, "start", async function () {
+      steps.push("start");
+      await start.call(this);
+    });
+    t.mock.method(StdioClientTransport.prototype, "close", async function () {
+      await close.call(this);
+      steps.push("closed");
+    });
+    await hub.replace({ fx: server({ env: { A: "1" } }) }).done;
+    assert.deepEqual(steps.slice(0, 2), ["closed", "start"]);
+  });
+
+  test("nor when it is replaced again before the first one has ended", async (t) => {
+    const hub = hubOf({ fx: server() });
+    await hub.start();
+    const steps = [];
+    let end;
+    const mayEnd = new Promise((resolve) => (end = resolve));
+    t.after(() => end()); // also when it fails
+    const { start, close } = StdioClientTransport.prototype;
+    t.mock.method(StdioClientTransport.prototype, "start", async function () {
+      steps.push("start");
+      await start.call(this);
+    });
+    t.mock.method(StdioClientTransport.prototype, "close", async function () {
+      await mayEnd;
+      await close.call(this);
+      steps.push("closed");
+    });
+    hub.replace({ fx: server({ env: { A: "1" } }) });
+    hub.replace({ fx: server({ env: { A: "2" } }) });
+    for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+    assert.deepEqual(steps, []);
+    end();
+    await hub.ready(60_000);
+    assert.deepEqual(steps.slice(0, 2), ["closed", "start"]);
+    assert.equal(hub.status()[0].state, "ready");
+  });
+
+  test("a declared tool is not the tool of the server that comes in its place, which has rights of its own", async () => {
+    const hub = hubOf({ fx: server({ exposure: "direct", autoApprove: "all" }) });
+    await hub.start();
+    const [echo] = hub.directTools();
+    const deferred = hub.get(echo.name);
+    assert.equal(echo.permission, "read");
+    assert.deepEqual([hub.serves(echo), hub.serves(deferred), hub.serves({ name: echo.name })], [true, true, true]);
+    await hub.replace({ fx: server({ exposure: "direct" }) }).done;
+    assert.deepEqual([hub.serves(echo), hub.serves(deferred), hub.serves(hub.get(echo.name))], [false, false, true]);
+    await assert.rejects(echo.run({ text: "x" }, ctx()), /no longer available/);
+    assert.equal(hub.list()[0].name, echo.name, "served as deferred");
+    assert.equal(hub.get(echo.name).permission, "exec");
+  });
+});
