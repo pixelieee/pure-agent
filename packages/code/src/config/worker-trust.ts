@@ -5,9 +5,10 @@ import { isObject } from "./settings.js";
 /** The variable that takes it to a worker. */
 export const WORKER_TRUST = "PURE_WORKER_TRUST";
 
-/** The hashes that a trust flag stands for (see McpSet.trusted). */
+/** The hashes that the trust flags stand for (see McpSet.trusted and HookSet.trusted). */
 export interface WorkerTrust {
   mcp: string[];
+  hooks: string[];
 }
 
 const hashes = (v: unknown): string[] => (Array.isArray(v) ? v.filter((h) => typeof h === "string") : []);
@@ -20,5 +21,6 @@ export function parseWorkerTrust(text: string | undefined): WorkerTrust {
   } catch {
     // Nothing is trusted.
   }
-  return { mcp: hashes(isObject(raw) ? raw.mcp : undefined) };
+  const { mcp, hooks } = isObject(raw) ? raw : {};
+  return { mcp: hashes(mcp), hooks: hashes(hooks) };
 }
