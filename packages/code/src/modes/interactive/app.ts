@@ -353,8 +353,8 @@ export class Interactive {
   }
 
   /** The approval gate, for the agent's canUseTool (see Approvals). "ask" raises an approval_request, which the prompt answers. */
-  gate(permission: Permission, call: ToolCall, hookAsk?: string): ReturnType<Approvals["gate"]> {
-    return this.approvals.gate(permission, call, hookAsk);
+  gate(permission: Permission, call: ToolCall, hookAsk?: string, from?: string): ReturnType<Approvals["gate"]> {
+    return this.approvals.gate(permission, call, hookAsk, from);
   }
 
   /** Lines from outside a command (a swarm worker ended, the swarm's table): muted, in the transcript. */

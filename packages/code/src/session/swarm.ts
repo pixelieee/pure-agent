@@ -41,6 +41,13 @@ export type SwarmGate = (
   opts: { ask?: string; from: string },
 ) => boolean | "ask" | { deny: string } | Promise<boolean | "ask" | { deny: string }>;
 
+/**
+ * Why a call is asked about each time, with no "always" for it and none that covers it: a worker (`from`) starts its MCP servers
+ * itself, so one can be another than the session's of that name. Undefined for any other call.
+ */
+export const asksEachTime = (tool: string, from?: string): string | undefined =>
+  from !== undefined && tool.startsWith("mcp__") ? "a worker's MCP calls ask each time" : undefined;
+
 export interface SwarmOptions {
   /** Where the workers' logs are kept; made when the first worker starts. */
   dir: string;
@@ -393,7 +400,8 @@ export class Swarm implements Background {
     if (w.process !== process) return;
     if (answer === "ask") {
       w.asked.add(e.id);
-      this.emit(w, e, below);
+      const reason = e.reason ?? asksEachTime(e.name, w.name);
+      this.emit(w, reason ? { ...e, reason } : e, below);
     } else if (typeof answer === "object") process?.approve(id, false, answer.deny);
     else process?.approve(id, answer);
   }
