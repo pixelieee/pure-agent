@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { COMMANDS, findCommand, runCommand } from "../dist/commands/index.js";
+import { Memory } from "../dist/config/memory-set.js";
+import { tmp } from "./cli-harness.mjs";
 
 const plain = (s) => s.replace(/\x1b\[[0-9;]*m/g, "");
 
@@ -39,6 +41,7 @@ describe("command registry", () => {
         "tools",
         "skills",
         "memory",
+        "remember",
         "mcp",
         "hooks",
         "review",
@@ -54,7 +57,7 @@ describe("command registry", () => {
     for (const c of COMMANDS) assert.ok(c.summary && typeof c.run === "function", c.name);
     assert.deepEqual(
       COMMANDS.filter((c) => c.whileBusy).map((c) => c.name),
-      ["help", "view", "status", "tools", "skills", "memory", "mcp", "hooks", "swarm", "btw", "rename", "exit"],
+      ["help", "view", "status", "tools", "skills", "memory", "remember", "mcp", "hooks", "swarm", "btw", "rename", "exit"],
     );
   });
 
@@ -71,6 +74,29 @@ describe("command registry", () => {
     assert.match(said, /this project empty · /);
     assert.ok(!said.includes("\x1b"), "control characters are made visible");
     assert.match(said, /edit the files in any editor/);
+  });
+
+  test("/remember writes for this project, or with --global for all; /memory undo takes it out", async () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const memory = new Memory(home, cwd);
+    const say = (name, arg) => {
+      const { printed, out } = recorder();
+      findCommand(name).run({ out, memory }, arg);
+      return printed.join("\n");
+    };
+    const texts = () => memory.read().map((f) => f.text.replace(/\d{4}-\d\d-\d\d/, "DAY"));
+    assert.match(say("remember", ""), /^\/remember \[--global\] <text>/);
+    assert.match(say("remember", "--global"), /^\/remember \[--global\] <text>/);
+    assert.deepEqual(texts(), ["", ""]);
+    assert.match(say("remember", "port 4000"), /^remembered for this project: - \d{4}-\d\d-\d\d: port 4000\n\/memory undo/);
+    assert.match(say("remember", "--global short answers"), /^remembered for all projects: /);
+    assert.deepEqual(texts(), ["- DAY: short answers\n", "- DAY: port 4000\n"]);
+    assert.match(say("remember", "--globally is a word"), /this project/);
+    assert.match(say("memory", "undo"), /^taken out again: .*--globally is a word$/);
+    assert.match(say("memory", "undo"), /nothing to take back/);
+    assert.match(say("remember", "the password is hunter2"), /^not saved: this looks like a key/);
+    assert.match(say("memory", "drop"), /\/memory undo/);
+    assert.deepEqual(texts(), ["- DAY: short answers\n", "- DAY: port 4000\n"]);
   });
 
   test("/status names the memory files in use, apart from the instruction files", () => {

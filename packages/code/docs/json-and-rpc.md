@@ -203,6 +203,8 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"user_instructions"}` | `user_instructions` | Yes |
 | `{"type":"save_user_instructions","text":"Answer briefly.\n","version":"e0b7…"}` | `user_instructions` | Yes |
 | `{"type":"memory"}` | `memory` | Yes |
+| `{"type":"remember","text":"The staging server is on port 4000","level":"project"}` | `memory` | Yes |
+| `{"type":"forget","level":"project","line":"- 2026-12-27: The staging server is on port 4000"}` | `memory` | Yes |
 | `{"type":"skills","reload":true}` | `skills` | Yes |
 | `{"type":"enable_skill","name":"deploy","enabled":false}` | `skills` | Yes |
 | `{"type":"hooks"}` | `hooks` | Yes |
@@ -470,7 +472,11 @@ same `req`. The events of a task, and its failure, do not.
   - `text` is the whole file, and `bytes` its size. `given` is how many bytes of it, from the start, the model gets: at most `limit`.
   - `problem` is there when the file, or a part of it, is not used, and says why in words that follow the path.
   - `off` is `true` when a new conversation gets no memory: with `--no-context-files`, the `core` preset or `"memory": false`.
-  - Nothing here writes the files: open them in an editor.
+- **`remember`.** Add `text` to a memory file, as [`/remember`](memory.md#remember) does: `level` is `project` (the default) or `global`. The
+  reply is `memory`, with the line as it stands in the file: `"added":{"level","line"}`. Send only what the user typed or
+  agreed to. It is an `error`, and nothing is saved, for all that `/remember` refuses.
+- **`forget`.** Take a line out again: the last one in the file of this `level` that is `line` to the letter, such as `added` gave it.
+  The reply is `memory`; when there is no such line any more, it is an `error`.
 - **`skills`.** The [skills](skills.md):
   `{"type":"skills","skills":[{"name","description","source","path","modelInvocable","userInvocable","enabled"}],"loadable":true,"problems":[]}`.
   With `"reload":true` they are looked for again first, as `/skills reload` does, and the model hears of changes before its

@@ -4,6 +4,7 @@
 // was shown by its hash, and is refused when that has changed.
 import { enableHook, removeHook, saveHook } from "../config/hook-file.js";
 import { MEMORY_LIMIT } from "../config/memory.js";
+import type { MemoryLine } from "../config/memory-write.js";
 import { pureHome } from "../config/paths.js";
 import { enableSkill } from "../config/skills.js";
 import { readUserInstructions, saveUserInstructions } from "../config/user-instructions.js";
@@ -11,7 +12,7 @@ import type { ModeContext } from "./context.js";
 import { canLoadSkills, hookRow, reloadSkills } from "./extensions.js";
 import { MCP_REQUESTS } from "./rpc-mcp.js";
 import { isObject } from "../config/settings.js";
-import { idsOf, optional, required, type RpcRequest, versionFrom } from "./rpc-message.js";
+import { idsOf, optional, required, type RpcMessage, type RpcRequest, versionFrom } from "./rpc-message.js";
 
 /** The `instructions` line: the files as the next task will have them, without their text. */
 async function instructionsOf({ session }: ModeContext) {
@@ -27,12 +28,19 @@ async function instructionsOf({ session }: ModeContext) {
 }
 
 /** The `memory` line: both files as they are now, also when the model gets none. */
-const memoryOf = ({ memory }: ModeContext) => ({
+const memoryOf = ({ memory }: ModeContext, added?: MemoryLine) => ({
   type: "memory",
   off: memory.off !== undefined,
   limit: MEMORY_LIMIT,
   files: memory.read().map(({ given, ...file }) => ({ ...file, given: Buffer.byteLength(given) })),
+  ...(added ? { added } : {}),
 });
+
+const levelIn = ({ type, level }: RpcMessage): MemoryLine["level"] => {
+  if (level === undefined || level === "project") return "project";
+  if (level === "global") return level;
+  throw new Error(`${String(type)} takes as "level" project or global`);
+};
 
 /** The `skills` line: those found at the start, or at the last reload. */
 const skillsOf = (ctx: ModeContext) => ({
@@ -75,7 +83,16 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
     },
   },
 
-  memory: { run: memoryOf },
+  memory: { run: (ctx) => memoryOf(ctx) },
+
+  remember: { run: (ctx, msg) => memoryOf(ctx, ctx.memory.add(levelIn(msg), required(msg, "text"))) },
+
+  forget: {
+    run(ctx, msg) {
+      ctx.memory.remove({ level: levelIn(msg), line: required(msg, "line") });
+      return memoryOf(ctx);
+    },
+  },
 
   skills: {
     run(ctx, msg) {

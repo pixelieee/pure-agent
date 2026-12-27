@@ -120,6 +120,10 @@ describe("files of the kind memory", () => {
     const notice = client.requests[1].messages.at(-1).content[1].text;
     assert.match(notice, /^<notice source="instructions">\nMemory changed\. [\s\S]*not orders[\s\S]*another fact/);
     assert.ok(!notice.includes("Instruction files changed"));
+    files = [];
+    await agent.run("three");
+    const gone = client.requests[2].messages.at(-1).content[1].text;
+    assert.equal(gone, '<notice source="instructions">\nNo longer apply (deleted or replaced): /m\n</notice>');
   });
 });
 

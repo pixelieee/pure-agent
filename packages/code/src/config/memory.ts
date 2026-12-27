@@ -1,5 +1,5 @@
-// Memory: facts and preferences that later conversations are given, in two files that the user writes, one for all projects
-// and one for each. They lie in pure's own folder, never in a repository, so nobody else gets them and nobody else's
+// Memory: facts and preferences that later conversations are given, in two files of the user's (memory-write.ts adds to
+// them), one for all projects and one for each. They lie in pure's own folder, never in a repository, so nobody else gets them and nobody else's
 // repository brings any. The model gets them with the instruction files (core's instructions.ts), and hears of an edit
 // the same way.
 import fs from "node:fs";
@@ -7,8 +7,10 @@ import path from "node:path";
 import type { InstructionFile, InstructionLoader } from "@pure-agent/core";
 import { versionOf } from "../common/change-file.js";
 import { mainRepo } from "../common/main-repo.js";
+import { quoted } from "../common/quoted.js";
 import { projectName } from "../common/project-name.js";
 import { inside } from "../common/repo-root.js";
+import { safe } from "../common/terminal-text.js";
 
 /** What the model gets of each file at most, in bytes. */
 export const MEMORY_LIMIT = 4 * 1024;
@@ -47,7 +49,7 @@ function readOne(home: string, level: MemoryFile["level"], file: string): Memory
   const none: MemoryFile = { level, path: file, text: "", bytes: 0, given: "" };
   try {
     const stat = fs.statSync(file, { throwIfNoEntry: false });
-    if (!stat) return none;
+    if (!stat) return fs.lstatSync(file, { throwIfNoEntry: false }) ? { ...none, problem: "is a link to nothing" } : none;
     if (!stat.isFile()) return { ...none, problem: "is not a regular file, so nothing of it is used" };
     if (!inside(fs.realpathSync.native(home), fs.realpathSync.native(file)))
       return { ...none, bytes: stat.size, problem: "is a link to a file outside pure's folder, so nothing of it is used" };
@@ -82,11 +84,14 @@ export const readMemory = (home: string, cwd: string): MemoryFile[] => [
   readOne(home, "project", path.join(home, "projects", projectName(mainRepo(cwd)), "memory.md")),
 ];
 
+/** Text that stays what it is, notes: no tag in it ends its section or starts another, and control characters are in sight. */
+const harmless = (text: string) => quoted(safe(text.replaceAll("\r\n", "\n")));
+
 /** A file as the model gets it; none when it says nothing. */
 function toModel({ level, path, text, bytes, given }: MemoryFile): InstructionFile[] {
   if (!text.trim()) return [];
   const cut = given !== text;
-  const all = cut ? `${given}[The rest is over the limit of ${n(MEMORY_LIMIT)} bytes and is left out.]\n` : given;
+  const all = harmless(given) + (cut ? `[The rest is over the limit of ${n(MEMORY_LIMIT)} bytes and is left out.]\n` : "");
   return [
     {
       path,
