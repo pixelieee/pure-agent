@@ -1,16 +1,17 @@
 // The loop of a run: sample a model turn, run its tool calls, log everything, repeat until the model is done or a limit is
 // reached. Inputs (steer / approve / interrupt) are applied at turn boundaries.
 import { ContextOverflowError, isContextOverflow, type ToolUseBlock } from "@pure-agent/ai";
-import { stopBackground, waitForBackground } from "./background.js";
+import { stopBackground, stopTime, waitForBackground } from "./background.js";
 import type { CompactionRecord } from "./compaction.js";
 import type { CompactionRun, Compactor } from "./compactor.js";
 import { HOOK_LIMITS, type HookRecord } from "./hooks.js";
 import type { AgentOptions } from "./options.js";
+import { killsDone } from "./process-tree.js";
 import type { Replay } from "./replay.js";
 import { pause, TurnRetries } from "./retry.js";
 import type { Runtime } from "./runtime.js";
 import type { ToolRunner } from "./tool-runner.js";
-import type { Content, LogEvent, ModelMessage, RunResult, StopReason, Usage } from "./types.js";
+import type { Content, LogEvent, ModelResponse, RunResult, StopReason, Usage } from "./types.js";
 import { addUsage, emptyUsage, usageOf } from "./usage.js";
 
 /** The tool a run with `output` ends with. */
@@ -53,7 +54,7 @@ export interface LoopHost {
   /** Before each model turn: log what the model has to be told (deferred tools, background reports, notices). */
   logNews(rt: Runtime): void;
   /** One model turn. */
-  sample(rt: Runtime, toolChoice?: "none"): Promise<ModelMessage>;
+  sample(rt: Runtime, toolChoice?: "none"): Promise<ModelResponse>;
   /** What the compactor needs of a run. */
   compactionRun(rt: Runtime): CompactionRun;
   /** In a replay, apply a compaction recorded at this point, with the events around it. */
@@ -86,6 +87,7 @@ export class Loop {
     const finish = async (stop: StopReason): Promise<RunResult> => {
       const stopReason = stop === "interrupted" && rt.timedOut ? "timeout" : stop;
       await stopBackground(rt);
+      await killsDone(); // above all of hooks: a stopped one does not hold up the run until here
       const total = { ...usage };
       for (const c of rt.childRuns) for (const k of Object.keys(total) as (keyof Usage)[]) total[k] += c.usage[k];
       const r: RunResult = {
@@ -143,14 +145,24 @@ export class Loop {
     }
     /** The last turn: no tools, then the run ends for this reason. */
     let wrapUp: "max_turns" | "timeout" | undefined;
-    /** When the last turn is due for time: waiting for background work ends then. */
+    /** When the last turn is due for time, and when to stop the background work before it: waiting for that ends then. */
     const lastTurnAt = limits && timeout !== undefined ? started + 0.9 * timeout : undefined;
+    const stopWorkAt = lastTurnAt === undefined ? undefined : lastTurnAt - stopTime(timeout!);
+    const timeIsUp = () => {
+      const background = rt.background();
+      const at = background && background.active !== false ? stopWorkAt : lastTurnAt;
+      return at !== undefined && Date.now() >= at;
+    };
+    /** What the user added since the last turn becomes part of the conversation. */
+    const takeSteers = () => {
+      for (const { content, by } of rt.steers.splice(0)) rt.record({ type: "user", content, steer: true, ...(by === undefined ? {} : { by }) });
+    };
     /** The provider refused tool_choice "none" on the last turn: send it without. */
     let noChoice = false;
 
     for (;;) {
       if (rt.signal.aborted) return finish("interrupted");
-      for (const content of rt.steers.splice(0)) rt.record({ type: "user", content, steer: true });
+      takeSteers();
       if (turns >= (this.host.options.maxTurns ?? 100)) return finish("max_turns");
       this.host.logNews(rt);
       this.host.replayCompaction(rt);
@@ -162,17 +174,22 @@ export class Loop {
         if (rt.signal.aborted) return finish("interrupted");
       }
       if (await this.host.compactor.auto(compacting, add)) return finish("interrupted");
-      if (limits && !wrapUp && (turns + 1 >= maxTurns || (lastTurnAt !== undefined && Date.now() >= lastTurnAt))) {
+      if (limits && !wrapUp && (turns + 1 >= maxTurns || timeIsUp())) {
         wrapUp = turns + 1 >= maxTurns ? "max_turns" : "timeout";
+        // What works beside the run ends first, so that the last turn knows how far it came. The turn's own time is not used for it.
+        const stopped = await stopBackground(rt, lastTurnAt === undefined ? undefined : lastTurnAt - Date.now());
+        if (rt.signal.aborted) return finish("interrupted");
+        takeSteers();
         const why = wrapUp === "max_turns" ? "the turn limit is reached" : "the time limit is near";
-        const content = `This is the last turn: ${why}, and tools are unavailable. Reply with what was done and what remains.`;
+        const open = stopped ? "" : " Some of the work beside you has not stopped yet, and its report is missing here: say so.";
+        const content = `This is the last turn: ${why}, and tools are unavailable.${open} Reply with what was done and what remains.`;
         rt.record({ type: "notice", content, source: "limits" });
       }
       turns++;
 
-      let message: ModelMessage;
+      let response: ModelResponse;
       try {
-        message = await this.host.sample(rt, wrapUp && !noChoice ? "none" : undefined);
+        response = await this.host.sample(rt, wrapUp && !noChoice ? "none" : undefined);
         retries = new TurnRetries();
         overflowed = false;
       } catch (err) {
@@ -206,13 +223,14 @@ export class Loop {
         throw err;
       }
 
+      const { message } = response;
       add(usageOf(message));
       for (const block of message.content) {
         const b = block as { type: string; from?: { model?: string }; to?: { model?: string } };
         if (b.type === "fallback") rt.emit({ type: "fallback", from: b.from?.model ?? "?", to: b.to?.model ?? "?" });
       }
 
-      rt.record({ type: "model_response", message });
+      rt.record(response);
       if (message.stop_reason === "refusal") return finish("refusal");
       const text = message.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
       if (text) result = text;
@@ -238,7 +256,7 @@ export class Loop {
         invalidOutputs++;
       }
       if (output && calls.length === 0 && !rt.steers.length && message.stop_reason !== "max_tokens") {
-        if (await waitForBackground(rt, lastTurnAt)) continue;
+        if (await waitForBackground(rt, stopWorkAt)) continue;
         if (rt.signal.aborted) return finish("interrupted");
         if (nudged) return finish("output_invalid");
         nudged = true;
@@ -251,7 +269,7 @@ export class Loop {
       if (calls.length === 0) {
         if (rt.steers.length && !rt.signal.aborted) continue; // the user added something; keep going
         if (cutOff) return finish("max_tokens");
-        if (await waitForBackground(rt, lastTurnAt)) continue;
+        if (await waitForBackground(rt, stopWorkAt)) continue;
         if (rt.signal.aborted) return finish("interrupted");
         const stop = await rt.fire({ event: "Stop", stopHookActive: stopBlocks > 0, lastMessage: text }, { id: message.id });
         const cap = this.host.options.stopHookCap ?? HOOK_LIMITS.stopBlocks;

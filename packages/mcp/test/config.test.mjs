@@ -14,6 +14,9 @@ describe("declarations", () => {
       bad.join("\n"),
       /server name "a__b"[\s\S]*unknown key "extra"[\s\S]*SSE is not[\s\S]*either "command"[\s\S]*"args"[\s\S]*"protocol"/,
     );
+    assert.deepEqual(checkServer("web", { command: "c", askInPlan: ["open"] }), []);
+    for (const askInPlan of ["open", true, [1]])
+      assert.match(checkServer("web", { command: "c", askInPlan }).join(), /"askInPlan" must be a list of tool names/);
     assert.match(checkServer("ok", null).join(), /expected an object/);
     assert.equal(checkServer("x".repeat(33), { command: "c" }).length, 1);
     assert.equal(checkServer("trailing_", { command: "c" }).length, 1);

@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { toJSONL, type LogEvent } from "@pure-agent/core";
 import { ownText } from "../common/blocks.js";
+import { projectName } from "../common/project-name.js";
 import { replaceFile, sweepTemporary } from "../common/replace-file.js";
 import { readLog } from "./saved-log.js";
 
@@ -26,20 +27,14 @@ export interface SessionMeta {
   turns: number;
 }
 
-/** The folder for one project: its base name plus a short hash of the full path, so it is readable and unique. */
-export function projectDir(home: string, cwd: string): string {
-  const abs = path.resolve(cwd);
-  const key = process.platform === "win32" ? abs.toLowerCase() : abs;
-  const name =
-    path
-      .basename(abs)
-      .replace(/[^\w.-]+/g, "-")
-      .slice(0, 40) || "root";
-  return path.join(home, "sessions", `${name}-${createHash("sha256").update(key).digest("hex").slice(0, 8)}`);
-}
+/** The folder with the conversations of one directory. */
+export const projectDir = (home: string, cwd: string): string => path.join(home, "sessions", projectName(cwd));
 
 /** A new session id: 8 random hex digits (`3fa91c07`); the sidecar keeps the times. */
 export const newId = (): string => randomBytes(4).toString("hex");
+
+/** What a sidecar's name ends with, after the session's id. */
+export const META = ".meta.json";
 
 /** A text as a session's title: on one line, at most 200 characters. */
 export const sessionTitle = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, 200);
@@ -117,7 +112,7 @@ export class SessionStore {
   }
 
   private writeMeta(meta: SessionMeta, orInPlace: boolean): void {
-    replaceFile(path.join(this.dir, `${meta.id}.meta.json`), Buffer.from(JSON.stringify(meta) + "\n", "utf8"), { mode: 0o600, orInPlace });
+    replaceFile(path.join(this.dir, `${meta.id}${META}`), Buffer.from(JSON.stringify(meta) + "\n", "utf8"), { mode: 0o600, orInPlace });
   }
 
   /** True when the log on disk differs from what this store last read or wrote. A log not on disk has not changed. */
@@ -151,7 +146,8 @@ export class SessionStore {
   /** A session's sidecar, if it has been saved. */
   meta(id: string): SessionMeta | undefined {
     try {
-      return JSON.parse(fs.readFileSync(path.join(this.dir, `${id}.meta.json`), "utf8")) as SessionMeta;
+      const meta = JSON.parse(fs.readFileSync(path.join(this.dir, `${id}${META}`), "utf8")) as SessionMeta;
+      return meta.id === id ? meta : undefined; // the file's name says whose it is
     } catch {
       return undefined;
     }
@@ -169,18 +165,18 @@ export class SessionStore {
   list(): SessionMeta[] {
     let names: string[];
     try {
-      names = fs.readdirSync(this.dir).filter((n) => n.endsWith(".meta.json"));
+      names = fs.readdirSync(this.dir).filter((n) => n.endsWith(META));
     } catch {
       return [];
     }
     const out: SessionMeta[] = [];
     for (const n of names) {
+      const m = this.meta(n.slice(0, -META.length));
       try {
-        const m = JSON.parse(fs.readFileSync(path.join(this.dir, n), "utf8")) as SessionMeta;
         // During a task only the log is written: its time says when the session was last saved.
-        if (typeof m.id === "string") out.push({ ...m, updated: Math.max(m.updated, Math.round(fs.statSync(this.file(m.id)).mtimeMs)) });
+        if (m) out.push({ ...m, updated: Math.max(m.updated, Math.round(fs.statSync(this.file(m.id)).mtimeMs)) });
       } catch {
-        // No log, or a damaged sidecar, which hides that session from the list; its log stays on disk.
+        // No log. A damaged sidecar hides the session from the list as well; its log stays on disk.
       }
     }
     return out.sort((a, b) => b.updated - a.updated);

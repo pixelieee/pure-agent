@@ -1,27 +1,33 @@
 // The requests of `pure --rpc` that ask about the session or change it: its state, models, saved sessions, provider,
-// and side questions. Each gets one reply. The requests about the settings are in rpc-settings.ts, those
-// about instruction files, skills, hooks and MCP servers in rpc-extensions.ts, those about agents in rpc-agents.ts.
+// and side questions. Each gets one reply. The requests about the settings are in rpc-settings.ts, those about one
+// provider in rpc-providers.ts, those about instruction files, skills, hooks and MCP servers in rpc-extensions.ts,
+// those about agents in rpc-agents.ts, and those about a swarm's workers in rpc-workers.ts.
 // The lines that drive a task (prompt, steer, approve, answer, interrupt) are in rpc.ts. A client writes these lines, so
 // every field is checked here.
 import path from "node:path";
-import { API_NAMES, EFFORT_LEVELS, hasKey, splitModel, type CustomProvider, type Effort } from "@pure-agent/ai";
+import { API_NAMES, EFFORT_LEVELS, splitModel, type CustomProvider, type Effort } from "@pure-agent/ai";
 import type { AsideResult } from "@pure-agent/core";
 import { blocksOf } from "../common/blocks.js";
 import { BASE_URL, configureKey, PROVIDER_NAME, type ProviderSetup } from "../config/configure-provider.js";
 import { KEY_VARS } from "../config/credentials.js";
 import { pureHome } from "../config/paths.js";
+import { unusable } from "../config/providers.js";
 import type { ModelEntry } from "../session/model-cache.js";
 import { applyProviderSetup, useProvider } from "../session/setup-provider.js";
 import { nameConversation } from "../session/naming.js";
+import { providerProblem } from "../session/no-provider.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
-import type { Swarm } from "../session/swarm.js";
-import { type ModeContext, needsSetup } from "./context.js";
+import { usageHistory } from "../session/usage-history.js";
+import { anthropicReady, type ModeContext, needsSetup, noProvider } from "./context.js";
 import { SAFE_MODES } from "./permission-mode.js";
 import { AGENT_REQUESTS } from "./rpc-agents.js";
 import { contentOf } from "./rpc-content.js";
 import { EXTENSION_REQUESTS } from "./rpc-extensions.js";
 import { optional, required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
+import { providerRequests } from "./rpc-providers.js";
+import { searchRequest } from "./rpc-search.js";
 import { SETTINGS_REQUESTS } from "./rpc-settings.js";
+import { WORKER_REQUESTS } from "./rpc-workers.js";
 
 /** The "model" of a line, if it has one. */
 function modelId(msg: RpcMessage): string | undefined {
@@ -35,6 +41,12 @@ function idle(ctx: ModeContext): void {
   if (ctx.current) throw new Error("busy");
 }
 
+/** Throws when no request can go out. */
+function withProvider(ctx: ModeContext): void {
+  const why = noProvider(ctx);
+  if (why) throw new Error(why);
+}
+
 /** The `state` line: what a client shows around the conversation. */
 export function stateOf(ctx: ModeContext) {
   const { session } = ctx;
@@ -44,6 +56,7 @@ export function stateOf(ctx: ModeContext) {
     type: "state",
     provider: none ? null : session.providerName,
     model: none ? null : session.model,
+    problem: providerProblem(session),
     effort: session.effortUsed,
     mode: ctx.approvals.mode,
     session: session.id,
@@ -77,8 +90,9 @@ async function allModels({ session, typed }: ModeContext): Promise<ModelEntry[]>
   return [...models, ...(await Promise.all(missing.map((name) => session.modelsOf(name, models)))).flat()];
 }
 
-/** Whether Anthropic can be used: with a key, or what was found at startup (a token, an `ant` profile). */
-const anthropicReady = (ctx: ModeContext): boolean => !!ctx.credentials || !!ctx.env.ANTHROPIC_API_KEY;
+/** Whether a provider can be used as things are here. */
+const ready = (ctx: ModeContext, name: string): boolean =>
+  !unusable(name, { env: ctx.env, providers: ctx.session.providers, anthropic: anthropicReady(ctx) });
 
 /** The key of a `setup` line, as a paste may give it; undefined for none. The errors never show it. */
 function keyOf(msg: RpcMessage): string | undefined {
@@ -111,8 +125,7 @@ function setupOf(ctx: ModeContext, msg: RpcMessage): ProviderSetup {
     if (!PROVIDER_NAME.test(name)) throw new Error('"provider" takes letters, digits, - and _, starting with a letter');
     if (!api || !baseURL) throw new Error(`there is no provider ${name} yet: a new one needs "api" and "baseURL"`);
   }
-  const has = name === "anthropic" ? anthropicReady(ctx) : hasKey(name, env, session.providers);
-  if (!key && (builtin || there) && !has) throw new Error(`${name} needs a "key"`);
+  if (!key && (builtin || there) && !ready(ctx, name)) throw new Error(`${name} needs a "key"`);
   // The TUI's form says that the current key goes to the new address; here nobody would.
   const moved = baseURL || (official && env.OPENAI_BASE_URL);
   if (!key && moved && (builtin || there?.keyEnv)) throw new Error('a new "baseURL" needs its "key"');
@@ -122,18 +135,13 @@ function setupOf(ctx: ModeContext, msg: RpcMessage): ProviderSetup {
   return { name, builtin, save: msg.save, key, model, baseURL, ...(there ? {} : { api: api as CustomProvider["api"] | undefined }) };
 }
 
-function swarmOf({ session }: ModeContext): Swarm {
-  if (!session.swarm) throw new Error("swarm mode is off");
-  return session.swarm;
-}
-
-/** A worker as it is now. */
-const workerLine = (swarm: Swarm, name: string) => ({ type: "worker", ...swarm.list().find((w) => w.name === name)! });
-
 const REQUESTS: Record<string, RpcRequest> = {
   ...SETTINGS_REQUESTS,
   ...EXTENSION_REQUESTS,
+  ...providerRequests(stateOf),
+  search: searchRequest(),
   ...AGENT_REQUESTS,
+  ...WORKER_REQUESTS,
   state: { run: stateOf },
 
   // For this process only: the user's settings keep their defaults. A mode decides about the calls that wait for an answer
@@ -176,9 +184,9 @@ const REQUESTS: Record<string, RpcRequest> = {
       return {
         type: "providers",
         providers: [
-          { name: "openai", configured: hasKey("openai", env), baseURLSet: !!env.OPENAI_BASE_URL },
-          { name: "anthropic", configured: anthropicReady(ctx), baseURLSet: !!env.ANTHROPIC_BASE_URL },
-          ...Object.keys(session.providers).map((name) => ({ name, configured: hasKey(name, env, session.providers), baseURLSet: true })),
+          { name: "openai", configured: ready(ctx, "openai"), baseURLSet: !!env.OPENAI_BASE_URL },
+          { name: "anthropic", configured: ready(ctx, "anthropic"), baseURLSet: !!env.ANTHROPIC_BASE_URL },
+          ...Object.keys(session.providers).map((name) => ({ name, configured: ready(ctx, name), baseURLSet: true })),
         ],
       };
     },
@@ -219,6 +227,16 @@ const REQUESTS: Record<string, RpcRequest> = {
     },
   },
 
+  // What the saved conversations of all projects used. They are read from disk; none is opened.
+  usage: {
+    slow: true,
+    async run({ session }, msg, _late, gone) {
+      const { days = 30 } = msg;
+      if (typeof days !== "number" || !Number.isInteger(days) || days < 1 || days > 366) throw new Error('"days" is a whole number from 1 to 366');
+      return { type: "usage", ...(await usageHistory(session.store.home, days, gone)) };
+    },
+  },
+
   open: {
     async run(ctx, msg, late) {
       const id = required(msg, "id");
@@ -244,7 +262,7 @@ const REQUESTS: Record<string, RpcRequest> = {
     slow: true,
     async run(ctx, msg, late) {
       const { text: content, images } = contentOf(msg);
-      if (needsSetup(ctx)) throw new Error("no provider is set up");
+      withProvider(ctx);
       const line = ({ text, tools }: AsideResult) => ({ type: "aside", text: text.trim(), tools });
       if (msg.steer !== undefined && typeof msg.steer !== "boolean") throw new Error('"steer" is true or false');
       if (!msg.steer) return line(await ctx.session.side.ask(content, { images }));
@@ -267,26 +285,8 @@ const REQUESTS: Record<string, RpcRequest> = {
   name: {
     slow: true,
     async run(ctx) {
-      if (needsSetup(ctx)) throw new Error("no provider is set up");
+      withProvider(ctx);
       return { type: "name", ...(await nameConversation(ctx.session)) };
-    },
-  },
-
-  // The user steps in with one worker of the swarm: a message to it while it works, or its end.
-  steer_worker: {
-    run(ctx, msg) {
-      const [swarm, name] = [swarmOf(ctx), required(msg, "name")];
-      swarm.tell(name, required(msg, "content"));
-      return workerLine(swarm, name);
-    },
-  },
-
-  stop_worker: {
-    slow: true, // until its process has exited
-    async run(ctx, msg) {
-      const [swarm, name] = [swarmOf(ctx), required(msg, "name")];
-      await swarm.stopWorker(name, true);
-      return workerLine(swarm, name);
     },
   },
 
@@ -296,7 +296,7 @@ const REQUESTS: Record<string, RpcRequest> = {
       const focus = optional(msg, "focus");
       if (late.waiting) throw new Error("busy");
       idle(ctx);
-      if (needsSetup(ctx)) throw new Error("no provider is set up");
+      withProvider(ctx);
       const rec = await ctx.session.compact(focus, gone);
       if (!rec.ok) throw new Error(rec.error);
       return { type: "compacted", before: rec.tokensBefore, after: rec.tokensAfter, state: stateOf(ctx) };

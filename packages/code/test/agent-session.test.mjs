@@ -4,13 +4,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { fromJSONL } from "@pure-agent/core";
+import { Agent, fromJSONL } from "@pure-agent/core";
 import { stubServer } from "../../../test/helpers.mjs";
 import { runCommand } from "../dist/commands/index.js";
 import { applyProviderSetup, useProvider } from "../dist/session/setup-provider.js";
 import { runJson } from "../dist/modes/json.js";
 import { AgentSession } from "../dist/session/agent-session.js";
+import { cacheKey } from "../dist/session/model-cache.js";
 import { SessionStore } from "../dist/session/store.js";
+import { swarmTools } from "../dist/session/swarm-tools.js";
 
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-session-")));
 
@@ -190,7 +192,136 @@ describe("AgentSession", () => {
     session.switchModel("local/qwen3");
     assert.equal(session.providerName, "local");
     assert.equal(session.label, "local/qwen3");
-    assert.throws(() => session.switchModel("keyed/x"), /needs NOT_SET_KEY/);
+    assert.throws(() => session.switchModel("keyed/x"), /keyed provider can.t be used: NOT_SET_KEY is not set/);
+  });
+
+  test("a session learns the model's window by itself, so that it compacts in every mode", async () => {
+    const file = path.join(tmp(), "models.json");
+    let asked = 0;
+    const api = fakeProvider();
+    const { sample } = api;
+    let input = 1_000;
+    api.sample = async (req) => ({ ...(await sample(req)), usage: { input_tokens: input, output_tokens: 1 } });
+    api.listModels = async () => (asked++, [{ id: "m1", contextWindow: 40_000 }]);
+    const run = async (s, text) => {
+      for await (const _ of s.stream(text));
+    };
+    const first = make({ api, modelCache: file }).session;
+    await run(first, "short");
+    assert.equal(asked, 0, "a short conversation needs no list");
+    input = 30_000;
+    await run(first, "one"); // asked for after its response
+    await run(first, "two");
+    assert.equal(asked, 1);
+    assert.deepEqual(
+      first.agent.log.filter((e) => e.type === "compaction").map((e) => e.trigger),
+      ["auto"],
+    );
+    // The next run has the list from the start, and asks once whether it still holds.
+    api.listModels = async () => (asked++, [{ id: "m1", contextWindow: 50_000 }]);
+    const { session } = make({ api, modelCache: file });
+    assert.equal(session.modelInfo().contextWindow, 40_000);
+    await run(session, "one");
+    assert.ok(api.requests.at(-1).maxTokens < 40_000);
+    assert.equal(session.modelInfo().contextWindow, 50_000);
+    // Once, not at every task, also for a model that the list does not have.
+    session.switchModel("m2");
+    await run(session, "two");
+    await run(session, "three");
+    assert.equal(asked, 2);
+  });
+
+  test("a kept window that is too small is asked for when a compaction starts, however short the conversation is", async () => {
+    const file = path.join(tmp(), "models.json");
+    const api = fakeProvider();
+    const { sample } = api;
+    api.sample = async (req) => ({ ...(await sample(req)), usage: { input_tokens: 15_800, output_tokens: 1 } });
+    api.listModels = async () => [{ id: "m1", contextWindow: 32_000 }];
+    await make({ api, modelCache: file }).session.models();
+    let asked = 0;
+    api.listModels = async () => (asked++, [{ id: "m1", contextWindow: 200_000 }]);
+    const { session } = make({ api, modelCache: file });
+    for await (const _ of session.stream("one"));
+    assert.equal(asked, 0);
+    for await (const _ of session.stream("two"));
+    assert.deepEqual([asked, session.modelInfo().contextWindow], [1, 200_000]);
+  });
+
+  test("a list file of another shape does no harm, and what can be read of it counts", () => {
+    const file = path.join(tmp(), "models.json");
+    const rows = [null, 7, { id: "m2" }, { id: "m1", provider: "openai", name: 3, contextWindow: "big", efforts: 5 }];
+    const key = cacheKey("openai", {});
+    for (const lists of [null, [], { [key]: { id: "m1" } }, { [key]: rows }]) {
+      fs.writeFileSync(file, JSON.stringify(lists));
+      const { session } = make({ modelCache: file });
+      assert.equal(session.effortUsed, "high");
+      assert.equal(session.modelInfo()?.contextWindow, undefined);
+      assert.equal(session.modelInfo()?.id, lists?.[key] === rows ? "m1" : undefined);
+    }
+  });
+
+  test("writing the list file removes what a killed pure left beside it", async () => {
+    const dir = tmp();
+    const file = path.join(dir, "models.json");
+    const left = `${file}.4242-0123abcd.tmp`;
+    fs.writeFileSync(left, "[");
+    fs.utimesSync(left, 0, 0);
+    const api = fakeProvider();
+    api.listModels = async () => [{ id: "m1", contextWindow: 32_000 }];
+    await make({ api, modelCache: file }).session.models();
+    assert.deepEqual(fs.readdirSync(dir), ["models.json"]);
+  });
+
+  test("a sub-agent's large conversation counts too", async () => {
+    let asked = 0;
+    const api = fakeProvider();
+    const { sample } = api;
+    api.sample = async (req) => {
+      const m = await sample(req);
+      if (req.system.includes("helper")) return { ...m, usage: { input_tokens: 30_000, output_tokens: 1 } };
+      if (req.messages.length > 1) return m;
+      return { ...m, content: [{ type: "tool_use", id: "t1", name: "help", input: { task: "look" } }], stop_reason: "tool_use" };
+    };
+    api.listModels = async () => (asked++, [{ id: "m1", contextWindow: 40_000 }]);
+    const help = new Agent({ name: "help", provider: api, model: "m1", tools: [], system: "a helper" }).asTool({
+      name: "help",
+      description: "helps",
+    });
+    const { session } = make({ api, agent: { cwd: tmp(), tools: [help] } });
+    for await (const _ of session.stream("go"));
+    assert.equal(asked, 1);
+    assert.equal(session.modelInfo().contextWindow, 40_000);
+  });
+
+  test("a swarm's worker reads the kept lists and writes none", async () => {
+    const file = path.join(tmp(), "models.json");
+    const api = fakeProvider();
+    const list = (contextWindow) => (api.listModels = async () => [{ id: "m1", contextWindow }]);
+    list(1000);
+    await make({ api, modelCache: file }).session.models();
+    const kept = fs.readFileSync(file, "utf8");
+    list(2000);
+    const { session } = make({ api, modelCache: file, worker: true });
+    assert.equal(session.modelInfo().contextWindow, 1000);
+    await session.models();
+    session.forgetModels("openai", true);
+    await session.models();
+    assert.equal(fs.readFileSync(file, "utf8"), kept);
+  });
+
+  test("a provider's new address: what was known of its models is not of it, but the last run's list there is", async () => {
+    const file = path.join(tmp(), "models.json");
+    const env = {};
+    const api = { ...fakeProvider(), listModels: async () => [{ id: "m1", contextWindow: 1000, efforts: ["low"] }] };
+    const { session } = make({ api, env, modelCache: file });
+    await session.models();
+    assert.deepEqual([session.modelInfo().contextWindow, session.effortUsed], [1000, "low"]);
+    env.OPENAI_BASE_URL = "https://other.example/v1";
+    session.forgetModels("openai", true);
+    assert.deepEqual([session.modelInfo(), session.effortUsed], [undefined, "high"]);
+    delete env.OPENAI_BASE_URL;
+    session.forgetModels("openai", true);
+    assert.equal(session.modelInfo().contextWindow, 1000);
   });
 
   test("a session-only provider's models stay in memory until setup is saved (#228)", async () => {
@@ -385,7 +516,7 @@ describe("AgentSession", () => {
     assert.equal(last.effort, "low");
     assert.equal(last.messages.length, 3); // one, ok m1, two
     assert.throws(() => session.switchModel("openai/"), /which model\?/);
-    assert.throws(() => session.switchModel("openai-compatible/x"), /needs OPENAI_BASE_URL/);
+    assert.throws(() => session.switchModel("openai-compatible/x"), /can.t be used: OPENAI_BASE_URL is not set/);
     assert.equal(session.providerName, "openai");
   });
 
@@ -659,6 +790,35 @@ describe("AgentSession", () => {
     assert.deepEqual(ids.sort(), ["abc12345", fork].sort());
   });
 
+  test("--json: done names the fork saved after a SessionEnd hook", async (t) => {
+    const cwd = tmp();
+    const store = new SessionStore(tmp(), cwd);
+    store.save("abc12345", [{ type: "user", content: "start" }], "x", 1);
+    // A function, not a command: a process may not be up in the 1.5 s that these hooks have.
+    const hook = () => {
+      assert.equal(session.id, "abc12345", "until then the session is the one it was");
+      fs.appendFileSync(store.file("abc12345"), "\n");
+      throw new Error("the log names a hook that failed, so there is something to save");
+    };
+    const { session } = make({
+      store,
+      agent: { cwd, tools: [], hooks: [{ event: "SessionEnd", run: hook }] },
+      resume: { log: store.load("abc12345"), id: "abc12345", created: 1 },
+    });
+    const notify = t.mock.method(session, "notify", () => {});
+    const write = t.mock.method(process.stdout, "write", () => true);
+    const exit = t.mock.method(process, "exit", () => {});
+    await runJson({ session, agents: { offer() {} }, lines: { close() {} } }, "hi");
+    const { event } = JSON.parse(write.mock.calls.at(-1).arguments[0]);
+    write.mock.restore();
+    assert.deepEqual(exit.mock.calls[0].arguments, [0]);
+    assert.match(notify.mock.calls[0].arguments[0], /was changed by another pure/);
+    assert.equal(event.type, "done");
+    assert.notEqual(event.sessionId, "abc12345");
+    const last = store.load(event.sessionId).at(-1);
+    assert.deepEqual([last.event, last.failed], ["SessionEnd", "the log names a hook that failed, so there is something to save"]);
+  });
+
   test("a failed SessionEnd fork keeps the saved id on the session and on done", async (t) => {
     const hook = () => {
       fs.appendFileSync(file, "\n");
@@ -745,16 +905,148 @@ describe("AgentSession", () => {
     assert.equal(writes.callCount(), 2, "the prompt, and the step");
   });
 
-  test("a save that fails during a task is quiet; the one at the end tells", async () => {
-    const { session } = make();
+  describe("a step is saved, beside its end,", () => {
+    /**
+     * A task with one step of these calls: how many results are in the log at each save after the first, which is the
+     * prompt's, and how many saves there were at each question for an approval. With `waits`, each call takes until
+     * what came before it has been saved.
+     */
+    const saves = async (t, calls, { waits = true, ...agent } = {}) => {
+      const seen = [];
+      let calling = 0;
+      let look = () => {};
+      const work = async () => {
+        const wanted = 2 + calling++; // the prompt, the beginning, and a result for each call before this one
+        if (waits) await new Promise((ok) => (look = () => seen.length >= wanted && ok())());
+        return "ok";
+      };
+      const tool = (name, permission, more) => ({ name, description: "", inputSchema: { type: "object" }, permission, run: work, ...more });
+      const [, send] = swarmTools({ send: work }, () => []);
+      const tools = [tool("look", "read"), tool("change", "exec"), tool("agent", "read", { spawns: true }), send];
+      const hidden = { find: tool("find", "read"), send: tool("send", "exec") };
+      const deferred = { list: () => Object.values(hidden), get: (name) => hidden[name] };
+      const { session, api } = make({ agent: { cwd: tmp(), tools, deferred, ...agent } });
+      const answer = api.sample;
+      let turns = 0;
+      api.sample = async (req) => {
+        const m = await answer(req);
+        const content = calls.map((c, i) => ({ type: "tool_use", id: `t${i}`, name: c.name ?? c, input: c.input ?? {} }));
+        return ++turns > 1 ? m : { ...m, stop_reason: "tool_use", content };
+      };
+      session.newSession();
+      const save = session.store.save.bind(session.store);
+      t.mock.method(session.store, "save", (id, log, ...more) => {
+        seen.push(log.filter((e) => e.type === "tool_result").length);
+        look();
+        return save(id, log, ...more);
+      });
+      const asked = [];
+      const run = session.stream("go");
+      for await (const { event } of run) {
+        if (event.type !== "approval_request") continue;
+        asked.push(seen.length);
+        run.send({ type: "approve", id: event.id, allow: true });
+      }
+      return { seen: seen.slice(1), asked };
+    };
+
+    const find = { name: "tool_call", input: { name: "find" } };
+    const send = { name: "tool_call", input: { name: "send" } };
+
+    test("not when it only reads", async (t) => {
+      assert.deepEqual((await saves(t, ["look", find], { waits: false })).seen, [2]);
+    });
+
+    test("when it begins and at each result, when a call may change something", async (t) => {
+      assert.deepEqual((await saves(t, ["change", "look", "change"])).seen, [0, 1, 2, 3]);
+      assert.deepEqual((await saves(t, [send])).seen, [0, 1], "a deferred tool");
+      assert.deepEqual((await saves(t, ["agent"])).seen, [0, 1], "a sub-agent");
+      const message = { name: "send", input: { to: "a", message: "m" } };
+      assert.deepEqual((await saves(t, [message])).seen, [0, 1], "a message to a worker, which nobody has to approve");
+    });
+
+    test("not while a call waits for an approval, as none has run then", async (t) => {
+      assert.deepEqual(await saves(t, ["change", find, send], { canUseTool: "ask" }), { seen: [0, 1, 2, 3], asked: [1, 1] });
+      const hooks = [{ event: "PreToolUse", matcher: "look", run: () => ({ ask: "a hook wants to know" }) }];
+      assert.deepEqual(await saves(t, ["change", "look"], { canUseTool: "ask", hooks }), { seen: [0, 1, 2], asked: [1, 1] });
+    });
+
+    test("before a call that may change something starts, however late the run's events are read", async () => {
+      const saved = () => fromJSONL(fs.readFileSync(session.store.file(session.id), "utf8")).map((e) => e.type);
+      let atStart;
+      let started;
+      const running = new Promise((ok) => (started = ok));
+      const run = async () => {
+        atStart = saved();
+        started();
+        return "ok";
+      };
+      const { session, api } = make({
+        agent: { cwd: tmp(), tools: [{ name: "change", description: "", permission: "exec", inputSchema: { type: "object" }, run }] },
+      });
+      const answer = api.sample;
+      let turns = 0;
+      api.sample = async (req) => {
+        const m = await answer(req);
+        return ++turns > 1 ? m : { ...m, stop_reason: "tool_use", content: [{ type: "tool_use", id: "a", name: "change", input: {} }] };
+      };
+      session.newSession();
+      // Whoever reads the events is still at the model's answer when the call starts.
+      for await (const { event } of session.stream("go")) if (event.type === "model_response") await running;
+      assert.deepEqual(atStart, ["user", "model_response"]);
+    });
+  });
+
+  test("saves that go on failing during a task are told once in it, and the one at the end too", async () => {
+    const run = async () => "ok";
+    const { session, api } = make({
+      agent: { cwd: tmp(), tools: [{ name: "change", description: "", permission: "exec", inputSchema: { type: "object" }, run }] },
+    });
+    const answer = api.sample;
+    let turns = 0;
+    let two = false;
+    api.sample = async (req) => {
+      const m = await answer(req);
+      const ids = two ? [`t${turns}a`, `t${turns}b`] : [`t${turns}`];
+      return ++turns % 3 ? { ...m, stop_reason: "tool_use", content: ids.map((id) => ({ type: "tool_use", id, name: "change", input: {} })) } : m;
+    };
     session.newSession();
     const notes = [];
     session.notify = (text) => notes.push(text);
     fs.writeFileSync(path.join(session.store.home, "sessions"), "not a folder");
     for await (const _ of session.stream("go"));
-    assert.deepEqual(notes, []);
+    assert.equal(notes.length, 1);
+    assert.match(notes[0], /^cannot save the conversation: .*The task goes on, and pure tries again at each step\.$/s);
     assert.equal(session.save(), false);
-    assert.match(notes[0], /cannot save the session/);
+    assert.match(notes[1], /cannot save the session/);
+    for await (const _ of session.stream("again"));
+    assert.equal(notes.length, 3, "and once in the next task");
+    // One that fails alone, as when another program reads the file, is no news: the next save does it.
+    fs.rmSync(path.join(session.store.home, "sessions"));
+    const save = session.store.save.bind(session.store);
+    let saves = 0;
+    session.store.save = (...args) => {
+      if (++saves % 2) throw new Error("EPERM");
+      return save(...args);
+    };
+    for await (const _ of session.stream("once more"));
+    assert.ok(saves > 3);
+    assert.equal(notes.length, 3);
+    // Nor is a moment in which the save at a result and the one before the next call both fail: they save the same.
+    const failed = new Set();
+    let tries = 0;
+    session.store.save = (id, log, ...more) => {
+      if (log.at(-1).type === "tool_result" && (failed.size === 0 || failed.has(log.length))) {
+        failed.add(log.length);
+        tries++;
+        throw new Error("EPERM");
+      }
+      return save(id, log, ...more);
+    };
+    two = true;
+    for await (const _ of session.stream("and again"));
+    assert.equal(tries, 2);
+    assert.equal(notes.length, 3);
   });
 
   test("with --session the conversation lives in that file", async () => {

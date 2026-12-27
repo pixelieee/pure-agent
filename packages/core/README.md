@@ -113,7 +113,8 @@ repository root (`CLAUDE.md` where a directory has no `AGENTS.md`), and the user
 32 KiB budget. They are read at the first run into the end of the system prompt and stay there, so the request
 prefix never changes; a file edited later is sent as an `instructions` notice at the next run, and a resumed
 log keeps its snapshot. Each read is an `instructions` log event. Any `InstructionLoader` works:
-`(executor, signal) => Promise<{ files, skipped }>`.
+`(executor, signal) => Promise<{ files, skipped }>`. A file with `kind: "memory"` is given after the others in a section of its
+own, as notes from earlier that may be out of date, not as orders.
 
 ### Skills
 
@@ -160,7 +161,8 @@ set on the top-level agent:
 - **Concurrency:** `maxConcurrent` (default 4) of the top level's sub-agents run at once; the rest wait.
 - **Result:** a sub-agent that stops before `end_turn` is an error result with the reason first; no text gets a
   short summary; an answer over `maxResultChars` keeps its end.
-- **Usage:** a sub-agent's usage is added to the caller's `RunResult.usage` and listed in `children`.
+- **Usage:** a sub-agent's usage is added to the caller's `RunResult.usage` and listed in `children`, with its provider, its
+  model and the time it ended.
 - **Events:** `subagent_start` and `subagent_end` bracket its events, also when the sub-agent's run fails (`stopReason: "error"`, with `error` and the usage it had). `ToolContext.depth` says how deep a call is.
 - **Live output:** a tool calls `ToolContext.output(text)` to show what it is producing while it runs; it goes out as `tool_output` live events (never to the model or the log). The shell tool streams stdout and stderr this way, through `Executor.exec`'s `onOutput`. The events of one call stop, and say so, after 1,000,000 characters.
 
@@ -196,8 +198,8 @@ an error result; any other exception is a bug.
 | Member | What it does |
 |---|---|
 | `new Agent(options)` | See the options below |
-| `run(input, { onEvent?, signal? })` | Run a task to the end; resolves with `{ result, stopReason, turns, usage }` |
-| `stream(input, { signal? })` | Start a task; returns a `Run`: an async iterable of envelopes, plus `send(input)` and `result` |
+| `run(input, { onEvent?, signal?, beforeTools? })` | Run a task to the end; resolves with `{ result, stopReason, turns, usage }` |
+| `stream(input, { signal?, beforeTools? })` | Start a task; returns a `Run`: an async iterable of envelopes, plus `send(input)` and `result`. `beforeTools(tools)` is awaited each time tools are about to run, once the calls of the answer are checked and approved, for example to save the log first: once for tools that run together, and for each one of those that run in turn. When it throws, none of the rest runs and the run fails. It is not called for a sub-agent's tools |
 | `fork(overrides)` | A new agent with the same options, the same executor and provider, and an empty log; pass `log` to carry a conversation over. It answers in text: the output schema is not inherited |
 | `continueWith(overrides)` | The same conversation on a new configuration (model, effort, tools) for the next task: a fork with this log and output schema that takes over the notices not yet sent. A session that has started does not start again: no `SessionStart` hook runs, new ones included |
 | `asTool({ name, description, count? })` | This agent as a tool another agent can call (a sub-agent); its permission is the highest of its tools. `count` gives the number of a run for its path, when several tools share a name |
@@ -235,7 +237,7 @@ an error result; any other exception is a bug.
 | Export | What it is |
 |---|---|
 | `Run` | `AsyncIterable<Envelope>`, `send(input)`, `result` |
-| `Input` | `steer` (a message at the next step), `notice` (`content`, `source?`), `approve` (`id`, `allow`, `reason?`), `interrupt` |
+| `Input` | `steer` (a message at the next step; `by?` says in the log who wrote it), `notice` (`content`, `source?`), `approve` (`id`, `allow`, `reason?`), `interrupt` |
 | `Envelope` | `{ seq, agent, time, event }` |
 | `LogEvent` | Durable: `user`, `model_response`, `partial_response` (the text of an answer that was cut off), `tool_result`, `notice`, `hook`, `approval`, `retry` and `failure` (with `time`; never shown to the model), `done` |
 | `LiveEvent` | Progress: `text`, `thinking`, `tool_call`, `approval_request`, `fallback` |
@@ -261,7 +263,7 @@ The event format is documented for users in [JSON and RPC](../code/docs/json-and
 | `Tool`, `ToolContext`, `ToolError`, `Permission` | Writing your own: `read` tools run without approval and in parallel; `write` and `exec` pass the gates and run in order |
 | `ToolOutput` | What `run` returns: text, or text and image blocks. Anthropic gets the blocks as they are; OpenAI-style APIs get the text (an `[image]` line per image) with the images in a user message after it |
 | `validate(schema, value)` | The JSON Schema subset tool inputs are checked against |
-| `walk`, `globToRegExp`, `matchesGlob`, `pathOf`, `relPath`, `truncate` | Helpers the built-in tools use |
+| `walk`, `globMatcher`, `matchesGlob`, `pathOf`, `relPath`, `truncate` | Helpers the built-in tools use |
 
 The file tools keep encoding, BOM, line endings and the final newline, and refuse files that are not UTF-8. `edit`
 matches a snippet whether its lines end in LF or CRLF, and each line keeps its own ending, also in a file that mixes them.
@@ -271,8 +273,8 @@ matches a snippet whether its lines end in LF or CRLF, and each line keeps its o
 
 | Export | What it is |
 |---|---|
-| `Executor` | Where tools act: `cwd`, `platform`, `shell`, `exec` (with `onOutput` for output as it comes), `resolve`, `readFile`, `writeFile`, `list`, `exists` |
-| `LocalExecutor(cwd, { passSecrets, shell })` | This machine. File access is confined to `cwd`, symlinks included. Shell commands run in bash (on Windows Git Bash, else Windows PowerShell; `shell` picks another, by path or by its name on PATH) with credential-like variables removed from their environment unless `passSecrets` names them; a timeout or interrupt kills the whole process tree |
+| `Executor` | Where tools act: `cwd`, `platform`, `shell`, `exec` (with `onOutput` for output as it comes), `resolve`, `readFile`, `writeFile`, `list`, `exists`, and optionally `lock`, which keeps other agents from a file while a tool changes it |
+| `LocalExecutor(cwd, { passSecrets, shell })` | This machine. File access is confined to `cwd`, symlinks included. Shell commands run in bash (on Windows Git Bash, else Windows PowerShell; `shell` picks another, by path or by its name on PATH) with credential-like variables removed from their environment unless `passSecrets` names them; a timeout or interrupt kills the whole process tree (on Windows not a process whose parent had already ended, unless Git Bash's own process table still links it) |
 
 `LocalExecutor` confines file tools, not shell commands. It is not a sandbox; see
 [Permissions and security](../code/docs/permissions-and-security.md). For isolation, implement `Executor`

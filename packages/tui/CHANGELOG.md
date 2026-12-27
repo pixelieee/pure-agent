@@ -8,9 +8,11 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Added
 
+- `Terminal.escDecided()`: resolves once an Esc that has been read has been handed out.
 - `restyle(line, breakLine)`: breaks a styled line with a function for plain text, such as `wordWrap`.
 - The slash menu takes command names with a colon, such as `/skill:deploy`.
 - `exact`: text that the user decides about, with every character in sight.
+- The `remember` tool has a card of its own.
 - `alwaysOf`: what "always" covers for a call that asks, or undefined when only a one-time yes is possible.
 - `commandRules`, `rulesAllow`: the "always" rules for shell commands, one for each command of a bash chain, with other
   arguments only for the commands listed in `known-commands.ts`, which the text of the rules marks with `…`. They replace
@@ -44,6 +46,9 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Fixed
 
+- `gitignore` compares a rule with a path in a time that grows with their lengths, however many stars the rule has. `?`
+  stands for a whole character, also an emoji. A rule over 1,000 characters is left out, and so are the rules after 20,000 in all.
+- `repoFiles` lets keys and output through while it walks a directory, and ends the walk after 10 seconds (`maxMs`).
 - The transcript shows a hook's text without its control characters, and wraps long lines of pure's own under their start.
 
 ## [0.1.0] - 2026-12-17

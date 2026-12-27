@@ -13,7 +13,7 @@ import {
   type Usage,
 } from "@pure-agent/ai";
 import { startOf } from "./cut.js";
-import type { LogEvent } from "./types.js";
+import type { LogEvent, UsageOrigin } from "./types.js";
 
 /** How an agent compacts. Overflow recovery runs whenever compaction is not `false`. */
 export interface CompactionOptions {
@@ -52,30 +52,33 @@ export type CompactionTrigger = "manual" | "auto" | "overflow";
 
 /**
  * A compaction, as logged. A successful one starts an epoch: fold() builds the conversation from `content` and the
- * events from `firstKept` on, and the system prompt lists `skills`. The events before stay in the log.
+ * events from `firstKept` on, and the system prompt lists `skills`. The events before stay in the log. Its origin is that
+ * of the last answer to a summary request.
  */
-export type CompactionRecord =
-  | {
-      type: "compaction";
-      trigger: CompactionTrigger;
-      ok: true;
-      /** Log index of the first event kept verbatim (a `user` or `model_response` event). */
-      firstKept: number;
-      /** The epoch's opening user content: the summary, the quoted user messages, skill bodies. */
-      content: TextBlock[];
-      /** The skills listing of this epoch's system prompt. */
-      skills: string;
-      /** Estimated request tokens before and after. */
-      tokensBefore: number;
-      tokensAfter: number;
-      /** Tokens the summary requests used. */
-      usage: Usage;
-      /** The user's focus for a manual compaction. */
-      instructions?: string;
-      /** Set when the first summary request failed and the text-only fallback wrote the summary. */
-      fallback?: true;
-    }
-  | { type: "compaction"; trigger: CompactionTrigger; ok: false; error: string; tokensBefore: number; usage?: Usage };
+export type CompactionRecord = UsageOrigin &
+  (
+    | {
+        type: "compaction";
+        trigger: CompactionTrigger;
+        ok: true;
+        /** Log index of the first event kept verbatim (a `user` or `model_response` event). */
+        firstKept: number;
+        /** The epoch's opening user content: the summary, the quoted user messages, skill bodies. */
+        content: TextBlock[];
+        /** The skills listing of this epoch's system prompt. */
+        skills: string;
+        /** Estimated request tokens before and after. */
+        tokensBefore: number;
+        tokensAfter: number;
+        /** Tokens the summary requests used. */
+        usage: Usage;
+        /** The user's focus for a manual compaction. */
+        instructions?: string;
+        /** Set when the first summary request failed and the text-only fallback wrote the summary. */
+        fallback?: true;
+      }
+    | { type: "compaction"; trigger: CompactionTrigger; ok: false; error: string; tokensBefore: number; usage?: Usage }
+  );
 
 export const COMPACTION_LIMITS = {
   /** Estimated tokens a summary may have. */

@@ -4,6 +4,7 @@ import { checkAnswer } from "./ask.js";
 import type { Background } from "./background.js";
 import type { CallIds, UsedCallIds } from "./call-ids.js";
 import type { DispatchOptions, HookInput, HookOutcome } from "./hooks.js";
+import type { StreamOptions } from "./options.js";
 import type { Nesting } from "./sub-agent.js";
 import type { AgentEvent, Answer, Content, Envelope, Input, LogEvent, RunResult } from "./types.js";
 
@@ -27,11 +28,13 @@ interface RunSetup extends Nesting {
   fire(input: Omit<HookInput, "agent" | "cwd">, opts: DispatchOptions): Promise<HookOutcome>;
   /** The background work this run answers for: the top level's, and none in a replay. */
   background(): Background | undefined;
+  /** What the app does before tools run (see StreamOptions). */
+  beforeTools?: StreamOptions["beforeTools"];
 }
 
 /** The state of a run. */
 export interface Runtime extends RunSetup {
-  steers: Content[];
+  steers: { content: Content; by?: string }[];
   /** Ends the wait for background work, when a steer comes in. */
   wake?: () => void;
   approvals: Map<string, (decision: { allow: boolean; reason?: string }) => void>;
@@ -56,7 +59,7 @@ export function newRuntime(setup: RunSetup): Runtime {
 /** Hand an input to what waits for it: the next turn, a question, an approval, or else the sub-agents. */
 export function deliver(input: Input, rt: Runtime): void {
   if (input.type === "steer") {
-    rt.steers.push(input.content);
+    rt.steers.push({ content: input.content, ...(input.by === undefined ? {} : { by: input.by }) });
     rt.wake?.();
   } else if (input.type === "answer" && rt.questions.has(input.id)) {
     const q = rt.questions.get(input.id)!;

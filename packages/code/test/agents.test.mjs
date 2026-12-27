@@ -136,8 +136,8 @@ describe("an agent's own model", () => {
     assert.throws(() => of({ model: "gone/m" }), /The agent scout can't use its model gone\/m: there is no provider gone$/);
     assert.throws(() => of({ model: "small" }), /The agent scout can't use its model small: it needs its provider before it, as in openai\/small/);
     assert.throws(() => of({ effort: "huge" }), /The agent scout can't use its effort huge: it must be one of minimal, .*max$/);
-    assert.throws(() => of({ model: "far/m" }), /The agent scout can't use its model far\/m: the far provider needs FAR_KEY/);
-    assert.throws(() => of({ model: "anthropic/m" }), /The agent scout can't use .*no credentials for anthropic/);
+    assert.throws(() => of({ model: "far/m" }), /The agent scout can't use its model far\/m: FAR_KEY is not set/);
+    assert.throws(() => of({ model: "anthropic/m" }), /The agent scout can't use .*anthropic\/m: there are no credentials for it/);
   });
 
   test("the setting goes before the file, and says nothing of a project's agent", () => {
@@ -179,7 +179,7 @@ describe("an agent's own model", () => {
       const models = (own) => [...new Set(asked.filter(([is]) => is === own).map(([, model]) => model))];
       assert.deepEqual([models(true), models(false)], [["m-3"], ["claude-main"]]);
       const results = r.output.flatMap((l) => (l.event?.type === "tool_result" && l.agent === "agent" ? [l.event] : []));
-      assert.match(results[1].output, /The agent lost can't use its model nokey\/m-3: the nokey provider needs PURE_TEST_NO_SUCH_KEY/);
+      assert.match(results[1].output, /The agent lost can't use its model nokey\/m-3: PURE_TEST_NO_SUCH_KEY is not set/);
       assert.equal(results[1].isError, true);
     }
   });
@@ -261,6 +261,21 @@ describe("the agent tool", () => {
     agents.offer();
     await session.run("again");
     assert.deepEqual(started, ["I am scout", "I am new", "I am other"]);
+  });
+
+  test("while swarm mode is off the model knows that there is one, and who turns it on", () => {
+    const agents = new AgentSet(
+      () => ({ agents: [{ name: "scout", description: "d", tools: ["read"], source: "user" }], diagnostics: [] }),
+      () => undefined,
+    );
+    const { description } = agentTool(
+      agents,
+      () => undefined,
+      () => "base",
+    );
+    assert.match(description, /swarm.*is off.*only the user.*\/swarm <task>/s);
+    // The list of the agents stays last.
+    assert.match(description, /\nAgents:\n- scout: d$/);
   });
 
   test("an agent whose effort changes during a task goes on counting its runs", async () => {

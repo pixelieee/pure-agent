@@ -23,8 +23,10 @@ export {
   type DeferredEntry,
   type DeferredTools,
 } from "./deferred.js";
+export { defaultHookShell, hookProblem } from "./hook-shell.js";
 export { HOOK_EVENTS, HOOK_LIMITS, type Hook, type HookEvent, type HookInput, type HookRecord, type HookResult } from "./hooks.js";
-export { findShell, LocalExecutor, type LocalExecutorOptions, type Shell } from "./local.js";
+export { findShell, type Shell } from "./find-shell.js";
+export { LocalExecutor, type LocalExecutorOptions } from "./local.js";
 export {
   agentsMd,
   renderInstructions,
@@ -39,7 +41,8 @@ export type { AgentOptions, StreamOptions } from "./options.js";
 export { formatSkills, skillBody, skillBudgetChars, skillText, skillTool, type Skill } from "./skills.js";
 export { findProgram, pathOnlyEnv, type ProgramOptions, resolveProgram } from "./programs.js";
 export * from "./tools/index.js";
-export { globToRegExp, matchesGlob, pathOf, relPath, truncate, walk, type WalkSkips } from "./tools/util.js";
+export { globMatcher, matchesGlob } from "./tools/glob-match.js";
+export { pathOf, relPath, truncate, walk, type WalkSkips } from "./tools/util.js";
 export * from "./types.js";
 export { addUsage, emptyUsage, spentBy, usageOf } from "./usage.js";
 export { checkSchema, validate } from "./validate.js";

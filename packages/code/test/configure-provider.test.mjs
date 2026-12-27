@@ -27,6 +27,21 @@ function setup({ env = {}, providers = {}, saved } = {}) {
   };
 }
 
+test("a new model is saved beside what another pure makes of the provider meanwhile", (t) => {
+  const own = { api: "chat", baseURL: RELAY, keyEnv: "RELAY_API_KEY", model: "m1" };
+  const s = setup({ env: { RELAY_API_KEY: "k-1" }, providers: { relay: own } });
+  const theirs = { ...own, baseURL: "https://moved.test/v1" };
+  const { fsyncSync } = fs;
+  let others = 1;
+  // While the new file goes to the disk, the other pure changes the old one.
+  t.mock.method(fs, "fsyncSync", (fd) => {
+    fsyncSync(fd);
+    if (others-- > 0) fs.writeFileSync(userConfigFile(s.home), JSON.stringify({ providers: { relay: theirs } }));
+  });
+  s.edit("relay", { model: "m2" });
+  assert.deepEqual(s.config(), { relay: { ...theirs, model: "m2" } });
+});
+
 describe("a new provider's key variable", () => {
   test("is named after the provider", () => {
     const t = setup();
@@ -329,7 +344,7 @@ describe("avoiding credentials.json and *_BASE_URL collisions (#244)", () => {
     const withSavedUrl = setup({ providers: { foo }, saved: { FOO_BASE_URL: "https://old.test/v1", FOO_API_KEY: "old-key" } });
     withSavedUrl.edit("foo", { key: "new-key" });
     assert.equal(withSavedUrl.config().foo.keyEnv, "FOO_2_API_KEY");
-    assert.deepEqual(withSavedUrl.file(), { FOO_BASE_URL: "https://old.test/v1", FOO_API_KEY: "old-key", FOO_2_API_KEY: "new-key" });
+    assert.deepEqual(withSavedUrl.file(), { FOO_2_API_KEY: "new-key" }, "the replaced key is gone, with its address");
     assert.equal(withSavedUrl.restart().FOO_2_API_KEY, "new-key");
 
     const withOrphanUrl = setup({ providers: { foo }, saved: { FOO_BASE_URL: "https://old.test/v1" } });

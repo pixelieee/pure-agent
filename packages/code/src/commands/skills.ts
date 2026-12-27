@@ -26,8 +26,9 @@ export const skills: SlashCommand = {
     const list = ctx.skills.skills;
     if (!list.length) out.print(c.gray("no skills · put SKILL.md directories in .agents/skills or ~/.agents/skills"));
     for (const s of list) {
+      const off = s.enabled ? "" : " · off";
       const who = s.modelInvocable === false ? "you only" : s.userInvocable ? "" : "the model only";
-      out.print(`  ${c.bold(safe(s.name))} ${c.gray(`${SCOPE[s.scope]}${who ? ` · ${who}` : ""} · ${tilde(s.dir)}`)}`);
+      out.print(`  ${c.bold(safe(s.name))} ${c.gray(`${SCOPE[s.scope]}${who ? ` · ${who}` : ""}${off} · ${tilde(s.dir)}`)}`);
       out.print(`    ${safe(s.description.replace(/\s+/g, " ")).slice(0, 110)}`);
     }
     for (const d of ctx.skills.diagnostics) out.print(c.yellow(`  ${oneLine(d)}`));

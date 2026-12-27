@@ -8,7 +8,8 @@ import tls from "node:tls";
 import type { SampleContext } from "../provider.js";
 import { wellFormed } from "../well-formed.js";
 import { ContextOverflowError, ProviderError, isTransientCode, isTransientStatus, overflowOf } from "./errors.js";
-import { redactKey } from "./redact.js";
+import { cutTo, inTurn, keyRemover, type Clean } from "./redact.js";
+import { addressRemover } from "./redact-address.js";
 
 export interface HttpOptions {
   /** Provider name, used in errors (never the URL, which may be private). */
@@ -167,8 +168,28 @@ function request(
   });
 }
 
-/** The options for a model list. Someone is waiting for it, so a dropped connection is not retried for as long as a turn's. */
-export const forList = (opts: HttpOptions): HttpOptions => ({ ...opts, maxRetries: opts.maxRetries ?? RETRIES.unreachable });
+/** The most that is read of a model list, in bytes: the largest ones known have about a megabyte. */
+const MAX_LIST = 16 * 1024 * 1024;
+/** The most that is read of an error, in characters. Its message is shown in part only. */
+const MAX_ERROR = 1024 * 1024;
+
+/**
+ * The endpoint's model list (`GET /models`), parsed. Someone is waiting for it, so a dropped connection is not retried for
+ * as long as a turn's. Throws a ProviderError also when the answer is too large, or is something else.
+ */
+export async function modelList<T>(opts: HttpOptions, signal: AbortSignal): Promise<T> {
+  const res = await send({ ...opts, maxRetries: opts.maxRetries ?? RETRIES.unreachable }, "/models", { method: "GET" }, { signal, emit: () => {} });
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for await (const chunk of res.body ?? []) {
+    size += chunk.length;
+    // Leaving the loop closes the connection.
+    if (size > MAX_LIST) throw new ProviderError(opts.provider, `the model list is larger than ${MAX_LIST / 1024 / 1024} MB`);
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return json<T>(opts, text + decoder.decode(), "model list");
+}
 
 /** Warm-ups in flight, by origin: a request waits for one rather than opening a second cold connection. */
 const warming = new Map<string, Promise<void>>();
@@ -184,7 +205,8 @@ export function warm(opts: HttpOptions): Promise<void> {
         { method: "GET", warmUp: true },
         { signal: AbortSignal.timeout(60_000), emit: () => {} },
       );
-      await res.arrayBuffer();
+      let size = 0;
+      for await (const chunk of res.body ?? []) if ((size += chunk.length) > MAX_LIST) break;
     } catch {
       // only a head start: the real call reports any problem
     } finally {
@@ -216,7 +238,7 @@ function retryAfter(res: Response): number | undefined {
   return Number.isNaN(at) ? undefined : Math.max(0, at - Date.now());
 }
 
-/** Read an error response body with a per-chunk idle timeout, cancelling the body if it stalls or `signal` aborts. */
+/** Read an error response body, MAX_ERROR of it at most, with a per-chunk idle timeout, cancelling the body if it stalls or `signal` aborts. */
 async function readErrorText(res: Response, idleMs: number, signal: AbortSignal): Promise<string> {
   if (!res.body) return "";
   if (signal.aborted) {
@@ -243,7 +265,7 @@ async function readErrorText(res: Response, idleMs: number, signal: AbortSignal)
       } finally {
         clearTimeout(timer);
       }
-      if (chunk.done) break;
+      if (chunk.done || text.length > MAX_ERROR) break;
       text += decoder.decode(chunk.value, { stream: true });
     }
     if (!timedOut && !signal.aborted) text += decoder.decode();
@@ -258,27 +280,35 @@ async function readErrorText(res: Response, idleMs: number, signal: AbortSignal)
   return text;
 }
 
+/** Takes the key and the address out of the text of an error about `model`. The address of OpenAI's own API is no secret. */
+function cleaner({ apiKey, baseURL }: HttpOptions, model?: string): Clean {
+  const isOpenAI = URL.canParse(baseURL) && new URL(baseURL).hostname === OPENAI_HOST;
+  const withoutAddress = isOpenAI ? undefined : addressRemover(baseURL);
+  return inTurn([keyRemover(apiKey), (text) => withoutAddress?.(text, model) ?? text]);
+}
+
 /** A field of an endpoint's error as text: hosts also send numbers, and objects. */
 const asText = (v: unknown): string | undefined =>
   v === undefined || v === null ? undefined : typeof v === "string" ? v : typeof v === "object" ? JSON.stringify(v) : String(v);
 
 /**
- * The error for an endpoint's own error text, which may quote the key: an overflow of the context window, or another
- * failure. `message` and `code` are as the endpoint sent them, of any type. `max`: how many characters to show. The key
- * is taken out before that cut, which could leave a piece of it. `retryable`: it may pass, after these retries.
+ * The error for an endpoint's own error text, which may quote the key and the address: an overflow of the context window, or another
+ * failure. `message` and `code` are as the endpoint sent them, of any type. `max`: how many characters to show. Both
+ * are taken out before that cut, which could leave a piece of them. `retryable`: it may pass, after these retries. `model`: the one that was asked for.
  */
 export function endpointError(
   opts: HttpOptions,
   message: unknown,
-  info: { status?: number; code?: unknown; max?: number; retryable?: Before } = {},
+  info: { status?: number; code?: unknown; max?: number; retryable?: Before; model?: string } = {},
 ): ProviderError {
   const prefix = info.status === undefined ? "" : `${info.status} `;
   const text = asText(message) ?? "";
   const code = asText(info.code);
   // Told by the original words: a short key may be one of them.
   const overflow = overflowOf(opts.provider, info.status, prefix + text.slice(0, info.max), code);
-  const said = prefix + redactKey(text, opts.apiKey).slice(0, info.max);
-  const shown = { status: info.status, code: code && redactKey(code, opts.apiKey) };
+  const clean = cleaner(opts, info.model);
+  const said = prefix + cutTo(clean(text), info.max);
+  const shown = { status: info.status, code: code && clean(code) };
   if (overflow) return new ContextOverflowError(opts.provider, said, { ...shown, tokens: overflow.tokens, limit: overflow.limit });
   return new ProviderError(opts.provider, said, { ...shown, ...(info.retryable && { retryable: true, ...info.retryable }) });
 }
@@ -290,14 +320,12 @@ export function endpointError(
 export function streamError(opts: HttpOptions, res: Response, error: { message?: unknown; code?: unknown; type?: unknown }): ProviderError {
   const { message, code, type } = error;
   const transient = code !== "insufficient_quota" && (isTransientCode(code) || isTransientCode(type));
-  return endpointError(opts, message || "the stream reported an error", {
-    code: code ?? type,
-    retryable: transient ? (resent.get(res) ?? { retries: 0, timeouts: 0 }) : undefined,
-  });
+  const { before = { retries: 0, timeouts: 0 }, model } = accepted.get(res) ?? {};
+  return endpointError(opts, message || "the stream reported an error", { code: code ?? type, retryable: transient ? before : undefined, model });
 }
 
 /** The error message and code in a JSON error body ({error: {message, code}} and variants, Gemini's in an array), else the text. */
-async function errorOf(opts: HttpOptions, res: Response, signal: AbortSignal): Promise<ProviderError> {
+async function errorOf(opts: HttpOptions, res: Response, signal: AbortSignal, model?: string): Promise<ProviderError> {
   const text = (await readErrorText(res, idleTimeout(opts), signal)).trim();
   let message = text || res.statusText || "request failed";
   let max: number | undefined = 500;
@@ -313,7 +341,7 @@ async function errorOf(opts: HttpOptions, res: Response, signal: AbortSignal): P
   } catch {
     // not JSON: keep the text
   }
-  return endpointError(opts, message, { status: res.status, code, max });
+  return endpointError(opts, message, { status: res.status, code, max, model });
 }
 
 function connectError(opts: HttpOptions, err: unknown, before: Before): ProviderError {
@@ -321,7 +349,7 @@ function connectError(opts: HttpOptions, err: unknown, before: Before): Provider
   if ((err as { code?: string }).code === "ANSWER_TIMEOUT")
     return new ProviderError(opts.provider, (err as Error).message, { code: "ANSWER_TIMEOUT", retryable: true, ...before });
   const cause = (err as { cause?: { code?: string; message?: string } }).cause ?? (err as { code?: string; message?: string });
-  const why = cause?.code ?? cause?.message ?? (err instanceof Error ? err.message : String(err));
+  const why = cause?.code ?? cleaner(opts)(cause?.message ?? (err instanceof Error ? err.message : String(err)));
   const hint =
     !proxyOn && PROXY_VARS.some((v) => process.env[v])
       ? " — a proxy is set (HTTPS_PROXY) but this Node ignores it; run with NODE_USE_ENV_PROXY=1"
@@ -345,8 +373,8 @@ const RETRIES = { dropped: 10, busy: 10, timeout: 2, unreachable: 3 };
 
 /** The retries of a request so far, and how many of them followed no answer: the fields of ProviderError. */
 type Before = { retries: number; timeouts: number };
-/** What it took to get a response, for the errors of its stream. */
-const resent = new WeakMap<Response, Before>();
+/** What it took to get a response, and the model that was asked for: for the errors of its stream. */
+const accepted = new WeakMap<Response, { before: Before; model?: string }>();
 
 /**
  * Send a request and return the response once it is OK. This is the layer that retries a request until a response
@@ -361,6 +389,7 @@ export async function send(
   init: { method?: string; body?: unknown; warmUp?: boolean },
   ctx: Pick<SampleContext, "signal" | "emit">,
 ): Promise<Response> {
+  const { model } = (init.body ?? {}) as { model?: string };
   const total = opts.maxRetries ?? RETRIES.dropped;
   const failures = { dropped: 0, busy: 0, timeout: 0, unreachable: 0 };
   const url = new URL(opts.baseURL.replace(/\/+$/, "") + path);
@@ -390,10 +419,10 @@ export async function send(
     }
     if (res) {
       if (res.ok) {
-        resent.set(res, before);
+        accepted.set(res, { before, model });
         return res;
       }
-      failure = await errorOf(opts, res, ctx.signal);
+      failure = await errorOf(opts, res, ctx.signal, model);
       // A spent quota or a long cool-down won't clear within a retry budget.
       if (!isTransientStatus(res.status) || failure.code === "insufficient_quota") throw failure;
       wait = retryAfter(res);
@@ -428,7 +457,7 @@ export async function* events(
   signal: AbortSignal,
   complete?: (done: boolean) => boolean,
 ): AsyncGenerator<SSEEvent> {
-  const before = resent.get(res);
+  const before = accepted.get(res)?.before;
   const end = (done: boolean) => {
     if (signal.aborted) throw signal.reason;
     if (complete && !complete(done))
@@ -524,6 +553,6 @@ export function json<T>(opts: HttpOptions, data: string, what = "stream data"): 
   try {
     return JSON.parse(data) as T;
   } catch {
-    throw new ProviderError(opts.provider, `unexpected ${what}: ${redactKey(data, opts.apiKey).slice(0, 200)}`);
+    throw new ProviderError(opts.provider, `unexpected ${what}: ${cutTo(cleaner(opts)(data), 200)}`);
   }
 }

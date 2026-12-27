@@ -9,6 +9,8 @@ import { createProvider, resolveModel } from "@pure-agent/ai";
 import xterm from "@xterm/headless";
 import { stubServer } from "../../../test/helpers.mjs";
 import { runCommand } from "../dist/commands/index.js";
+import { suggested } from "../dist/commands/memory.js";
+import { Memory } from "../dist/config/memory-set.js";
 import { credentialsFile } from "../dist/config/credentials.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 import { Interactive } from "../dist/modes/interactive/app.js";
@@ -127,6 +129,7 @@ function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, session
       output.emit("resize");
       await new Promise((res) => setTimeout(res, 150)); // the size has to hold still for 100 ms
     },
+    press: (s) => input.emit("data", s),
     type: async (s) => (input.emit("data", s), await tick(), await tick()),
     screen: async () => {
       await new Promise((r) => setTimeout(r, 25)); // a frame is at most 16 ms away
@@ -160,6 +163,26 @@ describe("cli interactive", () => {
       if (!/[\u1100 字]/.test(filler)) assert.match(screen, /\\u/, "a character that shows nothing is written out");
       t.ui.exit();
     }
+  });
+
+  test("what the model suggests to remember is shown as it is made, and /memory accept saves it while the task runs", async () => {
+    const memory = new Memory(mkdtempSync(join(tmpdir(), "pure-mem-")), mkdtempSync(join(tmpdir(), "pure-mem-")));
+    const t = setup({ cols: 80, rows: 60, hostOver: { command: (name, arg, out) => runCommand({ memory }, out, name, arg) } });
+    await t.type("the pond is port 4177\r");
+    const text = "The test server is called the pond and runs on port 4177.";
+    t.runs[0].push({ type: "tool_call", id: "m1", name: "remember", input: { text } });
+    t.ui.notice(suggested(memory.suggest({ level: "project", text, time: Date.now(), session: "3fa91c07", outside: ["example.com"] })));
+    t.runs[0].push({ type: "tool_result", id: "m1", name: "remember", output: "Suggested, not saved: …", isError: false });
+    const flat = (s) => s.replace(/\s+/g, " ");
+    assert.match(
+      flat(await t.screen()),
+      /Remember for this project\? "The test .*4177\." \(after reading example\.com\) · \/memory accept 1 · \/memory drop 1 ● Suggest to remember/,
+    );
+    await t.type("/memory\r");
+    assert.match(flat(await t.screen()), /suggested, not saved 1 The test server .* session 3fa91c07 · after reading example\.com/);
+    await t.type("/memory accept 1\r");
+    assert.match(flat(await t.screen()), /remembered for this project: - \d{4}-\d\d-\d\d: The test server/);
+    assert.match(memory.read()[1].text, /4177\.\n$/);
   });
 
   test("a prompt starts a task; the dock and status line are drawn", async () => {
@@ -206,7 +229,8 @@ describe("cli interactive", () => {
   test("/swarm: the workers under the status, their name on an approval, a message sent at once while the agent waits", async () => {
     let started = 0;
     const state = { workers: [{ name: "csv", doing: "read a.js · 2 turns · 1.0k tokens" }], waiting: false };
-    const t = setup({ swarm: { startSwarm: () => void started++, swarm: () => (started ? state : undefined) } });
+    const workerStep = (arg) => arg === "stop csv";
+    const t = setup({ swarm: { startSwarm: () => void started++, swarm: () => (started ? state : undefined), workerStep } });
     await t.type("/swarm fix it\r");
     assert.deepEqual([started, t.tasks], [1, ["fix it"]]);
     const run = t.runs[0];
@@ -224,6 +248,8 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /worker +turns\n.*csv +2/);
     await t.type("/swarm more\r");
     assert.match(await t.screen(), /\/swarm waits for the task to finish/);
+    await t.type("/swarm stop csv\r");
+    assert.match(await t.screen(), /ran \/swarm stop csv/, "stepping in with one worker does not wait");
     run.end();
   });
 
@@ -502,6 +528,49 @@ describe("cli interactive", () => {
     assert.doesNotMatch(await t.screen(), /Expanded view/, "ctrl+o folds it back too");
   });
 
+  test("esc pressed while a slow save is written keeps the approved call from starting", async () => {
+    let ran = false;
+    let turns = 0;
+    const message = (content, stop_reason) => ({
+      id: "m",
+      role: "assistant",
+      model: "m1",
+      content,
+      stop_reason,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+    const api = {
+      name: "fake",
+      sample: async () => (++turns === 1 ? message([{ type: "tool_use", id: "a", name: "change", input: {} }], "tool_use") : message([], "end_turn")),
+    };
+    const change = { name: "change", description: "", permission: "exec", inputSchema: { type: "object" }, run: async () => ((ran = true), "ok") };
+    const cwd = mkdtempSync(join(tmpdir(), "pure-esc-"));
+    const session = new AgentSession({
+      agent: { cwd, tools: [change] },
+      provider: "openai",
+      api,
+      providerWhy: "test",
+      model: "m1",
+      effort: "high",
+      compat: false,
+      env: {},
+      store: new SessionStore(mkdtempSync(join(tmpdir(), "pure-esc-")), cwd),
+    });
+    session.newSession();
+    let run;
+    const t = setup({ hostOver: { start: (content) => (run = session.stream(content)) } });
+    session.inputRead = () => t.ui.inputRead();
+    const save = session.store.save.bind(session.store);
+    session.store.save = (id, log, ...more) => {
+      // What is pressed while the save blocks is read in the round of the event loop after it.
+      if (log.at(-1).type === "model_response") setImmediate(() => t.press(ESC));
+      return save(id, log, ...more);
+    };
+    await t.type("go\r");
+    assert.equal((await run.result).stopReason, "interrupted");
+    assert.equal(ran, false);
+  });
+
   test("esc then enter interrupts and sends; idle ctrl+enter just sends; alt+enter is not a key", async () => {
     const t = setup();
     await t.type("hi\x1b[13;5u");
@@ -577,11 +646,11 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /❯ Tool output +\[full\] +brief +all of it/);
     await t.type("\r");
     assert.match(await t.screen(), /thinking: full · tool output: full/);
-    assert.deepEqual(t.saved.at(-1), { scheme: "pure", theme: "dark", thinking: "full", toolOutput: "full" });
+    assert.deepEqual(t.saved.at(-1), { thinking: "full", toolOutput: "full" }, "only what was changed");
     // A scheme by name.
     await t.type("/view colours dracula\r");
     assert.match(await t.screen(), /colours: Dracula/);
-    assert.equal(t.saved.at(-1).scheme, "dracula");
+    assert.deepEqual(t.saved.at(-1), { scheme: "dracula" });
     assert.match(await t.screen(), /∴ Thinking\n {2}weighing the options/);
   });
 
@@ -605,7 +674,7 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /❯ Background +dark +\[light\]/);
     assert.deepEqual(t.saved, []);
     await t.type("\r");
-    assert.deepEqual(t.saved, [{ scheme: "pure", theme: "light", thinking: "full", toolOutput: "brief" }]);
+    assert.deepEqual(t.saved, [{ theme: "light" }]);
     assert.match(await t.screen(), /background: light/);
     await t.type("/view\r");
     await t.type("\r");
@@ -924,6 +993,19 @@ describe("cli interactive", () => {
     assert.deepEqual(t.configured, ["relay"]);
   });
 
+  test("first run: an official API that has its credentials can be chosen as it is", async () => {
+    const t = setup({ rows: 30, firstRun: { home: "/h/.pure", official: { anthropic: true } } });
+    assert.match(await t.screen(), /2\. relay .*\n {4}3\. openai +OpenAI Responses .*key set\n {4}4\. anthropic +Anthropic Messages · key set\n/);
+    await t.type("4");
+    assert.deepEqual(t.configured, ["anthropic"]);
+  });
+
+  test("first run: why the chosen provider can't be used is said whole, also in a narrow window", async () => {
+    const problem = 'the saved provider "corp" can\'t be used: CORP_API_KEY is not set';
+    const t = setup({ rows: 40, cols: 44, firstRun: { home: "/h/.pure", problem } });
+    assert.ok((await t.screen()).replace(/\s+/g, " ").includes(problem));
+  });
+
   test("adding an endpoint: when its models can't be listed, it says why and takes a typed id", async () => {
     const t = setup({ rows: 30, listed: { models: [], problem: "the endpoint refused the key (401); esc goes back to it" } });
     await t.type("/provider\r");
@@ -1153,7 +1235,7 @@ describe("cli interactive", () => {
 
     await t.type("/model\r");
     await t.type("relay\x1b[B\r"); // same id, different provider, missing key
-    assert.match(await t.screen(), /the relay provider needs RELAY_KEY/);
+    assert.match(await t.screen(), /the relay provider can't be used: RELAY_KEY is not set/);
     assert.equal(session.label, "corp/test-model");
     assert.equal(session.effort, "high");
     assert.deepEqual(ran.at(-1), ["model", "relay/test-model"]);
