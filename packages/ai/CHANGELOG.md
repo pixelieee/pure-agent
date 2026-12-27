@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 
 ### Added
 
+- `Provider.transcribe(recording, signal)`: speech to text. `ResponsesProvider` and `ChatProvider` send the recording to
+  `/audio/transcriptions`, OpenAI's transcription API, which many compatible hosts offer too.
 - `ModelRequest.cacheKey`: the Responses and Chat Completions providers send it as `prompt_cache_key` to
   `api.openai.com` (only there, at most 64 characters), so requests of one conversation find their cached prefix more
   often.

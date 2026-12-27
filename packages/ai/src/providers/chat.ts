@@ -1,13 +1,14 @@
 // OpenAI Chat Completions over fetch: for OpenAI-compatible hosts (DeepSeek, Kimi, GLM, Qwen,
 // Gemini, vLLM, Ollama, ...). Thinking arrives as `reasoning_content` (or `reasoning`) and goes back the same way.
 import { createHash } from "node:crypto";
-import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
+import type { ModelInfo, ModelRequest, Provider, Recording, SampleContext } from "../provider.js";
 import type { ImageBlock, ModelMessage } from "../types.js";
 import { familyOf } from "../models/index.js";
 import { wellFormed } from "../well-formed.js";
 import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, turnStart, type Draft } from "./common.js";
 import { isContextOverflow, ProviderError } from "./errors.js";
 import { events, hostOf, json, modelList, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
+import { transcribe } from "./transcribe.js";
 
 /** A model as `GET /models` lists it; providers add fields beyond OpenAI's `id`. */
 interface ListedModel {
@@ -307,6 +308,10 @@ export class ChatProvider implements Provider {
 
   warm(): Promise<void> {
     return warm(this.http);
+  }
+
+  transcribe(recording: Recording, signal: AbortSignal): Promise<string> {
+    return transcribe(this.http, recording, signal);
   }
 
   async listModels(signal: AbortSignal = new AbortController().signal): Promise<ModelInfo[]> {

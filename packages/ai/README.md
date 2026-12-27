@@ -61,8 +61,9 @@ end_turn, 11 output tokens
 
 | Export | What it is |
 |---|---|
-| `Provider` | The interface: `name`, `sample(request, ctx)`, optional `listModels(signal)` and `warm()` |
+| `Provider` | The interface: `name`, `sample(request, ctx)`, optional `listModels(signal)`, `transcribe(recording, signal)` and `warm()` |
 | `ModelRequest`, `SampleContext`, `ModelInfo` | A turn's request, the streaming context, a model as `listModels` reports it |
+| `Recording`, `AUDIO_ENDINGS`, `audioKind` | What `transcribe` takes: the bytes, their media type and the speech model, which finds out the language. The OpenAI-style providers send it to `/audio/transcriptions` and return the words. `AUDIO_ENDINGS` lists the media types, and `audioKind` finds the one in what a browser gives (`audio/webm;codecs=opus`). A recording is sent again only when the host can't have worked on it: no connection, a 429 or a 503 |
 | `AnthropicProvider` | Anthropic Messages. Options: `client` (an `Anthropic` instance), `compat` (send only standard fields, for Anthropic-compatible endpoints), `hideAddress` (`[address]` stands for the client's base URL in errors), `name` (default `anthropic`) |
 | `ResponsesProvider` | OpenAI Responses. Options: `apiKey`, `baseURL`, `name`, plus the HTTP options |
 | `ChatProvider` | Chat Completions. Options: `baseURL`, `apiKey`, `name`, `reasoningEffort`, plus the HTTP options |

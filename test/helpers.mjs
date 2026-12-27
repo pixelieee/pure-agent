@@ -47,7 +47,7 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * A local HTTP server that stands in for a model API. `handler(req, n)` gets each request (method, url,
- * headers, parsed JSON body) and returns { status?, headers?, sse?: (object | string)[], body?, hang?, cut? }:
+ * headers, parsed JSON body or FormData) and returns { status?, headers?, sse?: (object | string)[], body?, hang?, cut? }:
  * `sse` items are sent as `data:` events (strings as is, so "[DONE]" works), `hang` sends headers and then
  * nothing, `cut` sends the SSE items and then destroys the socket.
  */
@@ -55,10 +55,17 @@ export async function stubServer(handler) {
   const { createServer } = await import("node:http");
   const requests = [];
   const server = createServer((req, res) => {
-    let raw = "";
-    req.on("data", (c) => (raw += c));
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
     req.on("end", async () => {
-      const r = { method: req.method, url: req.url, headers: req.headers, body: raw ? JSON.parse(raw) : undefined };
+      const raw = Buffer.concat(chunks);
+      const form = req.headers["content-type"]?.startsWith("multipart/");
+      const body = form
+        ? await new Response(raw, { headers: { "content-type": req.headers["content-type"] } }).formData()
+        : raw.length
+          ? JSON.parse(raw)
+          : undefined;
+      const r = { method: req.method, url: req.url, headers: req.headers, body };
       requests.push(r);
       const step = await handler(r, requests.length);
       if (step.sse) {
