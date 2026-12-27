@@ -9,10 +9,11 @@ on port 4000" or "answers in short sentences, please". It is two files that you 
 | `~/.pure/projects/<project>/memory.md` | One project |
 
 `/memory` shows both paths, whether or not the files exist yet, with their sizes. Make or edit them in any editor, one fact
-or preference per line. They lie in your own folder, never in the repository, so nobody else gets them. Don't put keys or
-passwords in them: their text goes to the model's provider.
+or preference per line. They lie in your own folder, never in the repository. Don't put keys or
+passwords in them: their text goes to the model's provider, and stands in the saved [sessions](sessions.md) and in the
+output of `--json`, also when you give those to somebody.
 
-A project is a repository, whatever folder of it pure runs in, and all its git worktrees share one file. Outside a
+A project is a repository, whatever folder of it pure runs in, and its git worktrees share one file. Outside a
 repository, or when the repository holds your home directory, it is the working directory. `<project>` is the
 folder's name and a short hash of its path, as for [sessions](sessions.md); a repository that is moved gets a new one.
 
@@ -30,7 +31,8 @@ working. An edit reaches the model at the start of your next task, as a note in 
 get the instruction files; `explore` gets neither.
 
 The model gets at most 4 KiB (4,096 bytes) of each file: the whole lines from the start that fit. What is over is
-left out, and pure says so when it starts and in `/memory`; the model is told too. A file that is over 1 MiB, is not in
+left out, and pure says so when it starts and in `/memory`; the model is told too. `/status` names the files that the
+conversation goes by. A file that is over 1 MiB, is not in
 UTF-8, or is a link to somewhere outside `~/.pure` is not used, and pure says why.
 
 ## Turning it off
@@ -38,5 +40,8 @@ UTF-8, or is a link to somewhere outside `~/.pure` is not used, and pure says wh
 `"memory": false` in `~/.pure/config.json` turns it off. A project's settings can't change that.
 `--no-context-files` leaves out memory together with the instruction files, for one run. The `core`
 [preset](configuration.md#presets) has no memory.
+
+This counts for new conversations. One that began with memory, and that you go on with (`-c`, `/resume`), keeps it in its system
+prompt.
 
 An `--rpc` client reads both files with [`memory`](json-and-rpc.md#requests).

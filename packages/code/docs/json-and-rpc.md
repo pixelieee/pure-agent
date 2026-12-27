@@ -44,7 +44,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `hook` | Durable | `event`, `name`, `id`, `block?`, `ask?`, `input?`, `context?`, `failed?` | What a hook did: refused, asked, rewrote the input, added context, or failed |
 | `approval` | Durable | `id`, `allow`, `reason?` | The answer, from `--allow`, the mode, or the client |
 | `tool_result` | Durable | `id`, `name`, `output`, `isError` | What the tool returned to the model: a string, or text and image blocks |
-| `instructions` | Durable | `reason`, `files`, `skipped`, `removed?` | The instruction files read when the conversation started (`start`), or the ones edited since (`change`) |
+| `instructions` | Durable | `reason`, `files`, `skipped`, `removed?` | The instruction files read when the conversation started (`start`), or the ones edited since (`change`). A file with `kind` `memory` is a [memory](memory.md) file |
 | `notice` | Durable | `content`, `source?` | Context the harness added for the model before its next turn |
 | `retry` | Durable | `reason`, `time` | A request failed and is being sent again. In the saved session too, with the time (ms since the epoch); the model never sees it |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
@@ -469,7 +469,7 @@ same `req`. The events of a task, and its failure, do not.
   - `level` is `global` (all projects) or `project`. A file that is not there is listed too, with an empty `text` and 0 `bytes`.
   - `text` is the whole file, and `bytes` its size. `given` is how many bytes of it, from the start, the model gets: at most `limit`.
   - `problem` is there when the file, or a part of it, is not used, and says why in words that follow the path.
-  - `off` is `true` when the model gets no memory: with `--no-context-files`, the `core` preset or `"memory": false`.
+  - `off` is `true` when a new conversation gets no memory: with `--no-context-files`, the `core` preset or `"memory": false`.
   - Nothing here writes the files: open them in an editor.
 - **`skills`.** The [skills](skills.md):
   `{"type":"skills","skills":[{"name","description","source","path","modelInvocable","userInvocable","enabled"}],"loadable":true,"problems":[]}`.

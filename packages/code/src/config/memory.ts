@@ -84,7 +84,7 @@ export const readMemory = (home: string, cwd: string): MemoryFile[] => [
 
 /** A file as the model gets it; none when it says nothing. */
 function toModel({ level, path, text, bytes, given }: MemoryFile): InstructionFile[] {
-  if (!given.trim()) return [];
+  if (!text.trim()) return [];
   const cut = given !== text;
   const all = cut ? `${given}[The rest is over the limit of ${n(MEMORY_LIMIT)} bytes and is left out.]\n` : given;
   return [

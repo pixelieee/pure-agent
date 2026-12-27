@@ -60,6 +60,11 @@ describe("readMemory()", () => {
     assert.equal(readMemory(home, cwd)[0].problem, undefined, "exactly the limit fits");
     write(global, "x".repeat(MEMORY_LIMIT + 1));
     assert.equal(readMemory(home, cwd)[0].given, "", "one line that is too long is not cut");
+    assert.equal(
+      (await loaded(home, cwd))[0].text,
+      "[The rest is over the limit of 4,096 bytes and is left out.]\n",
+      "the model is told all the same",
+    );
   });
 
   test("a file that can't be used is said so, and nothing of it is given", async () => {

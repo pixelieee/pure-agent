@@ -73,6 +73,42 @@ describe("command registry", () => {
     assert.match(said, /edit the files in any editor/);
   });
 
+  test("/status names the memory files in use, apart from the instruction files", () => {
+    const { printed, out } = recorder();
+    const file = (path, more) => ({ path, scope: "user", text: "secret", bytes: 100, hash: path, ...more });
+    const memory = { kind: "memory" };
+    const log = [
+      {
+        type: "instructions",
+        reason: "start",
+        skipped: [],
+        files: [file("/r/AGENTS.md"), file("/pure/memory.md", memory), file("/pure/gone.md", memory)],
+      },
+      {
+        type: "instructions",
+        reason: "change",
+        skipped: [],
+        files: [file("/pure/memory.md", { ...memory, bytes: 5000, truncated: true })],
+        removed: ["/pure/gone.md"],
+      },
+    ];
+    const session = {
+      label: "m",
+      providerName: "openai",
+      providers: {},
+      stats: () => ({ tasks: 0, turns: 0 }),
+      side: { stats: { count: 0 } },
+      agent: { log },
+    };
+    findCommand("status").run(fakeCtx({ session, out, env: {}, mcp: { set: { defs: [] } } }), "");
+    const said = printed.join("\n");
+    assert.match(
+      said,
+      /AGENTS\.md +1 file · 100 bytes\n +\/r\/AGENTS\.md\nmemory +1 file · 5k bytes · 1 over the limit, given in part\n +\/pure\/memory\.md\n/,
+    );
+    assert.ok(!said.includes("secret") && !said.includes("gone.md"));
+  });
+
   test("a front end with pickers takes over the commands that have one", () => {
     const opened = [];
     const ui = {

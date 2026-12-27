@@ -47,22 +47,36 @@ export const status: SlashCommand = {
     }
     const ins = session.agent.log.filter((e) => e.type === "instructions");
     if (ins.length) {
-      const files = new Map<string, number>();
+      const used = new Map<string, (typeof ins)[number]["files"][number]>();
       for (const e of ins) {
-        if (e.reason === "start") files.clear();
-        for (const f of e.files) if (f.kind !== "memory") files.set(f.path, f.bytes);
-        for (const p of e.removed ?? []) files.delete(p);
+        if (e.reason === "start") used.clear();
+        for (const f of e.files) used.set(f.path, f);
+        for (const p of e.removed ?? []) used.delete(p);
       }
+      const files = [...used.values()].filter((f) => f.kind === undefined);
+      const memory = [...used.values()].filter((f) => f.kind === "memory");
+      const list = (of: typeof files) => {
+        for (const f of of) out.print(`${" ".repeat(12)}${c.gray(safe(f.path))}`);
+      };
+      const size = (of: typeof files) => count(of.reduce((sum, f) => sum + f.bytes, 0));
       const over = ins.at(-1)!.skipped.filter((s) => s.reason === "budget" || s.reason === "too-large").length;
-      const bytes = [...files.values()].reduce((a, b) => a + b, 0);
       row(
         out,
         "AGENTS.md",
-        files.size
-          ? `${plural(files.size, "file")} ${c.gray(`· ${count(bytes)} bytes${over ? ` · ${over} over the budget, named only` : ""}`)}`
+        files.length
+          ? `${plural(files.length, "file")} ${c.gray(`· ${size(files)} bytes${over ? ` · ${over} over the budget, named only` : ""}`)}`
           : c.gray("none"),
       );
-      for (const p of files.keys()) out.print(`${" ".repeat(12)}${c.gray(safe(p))}`);
+      list(files);
+      if (memory.length) {
+        const cut = memory.filter((f) => f.truncated).length;
+        row(
+          out,
+          "memory",
+          `${plural(memory.length, "file")} ${c.gray(`· ${size(memory)} bytes${cut ? ` · ${cut} over the limit, given in part` : ""}`)}`,
+        );
+        list(memory);
+      }
     }
     if (ctx.mcp.set.defs.length) {
       const live = ctx.mcp.hub.status();
