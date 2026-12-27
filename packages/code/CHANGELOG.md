@@ -171,6 +171,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Saving a model, an effort or a view no longer overwrites a `~/.pure/config.json` that is not valid JSON, which lost all of
   its settings: pure says that nothing was saved. Fields that pure does not know, or can't use, are kept as well.
 - Two `pure` that save settings at the same time keep the changes of both, and a `config.json` with a byte order mark is read.
+- A long task with `-p`, `--json` or `--rpc`, and a swarm's worker, compacts the conversation before it is full, as the interactive
+  session does: pure now looks up the model's context window there too.
 - On Windows, a command that is stopped (timeout, interrupt, or pure exiting) takes the programs behind `npm run` with it;
   they went on and held their ports.
 - Saving a key replaces `credentials.json` as a whole: when pure is killed meanwhile, the old file is still there, and a key
