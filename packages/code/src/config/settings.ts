@@ -281,7 +281,8 @@ export function readConfigs(home: string, cwd: string, warn: (msg: string) => vo
     delete project.skills.disabled;
   }
   const user = readConfig(userConfigFile(home), warn);
-  if (user.notes?.unread) user.memory = "ask"; // it may say so, or more
+  // The file as a whole can't be read: it may say so, or more. A provider that can't be used is noted there too.
+  if (user.notes?.unread && !user.notes.unread.setting) user.memory = "ask";
   const mine = user.mode ?? DEFAULT_MODE;
   if (project.mode && MODES_BY_STRICTNESS.indexOf(project.mode) > MODES_BY_STRICTNESS.indexOf(mine)) {
     warn(`${projectConfigFile(cwd)}: "mode" can only be stricter than yours (${mine}), ignored`);

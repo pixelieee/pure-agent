@@ -284,6 +284,62 @@ describe("the remember tool where nothing from outside was read", () => {
     assert.throws(() => later.keep("project", { replaces: "port 3" }), /that line is the user's/, "when that can't be told");
   });
 
+  test("what the model kept is the user's once they say or accept the same", async () => {
+    const { memory, tool, log } = place("abc", true);
+    for (const text of ["port 1", "port 2"]) await tool.run({ text }, {});
+    assert.throws(() => memory.add("project", "port 1"), /says that already/);
+    const { id } = memory.suggest({ text: "later 2", level: "project", time: 0, outside: [] });
+    assert.throws(() => memory.accept(id, { text: "port 2" }), /says that already/);
+    log.push(user("next"));
+    for (const line of ["port 1", "port 2"]) await assert.rejects(tool.run({ replaces: line }, {}), /that line is the user's/);
+  });
+
+  test("a line is found by its exact words before the same words without a date", async () => {
+    const { memory, tool, log } = place("abc", true);
+    for (const text of ["2027-01-15: the release goes out", "the release goes out"]) await tool.run({ text }, {});
+    await tool.run({ replaces: "2027-01-15: the release goes out" }, {});
+    assert.equal(texts(memory)[1], "- DAY: the release goes out\n");
+    for (const text of ["the talk", "2027-01-15: the talk"]) log.push(user("x")), await tool.run({ text, level: "global" }, {});
+    await tool.run({ replaces: "2027-01-15: the talk" }, {});
+    assert.deepEqual(says(memory), [["global", "the talk"]]);
+  });
+
+  test("when the list of suggestions can't be written: what was saved is said to be saved, and what was not is not", async (t) => {
+    const { memory, tool, log } = place("abc", true);
+    memory.suggest({ text: "tabs", level: "project", time: 0, session: "abc", outside: [] });
+    memory.suggest({ text: "titles", level: "project", time: 0, session: "abc", outside: [] });
+    memory.keep("project", { text: "titles" });
+    const drop = t.mock.method(memory, "drop", () => {
+      throw new Error("EPERM");
+    });
+    assert.match(await tool.run({ text: "spaces", replaces: "tabs" }, {}), /^Saved\..* still waits: tell the user to drop it\./);
+    log.push(user("x"));
+    await assert.rejects(tool.run({ replaces: "titles" }, {}), /Not changed: EPERM/);
+    assert.equal(texts(memory)[1], "- DAY: titles\n- DAY: spaces\n");
+    drop.mock.restore();
+    assert.match(await tool.run({ replaces: "titles" }, {}), /^Done/);
+    assert.deepEqual([says(memory), texts(memory)[1]], [[["project", "tabs"]], "- DAY: spaces\n"]);
+  });
+
+  test("a line of the model's that went and was written again by hand, to the letter, is the user's; one that undo puts back is the model's", async () => {
+    const { memory } = place("abc", true);
+    const { path: file } = memory.read()[1];
+    const goes = [() => memory.keep("project", { replaces: "x" }), (added) => memory.remove(added), () => memory.undo()];
+    for (const go of goes) {
+      const { added } = memory.keep("project", { text: "x" });
+      go(added);
+      assert.equal(texts(memory)[1], "");
+      fs.writeFileSync(file, `${added.line}\n`);
+      assert.throws(() => memory.keep("project", { replaces: "x" }), /that line is the user's/);
+      fs.writeFileSync(file, "");
+    }
+    memory.keep("project", { text: "y" });
+    memory.keep("project", { text: "z", replaces: "y" });
+    memory.undo();
+    memory.keep("project", { replaces: "y" });
+    assert.equal(texts(memory)[1], "");
+  });
+
   test("a level that is none is refused with what it can be", async () => {
     const { tool } = place("abc", true);
     for (const level of ["GLOBAL", null, ""]) await assert.rejects(tool.run({ text: "x", level }, {}), /`level` is "project" or "global"/);

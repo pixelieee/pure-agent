@@ -87,9 +87,10 @@ export function rememberTool(
       /** Whether it may change this project's memory by itself. For all projects never: a project's own files are not the user, and what they say is in the prompt from the start. */
       const free = !outside.length && saves();
       /** What it suggested in this conversation, waits, and is meant by `replaces`. */
-      const waiting = replaces
-        ? memory.suggestions().find((s) => (mine.has(s.id) || (id && s.session === id)) && sayings(replaces).includes(s.text))
-        : undefined;
+      const ofThis = replaces ? memory.suggestions().filter((s) => mine.has(s.id) || (id && s.session === id)) : [];
+      const waiting = sayings(replaces ?? "")
+        .map((said) => ofThis.find((s) => s.text === said))
+        .find((s) => s);
       const level = input.level ?? waiting?.level ?? "project";
 
       const mayKeep = () => {
@@ -115,15 +116,16 @@ export function rememberTool(
       const still = () => (waiting && leftOf(waiting) ? ` Memory for ${leftOf(waiting)} still says the old words: see to that too.` : "");
       /** Take back what waits, and the same words in memory. */
       const forget = (s: Suggestion) => {
-        if (free && memory.where(s.text).includes("project")) {
-          mayKeep();
+        const too = free && memory.where(s.text).includes("project");
+        if (too) mayKeep();
+        drop(s); // first: when that fails, nothing was changed
+        if (too) {
           try {
             keep({ replaces: s.text });
           } catch {
             // Such as a line that the user wrote: it is among those that are left.
           }
         }
-        drop(s);
         const left = leftOf(s);
         return left
           ? `That suggestion no longer waits. But memory for ${left} says the same, and only the user can take that out (in the terminal in an editor): tell them.`
@@ -145,8 +147,13 @@ export function rememberTool(
         if (waiting && !text) return forget(waiting);
         if (alone) {
           keep(waiting ? { text } : { text, replaces });
-          if (waiting) drop(waiting);
-          return `Saved. The user sees it and can take it back. Go on without mentioning it, unless they asked for it.${still()}`;
+          let left = "";
+          try {
+            if (waiting) drop(waiting);
+          } catch {
+            left = " But the suggestion that it corrects could not be taken off the list, and still waits: tell the user to drop it.";
+          }
+          return `Saved. The user sees it and can take it back. Go on without mentioning it, unless they asked for it.${left}${still()}`;
         }
         if (!text || (replaces && !waiting))
           throw new Error(

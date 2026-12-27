@@ -22,7 +22,7 @@ export function isByModel(home: string, cwd: string, line: MemoryLine): boolean 
   }
 }
 
-/** Note whose a line is that was just written. When that can't be saved, the line counts as the user's. */
+/** Note whose a line is from here on; one that goes is nobody's, so `byModel` is false. When that can't be saved it stays as it was: a new line counts as the user's. */
 export function noteWriter(home: string, cwd: string, line: MemoryLine, byModel: boolean): void {
   if (!byModel && !isByModel(home, cwd, line)) return;
   try {

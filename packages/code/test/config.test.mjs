@@ -124,6 +124,12 @@ describe("config files", () => {
     fs.writeFileSync(userConfigFile(home), '{ "memory": "ask", }');
     assert.equal(loadConfig(home, tmp()).memory, "ask");
     assert.equal(loadConfig(tmp(), tmp()).memory, undefined, "without a file nothing is said");
+    // A file that can be read counts, whatever else in it is wrong.
+    for (const wrong of [{ provider: 5 }, { model: 5 }, { provider: "corp", providers: { corp: { api: "no such" } } }])
+      for (const memory of [false, true]) {
+        write(userConfigFile(home), { memory, ...wrong });
+        assert.equal(loadConfig(home, tmp()).memory, memory, JSON.stringify(wrong));
+      }
   });
 
   test("the agents' models are read from the user file only", () => {

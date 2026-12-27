@@ -41,6 +41,16 @@ const says = (all: string, kept: string) => all.split(/\r?\n/).some((l) => textI
 /** Whether a line of the file has this text, whatever its date. */
 export const saidIn = (file: string, kept: string): boolean => says(textOf(file) ?? "", kept);
 
+/** The lines of a level's file that say this, to the letter; none when it can't be read. */
+export function linesSaying(home: string, cwd: string, level: MemoryFile["level"], kept: string): MemoryLine[] {
+  try {
+    const lines = textAt(home, cwd, level).split(/\r?\n/);
+    return lines.filter((l) => textIn(l) === kept).map((line) => ({ level, line }));
+  } catch {
+    return [];
+  }
+}
+
 /** What `said` can mean when somebody names a line by it: the words as they are, or without a mark and a date before them. */
 export const sayings = (said: string): string[] => [...new Set([said.trim(), textIn(said.trim())])].filter(Boolean);
 
@@ -134,7 +144,8 @@ export function replaceInMemory(
   changeFile(file, (was = "") => {
     const lines = was.split(/(?<=\n)/);
     const texts = lines.map(textIn);
-    const at = Math.max(-1, ...sayings(old).map((s) => texts.lastIndexOf(s)));
+    // The words as they are first: a date can be a part of what a line says.
+    const at = sayings(old).reduce((found, s) => (found < 0 ? texts.lastIndexOf(s) : found), -1);
     if (at < 0) throw new Error(`not changed: ${file} has no line that says this`);
     const found = lines[at]!.replace(/\r?\n$/, "");
     if (!isOwn({ level, line: found }))
