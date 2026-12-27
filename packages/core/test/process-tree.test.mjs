@@ -106,6 +106,28 @@ test("an interrupted run ends when the programs of its hook have ended", bash, a
   await closed;
 });
 
+test("a run that fails ends when the programs of its hook have ended", bash, async () => {
+  const connected = once(server, "connection");
+  const command = commandHook({ command: alone(), shell: "bash", cwd: dir });
+  const ctrl = new AbortController();
+  // As with a hook over its time limit: the run goes on at once, while the hook's programs are still being ended.
+  const hook = async (input) => {
+    command(input, ctrl.signal).catch(() => {});
+    await once(ctrl.signal, "abort");
+  };
+  const hooks = [{ event: "UserPromptSubmit", run: hook }];
+  const client = fakeClient(() => {
+    throw new Error("refused");
+  });
+  const run = new Agent({ client, tools: [], hooks, system: "s" }).run("x");
+  const [socket] = await connected;
+  const closed = new Promise((resolve) => socket.once("close", resolve));
+  ctrl.abort();
+  await assert.rejects(Promise.resolve(run), /refused/);
+  assert.equal(underWay.size, 0, "nothing is left to end");
+  await closed;
+});
+
 test("a helper that can't be started, or hangs, gives an empty answer", async () => {
   const node = { kind: "look", program: process.execPath };
   assert.equal(await runStep({ ...node, args: ["\0"], ms: 40_000 }), "");
@@ -116,7 +138,7 @@ for (const [when, exit] of [
   ["", "process.exit();"],
   [", also when it exits while the command is being ended", "ctrl.abort(); exitAfterFirstKill();"],
 ])
-  test(`the program ends with this process too${when}`, bash, async () => {
+  test(`the program ends with this process too${when}`, bash, async (t) => {
     const host = path.join(dir, "host.mjs");
     const dist = (file) => JSON.stringify(pathToFileURL(path.resolve(import.meta.dirname, "../dist", file)).href);
     fs.writeFileSync(
@@ -125,9 +147,9 @@ for (const [when, exit] of [
 import { running, underWay } from ${dist("process-tree.js")};
 const ctrl = new AbortController();
 function exitAfterFirstKill() {
-  // Only Windows looks again after the first kill; elsewhere that one is all.
-  const looks = process.platform !== "win32" || [...underWay.values()].some((u) => u.step.kind === "look");
-  if (!running.size && looks) process.exit();
+  // Only Windows looks again after the first kill, and only when the first look had an answer.
+  const looks = [...underWay.values()].some((u) => u.step.kind === "look");
+  if (!running.size && (looks || !underWay.size)) process.exit();
   setImmediate(exitAfterFirstKill);
 }
 process.stdin.once("data", () => { ${exit} });
@@ -135,6 +157,7 @@ new LocalExecutor(import.meta.dirname).exec(${JSON.stringify(command())}, { sign
     );
     const connected = once(server, "connection");
     const child = spawn(process.execPath, [host], { stdio: ["pipe", "ignore", "inherit"], windowsHide: true });
+    t.after(() => child.kill()); // a test that failed must not leave it behind
     const [socket] = await connected;
     const closed = new Promise((resolve) => socket.once("close", resolve));
     const exited = once(child, "exit");

@@ -87,7 +87,7 @@ export class Loop {
     const finish = async (stop: StopReason): Promise<RunResult> => {
       const stopReason = stop === "interrupted" && rt.timedOut ? "timeout" : stop;
       await stopBackground(rt);
-      await killsDone(); // of hooks: a stopped one does not hold up the run until here
+      await killsDone(); // above all of hooks: a stopped one does not hold up the run until here
       const total = { ...usage };
       for (const c of rt.childRuns) for (const k of Object.keys(total) as (keyof Usage)[]) total[k] += c.usage[k];
       const r: RunResult = {
