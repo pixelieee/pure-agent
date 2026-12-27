@@ -151,7 +151,7 @@ describe("the workers from before", () => {
     assert.equal(swarmFolder({ id: null, store }), undefined);
   });
 
-  test("a worker is there when pure was killed before the step that started it was saved", async () => {
+  test("a worker is there when pure was killed while the step that started it went on, or before that was saved", async () => {
     // The lead starts w and runs a command in one step; the command goes on until the test ends it, or for 20 s.
     const command = "node -e \"setInterval(() => require('fs').existsSync('stop') && process.exit(), 50); setTimeout(process.exit, 20000)\"";
     const isLead = (b) => b.tools.some((t) => t.name === "stop");
@@ -165,7 +165,11 @@ describe("the workers from before", () => {
       if (first === null) first = JSON.stringify(b.messages);
       return first === undefined ? { tools: step } : { text: "ok" };
     };
-    for (const kept of [["--save"], ["--session", "run.jsonl"]]) {
+    for (const [kept, stepSaved] of [
+      [["--save"], false],
+      [["--session", "run.jsonl"], false],
+      [["--session", "run.jsonl"], true],
+    ]) {
       const cwd = tmp();
       const env = { PURE_HOME: tmp() };
       first = undefined;
@@ -181,21 +185,32 @@ describe("the workers from before", () => {
 
       first = null;
       const saved = kept[0] === "--save";
+      const home = saved ? env.PURE_HOME : cwd;
+      const find = (test) =>
+        path.join(
+          home,
+          fs.readdirSync(home, { recursive: true }).find((f) => test(path.basename(f))),
+        );
+      const log = find((f) => f.endsWith(".jsonl") && !f.startsWith("w-"));
+      const [prompt, ...rest] = fs.readFileSync(log, "utf8").split(/(?<=\n)(?=\{"type":"model_response")/);
+      assert.match(rest.join(""), /Started w/);
+      if (!stepSaved) fs.writeFileSync(log, prompt);
+      // With --session, only the workers that the log names are the conversation's.
+      const known = saved || stepSaved;
       // Also while swarm mode is off.
       const again = await client(["-C", cwd, ...(saved ? ["-c"] : at)], env);
       const { workers } = await again.ask({ type: "workers" });
       await again.close();
       assert.deepEqual(
         workers.map((w) => w.name),
-        saved ? ["w"] : [],
+        known ? ["w"] : [],
       );
       await jsonRun(["-C", cwd, "--swarm", ...(saved ? ["-c"] : at), "go on"], env);
       assert.match(first, /turned on swarm mode/);
-      if (saved) assert.match(first, /Worker w has finished\. Its last message:.*port 4711/);
+      if (known) assert.match(first, /Worker w has finished\. Its last message:.*port 4711/);
       else assert.doesNotMatch(first, /Worker w |workers from before/);
-      const home = saved ? env.PURE_HOME : cwd;
-      const file = fs.readdirSync(home, { recursive: true }).find((f) => path.basename(f) === "w-w.json");
-      assert.equal(JSON.parse(fs.readFileSync(path.join(home, file), "utf8")).reported, saved ? 1 : undefined);
+      const file = find((f) => f === "w-w.json");
+      assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).reported, known ? 1 : undefined);
     }
   });
 
