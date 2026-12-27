@@ -41,6 +41,7 @@ A file that is not valid JSON starts nothing; pure says so when it starts, and `
 | `enabled` | `false` declares the server without starting it. `"disabled": true`, as other programs write it, does the same |
 | `exposure` | `deferred` (default) or `direct` (below) |
 | `autoApprove` | `none` (default), `readOnly` (tools the server marks read-only run without asking) or `all` |
+| `askInPlan` | A list of tools, by the names the server gives them (`["open_page"]`), that ask you in [plan mode](permissions-and-security.md#permission-modes) instead of being refused. Read from your own files only; a project's is ignored |
 | `timeouts` | `{ "connectSec", "listSec", "callSec" }`, 1 to 3,600. Defaults 30, 30 and 300; progress from the server restarts the call's clock, up to an hour |
 | `protocol` | `auto` (default), `legacy` (the 2025 handshake) or `2026-07-28` |
 
@@ -95,6 +96,9 @@ at most until 10 seconds after the start or the last reload (`PURE_MCP_WAIT`), a
 
 - An MCP tool counts as `exec`: it asks for approval unless `--allow exec` (or `-y`) is given, or the server's
   `autoApprove` covers it. The server's own hints (read-only, destructive) are never trusted on their own.
+- In plan mode a tool that needs approval is refused, unless `askInPlan` names it: then pure asks you, each time, also after a
+  "Yes, always" in another mode. It never makes a call run by itself, and it changes nothing in the other modes. A
+  [swarm](subagents.md#swarm-mode)'s workers are refused all the same.
 - A stdio server inherits your environment without variables that look like secrets (`*TOKEN*`, `*SECRET*`,
   `*API_KEY*`, `*PASSWORD*`, ...). Give it a key through its `env`.
 - A project's server may not set variables that change what runs (`PATH`, `NODE_OPTIONS`, `LD_PRELOAD`, ...);

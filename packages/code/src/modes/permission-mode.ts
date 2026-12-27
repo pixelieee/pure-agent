@@ -11,11 +11,12 @@ const PLAN_DENIAL = "plan mode: propose the change instead";
 
 /**
  * What a mode does with a call: true runs it, "ask" asks the user, `deny` refuses it with a reason for the model. A call
- * that a hook asks about (`hookAsk`; a protected path is one) never runs unasked.
+ * that a hook asks about (`hookAsk`; a protected path is one) never runs unasked. `asksInPlan`: the user lets this tool ask
+ * where plan mode would refuse it.
  */
-export function decide(mode: Mode, permission: Permission, hookAsk?: string): true | "ask" | { deny: string } {
+export function decide(mode: Mode, permission: Permission, hookAsk?: string, asksInPlan = false): true | "ask" | { deny: string } {
   if (permission === "read" && !hookAsk) return true;
-  if (mode === "plan") return { deny: PLAN_DENIAL };
+  if (mode === "plan") return asksInPlan ? "ask" : { deny: PLAN_DENIAL };
   if (hookAsk) return "ask";
   return mode === "auto" || mode === "yolo" || (mode === "accept-edits" && permission === "write") ? true : "ask";
 }

@@ -76,7 +76,8 @@ sets one of the first four with [`set`](json-and-rpc.md#requests).
 
 In `plan` mode pure adds a note to each prompt asking the model to investigate and propose a plan, and
 denies edits and commands with the reason "plan mode: propose the change instead". `--allow` still
-applies in plan mode, because it is checked first.
+applies in plan mode, because it is checked first. Tools of an MCP server are denied too, except those that you name in its
+[`askInPlan`](mcp.md#fields): they ask each time.
 
 The TUI's starting mode is:
 

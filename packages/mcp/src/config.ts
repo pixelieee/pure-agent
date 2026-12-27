@@ -22,6 +22,11 @@ export interface McpServerConfig {
   exposure?: "deferred" | "direct";
   /** Tools that run without approval: "readOnly" for those the server marks read-only, "all", or "none" (default). */
   autoApprove?: "none" | "readOnly" | "all";
+  /**
+   * Tools, by the names that the server gives them, that an agent which only plans may ask the user to run, where it is refused
+   * all others that need approval. It approves nothing. Counts for a server of the user's only (see McpScope).
+   */
+  askInPlan?: string[];
   /** Per phase, in seconds, 1 to 3,600. Defaults: connect 30, list 30, call 300 (reset by progress, at most 3,600). */
   timeouts?: { connectSec?: number; listSec?: number; callSec?: number };
 }
@@ -42,6 +47,7 @@ export const SERVER_KEYS: ReadonlySet<string> = new Set([
   "enabled",
   "exposure",
   "autoApprove",
+  "askInPlan",
   "timeouts",
   "type",
 ]);
@@ -73,6 +79,7 @@ export function checkServer(name: string, cfg: unknown): string[] {
   if (c.exposure !== undefined && c.exposure !== "deferred" && c.exposure !== "direct") out.push(`${name}: "exposure" is "deferred" or "direct"`);
   if (c.autoApprove !== undefined && !["none", "readOnly", "all"].includes(c.autoApprove as string))
     out.push(`${name}: "autoApprove" is "none", "readOnly" or "all"`);
+  if (c.askInPlan !== undefined && !strings(c.askInPlan)) out.push(`${name}: "askInPlan" must be a list of tool names`);
   if (c.timeouts !== undefined) {
     const t = c.timeouts as Record<string, unknown>;
     if (

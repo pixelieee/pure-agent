@@ -46,7 +46,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
   let stopping = false;
   ctx.askUser = () => (inputClosed ? { dismissed: true, reason: CLOSED } : "client");
   ctx.approve = (call, tool, _signal, opts) => {
-    const decision = approvals.gate(tool.permission, call, opts?.ask, opts?.from);
+    const decision = approvals.gate(tool.permission, call, opts?.ask, opts?.from, opts?.asksInPlan);
     if (decision !== "ask" || !inputClosed) return decision;
     // Nobody can approve any more: deny, and end the run instead of letting the model retry.
     ctx.current?.send({ type: "interrupt" });
@@ -58,9 +58,10 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     event: (env: Parameters<typeof json.event>[0]) => {
       const e = env.event;
       if (e.type === "approval_request") {
-        const always = approvals.always(e);
+        const shown = approvals.shown(e);
+        const always = approvals.always(shown);
         // One that is refused because its id is taken is not shown: the client's answer is for the other.
-        if (!approvals.waits(e.id)) emit({ ...env, event: { ...e, always: always?.text } }); // in place of what a worker says of its own
+        if (!approvals.waits(e.id)) emit({ ...env, event: { ...shown, always: always?.text } }); // in place of what a worker says of its own
         approvals.ask(e);
         return;
       }
