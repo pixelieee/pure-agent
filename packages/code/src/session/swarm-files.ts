@@ -2,7 +2,7 @@
 // and what the swarm knows of it (`w-<name>.json`), so that a later session can show the workers and go on with them.
 import fs from "node:fs";
 import path from "node:path";
-import type { LogEvent, Usage } from "@pure-agent/core";
+import { type LogEvent, ToolError, type Usage } from "@pure-agent/core";
 import { safe } from "../common/terminal-text.js";
 import { readLog } from "./saved-log.js";
 import { finished, type PastWorkers, taskCount } from "./swarm-earlier.js";
@@ -79,12 +79,22 @@ export class WorkerFiles {
     return file;
   }
 
+  /** Throws when the folder or one of the worker's files is a link: pure writes only to a folder and files of its own. */
+  check(name: string): void {
+    for (const at of [this.dir, ...(["jsonl", "json", "prompt.md"] as const).map((ext) => this.file(name, ext))])
+      if (fs.lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink())
+        throw new ToolError(
+          `${at} is a link. A swarm's workers are kept in a folder and files of their own: remove the link, or use another session.`,
+        );
+  }
+
   make(): void {
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
   }
 
   save({ name, role, roleFile, title, state, began, ended, tasks, reported, turns, usage }: Saved): void {
     try {
+      this.check(name);
       const saved: Saved = { name, role, roleFile, title, state, began, ended, tasks, reported, turns, usage };
       fs.writeFileSync(this.file(name, "json"), `${JSON.stringify(saved)}\n`, { mode: 0o600 });
     } catch {
