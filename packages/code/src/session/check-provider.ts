@@ -87,10 +87,14 @@ export async function checkProvider(
   if (name !== "anthropic" && !hasKey(name, ctx.env, ctx.providers)) return { result: "no_key" };
   if (name === "openai-compatible" && !ctx.env.OPENAI_BASE_URL) return { result: "wrong_address", message: `${name}: OPENAI_BASE_URL is not set` };
   const address = addressOf(name, ctx);
-  if (address && URL.canParse(address) && apiOf(name, ctx.providers) === "anthropic") {
-    const { username, password } = new URL(address);
+  if (address) {
+    const url = URL.canParse(address) ? new URL(address) : undefined;
+    // `localhost:9/v1` is a URL too, of the scheme `localhost`.
+    if (!url || !/^https?:$/.test(url.protocol))
+      return { result: "wrong_address", message: `${name}: its address must start with http:// or https://` };
     // The requests of this API's client can't have them, and its error does not say so.
-    if (username || password) return { result: "wrong_address", message: `${name}: its address can't have a user name or a password` };
+    if (apiOf(name, ctx.providers) === "anthropic" && (url.username || url.password))
+      return { result: "wrong_address", message: `${name}: its address can't have a user name or a password` };
   }
   try {
     const models = await modelsOf(name, ctx, signal);

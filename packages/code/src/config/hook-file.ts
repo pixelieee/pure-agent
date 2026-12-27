@@ -60,7 +60,8 @@ export function removeHook(home: string, id: string): void {
 /**
  * Add a hook of the user's: `event`, `matcher` and the fields of an entry. With `id` it takes the place of that one, whole;
  * fields that pure does not know stay, and so does that it is off, unless `enabled` is given. Throws a message for the user
- * when the hook could not be used, when there is the same one already, or as enableHook does; nothing is saved then.
+ * when the hook could not be used, when there is the same one already, or as enableHook does; nothing is saved then. Of two
+ * equal hooks it changes one: the first that is on.
  */
 export function saveHook(home: string, hook: Json, id?: string): void {
   const { event, matcher, ...given } = hook;
@@ -77,9 +78,11 @@ export function saveHook(home: string, hook: Json, id?: string): void {
     let hooks = was;
     let done = false;
     let placed = false;
-    if (id !== undefined)
+    let anyOn = false;
+    if (id !== undefined) {
+      replaced(was, id, (old) => ((anyOn ||= old.enabled !== false), [old]));
       hooks = replaceIn(home, was, id, (old, oldEvent, oldMatcher) => {
-        if (done) return [old]; // the same hook once more: only one of them is changed
+        if (done || (anyOn && old.enabled === false)) return [old]; // the same hook once more: only one of them is changed
         done = true;
         const kept = Object.entries(old).filter(([name]) => name !== "type" && !FIELDS.includes(name));
         entry = { ...entry, ...Object.fromEntries(kept), ...(old.enabled === false && given.enabled === undefined ? { enabled: false } : {}) };
@@ -87,6 +90,7 @@ export function saveHook(home: string, hook: Json, id?: string): void {
         placed = true;
         return [entry];
       });
+    }
     if (placed) return hooks;
     const groups = hooks[event as string] ?? [];
     if (!Array.isArray(groups))

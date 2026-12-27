@@ -44,7 +44,7 @@ await hub.close();
 | Output | Text over 20,000 characters is cut; with the `spill` option the whole text is saved and its path given. At most 4 images per result. An error result becomes an error for the model. |
 | Environment | A stdio server inherits this process's environment minus names that look like secrets (`*TOKEN*`, `*SECRET*`, `*API_KEY*`, ...), plus its own `env` (names without `=`). A project server (`scopes`) may not set execution-altering variables such as `NODE_OPTIONS`, `LD_PRELOAD` or `PATH`. |
 | Changes | `notifications/tools/list_changed` refreshes a server's list (debounced 300 ms); the agent tells the model what was added or removed. |
-| Other declarations | `replace(servers, scopes?)` closes the servers that are gone, turned off or declared otherwise, starts the new ones, and leaves the rest connected. |
+| Other declarations | `replace(servers, about?)` (`about`: `scopes` and `secrets`, as in the options) closes the servers that are gone, turned off or declared otherwise, starts the new ones, and leaves the rest connected. |
 | Disconnects | A server that drops keeps its last tool list; the next call reconnects, backing off 1 s to 30 s, and after 5 failures in 30 s it stops trying for 30 s. A call that may have reached the server is never sent again. |
 | Direct tools | `exposure: "direct"` servers: `directTools()`, called once before the first request, returns their tools to declare in `AgentOptions.tools`. A direct server that connects later is served as deferred. |
 

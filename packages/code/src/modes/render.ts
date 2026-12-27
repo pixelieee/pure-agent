@@ -3,18 +3,22 @@ import { editsOf, outputText, type Envelope, type ToolCall } from "@pure-agent/c
 import { c, safe } from "../common/terminal-text.js";
 
 const oneLine = (s: string, max = 100) => {
-  const line = safe(s).replace(/\s+/g, " ").trim();
-  return line.length > max ? line.slice(0, max) + "…" : line;
+  // Cut first: the text can be a whole file, and this runs at each event.
+  const text = s.trimStart();
+  const head = text.slice(0, max * 20);
+  const line = safe(head).replace(/\s+/g, " ").trim();
+  return line.length > max || head.length < text.length ? line.slice(0, max) + "…" : line;
 };
 
-export function summarizeInput(input: unknown): string {
+/** A call's input in a line of at most `max` characters: its command, file or task. */
+export function summarizeInput(input: unknown, max = 120): string {
   if (!input || typeof input !== "object") return "";
   const o = input as Record<string, unknown>;
   // send and stop, to a swarm's worker; not any tool that has such a field among others.
   const swarm = typeof o.to === "string" && Object.keys(o).every((k) => k === "to" || k === "message") ? ["message", "to"] : [];
   const key = ["command", "path", "pattern", "task", ...swarm].find((k) => typeof o[k] === "string");
   const who = key === "task" ? o.name : key === "message" ? o.to : undefined;
-  return oneLine(key ? `${typeof who === "string" ? `${who}: ` : ""}${o[key]}` : JSON.stringify(o), 120);
+  return oneLine(key ? `${typeof who === "string" ? `${who}: ` : ""}${o[key]}` : JSON.stringify(o), max);
 }
 
 /**

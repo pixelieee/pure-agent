@@ -14,7 +14,7 @@ export interface WorkerMessage {
 /** How a worker's task ended. */
 export interface WorkerEnd {
   stop: ChildStop;
-  /** The text of its last message. */
+  /** The text of its last message that had any. */
   text: string;
   turns: number;
   usage: Usage;
@@ -90,6 +90,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
   let error: string | undefined;
   let stderr = "";
   let turns = 0;
+  let said = "";
   const spent = zero();
   let killer: NodeJS.Timeout | undefined;
   let stopping = false;
@@ -117,6 +118,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
       } else if (e.type === "model_response") {
         const u = e.message.usage;
         turns++;
+        said = e.message.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("") || said;
         spent.inputTokens += u.input_tokens;
         spent.outputTokens += u.output_tokens;
         spent.cacheReadTokens += u.cache_read_input_tokens ?? 0;
@@ -162,7 +164,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
       else
         resolve({
           stop: "error",
-          text: done?.text ?? "", // what it did is in the files, also when it could not save
+          text: done?.text ?? said, // what it did is in the files, also when it could not save
           turns: done?.turns ?? turns,
           usage: done?.usage ?? spent,
           error: error?.trim() || stderr.trim() || why,
@@ -187,4 +189,30 @@ export function startWorker(o: WorkerStart): WorkerProcess {
     approve: (id, allow, reason) => write({ type: "approve", id, allow, ...(reason ? { reason } : {}) }),
     stop,
   };
+}
+
+/** The hook events that belong to a tool call: the `id` of their records is the call's. */
+const CALL_HOOKS = new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure"]);
+
+/** An event of a worker with `prefix` before each id of a call, as core's CallIds does for a sub-agent's. */
+export function prefixCallIds(prefix: string, e: Envelope["event"]): Envelope["event"] {
+  switch (e.type) {
+    case "tool_call":
+    case "tool_output":
+    case "tool_result":
+    case "approval_request":
+    case "approval":
+    case "question_request":
+      return { ...e, id: prefix + e.id };
+    case "hook":
+      return CALL_HOOKS.has(e.event) ? { ...e, id: prefix + e.id } : e;
+    case "model_response": {
+      const content = e.message.content.map((b) => (b.type === "tool_use" ? { ...b, id: prefix + b.id } : b));
+      return { ...e, message: { ...e.message, content } };
+    }
+    case "done":
+      return e.denied ? { ...e, denied: e.denied.map((d) => ({ ...d, id: prefix + d.id })) } : e;
+    default:
+      return e;
+  }
 }
