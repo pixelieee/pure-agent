@@ -11,7 +11,9 @@ import {
   sameVariable,
   saveCredentials,
   type SetupProvider,
+  urlOf,
 } from "./credentials.js";
+import { jsonToChange } from "../common/change-file.js";
 import { tilde } from "./paths.js";
 import { isObject, readConfig, saveUserConfig, userConfigFile } from "./settings.js";
 
@@ -87,6 +89,22 @@ export function configureKey(provider: SetupProvider, key: string, save: boolean
 }
 
 const BUILTIN_KEY_ENVS = new Set<string>(Object.values(KEY_VARS));
+
+/**
+ * The saved variables that a new key of the provider `name` in `now` takes the place of: those in `was`, each with the
+ * address saved beside it, unless another provider uses it, also one in the settings file that this pure can't use.
+ */
+function replaced(home: string, name: string, now: string, was: (string | undefined)[], used: string[]): string[] {
+  const left = was.filter((key): key is string => !!key && !sameVariable(key, now));
+  if (!left.length) return [];
+  const { providers } = jsonToChange(userConfigFile(home));
+  const inFile = Object.entries(isObject(providers) ? providers : {}).flatMap(([k, p]) =>
+    k !== name && isObject(p) && typeof p.keyEnv === "string" ? [p.keyEnv] : [],
+  );
+  const others = [...BUILTIN_KEY_ENVS, ...used, ...inFile];
+  const gone = left.filter((key) => !others.some((other) => other.toUpperCase() === key.toUpperCase())).flatMap((key) => [key, urlOf(key)]);
+  return Object.keys(credentialsToChange(home)).filter((variable) => gone.some((key) => sameVariable(key, variable)));
+}
 
 /** The names for the variable of a provider's key, in the order they are tried: `numbered` from 2 up. */
 function keyEnvNames(name: string): { first: string; full: string; numbered: (n: number | string) => string } {
@@ -201,11 +219,9 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
   const toSave = spec && theirs && !typed.has(mark) ? { ...theirs, ...(spec.model ? { model: spec.model } : {}) } : spec;
   if (r.save) for (const name of own) if (typed.has(name) && env[name]) vars[name] ??= env[name];
   const changed = Object.keys(vars);
-  // A new key in another variable replaces the saved one all the same.
-  const left = [was?.keyEnv, theirs?.keyEnv].filter((k): k is string => !!k && !!toSave?.keyEnv && !sameVariable(k, toSave.keyEnv));
-  const others = [...BUILTIN_KEY_ENVS, ...used.map((k) => k.toUpperCase())];
-  const old =
-    !r.save || !left.length ? [] : Object.keys(credentialsToChange(home)).filter((v) => left.some((k) => sameVariable(k, v)) && !others.includes(v));
+  // A new key in another variable replaces the saved one all the same. Without a new key, that one is still needed.
+  const now = toSave?.keyEnv;
+  const old = r.save && now && vars[now] ? replaced(home, r.name, now, [was?.keyEnv, theirs?.keyEnv], used) : [];
   const gone = Object.fromEntries(old.map((variable) => [variable, undefined]));
   const kept: Env | undefined = !r.save ? {} : r.builtin ? (changed.length ? pair("openai", vars, { home, env }) : {}) : { ...vars, ...gone };
   // Saved first: when that fails, nothing has changed.

@@ -62,7 +62,11 @@ export function applyProviderSetup(
 export function leaveProvider(session: AgentSession, env: Env, name: string, anthropic: boolean): void {
   const { providers, providerName: current } = session;
   if (current !== name && !(name === "openai" && current === "openai-compatible")) return;
-  const usable = (p: string) => (p === "anthropic" ? anthropic : (isBuiltin(p) || Object.hasOwn(providers, p)) && hasKey(p, env, providers));
+  const usable = (p: string) => {
+    if (p === "anthropic") return anthropic;
+    if (p === "openai-compatible" && !env.OPENAI_BASE_URL) return false;
+    return (isBuiltin(p) || Object.hasOwn(providers, p)) && hasKey(p, env, providers);
+  };
   const next = () => {
     try {
       const config = loadConfig(pureHome(), session.agent.executor.cwd);
@@ -71,8 +75,7 @@ export function leaveProvider(session: AgentSession, env: Env, name: string, ant
       return undefined; // PURE_PROVIDER still names the one that is gone
     }
   };
-  // openai-compatible also needs an address, which may have gone with the key.
-  const start = usable(current) && (current !== "openai-compatible" || env.OPENAI_BASE_URL) ? { provider: current, model: session.model } : next();
+  const start = usable(current) ? { provider: current, model: session.model } : next();
   const to = start?.model && usable(start.provider) ? `${start.provider}/${start.model}` : `anthropic/${DEFAULT_MODEL}`;
   session.switchModel(to, true);
 }

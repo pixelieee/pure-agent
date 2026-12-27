@@ -3,17 +3,19 @@
 import { isBuiltin } from "@pure-agent/ai";
 import { jsonToChange } from "../common/change-file.js";
 import { mayBeKeyEnvOf, type ProviderContext } from "./configure-provider.js";
-import { credentialsToChange, KEY_VARS, sameVariable, saveCredentials, type SetupProvider } from "./credentials.js";
+import { credentialsToChange, KEY_VARS, sameVariable, saveCredentials, urlOf, type SetupProvider } from "./credentials.js";
 import { isObject, saveUserConfig, userConfigFile, type PureConfig } from "./settings.js";
 
-/** A variable of the provider that is still set, and why: the environment sets it, or another provider uses it. */
+/**
+ * A variable that is still set, and why: the environment sets it, another provider uses it, or it is saved under a name that
+ * pure gives to keys of this provider, but no provider uses it. Something else may, such as an MCP server.
+ */
 export interface Kept {
   name: string;
-  reason: "environment" | "shared";
+  reason: "environment" | "shared" | "unused";
 }
 
 const same = (a: string, b: string) => a.toUpperCase() === b.toUpperCase();
-const urlOf = (key: string) => key.replace(/API_KEY$/i, "BASE_URL");
 /** The variables of the built-in providers. */
 const BUILTIN = Object.values(KEY_VARS).flatMap((key) => [key, urlOf(key)]);
 
@@ -49,9 +51,12 @@ export function removeProvider(name: string, { home, shell, env, providers, type
   } else {
     const isShared = (key: string) => BUILTIN.some((variable) => same(key, variable)) || usersOf(key).length > 0;
     const saved = Object.keys(before);
-    // Also what an earlier pure left when the key moved to another variable: no entry names that any more.
-    const left = saved.filter((variable) => mayBeKeyEnvOf(name, variable) && !isShared(variable));
-    for (const key of new Set([...keysOf(name), ...left])) {
+    const keys = keysOf(name);
+    // An earlier pure may have left these when the key moved to another variable; only the user can tell.
+    for (const variable of saved)
+      if (mayBeKeyEnvOf(name, variable) && !isShared(variable) && !keys.some((key) => sameVariable(key, variable)))
+        kept.push({ name: variable, reason: "unused" });
+    for (const key of new Set(keys)) {
       if (!isShared(key)) {
         vars.push(key);
         // An address saved by hand beside the key: it is only ever used with that key.

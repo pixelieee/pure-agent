@@ -350,11 +350,14 @@ same `req`. The events of a task, and its failure, do not.
   `~/.pure/config.json`. When it was the default there, `provider` and `model` go too. It cannot be undone. The reply is
   `{"type":"provider_removed","name":"relay","kept":[],"state":{...}}`.
   - `kept` names what is still there: `{"name":"OPENAI_API_KEY","reason":"environment"}` for a variable that your environment
-    sets, which pure does not change, or `"shared"` for a key that another provider uses too. For `anthropic` it may also be
+    sets, which pure does not change, `"shared"` for a key that another provider uses too, or `"unused"` for a saved key that is
+    named like one of this provider's, such as `RELAY_2_API_KEY`, but that no provider uses: an earlier pure may have left it, or
+    something else of yours may need it. For `anthropic` it may also be
     `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS` or `ant profile`. With a key from the environment, `openai` and `anthropic`
     can still be used.
   - A request that is under way, such as a worker's or that of an `aside`, still ends with the old key. MCP servers that were
-    started with it, and other pure processes, keep it until they end.
+    started with it, and other pure processes, keep it until they end. `reconnect_mcp` starts a server with the old key again;
+    `reload_mcp` reads its file anew.
   - `state` is the `state` line, with the provider in use now. When the one that was in use is gone, that is the one the next
     pure would start with; when there is none either, `provider` and `model` are `null`, and `prompt` is an error until a `setup`.
   - A key of `openai` or `anthropic` that one of your own providers uses is not removed: the reply is an `error` that names

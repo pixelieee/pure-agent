@@ -98,7 +98,7 @@ describe("--rpc: removing a provider", () => {
     assert.deepEqual(read("config.json"), {});
   });
 
-  test("a new key that went to another variable: neither is left, nor one from before", async () => {
+  test("a new key that went to another variable: neither is left; a saved key that only looks like one stays and is named", async () => {
     for (const env of [{ X_BASE_URL: "https://elsewhere.example/v1" }, { X_API_KEY: "from-the-shell" }]) {
       const { c, read, remove } = await start({
         config: { providers: { x: own(), x_4: own({ keyEnv: "X_4_API_KEY" }) } },
@@ -107,10 +107,38 @@ describe("--rpc: removing a provider", () => {
       });
       await c.ask({ type: "setup", provider: "x", key: "new-secret-1", save: true });
       assert.deepEqual(read("credentials.json"), { X_2_API_KEY: "new-secret-1", X_3_API_KEY: "left", X_4_API_KEY: "of x_4" });
-      assert.deepEqual((await remove("x")).kept, []);
+      assert.deepEqual((await remove("x")).kept, [{ name: "X_3_API_KEY", reason: "unused" }]);
       await c.close();
-      assert.deepEqual(read("credentials.json"), { X_4_API_KEY: "of x_4" });
+      assert.deepEqual(read("credentials.json"), { X_3_API_KEY: "left", X_4_API_KEY: "of x_4" });
     }
+  });
+
+  test("a setup without a key takes none away, also when the settings file names another variable by now", async () => {
+    const credentials = { X_API_KEY: KEY, X_2_API_KEY: "second" };
+    const { c, home, read, configured } = await start({ config: { providers: { x: own() } }, credentials });
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ providers: { x: own({ keyEnv: "X_2_API_KEY" }) } })); // by another pure
+    const reply = await c.ask({ type: "setup", provider: "x", model: "m2", save: true });
+    assert.deepEqual([reply.type, reply.provider, reply.model], ["state", "x", "m2"]);
+    assert.equal((await configured()).x, true);
+    await c.close();
+    assert.deepEqual(read("credentials.json"), credentials);
+    assert.deepEqual(read("config.json").providers, { x: own({ keyEnv: "X_2_API_KEY", model: "m2" }) });
+  });
+
+  test("a new key in another variable: the address saved with the old one goes too, and a key that any entry names stays", async () => {
+    const setup = { type: "setup", provider: "x", key: "new-secret-1", save: true };
+    const credentials = { X_API_KEY: KEY, X_BASE_URL: URL_X };
+    const first = await start({ config: { providers: { x: own() } }, credentials });
+    await first.c.ask(setup);
+    assert.deepEqual(first.read("credentials.json"), { X_2_API_KEY: "new-secret-1" });
+    assert.deepEqual((await first.remove("x")).kept, []);
+    await first.c.close();
+    assert.deepEqual(first.read("credentials.json"), {});
+
+    const second = await start({ config: { providers: { x: own(), odd: { baseURL: 7, keyEnv: "X_API_KEY" } } }, credentials });
+    await second.c.ask(setup);
+    await second.c.close();
+    assert.deepEqual(second.read("credentials.json"), { ...credentials, X_2_API_KEY: "new-secret-1" });
   });
 
   test("a variable of openai is not taken as the key of another", async () => {
@@ -195,6 +223,16 @@ describe("--rpc: removing a provider", () => {
     assert.deepEqual(providers[0], { name: "openai", configured: true, baseURLSet: false }, "the typed address is gone");
     assert.equal((await configured()).anthropic, false);
     await c.close();
+  });
+
+  test("a next provider that has no address is not switched to", async () => {
+    const env = { OPENAI_API_KEY: "from-the-shell", OPENAI_BASE_URL: "", PURE_PROVIDER: "openai-compatible", PURE_MODEL: "m7" };
+    const { c, read, remove, inUse } = await start({ config: { providers: { x: own() } }, credentials: { X_API_KEY: KEY }, env });
+    await c.ask({ type: "setup", provider: "x", model: "m1", save: false });
+    const reply = await remove("x");
+    assert.deepEqual([reply.type, inUse(reply)], ["provider_removed", [null, null]], reply.message);
+    await c.close();
+    assert.deepEqual([read("config.json"), read("credentials.json")], [{}, {}]);
   });
 
   test("openai-compatible stays in use when the environment sets its key and its address", async () => {

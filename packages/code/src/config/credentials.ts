@@ -29,6 +29,9 @@ export const SAVED = /^[A-Z][A-Z0-9_]*_(API_KEY|BASE_URL)$/;
 /** Whether two names are one environment variable: on Windows case does not matter. */
 export const sameVariable = (a: string, b: string): boolean => (process.platform === "win32" ? a.toUpperCase() === b.toUpperCase() : a === b);
 
+/** The variable of the address that is saved with a key, and only ever used with it; the name as it is when it is no *_API_KEY. */
+export const urlOf = (key: string): string => key.replace(/API_KEY$/i, "BASE_URL");
+
 /** The text of the credentials file; undefined when there is none. */
 function textOf(file: string): string | undefined {
   try {
