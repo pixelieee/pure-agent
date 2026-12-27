@@ -12,14 +12,14 @@
 //     reconnect_mcp, agents, set_agent, save_agent, remove_agent, compact: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, {"type":"mcp_state",...} for the MCP servers,
-//   and {"type":"error","message"}.
+//   {"type":"not_saved","message"} and {"type":"error","message"}.
 import type { ContentBlock } from "@pure-agent/ai";
 import type { Content } from "@pure-agent/core";
 import { blocksOf } from "../common/blocks.js";
 import { providerProblem } from "../session/no-provider.js";
 import { emit, type ModeContext, needsSetup, noProvider } from "./context.js";
 import { readAhead, readLines } from "../common/json-lines.js";
-import { jsonOutput } from "./json.js";
+import { jsonOutput, reportNotSaved } from "./json.js";
 import { LateMessages } from "./late-messages.js";
 import { taskIn } from "./permission-mode.js";
 import { contentOf } from "./rpc-content.js";
@@ -84,6 +84,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     tools: session.agent.tools.map((t) => t.name),
   });
   reportMcp(ctx);
+  reportNotSaved(ctx);
   // The client is gone: stop the task and end the input, so the session is saved. Unhandled, the error would exit at once.
   process.stdout.on("error", () => {
     gone.abort();

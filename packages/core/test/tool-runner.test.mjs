@@ -30,7 +30,7 @@ function setup(calls, options = {}) {
 }
 
 describe("beforeTools", () => {
-  test("is awaited before the first tool starts, with every call decided and in the log", async () => {
+  test("is awaited before each tool that runs in turn, with every call decided and what came before in the log", async () => {
     const calls = [
       toolUse("a", "look", {}),
       toolUse("b", "change", {}),
@@ -40,16 +40,21 @@ describe("beforeTools", () => {
     ];
     const { agent, seen, beforeTools } = setup(calls, { canUseTool: async (call) => !call.input.no });
     await agent.run("go", { beforeTools });
+    const decided = "model_response,approval,tool_result,approval,approval,tool_result";
     assert.deepEqual(seen, [
-      "before look,change,later: model_response,approval,tool_result,approval,approval,tool_result",
+      `before look: ${decided}`,
       "ready",
       "look",
+      `before change: ${decided},tool_result`,
+      "ready",
       "change",
+      `before later: ${decided},tool_result,tool_result`,
+      "ready",
       "later",
     ]);
   });
 
-  test("is awaited for calls that run together too, and not when nothing will run", async () => {
+  test("is awaited once for calls that run together, and not when nothing will run", async () => {
     const reads = setup([toolUse("a", "look", {}), toolUse("b", "look", {})]);
     await reads.agent.run("go", { beforeTools: reads.beforeTools });
     assert.deepEqual(reads.seen, ["before look,look: model_response", "ready", "look", "look"]);
@@ -108,6 +113,21 @@ describe("beforeTools", () => {
       );
       assert.equal((await agent.run("again")).result, "done");
     }
+  });
+
+  test("when it throws between two calls, the one that ran keeps its result", async () => {
+    const { agent, seen } = setup([toolUse("a", "change", {}), toolUse("b", "change", {})]);
+    let times = 0;
+    const beforeTools = () => {
+      if (++times === 2) throw new Error("disk full");
+    };
+    await assert.rejects(agent.run("go", { beforeTools }), /disk full/);
+    assert.deepEqual(seen, ["change"]);
+    const results = agent.log.filter((e) => e.type === "tool_result").map((e) => [e.id, e.output.slice(0, 8)]);
+    assert.deepEqual(results, [
+      ["a", "ok"],
+      ["b", "Not run:"],
+    ]);
   });
 
   test("a replay calls it only for the calls that it makes itself", async () => {

@@ -33,6 +33,7 @@ import {
   type Tool,
   type Usage,
 } from "@pure-agent/core";
+import { inputTurn } from "../common/input-turn.js";
 import { replaceFile } from "../common/replace-file.js";
 import { strayPrefix, unusable } from "../config/providers.js";
 import type { ConfigNotes } from "../config/settings.js";
@@ -111,6 +112,10 @@ export class AgentSession {
   created = Date.now();
   /** Tells the user of a save that failed, or of a conversation that moved to a new session: on stderr, in the TUI as a note. */
   notify: (text: string) => void = (text) => void process.stderr.write(`pure: ${text}\n`);
+  /** Tells the user, once in a task, that it can't be saved as it goes on. By default as `notify`. */
+  notSaved: (text: string) => void = (text) => this.notify(text);
+  /** Resolves once the input that came in during a save has been handled. The TUI sets its own, as its keys take longer. */
+  inputRead: () => Promise<void> = inputTurn;
   private readonly swarmMode?: SwarmMode;
   private readonly worker: boolean;
   private readonly base: AgentSessionOptions["agent"];
@@ -282,8 +287,12 @@ export class AgentSession {
     const news = this.swarmMode?.notice(this.agent.log);
     if (news) this.agent.notice(news, "swarm");
     const { agent } = this;
-    const saver = stepSaver(agent, (log) => {
-      if (agent === this.agent && this.write(log, true)) this.nameSaved();
+    const saver = stepSaver(agent, {
+      write: (log) => {
+        if (agent === this.agent && this.write(log, true)) this.nameSaved();
+      },
+      failed: (err) => this.notSaved(`cannot save the conversation: ${(err as Error).message}. The task goes on, and pure tries again at each step.`),
+      inputRead: () => this.inputRead(),
     });
     const run = agent.stream(this.withSkill(content), { beforeTools: saver.beforeTools });
     this.busy++;

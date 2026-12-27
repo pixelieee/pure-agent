@@ -67,6 +67,13 @@ When a task fails (a network or API error), pure prints one line without an enve
 {"type":"error","message":"openai: the stream stalled (nothing for 60 s)","retryable":true,"code":75}
 ```
 
+When the conversation can't be saved while a task runs (two saves in a row have failed), pure prints one line without an envelope, once in a task. The task goes
+on, and each step tries again:
+
+```json
+{"type":"not_saved","message":"cannot save the conversation: ENOSPC: no space left on device, write. The task goes on, and pure tries again at each step."}
+```
+
 New event types and fields may be added. Ignore what you do not know.
 
 ## --json
@@ -602,7 +609,7 @@ same `req`. The events of a task, and its failure, do not.
 
 ### Output
 
-Lines that no request asked for are the envelopes, errors, and how the MCP servers are:
+Lines that no request asked for are the envelopes, errors, [`not_saved`](#events), and how the MCP servers are:
 
 ```json
 {"type":"mcp_state","name":"docs","state":"connecting","tools":[]}

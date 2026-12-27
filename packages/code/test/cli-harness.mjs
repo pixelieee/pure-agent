@@ -1,7 +1,6 @@
 // The CLI under test against a fake Messages API, shared by the cli*.test.mjs files (each its own process, so they
 // run side by side). Importing it starts the API before the file's tests and stops it after.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -9,13 +8,10 @@ import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before } from "node:test";
-
-// Children read settings from PURE_HOME: an empty one keeps the user's own config out of the tests.
-process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "pure-home-"));
+import { startPure } from "./start-pure.mjs";
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 export const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
-export const cli = path.join(root, "packages/code/dist/main.js");
 
 // A fake Messages API on localhost. `api.reply` decides each response from the request body; a promise
 // holds it back. `tool` is one call, `tools` several in one response.
@@ -76,19 +72,8 @@ after(() => server.close());
  * closed at once (a one-shot run reads piped stdin to its end), except for --rpc or when `input` is false.
  */
 export function start(args, extraEnv = {}, input) {
-  // Other providers' credentials are cleared, so the run can only go to the fake API.
-  const others = { OPENAI_API_KEY: "", OPENAI_BASE_URL: "", PURE_PROVIDER: "" };
-  const env = {
-    ...process.env,
-    ...others,
-    ANTHROPIC_API_KEY: "test-key",
-    ANTHROPIC_BASE_URL: baseURL,
-    NO_COLOR: "1",
-    PURE_MODEL: "",
-    ANTHROPIC_MODEL: "",
-    ...extraEnv,
-  };
-  const child = spawn(process.execPath, [cli, ...args], { windowsHide: true, env, stdio: ["pipe", "pipe", "pipe"] });
+  const env = { OPENAI_BASE_URL: "", ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL, ...extraEnv };
+  const child = startPure(args, { env });
   if (typeof input === "string") child.stdin.end(input);
   else if (input !== false && !args.includes("--rpc")) child.stdin.end();
   const lines = readline.createInterface({ input: child.stdout })[Symbol.asyncIterator]();

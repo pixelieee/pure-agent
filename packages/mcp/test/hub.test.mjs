@@ -326,6 +326,12 @@ describe("McpHub over stdio", () => {
     );
     await hub.start();
     assert.equal(hub.get("mcp__fx__env").permission, "read", "readOnlyHint with autoApprove: readOnly");
+    const all = hubOf({ fx: server({ autoApprove: "all" }) });
+    await all.start();
+    const may = (h, name) => [h.get(name).permission, h.get(name).mayChange];
+    assert.deepEqual(may(all, "mcp__fx__echo"), ["read", true], "runs without asking, and may change something");
+    assert.deepEqual(may(all, "mcp__fx__env"), ["read", undefined], "readOnlyHint");
+    assert.deepEqual(may(hub, "mcp__fx__env"), ["read", undefined]);
     const calls = [
       toolUse("1", "tool_call", { name: "mcp__fx__echo", arguments: { text: "hi" } }),
       toolUse("2", "tool_call", { name: "mcp__fx__fail" }),

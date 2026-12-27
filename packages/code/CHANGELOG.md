@@ -252,6 +252,11 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   not known. The step used to be left out, so the model did not know of it and made the call again.
 - A step with a call that may change something is saved before that call starts. The save and the call used to start at almost
   the same time, so on a slow disk a call that ran when pure was killed could be missing from the conversation.
+  That goes for every call that may change something, also one that needs no approval: a tool of an MCP server with
+  `autoApprove: "all"`, and a message to a swarm's worker.
+- An interrupt during a slow save keeps the approved call from starting. It was seen only once the call ran.
+- Saves that go on failing during a task are told, once in a task: as a note in the TUI, on stderr, or as a `not_saved` line in `--json`
+  and `--rpc`. Before, pure said nothing until the task had ended.
 - A save looks once more, right before it replaces the log, whether another `pure` saved the session meanwhile, and then
   goes on under a new id. Before, two saves at the same moment could cost the turns of one of them.
 - The effort sent is the one shown: after a switch to a model that does not take the current level, its nearest level was

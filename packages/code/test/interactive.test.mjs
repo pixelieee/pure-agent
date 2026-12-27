@@ -127,6 +127,7 @@ function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, session
       output.emit("resize");
       await new Promise((res) => setTimeout(res, 150)); // the size has to hold still for 100 ms
     },
+    press: (s) => input.emit("data", s),
     type: async (s) => (input.emit("data", s), await tick(), await tick()),
     screen: async () => {
       await new Promise((r) => setTimeout(r, 25)); // a frame is at most 16 ms away
@@ -503,6 +504,49 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /Expanded view/);
     await t.type("\x0f");
     assert.doesNotMatch(await t.screen(), /Expanded view/, "ctrl+o folds it back too");
+  });
+
+  test("esc pressed while a slow save is written keeps the approved call from starting", async () => {
+    let ran = false;
+    let turns = 0;
+    const message = (content, stop_reason) => ({
+      id: "m",
+      role: "assistant",
+      model: "m1",
+      content,
+      stop_reason,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+    const api = {
+      name: "fake",
+      sample: async () => (++turns === 1 ? message([{ type: "tool_use", id: "a", name: "change", input: {} }], "tool_use") : message([], "end_turn")),
+    };
+    const change = { name: "change", description: "", permission: "exec", inputSchema: { type: "object" }, run: async () => ((ran = true), "ok") };
+    const cwd = mkdtempSync(join(tmpdir(), "pure-esc-"));
+    const session = new AgentSession({
+      agent: { cwd, tools: [change] },
+      provider: "openai",
+      api,
+      providerWhy: "test",
+      model: "m1",
+      effort: "high",
+      compat: false,
+      env: {},
+      store: new SessionStore(mkdtempSync(join(tmpdir(), "pure-esc-")), cwd),
+    });
+    session.newSession();
+    let run;
+    const t = setup({ hostOver: { start: (content) => (run = session.stream(content)) } });
+    session.inputRead = () => t.ui.inputRead();
+    const save = session.store.save.bind(session.store);
+    session.store.save = (id, log, ...more) => {
+      // What is pressed while the save blocks is read in the round of the event loop after it.
+      if (log.at(-1).type === "model_response") setImmediate(() => t.press(ESC));
+      return save(id, log, ...more);
+    };
+    await t.type("go\r");
+    assert.equal((await run.result).stopReason, "interrupted");
+    assert.equal(ran, false);
   });
 
   test("esc then enter interrupts and sends; idle ctrl+enter just sends; alt+enter is not a key", async () => {
