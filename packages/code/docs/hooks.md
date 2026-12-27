@@ -4,7 +4,8 @@ Hooks run your commands at fixed points of a session. They can refuse a prompt o
 call's input, ask you before a call runs, keep a task going, or give the model context. They cannot approve
 anything: a hook only ever tightens what [permissions](permissions-and-security.md) allow.
 
-The format is Claude Code's, so most hooks written for it work as they are.
+The format is Claude Code's. A script written for it may need one change: the tools and the fields of `tool_input` have
+[pure's names](#input-and-answers), such as `path` for `file_path`.
 
 ## Where hooks come from
 
@@ -14,8 +15,8 @@ The format is Claude Code's, so most hooks written for it work as they are.
 | `.pure/config.json` in the project | Only after you approve it with `/hooks approve`, or with `--trust-hooks` for one run |
 | `.claude/settings.json` in the project | Never. `/hooks` lists them so you can copy the ones you want |
 
-An approval belongs to one hook in one project, and it is bound to a hash of the hook and of the files that its
-command names inside the repository. If the hook or one of those files changes, it waits for approval again. `/hooks`
+An approval belongs to one hook in one project, and it is bound to a hash of the hook, of the shell that it runs in, and of
+the files that its command names inside the repository. If one of these changes, it waits for approval again. `/hooks`
 lists the files. pure finds them in the text of the command, so later changes to anything else that the hook runs are not
 noticed: a script that a listed one starts, what `npm test` runs, a name that the shell completes (`*.sh`, `{a,b}.sh`), the
 scripts that `find` runs in a folder, a file outside the repository, also when a link in it leads there. A project's
@@ -44,10 +45,10 @@ Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pu
 
 | Field | Meaning |
 |---|---|
-| `matcher` | Which calls: a tool name, `a\|b`, or a regular expression matched against the whole name. Claude Code's names (`Bash`, `Read`, `Edit`, `MultiEdit`, `Write`, `Glob`, `Grep`, `LS`) are read as pure's (`shell`, `read`, `edit`, `write`, `glob`, `grep`, `ls`) when the matcher is a name or a list; a regular expression is used as written. For `SessionStart` it matches `startup`, `resume` or `compact` (after a compaction); for `PreCompact` and `PostCompact`, `manual` or `auto`; for `SessionEnd`, the reason |
+| `matcher` | Which calls: a tool name, `a\|b`, or a regular expression matched against the whole name. Claude Code's names (`Bash`, `Read`, `Edit`, `MultiEdit`, `Write`, `Glob`, `Grep`, `LS`) are read as pure's (`shell`, `read`, `edit`, `write`, `glob`, `grep`, `ls`) when the matcher is a name or a list; a regular expression is used as written, and one that names Claude Code's tool without pure's is reported at the start (not one with `(?!`, which leaves tools out). For `SessionStart` it matches `startup`, `resume` or `compact` (after a compaction); for `PreCompact` and `PostCompact`, `manual` or `auto`; for `SessionEnd`, the reason |
 | `type` | `command`. Other types are reported and skipped |
-| `command` | A string runs in a shell (`sh`, or PowerShell on Windows); a list runs the program directly: a path, or a name on PATH |
-| `shell` | `sh`, `bash`, `powershell` or `cmd`, for a string command |
+| `command` | A string runs in a shell: `sh`, on Windows the bash that the [`shell` tool](windows-and-terminals.md#shell-commands) finds, and PowerShell where there is none. A list runs the program directly: a path, or a name on PATH |
+| `shell` | `sh`, `bash`, `powershell` or `cmd`, for a string command. On Windows `sh` and `bash` are the same bash, and the hook fails where there is none. The `shell` setting has no part in this. See [below](#on-windows) |
 | `timeout` | Seconds, 1 to 600. Default 60 |
 | `onFailure` | `continue` (default) ignores a hook that fails; `block` treats a failure as a refusal |
 | `name` | Shown when the hook fails or refuses |
@@ -55,6 +56,47 @@ Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pu
 
 Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` set to it. Programs are looked up on
 PATH only, also by `cmd` and in npm scripts on Windows: write `./tool` (`.\tool` in `cmd`) for one in the project directory.
+
+### On Windows
+
+A string command without `shell` runs in Git Bash where there is one; `/hooks` shows the shell. A command written for
+PowerShell needs `"shell": "powershell"`, and one written for cmd `"shell": "cmd"`, or these changes:
+
+| Written for PowerShell or cmd | In bash |
+|---|---|
+| `node C:\hooks\guard.js`, `node hooks\guard.js` | Quotes or `/`: `node "C:\hooks\guard.js"`, `node hooks/guard.js` |
+| `node $env:CLAUDE_PROJECT_DIR/guard.js` | `node "$CLAUDE_PROJECT_DIR/guard.js"` |
+| `$input \| node guard.js` | `node guard.js`: a program reads the hook's input by itself |
+| `cmd /c "hooks\guard.bat"` | `cmd //c "hooks\guard.bat"`: Git Bash makes a path of `/c`, as of such a switch of any program for Windows |
+| `& "C:\hooks\guard.ps1"` | `powershell -File "C:\hooks\guard.ps1"` |
+| `$out = node guard.js; exit $LASTEXITCODE` | `out=$(node guard.js); exit $?` |
+| `Get-Content rules.json \| node guard.js`, also with `gc`, `type` or `cat -Raw` | `cat rules.json \| node guard.js` |
+| `'some text' \| node guard.js` | `echo 'some text' \| node guard.js` |
+| `node guard.js *.env` | `node guard.js "*.env"`: bash puts the names of the files there |
+
+In such a command, one without `shell`, two things fail the hook that bash alone would pass over, so that a command for PowerShell
+does not pass as an empty one. The message has the name:
+
+- A variable without a value (`set -u`), also when only a part of a pipe or a `$(...)` ended there. Write `${NAME:-}` for one that
+  may be empty, such as `[ -n "${CI:-}" ]`. `$USER` is one on Windows: use `$USERNAME`.
+- A command that bash does not find by its name, also when the hook ends with 0. A command with `||` anywhere, as in
+  `jq . x.json || true`, and one that is called by a path fail only by the exit code.
+
+What the hook refused before that holds; a question, a changed input or `continue: false` does only when it ended with 0. A hook that writes more than
+1 MB to stderr fails too, as what bash said is not kept then. `"shell": "bash"` goes on in all these cases: a hook
+that names its shell runs without this and without the check at the start. Files that the command sources (`. ./lib.sh`) are held
+to the first too; scripts and programs that it starts are not. A failure that ends only a part of a pipe or a `$(...)` is not seen
+inside a sourced file, or when the command throws the error output of that part away (`2>/dev/null`).
+
+With `"shell": "powershell"` a program's exit code 2 becomes 1 and refuses nothing. End the command with `; exit $LASTEXITCODE`:
+`node hooks\guard.js; exit $LASTEXITCODE`.
+
+A command with one of the first four, with a command of PowerShell by its full name, with one of its usual parameters behind a name
+that bash has too (`cat -Raw`, `ls -Recurse`, `sort -Unique`), or with `type FILE |` is reported at the start and fails instead
+of running, also inside `$(...)`; one that bash cannot read, or that misses something, fails when it is run. This finds the usual
+forms, not every one: a hook that was written for PowerShell should name it.
+None of them refuses anything by that, unless `onFailure` is `block`. Commands in quotes for another shell, as in `sh -c '...'`
+and `eval '...'`, are not checked at the start: use `/` in their paths.
 
 ## Events
 

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { defaultHookShell } from "@pure-agent/core";
 import { enableHook, removeHook, saveHook } from "../dist/config/hook-file.js";
 import { loadHooks, ownId } from "../dist/config/hooks.js";
 
@@ -58,6 +59,15 @@ describe("the user's hooks in config.json", () => {
     const other = home({ hooks: { Stop: [{ hooks: [entry("a", { enabled: false }), entry("a")] }] } });
     saveHook(other.dir, { event: "Stop", command: "b" }, other.ids()[0]);
     assert.deepEqual(other.read().hooks.Stop[0].hooks, [entry("a", { enabled: false }), entry("b")], "the one that is on");
+  });
+
+  test("on Windows one that would fail in the shell it runs in is refused", { skip: defaultHookShell() !== "bash" }, () => {
+    const h = home({});
+    const hook = { event: "Stop", command: "cmd /c check.bat" };
+    assert.throws(() => saveHook(h.dir, hook), /^Error: not saved: .*write cmd \/\/c, or add "shell": "cmd"$/);
+    assert.deepEqual(h.read(), {});
+    saveHook(h.dir, { ...hook, shell: "cmd" });
+    assert.equal(h.ids().length, 1);
   });
 
   test("a change goes by the file as another client leaves it meanwhile: whether the hook is on, and its other fields", (t) => {

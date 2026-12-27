@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { defaultHookShell } from "@pure-agent/core";
 import { api, client, root, tmp } from "./cli-harness.mjs";
 
 const write = (file, text) => (fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, text), file);
@@ -192,8 +193,16 @@ describe("--rpc hooks", () => {
       return c.seen.slice(from).some((l) => l.event?.type === "hook" && l.event.event === "UserPromptSubmit");
     };
 
+    const shell = defaultHookShell(); // on Windows: the one of a string command that names none
     const [{ id: ownId, ...own }, theirs] = await list();
-    assert.deepEqual(own, { source: "user", file: mine, event: "Stop", command: "exit 0", status: "runs" });
+    assert.deepEqual(own, {
+      source: "user",
+      file: mine,
+      event: "Stop",
+      command: "exit 0",
+      ...(shell ? { defaultShell: shell } : {}),
+      status: "runs",
+    });
     assert.match((await approve(ownId)).message, /^not approved: /, "nothing to approve");
     const { id } = theirs;
     assert.match(id, /^[0-9a-f]{64}$/);

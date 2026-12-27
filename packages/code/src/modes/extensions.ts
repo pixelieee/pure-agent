@@ -1,5 +1,6 @@
 // What a conversation is given besides its tools, as the slash commands and --rpc both change it.
 import path from "node:path";
+import { defaultHookShell } from "@pure-agent/core";
 import { type McpState, serverEnv, toolPrefix } from "@pure-agent/mcp";
 import type { HookDef } from "../config/hooks.js";
 import { hubServers, type McpDef, type McpStatus } from "../config/mcp.js";
@@ -15,11 +16,15 @@ export function reloadSkills({ skills, session }: Pick<ModeContext, "session" | 
   session.setSkills(enabledSkills(skills));
 }
 
-/** A hook, to show it: a project's with the `scripts` that an approval covers, and without an `id` when it names too much to check. */
+/**
+ * A hook, to show it: a project's with the `scripts` that an approval covers, and without an `id` when it names too much to
+ * check; on Windows with the `defaultShell` of a command that names no shell.
+ */
 export function hookRow({ hooks, session }: Pick<ModeContext, "hooks" | "session">, def: HookDef) {
   const id = hooks.id(def);
   const scripts = id && def.source === "project" && hooks.covers(def).map((file) => path.resolve(session.agent.executor.cwd, file));
-  return { ...def, ...(id ? { id } : {}), ...(scripts ? { scripts } : {}), status: hooks.status(def) };
+  const defaultShell = def.source !== "claude" && typeof def.command === "string" && !def.shell ? defaultHookShell() : undefined;
+  return { ...def, ...(defaultShell ? { defaultShell } : {}), ...(id ? { id } : {}), ...(scripts ? { scripts } : {}), status: hooks.status(def) };
 }
 
 /** Where an address leads: written, a host may look like another one (`https://good.example@evil.example`, or its letters). */

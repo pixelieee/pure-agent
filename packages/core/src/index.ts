@@ -23,6 +23,7 @@ export {
   type DeferredEntry,
   type DeferredTools,
 } from "./deferred.js";
+export { defaultHookShell, hookProblem } from "./hook-shell.js";
 export { HOOK_EVENTS, HOOK_LIMITS, type Hook, type HookEvent, type HookInput, type HookRecord, type HookResult } from "./hooks.js";
 export { findShell, type Shell } from "./find-shell.js";
 export { LocalExecutor, type LocalExecutorOptions } from "./local.js";
