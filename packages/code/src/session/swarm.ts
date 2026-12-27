@@ -14,9 +14,8 @@ import {
   type ToolContext,
   type Usage,
 } from "@pure-agent/core";
-import { quoted } from "../common/quoted.js";
 import { sameAgent, type AgentDef } from "./agents.js";
-import { cantGoOn, workerReport } from "./swarm-report.js";
+import { ChangedFiles, cantGoOn, failedWith, workerReport } from "./swarm-report.js";
 import { CHILD_ROOT, startWorker, type WorkerEnd, type WorkerMessage, type WorkerProcess, type WorkerStart } from "./worker.js";
 
 export const SWARM_DEFAULTS = { workers: 4 } as const;
@@ -51,6 +50,8 @@ export const asksEachTime = (tool: string, from?: string): string | undefined =>
 export interface SwarmOptions {
   /** Where the workers' logs are kept; made when the first worker starts. */
   dir: string;
+  /** The directory that the workers work in. Default: this process's. */
+  cwd?: string;
   /** What a new worker can be, as the lead was told; the first is the default. Asked at each start. */
   offered(): readonly AgentDef[];
   /** The roles as they are now: a worker starts each of its tasks with its own role as it is then. */
@@ -92,6 +93,7 @@ interface Worker extends WorkerInfo {
   now: { turns: number; usage: Usage };
   /** What the user wrote to it during this task: the lead learns of it with the report. */
   told: string[];
+  changed: ChangedFiles;
   /** Approval requests that wait for the user. */
   asked: Set<string>;
   /** It was told to stop; it reports once its process has exited. */
@@ -227,6 +229,7 @@ export class Swarm implements Background {
       prefix: "",
       now: { turns: 0, usage: zero() },
       told: [],
+      changed: new ChangedFiles(this.o.cwd),
       asked: new Set(),
     };
     this.workers.set(name, w);
@@ -360,6 +363,7 @@ export class Swarm implements Background {
     w.doing = undefined;
     w.tasks++;
     w.now = { turns: 0, usage: zero() };
+    w.changed = new ChangedFiles(this.o.cwd);
     this.save(w);
     this.emit(w, { type: "subagent_start", path: `${this.lead?.agent}/${w.name}`, depth: 1, role: w.role });
     void process.ended.then((end) => this.ended(w, end));
@@ -368,6 +372,7 @@ export class Swarm implements Background {
   private event(w: Worker, env: Envelope): void {
     const e = prefixCallIds(w.prefix, env.event);
     if (e.type === "tool_call") w.doing = e.name;
+    w.changed.see(e);
     if (e.type === "model_response") {
       const u = e.message.usage;
       if (env.agent === CHILD_ROOT) w.now.turns++;
@@ -435,7 +440,7 @@ export class Swarm implements Background {
           ? "was stopped by the user"
           : "was stopped"
       : end.stop === "error"
-        ? `failed: ${quoted(end.error ?? "")}`
+        ? failedWith(end.error ?? "")
         : end.stop === "end_turn"
           ? "finished"
           : `stopped before it finished (${end.stop})`;
@@ -445,7 +450,7 @@ export class Swarm implements Background {
     // What the user wrote and it goes on with stays in `told`, for the report of that task.
     const later = goOn ? end.unread.filter((m) => m.byUser).length : 0;
     this.reports.push({
-      text: workerReport(w.name, head, end, w.told.splice(0, w.told.length - later), goOn),
+      text: workerReport(w.name, head, end, w.changed, w.told.splice(0, w.told.length - later), goOn),
       child: {
         path: `${this.lead?.agent}/${w.name}`,
         usage: end.usage,
@@ -504,6 +509,7 @@ export class Swarm implements Background {
           prefix: "",
           now: { turns: 0, usage: zero() },
           told: [],
+          changed: new ChangedFiles(this.o.cwd),
           asked: new Set(),
         });
       } catch {

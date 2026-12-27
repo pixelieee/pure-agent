@@ -14,7 +14,7 @@ export interface WorkerMessage {
 /** How a worker's task ended. */
 export interface WorkerEnd {
   stop: ChildStop;
-  /** The text of its last message. */
+  /** The text of its last message that had any. */
   text: string;
   turns: number;
   usage: Usage;
@@ -90,6 +90,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
   let error: string | undefined;
   let stderr = "";
   let turns = 0;
+  let said = "";
   const spent = zero();
   let killer: NodeJS.Timeout | undefined;
   let stopping = false;
@@ -117,6 +118,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
       } else if (e.type === "model_response") {
         const u = e.message.usage;
         turns++;
+        said = e.message.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("") || said;
         spent.inputTokens += u.input_tokens;
         spent.outputTokens += u.output_tokens;
         spent.cacheReadTokens += u.cache_read_input_tokens ?? 0;
@@ -162,7 +164,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
       else
         resolve({
           stop: "error",
-          text: done?.text ?? "", // what it did is in the files, also when it could not save
+          text: done?.text ?? said, // what it did is in the files, also when it could not save
           turns: done?.turns ?? turns,
           usage: done?.usage ?? spent,
           error: error?.trim() || stderr.trim() || why,

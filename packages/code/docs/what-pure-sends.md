@@ -348,7 +348,9 @@ instruction files. When a worker's task ends, the lead gets a `swarm` notice: `W
 Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`,
 `<report` or `<user-message` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
 `was stopped by the user` (`stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`;
-a last message that came before an error is there as well.
+a last message that came before an error is there as well, and the files that its `write` and `edit` calls had changed:
+`With write and edit it had changed "a.ts", "b.ts"; still running then: a write of "c.ts"; a command may have changed
+others.` File names and errors are strings in quotes, of at most 200 and 2,000 characters; at most 50 files are named.
 `It did not read your last message.` is added when so, or `the user's last message to it` for one from `steer_worker`.
 What the user wrote to the worker (`steer_worker`) stands before its last message, after `While it worked, the user told it (for
 the task as a whole, this counts as said to you):`, inside `<user-message>`.

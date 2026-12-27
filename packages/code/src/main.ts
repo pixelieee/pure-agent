@@ -342,6 +342,7 @@ let session: AgentSession;
 const makeSwarm = (dir: string): { swarm: Swarm; tools: Tool[] } => {
   const swarm = new Swarm({
     dir,
+    cwd: projectDir,
     offered: () => rolesOf(agents.offered),
     roles: () => rolesOf(agents.list),
     ...config.swarm,
