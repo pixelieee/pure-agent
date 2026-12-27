@@ -1,6 +1,10 @@
 // Matching a path against a glob. A glob becomes a small state machine that is in all its possible states at once, so the
 // time grows with the length of the glob times that of the path. A regular expression with many stars tries one way after
 // the other, which can take longer than anyone waits.
+import { ToolError } from "../types.js";
+
+/** The longest glob that is taken, in characters: a file name takes longer the longer the glob is. */
+const MAX_GLOB = 2_000;
 
 /** What a move takes: one character, any but a slash, or any. */
 type Takes = { char: string } | "inName" | "any";
@@ -89,7 +93,7 @@ function one(glob: string, ignoreCase: boolean): (path: string) => boolean {
     for (let p = found.pop(); p !== undefined; p = found.pop()) {
       if (into.has(p)) continue;
       into.add(p);
-      found.push(...places[p]!.free);
+      for (const next of places[p]!.free) found.push(next);
     }
   };
   return (path) => {
@@ -125,9 +129,13 @@ function listed(glob: string): string[] {
 /**
  * A function that tells whether a path (relative, with forward slashes) matches the glob, or one of a list of globs. A comma
  * outside braces may be part of a name (`a,b.txt`) or separate the globs of a list (`*.ts,*.js`): both are tried. A glob
- * without "/" matches the file name at any depth.
+ * without "/" matches the file name at any depth. Throws a ToolError for a glob over MAX_GLOB.
  */
 export function globMatcher(glob: string, ignoreCase = false): (relative: string) => boolean {
+  if (glob.length > MAX_GLOB)
+    throw new ToolError(
+      `The glob has ${glob.length.toLocaleString("en-US")} characters, and at most ${MAX_GLOB.toLocaleString("en-US")} are taken. Use a wider one, or several calls.`,
+    );
   const globs = [glob, ...listed(glob)].map((g) => ({ deep: g.includes("/"), matches: one(g, ignoreCase) }));
   return (relative) => {
     const name = relative.slice(relative.lastIndexOf("/") + 1);
