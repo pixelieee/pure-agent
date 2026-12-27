@@ -34,27 +34,26 @@ export interface HttpOptions {
   connectTimeoutMs?: number;
 }
 
+/** The host that requests go to, undefined for a base URL that is none. */
+export function hostOf(opts: HttpOptions): string | undefined {
+  try {
+    return new URL(opts.baseURL).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
 /** OpenAI's own API: during a long reasoning step its longest pause between events was measured at 5 s. */
 const OPENAI_HOST = "api.openai.com";
 
 /** The prompt_cache_key for a request, on OpenAI's own API, where it is known to be accepted (64 characters at most). */
 export function promptCacheKey(opts: HttpOptions, key: string | undefined): { prompt_cache_key?: string } {
-  if (!key) return {};
-  try {
-    return new URL(opts.baseURL).hostname === OPENAI_HOST ? { prompt_cache_key: key.slice(0, 64) } : {};
-  } catch {
-    return {};
-  }
+  return key && hostOf(opts) === OPENAI_HOST ? { prompt_cache_key: key.slice(0, 64) } : {};
 }
 
 /** How long a request may get nothing back (see HttpOptions.idleTimeoutMs). */
 export function idleTimeout(opts: HttpOptions): number {
-  if (opts.idleTimeoutMs !== undefined) return opts.idleTimeoutMs;
-  try {
-    return new URL(opts.baseURL).hostname === OPENAI_HOST ? 60_000 : 120_000;
-  } catch {
-    return 120_000;
-  }
+  return opts.idleTimeoutMs ?? (hostOf(opts) === OPENAI_HOST ? 60_000 : 120_000);
 }
 
 const PROXY_VARS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
@@ -325,15 +324,16 @@ export function streamError(opts: HttpOptions, res: Response, error: { message?:
   return endpointError(opts, message || "the stream reported an error", { code: code ?? type, retryable: transient ? before : undefined, model });
 }
 
-/** The error message and code in a JSON error body ({error: {message, code}} and variants), else the text. */
+/** The error message and code in a JSON error body ({error: {message, code}} and variants, Gemini's in an array), else the text. */
 async function errorOf(opts: HttpOptions, res: Response, signal: AbortSignal, model?: string): Promise<ProviderError> {
   const text = (await readErrorText(res, idleTimeout(opts), signal)).trim();
   let message = text || res.statusText || "request failed";
   let max: number | undefined = 500;
   let code: string | undefined;
   try {
-    const j = JSON.parse(text);
-    const e = j.error ?? j;
+    const body = JSON.parse(text);
+    const j = Array.isArray(body) ? body[0] : body;
+    const e = j?.error ?? j;
     const own = typeof e === "string" ? e : e?.message;
     if (typeof own === "string") [message, max] = [own, undefined];
     if (typeof e?.code === "string") code = e.code;

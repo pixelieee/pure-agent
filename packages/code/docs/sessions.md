@@ -128,7 +128,7 @@ standard tools.
 | `type` | Fields | Meaning |
 |---|---|---|
 | `user` | `content`, `steer?` | A prompt, or a steer (`steer: true`) delivered while a task ran. `content` is a string or an array of content blocks |
-| `model_response` | `message`, `provider?`, `time?` | One model turn, in the Anthropic Messages format, whichever provider produced it: `content` blocks of type `text`, `thinking` or `tool_use`, plus `model`, `stop_reason` and `usage`. `provider` is the one that answered, and `time` when, in milliseconds since the epoch. Logs from before pure kept them lack both |
+| `model_response` | `message`, `provider?`, `time?` | One model turn, in the Anthropic Messages format, whichever provider produced it: `content` blocks of type `text`, `thinking` or `tool_use`, plus `model`, `stop_reason` and `usage`. A `tool_use` block may have a `signature`: what the provider wants back with the call. `provider` is the one that answered, and `time` when, in milliseconds since the epoch. Logs from before pure kept them lack both |
 | `partial_response` | `text` | An answer that an interrupt or the time limit cut off, as far as it had come, in place of `model_response`. The tokens it took are not known |
 | `tool_result` | `id`, `name`, `output`, `isError` | What a tool returned to the model |
 | `approval` | `id`, `allow`, `reason?` | The answer to an approval request |
