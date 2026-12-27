@@ -21,7 +21,11 @@ function pathIn(file: string, prefix = ""): string | undefined {
   const stat = fs.statSync(file, { throwIfNoEntry: false });
   if (!stat?.isFile() || stat.size > MAX_BYTES) return undefined;
   const text = readText(file).trim();
-  const target = text.startsWith(prefix) ? text.slice(prefix.length).trim() : "";
+  return text.startsWith(prefix) ? named(file, text.slice(prefix.length).trim()) : undefined;
+}
+
+/** What `target`, written in `file`, names; undefined for nothing. */
+function named(file: string, target: string): string | undefined {
   if (!target) return undefined;
   const at = path.resolve(path.dirname(file), target);
   // A folder that somebody sent must not make Windows sign in to a computer of its choosing.
@@ -38,7 +42,23 @@ function mainOf(root: string): string | undefined {
   const back = pathIn(path.join(own, "gitdir"));
   if (!back || real(back) !== real(link)) return undefined;
   const git = path.dirname(path.dirname(own));
-  return path.basename(git) === ".git" ? path.dirname(git) : git; // a bare repository is its own folder
+  if (path.basename(git) === ".git") return path.dirname(git);
+  return workFolder(git) ?? git; // a bare repository is its own folder
+}
+
+/** The folder that a submodule is checked out in, by the settings in its git folder; undefined when `git` is not a submodule's. */
+function workFolder(git: string): string | undefined {
+  const config = path.join(git, "config");
+  const stat = fs.statSync(config, { throwIfNoEntry: false });
+  if (!stat?.isFile() || stat.size > MAX_BYTES) return undefined;
+  // Line by line: one pattern for all of it could take hours on a file that was made for that.
+  const lines = readText(config)
+    .split("\n")
+    .map((line) => ({ name: line.split("=", 1)[0]!.trim().toLowerCase(), value: line.slice(line.indexOf("=") + 1).trim() }));
+  const value = lines.find(({ name }) => name === "worktree")?.value ?? "";
+  const at = named(config, value.replace(/^"([^"]*)"$/, "$1"));
+  const back = at && pathIn(path.join(at, ".git"), "gitdir:");
+  return back && real(back) === real(git) ? at : undefined;
 }
 
 /**

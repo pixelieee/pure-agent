@@ -234,9 +234,7 @@ export function renderInstructions(ins: Pick<Instructions, "files" | "skipped">)
 export function renderChange(rec: InstructionsRecord): string {
   const { rules, memory } = byKind(rec.files);
   return [
-    ...(rules.length || !memory.length
-      ? ["Instruction files changed. These replace what the system prompt says for them:", ...rules.map(block)]
-      : []),
+    ...(rules.length ? ["Instruction files changed. These replace what the system prompt says for them:", ...rules.map(block)] : []),
     ...(memory.length ? [`Memory changed. This replaces what the system prompt says for it. ${MEMORY}`, ...memory.map(block)] : []),
     ...(rec.removed?.length ? [`No longer apply (deleted or replaced): ${rec.removed.join(", ")}`] : []),
   ].join("\n\n");

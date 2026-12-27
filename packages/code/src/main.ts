@@ -28,7 +28,8 @@ import { compatNotice, compatReason, credentialSource } from "./config/endpoint.
 import { McpHub } from "@pure-agent/mcp";
 import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
 import { hubServers, loadMcp, mcpSet } from "./config/mcp.js";
-import { readMemory, withMemory } from "./config/memory.js";
+import { withMemory } from "./config/memory.js";
+import { Memory } from "./config/memory-set.js";
 import { enabledSkills, loadSkills } from "./config/skills.js";
 import { parseWorkerTrust, WORKER_TRUST, type WorkerTrust } from "./config/worker-trust.js";
 import { agentModel } from "./session/agent-model.js";
@@ -289,16 +290,17 @@ if (skills.diagnostics.length)
   );
 
 // Memory: ~/.pure/memory.md and the project's own. It goes with the instruction files, and is a part of pure, not of core.
-const memory: ModeContext["memory"] = {
-  off: opt["no-context-files"]
+const memory = new Memory(
+  pureHome(),
+  projectDir,
+  opt["no-context-files"]
     ? "--no-context-files"
     : preset === "core"
       ? "the core preset has none"
       : config.memory === false
         ? '"memory": false in your config.json'
         : undefined,
-  read: () => readMemory(pureHome(), projectDir),
-};
+);
 if (!memory.off) for (const f of memory.read()) if (f.problem) warn(`${f.path} ${f.problem}`);
 
 // Sub-agents: the agent tool, unless --tools chose the tools or the preset is core. Built-ins, then .agents/agents/*.md files.

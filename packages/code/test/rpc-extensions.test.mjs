@@ -67,6 +67,31 @@ describe("--rpc memory", () => {
     await c.close();
   });
 
+  test("remember adds a line to a file, forget takes it out again, and a line that can't be saved is an error", async () => {
+    const { home, cwd, env } = place();
+    const c = await client(["-C", cwd], env);
+    const texts = ({ files }) => files.map((f) => f.text);
+    const one = await c.ask({ type: "remember", text: "port 4000" });
+    assert.equal(one.type, "memory");
+    assert.equal(one.added.level, "project");
+    assert.match(one.added.line, /^- \d{4}-\d\d-\d\d: port 4000$/);
+    assert.deepEqual(texts(one), ["", `${one.added.line}\n`]);
+    const two = await c.ask({ type: "remember", text: "short answers", level: "global" });
+    assert.equal(fs.readFileSync(path.join(home, "memory.md"), "utf8"), `${two.added.line}\n`);
+    const error = async (msg) => {
+      const { type, message } = await c.ask(msg);
+      assert.equal(type, "error");
+      return message;
+    };
+    assert.match(await error({ type: "remember", text: "API_KEY=abc" }), /looks like a key/);
+    assert.match(await error({ type: "remember", text: "x", level: "all" }), /"level" project or global/);
+    assert.match(await error({ type: "remember", text: " " }), /non-empty string "text"/);
+    const after = await c.ask({ type: "forget", ...one.added });
+    assert.deepEqual(texts(after), [`${two.added.line}\n`, ""]);
+    assert.match(await error({ type: "forget", ...one.added }), /has no such line/);
+    await c.close();
+  });
+
   test("off with --no-context-files, and still listed", async () => {
     const { home, cwd, env } = place();
     write(path.join(home, "memory.md"), "fact\n");

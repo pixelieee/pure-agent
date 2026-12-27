@@ -1,0 +1,78 @@
+// Adding a line to a memory file, and taking it out again. Only for what the user typed or accepted: the model has no way
+// here. A line that can't be saved as it should be is not saved at all, and the error says why.
+import fs from "node:fs";
+import path from "node:path";
+import { changeFile } from "../common/change-file.js";
+import { inside } from "../common/repo-root.js";
+import { hasSecret } from "../common/secret-text.js";
+import { JOINER, MEMORY_LIMIT, type MemoryFile, readMemory } from "./memory.js";
+
+/** The longest text of one line, in characters. */
+const MAX_TEXT = 500;
+
+export interface MemoryLine {
+  level: MemoryFile["level"];
+  /** As it stands in the file: `- 2026-12-27: the text`. */
+  line: string;
+}
+
+/** Characters that show nothing or steer the screen. */
+const UNSEEN = new RegExp(`(?!\\ufe0f|${JOINER})[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Co}\\p{Default_Ignorable_Code_Point}]`, "gu");
+
+/** The text of a line as it is kept: on one line, and nothing in it that can't be seen. Throws when it can't be kept. */
+export function memoryText(text: string): string {
+  const kept = text.replace(/\s+/g, " ").replace(UNSEEN, "").trim();
+  if (!kept) throw new Error("nothing to remember: the text is empty");
+  if (kept.length > MAX_TEXT) throw new Error(`not saved: over ${MAX_TEXT} characters; one fact or preference at a time`);
+  if (hasSecret(kept.replace(/[\u200c\u200d]/g, "")))
+    throw new Error(
+      "not saved: this looks like a key, a password or another secret, and memory goes to the model's provider with every conversation. Say where it is kept instead",
+    );
+  return kept;
+}
+
+const day = (d: Date) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+const textIn = (line: string) => line.replace(/^\s*(?:[-*]\s+)?(?:\d{4}-\d\d-\d\d:\s*)?/, "").trimEnd();
+
+/** The file of a level, when it can be written. Throws for the user when it can't. */
+function fileOf(home: string, cwd: string, level: MemoryFile["level"]): string {
+  const f = readMemory(home, cwd).find((f) => f.level === level)!;
+  if (f.problem && f.given === f.text) throw new Error(`not saved: ${f.path} ${f.problem}`);
+  const [root, dir] = [path.resolve(home), path.dirname(path.resolve(f.path))];
+  // Of a folder that is still to be made (see changeFile) the part that is there: nothing is to be made behind a link.
+  let there = dir;
+  while (there !== root && !fs.lstatSync(there, { throwIfNoEntry: false })) there = path.dirname(there);
+  const isLinkOut = () => !fs.existsSync(there) || !inside(fs.realpathSync.native(root), fs.realpathSync.native(there));
+  if (there !== root && isLinkOut()) throw new Error(`not saved: ${there} is a link out of pure's folder`);
+  return f.path;
+}
+
+/** Add `text` with today's date to the end of a file. Throws for the user, with the file as it was, when that can't be. */
+export function addToMemory(home: string, cwd: string, level: MemoryFile["level"], text: string, now = new Date()): MemoryLine {
+  const kept = memoryText(text);
+  const line = `- ${day(now)}: ${kept}`;
+  const file = fileOf(home, cwd, level);
+  changeFile(file, (was = "") => {
+    if (was.split(/\r?\n/).some((l) => textIn(l) === kept)) throw new Error(`nothing to save: ${file} says that already`);
+    const end = was.includes("\r\n") ? "\r\n" : "\n";
+    const next = `${was}${!was || was.endsWith("\n") ? "" : end}${line}${end}`;
+    const [has, over] = [Buffer.byteLength(was), Buffer.byteLength(next) - MEMORY_LIMIT];
+    if (over > 0)
+      throw new Error(
+        `not saved: ${file} is full. It has ${has.toLocaleString("en-US")} of ${MEMORY_LIMIT.toLocaleString("en-US")} bytes: take out what no longer counts, ${over} bytes or more, then try again`,
+      );
+    return next;
+  });
+  return { level, line };
+}
+
+/** Take a line out of a file: the last one that is `line` to the letter. Throws when there is none. */
+export function removeFromMemory(home: string, cwd: string, { level, line }: MemoryLine): void {
+  const file = fileOf(home, cwd, level);
+  changeFile(file, (was = "") => {
+    const lines = was.split(/(?<=\n)/);
+    const at = lines.map((l) => l.replace(/\r?\n$/, "")).lastIndexOf(line);
+    if (at < 0) throw new Error(`nothing to take back: ${file} has no such line any more`);
+    return lines.filter((_, i) => i !== at).join("");
+  });
+}

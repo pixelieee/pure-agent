@@ -42,6 +42,7 @@ or `--yes`: files there can run code, or configure git, pure or another tool, th
 
 - `.git` (the directory, or the file a worktree has)
 - pure's own: `.pure`, `.agents`, `.mcp.json`, and `PURE_HOME` when it is inside the working directory
+- the [memory](memory.md) files, `memory.md` and `projects/` in `PURE_HOME`, also when pure runs in a folder of `PURE_HOME`
 - other agents': `.claude`, `.codex`, `.gemini`
 - editors': `.vscode`, `.idea`
 - git hook managers: `.husky`, `.pre-commit-config.yaml`, `lefthook.yml` (and `.yaml`, and with a leading dot)

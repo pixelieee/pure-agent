@@ -1,7 +1,8 @@
 # Memory
 
 Memory is what you want pure to know in later conversations: facts and preferences, such as "the staging server is
-on port 4000" or "answers in short sentences, please". It is two files that you write; pure only reads them.
+on port 4000" or "answers in short sentences, please". It is two files that you write, in an editor or with `/remember`. The model
+has no tool to add to them.
 
 | File | For |
 |---|---|
@@ -16,6 +17,25 @@ output of `--json`, also when you give those to somebody.
 A project is a repository, whatever folder of it pure runs in, and its git worktrees share one file. Outside a
 repository, or when the repository holds your home directory, it is the working directory. `<project>` is the
 folder's name and a short hash of its path, as for [sessions](sessions.md); a repository that is moved gets a new one.
+
+## /remember
+
+```
+/remember the staging server is on port 4000
+/remember --global answers in short sentences, please
+```
+
+adds the text to the end of the project's file, or with `--global` to the one for all projects, as one line with today's date. No
+model reads or rewords it first. pure shows the line, and `/memory undo` takes the last one out again.
+
+A line is not saved, and pure says why, when
+
+- it looks like a key, a password or a card number (a guess: note where the secret is kept, or write the line in an editor),
+- it is over 500 characters, or the file says the same already,
+- the file would go over its limit: nothing in it is dropped to make room,
+- the file can't be used (see below).
+
+What somebody else writes into the file while pure changes it stays; of two changes in the very same moment one can be lost.
 
 ## Memory or instruction files
 
@@ -35,6 +55,12 @@ left out, and pure says so when it starts and in `/memory`; the model is told to
 conversation goes by. A file that is over 1 MiB, is not in
 UTF-8, or is a link to somewhere outside `~/.pure` is not used, and pure says why.
 
+The text goes to the model as you wrote it, except that control and invisible characters are shown as escapes (not the joiners in Persian, Hindi or emoji), and the `<` of a tag
+that pure uses itself, such as `</memory>`, as `&lt;`.
+
+The model's `write` and `edit` always ask before they change a memory file, as for other
+[protected paths](permissions-and-security.md#protected-paths). Shell commands are not checked for it.
+
 ## Turning it off
 
 `"memory": false` in `~/.pure/config.json` turns it off. A project's settings can't change that.
@@ -44,4 +70,4 @@ UTF-8, or is a link to somewhere outside `~/.pure` is not used, and pure says wh
 This counts for new conversations. One that began with memory, and that you go on with (`-c`, `/resume`), keeps it in its system
 prompt, with the setting at most until it is [compacted](slash-commands.md#compact).
 
-An `--rpc` client reads both files with [`memory`](json-and-rpc.md#requests).
+An `--rpc` client reads both files with [`memory`](json-and-rpc.md#requests), and adds and takes out lines with `remember` and `forget`.
