@@ -1,5 +1,6 @@
 // What a swarm knows of one of its workers, and how tokens are counted.
-import type { Usage } from "@pure-agent/core";
+import { ToolError, type Usage } from "@pure-agent/core";
+import { type AgentDef, sameAgent } from "./agents.js";
 import type { Saved, WorkerFiles, WorkerInfo } from "./swarm-files.js";
 import type { Waiting, Work } from "./swarm-queue.js";
 import { ChangedFiles } from "./swarm-report.js";
@@ -43,6 +44,8 @@ export interface Worker extends Saved {
   earlier?: WorkerInfo["state"];
   /** What its tasks before the last one came to, while another worker waits for it. */
   works: (Work | undefined)[];
+  /** What its role adds to its system prompt; unset before its first process. */
+  brief?: { text?: string };
   /** What it said last in this process, for those that build on its work. */
   said?: string;
   /** The files that its process writes, when the swarm's own are others by now (see Swarm.moveTo). */
@@ -91,4 +94,14 @@ export function infoOf({ name, role, title, state, began, ended, activity, tasks
     turns: turns + now.turns,
     usage: all,
   };
+}
+
+/** The role that the worker began with, among `roles` as they are now. Throws when it is not there any more. */
+export function roleOf(w: Saved, roles: readonly AgentDef[]): AgentDef {
+  const role = roles.find((r) => sameAgent(r, { name: w.role, file: w.roleFile }));
+  if (role) return role;
+  const named = roles.find((r) => r.name === w.role);
+  // Before the file was saved with a worker, only its name was: whose role that is can't be told any more.
+  const how = !named ? "is gone" : named.file && !w.roleFile ? "was saved by an earlier version of pure, without its file" : "is another one now";
+  throw new ToolError(`${w.name}'s role ${w.role} ${how}. Start another worker.`);
 }

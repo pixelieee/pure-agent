@@ -4,14 +4,14 @@
 // Limits are enforced here: how many work at once, tokens for all of them, failures in a row.
 import { ToolError, type Background, type BackgroundReport, type Envelope, type LogEvent, type ToolContext } from "@pure-agent/core";
 import { plural } from "../common/plural.js";
-import { sameAgent } from "./agents.js";
 import { earlierWorkers, lastTaskOf } from "./swarm-earlier.js";
 import { label, notCopied, WORKER_NAME, WorkerFiles, type Saved, type WorkerInfo } from "./swarm-files.js";
 import { asksEachTime, SWARM_DEFAULTS, type SwarmGate, type SwarmOptions } from "./swarm-options.js";
 import { brokenBy, MAX_QUEUED, notStarted, type Outcome, type Waiting, type Work, withResults } from "./swarm-queue.js";
-import { ChangedFiles, cantGoOn, howEnded, workerReport } from "./swarm-report.js";
+import { ChangedFiles, cantGoOn, howEnded, partOf, workerReport } from "./swarm-report.js";
+import { retellTeam, writeTeam } from "./swarm-team.js";
 import { lastTask, type ReportedTask, Told } from "./swarm-told.js";
-import { add, cost, infoOf, newWorker, type Worker, zero } from "./swarm-worker.js";
+import { add, cost, infoOf, newWorker, roleOf, type Worker, zero } from "./swarm-worker.js";
 import { Activity, silentFor } from "./worker-activity.js";
 import { CHILD_ROOT, prefixCallIds, startWorker, type WorkerEnd, type WorkerMessage } from "./worker.js";
 
@@ -194,6 +194,7 @@ export class Swarm implements Background {
       this.workers.delete(name);
       throw err;
     }
+    retellTeam(this.files, w, this.workers.values());
     const report = "Its final message will reach you as a notice.";
     return w.process ? `Started ${name} (${def.name}). ${report}` : `${name} (${def.name}) ${this.waitsFor(w)}. ${report}`;
   }
@@ -318,7 +319,7 @@ export class Swarm implements Background {
 
   private runWaiting(w: Worker, { task, after }: Waiting): void {
     // A file that came while it waited is not its conversation.
-    if (w.fresh && this.files.has(w.name)) throw new ToolError(`there is another conversation with its name`);
+    if (w.fresh && this.files.has(w.name)) throw new ToolError("there is another conversation with its name");
     const before = after.map((n) => this.find(n)).map((b) => ({ name: b.name, works: [...b.works, this.workOf(b)] }));
     this.run(w, withResults(task, before));
     w.waits = w.earlier = w.fresh = undefined;
@@ -327,6 +328,12 @@ export class Swarm implements Background {
   /** What the worker's last task came to. */
   private workOf({ name, said, changed }: Worker): Work | undefined {
     return said === undefined ? lastTaskOf(() => this.filesOf(name).log(name).log, this.o.cwd) : { text: said, changed };
+  }
+
+  /** Tool `report`: the last message of a worker, from the character `from`. */
+  report(name: string, from = 0): string {
+    const w = this.find(name);
+    return partOf(w.name, this.workOf(w)?.text ?? "", from);
   }
 
   private readonly isAwaited = (w: Worker): boolean => this.queue.some((q) => q.waits!.after.includes(w.name));
@@ -404,20 +411,13 @@ export class Swarm implements Background {
   // ---------- a worker's process ----------
 
   private run(w: Worker, task: string): void {
-    const roles = this.o.roles();
-    const role = roles.find((r) => sameAgent(r, { name: w.role, file: w.roleFile }));
-    if (!role) {
-      const named = roles.find((r) => r.name === w.role);
-      // Before the file was saved with a worker, only its name was: whose role that is can't be told any more.
-      const how = !named ? "is gone" : named.file && !w.roleFile ? "was saved by an earlier version of pure, without its file" : "is another one now";
-      throw new ToolError(`${w.name}'s role ${w.role} ${how}. Start another worker.`);
-    }
+    const role = roleOf(w, this.o.roles());
     this.files.check(w.name);
     // By its conversation: a task that ended before its first save is not in it.
     const number = (this.files.tasks(w.name) ?? w.tasks) + 1;
     const works = !w.fresh && this.isAwaited(w) ? [...w.works, this.workOf(w)] : [];
     this.files.make();
-    const prompt = role.prompt ? this.files.writePrompt(w.name, role.prompt) : undefined;
+    const prompt = writeTeam(this.files, w, this.workers.values(), role.prompt);
     const process = startWorker({ ...this.o.launch(role, this.files.file(w.name, "jsonl"), prompt), task, onEvent: (env) => this.event(w, env) });
     w.process = process;
     w.works = works;

@@ -6,8 +6,8 @@ import { type ChangedFiles, fromUser, lastMessage } from "./swarm-report.js";
 
 /** Workers that wait at the same time; a start past it is refused. */
 export const MAX_QUEUED = 16;
-/** Characters of each last message that a worker gets of those before it. */
-const MAX_BEFORE = 6_000;
+/** Characters of each last message that a worker gets of those before it: more than the lead, as it can't ask for the rest. */
+const MAX_BEFORE = 16_000;
 
 /** A task that has not begun. */
 export interface Waiting {

@@ -84,11 +84,25 @@ export class WorkerFiles {
     }
   }
 
-  /** The text of its role for its process; returns the file. */
+  /** What is added to the system prompt, for its process; returns the file. */
   writePrompt(name: string, prompt: string): string {
     const file = this.file(name, "prompt.md");
     this.write(file, prompt);
     return file;
+  }
+
+  hasPrompt(name: string): boolean {
+    return fs.existsSync(this.file(name, "prompt.md"));
+  }
+
+  /** The same for a process that may be reading it: the file is moved into place as a whole, or stays as it is. */
+  rewritePrompt(name: string, prompt: string): void {
+    try {
+      this.check(name);
+      replaceFile(this.file(name, "prompt.md"), Buffer.from(prompt), { mode: 0o600 });
+    } catch {
+      // It knows fewer of the others then.
+    }
   }
 
   /** Throws when the folder or one of the worker's files is a link: pure writes only to a folder and files of its own. */
