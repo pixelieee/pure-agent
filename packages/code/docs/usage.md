@@ -130,7 +130,7 @@ What "always" covers:
   from then on any chain made only of those. The `…` marks the commands that may have other arguments.
 - **Every other shell command:** only exactly as written.
 - **An edit or write in `ask` mode:** switches the session to `accept-edits` mode.
-- **Any other tool:** that tool, for the session.
+- **Any other tool:** that tool, for the session. Those MCP calls of a swarm's worker that ask, ask each time.
 
 The commands that "always" allows with other arguments:
 
@@ -241,7 +241,7 @@ When a tool keeps returning the same result for the same input, pure tells the m
 are refused count too; your next prompt starts the count over. The `repeatGuard` setting in
 [Configuration](configuration.md) changes the numbers or turns it off.
 
-Only `/help`, `/view`, `/status`, `/tools`, `/mcp`, `/skills`, `/hooks`, `/btw`, `/rename`, `/exit`, and `/swarm` without a task,
+Only `/help`, `/view`, `/status`, `/tools`, `/mcp`, `/skills`, `/hooks`, `/btw`, `/rename`, `/exit`, and `/swarm` without a task (or with `stop` or `tell`),
 run while a task does.
 The other commands, and Alt+E, say they wait for the task to finish.
 
