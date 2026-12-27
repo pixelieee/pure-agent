@@ -92,7 +92,7 @@ A command runs in `plan` mode when pure can tell that it only reads files in the
 - No hook asks about it. When a `PreToolUse` hook has a `matcher` for `read`, `grep`, `glob` or `ls` but not for `shell`, `plan`
   denies every command: the hook would not see what a command reads. A regular expression as the `matcher` of a project's hook
   counts as one for `read`, except `.*`: pure does not run it here. Hooks that are off, and those of
-  Claude Code's settings, do not count.
+  Claude Code's settings, do not count. One that you change or remove during a task counts until the task is over.
 - It is not a [swarm](subagents.md#swarm-mode) worker's: its commands are denied.
 - Its programs are not the project's own: a `rg` in a folder of the repository that is on `PATH`, or in a `node_modules/.bin`
   above the working directory, as under `npm run`, is denied. With a relative entry in `PATH`, such as `.`, every command is.
