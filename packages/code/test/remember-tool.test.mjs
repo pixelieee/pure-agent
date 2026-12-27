@@ -338,6 +338,14 @@ describe("the remember tool where nothing from outside was read", () => {
     memory.undo();
     memory.keep("project", { replaces: "y" });
     assert.equal(texts(memory)[1], "");
+    // The user said it again meanwhile: the undo has nothing to put back, and the line stays theirs.
+    memory.keep("project", { text: "v" });
+    memory.keep("project", { text: "w", replaces: "v" });
+    const { n } = memory.saved().at(-1);
+    memory.add("project", "v");
+    memory.undo(n);
+    assert.equal(texts(memory)[1], "- DAY: v\n");
+    assert.throws(() => memory.keep("project", { replaces: "v" }), /that line is the user's/);
   });
 
   test("a level that is none is refused with what it can be", async () => {

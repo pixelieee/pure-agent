@@ -111,11 +111,5 @@ export class Memory {
   restore = (line: RemovedLine): void => restoreToMemory(this.home, this.cwd, line);
 
   /** Take back the last change made since pure started, or the model's own with the number `n`, and say which. Throws when it can't be (see MemoryChanges). */
-  undo(n?: number): MemoryChange {
-    const change = this.changes.undo(n);
-    if (change.added) noteWriter(this.home, this.cwd, change.added, false);
-    // Only the model's changes take a line out, and only one of its own.
-    if (change.removed) noteWriter(this.home, this.cwd, change.removed, true);
-    return change;
-  }
+  undo = (n?: number): MemoryChange => this.changes.undo(n);
 }
