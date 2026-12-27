@@ -1,7 +1,8 @@
 // The requests of `pure --rpc` that ask about the session or change it: its state, models, saved sessions, provider,
 // and side questions. Each gets one reply. The requests about the settings are in rpc-settings.ts, those about one
 // provider in rpc-providers.ts, those about instruction files, skills, hooks and MCP servers in rpc-extensions.ts,
-// those about agents in rpc-agents.ts, and those about a swarm's workers in rpc-workers.ts.
+// those about agents in rpc-agents.ts, those about a swarm's workers in rpc-workers.ts, and
+// speech to text in rpc-audio.ts.
 // The lines that drive a task (prompt, steer, approve, answer, interrupt) are in rpc.ts. A client writes these lines, so
 // every field is checked here.
 import path from "node:path";
@@ -20,6 +21,7 @@ import { replay, sessionTitle, SessionStore } from "../session/store.js";
 import { usageHistory } from "../session/usage-history.js";
 import { anthropicReady, type ModeContext, needsSetup, noProvider } from "./context.js";
 import { SAFE_MODES } from "./permission-mode.js";
+import { AUDIO_REQUESTS } from "./rpc-audio.js";
 import { AGENT_REQUESTS } from "./rpc-agents.js";
 import { contentOf } from "./rpc-content.js";
 import { EXTENSION_REQUESTS } from "./rpc-extensions.js";
@@ -140,6 +142,7 @@ const REQUESTS: Record<string, RpcRequest> = {
   ...EXTENSION_REQUESTS,
   ...providerRequests(stateOf),
   search: searchRequest(),
+  ...AUDIO_REQUESTS,
   ...AGENT_REQUESTS,
   ...WORKER_REQUESTS,
   state: { run: stateOf },

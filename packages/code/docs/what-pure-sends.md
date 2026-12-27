@@ -209,7 +209,7 @@ The deferred tools changed (use tool_search for schemas):
 |---|---|
 | `pure "task"` with input piped in | `\n\n<stdin>\n<the input>\n</stdin>` after the task |
 | A line starting with `!` in the TUI | The line is sent as `Run this shell command and show me its output: <command>` |
-| A task in plan mode | A second text block: `(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)` |
+| A task in plan mode | A second text block: `(Plan mode is on: investigate and propose a plan. Until the user leaves plan mode, edits are denied, and so are shell commands, except those that only read files in the working directory: ls, cat, head, tail, grep, rg, find, wc, sort and the like.)`. Where plan mode [runs no command](permissions-and-security.md#permission-modes): `(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)` |
 | `/skill:<name> [args]` | A second text block with the skill, as below |
 
 A skill, whether you invoke it or the model loads it with the `skill` tool:
@@ -243,7 +243,7 @@ A tool's result is what the tool returned. pure writes the result itself when a 
 | A hook refused the call | `Blocked by a hook: <the hook's reason>` |
 | You denied it without typing a reason | `Permission denied by the user. Don't retry it; ask how to proceed.` |
 | You denied it and typed a reason | `The user refused this call, so it did not run. Their reason: <your reason>` |
-| Plan mode denied it | `plan mode: propose the change instead` |
+| Plan mode denied it | `plan mode: propose the change instead`; for a command, where some run and it is not a swarm worker's, it goes on `(the only commands that run are those known to just read files in the working directory, such as ls, cat, grep, rg and find, also chained or piped)` |
 | Nobody can approve (a one-shot run) | `Nobody can approve this in a non-interactive run, so it was denied. Don't retry it; continue without it, or say what is needed (run again with --allow).` |
 | Nobody can approve a protected path | `<path> is a protected path (<name>), and nobody can approve writing it in a non-interactive run, so it was denied. Don't try it another way, such as with the shell; say what change is needed instead (or run again with --allow protected).` |
 | An `--rpc` client closed its input | `The client closed its input.` |
@@ -496,7 +496,9 @@ At the last count:
 Messages are kept in the Anthropic Messages format and translated for other APIs. For the OpenAI-style APIs
 (OpenAI, OpenAI-compatible hosts), a tool result's images are moved into the next user message
 after the line `Images from tool result <id>:`, and the tool message shows `[image]` in their place. No other
-text is added in translation.
+text is added in translation. On Chat Completions hosts the model's thinking goes back with its messages, as
+`reasoning_content`, so that each request starts with the one before it and the host's prompt cache holds. A host that
+refuses that gets only the thinking of the current turn.
 
 Besides the text above, an Anthropic request carries `thinking` (adaptive, summarized unless
 `--no-thinking`), `output_config.effort`, `cache_control` and `fallbacks` (with its beta flag), which lets the API retry a
@@ -512,7 +514,7 @@ network connections is:
 
 | What | Where it connects | When |
 |---|---|---|
-| The model provider (`packages/ai`) | The provider's API: `api.anthropic.com` or `ANTHROPIC_BASE_URL`, `api.openai.com` or `OPENAI_BASE_URL`, or a custom provider's `baseURL` | Every model turn, compaction and `/btw`. The model lists (`GET /models`): when the TUI starts, from each provider that has a key, and on `/model`; in the other modes, from the current provider, once in a run whose conversation grows large, and for `--rpc`'s `models` |
+| The model provider (`packages/ai`) | The provider's API: `api.anthropic.com` or `ANTHROPIC_BASE_URL`, `api.openai.com` or `OPENAI_BASE_URL`, or a custom provider's `baseURL` | Every model turn, compaction and `/btw`. The model lists (`GET /models`): when the TUI starts, from each provider that has a key, and on `/model`; in the other modes, from the current provider, once in a run whose conversation grows large, and for `--rpc`'s `models`. A recording, when a client of `--rpc` asks for [`transcribe`](json-and-rpc.md): to the provider that it names |
 | MCP servers (`packages/mcp`) | The servers in your `mcp.json` files: started as local processes, or reached at the URL you gave | When they start, and on each MCP tool call |
 
 Requests to Anthropic go through Anthropic's SDK, which adds a `User-Agent` and `X-Stainless-*` headers

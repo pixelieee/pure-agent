@@ -36,12 +36,20 @@ type Allowed = Partial<Omit<KnownCommand, "kind" | "options">> & { options?: str
 
 const table = new Map<string, KnownCommand>();
 
-/** Add commands (a program, or a program and its subcommand) that share their options. */
-function known(kind: KnownKind, commands: string[], { options, ...rest }: Allowed | { options: "any" } = {}): void {
+/** An entry of a list: its options are words in one string, with `=` or `:` after those that have a value (see OptionValue). */
+function entry(kind: KnownKind, { options, ...rest }: Allowed | { options: "any" }): KnownCommand {
   const value = (word: string): OptionValue => (word.endsWith("=") ? "joined" : word.endsWith(":") ? "next" : "none");
   const words = options === "any" ? options : new Map(options?.split(/\s+/).map((word) => [word.replace(/[=:]$/, ""), value(word)]));
-  for (const command of commands) table.set(command, { kind, flags: "", values: "", operands: true, ...rest, options: words });
+  return { kind, flags: "", values: "", operands: true, ...rest, options: words };
 }
+
+/** Add commands (a program, or a program and its subcommand) that share their options. */
+function known(kind: KnownKind, commands: string[], allowed: Allowed | { options: "any" } = {}): void {
+  for (const command of commands) table.set(command, entry(kind, allowed));
+}
+
+/** An entry for a reader that is not on this list (see read-commands.ts). */
+export const readerWith = (allowed: Allowed | { options: "any" }): KnownCommand => entry("reader", allowed);
 
 // ---------- readers ----------
 

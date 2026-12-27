@@ -31,7 +31,7 @@ function blockTokens(b: ContentBlock): number {
     case "redacted_thinking":
       return textTokens(b.data);
     case "tool_use":
-      return textTokens(b.name) + textTokens(JSON.stringify(b.input ?? {}));
+      return textTokens(b.name) + textTokens(JSON.stringify(b.input ?? {})) + textTokens(b.signature ?? "");
     case "tool_result":
       return typeof b.content === "string" ? textTokens(b.content) : (b.content ?? []).reduce((n, c) => n + blockTokens(c), 0);
     default:

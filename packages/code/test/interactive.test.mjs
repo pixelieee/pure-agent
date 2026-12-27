@@ -422,7 +422,9 @@ describe("cli interactive", () => {
     assert.match(t.tasks[0][1].text, /Plan mode is on/);
     t.runs[0].push(ASK);
     await t.screen();
-    assert.deepEqual(t.runs[0].sent, [{ type: "approve", id: "t1", allow: false, reason: "plan mode: propose the change instead" }]);
+    const [{ reason, ...sent }] = t.runs[0].sent;
+    assert.deepEqual([t.runs[0].sent.length, sent], [1, { type: "approve", id: "t1", allow: false }]);
+    assert.match(reason, /^plan mode: propose the change instead/);
     await t.type(`${ESC}[Z`);
     assert.equal(t.ui.mode, "auto");
     assert.equal(t.ui.gate("exec", { id: "w", name: "shell", input: { command: "rm -rf x" } }), true);

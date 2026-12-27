@@ -87,7 +87,8 @@ packages/code/src/
 │                     hooks), mcp.ts, mcp-file.ts (changing the
 │                     user's servers), skills.ts, user-instructions.ts (the user's AGENTS.md),
 │                     memory.ts (the memory files), memory-write.ts (adding a
-│                     line to one), memory-suggestions.ts (what the model suggests), memory-set.ts (all of it, for the commands), paths.ts
+│                     line to one), memory-suggestions.ts (what the model suggests), memory-set.ts (all of it, for the commands), paths.ts,
+│                     own-node.ts (the switch with which an Electron app runs pure on its Node)
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
 │                     step-saver.ts (when a run is saved),
 │                     search.ts (words in saved conversations), usage-history.ts (what they used),
@@ -125,7 +126,7 @@ packages/code/src/
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
                      reply (rpc-settings.ts: those about the settings, rpc-providers.ts: about one provider, rpc-agents.ts: about agents, rpc-extensions.ts: about
                      instruction files, skills and hooks, rpc-mcp.ts: about MCP servers,
-                     rpc-search.ts: a search in saved conversations, rpc-workers.ts: about a swarm's workers), rpc-message.ts: what they share;
+                     rpc-search.ts: a search in saved conversations, rpc-workers.ts: about a swarm's workers, rpc-audio.ts: speech to text), rpc-message.ts: what they share;
                      rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
                      messages answered before the task gets them
 ```

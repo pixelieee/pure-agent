@@ -33,7 +33,11 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   meanwhile is not overwritten.
 - `/mcp reload`, and `reload_mcp` over `--rpc`, read the declarations of the MCP servers again: new servers start, and those that
   are gone, turned off or changed close. A project's server that was edited can now be approved without starting pure again.
+- On macOS and Linux `plan` mode runs bash commands that surely only read files in the working directory, such as `ls`, `grep`
+  and `find`, so that a plan can be made from what is there.
 - The menu that opens at `/` offers your skills as `/skill:<name>`, and a misspelt skill name gets a suggestion.
+- `--rpc` clients can have a recording written down: `transcribe` sends it to the provider and the speech model that the
+  client names, with the provider's own key and address, and replies with the words.
 - `~/.pure/mcp.json` can name environment variables: `${NAME}` and `${NAME:-default}` stand for their values, so a key need not
   be in the file. A project's `.mcp.json` gets no values. A `${` that is meant as it stands, as in a script in `args`, is
   written `$${`.
@@ -100,6 +104,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `--rpc` clients can forget a provider: `remove_provider` removes its saved key, and the entry of one of your own. The reply
   says what stays and why (`environment`, `shared` with another provider, or `unused`: saved, but no provider names it), and
   which provider is in use then.
+- Gemini can be a provider of your own through Google's Chat Completions endpoint, tool calls included, which has not been
+  tried with the endpoint itself yet; see [Your own providers](docs/providers-and-models.md#your-own-providers).
 - `--rpc` clients can ask a provider for its model list before the first message: `check_provider` says how many models it
   has, or what is wrong with the key or the address.
 - `usage` over `--rpc`: the tokens that the saved conversations of all projects used, by day, provider and model, and the
@@ -195,6 +201,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Run inside an Electron app, pure keeps that app's `ELECTRON_RUN_AS_NODE` to itself: a command, a hook or an MCP server can
+  start another Electron program again.
 - Asked for a swarm while swarm mode is off, the model uses its own sub-agents and says how to turn the mode on, and does not
   look for another program's.
 - The title of a swarm's worker is in the user's language.
@@ -271,6 +279,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - The model lists are asked for again when the current provider failed to answer (offline, a wrong key), or was not asked
   before a switch to it. Before, they stayed as they were until `pure` was restarted.
 - A name given with `/rename` before a conversation's first save no longer goes to the session that `/resume` then opens.
+- On Chat Completions hosts a new prompt no longer loses the prompt cache of the conversation when the model thinks.
 - `/provider` rejects empty model ids and ids containing whitespace from an endpoint's list before saving, so
   an invalid default cannot cause other saved providers to disappear (#227).
 - The model picker leaves the current model's effort unchanged when `/model` rejects a selection (#227).
