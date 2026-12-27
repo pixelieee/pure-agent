@@ -40,6 +40,7 @@ import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistTool } from "./session/checklist.js";
 import { rememberTool } from "./session/remember-tool.js";
 import { suggested } from "./commands/memory.js";
+import { takeNodeSwitch } from "./config/own-node.js";
 import { pureHome } from "./config/paths.js";
 import { notThere } from "./config/not-there.js";
 import { loadConfig, parseProviders, readAgentSettings } from "./config/settings.js";
@@ -92,6 +93,7 @@ if (opt.banner) await printPortrait().then(() => process.exit(0));
 
 // ---------- configuration ----------
 
+const nodeSwitch = takeNodeSwitch(process.env);
 const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "pretty";
 // Settings files (~/.pure/config.json, then .pure/config.json here) fill in what flags and environment leave open.
 // Keys saved by the first-run setup (only when the user chose to); the environment wins.
@@ -384,6 +386,7 @@ const makeSwarm: MakeSwarm = (dir, past) => {
         // The keys are in the environment already.
         env: {
           ...process.env,
+          ...nodeSwitch,
           [WORKER_PROVIDERS]: JSON.stringify(session.providers),
           [WORKER_TRUST]: JSON.stringify({ mcp: [...mcpDefs.trusted], hooks: [...hooks.trusted] } satisfies WorkerTrust),
         },
