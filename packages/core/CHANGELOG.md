@@ -26,6 +26,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - `AgentOptions.cacheKey`, put on every request: by default a random key per agent, kept by `fork()`,
   `continueWith()` and sub-agents, which share the conversation's prefix.
 - `usageOf`, `spentBy`, `addUsage` and `emptyUsage`: the tokens of a response or an event, and their sum.
+- The log keeps which provider and model used tokens, and when: `model_response` events have `provider` and `time`;
+  `compaction` events and the `children` of a result have `provider`, `model` and `time` (`UsageOrigin`). Older logs lack them.
 
 ### Changed
 

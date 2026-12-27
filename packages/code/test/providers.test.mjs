@@ -387,7 +387,7 @@ describe("custom providers", () => {
   test("speak the API they name, with the key from their variable; the endpoint is never shown", () => {
     assert.equal(createProvider("local", {}, providers).name, "local");
     assert.equal(createProvider("corp", { CORP_KEY: "k" }, providers).name, "corp");
-    assert.equal(createProvider("relay", { RELAY_KEY: "k" }, providers).name, "anthropic");
+    assert.equal(createProvider("relay", { RELAY_KEY: "k" }, providers).name, "relay");
     assert.throws(() => createProvider("corp", {}, providers), /the corp provider needs CORP_KEY/);
     assert.deepEqual(
       ["local", "corp"].map((n) => hasKey(n, {}, providers)),

@@ -3,14 +3,14 @@
 import type { CatalogRecord } from "./deferred.js";
 import type { HookRecord } from "./hooks.js";
 import type { InstructionsRecord } from "./instructions.js";
-import type { LogEvent, ModelMessage } from "./types.js";
+import type { LogEvent, ModelResponse } from "./types.js";
 
 type ToolResult = Extract<LogEvent, { type: "tool_result" }>;
 /** A prompt or model turn by its ordinal in the recorded log: approvals and notices can differ on replay, so indexes do. */
 type Anchor = { type: "user" | "model_response"; ordinal: number };
 type Group = { event: LogEvent; anchor: Anchor | undefined }[];
 type Turn = {
-  message: ModelMessage;
+  response: ModelResponse;
   results: Map<string, ToolResult[]>;
   hooks: Map<string, HookRecord[]>;
 };
@@ -62,7 +62,7 @@ export class Replay {
       }
       if (e.type === "model_response") {
         anchors.set(index, { type: e.type, ordinal: turns++ });
-        current = { message: structuredClone(e.message), results: new Map(), hooks: new Map() };
+        current = { response: structuredClone(e), results: new Map(), hooks: new Map() };
         this.turns.push(current);
       }
       if (e.type === "tool_result" && current && source.tools !== "execute") {
@@ -78,10 +78,10 @@ export class Replay {
     }
   }
 
-  /** Go on to the next recorded model turn: its message, or undefined when the log has no more. */
-  nextTurn(): ModelMessage | undefined {
+  /** Go on to the next recorded model turn: its event, or undefined when the log has no more. */
+  nextTurn(): ModelResponse | undefined {
     this.turn = this.turns.shift();
-    return this.turn && structuredClone(this.turn.message);
+    return this.turn && structuredClone(this.turn.response);
   }
 
   /** Leave the model turn being replayed: its results and hooks no longer apply. */

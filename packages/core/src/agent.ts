@@ -25,7 +25,7 @@ import { SystemPrompt } from "./system-prompt.js";
 import { agentTool, treeLimits, type AsToolOptions, type Nesting, type SubAgentHost } from "./sub-agent.js";
 import { ToolRunner } from "./tool-runner.js";
 import { coreTools } from "./tools/index.js";
-import type { AsideResult, Content, Effort, Envelope, Executor, Input, LogEvent, Message, ModelMessage, Run, RunResult, Tool } from "./types.js";
+import type { AsideResult, Content, Effort, Envelope, Executor, Input, LogEvent, Message, ModelResponse, Run, RunResult, Tool } from "./types.js";
 import { usageOf } from "./usage.js";
 import { checkSchema } from "./validate.js";
 
@@ -398,10 +398,10 @@ export class Agent {
   }
 
   /** One model turn: from the replay log if there is one, otherwise streamed from the API. */
-  private async sample(rt: Runtime, toolChoice?: "none"): Promise<ModelMessage> {
+  private async sample(rt: Runtime, toolChoice?: "none"): Promise<ModelResponse> {
     const replayed = this.replay?.nextTurn();
     if (replayed) {
-      for (const b of replayed.content) if (b.type === "text") rt.emit({ type: "text", delta: b.text });
+      for (const b of replayed.message.content) if (b.type === "text") rt.emit({ type: "text", delta: b.text });
       return replayed;
     }
     const req = this.request(this.messages, this.meter.size());
@@ -413,7 +413,8 @@ export class Agent {
       rt.emit(e);
     };
     const message = await this.provider.sample(toolChoice ? { ...req, toolChoice } : req, { signal: rt.signal, emit });
-    return { ...message, content: rt.usedIds.name(message.content, this.nextTurn()) };
+    const content = rt.usedIds.name(message.content, this.nextTurn());
+    return { type: "model_response", message: { ...message, content }, provider: this.provider.name, time: Date.now() };
   }
 
   private nextTurn(): number {

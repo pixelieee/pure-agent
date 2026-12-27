@@ -207,6 +207,15 @@ export interface AsideResult {
   usage: Usage;
 }
 
+/** Which model used an entry's tokens, and when (milliseconds since epoch). Missing in logs from before pure kept them. */
+export interface UsageOrigin {
+  /** The provider's name (see Provider). */
+  provider?: string;
+  /** The model's id, as the API gave it. */
+  model?: string;
+  time?: number;
+}
+
 export interface RunResult {
   /** Text of the last assistant message that had text. */
   result: string;
@@ -218,9 +227,16 @@ export interface RunResult {
   denied?: { id: string; name: string }[];
   /** With AgentOptions.output: the valid structured_output input the run ended with. */
   structured?: unknown;
-  /** The sub-agents this run started (asTool()), each with its own usage. */
-  children?: { path: string; usage: Usage; stopReason: ChildStop; error?: string }[];
+  /**
+   * The sub-agents this run started (asTool()), each with its own usage, the provider and model of its last answer, and the
+   * time it ended. The usage has that of its own sub-agents in it, whatever their models. A replay with
+   * the recorded results starts none, so it has none.
+   */
+  children?: ({ path: string; usage: Usage; stopReason: ChildStop; error?: string } & UsageOrigin)[];
 }
+
+/** A model turn, as logged. The model's id is in the message. */
+export type ModelResponse = { type: "model_response"; message: ModelMessage } & Omit<UsageOrigin, "model">;
 
 /**
  * Durable events: the append-only log. Everything the model sees is derived from it
@@ -228,7 +244,7 @@ export interface RunResult {
  */
 export type LogEvent =
   | { type: "user"; content: Content; steer?: boolean; by?: string }
-  | { type: "model_response"; message: ModelMessage }
+  | ModelResponse
   /** The text of an answer that an interrupt or the run's timeout cut off, as far as it had come; no `model_response` follows. */
   | { type: "partial_response"; text: string }
   | { type: "tool_result"; id: string; name: string; output: ToolOutput; isError: boolean }

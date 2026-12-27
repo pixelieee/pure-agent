@@ -2,7 +2,7 @@
 // task, saves the log and exits. The swarm (swarm.ts) starts one per task, so a follow-up is a new process on the
 // same log. Everything read from the child is checked here.
 import { spawn } from "node:child_process";
-import type { ChildStop, Envelope, Usage } from "@pure-agent/core";
+import type { ChildStop, Envelope, Usage, UsageOrigin } from "@pure-agent/core";
 import { jsonLine, readLines } from "../common/json-lines.js";
 
 /** A message to a worker at work, from the lead or from the user. */
@@ -18,6 +18,8 @@ export interface WorkerEnd {
   text: string;
   turns: number;
   usage: Usage;
+  /** What gave its last answer, and when the task ended; empty when there was none. */
+  origin: UsageOrigin;
   /** With stop "error": why. */
   error?: string;
   /** Messages sent while it worked that it ended without reading. */
@@ -78,6 +80,13 @@ function complete(event: unknown): boolean {
   }
 }
 
+/** Which provider and model gave an answer, as far as the child says it. */
+function originOf(e: { provider?: unknown; message: { model?: unknown } }): Omit<UsageOrigin, "time"> {
+  const { provider } = e;
+  const { model } = e.message;
+  return { ...(typeof provider === "string" ? { provider } : {}), ...(typeof model === "string" ? { model } : {}) };
+}
+
 /** Start a worker on a task. */
 export function startWorker(o: WorkerStart): WorkerProcess {
   // Detached, or it would be killed along with this process (Windows) or get its Ctrl+C (POSIX). On its own it sees
@@ -91,6 +100,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
   let stderr = "";
   let turns = 0;
   let said = "";
+  let last: Omit<UsageOrigin, "time"> | undefined;
   const spent = zero();
   let killer: NodeJS.Timeout | undefined;
   let stopping = false;
@@ -118,6 +128,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
       } else if (e.type === "model_response") {
         const u = e.message.usage;
         turns++;
+        last = originOf(e);
         said = e.message.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("") || said;
         spent.inputTokens += u.input_tokens;
         spent.outputTokens += u.output_tokens;
@@ -160,13 +171,15 @@ export function startWorker(o: WorkerStart): WorkerProcess {
   const ended = new Promise<WorkerEnd>((resolve) => {
     const settle = (why: string, clean = false) => {
       clearTimeout(killer);
-      if (done && clean && error === undefined) resolve({ ...done, unread });
+      const origin = last ? { ...last, time: Date.now() } : {};
+      if (done && clean && error === undefined) resolve({ ...done, origin, unread });
       else
         resolve({
           stop: "error",
           text: done?.text ?? said, // what it did is in the files, also when it could not save
           turns: done?.turns ?? turns,
           usage: done?.usage ?? spent,
+          origin,
           error: error?.trim() || stderr.trim() || why,
           unread,
         });

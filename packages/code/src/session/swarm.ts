@@ -562,6 +562,7 @@ export class Swarm implements Background {
         usage: end.usage,
         stopReason: stopped ? "interrupted" : end.stop,
         ...(end.error ? { error: end.error } : {}),
+        ...end.origin,
       },
       of: lastTask(w),
     });

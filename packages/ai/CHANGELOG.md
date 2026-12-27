@@ -15,6 +15,7 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 - `createProvider(name, env, providers, { maxRetries })`: how often a request is sent again, instead of the provider's own
   number.
 - `brokenArguments(input)`: why the arguments of a tool call were not valid JSON.
+- `AnthropicProvider` takes a `name`, for an endpoint of another's.
 
 ### Changed
 
@@ -28,6 +29,8 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 
 ### Fixed
 
+- `createProvider` gives a provider of your own with `"api": "anthropic"` its own name, as it does for the other APIs. It was
+  `anthropic`, also in its errors.
 - A provider of your own with `api: "anthropic"` is sent its own key and headers only, not those of `ANTHROPIC_CUSTOM_HEADERS`.
 - An endpoint's error text no longer brings the API key into an error, a `retry` event or a log: `[API key]` stands in
   its place, for every provider, also for a key that the endpoint shortened (`sk-abc***wxyz`), and in what the Anthropic SDK prints on stderr.
