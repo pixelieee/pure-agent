@@ -311,7 +311,8 @@ same `req`. The events of a task, and its failure, do not.
   while it works, but `doing`, the tool that runs, with its command or file as `detail`, and `since`, when that began. While its
   model writes there are no `doing` and `detail`. `title` is there when the lead gave one. `open_worker` answers
   `{"type":"worker_opened","name","events":[...]}` with events as `open` has them. Their `id`s are the worker's own, without the
-  prefix that they have while it works. For a worker at work they go to its last whole step; the rest came as live events.
+  prefix that they have while it works. For a worker at work they go to what it saved last, and a call that still runs has no
+  `tool_result`; the rest came as live events.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
 - **`compact`.** Summarize the conversation and go on from the summary, as [`/compact`](slash-commands.md#compact) does; `focus`,

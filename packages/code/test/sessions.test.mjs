@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -393,7 +394,33 @@ describe("pure -c", () => {
     assert.equal(store.list().length, 1);
   });
 
-  test("a session whose last line was cut off goes on from the last whole step, and says so", async () => {
+  test("a command that ran when pure was killed: -c tells the model that it was made", async () => {
+    const home = tmp();
+    const cwd = tmp();
+    const log = path.join(cwd, "ran.txt");
+    // The command connects to this test, so that the test knows when it runs, and ends when the test lets go of it.
+    const server = net.createServer();
+    const connected = new Promise((ok) => server.once("connection", ok));
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    const script = `require("fs").appendFileSync(${JSON.stringify(log)}, "ran;"); require("net").connect(${server.address().port}, "127.0.0.1").on("error", () => {}).on("close", () => process.exit()).resume()`;
+    fs.writeFileSync(path.join(cwd, "deploy.js"), script);
+    reply = (n) => (n === 1 ? { tool: { id: "t1", name: "shell", input: { command: "node deploy.js" } } } : { text: "done" });
+    let child;
+    const killed = run(["--allow", "all", "deploy it"], home, cwd, (c) => (child = c));
+    const socket = await connected;
+    const gone = new Promise((ok) => child.once("exit", ok));
+    child.kill("SIGKILL");
+    await gone;
+    socket.destroy();
+    await killed;
+    server.close();
+    const r = await run(["-c", "go on"], home, cwd);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(sent, /node deploy\.js[\s\S]*may have run in full, in part or not at all[\s\S]*go on/);
+    assert.equal(fs.readFileSync(log, "utf8"), "ran;");
+  });
+
+  test("a session whose last line was cut off goes on without it, and says so", async () => {
     const home = tmp();
     const cwd = tmp();
     const store = new SessionStore(home, cwd);

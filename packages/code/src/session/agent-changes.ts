@@ -2,7 +2,7 @@
 // and the `agents` setting, which goes before the files.
 import fs from "node:fs";
 import path from "node:path";
-import { changeFile, versionIn } from "../common/change-file.js";
+import { changeFile, versionIn, versionOf } from "../common/change-file.js";
 import { isSetting, readConfig, saveUserConfig, userConfigFile, type PureConfig } from "../config/settings.js";
 import type { AgentDef } from "./agents.js";
 
@@ -42,12 +42,20 @@ export function saveAgentFile(home: string, agent: OwnAgent, was?: { name: strin
   const text = agentText(agent);
   const file = was?.name === agent.name ? was.file : path.join(ownAgentsDir(home), `${agent.name}.md`);
   if (was && path.relative(was.file, file) === "") return changeFile(file, () => text, version);
-  if (was) checkVersion(was.file, version);
+  const before = was && version === undefined ? versionIn(was.file) : version;
+  if (was) checkVersion(was.file, before);
   changeFile(file, (there) => {
     if (there !== undefined) throw new Error(`there is a file ${file} already: use another name, or move it away`);
     return text;
   });
-  if (was) fs.rmSync(was.file, { force: true });
+  if (!was) return;
+  try {
+    checkVersion(was.file, before); // again: somebody may have changed it while the new one was written
+  } catch (err) {
+    if (versionIn(file) === versionOf(text)) fs.rmSync(file, { force: true });
+    throw err;
+  }
+  fs.rmSync(was.file, { force: true });
 }
 
 /** Delete an agent's file; `version` as above. */

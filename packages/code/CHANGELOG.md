@@ -205,6 +205,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   the lead still gets that message. The ids of its calls are the same in every event of `--json` and `--rpc`.
 - What a worker or a side question says always stays inside its notice, as text.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
+- When pure is killed while a command or an edit runs, `pure -c` tells the model that the call was made and that its result is
+  not known. The step used to be left out, so the model did not know of it and made the call again.
 - A save looks once more, right before it replaces the log, whether another `pure` saved the session meanwhile, and then
   goes on under a new id. Before, two saves at the same moment could cost the turns of one of them.
 - The effort sent is the one shown: after a switch to a model that does not take the current level, its nearest level was

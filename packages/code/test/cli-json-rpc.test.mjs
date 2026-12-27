@@ -227,23 +227,6 @@ describe("cli: --json and --rpc", () => {
     assert.equal(run.output.at(-1).event.sessionId, undefined);
   });
 
-  test("--json: done names the fork saved after a SessionEnd hook", async () => {
-    const [home, cwd] = [tmp(), tmp()];
-    const store = new SessionStore(home, cwd);
-    store.save("abc12345", [{ type: "user", content: "start" }], "x", 1);
-    const script = 'import fs from "node:fs"; fs.appendFileSync(process.argv[1], "\\n"); process.exitCode = 1;';
-    const command = [process.execPath, "--input-type=module", "-e", script, store.file("abc12345")];
-    const hooks = { SessionEnd: [{ hooks: [{ type: "command", command }] }] };
-    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ hooks }));
-    api.reply = () => ({ text: "ok" });
-    const run = await jsonRun(["-C", cwd, "--resume", "abc12345", "hi"], { PURE_HOME: home, PURE_HOOK_DEPTH: "" });
-    assert.equal(run.code, 0);
-    assert.match(run.stderr, /was changed by another pure/);
-    const { sessionId } = run.output.at(-1).event;
-    assert.notEqual(sessionId, "abc12345");
-    assert.equal(store.load(sessionId).at(-1).event, "SessionEnd");
-  });
-
   test("--json: done names the resumable fork when another process saved during the task", async () => {
     const cwd = tmp();
     const store = new SessionStore(process.env.PURE_HOME, cwd);

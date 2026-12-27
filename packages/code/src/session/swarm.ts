@@ -580,9 +580,10 @@ export class Swarm implements Background {
 
   /** What the lead, whose log is `lead`, has to know of the workers from before when it begins with this swarm. */
   earlier(lead: readonly LogEvent[]): string | undefined {
+    // Read as they are: a call that was running when pure was killed is told as such, not as one that failed.
     const idle = [...this.workers.values()].flatMap((w) => {
       const { name, state, tasks, reported } = w;
-      return state === "working" ? [] : [{ worker: w, name, state, tasks, reported, read: () => this.files.log(name) }];
+      return state === "working" ? [] : [{ worker: w, name, state, tasks, reported, read: () => this.files.log(name, true) }];
     });
     const text = earlierWorkers(idle, this.lost, lead, this.o.cwd);
     const tasks = idle.map((i) => lastTask(i.worker));
