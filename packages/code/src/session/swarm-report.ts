@@ -75,16 +75,26 @@ function listed(all: readonly string[]): string {
 /** How a task ended that failed. */
 export const failedWith = (error: string): string => `failed: ${quotedString(error.trim(), MAX_ERROR)}`;
 
+/** A worker's last message as the lead gets it. */
+export const lastMessage = (name: string, text: string): string => `Its last message:\n<report from="${name}">\n${quoted(cut(text))}\n</report>`;
+
 /**
  * The notice for the lead. `head` says how the task ended; `told` is what the user wrote to the worker, but not what it
  * goes on with; `goOn`: the messages it left unread are its next task, else nobody reads them.
  */
-export function workerReport(name: string, head: string, end: WorkerEnd, changed: ChangedFiles, told: readonly string[], goOn: boolean): string {
+export function workerReport(
+  name: string,
+  head: string,
+  end: Pick<WorkerEnd, "stop" | "text" | "unread">,
+  changed: ChangedFiles,
+  told: readonly string[],
+  goOn: boolean,
+): string {
   const files = end.stop === "end_turn" ? "" : ` ${changed}`; // one that finished says itself what it did
   const rest = goOn ? ` It has not read ${lastOf(end.unread)} yet and goes on with that now: another report follows.` : "";
   const missed = end.unread.length && !goOn ? ` It did not read ${lastOf(end.unread)}.` : "";
   const user = told.length ? `\nWhile it worked, the user told it (for the task as a whole, this counts as said to you):\n${fromUser(told)}` : "";
-  const said = end.text ? `${user ? "\n" : " "}Its last message:\n<report from="${name}">\n${quoted(cut(end.text))}\n</report>` : "";
+  const said = end.text ? `${user ? "\n" : " "}${lastMessage(name, end.text)}` : "";
   return head + files + rest + missed + user + said;
 }
 

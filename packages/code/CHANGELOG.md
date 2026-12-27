@@ -179,6 +179,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   that another pure saves at the same time is kept.
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
+- When a conversation with a swarm goes on in a later session, the lead is told that its workers no longer run, how far each
+  came, and the last message of one whose report was lost, as when pure was killed. Before, it took them for running. Its
+  workers are the ones that this conversation started.
 - When a swarm's worker fails or is stopped, the lead is told which files it had changed, which of its `write` and
   `edit` calls still ran, and what it said last. Before, a failed one left only its error.
 - Two workers of a swarm that edit one file at the same time no longer lose a change.

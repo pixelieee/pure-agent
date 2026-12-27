@@ -1,8 +1,7 @@
 // AgentSession: the one object every mode drives. It owns the agent and what it is made of (provider, model,
 // effort) and where the conversation is kept (a saved session under ~/.pure, or a --session file), so switching
 // models, resuming and saving work the same in the TUI, the plain REPL, print, JSON and RPC modes.
-import fs from "node:fs";
-import path from "node:path";
+
 import {
   AnthropicProvider,
   createProvider,
@@ -42,7 +41,7 @@ import { SideQuestions } from "./side-questions.js";
 import { withSkill } from "./skill-prompt.js";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 import type { Swarm } from "./swarm.js";
-import { type MakeSwarm, SwarmMode } from "./swarm-mode.js";
+import { type MakeSwarm, swarmFolder, SwarmMode } from "./swarm-mode.js";
 
 /**
  * From this size of a conversation on (tokens) the model's window is looked up, as automatic compaction needs it: a window
@@ -216,8 +215,7 @@ export class AgentSession {
     if (this.swarm) return this.swarm;
     if (!this.swarmMode) throw new Error("this session has no swarm mode");
     this.declareDirect(true); // or it would put the plain tools back later
-    const { file, id, store } = this;
-    const { swarm, tools } = this.swarmMode.start(file ? `${path.resolve(file)}.swarm` : id ? path.join(store.dir, `${id}.swarm`) : undefined);
+    const { swarm, tools } = this.swarmMode.start(this.agent.log, swarmFolder(this));
     const own = (this.base.tools ?? coreTools).filter((t) => !tools.some((x) => x.name === t.name));
     this.agent = this.agent.continueWith({ tools: [...own, ...tools], background: swarm });
     return swarm;
@@ -390,6 +388,7 @@ export class AgentSession {
     if (this.file) {
       // A worker's log is pure's own file; any other --session file is the user's, with the mode they give it.
       replaceFile(this.file, Buffer.from(toJSONL(log), "utf8"), { ...(this.worker ? { mode: 0o600 } : {}), orInPlace: !midTask });
+      this.swarm?.saved(log);
       return true;
     }
     if (!this.id || !log.length) return false;
@@ -400,6 +399,7 @@ export class AgentSession {
       this.id = nextId;
       this.notify(`session ${was} was changed by another pure; this conversation continues as session ${this.id}`);
     }
+    this.swarm?.saved(log);
     return true;
   }
 

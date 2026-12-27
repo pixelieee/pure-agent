@@ -9,14 +9,18 @@ import {
   type Background,
   type BackgroundReport,
   type Envelope,
+  type LogEvent,
   type Tool,
   type ToolCall,
   type ToolContext,
   type Usage,
 } from "@pure-agent/core";
 import { sameAgent, type AgentDef } from "./agents.js";
+import { readLog } from "./saved-log.js";
+import { earlierWorkers, finished, type PastWorkers, taskCount } from "./swarm-earlier.js";
 import { ChangedFiles, cantGoOn, failedWith, workerReport } from "./swarm-report.js";
-import { CHILD_ROOT, startWorker, type WorkerEnd, type WorkerMessage, type WorkerProcess, type WorkerStart } from "./worker.js";
+import { lastTask, type ReportedTask, Told } from "./swarm-told.js";
+import { CHILD_ROOT, prefixCallIds, startWorker, type WorkerEnd, type WorkerMessage, type WorkerProcess, type WorkerStart } from "./worker.js";
 
 export const SWARM_DEFAULTS = { workers: 4 } as const;
 /** A worker that failed this many times in a row is not started again. */
@@ -52,6 +56,8 @@ export interface SwarmOptions {
   dir: string;
   /** The directory that the workers work in. Default: this process's. */
   cwd?: string;
+  /** The workers that the conversation has in `dir` already. Default: none. */
+  past?: PastWorkers;
   /** What a new worker can be, as the lead was told; the first is the default. Asked at each start. */
   offered(): readonly AgentDef[];
   /** The roles as they are now: a worker starts each of its tasks with its own role as it is then. */
@@ -80,11 +86,13 @@ export interface WorkerInfo {
 }
 
 /** Kept beside each log, so a later session on the same conversation can go on with the worker. */
-type Saved = Omit<WorkerInfo, "doing"> & Pick<Worker, "roleFile">;
+type Saved = Omit<WorkerInfo, "doing"> & Pick<Worker, "roleFile" | "reported">;
 
 interface Worker extends WorkerInfo {
   /** The file of its role; undefined for a built-in one. Another agent can get the role's name. */
   roleFile?: string;
+  /** The last of its tasks whose report is in the lead's saved log. */
+  reported?: number;
   failures: number;
   /** Stands before the ids of its calls here: two workers', and two tasks', can be the same. */
   prefix: string;
@@ -116,7 +124,10 @@ let tasks = 0;
 
 export class Swarm implements Background {
   private readonly workers = new Map<string, Worker>();
-  private readonly reports: { text: string; child?: NonNullable<BackgroundReport["children"]>[number] }[] = [];
+  private readonly reports: { text: string; child?: NonNullable<BackgroundReport["children"]>[number]; of?: ReportedTask<Worker> }[] = [];
+  private readonly told = new Told<Worker>();
+  /** The workers that the lead has started, and whose files are not there any more. */
+  private readonly lost: string[] = [];
   /** The lead's run, from the last tool call: where events go and approvals come from. */
   private lead?: ToolContext;
   private readonly waiters = new Set<() => void>();
@@ -163,7 +174,15 @@ export class Swarm implements Background {
   take(): BackgroundReport | undefined {
     const got = this.reports.splice(0);
     if (!got.length) return undefined;
-    return { content: got.map((r) => r.text).join("\n\n"), source: "swarm", children: got.flatMap((r) => (r.child ? [r.child] : [])) };
+    const content = got.map((r) => r.text).join("\n\n");
+    const tasks = got.flatMap((r) => r.of ?? []);
+    this.told.took(content, tasks);
+    return { content, source: "swarm", children: got.flatMap((r) => (r.child ? [r.child] : [])) };
+  }
+
+  /** The lead's log was saved as `log`: a later session need not repeat the reports in it. */
+  saved(log: readonly LogEvent[]): void {
+    for (const w of this.told.saved(log)) this.save(w);
   }
 
   async wait(signal: AbortSignal): Promise<boolean> {
@@ -350,6 +369,8 @@ export class Swarm implements Background {
       const how = !named ? "is gone" : named.file && !w.roleFile ? "was saved by an earlier version of pure, without its file" : "is another one now";
       throw new ToolError(`${w.name}'s role ${w.role} ${how}. Start another worker.`);
     }
+    // By its conversation: a task that ended before its first save is not in it.
+    const number = this.tasksOf(w) + 1;
     fs.mkdirSync(this.o.dir, { recursive: true, mode: 0o700 });
     let prompt: string | undefined;
     if (role.prompt) fs.writeFileSync((prompt = this.file(w.name, "prompt.md")), role.prompt, { mode: 0o600 });
@@ -361,7 +382,8 @@ export class Swarm implements Background {
     w.byUser = false;
     w.gone = new AbortController();
     w.doing = undefined;
-    w.tasks++;
+    w.tasks = number;
+    if (w.reported !== undefined) w.reported = Math.min(w.reported, w.tasks - 1);
     w.now = { turns: 0, usage: zero() };
     w.changed = new ChangedFiles(this.o.cwd);
     this.save(w);
@@ -457,6 +479,7 @@ export class Swarm implements Background {
         stopReason: stopped ? "interrupted" : end.stop,
         ...(end.error ? { error: end.error } : {}),
       },
+      of: lastTask(w),
     });
     this.o.note?.(head);
     if (goOn)
@@ -472,75 +495,97 @@ export class Swarm implements Background {
   // ---------- on disk ----------
 
   private save(w: Worker): void {
-    const { name, role, roleFile, state, tasks, turns, usage } = w;
+    const { name, role, roleFile, state, tasks, reported, turns, usage } = w;
     try {
-      const saved: Saved = { name, role, roleFile, state, tasks, turns, usage };
+      const saved: Saved = { name, role, roleFile, state, tasks, reported, turns, usage };
       fs.writeFileSync(this.file(name, "json"), `${JSON.stringify(saved)}\n`, { mode: 0o600 });
     } catch {
       // Its log is what matters; without this file only a later session does not know the worker.
     }
   }
 
-  /** The workers of an earlier session on this conversation. */
-  private load(): void {
-    let files: string[];
+  /** What the lead, whose log is `lead`, has to know of the workers from before when it begins with this swarm. */
+  earlier(lead: readonly LogEvent[]): string | undefined {
+    const idle = [...this.workers.values()].flatMap((w) => {
+      const { name, state, tasks, reported } = w;
+      return state === "working" ? [] : [{ worker: w, name, state, tasks, reported, read: () => this.logOf(name) }];
+    });
+    const text = earlierWorkers(idle, this.lost, lead, this.o.cwd);
+    const tasks = idle.map((i) => lastTask(i.worker));
+    if (text) this.told.took(text, tasks);
+    return text;
+  }
+
+  /** How many tasks a worker's conversation has; when it can't be read, how many it was given. */
+  private tasksOf(w: Worker): number {
     try {
-      files = fs.readdirSync(this.o.dir).filter((f) => /^w-.+\.json$/.test(f));
+      return fs.existsSync(this.file(w.name, "jsonl")) ? taskCount(this.logOf(w.name).log) : 0;
     } catch {
-      return;
-    }
-    for (const f of files.sort()) {
-      try {
-        const s = JSON.parse(fs.readFileSync(path.join(this.o.dir, f), "utf8")) as Saved;
-        if (!NAME.test(s.name) || f !== `w-${s.name}.json` || !fs.existsSync(this.file(s.name, "jsonl"))) continue;
-        const usage = zero();
-        for (const k of Object.keys(usage) as (keyof Usage)[]) usage[k] = Number(s.usage?.[k]) || 0;
-        // "working": pure itself ended without a word, and the worker with it.
-        const state = s.state === "failed" || s.state === "done" ? s.state : "stopped";
-        this.workers.set(s.name, {
-          name: s.name,
-          role: String(s.role),
-          ...(typeof s.roleFile === "string" ? { roleFile: s.roleFile } : {}),
-          state,
-          tasks: Number(s.tasks) || 0,
-          turns: Number(s.turns) || 0,
-          usage,
-          failures: 0,
-          prefix: "",
-          now: { turns: 0, usage: zero() },
-          told: [],
-          changed: new ChangedFiles(this.o.cwd),
-          asked: new Set(),
-        });
-      } catch {
-        // A damaged file hides that worker; its log stays on disk.
-      }
+      return w.tasks;
     }
   }
-}
 
-/** The hook events that belong to a tool call: the `id` of their records is the call's. */
-const CALL_HOOKS = new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure"]);
+  /** A worker's saved conversation. Throws when it can't be read. */
+  private logOf(name: string): { log: LogEvent[]; cut: boolean } {
+    let cut = false;
+    const log = readLog(fs.readFileSync(this.file(name, "jsonl"), "utf8"), () => (cut = true));
+    return { log, cut };
+  }
 
-/** An event of a worker with `prefix` before each id of a call, as core's CallIds does for a sub-agent's. */
-function prefixCallIds(prefix: string, e: Envelope["event"]): Envelope["event"] {
-  switch (e.type) {
-    case "tool_call":
-    case "tool_output":
-    case "tool_result":
-    case "approval_request":
-    case "approval":
-    case "question_request":
-      return { ...e, id: prefix + e.id };
-    case "hook":
-      return CALL_HOOKS.has(e.event) ? { ...e, id: prefix + e.id } : e;
-    case "model_response": {
-      const content = e.message.content.map((b) => (b.type === "tool_use" ? { ...b, id: prefix + b.id } : b));
-      return { ...e, message: { ...e.message, content } };
+  /** "working" on disk: pure itself ended without a word, and the worker with it, if it had not just finished. */
+  private finished(name: string, tasks: number): boolean {
+    try {
+      return finished(this.logOf(name).log, tasks);
+    } catch {
+      return false;
     }
-    case "done":
-      return e.denied ? { ...e, denied: e.denied.map((d) => ({ ...d, id: prefix + d.id })) } : e;
-    default:
-      return e;
+  }
+
+  /** The workers of an earlier session on this conversation: those that its log has first, in that order. */
+  private load(): void {
+    const { started, others } = this.o.past ?? { started: [], others: false };
+    const names = started.filter((name) => NAME.test(name));
+    for (const name of new Set([...names, ...(others ? this.inFolder() : [])])) this.loadOne(name);
+    this.lost.push(...names.filter((name) => !this.workers.has(name)));
+  }
+
+  /** The names that the files in the folder have. */
+  private inFolder(): string[] {
+    try {
+      const names = fs.readdirSync(this.o.dir).flatMap((f) => /^w-(.+)\.json$/.exec(f)?.[1] ?? []);
+      return names.filter((name) => NAME.test(name)).sort();
+    } catch {
+      return []; // it is made with the first worker
+    }
+  }
+
+  private loadOne(name: string): void {
+    try {
+      const s = JSON.parse(fs.readFileSync(this.file(name, "json"), "utf8")) as Saved;
+      if (s.name !== name || !fs.existsSync(this.file(name, "jsonl"))) return;
+      const usage = zero();
+      for (const k of Object.keys(usage) as (keyof Usage)[]) usage[k] = Number(s.usage?.[k]) || 0;
+      const tasks = Number(s.tasks) || 0;
+      const ended = s.state === "working" && this.finished(name, tasks) ? "done" : "stopped";
+      const state = s.state === "failed" || s.state === "done" ? s.state : ended;
+      this.workers.set(s.name, {
+        name: s.name,
+        role: String(s.role),
+        ...(typeof s.roleFile === "string" ? { roleFile: s.roleFile } : {}),
+        state,
+        tasks,
+        ...(Number(s.reported) ? { reported: Number(s.reported) } : {}),
+        turns: Number(s.turns) || 0,
+        usage,
+        failures: 0,
+        prefix: "",
+        now: { turns: 0, usage: zero() },
+        told: [],
+        changed: new ChangedFiles(this.o.cwd),
+        asked: new Set(),
+      });
+    } catch {
+      // A damaged file hides that worker; its log stays on disk.
+    }
   }
 }

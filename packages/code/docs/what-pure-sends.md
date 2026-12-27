@@ -342,6 +342,13 @@ end_turn.)`.
 The user turned on swarm mode. The agent tool now starts workers that run beside you: it returns at once, and each worker's final message reaches you later as a notice. Split the task into parts that don't depend on each other and give each to a worker; do small or tightly coupled work yourself. When you have nothing to do until a worker reports, end your turn: its report wakes you. Don't poll, sleep or repeat a worker's work. Workers share this directory, so give workers that edit at the same time different files. Check the result before you say the task is done.
 ```
 
+When the conversation has workers from before, as after `pure -c --swarm`, the notice goes on with `This conversation has workers
+from before. None of them is running now; ...` and a paragraph for each: `Worker <name> has finished`,
+`failed: <error>`, `was stopped before it finished` or `stopped before it finished (<reason>)`, and what a report has (below),
+unless the lead got that report: then `you had its report`. When the worker's conversation can't be read, its last task is not
+in it, or its end is missing, the paragraph says so. For one whose files are gone the lead is told once that it `can't be reached
+any more`.
+
 A worker is a separate `pure` process. It gets what a new session gets, without `agent` and `ask_user`; the role's
 prompt is added to its system prompt, and its first message is the `task` the lead wrote. `explore` gets no
 instruction files. When a worker's task ends, the lead gets a `swarm` notice: `Worker <name> finished (<n> turns).
