@@ -5,7 +5,8 @@ import path from "node:path";
 import { describe, test } from "node:test";
 import { Swarm } from "../dist/session/swarm.js";
 import { startedWorkers } from "../dist/session/swarm-earlier.js";
-import { api, jsonRun, tmp } from "./cli-harness.mjs";
+import { swarmFolder } from "../dist/session/swarm-mode.js";
+import { api, client, jsonRun, tmp } from "./cli-harness.mjs";
 
 const usage = { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
 const task = { type: "user", content: "go" };
@@ -32,7 +33,9 @@ function leave(dir, name, kept, ...log) {
   fs.writeFileSync(path.join(dir, `w-${name}.json`), JSON.stringify({ name, role: "general", state: "done", tasks: 1, turns: 1, usage, ...kept }));
   fs.writeFileSync(path.join(dir, `w-${name}.jsonl`), log.map((e) => (typeof e === "string" ? e : `${JSON.stringify(e)}\n`)).join(""));
 }
-const swarmOn = (dir, ...started) => new Swarm({ dir, started, offered: () => [], roles: () => [], gate: () => "ask" });
+const swarmWith = (dir, past) => new Swarm({ dir, past, offered: () => [], roles: () => [], gate: () => "ask" });
+const swarmOn = (dir, ...started) => swarmWith(dir, { started, others: false });
+const names = (swarm) => swarm.list().map((w) => w.name);
 /** What the lead is told of the one worker `a`. */
 const told = (dir, ...lead) => swarmOn(dir, "a").earlier(lead).split("\n\n").slice(1).join("\n\n");
 
@@ -107,14 +110,88 @@ describe("the workers from before", () => {
     );
   });
 
-  test("a worker that said nothing is told of once", () => {
+  test("a worker that said nothing is told of until the lead's log is saved with that", () => {
     const dir = path.join(tmp(), "swarm");
     leave(dir, "a", { state: "stopped" }, task, done("", "interrupted"));
-    assert.match(told(dir), /^Worker a was stopped before it finished\. With write and edit it had changed no file;/);
+    const once = /^Worker a was stopped before it finished\. With write and edit it had changed no file;/;
+    assert.match(told(dir), once);
+    const swarm = swarmOn(dir, "a");
+    const text = swarm.earlier([]);
+    swarm.saved([task]);
+    assert.match(told(dir), once);
+    swarm.saved([task, notice(`Swarm mode is on.\n\n${text}`)]);
     assert.equal(told(dir), "Worker a was stopped before it finished; you had its report.");
   });
 
-  test("a conversation's workers are those that its lead started", async () => {
+  test("a worker whose files are gone is told of once", () => {
+    const dir = path.join(tmp(), "swarm");
+    leave(dir, "a", {}, task, said("ok"), done("ok"));
+    fs.writeFileSync(path.join(dir, "w-b.json"), "{");
+    const text = swarmOn(dir, "a", "b", "c", "../no name").earlier([]);
+    const [, a, b, c, ...more] = text.split("\n\n");
+    assert.match(a, /^Worker a has finished/);
+    for (const [name, line] of Object.entries({ b, c }))
+      assert.equal(line, `Worker ${name} can't be reached any more: its conversation is lost, and what it did is not known.`);
+    assert.deepEqual(more, []);
+    assert.doesNotMatch(swarmOn(dir, "a", "b", "c").earlier([notice(text)]), /can't be reached/);
+    assert.equal(swarmOn(dir, "b", "c").earlier([notice(text)]), undefined);
+  });
+
+  test("the others in a folder are the conversation's workers as well when the folder is its own", () => {
+    const dir = path.join(tmp(), "swarm");
+    for (const name of ["a", "b", "c"]) leave(dir, name, {}, task, said("ok"), done("ok"));
+    assert.deepEqual(names(swarmWith(dir, { started: ["b"], others: true })), ["b", "a", "c"]);
+    assert.deepEqual(names(swarmWith(dir, { started: ["b"], others: false })), ["b"]);
+
+    // By how the conversation is kept, wherever that is.
+    const store = { dir: path.join(dir, "store") };
+    assert.deepEqual(swarmFolder({ id: "1", store }), { dir: path.join(store.dir, "1.swarm"), own: true });
+    const file = path.join(store.dir, "1.jsonl");
+    assert.deepEqual(swarmFolder({ file, id: null, store }), { dir: `${file}.swarm`, own: false });
+    assert.equal(swarmFolder({ id: null, store }), undefined);
+  });
+
+  test("a worker is there when pure was killed before the step that started it was saved", async () => {
+    // The lead starts w and runs a command in one step; the command goes on until the test ends it, or for 20 s.
+    const command = "node -e \"setInterval(() => require('fs').existsSync('stop') && process.exit(), 50); setTimeout(process.exit, 20000)\"";
+    const isLead = (b) => b.tools.some((t) => t.name === "stop");
+    const step = [
+      { id: "l1", name: "agent", input: { name: "w", task: "look" } },
+      { id: "l2", name: "shell", input: { command } },
+    ];
+    let first;
+    api.reply = (b) => {
+      if (!isLead(b)) return { text: "port 4711" };
+      if (first === null) first = JSON.stringify(b.messages);
+      return first === undefined ? { tools: step } : { text: "ok" };
+    };
+    for (const kept of [["--save"], ["--session", "run.jsonl"]]) {
+      const cwd = tmp();
+      const env = { PURE_HOME: tmp() };
+      first = undefined;
+      const at = kept.map((a) => (a === "run.jsonl" ? path.join(cwd, a) : a));
+      const c = await client(["-C", cwd, "--swarm", ...at], env);
+      c.send({ type: "prompt", content: "go" });
+      const { id } = await c.event("approval_request");
+      c.send({ type: "approve", id, allow: true });
+      await c.until((l) => l.event?.type === "subagent_end");
+      c.kill();
+      await c.exited;
+      fs.writeFileSync(path.join(cwd, "stop"), "");
+
+      first = null;
+      const saved = kept[0] === "--save";
+      await jsonRun(["-C", cwd, "--swarm", ...(saved ? ["-c"] : at), "go on"], env);
+      assert.match(first, /turned on swarm mode/);
+      if (saved) assert.match(first, /Worker w has finished\. Its last message:.*port 4711/);
+      else assert.doesNotMatch(first, /Worker w |workers from before/);
+      const home = saved ? env.PURE_HOME : cwd;
+      const file = fs.readdirSync(home, { recursive: true }).find((f) => path.basename(f) === "w-w.json");
+      assert.equal(JSON.parse(fs.readFileSync(path.join(home, file), "utf8")).reported, saved ? 1 : undefined);
+    }
+  });
+
+  test("the workers that a conversation started, by the lead's log", async () => {
     const call = (id, name, input) => ({ type: "tool_use", id, name, input });
     const result = (id, isError = false) => ({ type: "tool_result", id, name: "agent", output: "", isError });
     const log = [
