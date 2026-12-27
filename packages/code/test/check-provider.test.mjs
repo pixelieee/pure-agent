@@ -59,6 +59,25 @@ describe("checking a provider", () => {
       }
   });
 
+  test("an answer that has no end", async () => {
+    const mb = Buffer.alloc(1024 * 1024, "x");
+    const server = http.createServer((_, res) => {
+      const more = () => {
+        while (!res.destroyed && res.write(mb));
+      };
+      res.on("drain", more);
+      more();
+    });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    try {
+      const { result, message } = await check(`http://127.0.0.1:${server.address().port}/v1`);
+      assert.deepEqual([result, message], ["wrong_address", "x: the model list is larger than 16 MB"]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
   test("no address, or one that is none", async () => {
     for (const api of ["chat", "responses", "anthropic"]) assert.equal((await check("no address", api)).result, "wrong_address", api);
     const env = { OPENAI_API_KEY: KEY };

@@ -3,6 +3,13 @@
 
 /** What stands in place of a key. */
 const KEY_MARK = "[API key]";
+/** What stands in place of a header's value, which may be no secret. */
+export const HEADER_MARK = "[header value]";
+/** Marks that are there already: those stay as they are. */
+const MARKS = /(\[API key\]|\[header value\]|\[address\])/;
+
+/** Takes something out of a text. */
+export type Clean = (text: string) => string;
 
 /** The key for an endpoint that needs none, where the client insists on one. Not a secret. */
 export const NO_KEY = "none";
@@ -22,7 +29,7 @@ const wordChar = (c: string | undefined): boolean => c !== undefined && /[\p{L}\
 const opens = (text: string, i: number): boolean => !wordChar(text[i - 1]) || /\\(?:[bfnrt]|u[0-9a-f]{4})$/i.test(text.slice(Math.max(0, i - 6), i));
 
 /** The shortened forms: the key's first characters, a mask, its last ones; at least three of the key's in all. */
-function withoutMasked(text: string, key: string): string {
+function withoutMasked(text: string, key: string, mark: string): string {
   let out = "";
   let from = 0;
   for (const m of text.matchAll(MASK)) {
@@ -32,7 +39,7 @@ function withoutMasked(text: string, key: string): string {
     let last = Math.min(key.length, text.length - end);
     while (last > 0 && !(text.startsWith(key.slice(-last), end) && !wordChar(text[end + last]))) last--;
     if (first + last < 3) continue;
-    out += text.slice(from, m.index - first) + KEY_MARK;
+    out += text.slice(from, m.index - first) + mark;
     from = end + last;
   }
   return out + text.slice(from);
@@ -42,14 +49,14 @@ function withoutMasked(text: string, key: string): string {
  * Every run of PIECE or more characters that the key has too: a key that was cut off, or stands inside a longer word.
  * `read`: the text as it is compared, character for character.
  */
-function withoutPieces(text: string, key: string, read = text): string {
+function withoutPieces(text: string, key: string, mark: string, read = text): string {
   let out = "";
   let from = 0;
   for (let i = 0; i + PIECE <= text.length; i++) {
     if (!key.includes(read.slice(i, i + PIECE))) continue;
     let end = i + PIECE;
     while (end < text.length && key.includes(read.slice(i, end + 1))) end++;
-    out += text.slice(from, i) + KEY_MARK;
+    out += text.slice(from, i) + mark;
     from = end;
     i = end - 1;
   }
@@ -85,41 +92,53 @@ function base64Forms(key: string): string[] {
 }
 
 /** `text` without `key`, which is as the text has it. */
-function without(text: string, key: string): string {
+function without(text: string, key: string, mark: string): string {
   const whole = text.replaceAll(key, (found, at: number) =>
-    key.length >= SHORT || (opens(text, at) && !wordChar(text[at + key.length])) ? KEY_MARK : found,
+    key.length >= SHORT || (opens(text, at) && !wordChar(text[at + key.length])) ? mark : found,
   );
-  return withoutPieces(withoutMasked(whole, key), key);
+  return withoutPieces(withoutMasked(whole, key, mark), key, mark);
 }
 
 /**
- * `text` with KEY_MARK for each occurrence of `key`: whole, shortened with a mask, or a long piece of it, also in base64.
+ * Puts `mark` for each occurrence of `key`: whole, shortened with a mask, or a long piece of it, also in base64.
  * A mark that is there already stays as it is. Text over MAX_TEXT is cut.
  */
-export function redactKey(text: string, key: string | null | undefined): string {
+export function keyRemover(key: string | null | undefined, mark = KEY_MARK): Clean {
   const bare = key?.trim();
-  if (!bare || bare === NO_KEY) return text;
-  // What is cut off may have left a piece of the key at the end: that goes too.
-  const cut = text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) : text;
+  if (!bare || bare === NO_KEY) return (text) => text;
   // The second form is the key inside JSON text.
-  const forms = new Set([bare, JSON.stringify(bare).slice(1, -1)]);
-  const unmarked = (s: string, clean: (part: string) => string) => s.split(KEY_MARK).map(clean).join(KEY_MARK);
-  let out = cut;
-  for (const form of forms) out = unmarked(out, (part) => without(part, form));
-  for (const form of base64Forms(bare)) out = unmarked(out, (part) => withoutPieces(part, form, urlLetters(part)));
-  return cut === text ? out : out.slice(0, -2 * bare.length);
+  const forms = [...new Set([bare, JSON.stringify(bare).slice(1, -1)])];
+  const encoded = base64Forms(bare);
+  // Every second part is a mark.
+  const unmarked = (text: string, clean: Clean) =>
+    text
+      .split(MARKS)
+      .map((part, i) => (i % 2 ? part : clean(part)))
+      .join("");
+  return (text) => {
+    // What is cut off may have left a piece of the key at the end: that goes too.
+    const cut = text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) : text;
+    let out = cut;
+    for (const form of forms) out = unmarked(out, (part) => without(part, form, mark));
+    for (const form of encoded) out = unmarked(out, (part) => withoutPieces(part, form, mark, urlLetters(part)));
+    return cut === text ? out : out.slice(0, -2 * bare.length);
+  };
 }
 
-type Keys = readonly (string | null | undefined)[];
+/** All of them, one after the other. */
+export const inTurn =
+  (cleans: readonly Clean[]): Clean =>
+  (text) =>
+    cleans.reduce((t, clean) => clean(t), text);
 
 /**
- * A value without the keys, for what another library made from an endpoint's answer: strings, the lists and plain
+ * A value with its texts cleaned, for what another library made from an endpoint's answer: strings, the lists and plain
  * objects that hold them, headers, and errors. An error is changed in place, with its causes, so that its class stays.
  */
-export function redactValue(value: unknown, keys: Keys, seen = new Set<unknown>()): unknown {
-  if (typeof value === "string") return keys.reduce<string>(redactKey, value);
+export function redactValue(value: unknown, clean: Clean, seen = new Set<unknown>()): unknown {
+  if (typeof value === "string") return clean(value);
   if (typeof value === "number") {
-    const text = redactValue(String(value), keys);
+    const text = clean(String(value));
     return text === String(value) ? value : text;
   }
   if (typeof value !== "object" || value === null || seen.has(value)) return value;
@@ -128,16 +147,16 @@ export function redactValue(value: unknown, keys: Keys, seen = new Set<unknown>(
     for (const name of Object.getOwnPropertyNames(value)) {
       const own = value as unknown as Record<string, unknown>;
       try {
-        const clean = redactValue(own[name], keys, seen);
-        if (clean !== own[name]) own[name] = clean;
+        const cleaned = redactValue(own[name], clean, seen);
+        if (cleaned !== own[name]) own[name] = cleaned;
       } catch {
         // A frozen error: not made by the SDK.
       }
     }
     return value;
   }
-  if (Array.isArray(value)) return value.map((v) => redactValue(v, keys, seen));
-  if (value instanceof Headers) return new Headers([...value].map(([k, v]): [string, string] => [k, redactValue(v, keys) as string]));
+  if (Array.isArray(value)) return value.map((v) => redactValue(v, clean, seen));
+  if (value instanceof Headers) return new Headers([...value].map(([k, v]): [string, string] => [k, clean(v)]));
   if (Object.getPrototypeOf(value) !== Object.prototype) return value;
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [redactValue(k, keys), redactValue(v, keys, seen)]));
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [clean(k), redactValue(v, clean, seen)]));
 }

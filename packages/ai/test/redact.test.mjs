@@ -5,7 +5,9 @@ import { describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
 import { AnthropicProvider, ChatProvider, ContextOverflowError, createProvider, ProviderError, ResponsesProvider } from "@pure-agent/ai";
 import { stubServer } from "../../../test/helpers.mjs";
-import { redactKey, redactValue } from "../dist/providers/redact.js";
+import { inTurn, keyRemover, redactValue } from "../dist/providers/redact.js";
+
+const redactKey = (text, key) => keyRemover(key)(text);
 
 const KEY = "sk-test-Zq81mVx02LrT55bN";
 const MARK = "[API key]";
@@ -91,7 +93,7 @@ describe("no provider's errors show the key", () => {
     const make = (url) =>
       new AnthropicProvider({ client: new Anthropic({ apiKey: "other-key-0", baseURL: url.replace(/\/v1$/, ""), maxRetries: 0 }) });
     const { err } = await failure(make, { status: 401, body: error });
-    assert.equal(err.error.error.message, `trace on; got Bearer ${MARK} and ${MARK}`);
+    assert.equal(err.error.error.message, "trace on; got Bearer [header value] and [header value]");
   });
 
   test("anthropic: what the SDK prints about stream data that it can't parse", async (t) => {
@@ -196,7 +198,7 @@ describe("redactValue()", () => {
       headers: new Headers({ "x-echo": KEY, "x-id": "1" }),
       status: 401,
     });
-    assert.equal(redactValue(err, [undefined, KEY]), err);
+    assert.equal(redactValue(err, inTurn([keyRemover(undefined), keyRemover(KEY)])), err);
     assert.equal(err.cause, cause);
     assert.ok(!inspect(err, { depth: 10, showHidden: true }).includes(KEY));
     assert.deepEqual(err.error, { list: [hidden, 7, null], [MARK]: true });
@@ -213,8 +215,8 @@ describe("redactValue()", () => {
   });
 
   test("a key with a quote in it, or of digits, inside a body", () => {
-    assert.deepEqual(redactValue({ message: 'bad ab"cdefgh' }, ['ab"cdefgh']), { message: `bad ${MARK}` });
-    assert.deepEqual(redactValue({ key: 123456789012 }, ["123456789012"]), { key: MARK });
+    assert.deepEqual(redactValue({ message: 'bad ab"cdefgh' }, keyRemover('ab"cdefgh')), { message: `bad ${MARK}` });
+    assert.deepEqual(redactValue({ key: 123456789012 }, keyRemover("123456789012")), { key: MARK });
   });
 });
 

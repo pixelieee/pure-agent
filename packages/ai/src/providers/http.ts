@@ -8,7 +8,7 @@ import tls from "node:tls";
 import type { SampleContext } from "../provider.js";
 import { wellFormed } from "../well-formed.js";
 import { ContextOverflowError, ProviderError, isTransientCode, isTransientStatus, overflowOf } from "./errors.js";
-import { redactKey } from "./redact.js";
+import { keyRemover } from "./redact.js";
 
 export interface HttpOptions {
   /** Provider name, used in errors (never the URL, which may be private). */
@@ -205,7 +205,8 @@ export function warm(opts: HttpOptions): Promise<void> {
         { method: "GET", warmUp: true },
         { signal: AbortSignal.timeout(60_000), emit: () => {} },
       );
-      await res.arrayBuffer();
+      let size = 0;
+      for await (const chunk of res.body ?? []) if ((size += chunk.length) > MAX_LIST) break;
     } catch {
       // only a head start: the real call reports any problem
     } finally {
@@ -298,8 +299,9 @@ export function endpointError(
   const code = asText(info.code);
   // Told by the original words: a short key may be one of them.
   const overflow = overflowOf(opts.provider, info.status, prefix + text.slice(0, info.max), code);
-  const said = prefix + redactKey(text, opts.apiKey).slice(0, info.max);
-  const shown = { status: info.status, code: code && redactKey(code, opts.apiKey) };
+  const clean = keyRemover(opts.apiKey);
+  const said = prefix + clean(text).slice(0, info.max);
+  const shown = { status: info.status, code: code && clean(code) };
   if (overflow) return new ContextOverflowError(opts.provider, said, { ...shown, tokens: overflow.tokens, limit: overflow.limit });
   return new ProviderError(opts.provider, said, { ...shown, ...(info.retryable && { retryable: true, ...info.retryable }) });
 }
@@ -544,6 +546,6 @@ export function json<T>(opts: HttpOptions, data: string, what = "stream data"): 
   try {
     return JSON.parse(data) as T;
   } catch {
-    throw new ProviderError(opts.provider, `unexpected ${what}: ${redactKey(data, opts.apiKey).slice(0, 200)}`);
+    throw new ProviderError(opts.provider, `unexpected ${what}: ${keyRemover(opts.apiKey)(data).slice(0, 200)}`);
   }
 }
