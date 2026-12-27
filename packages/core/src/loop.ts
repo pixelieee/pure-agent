@@ -6,6 +6,7 @@ import type { CompactionRecord } from "./compaction.js";
 import type { CompactionRun, Compactor } from "./compactor.js";
 import { HOOK_LIMITS, type HookRecord } from "./hooks.js";
 import type { AgentOptions } from "./options.js";
+import { killsDone } from "./process-tree.js";
 import type { Replay } from "./replay.js";
 import { pause, TurnRetries } from "./retry.js";
 import type { Runtime } from "./runtime.js";
@@ -86,6 +87,7 @@ export class Loop {
     const finish = async (stop: StopReason): Promise<RunResult> => {
       const stopReason = stop === "interrupted" && rt.timedOut ? "timeout" : stop;
       await stopBackground(rt);
+      await killsDone(); // above all of hooks: a stopped one does not hold up the run until here
       const total = { ...usage };
       for (const c of rt.childRuns) for (const k of Object.keys(total) as (keyof Usage)[]) total[k] += c.usage[k];
       const r: RunResult = {
