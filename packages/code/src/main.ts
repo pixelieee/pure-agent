@@ -33,10 +33,11 @@ import { parseWorkerTrust, WORKER_TRUST, type WorkerTrust } from "./config/worke
 import { agentModel } from "./session/agent-model.js";
 import { AgentSet } from "./session/agent-set.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } from "./session/agents.js";
-import { safe } from "./common/terminal-text.js";
+import { oneLine } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistTool } from "./session/checklist.js";
 import { pureHome } from "./config/paths.js";
+import { notThere } from "./config/not-there.js";
 import { loadConfig, parseProviders, readAgentSettings } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
 import { whyNotSaved } from "./config/providers.js";
@@ -92,7 +93,7 @@ const mode: "rpc" | "json" | "pretty" = opt.rpc ? "rpc" : opt.json ? "json" : "p
 const warned = new Set<string>();
 /** Each problem once: a file that is read again has the same ones. */
 const warn = (msg: string) => {
-  if (!warned.has(msg)) process.stderr.write(`pure: ${safe(msg)}\n`);
+  if (!warned.has(msg)) process.stderr.write(`pure: ${oneLine(msg)}\n`);
   warned.add(msg);
 };
 const undecided = opt.worker ? undefined : undecidedKey(pureHome(), process.env);
@@ -100,6 +101,7 @@ if (undecided) fail(undecided);
 const shell = shellEnv(process.env);
 loadCredentials(pureHome(), process.env, warn);
 const config = loadConfig(pureHome(), path.resolve(opt.cwd ?? "."), warn);
+for (const problem of notThere(config, path.resolve(opt.cwd ?? "."))) warn(problem);
 // A worker's lead may use a provider that no settings file has, or has otherwise: one set for that session only.
 if (opt.worker) config.providers = { ...config.providers, ...parseProviders(process.env[WORKER_PROVIDERS] ?? "{}") };
 delete process.env[WORKER_PROVIDERS];
