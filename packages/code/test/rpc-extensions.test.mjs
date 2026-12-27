@@ -514,6 +514,38 @@ describe("--rpc save_hook and remove_hook", () => {
     await c.close();
   });
 
+  test("plan mode runs no command while a guard sees reads alone, also one that was changed until the task is over", {
+    skip: process.platform === "win32",
+  }, async () => {
+    const { cwd, env } = place();
+    const c = await client(["-C", cwd], env);
+    await c.ask({ type: "set", mode: "plan" });
+    const save = (matcher, id) =>
+      c.ask({ type: "save_hook", hook: { event: "PreToolUse", matcher, command: [process.execPath, "--version"] }, ...(id ? { id } : {}) });
+    let id;
+    let n = 0;
+    /** Whether `ls` runs in a task, in which the hooks change before the model calls it. */
+    const runs = async (change) => {
+      let answer;
+      const asked = new Promise((resolve) => {
+        api.reply = () => (resolve(), new Promise((reply) => (answer = reply)));
+      });
+      c.send({ type: "prompt", content: "go" });
+      await asked;
+      if (change) [{ id }] = (await change()).hooks;
+      api.reply = () => ({ text: "ok" });
+      answer({ tool: { id: `t${++n}`, name: "shell", input: { command: "ls" } } });
+      const { isError } = await c.event("tool_result");
+      await c.event("done");
+      return !isError;
+    };
+    assert.equal(await runs(), true);
+    assert.equal(await runs(() => save("read")), false, "a new guard counts at once");
+    assert.equal(await runs(() => save("read|shell", id)), false, "the running agent has the old one still");
+    assert.equal(await runs(), true, "the new one sees commands");
+    await c.close();
+  });
+
   test("one that could not be used is an error to show; --no-hooks saves it and runs none", async () => {
     const { home, cwd, env } = place();
     const c = await client(["-C", cwd, "--no-hooks"], env);

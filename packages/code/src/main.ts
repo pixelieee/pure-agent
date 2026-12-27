@@ -50,6 +50,7 @@ import { NoProvider } from "./session/no-provider.js";
 import { Approvals, isBash } from "./modes/approvals.js";
 import { reportFailures } from "./modes/mcp-failures.js";
 import { anthropicReady, readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
+import { planCommands } from "./modes/plan-commands.js";
 import { printPortrait } from "./modes/interactive/banner.js";
 import { runInteractive } from "./modes/interactive/index.js";
 import { askOnLine, askQuestionsOnLine, LineInput } from "./modes/interactive/lines.js";
@@ -405,9 +406,14 @@ const makeSwarm: MakeSwarm = (dir, past) => {
 const guard = check(() => startGuard(config));
 // Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
 const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome(), off: () => bypass.on })];
-/** The configured hooks that the agent has, to tell when they have changed. */
+/** The configured hooks that the agent has, to tell when they have changed, and their definitions. */
 let given = hooks.hooks;
-const agentHooks = () => [...guard, ...(given = hooks.hooks), ...protect];
+let givenDefs = [...hooks.defs];
+const agentHooks = () => {
+  given = hooks.hooks;
+  givenDefs = [...hooks.defs];
+  return [...guard, ...given, ...protect];
+};
 try {
   const executor =
     passEnv.length || config.shell
@@ -489,6 +495,7 @@ try {
 } catch (err) {
   fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));
 }
+const bash = isBash(session.agent.executor.shell, config.shell);
 const ctx: ModeContext = (context = {
   shell,
   mode,
@@ -498,7 +505,14 @@ const ctx: ModeContext = (context = {
   session,
   allowed,
   bypass,
-  approvals: new Approvals((answer) => context?.current?.send(answer), isBash(session.agent.executor.shell, config.shell)),
+  approvals: new Approvals(
+    (answer) => context?.current?.send(answer),
+    bash,
+    "ask",
+    undefined,
+    // A hook that was changed counts until the running agent has the new one.
+    planCommands({ cwd: session.agent.executor.cwd, bash, hooks: () => [...hooks.defs, ...givenDefs], env: process.env }),
+  ),
   compat,
   credentials,
   typed: new Set(),

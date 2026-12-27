@@ -9,10 +9,10 @@
 //     workers, open_worker, steer_worker, stop_worker, settings, save_settings, instructions, user_instructions,
 //     save_user_instructions, memory, remember, forget, restore_memory, accept_memory, drop_memory, skills, enable_skill, hooks,
 //     enable_hook, save_hook, remove_hook, approve_hooks, revoke_hooks, mcp, reload_mcp, save_mcp, remove_mcp, approve_mcp, revoke_mcp,
-//     reconnect_mcp, agents, set_agent, save_agent, remove_agent, compact: requests with one reply each (rpc-requests.ts)
+//     reconnect_mcp, agents, set_agent, save_agent, remove_agent, compact, transcribe: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, {"type":"mcp_state",...} for the MCP servers,
-//   {"type":"not_saved","message"} and {"type":"error","message"}.
+//   {"type":"aside_text","delta"} before the reply to an aside, {"type":"not_saved","message"} and {"type":"error","message"}.
 import type { ContentBlock } from "@pure-agent/ai";
 import type { Content } from "@pure-agent/core";
 import { blocksOf } from "../common/blocks.js";
@@ -21,7 +21,6 @@ import { emit, type ModeContext, needsSetup, noProvider } from "./context.js";
 import { readAhead, readLines } from "../common/json-lines.js";
 import { jsonOutput, reportNotSaved } from "./json.js";
 import { LateMessages } from "./late-messages.js";
-import { taskIn } from "./permission-mode.js";
 import { contentOf } from "./rpc-content.js";
 import { reportMcp } from "./rpc-mcp-state.js";
 import type { RpcMessage } from "./rpc-message.js";
@@ -92,10 +91,12 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     ctx.current?.send({ type: "interrupt" });
     process.stdin.destroy();
   });
-  /** Aborted when nobody waits for a request any more, which a model endpoint could hold for ever. */
+  /** Aborted when the client no longer reads. */
   const gone = new AbortController();
+  /** For a request that the loop below waits for, which a model endpoint could hold for ever: aborted also once the input is closed. */
+  const overdue = new AbortController();
   const { lines, ended } = readAhead(readLines(process.stdin));
-  void ended.then(() => setTimeout(() => gone.abort(), LATE_REPLIES_MS));
+  void ended.then(() => setTimeout(() => overdue.abort(), LATE_REPLIES_MS));
   let running: Promise<void> | null = null;
   const begin = (task: Content): void => {
     stopping = false;
@@ -126,10 +127,11 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       return true;
     }
     if (inputClosed) return false;
-    begin(taskIn(approvals.mode, message));
+    begin(approvals.task(message));
     return true;
   };
   const late = new LateMessages(give);
+  const awaited = AbortSignal.any([gone.signal, overdue.signal]);
   /** The requests whose reply waits for the network. */
   let slow: Promise<unknown> = Promise.resolve();
   for await (const line of lines) {
@@ -154,7 +156,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     const error = (message: string) => reply({ type: "error", message });
     const request = requestOf(msg.type);
     if (request) {
-      const answered = (async () => request.run(ctx, msg, late, gone.signal, reply))().then(
+      const answered = (async () => request.run(ctx, msg, late, request.slow ? gone.signal : awaited, reply))().then(
         (line) => line && reply(line),
         (err: Error) => error(err.message),
       );
@@ -176,7 +178,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       const by = ctx.opt.worker && (msg.by === "user" || msg.by === "lead") ? { by: msg.by } : {};
       if (current) current.send({ type: "steer", content, ...by });
       else if (msg.type === "prompt" && needsSetup(ctx)) error(noProvider(ctx)!);
-      else if (msg.type === "prompt") begin(taskIn(approvals.mode, content));
+      else if (msg.type === "prompt") begin(approvals.task(content));
       else error("nothing is running");
     } else if (msg.type === "approve") {
       if (typeof msg.id !== "string") error('approve needs a string "id"');
