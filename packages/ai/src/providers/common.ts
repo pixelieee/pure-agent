@@ -1,20 +1,24 @@
-// What the fetch-based providers share: tool-call ids, foreign thinking blocks, and building the logged message.
-import { isNotice, type ContentBlock, type ImageBlock, type Message, type ModelMessage } from "../types.js";
+// What the fetch-based providers share: tool-call ids, state that belongs to one API, and building the logged message.
+import { isNotice, type ContentBlock, type ImageBlock, type Message, type ModelMessage, type ThinkingBlock, type ToolUseBlock } from "../types.js";
 
 /**
  * Thinking from a non-Anthropic API is logged as a thinking block whose signature is `pure:<protocol>`, with
  * any opaque state after a second colon (`pure:responses:<encrypted reasoning>`). Each provider sends back only
- * its own; Anthropic never sees them.
+ * its own; Anthropic never sees them. A tool call's `signature` works the same way.
  */
 const FOREIGN = "pure:";
 
-export const isForeign = (b: { type: string; signature?: unknown }): boolean =>
-  b.type === "thinking" && typeof b.signature === "string" && b.signature.startsWith(FOREIGN);
+const sign = (protocol: string, state = ""): string => `${FOREIGN}${protocol}${state && `:${state}`}`;
 
-/** The opaque state of a thinking block this protocol wrote, "" if it has none, undefined if not this protocol's. */
-export function ownThinking(b: ContentBlock, protocol: string): string | undefined {
-  if (b.type !== "thinking" || !b.signature.startsWith(`${FOREIGN}${protocol}`)) return undefined;
-  const rest = b.signature.slice(FOREIGN.length + protocol.length);
+/** Whether a block carries another API's signature: thinking that it wrote, or a call with state of its own. */
+export const isForeign = (b: ContentBlock): b is ThinkingBlock | ToolUseBlock =>
+  (b.type === "thinking" || b.type === "tool_use") && !!b.signature?.startsWith(FOREIGN);
+
+/** The opaque state in the signature of a block that this protocol wrote, "" if it has none, undefined if not this protocol's. */
+export function ownState(b: ThinkingBlock | ToolUseBlock, protocol: string): string | undefined {
+  const mark = sign(protocol);
+  if (!b.signature?.startsWith(mark)) return undefined;
+  const rest = b.signature.slice(mark.length);
   return rest === "" ? "" : rest.startsWith(":") ? rest.slice(1) : undefined;
 }
 
@@ -108,7 +112,8 @@ export interface Draft {
   /** Opaque state to store with the thinking (encrypted reasoning). */
   thinkingState?: string;
   text: string;
-  calls: { name: string; args: string }[];
+  /** `state`: opaque, to store with the call. */
+  calls: { name: string; args: string; state?: string }[];
   stop: "end_turn" | "max_tokens" | "refusal";
   /** Input tokens including cached ones; output tokens including reasoning. */
   usage: { input: number; output: number; cached: number };
@@ -121,10 +126,18 @@ export function toMessage(protocol: string, draft: Draft, messages: readonly Mes
     content.push({
       type: "thinking",
       thinking: draft.thinking,
-      signature: `${FOREIGN}${protocol}${draft.thinkingState ? ":" + draft.thinkingState : ""}`,
+      signature: sign(protocol, draft.thinkingState),
     });
   if (draft.text) content.push({ type: "text", text: draft.text, citations: null });
-  draft.calls.forEach((c, n) => content.push({ type: "tool_use", id: callId(messages, n, turn), name: c.name, input: parseArgs(c.args) }));
+  draft.calls.forEach((c, n) =>
+    content.push({
+      type: "tool_use",
+      id: callId(messages, n, turn),
+      name: c.name,
+      input: parseArgs(c.args),
+      ...(c.state ? { signature: sign(protocol, c.state) } : {}),
+    }),
+  );
   return {
     id: draft.id ?? `msg_${Date.now().toString(36)}`,
     type: "message",

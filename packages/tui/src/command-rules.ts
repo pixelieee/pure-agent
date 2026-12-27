@@ -89,7 +89,8 @@ function prefixOf(words: ShellWord[], piped: boolean): string | undefined {
     .join(" ");
 }
 
-function argumentsAllowed(command: KnownCommand, args: ShellWord[]): boolean {
+/** Whether all arguments of a known command are on its list. */
+export function argumentsAllowed(command: KnownCommand, args: ShellWord[]): boolean {
   let options = true;
   let value = false; // the next word is the value of this option
   return args.every((word) => {
@@ -141,7 +142,7 @@ const RUNS_IN_FORMAT = /%[-+ ]?G/;
  */
 const SPECIAL_IN_PROJECT = /[%^!{}[\]]|^@|(^|\/)\.[^/]*[*?]/;
 /** A path that may lie outside the project, whose code and configuration would then run. */
-const OUTSIDE = /(^|=|^-[a-z])([\\/~]|[a-z]:(?!:))|(^|[\\/=]|^-[a-z])\.\.([\\/]|$)/i;
+export const OUTSIDE = /(^|=|^-[a-z])([\\/~]|[a-z]:(?!:))|(^|[\\/=]|^-[a-z])\.\.([\\/]|$)/i;
 
 /** Whether an argument is surely what it looks like to a command of this kind. */
 function readable({ text, glob }: ShellWord, kind: KnownKind): boolean {

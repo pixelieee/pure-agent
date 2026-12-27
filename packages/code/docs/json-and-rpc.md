@@ -35,7 +35,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `user` | Durable | `content`, `steer?`, `by?` | The task, or a steer delivered at a step boundary. For a swarm's worker, `by` says who wrote the steer: `user` (`steer_worker`) or `lead` |
 | `thinking` | Live | `delta` | A piece of the model's thinking |
 | `text` | Live | `delta` | A piece of the model's answer |
-| `model_response` | Durable | `message`, `provider`, `time` | The whole model turn, in the Anthropic Messages format (`model`, `content`, `stop_reason`, `usage`), which provider answered, and when |
+| `model_response` | Durable | `message`, `provider`, `time` | The whole model turn, in the Anthropic Messages format (`model`, `content`, `stop_reason`, `usage`), which provider answered, and when. A `tool_use` block may have a `signature`: what the provider wants back with the call |
 | `partial_response` | Durable | `text` | An interrupt or the time limit cut the model's answer off: its text so far, in place of `model_response`. The model sees it with the next prompt, with a `notice` that says so. The tokens it took are not known: neither the log nor a `usage` has them |
 | `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
 | `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. They stop, and say so, after 1,000,000 characters of one call. Its `tool_result` still holds what the model gets |
@@ -117,8 +117,8 @@ pure --json "summarise README.md" | jq -r 'select(.event.type == "done") | .even
 
 `pure --rpc` starts, prints a `ready` line, and waits for commands, one JSON object per line. Lines end at `\n` only.
 When the client has closed its end of stdout, pure finds out at the next line it writes; it then stops the task, saves
-the session and exits. When the client closes stdin, the running task ends first and `SessionEnd` hooks run; a `models`
-or `aside` reply still on its way then has 3 seconds.
+the session and exits. When the client closes stdin, the running task ends first and `SessionEnd` hooks run; a `models`,
+`aside` or `transcript` reply still on its way then has 3 seconds. A `compact` is stopped 3 seconds after stdin closes.
 
 ```json
 {"type":"ready","provider":"openai","model":"gpt-6.3-astra","effort":"high","session":null,"cwd":"/home/me/project","tools":["read","write","edit","shell"]}
@@ -200,6 +200,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"stop_worker","name":"parser"}` | `worker` | Yes |
 | `{"type":"reset"}` | `state`; none without a `req` | `busy` |
 | `{"type":"compact","focus":"the failing tests"}` | `compacted` | `busy` |
+| `{"type":"transcribe","provider":"openai","model":"gpt-transcribe","audio":{...}}` | `transcript` | Yes |
 | `{"type":"providers"}` | `providers` | Yes |
 | `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
 | `{"type":"check_provider","name":"openai"}` | `provider_check` | Yes |
@@ -253,8 +254,9 @@ same `req`. The events of a task, and its failure, do not.
     it takes. The level you gave comes back with a model that takes it.
   - `mode` is a [permission mode](permissions-and-security.md#permission-modes): `ask`, `accept-edits`, `plan` or `auto`. It
     counts at once, also for a task that runs. The calls that wait for an answer are decided again, a sub-agent's and a
-    worker's too: what the new mode runs is approved, `plan` refuses all but those of [`askInPlan`](mcp.md#fields), and the
-    rest go on waiting, as do those that a hook or a protected path asks about. An `approval` event says what became of each. The calls of one model
+    worker's too: what the new mode runs is approved, `plan` refuses all but those of [`askInPlan`](mcp.md#fields) and, on
+    macOS and Linux, commands that only read, which run unless they are a worker's, and the rest go on waiting, as do those that a hook or a protected
+    path asks about. An `approval` event says what became of each. The calls of one model
     turn are checked together, before the first of them runs: those already let through still run (`interrupt` stops
     them). The mode stays after `open` and `reset`. `--rpc` starts in `ask`, whatever the `mode` setting says. `yolo`
     cannot be set; after `--yolo`, setting any mode puts the protected paths back. What `--allow` covers runs in every mode.
@@ -375,6 +377,16 @@ same `req`. The events of a task, and its failure, do not.
   - The reply is an `error`, and the conversation goes on as it was, when there is nothing to summarize, a `PreCompact` hook
     refuses or the summary fails. It is `busy` also while an `aside` with `steer` is still to be answered, as its message may
     start a task.
+- **`transcribe`.** Write down a recording, for dictation. The reply is `{"type":"transcript","text":"..."}`, with `""` when
+  nothing is said. The words go to the client only: send them with a `prompt` if they are meant for the agent.
+  - `provider` is `openai`, `openai-compatible` or one of your own with `api` `chat` or `responses`, and `model` is a speech
+    model of it, which finds out the language. The recording goes to that provider's `/audio/transcriptions`, with its key and address,
+    whichever provider the agent uses. `models` does not list OpenAI's speech models.
+  - `audio` is `{"media_type":"audio/webm","data":"<base64>"}`: WebM, Ogg, WAV (`audio/wav`), MP3 (`audio/mpeg`), MP4
+    (`audio/mp4`) or FLAC, at most 25 MB in base64. What a browser adds, as in `audio/webm;codecs=opus`, is left out. Not
+    every host takes all of them.
+  - The recording is sent again only when the host can't have worked on it: no connection, a 429 or a 503.
+  - The reply is an `error` when the provider has no key, has no speech to text, or refuses.
 - **`providers`.** `{"type":"providers","providers":[{"name","configured","baseURLSet"}]}`: `openai`, `anthropic` and your own
   providers; whether each can be used (its key is there, or it needs none), and whether a base URL is set for it.
 - **`setup`.** Set a provider up and switch to it, as [`/provider`](slash-commands.md#provider) and the first-run setup do.
@@ -658,7 +670,7 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 ### Approvals
 
 Calls that neither `--allow` nor the [permission mode](#requests) covers become `approval_request` events; `plan` mode
-refuses them without one, except those of MCP tools that [`askInPlan`](mcp.md#fields) names, and the [protected paths](permissions-and-security.md#protected-paths) ask in the other modes. A [swarm](subagents.md#swarm-mode)
+refuses them without one, but for commands that [only read](permissions-and-security.md#permission-modes), which run, and MCP tools that [`askInPlan`](mcp.md#fields) names, which ask. The [protected paths](permissions-and-security.md#protected-paths) ask in the other modes. A [swarm](subagents.md#swarm-mode)
 worker's request has `agent` `agent/<worker>`: take the worker's name from there, not from the `id`. The task waits until you
 answer with the same `id`. A typical sequence:
 
