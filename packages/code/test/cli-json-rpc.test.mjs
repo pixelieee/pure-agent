@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { SessionStore } from "../dist/session/store.js";
-import { api, cli, client, jsonRun, start, tmp, toolThenDone } from "./cli-harness.mjs";
+import { api, client, jsonRun, start, tmp, toolThenDone } from "./cli-harness.mjs";
+import { runPure } from "./start-pure.mjs";
 
 describe("cli: --json and --rpc", () => {
   test("--rpc: ready, then errors for bad input, and it keeps going", () => {
     const input =
       ['{"type":"bogus"}', "not json", "null", "[1]", '{"type":"prompt"}', '{"type":"interrupt"}', '{"type":"approve","id":1}'].join("\n") + "\n";
-    const r = spawnSync(process.execPath, [cli, "--rpc", "-C", tmp()], { windowsHide: true, input, encoding: "utf8" });
+    const r = runPure(["--rpc", "-C", tmp()], { input });
     assert.equal(r.status, 0, r.stderr);
     const lines = r.stdout
       .trim()
@@ -290,7 +290,7 @@ describe("cli: --json and --rpc", () => {
     p.child.stdout.on("data", (d) => (out += d));
     assert.equal(await p.exited, 0);
     assert.equal(out, '{"files":3}\n');
-    const bad = (schema) => spawnSync(process.execPath, [cli, "--json-schema", schema, "x"], { windowsHide: true, encoding: "utf8" });
+    const bad = (schema) => runPure(["--json-schema", schema, "x"]);
     assert.match(bad('{"type":"string"}').stderr, /must describe an object/);
     assert.match(bad('{"type":"object","patternProperties":{}}').stderr, /patternProperties/);
     assert.equal(bad("{nope").status, 2);

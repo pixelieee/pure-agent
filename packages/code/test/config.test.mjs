@@ -1,17 +1,14 @@
 // Settings files: ~/.pure/config.json and .pure/config.json, below the environment and flags.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
 import { inRepo } from "../dist/common/repo-root.js";
 import { loadConfig, readConfig, readConfigs, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
+import { startPure } from "./start-pure.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const cli = path.join(root, "packages/code/dist/main.js");
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-cfg-")));
 const write = (file, value) => (
   fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value))
@@ -264,22 +261,8 @@ after(() => server.close());
 
 const run = (args, home, cwd, extra = {}) =>
   new Promise((resolve) => {
-    const child = spawn(process.execPath, [cli, "-C", cwd, ...args, "hi"], {
-      windowsHide: true,
-      env: {
-        ...process.env,
-        OPENAI_API_KEY: "",
-        OPENAI_BASE_URL: "",
-        PURE_PROVIDER: "",
-        PURE_MODEL: "",
-        PURE_EFFORT: "",
-        ANTHROPIC_MODEL: "",
-        ANTHROPIC_API_KEY: "test-key",
-        ANTHROPIC_BASE_URL: baseURL,
-        NO_COLOR: "1",
-        PURE_HOME: home,
-        ...extra,
-      },
+    const child = startPure(["-C", cwd, ...args, "hi"], {
+      env: { ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL, PURE_HOME: home, ...extra },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stderr = "";

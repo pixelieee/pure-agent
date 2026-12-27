@@ -1,6 +1,5 @@
 // Choosing a provider and model in the CLI, and runs through Chat Completions and Responses stubs. No network.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,12 +13,9 @@ import { startProvider } from "../dist/config/providers.js";
 import { describeError } from "../dist/modes/errors.js";
 import { applySessionModel } from "../dist/modes/interactive/index.js";
 import { applyProviderSetup } from "../dist/session/setup-provider.js";
-
-// Children read settings from PURE_HOME: an empty one keeps the user's own config out of the tests.
-process.env.PURE_HOME = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "pure-home-"));
+import { startPure } from "./start-pure.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const cli = path.join(root, "packages/code/dist/main.js");
 const { createProvider, endpointLabel, hasKey, providerNames, splitModel } = await import("@pure-agent/ai");
 const { groupModels, modelLines, selectProvider, tokens } = await import("file:///" + path.join(root, "packages/code/dist/config/providers.js"));
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-test-")));
@@ -110,21 +106,8 @@ describe("provider selection", () => {
 
 /** Run the CLI once with only these credentials (no Anthropic ones, no `ant` profile). */
 function run(args, env) {
-  const clean = {
-    ANTHROPIC_API_KEY: "",
-    ANTHROPIC_AUTH_TOKEN: "",
-    ANTHROPIC_BASE_URL: "",
-    ANTHROPIC_CONFIG_DIR: tmp(),
-    ANTHROPIC_PROFILE: "",
-    OPENAI_API_KEY: "",
-    OPENAI_BASE_URL: "",
-    PURE_PROVIDER: "",
-    PURE_MODEL: "",
-    NO_COLOR: "1",
-  };
-  const child = spawn(process.execPath, [cli, ...args], {
-    windowsHide: true,
-    env: { ...process.env, ...clean, ...env },
+  const child = startPure(args, {
+    env: { ANTHROPIC_BASE_URL: "", OPENAI_BASE_URL: "", ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let out = "";
@@ -844,14 +827,11 @@ describe("a chosen provider without its key", () => {
     fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ provider: "corp", model: "m", providers: { corp } }));
     // The real command, whose pipes pass for a terminal.
     const terminal = `Object.assign(process.stdin, { isTTY: true, setRawMode() {} }); Object.assign(process.stdout, { isTTY: true, columns: 100, rows: 40 });`;
-    const child = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(terminal)}`, cli, "-C", tmp()], {
-      windowsHide: true,
+    const child = startPure(["-C", tmp()], {
+      nodeArgs: ["--import", `data:text/javascript,${encodeURIComponent(terminal)}`],
       signal: t.signal,
       env: {
-        ...process.env,
         PURE_HOME: home,
-        PURE_PROVIDER: "",
-        PURE_MODEL: "",
         CORP_KEY: "",
         ANTHROPIC_API_KEY: "made-up-a",
         ANTHROPIC_BASE_URL: stub.url,
@@ -859,7 +839,6 @@ describe("a chosen provider without its key", () => {
         OPENAI_BASE_URL: stub.url,
         TERM: "xterm-256color",
         COLORFGBG: "15;0",
-        NO_COLOR: "1",
       },
     });
     child.on("error", () => {}); // the test ran out of time
