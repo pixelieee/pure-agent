@@ -38,8 +38,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
-- Calls that only read run in parallel with their neighbours also when another call of the same turn changes something. Before,
-  one such call made all of them run in turn.
+- Neighbouring calls of `read` tools, sub-agents included, run in parallel also when another call of the same turn is a `write` or
+  `exec`. Before, one such call made all of them run in turn.
 - On Windows the string command of a `commandHook()` runs in the bash that `findShell()` finds, as shell commands do, and in
   PowerShell only where there is none or with `shell: "powershell"`. `sh` and `bash` are that bash too. In bash a path with
   backslashes needs quotes or `/`, `$env:NAME` is `$NAME`, `cmd /c` is `cmd //c`, and there is no `$input`: without `shell`, a

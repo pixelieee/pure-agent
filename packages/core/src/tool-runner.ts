@@ -202,7 +202,8 @@ export class ToolRunner {
         throw err;
       }
     };
-    // In order, but neighbouring calls that only read (read-only sub-agents too) run together: nothing changes between them.
+    // In order, but neighbouring calls of "read" tools run together. Sub-agents are among them, whatever they do: what they
+    // change is not awaited by the call beside them.
     const onlyReads = (i: number) => i < batch.length && batch[i].tool.permission === "read" && !batch[i].tool.mayChange;
     for (let at = 0, end = 0; at < batch.length; at = end) {
       end = at + 1;
