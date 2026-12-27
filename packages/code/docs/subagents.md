@@ -36,9 +36,9 @@ file is skipped with a warning, rather than run without it. A name that is taken
 
 `model` and `effort` hold for a [swarm's](#swarm-mode) worker with this role too. An agent whose model can't be used (its
 provider is not there, or has no key) is not started on another one: the call is an error that names the agent and says why.
-Each start uses the provider as it is set up at that moment. Once the provider's model list is there (`/model` and `--rpc`'s
-`models` get it), the agent gets the nearest effort that its model takes, and compaction goes by the model's window; without
-the list, as in most one-shot runs, the effort is sent as it is written.
+Each start uses the provider as it is set up at that moment. Once the provider's [model list](providers-and-models.md#model-lists)
+is there, the agent gets the nearest effort that its model takes, and compaction goes by the model's window; without
+the list, as in most one-shot runs for a provider other than the session's, the effort is sent as it is written.
 
 For the built-in agents, and for your own without touching their files, the same goes into `agents` in
 [`~/.pure/config.json`](configuration.md), by name; it wins over the file:
@@ -100,7 +100,8 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
   a limit, the notice names the files it had changed as well. The lead's task stays open while a
   worker is busy. A message you send while the lead only waits reaches it at once.
 - **Approvals come to you**, marked with the worker's name, under the same mode, `--allow` and "always" answers as
-  the lead's own calls. Without a terminal, what `--allow` doesn't cover is denied.
+  the lead's own calls. Those MCP calls of a worker that ask, ask each time: "always" is not offered for them and does not cover them, as a
+  worker starts the MCP servers itself. (With `--plain`, `a` allows a whole permission, as `--allow` does: then these run too.) Without a terminal, what `--allow` doesn't cover is denied.
 - **You see what each worker does** under the status line: its command or file, for how long, its turns and tokens. The lead is told
   when nothing came from a worker for 5 minutes, and can stop it.
 - **You can step in with one worker**: `/swarm tell <name> <message>` and `/swarm stop <name>`.

@@ -82,7 +82,8 @@ packages/code/src/
 │                     user's servers), skills.ts, user-instructions.ts (the user's AGENTS.md), paths.ts
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
 │                     search.ts (words in saved conversations),
-│                     model-cache.ts, start.ts (what a start needs of the settings),
+│                     model-lists.ts (each provider's models, the current model's window), model-cache.ts,
+│                     start.ts (what a start needs of the settings),
 │                     setup-provider.ts (switching to a provider once it is set up), check-provider.ts (whether
 │                     it answers),
 │                     skill-prompt.ts (`/skill:` in a prompt),

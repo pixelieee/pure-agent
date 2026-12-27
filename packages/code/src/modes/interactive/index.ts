@@ -421,7 +421,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       ...(firstRun ? { firstRun: { home: pureHome() } } : {}),
     },
   );
-  ctx.approve = (call, tool, _signal, opts) => ui.gate(tool.permission, call, opts?.ask);
+  ctx.approve = (call, tool, _signal, opts) => ui.gate(tool.permission, call, opts?.ask, opts?.from);
   ctx.swarmNote = (text) => ui.inform([safe(text)]);
   ctx.forgetTools = (prefix) => ui.forgetTools(prefix);
   ctx.askUser = () => "client";
