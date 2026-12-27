@@ -27,20 +27,26 @@ export function lastCalls(log: readonly LogEvent[]): { calls: ToolUseBlock[]; op
 }
 
 /**
- * The events of a saved log. A call without a result gets one that says so (LOST_RESULT). When the last line is cut (a
- * write that did not finish), that event is left out and `onCut` is called. Throws when anything else in it is not
- * valid, or nothing would be left.
+ * The events of a saved log as they are, also while a call in it still runs. When the last line is cut (a write that did
+ * not finish), that event is left out and `onCut` is called. Throws when anything else in it is not valid, or nothing
+ * would be left.
  */
-export function readLog(text: string, onCut?: () => void): LogEvent[] {
+export function savedEvents(text: string, onCut?: () => void): LogEvent[] {
   let log: LogEvent[];
   try {
     log = fromJSONL(text);
   } catch (err) {
     if (text.endsWith("\n")) throw err;
     log = fromJSONL(text.slice(0, text.lastIndexOf("\n") + 1));
-    if (!log.length) throw new Error("the log holds no complete step");
+    if (!log.length) throw new Error("the log holds no whole line");
     onCut?.();
   }
+  return log;
+}
+
+/** The events of a saved log to go on with: as savedEvents(), but a call without a result gets one that says so (LOST_RESULT). */
+export function readLog(text: string, onCut?: () => void): LogEvent[] {
+  const log = savedEvents(text, onCut);
   for (const { id, name } of lastCalls(log).open) log.push({ type: "tool_result", id, name, output: LOST_RESULT, isError: true });
   return log;
 }

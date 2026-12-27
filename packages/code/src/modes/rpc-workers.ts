@@ -33,13 +33,14 @@ function kept({ session }: ModeContext): { workers: WorkerInfo[]; files?: Worker
 export const WORKER_REQUESTS: Record<string, RpcRequest> = {
   workers: { run: (ctx) => ({ type: "workers", workers: kept(ctx).workers.map(row) }) },
 
-  // What the worker saved: while it works, up to its last whole step.
+  // What the worker saved: while it works, a call that runs has no result.
   open_worker: {
     run(ctx, msg) {
       const name = required(msg, "name");
       const { workers, files } = kept(ctx);
-      if (!files || !workers.some((w) => w.name === name)) throw new Error(`this conversation has no worker ${name}`);
-      const log = files.has(name) ? files.log(name).log : []; // it has only just started
+      const worker = workers.find((w) => w.name === name);
+      if (!files || !worker) throw new Error(`this conversation has no worker ${name}`);
+      const log = files.has(name) ? files.log(name, worker.state === "working").log : []; // it has only just started
       return { type: "worker_opened", name, events: replay(log, Infinity, true) };
     },
   },
