@@ -203,26 +203,9 @@ function request(
 export const forList = (opts: HttpOptions): HttpOptions => ({ ...opts, maxRetries: opts.maxRetries ?? RETRIES.unreachable });
 
 /** The most that is read of a model list, in bytes: the largest ones known have about a megabyte. */
-const MAX_LIST = 16 * 1024 * 1024;
+export const MAX_LIST = 16 * 1024 * 1024;
 /** The most that is read of an error, in characters. Its message is shown in part only. */
 const MAX_ERROR = 1024 * 1024;
-
-/**
- * The endpoint's model list (`GET /models`), parsed. Throws a ProviderError also when the answer is too large, or is something else.
- */
-export async function modelList<T>(opts: HttpOptions, signal: AbortSignal): Promise<T> {
-  const res = await send(forList(opts), "/models", { method: "GET" }, { signal, emit: () => {} });
-  const decoder = new TextDecoder();
-  let text = "";
-  let size = 0;
-  for await (const chunk of res.body ?? []) {
-    size += chunk.length;
-    // Leaving the loop closes the connection.
-    if (size > MAX_LIST) throw new ProviderError(opts.provider, `the model list is larger than ${MAX_LIST / 1024 / 1024} MB`);
-    text += decoder.decode(chunk, { stream: true });
-  }
-  return json<T>(opts, text + decoder.decode(), "model list");
-}
 
 /** Warm-ups in flight, by origin: a request waits for one rather than opening a second cold connection. */
 const warming = new Map<string, Promise<void>>();

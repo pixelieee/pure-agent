@@ -7,7 +7,8 @@ import { familyOf } from "../models/index.js";
 import { wellFormed } from "../well-formed.js";
 import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, turnStart, type Draft } from "./common.js";
 import { isContextOverflow, ProviderError } from "./errors.js";
-import { events, hostOf, json, modelList, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
+import { events, hostOf, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
+import { modelList } from "./model-list.js";
 import { transcribe } from "./transcribe.js";
 
 /** A model as `GET /models` lists it; providers add fields beyond OpenAI's `id`. */

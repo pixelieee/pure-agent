@@ -6,7 +6,8 @@ import { contextWindowOf, effortsOf, familyOf, reasoningModel } from "../models/
 import { wellFormed } from "../well-formed.js";
 import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, type Draft } from "./common.js";
 import { ProviderError } from "./errors.js";
-import { events, modelList, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
+import { events, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
+import { modelList } from "./model-list.js";
 import { transcribe } from "./transcribe.js";
 
 export interface ResponsesProviderOptions extends Omit<HttpOptions, "provider" | "baseURL"> {
