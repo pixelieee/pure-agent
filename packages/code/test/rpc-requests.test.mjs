@@ -146,18 +146,22 @@ describe("--rpc requests", () => {
     const stub = await stubServer((req) => (req.method === "GET" ? (asked(), new Promise(() => {})) : { status: 400 }));
     t.after(() => stub.close());
     const home = tmp();
-    const mark = path.join(home, "ended");
-    const command = [process.execPath, "-e", "fs.writeFileSync(process.argv[1], '')", mark];
+    const log = path.join(home, "s.jsonl");
+    // The log names a hook that failed, also one that was stopped after the 1.5 s it has: a slow start changes nothing here.
+    const command = [process.execPath, "-e", "process.exit(1)"];
     fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ hooks: { SessionEnd: [{ hooks: [{ type: "command", command }] }] } }));
-    const c = await client(["-C", tmp()], { PURE_HOME: home, PURE_HOOK_DEPTH: "", ANTHROPIC_BASE_URL: stub.url });
+    const c = await client(["-C", tmp(), "--session", log], { PURE_HOME: home, PURE_HOOK_DEPTH: "", ANTHROPIC_BASE_URL: stub.url });
     c.send({ type: "prompt", content: "go" }); // SessionEnd is for a conversation that began
     await c.event("failure");
     c.send({ type: "models" });
     await request;
-    const closed = Date.now();
     await c.close();
-    assert.ok(Date.now() - closed < 12_000, "less than the 15 s that a model list may take");
-    assert.ok(fs.existsSync(mark));
+    assert.equal(JSON.parse(fs.readFileSync(log, "utf8").trim().split("\n").at(-1)).event, "SessionEnd");
+    // pure gives up on the list after 15 s and replies: had the exit waited for it, the reply would be there.
+    await assert.rejects(
+      c.until((l) => l.type === "models"),
+      /pure ended before the line/,
+    );
   });
 
   test("sessions: this directory's, or another's; no other session is opened by that", async () => {
