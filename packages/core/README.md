@@ -261,7 +261,7 @@ The event format is documented for users in [JSON and RPC](../code/docs/json-and
 | `Tool`, `ToolContext`, `ToolError`, `Permission` | Writing your own: `read` tools run without approval and in parallel; `write` and `exec` pass the gates and run in order |
 | `ToolOutput` | What `run` returns: text, or text and image blocks. Anthropic gets the blocks as they are; OpenAI-style APIs get the text (an `[image]` line per image) with the images in a user message after it |
 | `validate(schema, value)` | The JSON Schema subset tool inputs are checked against |
-| `walk`, `globToRegExp`, `matchesGlob`, `pathOf`, `relPath`, `truncate` | Helpers the built-in tools use |
+| `walk`, `globMatcher`, `matchesGlob`, `pathOf`, `relPath`, `truncate` | Helpers the built-in tools use |
 
 The file tools keep encoding, BOM, line endings and the final newline, and refuse files that are not UTF-8. `edit`
 matches a snippet whether its lines end in LF or CRLF, and each line keeps its own ending, also in a file that mixes them.

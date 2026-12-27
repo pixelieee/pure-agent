@@ -51,4 +51,26 @@ describe("--rpc: a swarm's workers", () => {
     assert.match((await again.ask({ type: "open_worker" })).message, /needs a non-empty string "name"/);
     await again.close();
   });
+
+  test("open_worker on a worker at work: a call that still runs has no result", async () => {
+    const isLead = (b) => b.tools.some((t) => t.name === "stop");
+    const command = `node -e "console.log('up'); setInterval(() => {}, 1000)"`;
+    api.reply = (b) => {
+      if (!isLead(b)) return { tool: { id: "t1", name: "shell", input: { command } } };
+      return JSON.stringify(b.messages).includes("Started w")
+        ? { text: "ok" }
+        : { tool: { id: "l1", name: "agent", input: { name: "w", task: "serve" } } };
+    };
+    const c = await client(["-C", tmp(), "--allow", "all"]);
+    await c.ask({ type: "set", swarm: true });
+    c.send({ type: "prompt", content: "go" });
+    await c.until((l) => l.event?.type === "tool_output" && l.agent === "agent/w"); // the worker has saved the call by then
+    const { events } = await c.ask({ type: "open_worker", name: "w" });
+    assert.deepEqual(
+      events.flatMap((e) => (e.type.startsWith("tool_") ? [[e.type, e.id]] : [])),
+      [["tool_call", "t1"]],
+    );
+    assert.equal((await c.ask({ type: "stop_worker", name: "w" })).type, "worker");
+    await c.close();
+  });
 });

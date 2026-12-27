@@ -91,6 +91,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- `/mcp approve` starts the servers that it approves together, no longer one after the other. One that is declared anew and read
+  again (`/mcp reload`) meanwhile waits for its own approval.
 - With `--trust-hooks`, a swarm's workers run the project's hooks that the lead trusts as they are when the worker starts.
 - On Windows an approval holds for the directory in whatever case its path is written.
 - With `--trust-project-mcp`, a swarm's workers start the project's servers that the lead has.
@@ -206,6 +208,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - When a conversation with a swarm goes on in a later session, the lead is told that its workers no longer run, how far each
   came, and the last message of one whose report was lost, as when pure was killed. Before, it took them for running. Its
   workers are the ones that this conversation started.
+- A conversation that goes on as a new session, because another pure saved the same one, keeps its swarm's workers.
 - A swarm's worker does not start when the folder of the workers, or a file of that worker, is a link.
 - The list of saved sessions leaves out one whose summary has another id than its file's name.
 - When a swarm's worker fails or is stopped, the lead is told which files it had changed, which of its `write` and
@@ -219,6 +222,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   the lead still gets that message. The ids of its calls are the same in every event of `--json` and `--rpc`.
 - What a worker or a side question says always stays inside its notice, as text.
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
+- When pure is killed while a command or an edit runs, `pure -c` tells the model that the call was made and that its result is
+  not known. The step used to be left out, so the model did not know of it and made the call again.
 - A save looks once more, right before it replaces the log, whether another `pure` saved the session meanwhile, and then
   goes on under a new id. Before, two saves at the same moment could cost the turns of one of them.
 - The effort sent is the one shown: after a switch to a model that does not take the current level, its nearest level was
@@ -290,6 +295,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A new key for a provider of your own replaces the saved one also when it goes to another variable; the old one stayed in
   `credentials.json`.
 - `glob` and `grep` with a pattern such as `a,b.txt` no longer find everything that starts with `a`.
+- `glob` and `grep` with a file pattern of many stars no longer take minutes.
 - A model that sends broken JSON in a tool call is told so, instead of that a field is missing which it did send.
 - The token counts in `/status` and in the `stats` of `--rpc` include compactions and sub-agents, which cost tokens as well.
 

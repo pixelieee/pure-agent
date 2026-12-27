@@ -65,14 +65,13 @@ export function removeProvider(name: string, { home, shell, env, providers, type
 
   const saved = Object.keys(before).filter((variable) => vars.some((v) => sameVariable(v, variable)));
   if (saved.length) saveCredentials(home, Object.fromEntries(saved.map((variable) => [variable, undefined])));
-  const isDefault = config.provider === name;
-  if (isDefault || Object.hasOwn(inFile, name))
+  if (config.provider === name || Object.hasOwn(inFile, name))
     try {
       saveUserConfig(home, (was) => {
         const { [name]: _, ...rest } = entriesOf(was.providers);
         return {
           providers: Object.keys(rest).length ? (rest as PureConfig["providers"]) : undefined,
-          ...(isDefault ? { provider: undefined, model: undefined } : {}),
+          ...(was.provider === name ? { provider: undefined, model: undefined } : {}), // another may be chosen by now
         };
       });
     } catch (err) {

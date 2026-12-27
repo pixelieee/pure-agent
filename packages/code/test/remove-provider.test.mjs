@@ -396,6 +396,22 @@ describe("--rpc: removing a provider", () => {
     assert.deepEqual([env, providers], [{ X_API_KEY: KEY }, { x: own() }]);
   });
 
+  test("a default that another pure picks meanwhile stays", (t) => {
+    const home = tmp();
+    const file = path.join(home, "config.json");
+    const [x, y] = [own(), own({ keyEnv: "Y_API_KEY" })];
+    fs.writeFileSync(file, JSON.stringify({ provider: "x", model: "m1", providers: { x, y } }));
+    const { fsyncSync } = fs;
+    let others = 1;
+    // While the new settings go to the disk, the other pure changes the old ones.
+    t.mock.method(fs, "fsyncSync", (fd) => {
+      fsyncSync(fd);
+      if (others-- > 0) fs.writeFileSync(file, JSON.stringify({ provider: "y", model: "m2", providers: { x, y } }));
+    });
+    removeProvider("x", { home, shell: {}, env: {}, providers: { x, y }, typed: new Set() });
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { provider: "y", model: "m2", providers: { y } });
+  });
+
   test("not while a task runs", async () => {
     api.reply = toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } });
     const c = await client(["-C", tmp()]);

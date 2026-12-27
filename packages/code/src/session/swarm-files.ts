@@ -3,8 +3,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { type LogEvent, ToolError, type Usage } from "@pure-agent/core";
+import { replaceFile } from "../common/replace-file.js";
 import { safe } from "../common/terminal-text.js";
-import { readLog } from "./saved-log.js";
+import { readLog, savedEvents } from "./saved-log.js";
 import { finished, type PastWorkers, taskCount } from "./swarm-earlier.js";
 import type { Doing } from "./worker-activity.js";
 
@@ -42,6 +43,10 @@ export interface Saved extends Omit<WorkerInfo, keyof Doing> {
   reported?: number;
 }
 
+/** For the user: the conversation of the worker `name` did not come along to the session's new folder. */
+export const notCopied = (name: string, err: unknown): string =>
+  `worker ${name}'s conversation could not be copied to the new session (${(err as NodeJS.ErrnoException).code ?? (err as Error).message})`;
+
 /** The workers' files in `dir`, which is made when the first is written. */
 export class WorkerFiles {
   constructor(private readonly dir: string) {}
@@ -56,10 +61,10 @@ export class WorkerFiles {
     return fs.existsSync(this.file(name, "jsonl"));
   }
 
-  /** Its conversation, up to the last whole step; `cut` when something after that is damaged. Throws when it can't be read. */
-  log(name: string): { log: LogEvent[]; cut: boolean } {
+  /** Its conversation; `cut` when the end is damaged. `working`: its last calls may still run. Throws when it can't be read. */
+  log(name: string, working = false): { log: LogEvent[]; cut: boolean } {
     let cut = false;
-    const log = readLog(fs.readFileSync(this.file(name, "jsonl"), "utf8"), () => (cut = true));
+    const log = (working ? savedEvents : readLog)(fs.readFileSync(this.file(name, "jsonl"), "utf8"), () => (cut = true));
     return { log, cut };
   }
 
@@ -75,7 +80,7 @@ export class WorkerFiles {
   /** The text of its role for its process; returns the file. */
   writePrompt(name: string, prompt: string): string {
     const file = this.file(name, "prompt.md");
-    fs.writeFileSync(file, prompt, { mode: 0o600 });
+    this.write(file, prompt);
     return file;
   }
 
@@ -92,11 +97,25 @@ export class WorkerFiles {
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
   }
 
+  /** Copy the files of the worker `name` here from the folder `other`; what is not there is left out. Throws when it can't. */
+  copy(other: WorkerFiles, name: string): void {
+    other.check(name);
+    this.check(name);
+    this.make();
+    for (const ext of ["jsonl", "json"] as const)
+      if (fs.existsSync(other.file(name, ext))) this.write(this.file(name, ext), fs.readFileSync(other.file(name, ext)));
+  }
+
+  /** The file as a whole: one that is there is replaced, not written over. */
+  private write(file: string, data: string | Buffer): void {
+    replaceFile(file, Buffer.from(data), { mode: 0o600, orInPlace: true });
+  }
+
   save({ name, role, roleFile, title, state, began, ended, tasks, reported, turns, usage }: Saved): void {
     try {
       this.check(name);
       const saved: Saved = { name, role, roleFile, title, state, began, ended, tasks, reported, turns, usage };
-      fs.writeFileSync(this.file(name, "json"), `${JSON.stringify(saved)}\n`, { mode: 0o600 });
+      this.write(this.file(name, "json"), `${JSON.stringify(saved)}\n`);
     } catch {
       // Its log is what matters; without this file only a later session does not know the worker.
     }
