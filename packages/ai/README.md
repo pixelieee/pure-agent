@@ -63,7 +63,7 @@ end_turn, 11 output tokens
 |---|---|
 | `Provider` | The interface: `name`, `sample(request, ctx)`, optional `listModels(signal)` and `warm()` |
 | `ModelRequest`, `SampleContext`, `ModelInfo` | A turn's request, the streaming context, a model as `listModels` reports it |
-| `AnthropicProvider` | Anthropic Messages. Options: `client` (an `Anthropic` instance), `compat` (send only standard fields, for Anthropic-compatible endpoints), `hideAddress` (`[address]` stands for the client's base URL in errors) |
+| `AnthropicProvider` | Anthropic Messages. Options: `client` (an `Anthropic` instance), `compat` (send only standard fields, for Anthropic-compatible endpoints), `hideAddress` (`[address]` stands for the client's base URL in errors), `name` (default `anthropic`) |
 | `ResponsesProvider` | OpenAI Responses. Options: `apiKey`, `baseURL`, `name`, plus the HTTP options |
 | `ChatProvider` | Chat Completions. Options: `baseURL`, `apiKey`, `name`, `reasoningEffort`, plus the HTTP options |
 | `HttpOptions` | `maxRetries` (see below), `retryBaseMs` (500), `idleTimeoutMs` (no response or a pause in the stream: 60 s for api.openai.com, else 120 s), `connectTimeoutMs` (30 s), `headers` |

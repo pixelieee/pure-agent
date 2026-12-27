@@ -227,7 +227,11 @@ export interface RunResult {
   denied?: { id: string; name: string }[];
   /** With AgentOptions.output: the valid structured_output input the run ended with. */
   structured?: unknown;
-  /** The sub-agents this run started (asTool()), each with its own usage, its model, and the time it ended. */
+  /**
+   * The sub-agents this run started (asTool()), each with its own usage, the provider and model of its last answer, and the
+   * time it ended. The usage has that of its own sub-agents in it, whatever their models. A replay with
+   * the recorded results starts none, so it has none.
+   */
   children?: ({ path: string; usage: Usage; stopReason: ChildStop; error?: string } & UsageOrigin)[];
 }
 

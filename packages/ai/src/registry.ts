@@ -79,6 +79,7 @@ export function createProvider(
     if (spec.api === "anthropic")
       // A third-party Messages endpoint: standard fields only (compatible mode).
       return new AnthropicProvider({
+        name,
         client: ownClient({ baseURL: spec.baseURL, apiKey: apiKey ?? NO_KEY, ...retries }),
         compat: true,
         hideAddress: true,
