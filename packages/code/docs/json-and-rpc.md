@@ -67,7 +67,7 @@ When a task fails (a network or API error), pure prints one line without an enve
 {"type":"error","message":"openai: the stream stalled (nothing for 60 s)","retryable":true,"code":75}
 ```
 
-When the conversation can't be saved while a task runs, pure prints one line without an envelope, once in a task. The task goes
+When the conversation can't be saved while a task runs (two saves in a row have failed), pure prints one line without an envelope, once in a task. The task goes
 on, and each step tries again:
 
 ```json

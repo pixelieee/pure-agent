@@ -258,9 +258,6 @@ describe("cli: --json and --rpc", () => {
     const run = await jsonRun(["-C", tmp(), "hi"], { PURE_HOME: home });
     assert.equal(run.code, 0);
     assert.match(run.stderr, /cannot save the session/);
-    const told = run.output.filter((l) => l.type === "not_saved");
-    assert.equal(told.length, 1);
-    assert.match(told[0].message, /cannot save the conversation/);
     const { event } = run.output.at(-1);
     assert.equal(event.type, "done");
     assert.equal(event.sessionId, undefined);

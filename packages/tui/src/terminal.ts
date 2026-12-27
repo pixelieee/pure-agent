@@ -106,6 +106,8 @@ export class Terminal {
     if (!this.active) return;
     this.restore();
     clearTimeout(this.timer);
+    // Nobody waits for the rest of a sequence any more: a half one would stick to the first key after the next start().
+    while (this.decoder.pending || this.decoder.inPaste) this.decoder.flush();
     this.input.off("data", this.onData);
     this.input.pause();
     this.output.off("resize", this.resized);

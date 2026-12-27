@@ -135,6 +135,11 @@ describe("tui terminal", () => {
     const stopped = t.term.escDecided();
     t.term.stop();
     await stopped;
+    t.start();
+    await t.term.escDecided();
+    t.input.emit("data", "b");
+    assert.equal(t.events.at(-1).name, "b", "the half-read Esc from before is gone");
+    t.term.stop();
   });
 
   test("paste bursts are detected with a timer", (ctx) => {

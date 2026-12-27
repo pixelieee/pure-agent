@@ -997,7 +997,7 @@ describe("AgentSession", () => {
     });
   });
 
-  test("a save that fails during a task is told once in it, and the one at the end too", async () => {
+  test("saves that go on failing during a task are told once in it, and the one at the end too", async () => {
     const run = async () => "ok";
     const { session, api } = make({
       agent: { cwd: tmp(), tools: [{ name: "change", description: "", permission: "exec", inputSchema: { type: "object" }, run }] },
@@ -1019,6 +1019,17 @@ describe("AgentSession", () => {
     assert.match(notes[1], /cannot save the session/);
     for await (const _ of session.stream("again"));
     assert.equal(notes.length, 3, "and once in the next task");
+    // One that fails alone, as when another program reads the file, is no news: the next save does it.
+    fs.rmSync(path.join(session.store.home, "sessions"));
+    const save = session.store.save.bind(session.store);
+    let saves = 0;
+    session.store.save = (...args) => {
+      if (++saves % 2) throw new Error("EPERM");
+      return save(...args);
+    };
+    for await (const _ of session.stream("once more"));
+    assert.ok(saves > 3);
+    assert.equal(notes.length, 3);
   });
 
   test("with --session the conversation lives in that file", async () => {
