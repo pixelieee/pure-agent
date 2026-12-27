@@ -92,7 +92,7 @@ the session log. The last step asks where to keep it:
   `credentials.json`, or when either of them has the `<NAME>_BASE_URL` that goes with it, pure picks another:
   `openai-api` gives `OPENAI_API_API_KEY`. A key typed for a provider whose own `keyEnv` is shared, does not end in
   `_API_KEY`, is set in your environment, or has such a `_BASE_URL` moves to another variable too, and `keyEnv`
-  changes with it. The key saved under the old name stays in the file: remove it there if you no longer want it.
+  changes with it. The key saved under the old name goes from the file, unless another provider uses it.
   Your environment still wins over what you save for `openai`; pure says so when that is the case.
   `openai`'s endpoint and key are saved together. If you change only the endpoint and the key comes from your
   environment, the endpoint is set for this session only: pure does not copy your key to disk unasked.
@@ -217,7 +217,13 @@ Split a task among workers that run at the same time. See [Swarm mode](subagents
 ```
 /swarm fix the failing tests, one worker per package   start the task in swarm mode
 /swarm                                                 list the workers: state, turns, tokens
+/swarm tell parser use the old date format             write to a worker that is at work
+/swarm stop parser                                     stop one worker; its conversation is kept
 ```
+
+`tell` and `stop` work while the task runs, and the agent learns of both. `tell` needs the name of a worker: `/swarm tell me
+what they found` is a task. While there are workers, `/swarm stop` with at most one word after it is never a task, and
+`stop` or `tell` with a part missing shows how to write it.
 
 Swarm mode stays on until `/new` or `/resume`.
 
@@ -240,7 +246,7 @@ It takes one model request, and prints the size before and after (`compacted · 
 you send meanwhile wait for it. The session file keeps everything; `/resume` and `pure -c` go on from the
 summary. A `PreCompact` hook can add instructions or refuse ([Hooks](hooks.md)).
 
-pure also compacts on its own, in two cases. When the model list gives the context window, it compacts before
+pure also compacts on its own, in every mode and in a swarm's workers, in two cases. When the model list gives the context window, it compacts before
 a request once the conversation passes the window less a reserve (16,384 tokens or 15% of the window, whichever
 is more; the `compaction` setting in [Configuration](configuration.md) changes it or turns it off). And when a
 request no longer fits, it compacts once and sends it again. The transcript shows `Compacting the conversation`

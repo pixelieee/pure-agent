@@ -149,6 +149,33 @@ describe("approval", () => {
     assert.notEqual(set.id(defs[0]), set.id(defs[1]));
   });
 
+  test("refresh(): of two equal hooks, one on and one off, the one that is on is the one that was changed or turned off", async () => {
+    const home = tmp();
+    const file = path.join(home, "config.json");
+    const guard = (exit, more) => ({ type: "command", command: node(`process.exit(${exit})`), ...more });
+    const save = (...hooks) => write(file, { hooks: { PreToolUse: [{ hooks }] } });
+    const off = { enabled: false };
+    for (const [before, now, refuses] of [
+      [[guard(2), guard(2, off)], [guard(0), guard(2, off)], true], // changed: a running task keeps it as it was
+      [[guard(2, off), guard(2)], [guard(2), guard(2, off)], true], // in the other order
+      [[guard(2)], [guard(2, off), guard(2)], true], // one more that is off
+      [[guard(2), guard(2, off)], [guard(2, off), guard(2, off)], false], // turned off
+      [[guard(2), guard(2, off)], [guard(2, off)], false], // taken out
+    ]) {
+      save(...before);
+      const set = hookSet(loadHooks(home, home), { home, projectDir: home, approvals: new HookApprovals(path.join(home, "a.json")) });
+      const running = set.hooks;
+      save(...now);
+      set.refresh();
+      const said = await Promise.all(running.map((h) => h.run(input("PreToolUse", { call: { id: "1", name: "shell", input: {} } }), signal())));
+      assert.equal(
+        said.some((r) => r?.block !== undefined),
+        refuses,
+        JSON.stringify(now),
+      );
+    }
+  });
+
   test("revoke() leaves no approval of an earlier version, which would run again when it comes back", () => {
     const [home, project] = [tmp(), tmp()];
     const script = path.join(project, "a.sh");

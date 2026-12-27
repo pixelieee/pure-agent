@@ -342,15 +342,28 @@ end_turn.)`.
 The user turned on swarm mode. The agent tool now starts workers that run beside you: it returns at once, and each worker's final message reaches you later as a notice. Split the task into parts that don't depend on each other and give each to a worker; do small or tightly coupled work yourself. When you have nothing to do until a worker reports, end your turn: its report wakes you. Don't poll, sleep or repeat a worker's work. Workers share this directory, so give workers that edit at the same time different files. Check the result before you say the task is done.
 ```
 
+When the conversation has workers from before, as after `pure -c --swarm`, the notice goes on with `This conversation has workers
+from before. None of them is running now; ...` and a paragraph for each: `Worker <name> has finished`,
+`failed: <error>`, `was stopped before it finished` or `stopped before it finished (<reason>)`, and what a report has (below),
+unless the lead got that report: then `you had its report`. When the worker's conversation can't be read, its last task is not
+in it, or its end is missing, the paragraph says so. For one whose files are gone the lead is told once that it `can't be reached
+any more`.
+
 A worker is a separate `pure` process. It gets what a new session gets, without `agent` and `ask_user`; the role's
 prompt is added to its system prompt, and its first message is the `task` the lead wrote. `explore` gets no
 instruction files. When a worker's task ends, the lead gets a `swarm` notice: `Worker <name> finished (<n> turns).
 Its last message:` and, inside `<report from="<name>">`, the message, cut to its last 32,000 characters. A `<notice`,
 `<report` or `<user-message` tag in it is escaped, so it can't pass for a notice of its own. Other endings say `was stopped`,
-`was stopped by the user` (`stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`;
-a last message that came before an error is there as well.
-`It did not read your last message.` is added when so, or `the user's last message to it` for one from `steer_worker`.
-What the user wrote to the worker (`steer_worker`) stands before its last message, after `While it worked, the user told it (for
+`was stopped by the user` (`/swarm stop`, or `stop_worker` of `--rpc`), `failed: <error>` or `stopped before it finished (<reason>)`;
+a last message that came before an error is there as well, and the files that its `write` and `edit` calls had changed:
+`With write and edit it had changed "a.ts", "b.ts"; still running then: a write of "c.ts"; a command may have changed
+others.` File names and errors are strings in quotes, of at most 200 and 2,000 characters; at most 50 files are named.
+`It did not read your last message.` is added when so, or `the user's last message to it` for one from `/swarm tell` or `steer_worker`.
+When nothing came from a busy worker for 5 minutes, and it does not wait for your answer, the lead gets, once until the worker's
+next sign: `Nothing has come from worker <name> for 5 minutes. Its shell call still runs: "<command>". If that can be right, end your
+turn and wait on; if not, stop it.` The command is a string in quotes, of at most 500 characters. It goes to the lead's provider,
+which can be another one than the worker's.
+What the user wrote to the worker stands before its last message, after `While it worked, the user told it (for
 the task as a whole, this counts as said to you):`, inside `<user-message>`.
 A message that comes as the worker finishes is its next task. The report then says `It has not read the user's last message to
 it yet and goes on with that now: another report follows.` (or `your last message`), and the next one has what the user wrote.
@@ -476,7 +489,7 @@ network connections is:
 
 | What | Where it connects | When |
 |---|---|---|
-| The model provider (`packages/ai`) | The provider's API: `api.anthropic.com` or `ANTHROPIC_BASE_URL`, `api.openai.com` or `OPENAI_BASE_URL`, or a custom provider's `baseURL` | Every model turn, compaction and `/btw`. The model lists (`GET /models`): when the TUI starts, from each provider that has a key, and on `/model` |
+| The model provider (`packages/ai`) | The provider's API: `api.anthropic.com` or `ANTHROPIC_BASE_URL`, `api.openai.com` or `OPENAI_BASE_URL`, or a custom provider's `baseURL` | Every model turn, compaction and `/btw`. The model lists (`GET /models`): when the TUI starts, from each provider that has a key, and on `/model`; in the other modes, from the current provider, once in a run whose conversation grows large, and for `--rpc`'s `models` |
 | MCP servers (`packages/mcp`) | The servers in your `mcp.json` files: started as local processes, or reached at the URL you gave | When they start, and on each MCP tool call |
 
 Requests to Anthropic go through Anthropic's SDK, which adds a `User-Agent` and `X-Stainless-*` headers

