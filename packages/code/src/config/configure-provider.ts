@@ -8,9 +8,12 @@ import {
   loadCredentials,
   readCredentials,
   SAVED,
+  sameVariable,
   saveCredentials,
   type SetupProvider,
+  urlOf,
 } from "./credentials.js";
+import { jsonToChange } from "../common/change-file.js";
 import { tilde } from "./paths.js";
 import { isObject, readConfig, saveUserConfig, userConfigFile } from "./settings.js";
 
@@ -87,21 +90,43 @@ export function configureKey(provider: SetupProvider, key: string, save: boolean
 
 const BUILTIN_KEY_ENVS = new Set<string>(Object.values(KEY_VARS));
 
+/**
+ * The saved variables that a new key of the provider `name` in `now` takes the place of: those in `was`, each with the
+ * address saved beside it, unless another provider uses it, also one in the settings file that this pure can't use.
+ */
+function replaced(home: string, name: string, now: string, was: (string | undefined)[], used: string[]): string[] {
+  const left = was.filter((key): key is string => !!key && !sameVariable(key, now));
+  if (!left.length) return [];
+  const { providers } = jsonToChange(userConfigFile(home));
+  const inFile = Object.entries(isObject(providers) ? providers : {}).flatMap(([k, p]) =>
+    k !== name && isObject(p) && typeof p.keyEnv === "string" ? [p.keyEnv] : [],
+  );
+  const others = [...BUILTIN_KEY_ENVS, ...used, ...inFile];
+  const gone = left.filter((key) => !others.some((other) => other.toUpperCase() === key.toUpperCase())).flatMap((key) => [key, urlOf(key)]);
+  return Object.keys(credentialsToChange(home)).filter((variable) => gone.some((key) => sameVariable(key, variable)));
+}
+
+/** The names for the variable of a provider's key, in the order they are tried: `numbered` from 2 up. */
+function keyEnvNames(name: string): { first: string; full: string; numbered: (n: number | string) => string } {
+  const stem = name.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+  const base = (s: string) => (/^[A-Z]/.test(s) ? s : `PROVIDER_${s}`);
+  const trimmed = stem.replace(/_API$/, "") || stem;
+  return { first: `${base(trimmed)}_API_KEY`, full: `${base(stem)}_API_KEY`, numbered: (n) => `${base(stem)}_${n}_API_KEY` };
+}
+
 /** Environment variable name for a custom provider's key, never colliding (even case-insensitively) with built-in or already-used key variables. */
 export function providerKeyEnv(name: string, used: Iterable<string> = []): string {
   const taken = new Set([...BUILTIN_KEY_ENVS, ...Array.from(used, (k) => k.toUpperCase())]);
-  const stem = name.toUpperCase().replace(/[^A-Z0-9]/g, "_");
-  const trimmed = stem.replace(/_API$/, "");
-  const format = (base: string) => `${/^[A-Z]/.test(base) ? base : `PROVIDER_${base}`}_API_KEY`;
-  const first = trimmed ? format(trimmed) : format(stem);
+  const { first, full, numbered } = keyEnvNames(name);
   if (!taken.has(first)) return first;
-  const full = format(stem);
   if (!taken.has(full)) return full;
-  const numberedBase = /^[A-Z]/.test(stem) ? stem : `PROVIDER_${stem}`;
-  for (let n = 2; ; n++) {
-    const candidate = `${numberedBase}_${n}_API_KEY`;
-    if (!taken.has(candidate)) return candidate;
-  }
+  for (let n = 2; ; n++) if (!taken.has(numbered(n))) return numbered(n);
+}
+
+/** Whether providerKeyEnv() gives a provider this variable, when others are taken. */
+export function mayBeKeyEnvOf(name: string, variable: string): boolean {
+  const { first, full, numbered } = keyEnvNames(name);
+  return [first, full, numbered(/_(\d+)_API_KEY$/.exec(variable)?.[1] ?? 2)].includes(variable);
 }
 
 function readSavedCredentials(home: string, failClosed: boolean): Record<string, unknown> {
@@ -136,8 +161,11 @@ function baseUrlKeyVars(...sources: Record<string, unknown>[]): string[] {
 export function configureProvider(r: ProviderSetup, { home, shell, env, providers, typed }: ProviderContext): { lines: string[]; saved: boolean } {
   const vars: Record<string, string> = {};
   let spec: CustomProvider | undefined;
+  let was: CustomProvider | undefined;
   /** The variables that are this provider's alone. */
   let own: string[] = [];
+  /** The variables of another provider's key. */
+  let used: string[] = [];
   // Read for a session-only edit too: a key typed now must not land in a variable that a saved provider uses.
   const savedProviders = !r.builtin ? readConfig(userConfigFile(home)).providers : undefined;
   if (r.builtin) {
@@ -148,8 +176,8 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
     // The saved ones include those another pure has added since this one started.
     const taken = r.api && nameTaken(r.name, Object.keys({ ...savedProviders, ...providers }));
     if (taken) throw new Error(`cannot add ${r.name}: ${taken}`);
-    const was = r.api ? undefined : providers[r.name];
-    const used = [...Object.entries(providers), ...Object.entries(savedProviders ?? {})]
+    was = r.api ? undefined : providers[r.name];
+    used = [...Object.entries(providers), ...Object.entries(savedProviders ?? {})]
       .filter(([k]) => k !== r.name)
       .map(([, p]) => p.keyEnv)
       .filter((k): k is string => !!k);
@@ -191,7 +219,11 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
   const toSave = spec && theirs && !typed.has(mark) ? { ...theirs, ...(spec.model ? { model: spec.model } : {}) } : spec;
   if (r.save) for (const name of own) if (typed.has(name) && env[name]) vars[name] ??= env[name];
   const changed = Object.keys(vars);
-  const kept: Env | undefined = !r.save || !changed.length ? {} : r.builtin ? pair("openai", vars, { home, env }) : vars;
+  // A new key in another variable replaces the saved one all the same. Without a new key, that one is still needed.
+  const now = toSave?.keyEnv;
+  const old = r.save && now && vars[now] ? replaced(home, r.name, now, [was?.keyEnv, theirs?.keyEnv], used) : [];
+  const gone = Object.fromEntries(old.map((variable) => [variable, undefined]));
+  const kept: Env | undefined = !r.save ? {} : r.builtin ? (changed.length ? pair("openai", vars, { home, env }) : {}) : { ...vars, ...gone };
   // Saved first: when that fails, nothing has changed.
   if (r.save) {
     const names = Object.keys(kept ?? {});
@@ -210,6 +242,10 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
   if (spec) providers[r.name] = spec;
   Object.assign(env, vars);
   for (const name of changed) typed.add(name);
+  for (const name of old) {
+    typed.delete(name);
+    if (!hasEnvVar(shell, name)) delete env[name];
+  }
   const lines: string[] = [];
   const endpoint = spec || changed.includes("OPENAI_BASE_URL");
   const key = changed.some((name) => name !== "OPENAI_BASE_URL");

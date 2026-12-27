@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { parseArgs, workerArgs } from "../dist/cli/args.js";
+import { swarm as command, workerStep } from "../dist/commands/swarm.js";
 import { loadConfig } from "../dist/config/settings.js";
 import { ChangedFiles } from "../dist/session/swarm-report.js";
 import { Swarm } from "../dist/session/swarm.js";
@@ -113,7 +114,33 @@ describe("swarm mode", () => {
     let got = "";
     while (await swarm.wait(never)) got += `${swarm.take().content}\n`;
     assert.match(got, /It has not read your last message yet and goes on with that now: another report follows\.[\s\S]*did first[\s\S]*did second/);
+    assert.equal(swarm.list()[0].turns, 2, "one for each task");
+  });
+
+  test("a task that ended before its first save does not count, so a later one is told of as it ended", async () => {
+    const script = `${CHILD} on((m) => {
+      if (m.type !== "prompt") return;
+      if (m.content === "fail") return process.exit(1);
+      const end = { type: "done", stopReason: "end_turn", turns: 1, result: "did " + m.content, usage };
+      const log = [{ type: "user", content: m.content }, end].map((e) => JSON.stringify(e) + "\\n").join("");
+      require("fs").appendFileSync(process.argv[1], log);
+      say({ type: "user", content: m.content });
+      done("did " + m.content);
+    });`;
+    const { swarm, dir, ctx } = setup(script);
+    const report = async () => (await swarm.wait(never), swarm.take().content);
+    swarm.start("w", "one", undefined, ctx);
+    await report();
+    swarm.send("w", "fail", ctx);
+    const failed = await report();
+    assert.match(failed, /^Worker w failed/);
+    swarm.send("w", "two", ctx);
+    // The failed one had the number that this one has now: its report is not this one's.
+    swarm.saved([{ type: "notice", source: "swarm", content: failed }]);
+    assert.match(await report(), /did two/);
     assert.equal(swarm.list()[0].tasks, 2);
+    const later = setup("", { dir, past: { started: ["w"], others: false } }).swarm;
+    assert.match(later.earlier([]), /\n\nWorker w has finished\. Its last message:\n<report from="w">\ndid two\n/);
   });
 
   test("a worker goes on with the role it was started with, also in a later session, not with another one of that name", async () => {
@@ -138,6 +165,7 @@ describe("swarm mode", () => {
     now = [GENERAL, theirs];
     assert.throws(() => swarm.send("a", "more", ctx), /a's role scout is another one now\. Start another worker/);
     assert.throws(() => swarm.start("b", "x", "scout", ctx), /b's role scout is another one now/);
+    opts.past = { started: ["a"], others: false };
     const later = setup("", { ...opts, dir }).swarm;
     assert.throws(() => later.send("a", "more", ctx), /a's role scout is another one now/);
     now = [GENERAL];
@@ -319,6 +347,116 @@ describe("swarm mode", () => {
     for (let i = 0; i < 60; i++) call("write", `${"long".repeat(1_000)}${i}`, ok);
     assert.match(String(files), / and 12 more; still running then: /);
     assert.ok(String(files).length < 12_000);
+  });
+
+  test("/swarm stop and tell go to one worker by its name; anything else is a task", async () => {
+    const w = [{ name: "docs" }, { name: "me2" }];
+    assert.deepEqual(workerStep("stop docs", w), { do: "stop", name: "docs" });
+    assert.deepEqual(workerStep("stop dosc", w), { do: "stop", name: "dosc" }, "a slip in the name is no task");
+    assert.deepEqual(workerStep("tell docs  use\nmarkdown", w), { do: "tell", name: "docs", message: "use\nmarkdown" });
+    for (const task of ["tell me what they found", "stop the server and start it again", "tell me", "fix it"])
+      assert.equal(workerStep(task, w), undefined);
+    for (const part of ["stop", "tell", "tell docs"]) {
+      assert.deepEqual(workerStep(part, w), { do: "usage" });
+      assert.equal(workerStep(part, []), undefined);
+    }
+    assert.equal(workerStep("stop docs", []), undefined);
+
+    const { swarm, ctx, events } = setup(`${CHILD} on((m) => {
+      if (m.type === "interrupt") return done("half", "interrupted");
+      say({ type: "user", content: m.content });
+    });`);
+    let ready;
+    const told = new Promise((r) => (ready = r));
+    ctx.emit = (e) => (events.push(e), e.event.content === "use markdown" && ready());
+    swarm.start("docs", "go", undefined, ctx);
+    const notes = [];
+    const run = (arg) => command.run({ session: { swarm }, out: { note: (text) => notes.push(text) } }, arg);
+    await run("tell docs use markdown");
+    await told;
+    await run("stop docs");
+    await run("stop docs");
+    await run("tell docs more");
+    await run("stop dosc");
+    await run("tell docs ");
+    assert.deepEqual(notes, [
+      "docs reads it at its next step",
+      "docs is stopped",
+      "docs was not working",
+      "docs is not working. Ask the agent to go on with it.",
+      "No worker named dosc. Workers: docs",
+      "/swarm stop <worker> · /swarm tell <worker> <message>",
+    ]);
+    assert.match(swarm.take().content, /^Worker docs was stopped by the user .*\n.*user told it.*\n.*\nuse markdown\n/);
+  });
+
+  // Runs a command and says no more; the message makes it end the call and ask for another.
+  const SILENT = `${CHILD} on((m) => {
+    if (m.type === "interrupt") return done("half", "interrupted");
+    say({ type: "user", content: m.content });
+    if (m.type === "prompt") return say({ type: "tool_call", id: "1", name: "shell", input: { command: "npm run watch" } });
+    say({ type: "tool_result", id: "1", name: "shell", output: "", isError: false });
+    say({ type: "tool_call", id: "2", name: "write", input: { path: "a" } });
+    say({ type: "approval_request", id: "2", name: "write", input: { path: "a" }, permission: "write" });
+  });`;
+  /** Until the worker `w` is silent in its command: the notice is due. */
+  const silentInCall = async (swarm) => {
+    // On a slow machine the process may take longer than that to start: then it is silent before its call as well.
+    for (;;) {
+      assert.equal(await swarm.wait(never), true);
+      if (swarm.list()[0].doing === "shell") return;
+      swarm.take();
+    }
+  };
+
+  test("the lead is woken when a worker is silent for long, once until its next sign, and told for how long it was", async (t) => {
+    const { swarm, ctx } = setup(SILENT, { silence: 40 });
+    swarm.start("w", "go", undefined, ctx);
+    await silentInCall(swarm);
+    const { doing, input, since } = swarm.list()[0];
+    assert.deepEqual([doing, input], ["shell", { command: "npm run watch" }]);
+    assert.ok(since <= Date.now());
+    // The lead is busy itself and takes the notice later.
+    const later = Date.now() + 7 * 60_000;
+    const clock = t.mock.method(Date, "now", () => later);
+    const said = swarm.take().content;
+    clock.mock.restore();
+    assert.match(said, /^Nothing has come from worker w for 7 minutes\. Its shell call still runs: "npm run watch"\. If that can be right/);
+    assert.equal(swarm.take(), undefined);
+    await swarm.stop();
+    assert.equal(swarm.list()[0].since, undefined);
+  });
+
+  test("the lead does not hear of a silence that is over", async () => {
+    const { swarm, ctx } = setup(SILENT, { silence: 40 });
+    swarm.start("w", "go", undefined, ctx);
+    await silentInCall(swarm);
+    const next = new Promise((r) => (ctx.emit = (e) => e.event.type === "user" && r(swarm.take())));
+    swarm.send("w", "go on", ctx);
+    assert.equal(await next, undefined);
+    await swarm.stop();
+    assert.doesNotMatch(swarm.take().content, /Nothing has come/);
+  });
+
+  test("a worker that waits for the user's answer is not silent, wherever the user is asked", async () => {
+    const outside = () => "ask";
+    const prompt = (_call, _tool, signal) => new Promise((_, no) => signal.addEventListener("abort", () => no(new Error("gone"))));
+    for (const how of [outside, prompt]) {
+      let ready;
+      const asked = new Promise((r) => (ready = r));
+      const gate = (...args) => (ready(), how(...args));
+      const { swarm, ctx } = setup(SILENT, { silence: 40, gate });
+      swarm.start("w", "go", undefined, ctx);
+      await silentInCall(swarm);
+      swarm.send("w", "go on", ctx);
+      await asked;
+      swarm.take();
+      // By the time that a later one was silent for as long, the first is as well.
+      swarm.start("later", "go", undefined, ctx);
+      assert.equal(await swarm.wait(never), true);
+      assert.doesNotMatch(swarm.take().content, /worker w /);
+      await swarm.stop();
+    }
   });
 
   test("a worker whose process dies is reported with its error, and not started again after three times", async () => {

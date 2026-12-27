@@ -93,9 +93,9 @@ Leaving it puts protected paths back. It is how other agents' "skip all approval
 arguments, all edits (by switching to `accept-edits`), or one tool. Only the commands of a
 [short list](usage.md#approvals), with their usual options, are allowed with other arguments; every other command
 is allowed only exactly as written. A bash command that chains others gets a rule for each of them, if pure understands all
-of it. Calls that already wait and are covered run too, those of sub-agents and workers included. The rules save questions;
-they are no sandbox: see [what they do not limit](usage.md#approvals). An `--rpc` client can give the same answer with
-[`"always": true`](json-and-rpc.md#approvals).
+of it. Calls that already wait and are covered run too, those of sub-agents and workers included. No rule covers the
+MCP calls of a swarm's worker: those that ask, ask each time. The rules save questions; they are no sandbox: see
+[what they do not limit](usage.md#approvals). An `--rpc` client can give the same answer with [`"always": true`](json-and-rpc.md#approvals).
 
 When an `--rpc` client sets another mode, the calls that wait for an answer are decided again by that mode. In the TUI
 the mode cannot change while a call waits: every key goes to the approval prompt until it is answered.
@@ -134,6 +134,8 @@ benchmark runner uses one that runs every tool inside Docker.
 - A shell command times out after 120 seconds unless the model asks for longer (up to 3600).
 - On a timeout, Esc or Ctrl+C, pure stops the command and every process it started (the whole process
   tree). Commands still running when pure exits are stopped too.
+- On Windows, a program whose launcher has already ended is found when the command runs in Git Bash, as with `npm run`, but
+  not in PowerShell.
 - A process that a command leaves in the background (`server &`) is not stopped once the command has ended: not by Esc, and
   not when pure exits. The command returns when its output has been quiet for 1.5 seconds, and at the latest 10 seconds
   after it has ended, or at its timeout; what the process prints later is dropped. When you stop the command before that, and

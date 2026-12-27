@@ -5,8 +5,8 @@
 //     {"type":"approve","id":"toolu_…","allow":true}   ("always":true remembers it; with a "req", the state is its reply)
 //     {"type":"answer","id":"toolu_…","answers":[["Postgres"]]}   (no "answers": dismissed)
 //     {"type":"interrupt"}
-//     state, set, models, sessions, search, open, rename, name, reset, providers, setup, check_provider, aside,
-//     steer_worker, stop_worker, settings, save_settings, instructions, user_instructions,
+//     state, set, models, sessions, search, open, rename, name, reset, providers, setup, check_provider, remove_provider, aside,
+//     workers, open_worker, steer_worker, stop_worker, settings, save_settings, instructions, user_instructions,
 //     save_user_instructions, skills, enable_skill, hooks, enable_hook, save_hook, remove_hook,
 //     approve_hooks, revoke_hooks, mcp, reload_mcp, save_mcp, remove_mcp, approve_mcp, revoke_mcp,
 //     reconnect_mcp, agents, set_agent, save_agent, remove_agent, compact: requests with one reply each (rpc-requests.ts)
@@ -45,7 +45,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
   let stopping = false;
   ctx.askUser = () => (inputClosed ? { dismissed: true, reason: CLOSED } : "client");
   ctx.approve = (call, tool, _signal, opts) => {
-    const decision = approvals.gate(tool.permission, call, opts?.ask);
+    const decision = approvals.gate(tool.permission, call, opts?.ask, opts?.from);
     if (decision !== "ask" || !inputClosed) return decision;
     // Nobody can approve any more: deny, and end the run instead of letting the model retry.
     ctx.current?.send({ type: "interrupt" });
@@ -59,7 +59,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       if (e.type === "approval_request") {
         const always = approvals.always(e);
         // One that is refused because its id is taken is not shown: the client's answer is for the other.
-        if (!approvals.waits(e.id)) emit({ ...env, event: { ...e, ...(always ? { always: always.text } : {}) } });
+        if (!approvals.waits(e.id)) emit({ ...env, event: { ...e, always: always?.text } }); // in place of what a worker says of its own
         approvals.ask(e);
         return;
       }
