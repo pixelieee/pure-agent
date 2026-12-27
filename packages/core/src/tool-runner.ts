@@ -203,7 +203,7 @@ export class ToolRunner {
       }
     };
     // Read-only tools (including read-only sub-agents) run in parallel; anything with side effects runs in order.
-    if (batch.every((a) => a.tool.permission === "read")) {
+    if (batch.every((a) => a.tool.permission === "read" && !a.tool.mayChange)) {
       await before(0, batch.length);
       await Promise.all(batch.map(exec));
     } else

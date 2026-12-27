@@ -63,6 +63,133 @@ describe("beforeTools", () => {
     assert.deepEqual(denied.seen, []);
   });
 
+  test("mayChange tools run in order with per-call beforeTools, while spawns-only read tools stay parallel", async () => {
+    const order = [];
+    let active = 0;
+    let maxActive = 0;
+    const step = (name, extra = {}) => ({
+      name,
+      description: "",
+      permission: "read",
+      ...extra,
+      inputSchema: { type: "object" },
+      async run() {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        order.push(`start:${name}`);
+        await new Promise((r) => setImmediate(r));
+        order.push(`end:${name}`);
+        active--;
+        return "ok";
+      },
+    });
+    const deferredMut = step("mcp_write", { mayChange: true });
+    const client = fakeClient((n) =>
+      n === 1
+        ? {
+            stop_reason: "tool_use",
+            content: [toolUse("a", "look", {}), toolUse("b", "mutate", {}), toolUse("c", "tool_call", { name: "mcp_write" })],
+          }
+        : { content: [text("done")] },
+    );
+    const agent = new Agent({
+      client,
+      tools: [step("look"), step("mutate", { mayChange: true })],
+      deferred: { list: () => [deferredMut], get: (name) => (name === "mcp_write" ? deferredMut : undefined) },
+    });
+    const beforeTools = (tools) => {
+      const results = agent.log.filter((e) => e.type === "tool_result").length;
+      order.push(`before:${tools.map((t) => t.name).join(",")}:${results}`);
+    };
+    await agent.run("go", { beforeTools });
+    assert.equal(maxActive, 1, "side-effecting mayChange calls must not overlap");
+    assert.deepEqual(order, [
+      "before:look:0",
+      "start:look",
+      "end:look",
+      "before:mutate:1",
+      "start:mutate",
+      "end:mutate",
+      "before:mcp_write:2",
+      "start:mcp_write",
+      "end:mcp_write",
+    ]);
+
+    // A beforeTools failure before the second mayChange call keeps the first result and skips the second call.
+    const ran = [];
+    let calls = 0;
+    const failAgent = new Agent({
+      client: fakeClient((n) =>
+        n === 1 ? { stop_reason: "tool_use", content: [toolUse("a", "mutate", {}), toolUse("b", "mutate", {})] } : { content: [text("done")] },
+      ),
+      tools: [
+        {
+          name: "mutate",
+          description: "",
+          permission: "read",
+          mayChange: true,
+          inputSchema: { type: "object" },
+          run: async () => {
+            ran.push("mutate");
+            return "ok";
+          },
+        },
+      ],
+    });
+    await assert.rejects(
+      failAgent.run("go", {
+        beforeTools: () => {
+          if (++calls === 2) throw new Error("disk full");
+        },
+      }),
+      /disk full/,
+    );
+    assert.deepEqual(ran, ["mutate"]);
+    assert.deepEqual(
+      failAgent.log.filter((e) => e.type === "tool_result").map((e) => [e.id, e.output.slice(0, 8)]),
+      [
+        ["a", "ok"],
+        ["b", "Not run:"],
+      ],
+    );
+
+    // Read tools with spawns: true (without mayChange) still run in parallel with one batched beforeTools.
+    let release;
+    const gate = new Promise((ok) => (release = ok));
+    let inFlight = 0;
+    let peak = 0;
+    const batches = [];
+    const spawnAgent = new Agent({
+      client: fakeClient((n) =>
+        n === 1 ? { stop_reason: "tool_use", content: [toolUse("a", "spawn", {}), toolUse("b", "spawn", {})] } : { content: [text("done")] },
+      ),
+      tools: [
+        {
+          name: "spawn",
+          description: "",
+          permission: "read",
+          spawns: true,
+          inputSchema: { type: "object" },
+          async run() {
+            inFlight++;
+            peak = Math.max(peak, inFlight);
+            if (inFlight === 2) release();
+            await gate;
+            inFlight--;
+            return "ok";
+          },
+        },
+      ],
+    });
+    await spawnAgent.run("go", {
+      beforeTools: (tools) => {
+        batches.push(tools.map((t) => t.name));
+      },
+    });
+    assert.equal(peak, 2, "spawns-only read tools should still run in parallel");
+    assert.deepEqual(batches, [["spawn", "spawn"]]);
+  });
+
   test("an interrupt while it is awaited: nothing runs", async () => {
     const { agent, seen } = setup([toolUse("a", "change", {})]);
     const run = agent.stream("go", { beforeTools: () => run.send({ type: "interrupt" }) });
