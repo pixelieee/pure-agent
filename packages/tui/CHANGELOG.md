@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Added
 
+- `Terminal.escDecided()`: resolves once an Esc that has been read has been handed out.
 - `restyle(line, breakLine)`: breaks a styled line with a function for plain text, such as `wordWrap`.
 - The slash menu takes command names with a colon, such as `/skill:deploy`.
 - `exact`: text that the user decides about, with every character in sight.

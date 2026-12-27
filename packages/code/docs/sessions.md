@@ -15,11 +15,18 @@ pure saves every interactive conversation, so you can quit and continue later.
 
 A conversation is saved when a task starts, after each step of it (once every tool call the model made has its
 result), and when it ends, also with an error or an interrupt. A step with a command, an edit, a sub-agent or another
-call that may change something is also saved once all its calls are approved, before the first of them starts, and at each
-result. If pure is killed or its terminal is closed during a task, `pure -c` goes on from there. A call that was running
+call that may change something (also one that needs no approval, such as a tool of an MCP server with `autoApprove: "all"` or a
+message to a swarm's worker) is also saved once all its calls are approved, before that call starts, and at each
+result. An interrupt during the save still stops the call.
+
+If pure is killed or its terminal is closed during a task, `pure -c` goes on from there. A call that was running
 then stands in the conversation as failed: the model is told that it may have run in full, in part or not at all, so
 that it checks before it makes the call again. When pure ends while a call waits for your approval, nothing of the step
 has run, and it is left out. A session with no tasks is not written.
+
+When a save fails during a task, as on a full disk, the task goes on and pure tries again at each step. When two in a row
+have failed, it tells you, once in a task: in the transcript, on stderr with `pure "task"`, and as a [`not_saved` line](json-and-rpc.md#events) in `--json` and
+`--rpc`.
 
 ## Continuing
 

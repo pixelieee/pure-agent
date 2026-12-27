@@ -338,6 +338,8 @@ export class McpHub implements DeferredTools {
       description: t.description ?? t.title ?? annotations?.title ?? "",
       inputSchema: (t.inputSchema ?? { type: "object" }) as Tool["inputSchema"],
       permission,
+      // Trusted to run without asking; only one that is said to read is known to.
+      ...(permission === "read" && annotations?.readOnlyHint !== true ? { mayChange: true } : {}),
       ...(annotations ? { annotations } : {}),
       run: async (input: Record<string, unknown>, ctx: ToolContext) => toOutput(await s.call(t.name, input ?? {}, ctx.signal), spill),
     };
