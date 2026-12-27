@@ -32,16 +32,15 @@ describe("config files", () => {
       mode: "yolo",
     });
     write(path.join(cwd, ".pure", "config.json"), { model: "glm-5.4", mode: "plan" });
-    assert.deepEqual(
-      loadConfig(home, cwd, (w) => warnings.push(w)),
-      { provider: "openai-compatible", model: "glm-5.4", effort: "low", preset: "core", theme: "light", mode: "plan" },
-    );
+    const { notes, ...config } = loadConfig(home, cwd, (w) => warnings.push(w));
+    assert.deepEqual(config, { provider: "openai-compatible", model: "glm-5.4", effort: "low", preset: "core", theme: "light", mode: "plan" });
+    assert.deepEqual(notes.project.user, { provider: "openai-compatible", model: "deepseek-v4-pro" });
     assert.equal(warnings.length, 2);
     assert.match(warnings.join("\n"), /unknown setting "colour"[\s\S]*bad value for "mode"/);
     write(userConfigFile(home), "{ nope");
     assert.deepEqual(
       readConfig(userConfigFile(home), (w) => warnings.push(w)),
-      {},
+      { notes: { unread: { what: userConfigFile(home), why: "it is not valid JSON (line 1, column 3)" } } },
     );
     assert.match(warnings.at(-1), /config\.json is not valid JSON \(line \d+, column \d+\); it is ignored$/);
     assert.deepEqual(
@@ -159,7 +158,7 @@ describe("config files", () => {
     }
   });
 
-  test("a project whose provider is not the saved one is named, and says nothing about the user's own providers", () => {
+  test("a project's provider or model is noted with the file and what the user has saved, and nothing about own providers", () => {
     const [home, cwd] = [tmp(), tmp()];
     const file = path.join(cwd, ".pure", "config.json");
     const load = (mine, theirs) => {
@@ -168,10 +167,9 @@ describe("config files", () => {
       const warnings = [];
       return { notes: loadConfig(home, cwd, (m) => warnings.push(m)).notes, warnings };
     };
-    const other = load({ provider: "openai" }, { provider: "anthropic" });
-    assert.deepEqual(other, { notes: { providerFile: file }, warnings: [`${file}: its provider "anthropic" comes before yours, "openai"`] });
-    assert.deepEqual(load({ provider: "openai" }, { provider: "openai" }).warnings, []);
-    assert.deepEqual(load({ provider: "openai" }, { model: "m" }), { notes: undefined, warnings: [] });
+    const noted = (user, provider, model) => ({ notes: { project: { file, provider, model, user } }, warnings: [] });
+    assert.deepEqual(load({ provider: "openai", model: "g" }, { provider: "anthropic" }), noted({ provider: "openai", model: "g" }, true, false));
+    assert.deepEqual(load({}, { model: "m" }), noted({ provider: undefined, model: undefined }, false, true));
     assert.equal(load({}, { providers: { corp: {} } }).notes, undefined);
   });
 
@@ -304,10 +302,16 @@ describe("precedence: flags > environment > project > user", () => {
     const r = await run([], home, cwd, { PURE_PROVIDER: "anthropic" });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.model, /^claude-/);
-    // Without the saved provider's key (a key given for one session in the setup), the saved provider is skipped.
+    // Without its key, a project's provider does not count; the user's own is not passed over.
     const keyless = await run([], home, cwd);
     assert.equal(keyless.status, 0, keyless.stderr);
-    assert.match(keyless.model, /^claude-/);
+    assert.equal(keyless.model, "user-model");
+    assert.match(keyless.stderr, /the provider "openai" of .*config\.json is not used: OPENAI_API_KEY is not set/);
+    write(userConfigFile(home), { provider: "openai", model: "gpt-6.2-sol" });
+    const before = seen.length;
+    const mine = await run([], home, tmp());
+    assert.deepEqual([mine.status, seen.length], [2, before], "nothing was sent");
+    assert.match(mine.stderr, /the saved provider "openai" can't be used: OPENAI_API_KEY is not set/);
   });
 
   test("a bad effort in the config file says where it came from", async () => {

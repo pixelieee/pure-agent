@@ -3,7 +3,7 @@
 import { isBuiltin } from "@pure-agent/ai";
 import { jsonToChange } from "../common/change-file.js";
 import { mayBeKeyEnvOf, type ProviderContext } from "./configure-provider.js";
-import { credentialsToChange, KEY_VARS, sameVariable, saveCredentials, urlOf, type SetupProvider } from "./credentials.js";
+import { BUILTIN_VARS, credentialsToChange, KEY_VARS, sameVariable, saveCredentials, urlOf, type SetupProvider } from "./credentials.js";
 import { isObject, saveUserConfig, userConfigFile, type PureConfig } from "./settings.js";
 
 /**
@@ -16,8 +16,6 @@ export interface Kept {
 }
 
 const same = (a: string, b: string) => a.toUpperCase() === b.toUpperCase();
-/** The variables of the built-in providers. */
-const BUILTIN = Object.values(KEY_VARS).flatMap((key) => [key, urlOf(key)]);
 
 /** The entries of a `providers` object, whatever is in it: one that pure can't use still says which key is its. */
 function entriesOf(providers: unknown): Record<string, unknown> {
@@ -49,7 +47,7 @@ export function removeProvider(name: string, { home, shell, env, providers, type
     if (users.length) throw new Error(`the key of ${name} is also that of ${users.join(", ")}: remove ${users.length > 1 ? "them" : "it"} first`);
     vars.push(key, urlOf(key));
   } else {
-    const isShared = (key: string) => BUILTIN.some((variable) => same(key, variable)) || usersOf(key).length > 0;
+    const isShared = (key: string) => BUILTIN_VARS.some((variable) => same(key, variable)) || usersOf(key).length > 0;
     const saved = Object.keys(before);
     const keys = keysOf(name);
     // An earlier pure may have left these when the key moved to another variable; only the user can tell.

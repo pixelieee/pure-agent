@@ -18,18 +18,53 @@ The first of these that is set decides:
 1. `--provider <name>` (`-P`).
 2. A provider prefix on `-m`: `-m openai/gpt-6.2-sol`, `-m deepseek/deepseek-chat` (a provider of your own).
 3. `PURE_PROVIDER`.
-4. The provider saved in `~/.pure/config.json` or `.pure/config.json` (`/model` and the first-run setup
-   write it). It counts only while that provider exists and its key is set; else pure says at the start why it is not used. A project's
-   that is not yours is said at the start too.
-5. A provider prefix on `PURE_MODEL`.
-6. The credentials that are set: Anthropic's, else `OPENAI_API_KEY`.
+4. The provider saved in `~/.pure/config.json` (`/model` and the first-run setup write it), or in a project's
+   `.pure/config.json`, which comes before yours.
+5. A provider prefix on `PURE_MODEL`, else on the saved model. The saved one counts also when `-m` or `PURE_MODEL` names another
+   model without a provider.
+6. Only when none of these names one: the credentials that are set: Anthropic's, else `OPENAI_API_KEY`.
 7. `anthropic`, which then reports the missing credentials.
 
-When one of 1, 2, 3 or 5, or the saved model, names a provider of your own whose entry has a mistake, pure says so and does not start:
-nothing goes to another provider.
+### When the chosen provider can't be used
+
+When one of 1 to 5 names a provider that lacks its key, that is not there, or whose entry in `providers` has a mistake, pure uses
+no other one in its place, whatever keys are set: a prompt goes only where you sent it. The same holds when no
+flag and no variable names one and your `config.json` can't be read, or its `provider` is no name: nobody can tell what you chose
+there, and a project's file does not stand in for it. The message names the provider and what is
+missing, a variable by its name only:
+
+```text
+pure: the saved provider "corp" can't be used: CORP_KEY is not set
+```
+
+| Start | What happens |
+|---|---|
+| The TUI | The [setup](quickstart.md#no-key-yet) opens before anything is sent. A provider whose key is set can be chosen there as it is |
+| A one-shot run, `--json`, `--plain` | pure ends with exit code 2 |
+| `--rpc` | A provider named by `-P` or `-m`: exit code 2. By a variable or the settings: pure starts with `needsSetup` and the `problem` ([JSON and RPC](json-and-rpc.md)) |
+
+Exceptions:
+
+| | |
+|---|---|
+| `-P` with a name that is no provider at all | Exit code 2 everywhere, the TUI too |
+| A provider without any model: none is named, and it has no default | Exit code 2 everywhere, `--rpc` too. After a `remove_provider` it is a `problem` instead |
+| `anthropic` without credentials | A one-shot run ends with exit code 1, as its request fails. `--rpc` starts with `needsSetup`, also with `-P`. The TUI opens the setup, or with `-P` or `-m` says what to set |
+
+- **A project's file** is not your choice. When the provider in it can't be used here, pure says so with the name of the file and
+  goes on as if the file named no provider and no model. When it can be used, pure says at the start that it comes before yours, or
+  that it is used although you have saved none.
+- **An earlier conversation** (`-c`, `--resume`, `open`) goes on with the provider that is chosen now, whichever it was held with.
+- **An agent with a model of its own** whose provider can't be used: that call is an error, and the task goes on.
+- `openai-compatible` needs only its `OPENAI_BASE_URL`; a server of your own may take no key.
 
 Only a provider name counts as a prefix. A gateway id such as `openai/vendor/glm-5.4` keeps everything
 after `openai/`. `--provider` and a different prefix on `-m` together are an error.
+
+The model ids of the official Anthropic and OpenAI APIs have no slash. So `-m corp/some-model`, or such a `PURE_MODEL` or saved
+model, is an error when `corp` is no provider that is set up and the model would go to one of these. With `openai-compatible`, a
+provider of your own, or a base URL in `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL`, it is an id with a slash. `/model` and `set` over
+`--rpc` refuse such a model too.
 
 `/status` shows the provider and why it was chosen.
 

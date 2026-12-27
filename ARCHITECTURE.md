@@ -85,7 +85,8 @@ packages/code/src/
 │                     step-saver.ts (when a run is saved),
 │                     search.ts (words in saved conversations),
 │                     model-lists.ts (each provider's models, the current model's window), model-cache.ts,
-│                     start.ts (what a start needs of the settings),
+│                     start.ts (what a start needs of the settings), no-provider.ts (while the
+│                     chosen provider can't be used),
 │                     setup-provider.ts (switching to a provider once it is set up), check-provider.ts (whether
 │                     it answers),
 │                     skill-prompt.ts (`/skill:` in a prompt),

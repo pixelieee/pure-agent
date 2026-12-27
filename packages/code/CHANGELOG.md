@@ -84,7 +84,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - The first-run setup lists the providers already in the settings, to use one at once, and adds an endpoint on the
   spot, by its API format, next to the official OpenAI and Anthropic keys. Until one is chosen, the start card and the status line say `no model yet`.
 - `--rpc` clients can forget a provider: `remove_provider` removes its saved key, and the entry of one of your own. The reply
-  says what stays because the environment sets it, and which provider is in use then.
+  says what stays and why (`environment`, `shared` with another provider, or `unused`: saved, but no provider names it), and
+  which provider is in use then.
 - `--rpc` clients can ask a provider for its model list before the first message: `check_provider` says how many models it
   has, or what is wrong with the key or the address.
 
@@ -95,6 +96,18 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - With `--trust-hooks`, a swarm's workers run the project's hooks that the lead trusts as they are when the worker starts.
 - On Windows an approval holds for the directory in whatever case its path is written.
 - With `--trust-project-mcp`, a swarm's workers start the project's servers that the lead has.
+- **When the provider you chose can't be used, pure no longer goes on with another key that it finds.** This holds for a provider
+  that is saved, or named by `-P`, `-m`, `PURE_PROVIDER` or `PURE_MODEL`, and lacks its key or is not there. A one-shot run,
+  `--json` and `--plain` end with exit code 2 and say what is missing; the TUI opens the setup; `--rpc` starts with `needsSetup`
+  and the reason as `problem`, in `ready` and `state`. A script that relied on the other key has to name its provider.
+  The same holds when your `config.json` can't be read, or its `provider` is no name, and no flag or variable names one.
+- `PURE_MODEL` without a provider's name goes to the provider that the saved model names, as `-m` does.
+- `/model corp/some-model`, and `set` over `--rpc`, are refused when `corp` is no provider and an official API is in use, or when
+  its entry has a mistake.
+- A provider or model in a project's settings that can't be used here is ignored with a warning that names the file.
+- `-m corp/some-model` is an error when `corp` is no provider that is set up and the model would go to the official Anthropic or
+  OpenAI API.
+- `save_settings` over `--rpc` refuses a `provider` whose key is not there yet, and says so: save the key first, with `setup`.
 - A `shell` or `scheme` setting that names something which is not there, and a missing directory in `skills.paths`, are said at the
   start. A `config.json` that is not valid JSON is reported with the line and column of the problem.
 - The approval of a project's hook also covers scripts written as `/c/project/x.sh`, `~+/x.sh` or `/proc/self/cwd/x.sh`.
@@ -156,17 +169,21 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Asked for a swarm while swarm mode is off, the model uses its own sub-agents and says how to turn the mode on, and does not
   look for another program's.
 - The title of a swarm's worker is in the user's language.
+- A new key for a provider whose `keyEnv` is a variable of a built-in one, such as `OPENAI_BASE_URL`, gets a variable of its own.
+  It was written over the saved address.
+- Saving only another model keeps what another pure has changed in that provider meanwhile.
+- `openai-compatible` without a key is asked by `check_provider`, which answered `no_key`.
 - Coloured lines of `/tools`, `/mcp`, `/hooks` and the like wrap between words and keep their indent in a narrow window.
 - An agent's file that can't be read is skipped with a warning.
 - An agent's file with its `tools` as a YAML list is skipped with a warning; before, the agent had no tools.
 - Errors of your own provider with `"api": "anthropic"` name that provider and its key variable, not Anthropic's.
 - `ANTHROPIC_CUSTOM_HEADERS` applies to Anthropic only, not to a provider of your own with `"api": "anthropic"`.
-- A saved provider that can't be used, as its key is not set or its name is unknown, is said so at the start. `/status` says
-  `settings` when the saved provider was chosen, not `PURE_PROVIDER`.
+- `/status` says `settings` when the saved provider was chosen, not `PURE_PROVIDER`.
+- A saved `openai-compatible` provider without `OPENAI_API_KEY` is used: it needs only its `OPENAI_BASE_URL`.
 - Each warning about a settings file, a skill or an MCP server is one line, whatever names it quotes.
 - One bad entry in `providers` no longer takes the others with it, and the warning says what is wrong with it. pure does not
   start with a model of such a provider (`-m corp/c1`), instead of sending it to another one.
-- A project whose `provider` is not the one you saved is named at the start.
+- A project whose `provider` is not the one you saved is named at the start, also when you have saved none.
 - A hook's text in the transcript is shown without its control characters and wrapped.
 - An `mcp.json` that is not valid JSON is reported with the line and column of the problem, by `/mcp` also when there is no
   other file. A byte order mark in one is no error.

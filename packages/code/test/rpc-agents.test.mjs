@@ -58,7 +58,7 @@ describe("--rpc agents", () => {
     assert.equal(line.problems.length, 2);
     assert.match(
       line.problems.join("\n"),
-      /theirs\.md: "model" only count.*\nThe agent mine can't use its model nokey\/m: .* needs PURE_TEST_NO_SUCH_KEY/,
+      /theirs\.md: "model" only count.*\nThe agent mine can't use its model nokey\/m: PURE_TEST_NO_SUCH_KEY is not set/,
     );
     await refused(c, { type: "set_agent", name: "theirs", effort: "low" }, /theirs is this project's agent/);
     await refused(c, { type: "remove_agent", name: "theirs" }, /the agent theirs is in .*theirs\.md: change it there/);

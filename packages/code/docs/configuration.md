@@ -54,8 +54,9 @@ in a directory with mode 0700 on Linux and macOS), as does `save_settings` of
 JSON object is never written over: pure says so and saves nothing until you fix or move it. pure never writes
 the project file.
 
-A saved `provider` of `openai` or `openai-compatible` counts only while that provider's key is
-set, so a key given for one session in the setup does not leave a broken default behind.
+When the saved `provider` can't be used, as its key is not set, pure uses no other one in its place: see
+[When the chosen provider can't be used](providers-and-models.md#when-the-chosen-provider-cant-be-used). A key given for one
+session in the setup is not saved, and neither is its provider.
 
 A project file comes with the repository, so there are settings that it cannot change; see
 [Permissions and security](permissions-and-security.md#settings-from-a-repository).

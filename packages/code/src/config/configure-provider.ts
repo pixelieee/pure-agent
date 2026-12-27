@@ -2,6 +2,7 @@
 // chose to save, the credentials and settings files. Says what it did in lines that never show a key or a URL.
 import { PROVIDERS, type CustomProvider, type CustomProviders, type Env } from "@pure-agent/ai";
 import {
+  BUILTIN_VARS,
   credentialsFile,
   credentialsToChange,
   KEY_VARS,
@@ -101,7 +102,7 @@ function replaced(home: string, name: string, now: string, was: (string | undefi
   const inFile = Object.entries(isObject(providers) ? providers : {}).flatMap(([k, p]) =>
     k !== name && isObject(p) && typeof p.keyEnv === "string" ? [p.keyEnv] : [],
   );
-  const others = [...BUILTIN_KEY_ENVS, ...used, ...inFile];
+  const others = [...BUILTIN_VARS, ...used, ...inFile];
   const gone = left.filter((key) => !others.some((other) => other.toUpperCase() === key.toUpperCase())).flatMap((key) => [key, urlOf(key)]);
   return Object.keys(credentialsToChange(home)).filter((variable) => gone.some((key) => sameVariable(key, variable)));
 }
@@ -183,7 +184,7 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
       .filter((k): k is string => !!k);
     // A saved provider may deliberately share a variable. Replacing its key must leave the other users alone.
     const current = was?.keyEnv?.toUpperCase();
-    const shared = current && (BUILTIN_KEY_ENVS.has(current) || used.some((k) => k.toUpperCase() === current));
+    const shared = current && (BUILTIN_VARS.includes(current) || used.some((k) => k.toUpperCase() === current));
     const savedCredentials = r.key ? readSavedCredentials(home, r.save) : {};
     const pairedUrl = current?.endsWith("_API_KEY") ? current.replace(/_API_KEY$/, "_BASE_URL") : undefined;
     const paired = pairedUrl ? [savedCredentials, env, shell].some((source) => hasEnvVar(source, pairedUrl)) : false;
@@ -216,7 +217,9 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
   const mark = `providers.${r.name}`;
   if (r.api || r.baseURL || r.key) typed.add(mark);
   const theirs = savedProviders?.[r.name];
-  const toSave = spec && theirs && !typed.has(mark) ? { ...theirs, ...(spec.model ? { model: spec.model } : {}) } : spec;
+  const onlyModel = !!spec && !!theirs && !typed.has(mark);
+  const withModel = <T extends object>(entry: T) => ({ ...entry, ...(spec?.model ? { model: spec.model } : {}) });
+  const toSave = onlyModel ? withModel(theirs) : spec;
   if (r.save) for (const name of own) if (typed.has(name) && env[name]) vars[name] ??= env[name];
   const changed = Object.keys(vars);
   // A new key in another variable replaces the saved one all the same. Without a new key, that one is still needed.
@@ -232,7 +235,11 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
     try {
       // Beside those in the file as it is then: also what another pure adds meanwhile, and what this one can't use.
       if (toSave)
-        saveUserConfig(home, ({ providers: all }) => ({ providers: { ...(isObject(all) ? (all as CustomProviders) : {}), [r.name]: toSave } }));
+        saveUserConfig(home, ({ providers: saved }) => {
+          const all = isObject(saved) ? (saved as CustomProviders) : {};
+          const entry = all[r.name];
+          return { providers: { ...all, [r.name]: onlyModel && isObject(entry) ? withModel(entry) : toSave } };
+        });
     } catch (err) {
       // The settings still have the old endpoint, which must not get the new key.
       if (names.length) saveCredentials(home, Object.fromEntries(names.map((name) => [name, before[name] as string | undefined])));

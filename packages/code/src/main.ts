@@ -40,11 +40,11 @@ import { pureHome } from "./config/paths.js";
 import { notThere } from "./config/not-there.js";
 import { loadConfig, parseProviders, readAgentSettings } from "./config/settings.js";
 import { protectedDenial, protectedPathsHook } from "./session/protected-paths.js";
-import { whyNotSaved } from "./config/providers.js";
-import { startEffort, startGuard, startModel } from "./session/start.js";
+import { startEffort, startGuard, startModel, startOrAsk } from "./session/start.js";
+import { NoProvider } from "./session/no-provider.js";
 import { Approvals, isBash } from "./modes/approvals.js";
 import { reportFailures } from "./modes/mcp-failures.js";
-import { readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
+import { anthropicReady, readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
 import { printPortrait } from "./modes/interactive/banner.js";
 import { runInteractive } from "./modes/interactive/index.js";
 import { askOnLine, askQuestionsOnLine, LineInput } from "./modes/interactive/lines.js";
@@ -193,23 +193,27 @@ const env = process.env;
 useEnvProxy(); // HTTPS_PROXY etc., where Node supports it
 /** Where Anthropic credentials come from (see endpoint.ts); checked once at startup. */
 const credentials = await credentialSource();
+const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && process.stdout.isTTY === true;
 const {
   provider: providerName,
   why: providerWhy,
-  setting: providerSetting,
+  project: projectsProvider,
   model,
   client: provider,
-} = check(() => startModel({ provider: opt.provider, model: opt.model }, env, config, credentials !== null));
-// Said when something else was chosen for want of it, not when a flag or a variable did.
-const notSaved = /^(-|PURE_)/.test(providerWhy) || providerSetting ? undefined : whyNotSaved(config, env);
-if (notSaved) warn(notSaved);
+} = check(() => {
+  const args = [{ provider: opt.provider, model: opt.model }, env, config, credentials !== null] as const;
+  // The TUI starts with a setup when the provider can't be used, and a client can send one. Nobody else is asked.
+  const tui = interactiveTTY && !oneShot && !opt.plain && env.TERM !== "dumb";
+  return tui || mode === "rpc" ? startOrAsk({ flags: tui }, ...args) : startModel(...args);
+});
+if (projectsProvider) warn(projectsProvider.says);
 // Compatible mode is an Anthropic-protocol setting: other providers ignore it.
-const compatWhy = providerName === "anthropic" ? compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) : null;
+const compatWhy =
+  providerName === "anthropic" && !(provider instanceof NoProvider) ? compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) : null;
 const compat = compatReason({ compat: opt.compat, noCompat: opt["no-compat"] }) !== null;
 // Said once on stderr in every mode, so a run with a weaker request is never silent.
 if (compatWhy) process.stderr.write(compatNotice(compatWhy) + "\n");
 
-const interactiveTTY = mode === "pretty" && process.stdin.isTTY === true && process.stdout.isTTY === true;
 /** Nobody can answer or approve: a one-shot run without a terminal on both ends, or --json. */
 const headless = oneShot && !interactiveTTY;
 /** ask_user is listed where someone can answer it (an --rpc client, a person at the terminal), with the default tools. */
@@ -295,7 +299,7 @@ const agents = new AgentSet(
     const { agents, diagnostics } = withSettings([...BUILTIN_AGENTS, ...files.agents], agentSettings);
     return { agents, diagnostics: [...problems, ...files.diagnostics, ...diagnostics] };
   },
-  (def) => agentModel(def, session, { anthropic: () => credentials !== null || !!env.ANTHROPIC_API_KEY, compaction: config.compaction }),
+  (def) => agentModel(def, session, { anthropic: () => anthropicReady(context ?? { credentials, env }), compaction: config.compaction }),
 );
 // Without the agent tool nothing here needs the files; a client that asks for the agents gets them all the same.
 agentFiles = true;
@@ -435,6 +439,7 @@ try {
     store,
     modelCache: path.join(pureHome(), "models.json"),
     providers: config.providers,
+    notes: config.notes,
     file: opt.session,
     ...(opt.worker ? { worker: true } : { swarm: makeSwarm }),
     // --no-session with -c or --resume: continue that conversation without saving over it.

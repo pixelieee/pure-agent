@@ -65,7 +65,8 @@ With several keys set and no provider chosen, pure picks Anthropic first, then O
 
 ### No key yet
 
-Start `pure` with no key set and it opens a short setup instead of the prompt:
+Start `pure` with no key set and it opens a short setup instead of the prompt. So it does when the provider that you have chosen
+[can't be used](providers-and-models.md#when-the-chosen-provider-cant-be-used), and says why. Until you choose, pure asks no provider for anything:
 
 1. Choose how to reach a model: a provider that is in your settings, a [provider of your own](providers-and-models.md#your-own-providers) by the API
    format it speaks, or an official API key of OpenAI or Anthropic. For one of your own a form asks for its URL and key.
