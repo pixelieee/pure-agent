@@ -49,8 +49,9 @@ Remembered for this project: "The staging server is on port 4100", in the place 
 
 It saves by itself only while nothing in the conversation came from elsewhere, for a page or a file can say "remember this" and mean
 no good. When something did, it can only [suggest](#suggestions), and changes no line that is there. From elsewhere is what an MCP server,
-a sub-agent, a swarm worker or a file outside the project gave it, and what a shell command brought from an address or with a program such
-as `curl` or `gh`. For all projects it saves only while it has read no file and run no command at all.
+a swarm worker or a file outside the project gave it, and what a shell command brought from an address or with a program such
+as `curl` or `gh`. A sub-agent counts for what it read itself; one that was interrupted, or that ran before the conversation was
+resumed, counts as from elsewhere. For all projects it saves only while it has read no file and run no command at all.
 
 This goes by what the calls look like. A file in the project that somebody else wrote, or a script that downloads something, is not
 noticed. So look at what is shown.

@@ -5,7 +5,8 @@ import path from "node:path";
 import { describe, test } from "node:test";
 import { kept, suggested } from "../dist/commands/memory.js";
 import { Memory } from "../dist/config/memory-set.js";
-import { outsideOf, rememberTool } from "../dist/session/remember-tool.js";
+import { followSubAgents, outsideOf } from "../dist/session/outside.js";
+import { rememberTool } from "../dist/session/remember-tool.js";
 import { api, client, jsonRun, tmp } from "./cli-harness.mjs";
 
 const user = (content) => ({ type: "user", content });
@@ -264,6 +265,56 @@ test("outsideOf(): MCP servers, also behind tool_call, sub-agents, workers and h
 });
 
 const toolNames = (body) => body.tools.map((t) => t.name);
+describe("followSubAgents()", () => {
+  const root = tmp();
+  const start = { ...call("agent", { agent: "explore", task: "x" }) };
+  /** The sources of a conversation whose sub-agent "1" made these calls; `ends`: how its call ended, if it did. */
+  const after = (calls, ends = "PostToolUse") => {
+    const followed = followSubAgents(root);
+    const fire = (event, agent, id, name, input = {}) => {
+      for (const h of followed.hooks)
+        if (h.event === event && (!h.matcher || h.matcher === name)) h.run({ event, agent, cwd: root, call: { id, name, input } });
+    };
+    fire("PreToolUse", "agent", "1", "agent");
+    for (const [name, input, agent = "agent/explore#1"] of calls) fire("PreToolUse", agent, "x", name, input);
+    if (ends) fire(ends, "agent", "1", "agent");
+    return outsideOf([start], root, followed);
+  };
+
+  test("one that read only the project brought nothing; one that failed neither", () => {
+    const reads = [
+      ["read", { path: "a.ts" }],
+      ["grep", { pattern: "x" }],
+      ["shell", { command: "git log" }],
+    ];
+    assert.deepEqual(after(reads), []);
+    assert.deepEqual(after(reads, "PostToolUseFailure"), []);
+  });
+
+  test("what one read from elsewhere is named, also by one that it started itself", () => {
+    assert.deepEqual(
+      after([
+        ["mcp__docs__read", {}],
+        ["shell", { command: "curl -s https://example.com" }],
+      ]),
+      ["mcp:docs", "example.com"],
+    );
+    const below = "agent/explore#1/explore#1";
+    assert.deepEqual(
+      after([
+        ["agent", {}],
+        ["read", { path: "../elsewhere.md" }, below],
+      ]),
+      ["files outside the project"],
+    );
+  });
+
+  test("not known to its end, it counts as from elsewhere: still at work, interrupted, or of an earlier process", () => {
+    assert.deepEqual(after([["read", { path: "a.ts" }]], null), ["a sub-agent"]);
+    assert.deepEqual(outsideOf([start], root, followSubAgents(root)), ["a sub-agent"]);
+  });
+});
+
 const files = (home) => fs.readdirSync(home, { recursive: true }).filter((f) => /memory\.md$|suggestions\.json$/.test(f));
 
 describe("remember in a run", () => {
@@ -295,6 +346,30 @@ describe("remember in a run", () => {
     const back = await c.ask({ type: "undo_memory", n: 1 });
     assert.deepEqual([back.files[1].text, back.saved], ["", undefined]);
     assert.match((await c.ask({ type: "undo_memory", n: 1 })).message, /nothing to take back/);
+    await c.close();
+  });
+
+  test("--rpc: after a sub-agent that read only the project, the model corrects what it kept", async () => {
+    const { cwd, env } = place();
+    const uses = [
+      { id: "t1", name: "remember", input: { text: "the pond is port 4177" } },
+      { id: "t2", name: "agent", input: { agent: "explore", task: "look around", description: "look" } },
+      { id: "t3", name: "remember", input: { text: "the pond is port 4180", replaces: "the pond is port 4177" } },
+    ];
+    let looked = false;
+    api.reply = (body) => {
+      if (/look around/.test(JSON.stringify(body.messages[0])))
+        return looked ? { text: "nothing there" } : ((looked = true), { tool: { id: "s1", name: "ls", input: {} } });
+      const tool = uses[body.messages.filter((m) => m.role === "assistant").length];
+      return tool ? { tool } : { text: "ok" };
+    };
+    const c = await client(["-C", cwd], env);
+    c.send({ type: "prompt", content: "the pond is on 4177. No, on 4180" });
+    await c.until((l) => l.agent === "agent" && l.event?.type === "done");
+    const { saved, files: now } = await c.ask({ type: "memory" });
+    assert.deepEqual([looked, saved.n], [true, 2]);
+    assert.match(now[1].text, /4180/);
+    assert.doesNotMatch(now[1].text, /4177/);
     await c.close();
   });
 

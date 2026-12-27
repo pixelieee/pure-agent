@@ -38,6 +38,7 @@ import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } fr
 import { oneLine } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistTool } from "./session/checklist.js";
+import { followSubAgents } from "./session/outside.js";
 import { rememberTool } from "./session/remember-tool.js";
 import { kept, suggested } from "./commands/memory.js";
 import { takeNodeSwitch } from "./config/own-node.js";
@@ -406,13 +407,15 @@ const makeSwarm: MakeSwarm = (dir, past) => {
 const guard = check(() => startGuard(config));
 // Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
 const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome(), off: () => bypass.on })];
+/** What the sub-agents read, for the remember tool. */
+const followed = followSubAgents(projectDir);
 /** The configured hooks that the agent has, to tell when they have changed, and their definitions. */
 let given = hooks.hooks;
 let givenDefs = [...hooks.defs];
 const agentHooks = () => {
   given = hooks.hooks;
   givenDefs = [...hooks.defs];
-  return [...guard, ...given, ...protect];
+  return [...guard, ...given, ...followed.hooks, ...protect];
 };
 try {
   const executor =
@@ -446,6 +449,7 @@ try {
                   rememberTool(memory, () => ({ id: session.id, agent: session.agent }), {
                     root: projectDir,
                     saves: config.memory !== "ask",
+                    followed,
                     // A client of --rpc sees the call, and asks for `memory`.
                     told: (is) => mode !== "rpc" && session.notify("id" in is ? suggested(is) : kept(is)),
                   }),
