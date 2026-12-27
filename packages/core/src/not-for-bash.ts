@@ -14,7 +14,7 @@ const CMDLETS = [/^[A-Z][A-Za-z]+-[A-Z][A-Za-z]+(?![\w./\\(=-])/, /^(?:get|selec
 const TYPE = /^type((?:[ \t]+(?!-)(?:"[^"]*"|'[^']*'|[^\s|;&<>()"']+))+)[ \t]*\|(?!\|)/i;
 /** A parameter of PowerShell behind a name that both shells know: Git Bash's own program ends there, and gives a pipe nothing. */
 const PARAMETER = new RegExp(
-  "^(?:cat|cp|diff|ls|mv|ps|rm|sleep|sort|tee)[ \\t](?:\"[^\"]*\"|'[^']*'|[^|;&\\n\"'])*?(?<=[ \\t])-" +
+  "^(?:cat|cp|diff|ls|mv|ps|rm|sleep|sort|tee)[ \\t](?:\"[^\"]*\"|'[^']*'|[^|;&\\n\"')`])*?(?<=[ \\t])-" +
     "(?:Append|Depth|Descending|Destination|Directory|Encoding|ErrorAction|Exclude|File|FilePath|Filter|Force|Include|LiteralPath|" +
     "Name|Path|Property|Raw|Recurse|Seconds|Tail|TotalCount|Unique|Wait)(?![\\w-])",
 );

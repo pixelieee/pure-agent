@@ -124,6 +124,8 @@ describe("notForBash", () => {
       "cat a | x -Raw",
       "cat a; x -Filter b",
       "cat a-Raw",
+      "x $(cat a) -File b",
+      "x `cat a` -File b",
       "sort -Uniquely",
       "echo -Name",
       "where git",
