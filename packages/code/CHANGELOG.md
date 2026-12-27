@@ -275,6 +275,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A new key for a provider of your own replaces the saved one also when it goes to another variable; the old one stayed in
   `credentials.json`.
 - `glob` and `grep` with a pattern such as `a,b.txt` no longer find everything that starts with `a`.
+- `glob` and `grep` with a file pattern of many stars no longer take minutes.
 - A model that sends broken JSON in a tool call is told so, instead of that a field is missing which it did send.
 - The token counts in `/status` and in the `stats` of `--rpc` include compactions and sub-agents, which cost tokens as well.
 

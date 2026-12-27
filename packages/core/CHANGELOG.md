@@ -28,6 +28,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
+- **Breaking:** `globToRegExp` is gone. `globMatcher(glob)` gives a function that matches many paths, and `matchesGlob` stays.
 - Programs are looked up on PATH only, in its absolute entries: the program of a `commandHook()` list, the shells, and what
   `LocalExecutor` uses to stop a command. One in the working directory needs its path (`./tool`). On Windows, a `cmd.exe`
   that a hook starts looks names up the same way.
@@ -93,6 +94,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   compaction still stopped (#246).
 - In a glob, a comma outside braces is part of a name or separates whole patterns: `a,b.txt` found everything that starts
   with `a`. And `{` without its `}` is a plain character; it was an error.
+- A glob with many stars is matched in a time that grows with its length and the path's; it could take minutes. One
+  over 2,000 characters is an error, and an interrupt ends `glob` and `grep` also in a folder with very many files.
 - A call whose arguments are not valid JSON is answered with that and where the JSON breaks, instead of `input.path is required`.
 - Windows: a path in Git Bash's form (`/c/work/a.txt`), as `pwd` prints it there, is still refused by the file tools, but the
   error names the path to use.
