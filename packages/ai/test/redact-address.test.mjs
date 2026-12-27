@@ -6,9 +6,9 @@ import { stubServer } from "../../../test/helpers.mjs";
 import { addressRemover } from "../dist/providers/redact-address.js";
 
 describe("addressRemover()", () => {
-  const cases = (baseURL, texts) => {
+  const cases = (baseURL, texts, model) => {
     const clean = addressRemover(baseURL);
-    for (const [text, expected] of Object.entries(texts)) assert.equal(clean(text), expected, `${baseURL}: ${text}`);
+    for (const [text, expected] of Object.entries(texts)) assert.equal(clean(text, model), expected, `${baseURL}: ${text}`);
   };
 
   test("the address, its host and its path, in any case and as JSON writes them", () => {
@@ -45,6 +45,63 @@ describe("addressRemover()", () => {
     cases("https://someone:pass-word-1@gate.example/v1?sig=abcd-efgh-1", {
       "refused pass-word-1 with abcd-efgh-1 at gate.example": "refused [address] with [address] at [address]",
     });
+  });
+
+  test("a host is told from a longer name, and found after an escape", () => {
+    cases("https://ai.example/v1", {
+      "openai.example, my-ai.example and ai.examples": "openai.example, my-ai.example and ai.examples",
+      "eu.ai.example, ai.example.": "eu.[address], [address].",
+      '{"at":"\\nai.example"} https%3A%2F%2Fai.example%2Fv1': '{"at":"\\n[address]"} https%3A%2F%2F[address]%2Fv1',
+    });
+    cases("http://10.0.0.3:8000/v1", { "10.0.0.31, 110.0.0.3 and 10.0.0.3:80001": "10.0.0.31, 110.0.0.3 and [address]:80001" });
+  });
+
+  test("a name is found right beside the letters of another alphabet, and after a colour", () => {
+    cases("https://gate.example:8443/team/ai/v1", {
+      "节点gate.example不可用": "节点[address]不可用",
+      "请求https://gate.example:8443/team/ai/v1失败": "请求[address]失败",
+      "路径/team/ai/v1不存在": "路径[address]不存在",
+      "\x1b[31mgate.example\x1b[0m": "\x1b[31m[address]\x1b[0m",
+      '{"at":"\\u001b[1;31mgate.example:8443"}': '{"at":"\\u001b[1;31m[address]"}',
+      "Égate.example": "Égate.example",
+    });
+    cases("https://someone:hunter@gate.example/v1", { 密码hunter错误: "密码[address]错误" });
+  });
+
+  test("a password and the values of a query, also short ones and words, plain and in base64", () => {
+    const base64 = (text) => Buffer.from(text).toString("base64");
+    cases("https://someone:hunter@gate.example/v1?key=opensesame&v=q7", {
+      "hunter and opensesame and q7 are wrong; the hunters and q71 stay": "[address] and [address] and [address] are wrong; the hunters and q71 stay",
+      [`Basic ${base64("someone:hunter")} or ${base64("hunter")} or ${base64("opensesame")}`]: "Basic [address] or [address] or [address]",
+    });
+    cases("https://someone:a%2Fb%3D@gate.example/v1?sig=ab%2Fcd%3D&s=x+y", {
+      "a%2Fb%3D, a%2fb%3d, a/b=": "[address], [address], [address]",
+      "?sig=ab%2Fcd%3D&s=x+y": "?sig=[address]&s=[address]",
+      "ab%2fcd%3d, ab/cd=, x y, x%20y": "[address], [address], [address], [address]",
+    });
+    cases("https://someone:p%C3%A4ss@gate.example/v1", { [`päss or p%C3%A4ss or ${base64("someone:päss")}`]: "[address] or [address] or [address]" });
+  });
+
+  test("the model's name stays, also when it is a part of the path", () => {
+    const url = "https://gate.example/deployments/gpt-4.1-mini-eu/v1";
+    const texts = {
+      "The model `gpt-4.1-mini-eu` does not exist at /deployments/gpt-4.1-mini-eu/v1.": "The model `gpt-4.1-mini-eu` does not exist at [address].",
+      "no gpt-4.1-mini-eu-2 here": "no [address]-2 here",
+    };
+    cases(url, texts, "gpt-4.1-mini-eu");
+    cases(url, { "no gpt-4.1-mini-eu": "no [address]" }, "another");
+    cases("https://gate.example/large-model-7/v1?key=my-large-model-7-key", { "no my-large-model-7-key": "no [address]" }, "large-model-7");
+    cases("https://gate.example/v1?key=large%20model", { "refused large model": "refused [address]" }, "model");
+  });
+
+  test("a very long text is cut, and no piece of what is hidden is left at its end", () => {
+    const clean = addressRemover("https://gate.example/deployments/large-model-7/v1?key=opensesame");
+    for (const model of [undefined, "m", "large-model-7", "m".repeat(200_000)])
+      for (const word of ["m ", "large-model-7 ", "opensesame "]) {
+        const out = clean(word.repeat(200_000), model);
+        assert.ok(out.length <= 64 * 1024 && out.length > 40_000, `${out.length}`);
+        assert.match(out, /^(?:(?:m|large-model-7|\[address\]) )*(?:m|\[address\]|l[a-z-]*7?)?$/);
+      }
   });
 
   test("no address: the text stays", () => {
