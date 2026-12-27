@@ -15,7 +15,7 @@ pure saves every interactive conversation, so you can quit and continue later.
 
 A conversation is saved when a task starts, after each step of it (once every tool call the model made has its
 result), and when it ends, also with an error or an interrupt. A step with a command, an edit, a sub-agent or another
-call that may change something is also saved when its calls begin, which is once all of them are approved, and at each
+call that may change something is also saved once all its calls are approved, before the first of them starts, and at each
 result. If pure is killed or its terminal is closed during a task, `pure -c` goes on from there. A call that was running
 then stands in the conversation as failed: the model is told that it may have run in full, in part or not at all, so
 that it checks before it makes the call again. When pure ends while a call waits for your approval, nothing of the step

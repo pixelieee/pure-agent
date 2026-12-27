@@ -40,7 +40,7 @@ import type { ModelEntry } from "./model-cache.js";
 import { ModelLists } from "./model-lists.js";
 import { cutNotice } from "./saved-log.js";
 import { SideQuestions } from "./side-questions.js";
-import { stepSaver } from "./step-saver.js";
+import { stepSaver, type StepSaver } from "./step-saver.js";
 import { withSkill } from "./skill-prompt.js";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
 import type { Swarm } from "./swarm.js";
@@ -252,11 +252,8 @@ export class AgentSession {
     return this.swarmMode?.leave() ? { tools: this.base.tools ?? coreTools } : {};
   }
 
-  /** A run's events, with the conversation saved after its prompt and at each step (see stepSaver). */
-  private async *saving(run: Run, agent: Agent): AsyncGenerator<Envelope> {
-    const save = stepSaver(agent, this.base, (log) => {
-      if (this.write(log, true)) this.nameSaved();
-    });
+  /** A run's events, with the conversation saved after its prompt and at each step. */
+  private async *saving(run: Run, saver: StepSaver): AsyncGenerator<Envelope> {
     for await (const env of run) {
       yield env;
       if (env.event.type === "model_response") {
@@ -265,11 +262,14 @@ export class AgentSession {
       }
       // It may go by a kept window that is too small.
       if (env.event.type === "compaction_start") this.lists.learn();
-      if (agent === this.agent) save(env);
+      saver.onEvent(env);
     }
   }
 
-  /** Start a task on the current agent. The conversation is saved as far as the returned run's events are read. */
+  /**
+   * Start a task on the current agent. The conversation is saved as far as the returned run's events are read, and before
+   * a call that may change something, also when they are not (see stepSaver).
+   */
   stream(content: Content): Run {
     this.declareDirect();
     const other = this.renew?.();
@@ -281,12 +281,15 @@ export class AgentSession {
     this.fitAgent();
     const news = this.swarmMode?.notice(this.agent.log);
     if (news) this.agent.notice(news, "swarm");
-    const run = this.agent.stream(this.withSkill(content));
+    const { agent } = this;
+    const saver = stepSaver(agent, (log) => {
+      if (agent === this.agent && this.write(log, true)) this.nameSaved();
+    });
+    const run = agent.stream(this.withSkill(content), { beforeTools: saver.beforeTools });
     this.busy++;
     const over = () => void this.busy--;
     run.result.then(over, over);
-    const { agent } = this;
-    return { send: run.send, result: run.result, [Symbol.asyncIterator]: () => this.saving(run, agent) };
+    return { send: run.send, result: run.result, [Symbol.asyncIterator]: () => this.saving(run, saver) };
   }
 
   /** Side questions to this session's agent. */

@@ -6,24 +6,22 @@ import { fromJSONL, type LogEvent } from "@pure-agent/core";
 export const LOST_RESULT =
   "pure has no result of this call. The call may have run in full, in part or not at all: check what it did before you make it again.";
 
-/**
- * The tool calls of a log's last model turn, and those of them that have no result yet. Between tasks none is open.
- * `undecided`: the open ones without a record of whether they may run.
- */
-export function lastCalls(log: readonly LogEvent[]): { calls: ToolUseBlock[]; open: ToolUseBlock[]; undecided: ToolUseBlock[] } {
+/** Where a log's last model turn is in it; -1 when it has none. */
+export function lastTurn(log: readonly LogEvent[]): number {
   let at = log.length - 1;
   while (at >= 0 && log[at]!.type !== "model_response") at--;
+  return at;
+}
+
+/** The tool calls of a log's last model turn that have no result yet. Between tasks there are none. */
+export function openCalls(log: readonly LogEvent[]): ToolUseBlock[] {
+  const at = lastTurn(log);
   const turn = log[at];
   // A refused response may hold a call that is never answered; the model does not see it again (see fold()).
-  if (turn?.type !== "model_response" || turn.message.stop_reason === "refusal") return { calls: [], open: [], undecided: [] };
-  const calls = turn.message.content.filter((b) => b.type === "tool_use");
-  const without = (type: "tool_result" | "approval") => {
-    const ids = log.slice(at).flatMap((e) => (e.type === type ? [e.id] : []));
-    // One event for each call: some models use an id twice in a turn.
-    return calls.filter((b) => !(ids.includes(b.id) && ids.splice(ids.indexOf(b.id), 1)));
-  };
-  const open = without("tool_result");
-  return { calls, open, undecided: without("approval").filter((b) => open.includes(b)) };
+  if (turn?.type !== "model_response" || turn.message.stop_reason === "refusal") return [];
+  const ids = log.slice(at).flatMap((e) => (e.type === "tool_result" ? [e.id] : []));
+  // One result for each call: some models use an id twice in a turn.
+  return turn.message.content.filter((b) => b.type === "tool_use").filter((b) => !(ids.includes(b.id) && ids.splice(ids.indexOf(b.id), 1)));
 }
 
 /**
@@ -47,7 +45,7 @@ export function savedEvents(text: string, onCut?: () => void): LogEvent[] {
 /** The events of a saved log to go on with: as savedEvents(), but a call without a result gets one that says so (LOST_RESULT). */
 export function readLog(text: string, onCut?: () => void): LogEvent[] {
   const log = savedEvents(text, onCut);
-  for (const { id, name } of lastCalls(log).open) log.push({ type: "tool_result", id, name, output: LOST_RESULT, isError: true });
+  for (const { id, name } of openCalls(log)) log.push({ type: "tool_result", id, name, output: LOST_RESULT, isError: true });
   return log;
 }
 

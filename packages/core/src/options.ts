@@ -134,4 +134,10 @@ export interface StreamOptions {
   signal?: AbortSignal;
   /** Event path of this run. Set by asTool() for nested agents. With one, its calls have ids like `#2#call_1_0` outside the log. */
   path?: string;
+  /**
+   * Awaited each time tools are about to run, with those that will: every call of the model's answer has been checked
+   * by then, and what needs an approval has it. The log holds the calls and the approvals, so an app can save it before
+   * anything is changed. It must not throw. Not for a sub-agent's tools, nor for results that a replay has.
+   */
+  beforeTools?(tools: readonly Tool[]): void | Promise<void>;
 }

@@ -177,6 +177,8 @@ export class ToolRunner {
       await post(call, tool, outputText(output), isError);
     };
 
+    const starting = batch.filter((a) => !a.replayed).map((a) => a.tool);
+    if (starting.length && !rt.signal.aborted) await rt.beforeTools?.(starting);
     // Read-only tools (including read-only sub-agents) run in parallel; anything with side effects runs in order.
     if (batch.every((a) => a.tool.permission === "read")) await Promise.all(batch.map(exec));
     else for (const a of batch) await exec(a);

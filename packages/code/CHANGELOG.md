@@ -244,6 +244,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Resuming the session that is already open no longer deletes the turns that another `pure` saved to it meanwhile.
 - When pure is killed while a command or an edit runs, `pure -c` tells the model that the call was made and that its result is
   not known. The step used to be left out, so the model did not know of it and made the call again.
+- A step with a call that may change something is saved before that call starts. The save and the call used to start at almost
+  the same time, so on a slow disk a call that ran when pure was killed could be missing from the conversation.
 - A save looks once more, right before it replaces the log, whether another `pure` saved the session meanwhile, and then
   goes on under a new id. Before, two saves at the same moment could cost the turns of one of them.
 - The effort sent is the one shown: after a switch to a model that does not take the current level, its nearest level was

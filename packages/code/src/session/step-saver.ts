@@ -1,48 +1,54 @@
 // When a conversation is saved while a run goes on: after its prompt and at each step, so that little is lost if the
 // process is killed.
-import type { ToolUseBlock } from "@pure-agent/ai";
-import type { Agent, AgentEvent, AgentOptions, Envelope, LogEvent } from "@pure-agent/core";
-import { lastCalls } from "./saved-log.js";
+import type { Agent, AgentEvent, Envelope, LogEvent, Tool } from "@pure-agent/core";
+import { lastTurn, openCalls } from "./saved-log.js";
+
+/** Saves one run's conversation as it goes on. */
+export interface StepSaver {
+  /** For the run's StreamOptions: saves the step, before any of these tools starts, when one may change something. */
+  beforeTools(this: void, tools: readonly Tool[]): void;
+  /** To be given each event of the run. */
+  onEvent(env: Envelope): void;
+}
+
+/** A sub-agent's tool counts as reading: what the sub-agent does is asked for by itself. */
+const changes = (tool: Tool) => tool.permission !== "read" || tool.spawns === true;
 
 /**
- * Give each event of a run of `agent`, which was made with `options`, to the function that this returns; it calls `write` when the log is to be saved.
- * A step with a call that may change something is also saved when its calls begin, which is once all of them are approved,
- * and at each result: whoever goes on with the conversation must know what was done, and what may have been (see readLog).
+ * A saver for one run of `agent`; it calls `write` when the log is to be saved: after the prompt and once every call of a
+ * step has its result. A step with a call that may change something is also saved before its calls run, and at each result:
+ * whoever goes on with the conversation must know what was done, and what may have been (see readLog).
  * What `write` throws is dropped: the next step saves again.
  */
-export function stepSaver(
-  agent: Agent,
-  options: Pick<AgentOptions, "canUseTool" | "deferred">,
-  write: (log: LogEvent[]) => void,
-): (env: Envelope) => void {
+export function stepSaver(agent: Agent, write: (log: LogEvent[]) => void): StepSaver {
   // An answer without calls ends the task, which saves it.
   const calling = (e: AgentEvent) => e.type === "model_response" && e.message.content.some((b) => b.type === "tool_use");
-  const due = (e: AgentEvent) => e.type === "user" || e.type === "tool_result" || e.type === "approval" || calling(e);
-  /** The tool of a call; tool_call stands for the deferred tool it names. */
-  const toolOf = ({ name, input }: ToolUseBlock) =>
-    name === "tool_call" ? options.deferred?.get(String((input as { name?: unknown } | null)?.name)) : agent.tools.find((t) => t.name === name);
-  /** Whether the call goes through the approval gate, which leaves a record. */
-  const gated = (call: ToolUseBlock) => options.canUseTool !== undefined && (toolOf(call)?.permission ?? "read") !== "read";
-  /** A sub-agent's tool counts as reading: what the sub-agent does is asked for by itself. */
-  const changes = (call: ToolUseBlock) => {
-    const tool = toolOf(call);
-    return tool !== undefined && (tool.permission !== "read" || tool.spawns === true);
-  };
+  const due = (e: AgentEvent) => e.type === "user" || e.type === "tool_result" || calling(e);
   let saved = 0;
-  return (env) => {
-    if (env.agent !== agent.name || !due(env.event)) return;
+  /** Where the last step that may have changed something is in the log. */
+  let changing = -1;
+  const save = (startsChange = false) => {
     const { log } = agent;
+    const step = lastTurn(log);
+    if (startsChange) changing = step;
     // The log may be ahead of the events: calls answered together are all in it by the first one's event, and saved once.
     const n = log.filter(due).length;
     if (n === saved) return;
-    const { calls, open, undecided } = lastCalls(log);
-    // A step that only reads can be done again, and waits for its end. While one waits for an approval, none has begun.
-    if (open.length && (!calls.some(changes) || undecided.some(gated))) return;
+    // A step that only reads can be done again, and waits for its end; so does one of which nothing runs yet.
+    if (step !== changing && openCalls(log).length) return;
     try {
       write(log);
       saved = n;
     } catch {
       // A full disk, or on Windows a reader of the file (an editor, a scanner): the next one does it, or the save at the end.
     }
+  };
+  return {
+    beforeTools: (tools) => {
+      if (tools.some(changes)) save(true);
+    },
+    onEvent: (env) => {
+      if (env.agent === agent.name && due(env.event)) save();
+    },
   };
 }
