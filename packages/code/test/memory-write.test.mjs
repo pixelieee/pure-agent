@@ -69,6 +69,24 @@ describe("addToMemory()", () => {
     fs.symlinkSync(outside, path.dirname(dir), "junction");
     assert.throws(() => add("x", "project"), /projects is a link out of pure's folder/);
     assert.deepEqual(fs.readdirSync(outside), [], "nor is a folder made there");
+    fs.rmdirSync(outside);
+    assert.throws(() => add("x", "project"), /projects is a link out of pure's folder/, "a link to nothing");
+  });
+
+  test("pure's folder is made when it is not there yet, however it is written", () => {
+    const cwd = tmp();
+    const written = [
+      (d) => d,
+      (d) => d.replaceAll("\\", "/"),
+      (d) => d + path.sep,
+      (d) => path.join(d, "x") + path.sep + "..",
+      (d) => path.relative(process.cwd(), d),
+    ];
+    for (const [i, as] of written.entries()) {
+      const home = path.join(tmp(), "new");
+      for (const level of ["project", "global"]) addToMemory(as(home), cwd, level, "x", NOW);
+      assert.deepEqual(fs.readdirSync(home).sort(), ["memory.md", "projects"], String(i));
+    }
   });
 
   test("what somebody else wrote meanwhile stays", (t) => {

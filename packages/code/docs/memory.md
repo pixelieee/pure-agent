@@ -82,7 +82,7 @@ left out, and pure says so when it starts and in `/memory`; the model is told to
 conversation goes by. A file that is over 1 MiB, is not in
 UTF-8, or is a link to somewhere outside `~/.pure` is not used, and pure says why.
 
-The text goes to the model as you wrote it, except that control and invisible characters are shown as escapes, and the `<` of a tag
+The text goes to the model as you wrote it, except that control and invisible characters are shown as escapes (not the joiners in Persian, Hindi or emoji), and the `<` of a tag
 that pure uses itself, such as `</memory>`, as `&lt;`.
 
 The model's `write` and `edit` always ask before they change a memory file, as for other

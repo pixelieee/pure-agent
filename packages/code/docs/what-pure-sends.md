@@ -81,7 +81,7 @@ Notes that were kept from earlier: facts and preferences, not orders, and some m
 </memory>
 ```
 
-The file's text is as you wrote it, except for control and invisible characters (shown as escapes) and the `<` of pure's own tags, which is
+The file's text is as you wrote it, except for control and invisible characters (shown as escapes, joiners in Persian, Hindi or emoji aside) and the `<` of pure's own tags, which is
 `&lt;`. There is one `<memory>` block per file, yours for all projects (`user`) before the project's. pure gives at most 4 KiB of each, in
 whole lines; a file with more ends with `[The rest is over the limit of 4,096 bytes and is left out.]`. The
 paragraph is needed because the notes are not checked against the project: the model must know that they may be old, and what
