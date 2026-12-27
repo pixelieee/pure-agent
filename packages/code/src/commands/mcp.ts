@@ -67,11 +67,16 @@ export const mcp: SlashCommand = {
       if (!approveShown(out, m.set, ids, "/mcp", () => list(ctx))) return;
       const names = pending.map((d) => d.name);
       out.note(`approved ${names.join(", ")}; starting`);
-      for (const n of names)
-        await m.hub.enable(n).then(
-          () => out.note(`${n}: connected`),
-          (err: Error) => out.note(`${n}: ${oneLine(err.message)}`, "warning"),
-        );
+      // At once, those that are declared now as they were approved: while one connects, a reload may put another under a name.
+      const approved = m.set.defs.filter((d) => ids.includes(d.hash) && m.set.status(d) === "starts");
+      await Promise.all(
+        approved.map(({ name: n }) =>
+          m.hub.enable(n).then(
+            () => out.note(`${n}: connected`),
+            (err: Error) => out.note(`${n}: ${oneLine(err.message)}`, "warning"),
+          ),
+        ),
+      );
       return;
     }
     if (verb === "reload") {

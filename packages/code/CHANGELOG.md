@@ -90,6 +90,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- `/mcp approve` starts the servers that it approves together, no longer one after the other. One that is declared anew and read
+  again (`/mcp reload`) meanwhile waits for its own approval.
 - With `--trust-hooks`, a swarm's workers run the project's hooks that the lead trusts as they are when the worker starts.
 - On Windows an approval holds for the directory in whatever case its path is written.
 - With `--trust-project-mcp`, a swarm's workers start the project's servers that the lead has.
