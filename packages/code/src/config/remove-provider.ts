@@ -1,9 +1,10 @@
 // Forgetting a provider, the opposite of configure-provider.ts: its key, and for a provider of the user's own its entry in
 // the settings, on disk and in this process. What the environment sets is not pure's to change: it stays, and is reported.
 import { isBuiltin } from "@pure-agent/ai";
+import { jsonToChange } from "../common/change-file.js";
 import { mayBeKeyEnvOf, type ProviderContext } from "./configure-provider.js";
 import { credentialsToChange, KEY_VARS, sameVariable, saveCredentials, type SetupProvider } from "./credentials.js";
-import { isObject, saveUserConfig, userConfigToChange, type PureConfig } from "./settings.js";
+import { isObject, saveUserConfig, userConfigFile, type PureConfig } from "./settings.js";
 
 /** A variable of the provider that is still set, and why: the environment sets it, or another provider uses it. */
 export interface Kept {
@@ -25,7 +26,7 @@ function entriesOf(providers: unknown): Record<string, unknown> {
 
 /** Forget the provider `name`. Throws, and changes nothing, when a file can't be changed or others need the key of a built-in one. */
 export function removeProvider(name: string, { home, shell, env, providers, typed }: ProviderContext): Kept[] {
-  const config = userConfigToChange(home);
+  const config = jsonToChange(userConfigFile(home));
   const inFile = entriesOf(config.providers);
   const before = credentialsToChange(home);
   // The file and this session can name different keys for one provider: another pure may have changed the file since this

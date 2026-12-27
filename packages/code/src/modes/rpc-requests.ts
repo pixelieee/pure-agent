@@ -23,6 +23,7 @@ import { contentOf } from "./rpc-content.js";
 import { EXTENSION_REQUESTS } from "./rpc-extensions.js";
 import { optional, required, type RpcMessage, type RpcRequest } from "./rpc-message.js";
 import { providerRequests } from "./rpc-providers.js";
+import { searchRequest } from "./rpc-search.js";
 import { SETTINGS_REQUESTS } from "./rpc-settings.js";
 
 /** The "model" of a line, if it has one. */
@@ -136,6 +137,7 @@ const REQUESTS: Record<string, RpcRequest> = {
   ...SETTINGS_REQUESTS,
   ...EXTENSION_REQUESTS,
   ...providerRequests(stateOf),
+  search: searchRequest(),
   ...AGENT_REQUESTS,
   state: { run: stateOf },
 
