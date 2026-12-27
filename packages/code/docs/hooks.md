@@ -51,6 +51,7 @@ Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pu
 | `timeout` | Seconds, 1 to 600. Default 60 |
 | `onFailure` | `continue` (default) ignores a hook that fails; `block` treats a failure as a refusal |
 | `name` | Shown when the hook fails or refuses |
+| `enabled` | `false` turns the hook off; `/hooks` still lists it |
 
 Commands run in the project directory with `PURE_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` set to it. Programs are looked up on
 PATH only, also by `cmd` and in npm scripts on Windows: write `./tool` (`.\tool` in `cmd`) for one in the project directory.
@@ -109,5 +110,9 @@ prompt.
 whole command, with characters that show nothing written out (`\u200b`), and for a project's hook the files that its
 approval covers, or that there are none.
 `/hooks approve` approves the project's waiting hooks that `/hooks` listed. If one was not listed yet, or a script has
-changed since, it lists them and approves none; if `.pure/config.json` has changed since pure started, it approves none. A client of [`--rpc`](json-and-rpc.md#requests) does both with
-`hooks` and `approve_hooks`.
+changed since, it lists them and approves none; if `.pure/config.json` has changed since pure read it, it approves none. A client of [`--rpc`](json-and-rpc.md#requests) does both with
+`hooks` and `approve_hooks`, and takes an approval back with `revoke_hooks`. It changes your
+own with `save_hook`, `remove_hook` and `enable_hook`.
+
+The workers of a [swarm](subagents.md#swarm-mode) run the project's hooks that run in the session when the worker starts. With `--trust-hooks`, one whose
+script or settings change after that does not run in that worker, nor does one that has too much to check.
