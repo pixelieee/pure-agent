@@ -8,6 +8,17 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `--rpc` clients can search the saved conversations of one or more directories: `search` gives a line around the words, and the
+  place in the conversation.
+- `save_hook` and `remove_hook` over `--rpc` add, change and remove your own hooks; the next task goes by them.
+- `user_instructions` and `save_user_instructions` over `--rpc` read and write your own `AGENTS.md`.
+- `"enabled": false` turns a hook off, and `enable_hook` over `--rpc` does it for your own. `hooks` gives your own hooks an `id`.
+- `skills.disabled` in your config.json turns skills off by name, and `enable_skill` over `--rpc` changes it.
+- `revoke_hooks` and `revoke_mcp` over `--rpc` take the approval of a project's hook or MCP server back.
+- `save_mcp` and `remove_mcp` over `--rpc`: add, change, turn off and remove servers in your `mcp.json`. A change that was made
+  meanwhile is not overwritten.
+- `/mcp reload`, and `reload_mcp` over `--rpc`, read the declarations of the MCP servers again: new servers start, and those that
+  are gone, turned off or changed close. A project's server that was edited can now be approved without starting pure again.
 - The menu that opens at `/` offers your skills as `/skill:<name>`, and a misspelt skill name gets a suggestion.
 - `~/.pure/mcp.json` can name environment variables: `${NAME}` and `${NAME:-default}` stand for their values, so a key need not
   be in the file. A project's `.mcp.json` gets no values. A `${` that is meant as it stands, as in a script in `args`, is
@@ -82,6 +93,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   no `shell` have to be approved again.
 - A failed hook shows more than the first line of its error output, and a matcher such as `Bash.*`, which does not match
   pure's `shell`, is reported at the start.
+- With `--trust-hooks`, a swarm's workers run the project's hooks that the lead trusts as they are when the worker starts.
+- On Windows an approval holds for the directory in whatever case its path is written.
+- With `--trust-project-mcp`, a swarm's workers start the project's servers that the lead has.
 - A `shell` or `scheme` setting that names something which is not there, and a missing directory in `skills.paths`, are said at the
   start. A `config.json` that is not valid JSON is reported with the line and column of the problem.
 - The approval of a project's hook also covers scripts written as `/c/project/x.sh`, `~+/x.sh` or `/proc/self/cwd/x.sh`.
@@ -169,6 +183,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   that another pure saves at the same time is kept.
 - An approval prompt shows the change of the call it asks about, as a hook left it, and an answer goes to a call only while
   it waits.
+- Two workers of a swarm that edit one file at the same time no longer lose a change.
 - What the user tells a swarm's worker (`steer_worker`) reaches the lead with the worker's report. Before, the lead did not
   learn of it, and could undo what the worker had done. When a worker finishes and goes on with a message that it had not
   read, its report says so.
@@ -371,6 +386,8 @@ The package was called `packages/cli` until #70.
   listed in docs/permissions-and-security.md, and /compact's quoting and skill limits in docs/slash-commands.md.
 - `--json` now reports the forked `sessionId` on `done` after a save conflict and omits it when saving fails.
 - `SessionStart` hooks now add context after compaction even when the model or effort has changed.
+- With `--swarm`, workers that are still busy near `--timeout`, or at `--max-turns`, are stopped before the lead's last turn,
+  so that its answer says how far they came, or that one had not stopped in time. Before, they were stopped after it.
 - After `-c` or `--resume`, `--rpc`'s `reset` starts a new saved session; it used to overwrite the one it cleared.
 - `/view` saves only what was changed. It also wrote the other view settings, which ended the detection of the terminal's
   background.
