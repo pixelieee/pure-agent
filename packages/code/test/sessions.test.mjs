@@ -1,18 +1,15 @@
 // Saved sessions: the store under PURE_HOME, the resume list, replaying a log, and `pure -c`.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { after, afterEach, before, describe, test } from "node:test";
 import { taskIn } from "../dist/modes/permission-mode.js";
 import { newId, projectDir, replay, SessionStore } from "../dist/session/store.js";
+import { startPure } from "./start-pure.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const cli = path.join(root, "packages/code/dist/main.js");
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-sess-")));
 
 const user = (content) => ({ type: "user", content });
@@ -316,20 +313,9 @@ describe("pure -c", () => {
   // Async: the fake API runs in this process, so a blocking spawn would never get its answers.
   const run = (args, home, cwd, started = () => {}, nodeArgs = []) =>
     new Promise((resolve) => {
-      const child = spawn(process.execPath, [...nodeArgs, cli, "-C", cwd, ...args], {
-        windowsHide: true,
-        env: {
-          ...process.env,
-          OPENAI_API_KEY: "",
-          OPENAI_BASE_URL: "",
-          PURE_PROVIDER: "",
-          PURE_MODEL: "",
-          ANTHROPIC_MODEL: "",
-          ANTHROPIC_API_KEY: "test-key",
-          ANTHROPIC_BASE_URL: baseURL,
-          NO_COLOR: "1",
-          PURE_HOME: home,
-        },
+      const child = startPure(["-C", cwd, ...args], {
+        nodeArgs,
+        env: { ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL, PURE_HOME: home },
         stdio: ["ignore", "pipe", "pipe"],
       });
       started(child);
