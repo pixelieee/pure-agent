@@ -37,6 +37,16 @@ export interface ToolHost {
   hooks(): readonly Hook[];
 }
 
+/** Waits for work of the app, but not longer than until the signal aborts. Throws what the work throws before that. */
+function orAborted(work: Promise<void>, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const stop = () => resolve();
+    if (signal.aborted) stop(); // the work itself may have caused it
+    signal.addEventListener("abort", stop, { once: true });
+    void work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
+}
+
 /** Runs one agent's tool calls. */
 export class ToolRunner {
   constructor(private readonly host: ToolHost) {}
@@ -178,7 +188,17 @@ export class ToolRunner {
     };
 
     const starting = batch.filter((a) => !a.replayed).map((a) => a.tool);
-    if (starting.length && !rt.signal.aborted) await rt.beforeTools?.(starting);
+    const { beforeTools } = rt;
+    if (beforeTools && starting.length && !rt.signal.aborted)
+      try {
+        await orAborted((async () => beforeTools(starting))(), rt.signal);
+      } catch (err) {
+        // The run ends with this error. Every call needs a result all the same, or the conversation can't go on.
+        for (const { call, replayed } of batch)
+          if (replayed) rt.record({ ...replayed, type: "tool_result", id: call.id, name: call.name });
+          else await fail(call, "Not run: the app failed before the tools of this answer started.");
+        throw err;
+      }
     // Read-only tools (including read-only sub-agents) run in parallel; anything with side effects runs in order.
     if (batch.every((a) => a.tool.permission === "read")) await Promise.all(batch.map(exec));
     else for (const a of batch) await exec(a);

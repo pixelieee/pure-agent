@@ -65,6 +65,45 @@ describe("beforeTools", () => {
     assert.deepEqual(seen, []);
   });
 
+  test("an interrupt ends the wait for one that never ends, and what it throws later is dropped", async () => {
+    const { agent, seen } = setup([toolUse("a", "change", {})]);
+    let fail;
+    const run = agent.stream("go", {
+      beforeTools: () =>
+        new Promise((_, reject) => {
+          fail = reject;
+          run.send({ type: "interrupt" });
+        }),
+    });
+    assert.equal((await run.result).stopReason, "interrupted");
+    fail(new Error("late"));
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(seen, []);
+    assert.match(agent.log.find((e) => e.type === "tool_result").output, /^Cancelled/);
+  });
+
+  test("when it throws, nothing runs, each call has a result, and the conversation can go on", async () => {
+    for (const beforeTools of [
+      () => {
+        throw new Error("disk full");
+      },
+      async () => Promise.reject(new Error("disk full")),
+    ]) {
+      const { agent, seen } = setup([toolUse("a", "look", {}), toolUse("b", "change", {})]);
+      await assert.rejects(agent.run("go", { beforeTools }), /disk full/);
+      assert.deepEqual(seen, []);
+      const results = agent.log.filter((e) => e.type === "tool_result");
+      assert.deepEqual(
+        results.map((e) => [e.id, e.isError, e.output.slice(0, 8)]),
+        [
+          ["a", true, "Not run:"],
+          ["b", true, "Not run:"],
+        ],
+      );
+      assert.equal((await agent.run("again")).result, "done");
+    }
+  });
+
   test("a replay calls it only for the calls that it makes itself", async () => {
     const first = setup([toolUse("a", "change", {})]);
     await first.agent.run("go");

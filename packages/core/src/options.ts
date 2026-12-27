@@ -137,7 +137,8 @@ export interface StreamOptions {
   /**
    * Awaited each time tools are about to run, with those that will: every call of the model's answer has been checked
    * by then, and what needs an approval has it. The log holds the calls and the approvals, so an app can save it before
-   * anything is changed. It must not throw. Not for a sub-agent's tools, nor for results that a replay has.
+   * anything is changed. An interrupt or the timeout ends the wait, and nothing runs; when it throws, nothing runs either,
+   * and the run fails with that error. Not for a sub-agent's tools, nor for results that a replay has.
    */
   beforeTools?(tools: readonly Tool[]): void | Promise<void>;
 }

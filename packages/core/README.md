@@ -198,7 +198,7 @@ an error result; any other exception is a bug.
 |---|---|
 | `new Agent(options)` | See the options below |
 | `run(input, { onEvent?, signal?, beforeTools? })` | Run a task to the end; resolves with `{ result, stopReason, turns, usage }` |
-| `stream(input, { signal?, beforeTools? })` | Start a task; returns a `Run`: an async iterable of envelopes, plus `send(input)` and `result`. `beforeTools(tools)` is awaited each time tools are about to run, once their calls are checked and approved, for example to save the log first |
+| `stream(input, { signal?, beforeTools? })` | Start a task; returns a `Run`: an async iterable of envelopes, plus `send(input)` and `result`. `beforeTools(tools)` is awaited each time tools are about to run, once their calls are checked and approved, for example to save the log first; when it throws, none runs and the run fails. It is not called for a sub-agent's tools |
 | `fork(overrides)` | A new agent with the same options, the same executor and provider, and an empty log; pass `log` to carry a conversation over. It answers in text: the output schema is not inherited |
 | `continueWith(overrides)` | The same conversation on a new configuration (model, effort, tools) for the next task: a fork with this log and output schema that takes over the notices not yet sent. A session that has started does not start again: no `SessionStart` hook runs, new ones included |
 | `asTool({ name, description, count? })` | This agent as a tool another agent can call (a sub-agent); its permission is the highest of its tools. `count` gives the number of a run for its path, when several tools share a name |

@@ -134,7 +134,7 @@ Folders import downward only: `modes/interactive/` → `commands/` → the files
 1. The front end (a mode) calls `session.stream(content)`, through `runTask` in `modes/task.ts` or the TUI's run lifecycle.
 2. `AgentSession` starts `agent.stream()`, which appends the user event to the log.
 3. The loop asks the `Provider` for a sample. The adapter turns the request into its API's format, streams the response, and emits `thinking` and `text` events as they arrive.
-4. For each tool call, the loop validates the input against the tool's schema, runs the permission gates (which may emit `approval_request` and wait), then runs the tool through the `Executor`.
+4. For each tool call, the loop validates the input against the tool's schema, and runs the permission gates (which may emit `approval_request` and wait). Once all calls are decided, `beforeTools` lets `AgentSession` save the step, and the tools run through the `Executor`.
 5. Results go back to the model. The loop repeats until the model stops, a limit is hit, or the user interrupts.
 6. The front end renders the live events. When the task ends, the session is saved (`session.save()`: the JSONL log and its metadata).
 
