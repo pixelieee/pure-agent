@@ -233,7 +233,8 @@ describe("MCP declarations", () => {
     const { home, repo } = project();
     const file = path.join(home, "mcp.json");
     fs.writeFileSync(file, '{\n  "mcpServers": { "a": { "headers": { "X": private-text } } }\n}');
-    assert.deepEqual(loadMcp({ home, projectDir: repo }), { defs: [], diagnostics: [`${file}: not valid JSON (line 2, column 44)`] });
+    const broken = loadMcp({ home, projectDir: repo });
+    assert.deepEqual([broken.defs, broken.diagnostics], [[], [`${file}: not valid JSON (line 2, column 44)`]]);
     fs.writeFileSync(file, `\ufeff${JSON.stringify({ mcpServers: { a: { command: "a" } } })}`);
     const { defs, diagnostics } = loadMcp({ home, projectDir: repo });
     assert.deepEqual([defs.map((d) => d.name), diagnostics], [["a"], []], "a byte order mark is no part of it");

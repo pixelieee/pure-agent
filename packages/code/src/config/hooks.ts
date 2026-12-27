@@ -8,8 +8,10 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { commandHook, HOOK_EVENTS, type CommandHookSpec, type Hook, type HookEvent } from "@pure-agent/core";
+import { changeFile } from "../common/change-file.js";
 import { readText } from "../common/read-text.js";
 import { scriptsOf } from "./hook-scripts.js";
+import { isObject, userConfigFile } from "./settings.js";
 
 export { scriptsOf };
 
@@ -28,6 +30,8 @@ export interface HookDef {
   timeout?: number;
   onFailure?: "continue" | "block";
   name?: string;
+  /** Written as `"enabled": false`: it does not run. */
+  enabled?: false;
 }
 
 /** Claude Code's tool names and pure's. Hook input always carries pure's names and keys. */
@@ -50,7 +54,43 @@ export function aliasMatcher(matcher: string): string {
 
 const EVENTS = new Set<string>([...HOOK_EVENTS, "SubagentStop"]);
 const SHELLS = new Set(["sh", "bash", "powershell", "cmd"]);
-const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** Why a group's matcher can't be used; undefined when it can. */
+function matcherProblem(matcher: unknown): string | undefined {
+  if (matcher === undefined || matcher === "") return undefined;
+  if (typeof matcher !== "string") return "matcher should be a string";
+  const pattern = aliasMatcher(matcher);
+  try {
+    if (!/^[\w.-]+(\|[\w.-]+)*$/.test(pattern) && pattern !== "*") new RegExp(pattern);
+  } catch {
+    return `matcher "${matcher}" is not a valid regular expression`;
+  }
+  return undefined;
+}
+
+/** Why an entry of a group's "hooks" can't be used; undefined when it can. */
+function entryProblem({ type, command, timeout, shell, onFailure, name, enabled }: Record<string, unknown>): string | undefined {
+  if (type !== "command") return `only "command" hooks are supported (got ${JSON.stringify(type)})`;
+  const okCommand =
+    (typeof command === "string" && command.trim() !== "") ||
+    (Array.isArray(command) && command.length > 0 && command.every((a) => typeof a === "string"));
+  if (!okCommand) return '"command" should be a string or a list of strings';
+  if (timeout !== undefined && !(typeof timeout === "number" && timeout >= 1 && timeout <= 600)) return "timeout should be 1 to 600 seconds";
+  if (shell !== undefined && !SHELLS.has(shell as string)) return "shell should be sh, bash, powershell or cmd";
+  if (onFailure !== undefined && onFailure !== "continue" && onFailure !== "block") return 'onFailure should be "continue" or "block"';
+  if (name !== undefined && typeof name !== "string") return "name should be a string";
+  if (enabled !== undefined && typeof enabled !== "boolean") return "enabled should be true or false";
+  return undefined;
+}
+
+const supported = `supported: ${[...EVENTS].join(", ")}`;
+
+/** Why a hook can't be used, in words for the user; undefined when it can. */
+export function checkHook(event: unknown, matcher: unknown, entry: Record<string, unknown>): string | undefined {
+  if (typeof event !== "string") return `a hook needs an "event" (${supported})`;
+  if (!EVENTS.has(event)) return `hook event "${event}" is not supported (${supported})`;
+  return matcherProblem(matcher) ?? entryProblem(entry);
+}
 
 /** The hooks in one settings object's "hooks" field; what can't be used is reported through `warn`. */
 export function parseHooks(raw: unknown, source: HookSource, file: string, warn: (msg: string) => void): HookDef[] {
@@ -59,7 +99,7 @@ export function parseHooks(raw: unknown, source: HookSource, file: string, warn:
   const out: HookDef[] = [];
   for (const [event, groups] of Object.entries(raw)) {
     if (!EVENTS.has(event)) {
-      warn(`${file}: hook event "${event}" is not supported, ignored (supported: ${[...EVENTS].join(", ")})`);
+      warn(`${file}: hook event "${event}" is not supported, ignored (${supported})`);
       continue;
     }
     if (!Array.isArray(groups)) {
@@ -69,40 +109,25 @@ export function parseHooks(raw: unknown, source: HookSource, file: string, warn:
     groups.forEach((group, g) => {
       const where = `${file}: hooks.${event}[${g}]`;
       if (!isObject(group) || !Array.isArray(group.hooks)) return warn(`${where} needs a "hooks" list; ignored`);
-      if (group.matcher !== undefined && typeof group.matcher !== "string") return warn(`${where}: matcher should be a string; ignored`);
-      const matcher = group.matcher ? aliasMatcher(group.matcher) : undefined;
-      if (matcher) {
-        try {
-          if (!/^[\w.-]+(\|[\w.-]+)*$/.test(matcher) && matcher !== "*") new RegExp(matcher);
-        } catch {
-          return warn(`${where}: matcher "${group.matcher}" is not a valid regular expression; ignored`);
-        }
-      }
+      const wrong = matcherProblem(group.matcher);
+      if (wrong) return warn(`${where}: ${wrong}; ignored`);
+      const matcher = group.matcher ? aliasMatcher(group.matcher as string) : undefined;
       group.hooks.forEach((h, i) => {
         const at = `${where}.hooks[${i}]`;
         if (!isObject(h)) return warn(`${at} should be an object; ignored`);
-        if (h.type !== "command") return warn(`${at}: only "command" hooks are supported (got ${JSON.stringify(h.type)}); ignored`);
-        const command = h.command;
-        const okCommand =
-          (typeof command === "string" && command.trim() !== "") ||
-          (Array.isArray(command) && command.length > 0 && command.every((a) => typeof a === "string"));
-        if (!okCommand) return warn(`${at}: "command" should be a string or a list of strings; ignored`);
-        if (h.timeout !== undefined && !(typeof h.timeout === "number" && h.timeout >= 1 && h.timeout <= 600))
-          return warn(`${at}: timeout should be 1 to 600 seconds; ignored`);
-        if (h.shell !== undefined && !SHELLS.has(h.shell as string)) return warn(`${at}: shell should be sh, bash, powershell or cmd; ignored`);
-        if (h.onFailure !== undefined && h.onFailure !== "continue" && h.onFailure !== "block")
-          return warn(`${at}: onFailure should be "continue" or "block"; ignored`);
-        if (h.name !== undefined && typeof h.name !== "string") return warn(`${at}: name should be a string; ignored`);
+        const problem = entryProblem(h);
+        if (problem) return warn(`${at}: ${problem}; ignored`);
         out.push({
           source,
           file,
           event: event as HookDef["event"],
           ...(matcher ? { matcher } : {}),
-          command: command as string | string[],
+          command: h.command as string | string[],
           ...(h.shell ? { shell: h.shell as CommandHookSpec["shell"] } : {}),
           ...(h.timeout !== undefined ? { timeout: h.timeout as number } : {}),
           ...(h.onFailure ? { onFailure: h.onFailure as "continue" | "block" } : {}),
           ...(h.name ? { name: h.name as string } : {}),
+          ...(h.enabled === false ? { enabled: false } : {}),
         });
       });
     });
@@ -123,7 +148,7 @@ function readHooks(file: string, source: HookSource, warn: (msg: string) => void
 /** Every configured hook: the user's, the project's, and (listed, never run) the project's Claude Code hooks. */
 export function loadHooks(home: string, projectDir: string, warn: (msg: string) => void = () => {}): HookDef[] {
   return [
-    ...readHooks(path.join(home, "config.json"), "user", warn),
+    ...readHooks(userConfigFile(home), "user", warn),
     ...readHooks(path.join(projectDir, ".pure", "config.json"), "project", warn).filter((def) => {
       try {
         return scriptsOf(def.command, projectDir);
@@ -151,7 +176,7 @@ function filesOf(command: string | string[], projectDir: string): string[] | und
  */
 export function hookHash(def: HookDef, projectDir: string): string {
   const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
-  const { event, matcher, command, shell, timeout, onFailure } = def;
+  const { event, matcher, command, shell, timeout, onFailure, enabled } = def;
   const found = filesOf(command, projectDir);
   if (!found) return randomUUID();
   const files = found.map((file) => {
@@ -161,9 +186,15 @@ export function hookHash(def: HookDef, projectDir: string): string {
       return [path.relative(projectDir, file)]; // unreadable
     }
   });
-  const hook = JSON.stringify({ event, matcher, command, shell, timeout, onFailure });
+  const hook = JSON.stringify({ event, matcher, command, shell, timeout, onFailure, enabled });
   return sha256(files.length ? JSON.stringify([hook, files]) : hook);
 }
+
+/** Names a hook of the user's own by what it is, on or off; two that are the same have one name, but not one of a project. */
+export const ownId = ({ event, matcher, command, shell, timeout, onFailure, name }: HookDef): string =>
+  createHash("sha256")
+    .update(JSON.stringify({ source: "user", event, matcher, command, shell, timeout, onFailure, name }))
+    .digest("hex");
 
 /**
  * Approvals of a project's hooks ($PURE_HOME/hook-approvals.json) or MCP servers (mcp-approvals.json): hashes by
@@ -172,28 +203,69 @@ export function hookHash(def: HookDef, projectDir: string): string {
 export class HookApprovals {
   constructor(readonly file: string) {}
 
-  private read(): Record<string, string[]> {
+  has(projectDir: string, hash: string): boolean {
     try {
-      const data = JSON.parse(fs.readFileSync(this.file, "utf8")) as { projects?: unknown };
-      return isObject(data.projects) ? (data.projects as Record<string, string[]>) : {};
+      return approvedIn(projectsIn(readText(this.file)), projectDir).includes(hash);
     } catch {
-      return {};
+      return false;
     }
   }
 
-  has(projectDir: string, hash: string): boolean {
-    const list = this.read()[projectDir];
-    return Array.isArray(list) && list.includes(hash);
+  approve(projectDir: string, hashes: readonly string[]): void {
+    this.change(projectDir, (list) => [...new Set([...list, ...hashes])]);
   }
 
-  approve(projectDir: string, hashes: string[]): void {
-    const projects = this.read();
-    projects[projectDir] = [...new Set([...(Array.isArray(projects[projectDir]) ? projects[projectDir] : []), ...hashes])];
-    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, projects }, null, 2) + "\n", { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+  /** Take back every approval of this project but these. */
+  keep(projectDir: string, hashes: readonly string[]): void {
+    this.change(projectDir, (list) => list.filter((hash) => hashes.includes(hash)));
   }
+
+  private change(projectDir: string, change: (list: string[]) => string[]): void {
+    changeFile(this.file, (text) => {
+      const projects = projectsIn(text);
+      const key = projectKey(projectDir);
+      const others = Object.entries(projects).filter(([dir]) => projectKey(dir) !== key);
+      const all = { ...Object.fromEntries(others), [key]: change(approvedIn(projects, projectDir)) };
+      return `${JSON.stringify({ version: 1, projects: all }, null, 2)}\n`;
+    });
+  }
+}
+
+/** The approvals in the file's text, by project; none in one that can't be read as such: approving again is safe. */
+function projectsIn(text = ""): Record<string, unknown> {
+  try {
+    const data: unknown = JSON.parse(text);
+    return isObject(data) && isObject(data.projects) ? data.projects : {};
+  } catch {
+    return {};
+  }
+}
+
+/** What a project is filed under. Windows takes C:\\x and c:\\X for one directory, so an approval has to as well. */
+const projectKey = (dir: string): string => (process.platform === "win32" ? dir.toLowerCase() : dir);
+
+/** A project's approvals, under each spelling of its directory that is in the file. */
+function approvedIn(projects: Record<string, unknown>, projectDir: string): string[] {
+  const lists = Object.entries(projects).flatMap(([dir, list]) => (projectKey(dir) === projectKey(projectDir) && Array.isArray(list) ? list : []));
+  return [...new Set(lists.filter((hash) => typeof hash === "string"))];
+}
+
+/**
+ * Take back what the user allowed for a project: the approvals of `ids`, and with `trusted`, the hashes that a flag allows
+ * for this run without one. Approvals of what is not in `listed` go too: nobody sees them, and an earlier version that comes
+ * back (another branch) would run by one. Returns what the flag still allows: of `listed`, what is there now, the rest; so
+ * what is edited later waits for approval. Throws when an id is none of `listed`.
+ */
+export function takeBack(
+  o: { projectDir: string; approvals: HookApprovals },
+  ids: string[],
+  listed: string[],
+  trusted: (hash: string) => boolean,
+): Set<string> {
+  if (!ids.every((id) => listed.includes(id))) throw new Error("not taken back: this is not, or no longer, here; list it again");
+  const rest = listed.filter((hash) => !ids.includes(hash));
+  o.approvals.keep(o.projectDir, rest);
+  return new Set(rest.filter(trusted));
 }
 
 /**
@@ -206,75 +278,131 @@ export function checkIds(ids: string[], listed: string[], file: string, now: str
   if (!ids.every((id) => now.includes(id))) throw new Error(`not approved: ${file} has changed since pure read it; ${again}`);
 }
 
-export type HookStatus = "runs" | "pending" | "listed";
+export type HookStatus = "runs" | "pending" | "listed" | "off";
 
 export interface HookSet {
   defs: HookDef[];
-  /** Whether a definition runs now: user hooks do, project hooks once approved, Claude Code ones never. */
+  /** Whether a definition runs now: user hooks do, project hooks once approved, unless they are off; Claude Code ones never. */
   status(def: HookDef): HookStatus;
   /** The ids in the last list that /hooks showed: it approves no others. */
   shown: string[];
   /** The files an approval of this hook covers, relative to the project: an edit to another one is not noticed. */
   covers(def: HookDef): string[];
-  /** What an approval of a project hook is bound to, now; undefined for any other hook, and for one with too much to check. */
+  /** What names a hook: a project's by what its approval is bound to now, undefined when there is too much to check; Claude Code's has none. */
   id(def: HookDef): string | undefined;
+  /** The ids of the project hooks that run now without a saved approval. */
+  readonly trusted: readonly string[];
   /** Approve the project hooks with these ids, all or none. Throws when one has changed since its id was given. */
   approve(ids: string[]): void;
-  /** The hooks for the agent: every user and project hook, each checking its approval when it fires. */
-  hooks: Hook[];
+  /** The project hooks with these ids do not run any more, until they are approved again. Throws for an id that is not here. */
+  revoke(ids: string[]): void;
+  /**
+   * Go by the user's own hooks as the config.json has them now: one that is gone or off runs no more, a new one is in `hooks`.
+   * One that was changed goes on as it was for an agent that has the list from before, so that a guard has no gap. `removed` is
+   * the id of one that was taken out: it stops, whatever else has changed in the file.
+   */
+  refresh(removed?: string): void;
+  /** The hooks for the agent: every user and project hook, each checking its approval when it fires. Another list after refresh(). */
+  readonly hooks: Hook[];
 }
 
 export interface HookSetOptions {
   home: string;
   projectDir: string;
   approvals: HookApprovals;
-  /** Run project hooks without approval, for this process only (--trust-hooks). */
-  trustProject?: boolean;
+  /** This pure runs no hooks: refresh() finds none (--no-hooks). */
+  none?: boolean;
+  /** The project hooks that need no approval in this process: all, however they change (true, --trust-hooks), or those with these ids. */
+  trust?: boolean | readonly string[];
   /** Claude Code's stdin fields that pure knows at the time a hook fires (session_id, transcript_path). */
   fields?: () => Record<string, unknown>;
 }
 
 /** Turn definitions into the agent's hooks. Project hooks that aren't approved are skipped when they fire. */
 export function hookSet(defs: HookDef[], o: HookSetOptions): HookSet {
-  const approved = (def: HookDef) => o.trustProject === true || o.approvals.has(o.projectDir, hookHash(def, o.projectDir));
-  const status = (def: HookDef): HookStatus => (def.source === "claude" ? "listed" : def.source === "user" || approved(def) ? "runs" : "pending");
+  let trusted = (hash: string) => o.trust === true || (!!o.trust && o.trust.includes(hash));
+  const approved = (def: HookDef) => {
+    const hash = hookHash(def, o.projectDir);
+    return trusted(hash) || o.approvals.has(o.projectDir, hash);
+  };
+  const status = (def: HookDef): HookStatus => {
+    if (def.source === "claude") return "listed";
+    if (def.enabled === false) return "off";
+    return def.source === "user" || approved(def) ? "runs" : "pending";
+  };
+  /** The user's hooks that are not in the file any more, with those that came into it at the same time. */
+  const replacedBy = new WeakMap<HookDef, HookDef[]>();
+  /** Whether one that an agent was given still runs: it does while a hook that may stand in its place does. */
+  const live = (def: HookDef): boolean => status(def) === "runs" && (defs.includes(def) || (replacedBy.get(def) ?? []).some(live));
   const env = { PURE_PROJECT_DIR: o.projectDir, CLAUDE_PROJECT_DIR: o.projectDir, PURE_HOOK_DEPTH: "1" };
-  const count = new Map<string, number>();
-  const hooks = defs
-    .filter((d) => d.source !== "claude")
-    .map((def): Hook => {
-      const event: HookEvent = def.event === "SubagentStop" ? "Stop" : def.event;
-      const key = `${def.source}:${def.event}`;
-      count.set(key, (count.get(key) ?? 0) + 1);
-      return {
-        name: def.name ?? `${key}#${count.get(key)}`,
-        event,
-        ...(def.matcher ? { matcher: def.matcher } : {}),
-        ...(def.timeout !== undefined ? { timeout: def.timeout } : {}),
-        ...(def.onFailure ? { onFailure: def.onFailure } : {}),
-        run: (input, signal) => {
-          // As in Claude Code: Stop hooks are for the main agent, SubagentStop ones for sub-agents.
-          const nested = input.agent.includes("/");
-          if (event === "Stop" && nested !== (def.event === "SubagentStop")) return undefined;
-          if (def.source === "project" && !approved(def)) return undefined;
-          const spec: CommandHookSpec = { command: def.command, cwd: o.projectDir, env, fields: o.fields?.() ?? {} };
-          if (def.shell) spec.shell = def.shell;
-          return commandHook(spec)(input, signal);
-        },
-      };
-    });
-  const id = (def: HookDef) => (def.source === "project" && filesOf(def.command, o.projectDir) ? hookHash(def, o.projectDir) : undefined);
-  const idsOf = (list: HookDef[]) => list.flatMap((d) => id(d) ?? []);
+  const build = (): Hook[] => {
+    const count = new Map<string, number>();
+    return defs
+      .filter((d) => d.source !== "claude")
+      .map((def): Hook => {
+        const event: HookEvent = def.event === "SubagentStop" ? "Stop" : def.event;
+        const key = `${def.source}:${def.event}`;
+        count.set(key, (count.get(key) ?? 0) + 1);
+        return {
+          name: def.name ?? `${key}#${count.get(key)}`,
+          event,
+          ...(def.matcher ? { matcher: def.matcher } : {}),
+          ...(def.timeout !== undefined ? { timeout: def.timeout } : {}),
+          ...(def.onFailure ? { onFailure: def.onFailure } : {}),
+          run: (input, signal) => {
+            // As in Claude Code: Stop hooks are for the main agent, SubagentStop ones for sub-agents.
+            const nested = input.agent.includes("/");
+            if (event === "Stop" && nested !== (def.event === "SubagentStop")) return undefined;
+            if (!live(def)) return undefined;
+            const spec: CommandHookSpec = { command: def.command, cwd: o.projectDir, env, fields: o.fields?.() ?? {} };
+            if (def.shell) spec.shell = def.shell;
+            return commandHook(spec)(input, signal);
+          },
+        };
+      });
+  };
+  let hooks = build();
+  const projectId = (def: HookDef) => (def.source === "project" && filesOf(def.command, o.projectDir) ? hookHash(def, o.projectDir) : undefined);
+  const idsOf = (list: HookDef[]) => list.flatMap((d) => projectId(d) ?? []);
   return {
     defs,
     status,
     covers: (def) => (filesOf(def.command, o.projectDir) ?? []).map((file) => path.relative(o.projectDir, file)),
-    hooks,
-    id,
+    get hooks() {
+      return hooks;
+    },
+    id: (def) => (def.source === "user" ? ownId(def) : projectId(def)),
     shown: [],
+    get trusted() {
+      return idsOf(defs).filter(trusted);
+    },
     approve(ids) {
       checkIds(ids, idsOf(defs), path.join(o.projectDir, ".pure", "config.json"), idsOf(loadHooks(o.home, o.projectDir)));
       o.approvals.approve(o.projectDir, ids);
+    },
+    revoke(ids) {
+      const rest = takeBack(o, ids, idsOf(defs), trusted);
+      trusted = (hash) => rest.has(hash);
+    },
+    refresh(removed) {
+      if (o.none) return;
+      const before = defs.filter((d) => d.source === "user");
+      const fresh: HookDef[] = [];
+      // One that is still there stays the same object: the agent of a running task has it.
+      const own = readHooks(userConfigFile(o.home), "user", () => {}).map((now) => {
+        const i = before.findIndex((d) => ownId(d) === ownId(now));
+        if (i < 0) {
+          fresh.push(now);
+          return now;
+        }
+        const [def] = before.splice(i, 1) as [HookDef];
+        if (now.enabled === false) def.enabled = false;
+        else delete def.enabled;
+        return def;
+      });
+      for (const def of before) if (ownId(def) !== removed) replacedBy.set(def, fresh);
+      defs.splice(0, defs.length, ...own, ...defs.filter((d) => d.source !== "user"));
+      hooks = build();
     },
   };
 }

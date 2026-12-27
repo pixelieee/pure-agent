@@ -3,6 +3,7 @@ import path from "node:path";
 import { type McpState, serverEnv, toolPrefix } from "@pure-agent/mcp";
 import type { HookDef } from "../config/hooks.js";
 import { hubServers, type McpDef, type McpStatus } from "../config/mcp.js";
+import { enabledSkills } from "../config/skills.js";
 import type { ModeContext } from "./context.js";
 
 /** Whether the model can load skills now: a conversation that began without any has no tool for it. */
@@ -11,14 +12,14 @@ export const canLoadSkills = ({ session }: Pick<ModeContext, "session">): boolea
 /** Look for the skills again. The model hears of changes before its next turn. */
 export function reloadSkills({ skills, session }: Pick<ModeContext, "session" | "skills">): void {
   Object.assign(skills, skills.reload());
-  session.setSkills(skills.skills);
+  session.setSkills(enabledSkills(skills));
 }
 
-/** A hook with all that an approval covers, to show it: `id` and `scripts` are there for a project's, but for one with too much to check. */
+/** A hook, to show it: a project's with the `scripts` that an approval covers, and without an `id` when it names too much to check. */
 export function hookRow({ hooks, session }: Pick<ModeContext, "hooks" | "session">, def: HookDef) {
   const id = hooks.id(def);
-  const scripts = id && hooks.covers(def).map((file) => path.resolve(session.agent.executor.cwd, file));
-  return { ...def, ...(id ? { id, scripts } : {}), status: hooks.status(def) };
+  const scripts = id && def.source === "project" && hooks.covers(def).map((file) => path.resolve(session.agent.executor.cwd, file));
+  return { ...def, ...(id ? { id } : {}), ...(scripts ? { scripts } : {}), status: hooks.status(def) };
 }
 
 /** Where an address leads: written, a host may look like another one (`https://good.example@evil.example`, or its letters). */
@@ -68,8 +69,13 @@ export function serverRow(mcp: ModeContext["mcp"], def: McpDef) {
  * gone, turned off or declared otherwise has none, and the model hears of it before its next turn. Resolves when each server
  * has closed, connected or failed; never rejects.
  */
-export function reloadMcp({ mcp, forgetTools }: Pick<ModeContext, "mcp" | "forgetTools">): Promise<void> {
-  mcp.set.replace(mcp.load());
+export function reloadMcp(ctx: Pick<ModeContext, "mcp" | "forgetTools">): Promise<void> {
+  ctx.mcp.set.replace(ctx.mcp.load());
+  return applyMcp(ctx);
+}
+
+/** Close the servers that are not to run by what is declared and approved now, and start those that are; see reloadMcp. */
+export function applyMcp({ mcp, forgetTools }: Pick<ModeContext, "mcp" | "forgetTools">): Promise<void> {
   const { servers, ...about } = hubServers(mcp.set);
   const { closed, done } = mcp.hub.replace(servers, about);
   mcp.since = Date.now();
@@ -83,10 +89,13 @@ export const notStarted = ({ name, why }: McpDef, status: Exclude<McpStatus, "st
   return status === "off" ? `the MCP server ${name} is turned off` : `the MCP server ${name} waits for approval`;
 };
 
-/** How a declared MCP server is: `pending` waits for the user's approval, and `off` is not started. */
+/**
+ * How a declared MCP server is: `pending` waits for the user's approval, and `off` is not started. One that still runs here after
+ * another pure took its approval back is as it is: only a reload closes it.
+ */
 export function mcpState({ set, hub }: ModeContext["mcp"], def: McpDef): Exclude<McpState, "disabled"> | "pending" | "off" {
   const status = set.status(def);
-  if (status !== "starts") return status;
   const state = hub.status().find((s) => s.name === def.name)?.state ?? "disabled";
+  if (status === "off" || (status === "pending" && !["connecting", "ready", "disconnected"].includes(state))) return status;
   return state === "disabled" ? "off" : state; // approved by another pure after this one started
 }
