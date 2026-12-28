@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
 
 ### Added
 
+- The model event `call_written`: a tool call is written whole and the reply goes on after it. All three API formats send it when
+  the next call begins, the Anthropic and Responses formats also when text or another item follows.
 - `Provider.transcribe(recording, signal)`: speech to text. `ResponsesProvider` and `ChatProvider` send the recording to
   `/audio/transcriptions`, OpenAI's transcription API, which many compatible hosts offer too.
 - `ModelRequest.cacheKey`: the Responses and Chat Completions providers send it as `prompt_cache_key` to

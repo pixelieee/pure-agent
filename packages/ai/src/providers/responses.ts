@@ -4,7 +4,7 @@ import type { ModelInfo, ModelRequest, Provider, Recording, SampleContext } from
 import { EFFORT_LEVELS, fitEffort, type Effort, type ImageBlock, type ModelMessage } from "../types.js";
 import { contextWindowOf, effortsOf, familyOf, reasoningModel } from "../models/index.js";
 import { wellFormed } from "../well-formed.js";
-import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, type Draft } from "./common.js";
+import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, written, type Draft } from "./common.js";
 import { ProviderError } from "./errors.js";
 import { events, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
 import { modelList } from "./model-list.js";
@@ -167,6 +167,8 @@ export class ResponsesProvider implements Provider {
     }
     const d: Draft = { model: req.model, thinking: "", text: "", calls: [], stop: "end_turn", usage: { input: 0, output: 0, cached: 0 } };
     const calls = new Map<number, Draft["calls"][number]>();
+    /** The call that has just ended; told of when another item begins. */
+    let ended: Draft["calls"][number] | undefined;
     const reasoning: string[] = [];
     // Only response.completed or response.incomplete says the response is over; [DONE] alone does not.
     let finished = false;
@@ -191,6 +193,8 @@ export class ResponsesProvider implements Provider {
           if (req.showThinking) ctx.emit({ type: "thinking", delta: "\n\n" });
           break;
         case "response.output_item.added":
+          for (const w of written(ended)) ctx.emit(w);
+          ended = undefined;
           if (e.item?.type === "message" && d.text) d.text += "\n\n";
           if (e.item?.type === "function_call") calls.set(e.output_index ?? calls.size, { name: e.item.name ?? "", args: "" });
           // The model started reasoning. Its summary may follow, or never come (short reasoning often has none):
@@ -201,8 +205,11 @@ export class ResponsesProvider implements Provider {
           if (calls.has(e.output_index!)) calls.get(e.output_index!)!.args += e.delta ?? "";
           break;
         case "response.output_item.done":
-          if (e.item?.type === "function_call") calls.set(e.output_index ?? calls.size, { name: e.item.name ?? "", args: e.item.arguments ?? "" });
-          else if (e.item?.type === "reasoning" && e.item.encrypted_content) reasoning.push(e.item.encrypted_content);
+          if (e.item?.type === "function_call") {
+            const call = { name: e.item.name ?? "", args: e.item.arguments ?? "" };
+            calls.set(e.output_index ?? calls.size, call);
+            ended = call;
+          } else if (e.item?.type === "reasoning" && e.item.encrypted_content) reasoning.push(e.item.encrypted_content);
           break;
         case "response.completed":
         case "response.incomplete": {

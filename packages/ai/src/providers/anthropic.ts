@@ -5,7 +5,7 @@ import { overflowOf, ProviderError } from "./errors.js";
 import { fitEffort, type ContentBlock, type Message, type ModelMessage } from "../types.js";
 import { ANTHROPIC_EFFORTS } from "../models/anthropic.js";
 import { wellFormed } from "../well-formed.js";
-import { isForeign } from "./common.js";
+import { isForeign, written } from "./common.js";
 import { HEADER_MARK, headerSecrets, inTurn, keyRemover, redactValue, type Clean } from "./redact.js";
 import { type AddressRemover, addressRemover } from "./redact-address.js";
 
@@ -97,12 +97,24 @@ export class AnthropicProvider implements Provider {
 
   async sample(req: ModelRequest, { signal, emit }: SampleContext): Promise<ModelMessage> {
     let started = false;
+    /** The calls that have begun, by the index of their block: a relay may send blocks that overlap. */
+    const calls = new Map<number, { name: string; args: string }>();
+    /** The one that ended last: told of when another block begins. */
+    let ended: { name: string; args: string } | undefined;
     let stream: ReturnType<Anthropic["beta"]["messages"]["stream"]> | undefined;
     try {
       stream = this.client.beta.messages.stream(wellFormed(this.body(req)), { signal });
       for await (const ev of stream) {
         started = true;
+        if (ev.type === "content_block_start") {
+          for (const e of written(ended)) emit(e);
+          ended = undefined;
+          if (ev.content_block.type === "tool_use") calls.set(ev.index, { name: ev.content_block.name, args: "" });
+        }
+        if (ev.type === "content_block_stop") ended = calls.get(ev.index) ?? ended;
         if (ev.type !== "content_block_delta") continue;
+        const call = calls.get(ev.index);
+        if (ev.delta.type === "input_json_delta" && call) call.args += ev.delta.partial_json;
         if (ev.delta.type === "text_delta") emit({ type: "text", delta: ev.delta.text });
         else if (ev.delta.type === "thinking_delta" && ev.delta.thinking) emit({ type: "thinking", delta: ev.delta.thinking });
       }

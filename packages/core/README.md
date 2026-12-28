@@ -240,7 +240,7 @@ an error result; any other exception is a bug.
 | `Input` | `steer` (a message at the next step; `by?` says in the log who wrote it), `notice` (`content`, `source?`), `approve` (`id`, `allow`, `reason?`), `interrupt` |
 | `Envelope` | `{ seq, agent, time, event }` |
 | `LogEvent` | Durable: `user`, `model_response`, `partial_response` (the text of an answer that was cut off), `tool_result`, `notice`, `hook`, `approval`, `retry` and `failure` (with `time`; never shown to the model), `done` |
-| `LiveEvent` | Progress: `text`, `thinking`, `tool_call`, `approval_request`, `fallback` |
+| `LiveEvent` | Progress: `text`, `thinking`, `call_written`, `tool_call`, `approval_request`, `fallback` |
 | `RunResult`, `StopReason` | `end_turn`, `max_tokens`, `max_turns`, `refusal`, `interrupted`, `blocked` |
 | `fold`, `apply`, `toJSONL`, `fromJSONL` | Rebuild messages from a log; read and write logs as JSON Lines |
 | `outputText` | A tool output as display text (`[image]` per image) |

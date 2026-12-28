@@ -54,7 +54,7 @@ end_turn, 11 output tokens
 | `ModelMessage`, `ModelStopReason`, `ModelUsage` | One model turn as a provider returns it |
 | `Usage` | Token counts summed over a run: `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens` |
 | `ToolDefinition`, `JSONSchema` | A tool as the model sees it: name, description, input schema |
-| `ModelEvent` | What a provider streams: `text`, `thinking`, `retry` |
+| `ModelEvent` | What a provider streams: `text`, `thinking`, `call_written`, `retry` |
 | `Effort`, `EFFORT_LEVELS`, `fitEffort(want, levels)` | Effort levels, least first, and the level to send to a model that takes only some |
 
 ### Providers

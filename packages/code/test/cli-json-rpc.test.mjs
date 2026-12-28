@@ -31,6 +31,24 @@ describe("cli: --json and --rpc", () => {
     );
   });
 
+  test("--json: a call that another one follows is told of before the reply is whole, and the session does not keep that", async () => {
+    const cwd = tmp();
+    fs.writeFileSync(path.join(cwd, "a.txt"), "a");
+    const tools = ["1", "2"].map((offset) => ({ id: `t${offset}`, name: "read", input: { path: "a.txt", offset: +offset } }));
+    api.reply = (body) => (body.messages.length === 1 ? { tools } : { text: "done" });
+    const run = await jsonRun(["-C", cwd, "look"]);
+    assert.equal(run.code, 0, run.stderr);
+    const events = run.output.map((line) => line.event ?? line);
+    const at = (type) => events.findIndex((e) => e.type === type);
+    assert.deepEqual(
+      events.filter((e) => e.type === "call_written").map(({ name, input }) => ({ name, input })),
+      [{ name: "read", input: tools[0].input }],
+    );
+    assert.ok(at("call_written") < at("model_response"));
+    const store = new SessionStore(process.env.PURE_HOME, cwd);
+    assert.ok(!fs.readFileSync(store.file(store.list()[0].id), "utf8").includes("call_written"));
+  });
+
   test('--rpc: only allow:true approves; the string "false" denies', async () => {
     const cwd = tmp();
     api.reply = toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "pwned" } });

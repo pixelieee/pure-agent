@@ -1,5 +1,14 @@
 // What the fetch-based providers share: tool-call ids, state that belongs to one API, and building the logged message.
-import { isNotice, type ContentBlock, type ImageBlock, type Message, type ModelMessage, type ThinkingBlock, type ToolUseBlock } from "../types.js";
+import {
+  isNotice,
+  type ContentBlock,
+  type ImageBlock,
+  type Message,
+  type ModelEvent,
+  type ModelMessage,
+  type ThinkingBlock,
+  type ToolUseBlock,
+} from "../types.js";
 
 /**
  * Thinking from a non-Anthropic API is logged as a thinking block whose signature is `pure:<protocol>`, with
@@ -102,6 +111,17 @@ export function brokenArguments(input: unknown): string | undefined {
   } catch (err) {
     return (err as Error).message;
   }
+}
+
+/**
+ * The event for a call after which the reply goes on: asked for when the next call begins, or another item where a format
+ * has them. None when its arguments are no whole JSON, or are not there: a host may begin several calls before it sends the
+ * arguments of the first.
+ */
+export function written(call: { name: string; args: string } | undefined): ModelEvent[] {
+  if (!call?.name || !call.args.trim()) return [];
+  const input = parseArgs(call.args);
+  return brokenArguments(input) === undefined ? [{ type: "call_written", name: call.name, input }] : [];
 }
 
 /** One finished model turn, in the terms every protocol has. */
