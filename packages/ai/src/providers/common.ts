@@ -114,8 +114,9 @@ export function brokenArguments(input: unknown): string | undefined {
 }
 
 /**
- * The event for a call after which the reply goes on. None when its arguments are no whole JSON, or are not there: a host may
- * begin several calls before it sends the arguments of the first.
+ * The event for a call after which the reply goes on: asked for when the next call begins, or another item where a format
+ * has them. None when its arguments are no whole JSON, or are not there: a host may begin several calls before it sends the
+ * arguments of the first.
  */
 export function written(call: { name: string; args: string } | undefined): ModelEvent[] {
   if (!call?.name || !call.args.trim()) return [];

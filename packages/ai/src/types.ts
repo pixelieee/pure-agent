@@ -156,8 +156,8 @@ export type ModelEvent =
   | { type: "text"; delta: string }
   | { type: "thinking"; delta: string }
   /**
-   * A tool call is written whole, while the reply it stands in may go on: for display, so nobody waits for a long call after
-   * it. The call itself comes with the message, and only that one is run: a reply that breaks off is sampled again.
+   * A tool call is written whole and the reply goes on after it: for display, so nobody waits for a long call that follows. The
+   * call itself comes with the message, and only that one is run: a reply that breaks off is sampled again.
    */
   | { type: "call_written"; name: string; input: unknown }
   | { type: "retry"; reason: string };

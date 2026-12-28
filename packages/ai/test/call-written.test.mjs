@@ -57,35 +57,41 @@ describe("a call that is written", () => {
     assert.deepEqual(calls, ["list"]);
   });
 
-  test("anthropic: when its block has ended and another begins; not the last one, which may be cut", async () => {
+  describe("anthropic", () => {
     const anthropic = (url) =>
       new AnthropicProvider({ client: new Anthropic({ apiKey: "k", baseURL: url.replace(/\/v1$/, ""), maxRetries: 0 }), compat: true });
-    const { events, calls } = await sample(anthropic, [
-      {
-        type: "message_start",
-        message: {
-          id: "m1",
-          type: "message",
-          role: "assistant",
-          model: "m",
-          content: [],
-          stop_reason: null,
-          usage: { input_tokens: 5, output_tokens: 0 },
-        },
+    const start = {
+      type: "message_start",
+      message: {
+        id: "m1",
+        type: "message",
+        role: "assistant",
+        model: "m",
+        content: [],
+        stop_reason: null,
+        usage: { input_tokens: 5, output_tokens: 0 },
       },
-      { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "t1", name: "list", input: {} } },
-      { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: LIST } },
-      { type: "content_block_stop", index: 0 },
-      { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
-      { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "more" } },
-      { type: "content_block_stop", index: 1 },
-      { type: "content_block_start", index: 2, content_block: { type: "tool_use", id: "t2", name: "write", input: {} } },
-      { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: '{"path":"a","content":"hal' } },
-      { type: "content_block_stop", index: 2 },
-      { type: "message_delta", delta: { stop_reason: "max_tokens" }, usage: { output_tokens: 9 } },
-      { type: "message_stop" },
-    ]);
-    assert.deepEqual(events, [written, { type: "text", delta: "more" }]);
-    assert.deepEqual(calls, ["list", "write"]);
+    };
+    const begins = (index, name) => ({
+      type: "content_block_start",
+      index,
+      content_block: name ? { type: "tool_use", id: `t${index}`, name, input: {} } : { type: "text", text: "" },
+    });
+    const goesOn = (index, partial_json) => ({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json } });
+    const says = (index, text) => ({ type: "content_block_delta", index, delta: { type: "text_delta", text } });
+    const ends = (index) => ({ type: "content_block_stop", index });
+    const end = [{ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 9 } }, { type: "message_stop" }];
+
+    test("when its block has ended and another begins; not the one that ends the reply", async () => {
+      const sse = [start, begins(0, "list"), goesOn(0, LIST), ends(0), begins(1), says(1, "more"), ends(1)];
+      const { events, calls } = await sample(anthropic, [...sse, begins(2, "write"), goesOn(2, '{"path":"a"}'), ends(2), ...end]);
+      assert.deepEqual(events, [written, { type: "text", delta: "more" }]);
+      assert.deepEqual(calls, ["list", "write"]);
+    });
+
+    test("with its own input when the blocks of two calls overlap", async () => {
+      const sse = [start, begins(0, "list"), begins(1, "shell"), goesOn(0, LIST), ends(0), begins(2), goesOn(1, '{"command":"x"}'), ends(1), ends(2)];
+      assert.deepEqual((await sample(anthropic, [...sse, ...end])).events, [written]);
+    });
   });
 });

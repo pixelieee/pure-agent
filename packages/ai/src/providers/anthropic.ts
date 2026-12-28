@@ -97,9 +97,10 @@ export class AnthropicProvider implements Provider {
 
   async sample(req: ModelRequest, { signal, emit }: SampleContext): Promise<ModelMessage> {
     let started = false;
-    /** The call that is being written, and the one that has ended: told of when another block begins. */
-    let open: { name: string; args: string } | undefined;
-    let ended: typeof open;
+    /** The calls that have begun, by the index of their block: a relay may send blocks that overlap. */
+    const calls = new Map<number, { name: string; args: string }>();
+    /** The one that ended last: told of when another block begins. */
+    let ended: { name: string; args: string } | undefined;
     let stream: ReturnType<Anthropic["beta"]["messages"]["stream"]> | undefined;
     try {
       stream = this.client.beta.messages.stream(wellFormed(this.body(req)), { signal });
@@ -108,11 +109,12 @@ export class AnthropicProvider implements Provider {
         if (ev.type === "content_block_start") {
           for (const e of written(ended)) emit(e);
           ended = undefined;
-          open = ev.content_block.type === "tool_use" ? { name: ev.content_block.name, args: "" } : undefined;
+          if (ev.content_block.type === "tool_use") calls.set(ev.index, { name: ev.content_block.name, args: "" });
         }
-        if (ev.type === "content_block_stop") ended = open;
+        if (ev.type === "content_block_stop") ended = calls.get(ev.index) ?? ended;
         if (ev.type !== "content_block_delta") continue;
-        if (ev.delta.type === "input_json_delta" && open) open.args += ev.delta.partial_json;
+        const call = calls.get(ev.index);
+        if (ev.delta.type === "input_json_delta" && call) call.args += ev.delta.partial_json;
         if (ev.delta.type === "text_delta") emit({ type: "text", delta: ev.delta.text });
         else if (ev.delta.type === "thinking_delta" && ev.delta.thinking) emit({ type: "thinking", delta: ev.delta.thinking });
       }
