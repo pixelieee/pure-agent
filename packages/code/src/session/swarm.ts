@@ -312,7 +312,6 @@ export class Swarm implements Background {
     if (w.fresh && this.files.has(w.name)) throw new ToolError("there is another conversation with its name now");
     const before = after.map((n) => this.find(n)).map((b) => ({ name: b.name, works: [...b.works, this.workOf(b)] }));
     this.run(w, withResults(task, before));
-    w.waits = w.earlier = w.fresh = undefined;
   }
 
   /** What the worker's last task came to; undefined when its conversation can't be read. */
@@ -422,6 +421,7 @@ export class Swarm implements Background {
     const process = startWorker({ ...this.o.launch(role, this.files.file(w.name, "jsonl"), prompt), task, onEvent: (env) => this.event(w, env) });
     w.process = process;
     w.works = works;
+    w.waits = w.earlier = w.fresh = undefined;
     w.prefix = `${w.name}#${++tasks}#`;
     w.state = "working";
     w.began = Date.now();

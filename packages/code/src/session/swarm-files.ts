@@ -151,7 +151,8 @@ export class WorkerFiles {
   }: Saved & { earlier?: Saved["state"] }): void {
     try {
       this.check(name);
-      const saved: Saved = { name, role, roleFile, title, after, state: earlier ?? state, began, ended, tasks, reported, unfinished, turns, usage };
+      const kept = state === "queued" ? (earlier ?? state) : state;
+      const saved: Saved = { name, role, roleFile, title, after, state: kept, began, ended, tasks, reported, unfinished, turns, usage };
       this.write(this.file(name, "json"), `${JSON.stringify(saved)}\n`);
     } catch {
       // Its log is what matters; without this file only a later session does not know the worker.
