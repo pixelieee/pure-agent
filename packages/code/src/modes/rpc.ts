@@ -12,7 +12,7 @@
 //     reconnect_mcp, agents, set_agent, save_agent, remove_agent, compact, transcribe: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
 //   Out: {"type":"ready",...}, then envelopes {"seq","agent","time","event"}, replies, {"type":"mcp_state",...} for the MCP servers,
-//   {"type":"not_saved","message"} and {"type":"error","message"}.
+//   {"type":"aside_text","delta"} before the reply to an aside, {"type":"not_saved","message"} and {"type":"error","message"}.
 import type { ContentBlock } from "@pure-agent/ai";
 import type { Content } from "@pure-agent/core";
 import { blocksOf } from "../common/blocks.js";
@@ -156,7 +156,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     const error = (message: string) => reply({ type: "error", message });
     const request = requestOf(msg.type);
     if (request) {
-      const answered = (async () => request.run(ctx, msg, late, request.slow ? gone.signal : awaited))().then(
+      const answered = (async () => request.run(ctx, msg, late, request.slow ? gone.signal : awaited, reply))().then(
         (line) => line && reply(line),
         (err: Error) => error(err.message),
       );

@@ -40,7 +40,7 @@ A file that is not valid JSON starts nothing; pure says so when it starts, and `
 | `type` | `stdio` or `http` (also `streamable-http`), optional. SSE servers are not supported |
 | `enabled` | `false` declares the server without starting it. `"disabled": true`, as other programs write it, does the same |
 | `exposure` | `deferred` (default) or `direct` (below) |
-| `autoApprove` | `none` (default), `readOnly` (tools the server marks read-only run without asking) or `all` |
+| `autoApprove` | `none` (default), `readOnly` (tools the server marks read-only run without asking) or `all`. With `all`, the calls of a tool that is not marked read-only run one at a time |
 | `askInPlan` | A list of tools, by the names the server gives them (`["open_page"]`), that ask you in [plan mode](permissions-and-security.md#permission-modes) instead of being refused. Read from your own files only; a project's is ignored |
 | `timeouts` | `{ "connectSec", "listSec", "callSec" }`, 1 to 3,600. Defaults 30, 30 and 300; progress from the server restarts the call's clock, up to an hour |
 | `protocol` | `auto` (default), `legacy` (the 2025 handshake) or `2026-07-28` |
