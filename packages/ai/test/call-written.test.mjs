@@ -56,7 +56,15 @@ describe("a call that is written", () => {
     const { events, calls } = await sample(anthropic, [
       {
         type: "message_start",
-        message: { id: "m1", type: "message", role: "assistant", model: "m", content: [], stop_reason: null, usage: { input_tokens: 5, output_tokens: 0 } },
+        message: {
+          id: "m1",
+          type: "message",
+          role: "assistant",
+          model: "m",
+          content: [],
+          stop_reason: null,
+          usage: { input_tokens: 5, output_tokens: 0 },
+        },
       },
       { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "t1", name: "list", input: {} } },
       { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: LIST } },

@@ -1,5 +1,14 @@
 // What the fetch-based providers share: tool-call ids, state that belongs to one API, and building the logged message.
-import { isNotice, type ContentBlock, type ImageBlock, type Message, type ModelEvent, type ModelMessage, type ThinkingBlock, type ToolUseBlock } from "../types.js";
+import {
+  isNotice,
+  type ContentBlock,
+  type ImageBlock,
+  type Message,
+  type ModelEvent,
+  type ModelMessage,
+  type ThinkingBlock,
+  type ToolUseBlock,
+} from "../types.js";
 
 /**
  * Thinking from a non-Anthropic API is logged as a thinking block whose signature is `pure:<protocol>`, with
