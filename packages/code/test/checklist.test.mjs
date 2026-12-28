@@ -34,17 +34,17 @@ async function reminded(calls, prompts = 1) {
 }
 const looks = (n) => Array.from({ length: n }, () => null);
 
-test("three calls without a list: it is asked for one, once for each message", async () => {
+test("two calls without a list: it is asked for one, once for each message", async () => {
   const all = await reminded(looks(6), 2);
   assert.deepEqual(
     all.map(([n]) => n),
-    [3, 9],
+    [2, 8],
   );
   assert.match(all[0][1], /sees no steps of this task yet.*`checklist` now/);
 });
 
 test("an open list from before is known after another message, also to a new process; one that was done is not asked to go on", () => {
-  /** What is said at each of three calls after a message, in a conversation that has a list already. */
+  /** What is said at each of two calls after a message, in a conversation that has a list already. */
   const after = (status) => {
     const log = [
       { type: "user", content: "go" },
@@ -53,11 +53,11 @@ test("an open list from before is known after another message, also to a new pro
     const hooks = checklistReminder(() => log);
     const run = (event, more) => hooks.find((h) => h.event === event).run({ event, agent: "agent", ...more })?.context;
     const first = run("UserPromptSubmit", {});
-    return [first, ...[1, 2, 3].map(() => run("PostToolUse", { call: { name: "look", input: {} } }))];
+    return [first, ...[1, 2].map(() => run("PostToolUse", { call: { name: "look", input: {} } }))];
   };
-  assert.deepEqual(after("active"), [undefined, undefined, undefined, undefined]);
+  assert.deepEqual(after("active"), [undefined, undefined, undefined]);
   assert.match(after("done")[0], BEGIN);
-  assert.match(after("done")[3], /sees no steps of this task yet/);
+  assert.match(after("done")[2], /sees no steps of this task yet/);
 });
 
 test("a list that was refused does not count as open", () => {

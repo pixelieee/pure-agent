@@ -102,6 +102,10 @@ export class AnthropicProvider implements Provider {
       stream = this.client.beta.messages.stream(wellFormed(this.body(req)), { signal });
       for await (const ev of stream) {
         started = true;
+        if (ev.type === "content_block_stop") {
+          const block = stream.currentMessage?.content[ev.index];
+          if (block?.type === "tool_use") emit({ type: "call_written", name: block.name, input: structuredClone(block.input) });
+        }
         if (ev.type !== "content_block_delta") continue;
         if (ev.delta.type === "text_delta") emit({ type: "text", delta: ev.delta.text });
         else if (ev.delta.type === "thinking_delta" && ev.delta.thinking) emit({ type: "thinking", delta: ev.delta.thinking });

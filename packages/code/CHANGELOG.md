@@ -8,6 +8,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `--rpc` and `--json` have the event `call_written`: a tool call as soon as the model has written it. A list of steps can be shown
+  before the long file that is written after it in the same reply. With `--checklist` the model is reminded after two calls
+  without a list.
 - `"stream": true` in an `aside` over `--rpc` sends the words of the answer as they come, in `aside_text` lines.
 - The model says what each shell command is for, in your language: `description` in the input of `shell`, for a client of `--rpc` to show
   as the title of the step. Where you are asked, the command itself is shown as before.

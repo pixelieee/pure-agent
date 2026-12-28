@@ -34,6 +34,7 @@ Durable events are part of the conversation log and are saved in the session fil
 |---|---|---|---|
 | `user` | Durable | `content`, `steer?`, `by?` | The task, or a steer delivered at a step boundary. For a swarm's worker, `by` says who wrote the steer: `user` (`steer_worker`) or `lead` |
 | `thinking` | Live | `delta` | A piece of the model's thinking |
+| `call_written` | Live | `name`, `input` | The model has written a tool call, while the rest of its reply may still come. For display only: nothing runs yet, there is no `id`, and a reply that breaks off is asked for again. The call follows as `tool_call` when it runs. Not every call has this event: with some providers the last one of a reply has none |
 | `text` | Live | `delta` | A piece of the model's answer |
 | `model_response` | Durable | `message`, `provider`, `time` | The whole model turn, in the Anthropic Messages format (`model`, `content`, `stop_reason`, `usage`), which provider answered, and when. A `tool_use` block may have a `signature`: what the provider wants back with the call |
 | `partial_response` | Durable | `text` | An interrupt or the time limit cut the model's answer off: its text so far, in place of `model_response`. The model sees it with the next prompt, with a `notice` that says so. The tokens it took are not known: neither the log nor a `usage` has them |

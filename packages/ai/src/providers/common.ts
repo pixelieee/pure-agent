@@ -1,5 +1,5 @@
 // What the fetch-based providers share: tool-call ids, state that belongs to one API, and building the logged message.
-import { isNotice, type ContentBlock, type ImageBlock, type Message, type ModelMessage, type ThinkingBlock, type ToolUseBlock } from "../types.js";
+import { isNotice, type ContentBlock, type ImageBlock, type Message, type ModelEvent, type ModelMessage, type ThinkingBlock, type ToolUseBlock } from "../types.js";
 
 /**
  * Thinking from a non-Anthropic API is logged as a thinking block whose signature is `pure:<protocol>`, with
@@ -102,6 +102,12 @@ export function brokenArguments(input: unknown): string | undefined {
   } catch (err) {
     return (err as Error).message;
   }
+}
+
+/** The event for a call that is written whole; none when its arguments are not. */
+export function written(call: { name: string; args: string }): ModelEvent[] {
+  const input = parseArgs(call.args);
+  return call.name && brokenArguments(input) === undefined ? [{ type: "call_written", name: call.name, input }] : [];
 }
 
 /** One finished model turn, in the terms every protocol has. */

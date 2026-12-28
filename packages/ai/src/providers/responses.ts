@@ -4,7 +4,7 @@ import type { ModelInfo, ModelRequest, Provider, Recording, SampleContext } from
 import { EFFORT_LEVELS, fitEffort, type Effort, type ImageBlock, type ModelMessage } from "../types.js";
 import { contextWindowOf, effortsOf, familyOf, reasoningModel } from "../models/index.js";
 import { wellFormed } from "../well-formed.js";
-import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, type Draft } from "./common.js";
+import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, written, type Draft } from "./common.js";
 import { ProviderError } from "./errors.js";
 import { events, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
 import { modelList } from "./model-list.js";
@@ -201,8 +201,11 @@ export class ResponsesProvider implements Provider {
           if (calls.has(e.output_index!)) calls.get(e.output_index!)!.args += e.delta ?? "";
           break;
         case "response.output_item.done":
-          if (e.item?.type === "function_call") calls.set(e.output_index ?? calls.size, { name: e.item.name ?? "", args: e.item.arguments ?? "" });
-          else if (e.item?.type === "reasoning" && e.item.encrypted_content) reasoning.push(e.item.encrypted_content);
+          if (e.item?.type === "function_call") {
+            const call = { name: e.item.name ?? "", args: e.item.arguments ?? "" };
+            calls.set(e.output_index ?? calls.size, call);
+            for (const w of written(call)) ctx.emit(w);
+          } else if (e.item?.type === "reasoning" && e.item.encrypted_content) reasoning.push(e.item.encrypted_content);
           break;
         case "response.completed":
         case "response.incomplete": {

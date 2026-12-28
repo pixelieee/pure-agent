@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Added
 
+- The live event `call_written` of `@pure-agent/ai`, for display: nothing runs before the reply is complete.
 - The `shell` tool takes `description`: what the command is for, in a few words, for the user to read. It is optional and changes
   nothing about how the command runs.
 - The live event `subagent_queued`: an agent of a swarm waits to start. `subagent_start` may say in `after` whose work it builds on.

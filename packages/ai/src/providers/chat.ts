@@ -5,7 +5,7 @@ import type { ModelInfo, ModelRequest, Provider, Recording, SampleContext } from
 import type { ImageBlock, ModelMessage } from "../types.js";
 import { familyOf } from "../models/index.js";
 import { wellFormed } from "../well-formed.js";
-import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, turnStart, type Draft } from "./common.js";
+import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, turnStart, written, type Draft } from "./common.js";
 import { isContextOverflow, ProviderError } from "./errors.js";
 import { events, hostOf, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
 import { modelList } from "./model-list.js";
@@ -290,6 +290,8 @@ export class ChatProvider implements Provider {
         const n = tc.index ?? 0;
         let entry = open.get(n);
         if (!entry || (tc.id && entry.id && tc.id !== entry.id)) {
+          // Calls come one after the other: with the next one, the last one is written.
+          for (const e of calls.slice(-1).flatMap((last) => written(last.call))) ctx.emit(e);
           entry = { index: n, id: tc.id, call: { name: "", args: "" } };
           open.set(n, entry);
           calls.push(entry);
