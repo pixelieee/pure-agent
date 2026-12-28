@@ -1,6 +1,6 @@
 // The changes of memory since pure started, the user's and the model's, and how one is taken back.
 import { noteWriter } from "./memory-own.js";
-import { hasLine, type MemoryLine, type RemovedLine, removeFromMemory, restoreToMemory, saysIt, textIn } from "./memory-write.js";
+import { hasLine, type MemoryLine, type RemovedLine, removeFromMemory, restoreToMemory, saysIt, swapInMemory, textIn } from "./memory-write.js";
 
 /** A change of a memory file: a line that came, one that went, or one in the place of the other. */
 export interface MemoryChange {
@@ -61,14 +61,20 @@ export class MemoryChanges {
         `"${textIn((added ?? removed)!.line)}" was changed again since then, so that stays; the next undo goes to the change before it`,
       );
     }
-    if (added) {
-      removeFromMemory(this.home, this.cwd, added);
+    if (added && removed && added.level === removed.level) {
+      const restored = swapInMemory(this.home, this.cwd, added, removed);
       noteWriter(this.home, this.cwd, added, false);
-    }
-    // When memory says it again already, that line stays as it is, and whose it is.
-    if (removed && !saysIt(this.home, this.cwd, removed.level, textIn(removed.line))) {
-      restoreToMemory(this.home, this.cwd, removed);
-      noteWriter(this.home, this.cwd, removed, true); // only the model's changes take a line out, and only one of its own
+      if (restored) noteWriter(this.home, this.cwd, removed, true);
+    } else {
+      if (added) {
+        removeFromMemory(this.home, this.cwd, added);
+        noteWriter(this.home, this.cwd, added, false);
+      }
+      // When memory says it again already, that line stays as it is, and whose it is.
+      if (removed && !saysIt(this.home, this.cwd, removed.level, textIn(removed.line))) {
+        restoreToMemory(this.home, this.cwd, removed);
+        noteWriter(this.home, this.cwd, removed, true); // only the model's changes take a line out, and only one of its own
+      }
     }
     gone();
     return { ...(added ? { added } : {}), ...(removed ? { removed } : {}) };

@@ -111,16 +111,27 @@ export interface RemovedLine extends MemoryLine {
   at: number;
 }
 
+function removeLine(was: string, file: string, line: string): { text: string; at: number } {
+  const lines = was.split(/(?<=\n)/);
+  const at = lines.map((l) => l.replace(/\r?\n$/, "")).lastIndexOf(line);
+  if (at < 0) throw new Error(`nothing to take back: ${file} has no such line any more`);
+  return { text: lines.filter((_, i) => i !== at).join(""), at };
+}
+
+function insertLine(was: string, line: string, at: number, end = was.includes("\r\n") ? "\r\n" : "\n"): string {
+  const lines = was.split(/(?<=\n)/).filter(Boolean);
+  const before = lines.slice(0, at).join("");
+  return `${before}${!before || before.endsWith("\n") ? "" : end}${line}${end}${lines.slice(at).join("")}`;
+}
+
 /** Take a line out of a file: the last one that is `line` to the letter. Throws when there is none. */
 export function removeFromMemory(home: string, cwd: string, { level, line }: MemoryLine): RemovedLine {
   const file = writableFile(home, cwd, level);
   let from = 0;
   changeFile(file, (was = "") => {
-    const lines = was.split(/(?<=\n)/);
-    const at = lines.map((l) => l.replace(/\r?\n$/, "")).lastIndexOf(line);
-    if (at < 0) throw new Error(`nothing to take back: ${file} has no such line any more`);
-    from = at;
-    return lines.filter((_, i) => i !== at).join("");
+    const out = removeLine(was, file, line);
+    from = out.at;
+    return out.text;
   });
   return { level, line, at: from };
 }
@@ -169,10 +180,22 @@ export function replaceInMemory(
  */
 export function restoreToMemory(home: string, cwd: string, { level, line, at }: RemovedLine): void {
   if (!line.trim() || line.includes("\n")) throw new Error("not saved: what is put back is one line of a file");
-  changeFile(writableFile(home, cwd, level), (was = "") => {
+  changeFile(writableFile(home, cwd, level), (was = "") => insertLine(was, line, at));
+}
+
+/**
+ * Take `added` out and put `removed` back in its place in one write, unless the file already says what `removed` did.
+ * Returns whether `removed` was put back. Throws, with the file as it was, when that can't be.
+ */
+export function swapInMemory(home: string, cwd: string, added: MemoryLine, removed: RemovedLine): boolean {
+  if (!removed.line.trim() || removed.line.includes("\n")) throw new Error("not saved: what is put back is one line of a file");
+  const file = writableFile(home, cwd, added.level);
+  let restored = false;
+  changeFile(file, (was = "") => {
     const end = was.includes("\r\n") ? "\r\n" : "\n";
-    const lines = was.split(/(?<=\n)/).filter(Boolean);
-    const before = lines.slice(0, at).join("");
-    return `${before}${!before || before.endsWith("\n") ? "" : end}${line}${end}${lines.slice(at).join("")}`;
+    const { text } = removeLine(was, file, added.line);
+    restored = !says(text, textIn(removed.line));
+    return restored ? insertLine(text, removed.line, removed.at, end) : text;
   });
+  return restored;
 }
