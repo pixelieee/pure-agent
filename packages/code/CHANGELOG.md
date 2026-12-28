@@ -26,9 +26,11 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `/remember <text>` adds a dated line to the project's memory, with `--global` to the one for all projects, and `/memory undo` takes
   it out again; over `--rpc` it is `remember` and `forget`, and `restore_memory` puts a line back that was taken out. What looks
   like a key or a password is refused.
-- The model can suggest a line for memory with the `remember` tool, at most one for each of your messages. It waits, with the
-  conversation and the outside sources it comes from, until you `/memory accept` or `/memory drop` it; over `--rpc` that is
-  `accept_memory` and `drop_memory`. Nothing is saved without you.
+- The model keeps memory with the `remember` tool: it adds a line, and corrects or takes out one of its own that is no longer so, at most three
+  for each of your messages, and only in the memory of this project. pure shows each, and `/memory undo` takes them back, the last first; over `--rpc` it is `saved` in `memory`, and
+  `undo_memory`. It does so only while nothing in the conversation came from elsewhere, such as an MCP server, a web address or a file
+  outside the project. Otherwise, for all projects, in plan mode, and always with `"memory": "ask"`, it can only suggest a line, which waits, with the conversation and the
+  outside sources it comes from, until you `/memory accept` or `/memory drop` it; over `--rpc` that is `accept_memory` and `drop_memory`.
 - Memory files are protected paths: the model's `write` and `edit` always ask before they change one.
 - `--rpc` clients can search the saved conversations of one or more directories: `search` gives a line around the words, and the
   place in the conversation.

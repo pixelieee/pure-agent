@@ -98,10 +98,13 @@ describe("command registry", () => {
     assert.deepEqual(texts(), ["- DAY: short answers\n", "- DAY: port 4000\n"]);
     assert.match(say("remember", "--globally is a word"), /this project/);
     assert.match(say("memory", "undo"), /^taken out again: .*--globally is a word$/);
-    assert.match(say("memory", "undo"), /nothing to take back/);
     assert.match(say("remember", "the password is hunter2"), /^not saved: this looks like a key/);
     assert.match(say("memory", "drop"), /\/memory undo/);
     assert.deepEqual(texts(), ["- DAY: short answers\n", "- DAY: port 4000\n"]);
+    assert.match(say("memory", "undo"), /^taken out again: .*short answers$/);
+    assert.match(say("memory", "undo"), /^taken out again: .*port 4000$/);
+    assert.match(say("memory", "undo"), /nothing to take back/);
+    assert.deepEqual(texts(), ["", ""]);
   });
 
   test("/memory lists what is suggested with where it comes from; accept, also with other words, and drop", () => {

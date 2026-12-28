@@ -1,6 +1,7 @@
 import { exact } from "@pure-agent/tui";
 import { c, safe } from "../common/terminal-text.js";
 import type { MemoryFile } from "../config/memory.js";
+import type { MemoryChange } from "../config/memory-changes.js";
 import type { Suggestion } from "../config/memory-suggestions.js";
 import { tilde } from "../config/paths.js";
 import type { CommandOutput, SlashCommand } from "./types.js";
@@ -8,9 +9,18 @@ import type { CommandOutput, SlashCommand } from "./types.js";
 const HOW = "/memory accept <n> [--global | --project] [other words] · /memory drop <n>";
 const scope = (level: MemoryFile["level"]) => (level === "global" ? "all projects" : "this project");
 
-/** What the user is told when the model has suggested something. */
-export const suggested = (s: Suggestion): string =>
-  `Remember for ${scope(s.level)}? "${exact(s.text).replaceAll('"', '\\"')}"${s.outside.length ? ` (after reading ${exact(s.outside.join(", "))})` : ""} · /memory accept ${s.id} · /memory drop ${s.id}`;
+/** What the user is told when the model has suggested something, in the place of the suggestion `instead` if that is given. */
+export const suggested = (s: Suggestion, instead?: Suggestion): string =>
+  `Remember for ${scope(s.level)}? "${exact(s.text).replaceAll('"', '\\"')}"${s.outside.length ? ` (after reading ${exact(s.outside.join(", "))})` : ""}${instead ? `, in the place of suggestion ${instead.id}: "${exact(instead.text).replaceAll('"', '\\"')}"` : ""} · /memory accept ${s.id} · /memory drop ${s.id}`;
+
+const quoted = (line: string) => `"${exact(line.replace(/^- (?:\d{4}-\d\d-\d\d: )?/, "")).replaceAll('"', '\\"')}"`;
+
+/** What the user is told when the model has changed memory by itself. */
+export function kept({ added, removed }: MemoryChange): string {
+  const where = scope((added ?? removed)!.level);
+  if (!added) return `Forgotten for ${where}: ${quoted(removed!.line)} · /memory undo puts it back`;
+  return `Remembered for ${where}: ${quoted(added.line)}${removed ? `, in the place of ${quoted(removed.line)}` : ""} · /memory undo takes it back`;
+}
 
 /** A line that was saved, with the way back. */
 export function saved(out: CommandOutput, { level, line }: { level: MemoryFile["level"]; line: string }, off?: string): void {
@@ -21,12 +31,17 @@ export function saved(out: CommandOutput, { level, line }: { level: MemoryFile["
 export const memory: SlashCommand = {
   name: "memory",
   args: "[accept <n> | drop <n> | undo]",
-  summary: "what later conversations are told: the files, and what waits for your yes; undo takes the last line out again",
+  summary: "what later conversations are told: the files, and what waits for your yes; undo takes the last change back",
   whileBusy: true,
   run({ out, memory }, arg) {
     const [, verb, id, level, text] = /^(accept|drop|undo)(?:\s+(\d{1,9}))?(?:\s+--(global|project)(?=\s|$))?(?:\s+([\s\S]+))?$/.exec(arg) ?? [];
     try {
-      if (arg === "undo") return out.print(`taken out again: ${safe(memory.undo().line)}`);
+      if (arg === "undo") {
+        const { added, removed } = memory.undo();
+        if (added) out.print(`taken out again: ${safe(added.line)}`);
+        if (removed) out.print(`put back: ${safe(removed.line)}`);
+        return;
+      }
       if (verb === "accept" && id)
         return saved(out, memory.accept(Number(id), { level: level as MemoryFile["level"] | undefined, text }), memory.off);
       if (verb === "drop" && id && !level && !text) return out.print(`dropped: ${exact(memory.drop(Number(id)).text)}`);

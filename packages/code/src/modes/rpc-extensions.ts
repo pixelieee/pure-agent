@@ -34,6 +34,7 @@ const memoryOf = ({ memory }: ModeContext, { added, removed }: { added?: MemoryL
   limit: MEMORY_LIMIT,
   files: memory.read().map(({ given, ...file }) => ({ ...file, given: Buffer.byteLength(given) })),
   suggestions: memory.suggestions(),
+  saved: memory.saved(),
   ...(added ? { added } : {}),
   ...(removed ? { removed } : {}),
 });
@@ -106,6 +107,14 @@ export const EXTENSION_REQUESTS: Record<string, RpcRequest> = {
       const { at } = msg;
       if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0) throw new Error('restore_memory needs "at" as "removed" gave it');
       ctx.memory.restore({ level: levelIn(msg), line: required(msg, "line"), at });
+      return memoryOf(ctx);
+    },
+  },
+
+  undo_memory: {
+    run(ctx, msg) {
+      if (typeof msg.n !== "number") throw new Error('undo_memory needs "n" as "saved" gave it');
+      ctx.memory.undo(msg.n);
       return memoryOf(ctx);
     },
   },

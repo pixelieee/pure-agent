@@ -3,7 +3,7 @@
 import path from "node:path";
 import { changeJson, jsonToChange, textOf } from "../common/change-file.js";
 import { readMemory, type MemoryFile } from "./memory.js";
-import { memoryText, saidIn, writableFile } from "./memory-write.js";
+import { day, memoryText, saidIn, textIn, writableFile } from "./memory-write.js";
 
 /** More than this wait only when nobody looks. */
 const MAX = 20;
@@ -60,18 +60,33 @@ export function suggestionsProblem(home: string, cwd: string): string | undefine
 /** A command of pure's that changes something. A suggestion is shown beside such commands and must not pass for one; the slash can be any sign, before `remember` one that looks like it. */
 const COMMAND = /[^\p{L}\p{N}\s,.;:()'-]\s*(?:memory\s+(?:accept|drop|undo)|(?:mcp|hooks)\s+approve)|[/\\\u2044\u2215\u29f8]\s*remember\s/iu;
 
-/** Put one in the list. Throws, with a message for the model, when memory could not take it, it is there already, or too many wait. */
-export function addSuggestion(home: string, cwd: string, s: Omit<Suggestion, "id">): Suggestion {
-  const text = memoryText(s.text);
+/** The date that stands before a line. */
+const DATED = /^(?:[-*]\s+)?(\d{4}-\d\d-\d\d):\s/;
+
+/**
+ * The text as memory keeps it, without the date of a line, which it gets by itself: one after a mark, today's, or that of the
+ * line `old` that it corrects. Another date is part of what it says. Throws, with a message for the model, when what it says can't be kept or shown.
+ */
+export function modelText(said: string, old = ""): string {
+  const all = memoryText(said);
+  const date = DATED.exec(all)?.[1];
+  const ofLine = /^[-*]\s/.test(all) || (date && [day(new Date()), DATED.exec(old.trim())?.[1]].includes(date));
+  const text = ofLine ? memoryText(textIn(all)) : all;
   if (COMMAND.test(text.normalize("NFKC"))) throw new Error("it names a command of pure's, which the user could take for pure's own words");
+  return text;
+}
+
+/** Put one in the list, in the place of `instead` if that is given. Throws, with a message for the model, when memory could not take it, it is there already, or too many wait. */
+export function addSuggestion(home: string, cwd: string, s: Omit<Suggestion, "id">, instead?: Suggestion): Suggestion {
+  const text = modelText(s.text, instead?.text);
   if (saidIn(writableFile(home, cwd, s.level), text)) throw new Error("memory says that already");
   writableFile(home, cwd, "project"); // the list lies in the same folder
   let made: Suggestion | undefined;
   changeJson(fileIn(home, cwd), (was) => {
-    const list = listed(was);
+    const list = listed(was).filter((o) => o.id !== instead?.id);
     if (list.some((o) => o.text === text)) throw new Error("that is suggested already, and waits for the user");
     if (list.length >= MAX) throw new Error(`${MAX} suggestions wait for the user already, so this one was not added`);
-    const id = Math.max(Number.isSafeInteger(was.last) ? (was.last as number) : 0, ...list.map((o) => o.id)) + 1;
+    const id = Math.max(Number.isSafeInteger(was.last) ? (was.last as number) : 0, ...listed(was).map((o) => o.id)) + 1;
     made = { ...s, id, text };
     return { last: id, suggestions: [...list, made] };
   });

@@ -38,8 +38,9 @@ import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } fr
 import { oneLine } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistReminder, checklistTool } from "./session/checklist.js";
+import { followSubAgents } from "./session/outside.js";
 import { rememberTool } from "./session/remember-tool.js";
-import { suggested } from "./commands/memory.js";
+import { kept, suggested } from "./commands/memory.js";
 import { takeNodeSwitch } from "./config/own-node.js";
 import { pureHome } from "./config/paths.js";
 import { notThere } from "./config/not-there.js";
@@ -408,13 +409,15 @@ const guard = check(() => startGuard(config));
 const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome(), off: () => bypass.on })];
 /** A client that shows the list of steps is to have one, from an agent that has the tool for it. */
 const reminder = opt.checklist && periphery ? checklistReminder(() => session.agent.log) : [];
+/** What the sub-agents read, for the remember tool. */
+const followed = followSubAgents(projectDir);
 /** The configured hooks that the agent has, to tell when they have changed, and their definitions. */
 let given = hooks.hooks;
 let givenDefs = [...hooks.defs];
 const agentHooks = () => {
   given = hooks.hooks;
   givenDefs = [...hooks.defs];
-  return [...guard, ...reminder, ...given, ...protect];
+  return [...guard, ...reminder, ...given, ...followed.hooks, ...protect];
 };
 try {
   const executor =
@@ -445,12 +448,13 @@ try {
             ...(opt.checklist ? [checklistTool] : []),
             ...(canAsk && !memory.off
               ? [
-                  rememberTool(
-                    memory,
-                    () => ({ id: session.id, agent: session.agent }),
-                    // A client of --rpc sees the call, and asks for the list.
-                    (s) => mode !== "rpc" && session.notify(suggested(s)),
-                  ),
+                  rememberTool(memory, () => ({ id: session.id, agent: session.agent }), {
+                    root: projectDir,
+                    saves: () => config.memory !== "ask" && context?.approvals.mode !== "plan",
+                    followed,
+                    // A client of --rpc sees the call, and asks for `memory`.
+                    told: (is, instead) => mode !== "rpc" && session.notify("id" in is ? suggested(is, instead) : kept(is)),
+                  }),
                 ]
               : []),
           ]

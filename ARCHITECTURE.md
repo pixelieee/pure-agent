@@ -87,7 +87,8 @@ packages/code/src/
 │                     hooks), mcp.ts, mcp-file.ts (changing the
 │                     user's servers), skills.ts, user-instructions.ts (the user's AGENTS.md),
 │                     memory.ts (the memory files), memory-write.ts (adding a
-│                     line to one), memory-suggestions.ts (what the model suggests), memory-set.ts (all of it, for the commands), paths.ts,
+│                     line to one), memory-suggestions.ts (what the model suggests), memory-changes.ts (taking a
+│                     change back), memory-own.ts (which lines are the model's), memory-set.ts (all of it, for the commands), paths.ts,
 │                     own-node.ts (the switch with which an Electron app runs pure on its Node)
 ├─ session/           agent-session.ts (AgentSession), store.ts (JSONL logs + sidecar metadata), saved-log.ts,
 │                     step-saver.ts (when a run is saved),

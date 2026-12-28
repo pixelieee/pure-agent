@@ -53,8 +53,8 @@ export interface PureConfig {
    * agent's file (session/agents.ts). What they say is checked when the agent is used. User file only.
    */
   agents?: Record<string, { model?: string; effort?: string }>;
-  /** Memory (config/memory.ts): false gives the model none. User file only. */
-  memory?: boolean;
+  /** Memory (config/memory.ts): false gives the model none, "ask" lets it save nothing by itself. User file only. */
+  memory?: boolean | "ask";
   /** Compaction: `auto` (default true) compacts before a request past the window less `reserveTokens`. */
   compaction?: { auto?: boolean; reserveTokens?: number };
   /** No setting: what reading the files found out. */
@@ -143,7 +143,7 @@ const FIELDS: { [K in SettingName]: (v: unknown) => boolean } = {
           : false,
     ),
   agents: (v) => isObject(v) && Object.values(v).every(validAgent),
-  memory: (v) => typeof v === "boolean",
+  memory: (v) => typeof v === "boolean" || v === "ask",
   compaction: (v) =>
     isObject(v) &&
     Object.entries(v).every(([k, x]) =>
@@ -193,7 +193,7 @@ function objectIn(file: string): { raw: Record<string, unknown> } | { raw?: unde
 /** One file's settings; unknown or malformed fields are left out and reported through `warn`. */
 export function readConfig(file: string, warn: (msg: string) => void = () => {}): PureConfig {
   const got = objectIn(file);
-  if (got.raw) return usable(got.raw, (msg) => warn(`${file}: ${msg}, ignored`), file);
+  if (got.raw) return usable(got.raw, (msg, taken = "ignored") => warn(`${file}: ${msg}, ${taken}`), file);
   warn(`${file} ${got.problem}; it is ignored`);
   return { notes: { unread: { what: file, why: `it ${got.problem}` } } };
 }
@@ -222,8 +222,8 @@ function unreadIn({ provider, model }: Record<string, unknown>, file: string): C
   return { setting: "model", what: `"model" in ${file}`, why: "a model's name has no spaces" };
 }
 
-/** The settings in the object of `file`; unknown or malformed fields are left out and reported through `warn`. */
-export function usable(raw: Record<string, unknown>, warn: (msg: string) => void = () => {}, file = "config.json"): PureConfig {
+/** The settings in the object of `file`; unknown or malformed fields are left out and reported through `warn`, with what is taken instead, if anything. */
+export function usable(raw: Record<string, unknown>, warn: (msg: string, taken?: string) => void = () => {}, file = "config.json"): PureConfig {
   const out: Record<string, unknown> = {};
   const notes: ConfigNotes = {};
   for (const [k, given] of Object.entries(raw)) {
@@ -243,6 +243,10 @@ export function usable(raw: Record<string, unknown>, warn: (msg: string) => void
       const bad = Object.keys(v).filter((name) => !validAgent(v[name]));
       for (const name of bad) warn(`bad value for "agents.${name}"`);
       out[k] = Object.fromEntries(Object.entries(v).filter(([name]) => !bad.includes(name)));
+    } else if (k === "memory") {
+      // Whoever set it wanted less than the default.
+      out[k] = "ask";
+      warn('bad value for "memory"', '"ask" is taken');
     } else warn(ok ? `bad value for "${k}"` : `unknown setting "${k}"`);
   }
   const unread = unreadIn(raw, file);
@@ -277,6 +281,8 @@ export function readConfigs(home: string, cwd: string, warn: (msg: string) => vo
     delete project.skills.disabled;
   }
   const user = readConfig(userConfigFile(home), warn);
+  // The file as a whole can't be read: it may say so, or more. A provider that can't be used is noted there too.
+  if (user.notes?.unread && !user.notes.unread.setting) user.memory = "ask";
   const mine = user.mode ?? DEFAULT_MODE;
   if (project.mode && MODES_BY_STRICTNESS.indexOf(project.mode) > MODES_BY_STRICTNESS.indexOf(mine)) {
     warn(`${projectConfigFile(cwd)}: "mode" can only be stricter than yours (${mine}), ignored`);

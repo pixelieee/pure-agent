@@ -415,6 +415,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
             : (config.mode ?? "ask"),
       yolo: opt.yolo,
       onMode: (m) => {
+        ctx.approvals.mode = m; // what else goes by the mode reads it there
         ctx.bypass.on = m === "yolo";
       },
       theme: config.theme,

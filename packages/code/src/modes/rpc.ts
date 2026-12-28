@@ -7,7 +7,7 @@
 //     {"type":"interrupt"}
 //     state, set, models, sessions, search, usage, open, rename, name, reset, providers, setup, check_provider, remove_provider, aside,
 //     workers, open_worker, steer_worker, stop_worker, settings, save_settings, instructions, user_instructions,
-//     save_user_instructions, memory, remember, forget, restore_memory, accept_memory, drop_memory, skills, enable_skill, hooks,
+//     save_user_instructions, memory, remember, forget, restore_memory, undo_memory, accept_memory, drop_memory, skills, enable_skill, hooks,
 //     enable_hook, save_hook, remove_hook, approve_hooks, revoke_hooks, mcp, reload_mcp, save_mcp, remove_mcp, approve_mcp, revoke_mcp,
 //     reconnect_mcp, agents, set_agent, save_agent, remove_agent, compact, transcribe: requests with one reply each (rpc-requests.ts)
 //   Any line may carry "req", a string or a number: its reply, or the error it causes, carries the same.
