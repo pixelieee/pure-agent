@@ -14,6 +14,8 @@ export const WORKER_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 /** Characters of a worker's title, and of its role as read. */
 const MAX_LABEL = 80;
+/** Names of those a worker builds on, as read. */
+const MAX_AFTER = 16;
 
 /** A few words on one line, with nothing in them that acts on a terminal or hides. */
 export const label = (s: string): string => [...safe(s).replace(/\s+/g, " ").trim()].slice(0, MAX_LABEL).join("");
@@ -24,8 +26,11 @@ export interface WorkerInfo extends Partial<Doing> {
   role: string;
   /** A few words of the lead on what it does. */
   title?: string;
-  state: "working" | "done" | "stopped" | "failed";
-  /** When its last task began, in ms since 1970. 0 for one that an earlier version kept. */
+  /** "queued": its task has not begun. */
+  state: "queued" | "working" | "done" | "stopped" | "failed";
+  /** Those whose work it builds on. */
+  after?: string[];
+  /** When its last task began, in ms since 1970. 0 for one that never began, or that an earlier version kept. */
   began: number;
   /** When that task ended; unset while it works. */
   ended?: number;
@@ -41,6 +46,8 @@ export interface Saved extends Omit<WorkerInfo, keyof Doing> {
   roleFile?: string;
   /** The last of its tasks whose report is in the lead's saved log. */
   reported?: number;
+  /** It came to a limit before its task was done, though it is "done". */
+  unfinished?: boolean;
 }
 
 /** For the user: the conversation of the worker `name` did not come along to the session's new folder. */
@@ -77,11 +84,25 @@ export class WorkerFiles {
     }
   }
 
-  /** The text of its role for its process; returns the file. */
+  /** What is added to the system prompt, for its process; returns the file. */
   writePrompt(name: string, prompt: string): string {
     const file = this.file(name, "prompt.md");
     this.write(file, prompt);
     return file;
+  }
+
+  hasPrompt(name: string): boolean {
+    return fs.existsSync(this.file(name, "prompt.md"));
+  }
+
+  /** The same for a process that may be reading it: the file is moved into place as a whole, or stays as it is. */
+  rewritePrompt(name: string, prompt: string): void {
+    try {
+      this.check(name);
+      replaceFile(this.file(name, "prompt.md"), Buffer.from(prompt), { mode: 0o600 });
+    } catch {
+      // It knows fewer of the others then.
+    }
   }
 
   /** Throws when the folder or one of the worker's files is a link: pure writes only to a folder and files of its own. */
@@ -111,10 +132,26 @@ export class WorkerFiles {
     replaceFile(file, Buffer.from(data), { mode: 0o600, orInPlace: true });
   }
 
-  save({ name, role, roleFile, title, state, began, ended, tasks, reported, turns, usage }: Saved): void {
+  /** `earlier`: the state it had before the task that it waits with; a later session knows nothing of that one. */
+  save({
+    name,
+    role,
+    roleFile,
+    title,
+    after,
+    state,
+    began,
+    ended,
+    tasks,
+    reported,
+    unfinished,
+    turns,
+    usage,
+    earlier,
+  }: Saved & { earlier?: Saved["state"] }): void {
     try {
       this.check(name);
-      const saved: Saved = { name, role, roleFile, title, state, began, ended, tasks, reported, turns, usage };
+      const saved: Saved = { name, role, roleFile, title, after, state: earlier ?? state, began, ended, tasks, reported, unfinished, turns, usage };
       this.write(this.file(name, "json"), `${JSON.stringify(saved)}\n`);
     } catch {
       // Its log is what matters; without this file only a later session does not know the worker.
@@ -153,18 +190,21 @@ export class WorkerFiles {
       const usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
       for (const k of Object.keys(usage) as (keyof Usage)[]) usage[k] = Number(s.usage?.[k]) || 0;
       const tasks = Number(s.tasks) || 0;
+      const after = Array.isArray(s.after) ? s.after.filter((n) => typeof n === "string" && WORKER_NAME.test(n)).slice(0, MAX_AFTER) : [];
       const title = typeof s.title === "string" ? label(s.title) : "";
       return {
         name,
         role: label(String(s.role)),
         ...(typeof s.roleFile === "string" ? { roleFile: s.roleFile } : {}),
         ...(title ? { title } : {}),
+        ...(after.length ? { after } : {}),
         state: s.state === "failed" || s.state === "done" ? s.state : s.state === "working" && this.finished(name, tasks) ? "done" : "stopped",
         began: Number(s.began) || 0,
         // One whose end nobody noted: when it last saved.
         ended: Number(s.ended) || Math.round(fs.statSync(this.file(name, "jsonl")).mtimeMs),
         tasks,
         ...(Number(s.reported) ? { reported: Number(s.reported) } : {}),
+        ...(s.unfinished === true && s.state === "done" ? { unfinished: true } : {}),
         turns: Number(s.turns) || 0,
         usage,
       };

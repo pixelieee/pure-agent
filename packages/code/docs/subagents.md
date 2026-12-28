@@ -84,26 +84,34 @@ task with sub-agents and says how to turn swarm mode on.
 pure --swarm -y "fix the failing tests, one worker per module"
 ```
 
-The lead's `agent` tool then starts a worker and returns at once, and it gets two more tools:
+The lead's `agent` tool then starts a worker and returns at once, and it gets three more tools:
 
 | Tool | What it does |
 |---|---|
 | `agent` | Start a named worker on a task, as `general` (the default), `explore` or one of your own agents |
 | `send` | Write to a worker. A busy one reads it at its next step; a finished one goes on from its earlier work |
 | `stop` | Stop a worker's task |
+| `report` | Read all of a worker's last message in a task, also an earlier one, when the notice had only part of it |
 
 - **Workers are processes.** Each is a `pure` of its own, on the session's model and effort unless its role has its own, with its own saved
   conversation in `<session>.swarm/` beside the session's log. In a later session on the same conversation
   (`pure -c --swarm`), the lead is told how far each came and can still write to them (with `--session <file>`, those whose start is in that file); without `--swarm` it is told that swarm mode is off. With
   `--no-session`, or `--rpc` without `--save`, the workers' conversations are in a temporary folder, removed at the end;
   when pure is killed, the folder stays. A worker does not start when that folder, or a file of the worker in it, is a link.
-- **Results come to the lead.** A worker's last message reaches it as a notice. For one that failed, was stopped or came to
-  a limit, the notice names the files it had changed as well. The lead's task stays open while a
-  worker is busy. A message you send while the lead only waits reaches it at once.
+- **Workers can build on each other.** The lead names in `after` the workers whose work a new one needs. It is accepted at once,
+  waits, and starts by itself when all of them have finished. Its task then begins with what each of them said last (of a message over 16,000 characters the start and the end, and about 60,000 characters of all of them)
+  and the files they changed, and the lead is not woken for a report that a waiting worker gets. When one of them fails, is stopped or comes to a
+  limit, those that wait for it do not start, and the lead is told. A worker that got more to do while another waits for it hands over
+  all of its tasks since then, the oldest only as far as there is room. A finished worker whose next message still waits for room can be stopped too: that message is dropped, and its earlier work stands.
+- **Workers know their team.** Each is told who else works beside it, on what, and who builds on its work; it is asked to stay with
+  its own files and to end with a short message: the result, the files, the checks, what is open.
+- **Results come to the lead.** A worker's last message reaches it as a notice, with the files the worker changed. Of a message over
+  6,000 characters it gets the start and the end, and `report` reads the rest. The lead's task stays open while a
+  worker is busy or waits to start. A message you send while the lead only waits reaches it at once.
 - **Approvals come to you**, marked with the worker's name, under the same mode, `--allow` and "always" answers as
   the lead's own calls. Those MCP calls of a worker that ask, ask each time: "always" is not offered for them and does not cover them, as a
   worker starts the MCP servers itself. (With `--plain`, `a` allows a whole permission, as `--allow` does: then these run too.) Without a terminal, what `--allow` doesn't cover is denied.
-- **You see what each worker does** under the status line: its command or file, for how long, its turns and tokens. The lead is told
+- **You see what each worker does** under the status line: its command or file, for how long, its turns and tokens; or what it waits for. The lead is told
   when nothing came from a worker for 5 minutes, and can stop it.
 - **You can step in with one worker**: `/swarm tell <name> <message>` and `/swarm stop <name>`.
 - **When the lead's task ends, its workers stop**, also by an interrupt, a limit or an error, and if pure itself is
@@ -117,7 +125,8 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets tw
 
 | Limit | Value |
 |---|---|
-| Busy workers | 4; a start past it is refused, not queued. `swarm.workers` in [the settings](configuration.md) |
+| Busy workers | 4; one more waits for room and starts by itself. `swarm.workers` in [the settings](configuration.md) |
+| Waiting workers | 16; one more that would have to wait is refused |
 | Tokens of all workers in a conversation | None unless you set `swarm.tokens`. Counts input not read from the cache, and output; at the limit, workers stop and no more start. Needs a provider that reports token usage |
 | Failures in a row | After 3, a worker is not started again |
 | Depth | Workers can't start sub-agents or ask you questions |

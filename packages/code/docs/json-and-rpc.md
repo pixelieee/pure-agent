@@ -37,7 +37,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `text` | Live | `delta` | A piece of the model's answer |
 | `model_response` | Durable | `message`, `provider`, `time` | The whole model turn, in the Anthropic Messages format (`model`, `content`, `stop_reason`, `usage`), which provider answered, and when. A `tool_use` block may have a `signature`: what the provider wants back with the call |
 | `partial_response` | Durable | `text` | An interrupt or the time limit cut the model's answer off: its text so far, in place of `model_response`. The model sees it with the next prompt, with a `notice` that says so. The tokens it took are not known: neither the log nor a `usage` has them |
-| `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
+| `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call. For `shell`, `input.description` says in the user's language what the command is for, when the model gave it. These are the model's words, unfiltered, and they may be wrong: shorten them, make characters that can't be seen visible, show them with `input.command` at hand, and where the user is asked, show the command itself |
 | `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. They stop, and say so, after 1,000,000 characters of one call. Its `tool_result` still holds what the model gets |
 | `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?`, `always?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it, or it is an MCP call of a worker; `always`: [what a lasting yes covers](#approvals) |
 | `question_request` | Live | `id`, `questions` | `ask_user` waits for an `answer` (`--rpc` only); `id` is the call's |
@@ -48,7 +48,8 @@ Durable events are part of the conversation log and are saved in the session fil
 | `notice` | Durable | `content`, `source?` | Context the harness added for the model before its next turn |
 | `retry` | Durable | `reason`, `time` | A request failed and is being sent again. In the saved session too, with the time (ms since the epoch); the model never sees it |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
-| `subagent_start` | Live | `path`, `depth`, `role`, `title?` | A [sub-agent](subagents.md) or a swarm's worker started; its events follow with `agent` set to `path`. `role` is the agent it runs as: `general`, `explore` or one of your own. `title` is what the lead calls a worker's task, in a few words |
+| `subagent_queued` | Live | `path`, `depth`, `role`, `title?`, `after` | A swarm's worker waits to start: for the workers named in `after`, or for room when that is empty. Its `subagent_start` follows, or a `subagent_end` with the reason `interrupted` when it will not start |
+| `subagent_start` | Live | `path`, `depth`, `role`, `title?`, `after?` | A [sub-agent](subagents.md) or a swarm's worker started; its events follow with `agent` set to `path`. `role` is the agent it runs as: `general`, `explore` or one of your own. `title` is what the lead calls a worker's task, in a few words; `after`, with a worker's first task, names the workers whose work it builds on |
 | `subagent_end` | Live | `path`, `stopReason`, `usage`, `error` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`, with its `provider`, its `model` and the `time` it ended). `stopReason` `"error"`: its run failed (`error` says why), and `usage` is what it spent before |
 | `failure` | Durable | `message`, `retryable`, `time` | The task failed, in place of `done`; the error line below follows. Kept in the saved session, so a failed task can be told apart from one still running |
 | `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
@@ -338,6 +339,9 @@ same `req`. The events of a task, and its failure, do not.
 - **`aside`.** `{"type":"aside","text":"...","tools":[]}`: the answer to a side question, as [`/btw`](slash-commands.md#btw)
   gives it: from the conversation so far, nothing is kept, and `tools` names the tools it tried, which did not run. Other
   messages are read meanwhile.
+  - With `"stream":true` the words come as the model writes them, in lines `{"type":"aside_text","delta":"..."}` with the `req` of
+    the request, before the `aside` line, which has the whole answer without blanks at its ends: go by that one. After an
+    `error` the words that came are no answer, and the task is not told of them.
   - With `"steer":true` the message is answered at once **and** goes to the running task, as `steer` does, with a
     [notice](what-pure-sends.md#answers-while-a-task-runs) of what was answered. When the task has ended by then, or
     ends before it takes the message, the message starts a new one. Several such messages reach the task in the order in
@@ -360,9 +364,10 @@ same `req`. The events of a task, and its failure, do not.
   {"type":"workers","workers":[{"name":"parser","role":"general","title":"Fix the date parser","state":"done","began":1798340000000,"ended":1798340085000,"tasks":1,"turns":6,"usage":{"inputTokens":5210,"outputTokens":1804,"cacheReadTokens":22016,"cacheWriteTokens":0}}]}
   ```
 
-  `state` is `working`, `done`, `stopped` or `failed`. `began` and `ended` are the times of its last task in ms since 1970
-  (`began` is 0 for a worker that an older version kept); there is no `ended`
-  while it works, but `doing`, the tool that runs, with its command or file as `detail`, and `since`, when that began. While its
+  `state` is `queued`, `working`, `done`, `stopped` or `failed`. One that is `queued` has not begun its
+  task: it waits for those named in `after`, or for room. `after` has the names of those whose work it builds on, in every state; one that was given up and that the lead starts without them has none. `began` and `ended` are the
+  times of its last task in ms since 1970 (`began` is 0 before a worker's first, and for one that an older version kept); there is no `ended`
+  for one that never began, nor while it is `queued` or works, but then `doing`, the tool that runs, with its command or file as `detail`, and `since`, when that began. While its
   model writes there are no `doing` and `detail`. `title` is there when the lead gave one. `open_worker` answers
   `{"type":"worker_opened","name","events":[...]}` with events as `open` has them. Their `id`s are the worker's own, without the
   prefix that they have while it works. For a worker at work they go to what it saved last, and a call that still runs has no
@@ -743,8 +748,8 @@ when several may be picked. The task waits for the answer:
 
 Start with `--checklist` to give the model a tool for the steps of its work, so that the client can show them. The model
 is told to call it when a task changes files or takes more than two commands, along with its other calls; how often it
-does depends on the model. No approval is asked, and there is no event of its
-own: the list is the input of the latest `checklist` call whose `tool_result` has `"isError":false`, always the whole of
+does depends on the model. A `hook` event named `checklist` reminds it: with each message
+that finds no open list, once more when it has made three other calls for that message without one, and once when it has made twelve since its last one. No approval is asked, and there is no event of its own: the list is the input of the latest `checklist` call whose `tool_result` has `"isError":false`, always the whole of
 it. A call that does not fit the tool, such as one with no steps or with more than 20, changes nothing.
 
 ```json

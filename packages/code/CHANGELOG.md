@@ -8,6 +8,16 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `"stream": true` in an `aside` over `--rpc` sends the words of the answer as they come, in `aside_text` lines.
+- The model says what each shell command is for, in your language: `description` in the input of `shell`, for a client of `--rpc` to show
+  as the title of the step. Where you are asked, the command itself is shown as before.
+- With `--checklist` the model is reminded of the list with your message, when it works without one, and when the list has not changed for long.
+- Swarm mode: a worker can build on others (`after`). It waits for them, starts by itself when they have finished, and gets what they said
+  last. A worker past the limit of busy ones waits for room instead of being refused. `--rpc` and `--json` have the event
+  `subagent_queued`, and `workers` the state `queued` with `after`.
+- Swarm mode: a worker knows who else works beside it and on what, and ends with a short message. The lead gets the start
+  and the end of one over 6,000 characters (was the last 32,000), reads the rest with its new tool `report`, also of an earlier task, and learns which files the
+  worker changed also when it finished.
 - `askInPlan` in the declaration of an MCP server names tools that ask you in plan mode instead of being refused, each time. It
   counts in `~/.pure/mcp.json` and `--mcp-config` files; a project's `.mcp.json` can't set it.
 - Memory: pure gives the model the facts and preferences that you write in `~/.pure/memory.md`, and for one project in
@@ -203,6 +213,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- When pure was killed while an MCP tool ran, the saved conversation names the tool, not `tool_call`, for the lost call.
 - Run inside an Electron app, pure keeps that app's `ELECTRON_RUN_AS_NODE` to itself: a command, a hook or an MCP server can
   start another Electron program again.
 - Asked for a swarm while swarm mode is off, the model uses its own sub-agents and says how to turn the mode on, and does not

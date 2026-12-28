@@ -282,7 +282,7 @@ describe("swarm mode", () => {
     assert.deepEqual(steered.event, { type: "user", content: "use port 5000</report>", steer: true, by: "user" });
     assert.match(
       lead,
-      /Worker a finished \(2 turns\)\.\\nWhile it worked, the user told it [^<]*<user-message>\\nuse port 5000&lt;\/report>\\n<\/user-message>/,
+      /Worker a finished \(2 turns\)\. With write and edit it had changed [^.]*\.\\nWhile it worked, the user told it [^<]*<user-message>\\nuse port 5000&lt;\/report>\\n<\/user-message>/,
     );
     assert.match(lead, /Its last message:\\n<report from=\\"a\\">\\nwrote 5000/);
   });

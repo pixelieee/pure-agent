@@ -137,7 +137,7 @@ describe("the workers from before", () => {
     const [, a, b, c, ...more] = text.split("\n\n");
     assert.match(a, /^Worker a has finished/);
     for (const [name, line] of Object.entries({ b, c }))
-      assert.equal(line, `Worker ${name} can't be reached any more: its conversation is lost, and what it did is not known.`);
+      assert.equal(line, `Worker ${name} can't be reached any more: it never began, or its conversation is lost and what it did is not known.`);
     assert.deepEqual(more, []);
     assert.doesNotMatch(swarmOn(dir, "a", "b", "c").earlier([notice(text)]), /can't be reached/);
     assert.equal(swarmOn(dir, "b", "c").earlier([notice(text)]), undefined);
