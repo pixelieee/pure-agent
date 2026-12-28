@@ -42,10 +42,16 @@ export function savedEvents(text: string, onCut?: () => void): LogEvent[] {
   return log;
 }
 
+/** The name under which a call's result is logged: a deferred tool runs through `tool_call`, and has its own. */
+function loggedName({ name, input }: ToolUseBlock): string {
+  const deferred = name === "tool_call" ? (input as { name?: unknown } | null)?.name : undefined;
+  return typeof deferred === "string" ? deferred : name;
+}
+
 /** The events of a saved log to go on with: as savedEvents(), but a call without a result gets one that says so (LOST_RESULT). */
 export function readLog(text: string, onCut?: () => void): LogEvent[] {
   const log = savedEvents(text, onCut);
-  for (const { id, name } of openCalls(log)) log.push({ type: "tool_result", id, name, output: LOST_RESULT, isError: true });
+  for (const call of openCalls(log)) log.push({ type: "tool_result", id: call.id, name: loggedName(call), output: LOST_RESULT, isError: true });
   return log;
 }
 

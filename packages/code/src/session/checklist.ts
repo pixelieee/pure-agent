@@ -1,6 +1,6 @@
 // The checklist tool: the model writes down its steps and ticks them off, and the client shows the list. Listed with
 // --checklist, for a client of --rpc that draws it; the list is the input of the latest call.
-import type { Tool } from "@pure-agent/core";
+import type { Hook, HookInput, HookResult, LogEvent, Tool } from "@pure-agent/core";
 
 export const CHECKLIST = "checklist";
 
@@ -44,3 +44,73 @@ export const checklistTool: Tool<Input> = {
     return left ? `Shown. ${left} of ${steps.length} left.` : "Shown. All done.";
   },
 };
+
+/** So many calls without a list, and the model is asked for one. */
+const NO_LIST = 3;
+/** So many calls since the last list with steps left, and it is asked whether the list still holds. */
+const OLD_LIST = 12;
+
+const stepsOf = (input: unknown): Partial<Input["steps"][number]>[] | undefined => {
+  const steps = (input as Partial<Input> | undefined)?.steps;
+  return Array.isArray(steps) ? steps : undefined;
+};
+
+/** Whether the last list in the conversation that was taken has steps left: the user still sees it, also after an interrupt or a restart. */
+function hasOpenList(log: readonly LogEvent[]): boolean {
+  const refused = new Set<string>(); // the calls after the place where this looks: their ids can come again before it
+  for (let i = log.length - 1; i >= 0; i--) {
+    const e = log[i]!;
+    if (e.type === "tool_result" && e.name === CHECKLIST) e.isError ? refused.add(e.id) : refused.delete(e.id);
+    if (e.type !== "model_response") continue;
+    for (const b of e.message.content) {
+      const steps = b.type === "tool_use" && b.name === CHECKLIST && !refused.has(b.id) ? stepsOf(b.input) : undefined;
+      if (steps) return steps.some((s) => s?.status !== "done");
+    }
+  }
+  return false;
+}
+
+/**
+ * Hooks that remind the model of the list: with each message of the user that finds none open, once more when it works
+ * without one all the same, and once for each list that it lets grow old. Only for an agent that has the tool; its sub-agents don't count. `log`: its conversation.
+ */
+export function checklistReminder(log: () => readonly LogEvent[]): Hook[] {
+  let calls = 0;
+  let list: "none" | "open" | "done" = "none";
+  let reminded = false;
+  const count = ({ call, agent }: HookInput): HookResult => {
+    if (!call || agent.includes("/")) return;
+    if (call.name === CHECKLIST) {
+      const steps = stepsOf(call.input);
+      if (!steps) return;
+      list = steps.every((s) => s?.status === "done") ? "done" : "open";
+      calls = 0;
+      reminded = false;
+      return;
+    }
+    calls++;
+    if (reminded || list === "done" || calls < (list === "none" ? NO_LIST : OLD_LIST)) return;
+    reminded = true;
+    return {
+      context:
+        list === "none"
+          ? `The user sees no steps of this task yet. Unless your answer comes next, call \`${CHECKLIST}\` now, together with your next call, with what is done and what is left.`
+          : `The user's list of steps has not changed for ${calls} calls. If a step has ended or the plan has changed, call \`${CHECKLIST}\` together with your next call.`,
+    };
+  };
+  const again = (): HookResult => {
+    calls = 0;
+    list = hasOpenList(log()) ? "open" : "none";
+    reminded = false;
+    if (list === "none")
+      return {
+        context: `If this takes a change to a file or more than two calls, begin with \`${CHECKLIST}\`, together with your first other call. Its steps, and the \`description\` of each command, are for the user to read: write them in the language of this message.`,
+      };
+  };
+  const name = "checklist";
+  return [
+    { name, event: "PostToolUse", run: count },
+    { name, event: "PostToolUseFailure", run: (i) => (i.call?.name === CHECKLIST ? undefined : count(i)) },
+    { name, event: "UserPromptSubmit", run: again },
+  ];
+}
