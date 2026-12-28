@@ -92,7 +92,7 @@ export interface Executor {
 // ---------------------------------------------------------------------------
 
 /**
- * What a tool may do. "read" tools need no approval and run in parallel;
+ * What a tool may do. "read" tools need no approval, and neighbouring calls of them run in parallel (see Tool.mayChange);
  * "write"/"exec" tools pass the agent's approval gate and run one at a time.
  */
 export type Permission = "read" | "write" | "exec";
@@ -144,7 +144,7 @@ export interface Tool<I = any> extends ToolDefinition {
   spawns?: boolean;
   /**
    * With `permission: "read"`: a call may change something all the same, though nobody has to approve it (a message to
-   * another process, a tool of a server that the user trusts). For who has to know what may have been done.
+   * another process, a tool of a server that the user trusts). Such calls run one at a time, and beforeTools is told of each.
    */
   mayChange?: boolean;
   /** Return the output for the model. Throw ToolError for an expected failure the model should see. */
