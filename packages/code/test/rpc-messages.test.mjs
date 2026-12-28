@@ -155,6 +155,26 @@ describe("--rpc: side questions, pictures and the checklist", () => {
     assert.match(p.stderr(), /--checklist needs --rpc/);
   });
 
+  test("--checklist: the model is reminded of the list only where it has the tool", async () => {
+    /** Whether a model that lists the folder four times is asked for a list. */
+    const asked = async (...more) => {
+      let n = 0;
+      let said = "";
+      api.reply = (body) => {
+        said = JSON.stringify(body.messages);
+        return ++n <= 4 ? { tool: { id: `t${n}`, name: "ls", input: { path: "." } } } : { text: "done" };
+      };
+      const c = await client(["-C", tmp(), "--checklist", ...more]);
+      await c.run("go");
+      const has = c.ready.tools.includes("checklist");
+      await c.close();
+      assert.equal(n, 5);
+      return { has, asked: said.includes("sees no steps of this task yet") };
+    };
+    assert.deepEqual(await asked(), { has: true, asked: true });
+    assert.deepEqual(await asked("--tools", "ls,read"), { has: false, asked: false });
+  });
+
   test("--checklist: a sub-agent does not get the tool (#263)", async () => {
     const bodies = [];
     api.reply = (body) => {

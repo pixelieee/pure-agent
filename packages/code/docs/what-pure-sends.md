@@ -157,6 +157,7 @@ in the session log as a `notice` event (or as the `hook`, `instructions` or `cat
 | `headless` | Start of a one-shot run without a terminal on both ends, or with `--json` | `Nobody is watching this run: no one can answer a question or approve an action. Where you would ask, pick the most reasonable option, say which, and go on.` |
 | `hook` | A hook returned context, or a Stop hook kept the run going | The hook's text, unchanged; over 10,000 characters it ends with `[hook context cut at 10000 characters]` |
 | `hook` | The repeat guard counted identical calls | See [Repeat guard](#repeat-guard) |
+| `hook` | With `--checklist`: your message while no list is open (`If this takes a change to a file or more than two calls, begin with checklist ...`), three calls for it and no list yet, or twelve since a list with steps left | `The user sees no steps of this task yet. Unless your answer comes next, call checklist now, together with your next call, with what is done and what is left.` or `The user's list of steps has not changed for <n> calls. If a step has ended or the plan has changed, call checklist together with your next call.` |
 | `instructions` | An instruction file or a memory file changed, appeared or disappeared since the last task | See below |
 | `skills` | `/skills reload` changed the skills the model may load | See below |
 | `interrupt` | The model's answer was interrupted, by you or a swarm's lead, or the time limit cut it off, after it had said something | `Your answer was interrupted here.` or `The time limit cut your answer off here.` What it had said stands before it |
@@ -469,7 +470,7 @@ once there is one, the answer of the task that got it. Of a text over 4,000 char
 
 ## Repeat guard
 
-When a tool returns the same result for the same input several times in a row (3, 5, 8 and 12 times by
+When a tool returns the same result for the same input (a `shell` call's `description` aside) several times in a row (3, 5, 8 and 12 times by
 default), the model gets a `hook` notice after the result. The 13th repeat stops the task. `"repeatGuard":
 false` in the settings turns it off ([Configuration](configuration.md)).
 

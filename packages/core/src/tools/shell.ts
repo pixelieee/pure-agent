@@ -4,7 +4,7 @@ import { truncate } from "./util.js";
 const STDOUT_MAX = 20_000;
 const STDERR_MAX = 10_000;
 
-export const shell: Tool<{ command: string; timeout_seconds?: number }> = {
+export const shell: Tool<{ description?: string; command: string; timeout_seconds?: number }> = {
   name: "shell",
   description:
     "Run a shell command in the working directory. Returns exit code, stdout and stderr. " +
@@ -15,6 +15,12 @@ export const shell: Tool<{ command: string; timeout_seconds?: number }> = {
   inputSchema: {
     type: "object",
     properties: {
+      // For who watches: nothing goes by it, and where the user is asked, the command itself is shown.
+      description: {
+        type: "string",
+        description:
+          'What the command is for, shown to the user as its title. Write it in the language of the user\'s messages, whatever the project is written in: "Run the tests of the parser", or "运行解析器的测试" to a user who writes Chinese. A few plain words that say what they get from it. No flags, no paths, not the command again. Give it with every command.',
+      },
       command: { type: "string" },
       timeout_seconds: { type: "integer", minimum: 1, maximum: 3600, description: "Default 120." },
     },

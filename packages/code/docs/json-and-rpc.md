@@ -37,7 +37,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `text` | Live | `delta` | A piece of the model's answer |
 | `model_response` | Durable | `message`, `provider`, `time` | The whole model turn, in the Anthropic Messages format (`model`, `content`, `stop_reason`, `usage`), which provider answered, and when. A `tool_use` block may have a `signature`: what the provider wants back with the call |
 | `partial_response` | Durable | `text` | An interrupt or the time limit cut the model's answer off: its text so far, in place of `model_response`. The model sees it with the next prompt, with a `notice` that says so. The tokens it took are not known: neither the log nor a `usage` has them |
-| `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call |
+| `tool_call` | Live | `id`, `name`, `input` | The model asked for a tool call. For `shell`, `input.description` says in the user's language what the command is for, when the model gave it. These are the model's words, unfiltered, and they may be wrong: shorten them, make characters that can't be seen visible, show them with `input.command` at hand, and where the user is asked, show the command itself |
 | `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. They stop, and say so, after 1,000,000 characters of one call. Its `tool_result` still holds what the model gets |
 | `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?`, `always?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it, or it is an MCP call of a worker; `always`: [what a lasting yes covers](#approvals) |
 | `question_request` | Live | `id`, `questions` | `ask_user` waits for an `answer` (`--rpc` only); `id` is the call's |
@@ -739,8 +739,8 @@ when several may be picked. The task waits for the answer:
 
 Start with `--checklist` to give the model a tool for the steps of its work, so that the client can show them. The model
 is told to call it when a task changes files or takes more than two commands, along with its other calls; how often it
-does depends on the model. No approval is asked, and there is no event of its
-own: the list is the input of the latest `checklist` call whose `tool_result` has `"isError":false`, always the whole of
+does depends on the model. A `hook` event named `checklist` reminds it: with each message
+that finds no open list, once more when it has made three other calls for that message without one, and once when it has made twelve since its last one. No approval is asked, and there is no event of its own: the list is the input of the latest `checklist` call whose `tool_result` has `"isError":false`, always the whole of
 it. A call that does not fit the tool, such as one with no steps or with more than 20, changes nothing.
 
 ```json
