@@ -291,7 +291,7 @@ export class ChatProvider implements Provider {
         let entry = open.get(n);
         if (!entry || (tc.id && entry.id && tc.id !== entry.id)) {
           // Calls come one after the other: with the next one, the last one is written.
-          for (const e of calls.slice(-1).flatMap((last) => written(last.call))) ctx.emit(e);
+          for (const e of written(calls.at(-1)?.call)) ctx.emit(e);
           entry = { index: n, id: tc.id, call: { name: "", args: "" } };
           open.set(n, entry);
           calls.push(entry);

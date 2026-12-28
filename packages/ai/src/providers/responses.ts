@@ -167,6 +167,8 @@ export class ResponsesProvider implements Provider {
     }
     const d: Draft = { model: req.model, thinking: "", text: "", calls: [], stop: "end_turn", usage: { input: 0, output: 0, cached: 0 } };
     const calls = new Map<number, Draft["calls"][number]>();
+    /** The call that has just ended; told of when another item begins. */
+    let ended: Draft["calls"][number] | undefined;
     const reasoning: string[] = [];
     // Only response.completed or response.incomplete says the response is over; [DONE] alone does not.
     let finished = false;
@@ -191,6 +193,8 @@ export class ResponsesProvider implements Provider {
           if (req.showThinking) ctx.emit({ type: "thinking", delta: "\n\n" });
           break;
         case "response.output_item.added":
+          for (const w of written(ended)) ctx.emit(w);
+          ended = undefined;
           if (e.item?.type === "message" && d.text) d.text += "\n\n";
           if (e.item?.type === "function_call") calls.set(e.output_index ?? calls.size, { name: e.item.name ?? "", args: "" });
           // The model started reasoning. Its summary may follow, or never come (short reasoning often has none):
@@ -204,7 +208,7 @@ export class ResponsesProvider implements Provider {
           if (e.item?.type === "function_call") {
             const call = { name: e.item.name ?? "", args: e.item.arguments ?? "" };
             calls.set(e.output_index ?? calls.size, call);
-            for (const w of written(call)) ctx.emit(w);
+            ended = call;
           } else if (e.item?.type === "reasoning" && e.item.encrypted_content) reasoning.push(e.item.encrypted_content);
           break;
         case "response.completed":

@@ -46,7 +46,7 @@ export const checklistTool: Tool<Input> = {
 };
 
 /** So many calls without a list, and the model is asked for one. */
-const NO_LIST = 2;
+const NO_LIST = 3;
 /** So many calls since the last list with steps left, and it is asked whether the list still holds. */
 const OLD_LIST = 12;
 

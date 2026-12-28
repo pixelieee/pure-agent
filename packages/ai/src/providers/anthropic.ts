@@ -5,7 +5,7 @@ import { overflowOf, ProviderError } from "./errors.js";
 import { fitEffort, type ContentBlock, type Message, type ModelMessage } from "../types.js";
 import { ANTHROPIC_EFFORTS } from "../models/anthropic.js";
 import { wellFormed } from "../well-formed.js";
-import { isForeign } from "./common.js";
+import { isForeign, written } from "./common.js";
 import { HEADER_MARK, headerSecrets, inTurn, keyRemover, redactValue, type Clean } from "./redact.js";
 import { type AddressRemover, addressRemover } from "./redact-address.js";
 
@@ -97,16 +97,22 @@ export class AnthropicProvider implements Provider {
 
   async sample(req: ModelRequest, { signal, emit }: SampleContext): Promise<ModelMessage> {
     let started = false;
+    /** The call that is being written, and the one that has ended: told of when another block begins. */
+    let open: { name: string; args: string } | undefined;
+    let ended: typeof open;
     let stream: ReturnType<Anthropic["beta"]["messages"]["stream"]> | undefined;
     try {
       stream = this.client.beta.messages.stream(wellFormed(this.body(req)), { signal });
       for await (const ev of stream) {
         started = true;
-        if (ev.type === "content_block_stop") {
-          const block = stream.currentMessage?.content[ev.index];
-          if (block?.type === "tool_use") emit({ type: "call_written", name: block.name, input: structuredClone(block.input) });
+        if (ev.type === "content_block_start") {
+          for (const e of written(ended)) emit(e);
+          ended = undefined;
+          open = ev.content_block.type === "tool_use" ? { name: ev.content_block.name, args: "" } : undefined;
         }
+        if (ev.type === "content_block_stop") ended = open;
         if (ev.type !== "content_block_delta") continue;
+        if (ev.delta.type === "input_json_delta" && open) open.args += ev.delta.partial_json;
         if (ev.delta.type === "text_delta") emit({ type: "text", delta: ev.delta.text });
         else if (ev.delta.type === "thinking_delta" && ev.delta.thinking) emit({ type: "thinking", delta: ev.delta.thinking });
       }

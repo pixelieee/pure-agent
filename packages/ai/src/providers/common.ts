@@ -113,10 +113,14 @@ export function brokenArguments(input: unknown): string | undefined {
   }
 }
 
-/** The event for a call that is written whole; none when its arguments are not. */
-export function written(call: { name: string; args: string }): ModelEvent[] {
+/**
+ * The event for a call after which the reply goes on. None when its arguments are no whole JSON, or are not there: a host may
+ * begin several calls before it sends the arguments of the first.
+ */
+export function written(call: { name: string; args: string } | undefined): ModelEvent[] {
+  if (!call?.name || !call.args.trim()) return [];
   const input = parseArgs(call.args);
-  return call.name && brokenArguments(input) === undefined ? [{ type: "call_written", name: call.name, input }] : [];
+  return brokenArguments(input) === undefined ? [{ type: "call_written", name: call.name, input }] : [];
 }
 
 /** One finished model turn, in the terms every protocol has. */

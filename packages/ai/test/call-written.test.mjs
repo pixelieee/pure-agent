@@ -38,11 +38,18 @@ describe("a call that is written", () => {
     assert.deepEqual(await sample(chat, sse), { events: [], calls: ["list", "write"] });
   });
 
-  test("responses: when its item is done, before what follows", async () => {
+  test("chat: calls that begin before their arguments come are not told of as empty", async () => {
+    const sse = [begins(0, "list"), begins(1, "write"), goesOn(0, LIST), goesOn(1, '{"path":"a"}'), ...end];
+    assert.deepEqual(await sample(chat, sse), { events: [], calls: ["list", "write"] });
+  });
+
+  test("responses: when its item is done and another begins; done twice is told once", async () => {
     const responses = (url) => new ResponsesProvider({ name: "openai", baseURL: url, apiKey: "k", maxRetries: 0 });
     const { events, calls } = await sample(responses, [
       { type: "response.output_item.added", output_index: 0, item: { type: "function_call", name: "list" } },
       { type: "response.output_item.done", output_index: 0, item: { type: "function_call", name: "list", arguments: LIST } },
+      { type: "response.output_item.done", output_index: 0, item: { type: "function_call", name: "list", arguments: LIST } },
+      { type: "response.output_item.added", output_index: 1, item: { type: "message" } },
       { type: "response.output_text.delta", output_index: 1, delta: "more" },
       { type: "response.completed", response: { id: "r", model: "m", usage: { input_tokens: 5, output_tokens: 2 } } },
     ]);
@@ -50,7 +57,7 @@ describe("a call that is written", () => {
     assert.deepEqual(calls, ["list"]);
   });
 
-  test("anthropic: when its block ends, before what follows", async () => {
+  test("anthropic: when its block has ended and another begins; not the last one, which may be cut", async () => {
     const anthropic = (url) =>
       new AnthropicProvider({ client: new Anthropic({ apiKey: "k", baseURL: url.replace(/\/v1$/, ""), maxRetries: 0 }), compat: true });
     const { events, calls } = await sample(anthropic, [
@@ -72,10 +79,13 @@ describe("a call that is written", () => {
       { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
       { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "more" } },
       { type: "content_block_stop", index: 1 },
-      { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 9 } },
+      { type: "content_block_start", index: 2, content_block: { type: "tool_use", id: "t2", name: "write", input: {} } },
+      { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: '{"path":"a","content":"hal' } },
+      { type: "content_block_stop", index: 2 },
+      { type: "message_delta", delta: { stop_reason: "max_tokens" }, usage: { output_tokens: 9 } },
       { type: "message_stop" },
     ]);
     assert.deepEqual(events, [written, { type: "text", delta: "more" }]);
-    assert.deepEqual(calls, ["list"]);
+    assert.deepEqual(calls, ["list", "write"]);
   });
 });
