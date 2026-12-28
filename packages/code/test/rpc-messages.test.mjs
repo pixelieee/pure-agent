@@ -52,6 +52,31 @@ describe("--rpc: side questions, pictures and the checklist", () => {
     }
   });
 
+  test("aside with stream: the words come before the whole answer, which is the same without it", async () => {
+    api.reply = (body) =>
+      JSON.stringify(body.messages.at(-1)).includes("main task continues")
+        ? { text: "On it." }
+        : toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } })(body);
+    const c = await client(["-C", tmp()]);
+    c.send({ type: "prompt", content: "go" });
+    await c.event("approval_request");
+    const lines = async (more) => {
+      c.send({ type: "aside", content: "and x?", req: "a", ...more });
+      const from = c.seen.length;
+      await c.until((l) => l.req === "a" && l.type !== "aside_text");
+      return c.seen.slice(from).filter((l) => l.req === "a");
+    };
+    const whole = { type: "aside", text: "On it.", tools: [], req: "a" };
+    const word = { type: "aside_text", delta: "On it.", req: "a" };
+    assert.deepEqual(await lines({}), [whole]);
+    assert.deepEqual(await lines({ stream: true }), [word, whole]);
+    assert.deepEqual(await lines({ stream: true, steer: true }), [word, { ...whole, steered: true }]);
+    assert.equal((await lines({ stream: 1 }))[0].message, '"stream" is true or false');
+    c.send({ type: "approve", id: "t1", allow: false });
+    await c.event("done");
+    await c.close();
+  });
+
   test("pictures go to the model before the text, and bad ones are refused", async () => {
     const bodies = [];
     api.reply = (body) => {

@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `"stream": true` in an `aside` over `--rpc` sends the words of the answer as they come, in `aside_text` lines.
 - The model says what each shell command is for, in your language: `description` in the input of `shell`, for a client of `--rpc` to show
   as the title of the step. Where you are asked, the command itself is shown as before.
 - With `--checklist` the model is reminded of the list with your message, when it works without one, and when the list has not changed for long.
@@ -204,6 +205,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- When pure was killed while an MCP tool ran, the saved conversation names the tool, not `tool_call`, for the lost call.
 - Run inside an Electron app, pure keeps that app's `ELECTRON_RUN_AS_NODE` to itself: a command, a hook or an MCP server can
   start another Electron program again.
 - Asked for a swarm while swarm mode is off, the model uses its own sub-agents and says how to turn the mode on, and does not

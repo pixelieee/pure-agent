@@ -30,7 +30,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - `beforeTools`, an option of `stream()` and `run()`: awaited each time tools are about to run, with the calls approved and in
   the log, so that an app can save it before anything is changed: once for tools that run together, and for each one of those
   that run in turn.
-- A `Tool` with `permission: "read"` may have `mayChange`: a call may change something, though nobody has to approve it.
+- A `Tool` with `permission: "read"` may have `mayChange`: a call may change something, though nobody has to approve it. Such
+  calls run one at a time.
 - `AgentOptions.cacheKey`, put on every request: by default a random key per agent, kept by `fork()`,
   `continueWith()` and sub-agents, which share the conversation's prefix.
 - `usageOf`, `spentBy`, `addUsage` and `emptyUsage`: the tokens of a response or an event, and their sum.
@@ -39,6 +40,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
+- Neighbouring calls of `read` tools, sub-agents included, run in parallel also when another call of the same turn is a `write` or
+  `exec`. Before, one such call made all of them run in turn.
 - On Windows the string command of a `commandHook()` runs in the bash that `findShell()` finds, as shell commands do, and in
   PowerShell only where there is none or with `shell: "powershell"`. `sh` and `bash` are that bash too. In bash a path with
   backslashes needs quotes or `/`, `$env:NAME` is `$NAME`, `cmd /c` is `cmd //c`, and there is no `$input`: without `shell`, a
