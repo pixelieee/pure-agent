@@ -1,12 +1,12 @@
 import { API_NAMES, apiOf, endpointLabel } from "@pure-agent/ai";
 import { baseURL } from "../config/endpoint.js";
 import { tokens } from "../config/providers.js";
+import { plural } from "../common/plural.js";
 import { c, safe } from "../common/terminal-text.js";
 import { approvals, COMPAT_NOTE, row } from "./shared.js";
 import type { SlashCommand } from "./types.js";
 
 const count = (n: number): string => (n < 1000 ? String(n) : tokens(n));
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export const status: SlashCommand = {
   name: "status",

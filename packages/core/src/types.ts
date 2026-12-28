@@ -291,8 +291,16 @@ export type LiveEvent =
    * three in a row came within three model turns of each other (`refill`; for the rest of the run).
    */
   | { type: "compaction_paused"; reason: "breaker" | "refill" }
-  /** A sub-agent started (asTool()); its own events follow under `path`. `role`: what kind of agent it is, the tool's name. */
-  | { type: "subagent_start"; path: string; depth: number; role: string; title?: string }
+  /**
+   * A sub-agent started (asTool()); its own events follow under `path`. `role`: what kind of agent it is, the tool's name.
+   * `after`: the agents of a swarm whose work it builds on.
+   */
+  | { type: "subagent_start"; path: string; depth: number; role: string; title?: string; after?: string[] }
+  /**
+   * An agent of a swarm waits to start: for those named in `after`, which have to be done first, or for room. Its
+   * `subagent_start` follows, or a `subagent_end` when it will not start.
+   */
+  | { type: "subagent_queued"; path: string; depth: number; role: string; title?: string; after: string[] }
   /**
    * A sub-agent ended; its usage is also in the caller's result. "error": its run failed (a provider error), with
    * the message in `error` and the usage of what it did before.

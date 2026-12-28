@@ -8,7 +8,7 @@ import { BTW_PROMPT, repliedNote, REPLY_PROMPT } from "../dist/session/side-ques
 import { NAME_PROMPT } from "../dist/session/naming.js";
 import { HEADLESS_NOTICE } from "../dist/session/ask-user.js";
 import { REVIEW_PROMPT } from "../dist/session/review.js";
-import { SWARM_NOTICE, SWARM_OFF } from "../dist/session/swarm.js";
+import { SWARM_NOTICE, SWARM_OFF } from "../dist/session/swarm-words.js";
 
 const doc = fs.readFileSync(new URL("../docs/what-pure-sends.md", import.meta.url), "utf8");
 const quoted = (text, what) => assert.ok(doc.includes(text), `the page quotes ${what} as it is in the code`);

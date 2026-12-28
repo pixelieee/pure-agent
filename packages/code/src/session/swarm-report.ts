@@ -15,10 +15,10 @@ const MAX_NAME = 200;
 /** Characters of a failed worker's error that reach the lead. */
 const MAX_ERROR = 2_000;
 
-const cut = (s: string) => (s.length <= MAX_REPORT ? s : `[cut: the last ${MAX_REPORT} of ${s.length} characters]\n${s.slice(-MAX_REPORT)}`);
+const cut = (s: string, max = MAX_REPORT) => (s.length <= max ? s : `[cut: the last ${max} of ${s.length} characters]\n${s.slice(-max)}`);
 
 /** What the user wrote to a worker. Its tag is not a report's: a worker may be named "user". */
-const fromUser = (told: readonly string[]): string => `<user-message>\n${quoted(cut(told.join("\n\n")))}\n</user-message>`;
+export const fromUser = (told: readonly string[]): string => `<user-message>\n${quoted(cut(told.join("\n\n")))}\n</user-message>`;
 
 /** Whose messages a worker left unread, in the words for the lead. */
 function lastOf(unread: readonly WorkerMessage[]): string {
@@ -75,8 +75,16 @@ function listed(all: readonly string[]): string {
 /** How a task ended that failed. */
 export const failedWith = (error: string): string => `failed: ${quotedString(error.trim(), MAX_ERROR)}`;
 
-/** A worker's last message as the lead gets it. */
-export const lastMessage = (name: string, text: string): string => `Its last message:\n<report from="${name}">\n${quoted(cut(text))}\n</report>`;
+/** How a worker's task ended, for the lead. `stopped`: who or what stopped it. */
+export function howEnded({ stop, error }: Pick<WorkerEnd, "stop" | "error">, stopped?: "budget" | "user" | "lead"): string {
+  if (stopped) return { budget: "was stopped: the swarm's token budget is used up", user: "was stopped by the user", lead: "was stopped" }[stopped];
+  if (stop === "error") return failedWith(error ?? "");
+  return stop === "end_turn" ? "finished" : `stopped before it finished (${stop})`;
+}
+
+/** A worker's last message as the lead gets it, or another worker: then of at most `max` characters. */
+export const lastMessage = (name: string, text: string, max?: number): string =>
+  `Its last message:\n<report from="${name}">\n${quoted(cut(text, max))}\n</report>`;
 
 /**
  * The notice for the lead. `head` says how the task ended; `told` is what the user wrote to the worker, but not what it

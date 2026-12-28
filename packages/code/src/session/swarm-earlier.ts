@@ -1,6 +1,7 @@
 // What the lead is told of the workers that a conversation had before, when it goes on with a swarm: how far each came,
 // as its own saved conversation says, and the last message of those whose report never reached the lead.
 import type { LogEvent } from "@pure-agent/core";
+import type { Work } from "./swarm-queue.js";
 import { ChangedFiles, failedWith, lastMessage, workerReport } from "./swarm-report.js";
 import { replay } from "./store.js";
 
@@ -46,6 +47,15 @@ export function finished(log: readonly LogEvent[], tasks: number): boolean {
   return past.length >= tasks && past.at(-1)?.done?.stopReason === "end_turn";
 }
 
+/** What a worker's last task came to, by its log; undefined when that can't be read or has none. */
+export function lastTaskOf(read: () => readonly LogEvent[], cwd?: string): Work | undefined {
+  try {
+    return tasksOf(read(), cwd).at(-1);
+  } catch {
+    return undefined;
+  }
+}
+
 /** The workers that a conversation has from before. */
 export interface PastWorkers {
   /** Those whose start is in the lead's log, in that order. */
@@ -64,7 +74,7 @@ export function startedWorkers(lead: readonly LogEvent[]): string[] {
         if (b.type !== "tool_use" || b.name !== "agent") continue;
         // Without a swarm, the tool of that name has the field `agent`, and starts no worker.
         const input = b.input as { name?: unknown; agent?: unknown } | null;
-        if (typeof input?.name === "string" && input.agent === undefined) calls.set(b.id, input.name);
+        if (typeof input?.name === "string" && input.agent === undefined) calls.set(b.id, input.name.toLowerCase());
         else calls.delete(b.id);
       }
     else if (e.type === "tool_result") {
@@ -141,7 +151,7 @@ export function earlierWorkers(
   cwd?: string,
 ): string | undefined {
   const gone = lost
-    .map((name) => `Worker ${name} can't be reached any more: its conversation is lost, and what it did is not known.`)
+    .map((name) => `Worker ${name} can't be reached any more: it never began, or its conversation is lost and what it did is not known.`)
     .filter((text) => !count(lead, text));
   if (!workers.length && !gone.length) return undefined;
   return [

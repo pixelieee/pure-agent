@@ -43,10 +43,11 @@ export const swarm: SlashCommand = {
     if (step) {
       try {
         if (step.do === "tell") {
+          const waits = session.swarm!.list().some((w) => w.name === step.name && w.state === "queued");
           session.swarm!.tell(step.name, step.message);
-          return out.note(`${step.name} reads it at its next step`);
+          return out.note(waits ? `${step.name} gets it when it starts` : `${step.name} reads it at its next step`);
         }
-        const idle = session.swarm!.list().some((w) => w.name === step.name && w.state !== "working");
+        const idle = session.swarm!.list().some((w) => w.name === step.name && w.state !== "working" && w.state !== "queued");
         await session.swarm!.stopWorker(step.name, true);
         return out.note(idle ? `${step.name} was not working` : `${step.name} is stopped`);
       } catch (err) {

@@ -21,7 +21,7 @@ import {
 } from "../config/settings.js";
 import { REPEAT_GUARD_DEFAULTS } from "../session/repeat-guard.js";
 import { startEffort, startGuard, startModel } from "../session/start.js";
-import { SWARM_DEFAULTS } from "../session/swarm.js";
+import { SWARM_DEFAULTS } from "../session/swarm-options.js";
 import { anthropicReady, type ModeContext } from "./context.js";
 import type { RpcMessage, RpcRequest } from "./rpc-message.js";
 

@@ -8,12 +8,12 @@ const text = (description: string) => ({ type: "string" as const, description })
 
 /** The tools for a swarm whose workers can have the roles that `offered` gives, the default first. Asked at each request. */
 export function swarmTools(swarm: Swarm, offered: () => readonly AgentDef[]): Tool[] {
-  const agent: Tool<{ name: string; task: string; role?: string; title?: string }> = {
+  const agent: Tool<{ name: string; task: string; role?: string; title?: string; after?: string[] }> = {
     name: "agent",
     get description() {
       return [
         "Start a worker on a self-contained task. It runs beside you in its own process and starts with an empty context: put everything it needs in the task. This returns at once; the worker's final message reaches you later as a notice.",
-        "Start several in one message to have them work at the same time. When you have nothing else to do, end your turn: the next report wakes you. Never poll or sleep. Workers can't start their own, and share your directory: workers that edit at the same time need different files.",
+        "Start several in one message to have them work at the same time. One that builds on the work of others names them in `after`: it waits, starts by itself when they are done, and has their last messages before its task. Past the limit of workers at once, one waits for room. When you have nothing else to do, end your turn: the next report wakes you. Never poll or sleep. Workers can't start their own, and share your directory: workers that edit at the same time need different files.",
         "Roles:",
         ...offered().map((r) => `- ${r.name}: ${ROLE_TEXT[r.name] ?? r.description}`),
       ].join("\n");
@@ -29,12 +29,18 @@ export function swarmTools(swarm: Swarm, offered: () => readonly AgentDef[]): To
           name: text("A short name for the worker, such as parser or test-fixes: lowercase letters, digits, - and _"),
           title: text("What it does in a few words, for the user and in their language, such as Fix the date parser"),
           task: text("The complete task, with all the context it needs"),
+          after: {
+            type: "array" as const,
+            items: { type: "string" as const },
+            description: "The names of workers, started before or in the same message above this call, that have to be done first",
+          },
           role: { type: "string" as const, enum: roles.map((r) => r.name), description: `Default: ${roles[0]!.name}` },
         },
         required: ["name", "task"],
       };
     },
-    run: async ({ name, task, role, title }, ctx) => swarm.start(name, task, role, ctx, title),
+    // Calls of one message run in their order up to the first wait, and start() has none: one can name another above it.
+    run: async ({ name, task, role, title, after }, ctx) => swarm.start(name, task, role, ctx, title, after),
   };
   const send: Tool<{ to: string; message: string }> = {
     name: "send",
