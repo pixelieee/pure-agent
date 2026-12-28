@@ -202,6 +202,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- When pure was killed while an MCP tool ran, the saved conversation names the tool, not `tool_call`, for the lost call.
 - Run inside an Electron app, pure keeps that app's `ELECTRON_RUN_AS_NODE` to itself: a command, a hook or an MCP server can
   start another Electron program again.
 - Asked for a swarm while swarm mode is off, the model uses its own sub-agents and says how to turn the mode on, and does not
