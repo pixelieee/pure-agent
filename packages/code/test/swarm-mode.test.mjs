@@ -93,6 +93,7 @@ describe("SwarmMode", () => {
     assert.equal(mode.notice([notice(SWARM_NOTICE)]), SWARM_OFF);
     mode.leave();
     assert.equal(mode.notice([notice(SWARM_NOTICE), notice(SWARM_OFF)]), undefined);
+    assert.equal(mode.notice([notice(SWARM_NOTICE), notice("Swarm mode is off now. In the words of an earlier version.")]), undefined);
   });
 
   test("a conversation that goes on as a new session has its workers there, also one that is at work", async (t) => {

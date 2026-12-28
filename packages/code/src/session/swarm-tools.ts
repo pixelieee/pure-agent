@@ -1,4 +1,4 @@
-// The lead's tools in swarm mode: `agent` starts a worker, `send` writes to one, `stop` ends its task. They take the
+// The lead's tools in swarm mode: `agent` starts a worker, `send` writes to one, `stop` ends its task, `report` reads all of its last message. They take the
 // place of the in-process `agent` tool (agents.ts) while the swarm is on.
 import type { Tool } from "@pure-agent/core";
 import type { AgentDef } from "./agents.js";
@@ -27,7 +27,7 @@ export function swarmTools(swarm: Swarm, offered: () => readonly AgentDef[]): To
         type: "object" as const,
         properties: {
           name: text("A short name for the worker, such as parser or test-fixes: lowercase letters, digits, - and _"),
-          title: text("What it does in a few words, for the user and in their language, such as Fix the date parser"),
+          title: text("What it does in a few words, for the user and in their language, such as Fix the date parser. Always give one"),
           task: text("The complete task, with all the context it needs"),
           after: {
             type: "array" as const,
@@ -63,7 +63,24 @@ export function swarmTools(swarm: Swarm, offered: () => readonly AgentDef[]): To
     inputSchema: { type: "object", properties: { to: text("The worker's name") }, required: ["to"] },
     run: async ({ to }) => swarm.stopWorker(to),
   };
-  return [agent, send, stop] as Tool[];
+  const report: Tool<{ name: string; task?: number; offset?: number }> = {
+    name: "report",
+    description: "Read all of a worker's last message in a task, when its notice says that characters were left out and you need them.",
+    permission: "read",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: text("The worker's name"),
+        task: { type: "integer", description: "The number of the task, as the notice has it. Default: the last one that ended" },
+        // Not `from`: a notice has the worker's name under that word, and a model gave it here.
+        offset: { type: "integer", description: "The character to begin at, for a very long one. Default: 0" },
+      },
+      required: ["name"],
+    },
+    run: async ({ name, task, offset }) =>
+      swarm.report(name, Math.max(0, Math.floor(Number(offset) || 0)), task === undefined ? undefined : Math.floor(Number(task) || 0)),
+  };
+  return [agent, send, stop, report] as Tool[];
 }
 
 /** The built-in agents' descriptions say how many run at once in-process; as workers that is different. */

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import type { LogEvent, Tool } from "@pure-agent/core";
 import type { Swarm } from "./swarm.js";
-import { SWARM_NOTICE, SWARM_OFF, SWARM_ON } from "./swarm-words.js";
+import { SWARM_NOTICE, SWARM_OFF, SWARM_OFF_BEGINS, SWARM_ON } from "./swarm-words.js";
 import { type PastWorkers, startedWorkers } from "./swarm-earlier.js";
 import { notCopied, WORKER_NAME, WorkerFiles } from "./swarm-files.js";
 
@@ -118,6 +118,7 @@ export class SwarmMode {
 /** Whether the model of a saved conversation still believes in a swarm: it had one, and nothing has said it is off. */
 function had(log: readonly LogEvent[]): boolean {
   let on = false;
-  for (const e of log) if (e.type === "notice" && e.source === "swarm") on = e.content.startsWith(SWARM_ON) || (on && e.content !== SWARM_OFF);
+  for (const e of log)
+    if (e.type === "notice" && e.source === "swarm") on = e.content.startsWith(SWARM_ON) || (on && !e.content.startsWith(SWARM_OFF_BEGINS));
   return on;
 }
