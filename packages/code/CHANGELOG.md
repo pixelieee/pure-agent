@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `--rpc` and `--json` have the event `call_writing`: the pieces of a tool call while the model writes it, so that a long file or page is
+  seen as it grows and not only when it is whole.
 - `--rpc` and `--json` have the event `call_written`: a tool call that the model has written, told of when the next call of the
   same reply begins, with the Anthropic and Responses formats also when text or another item follows. A list of steps can be shown before the long file that is written after it.
 - `"stream": true` in an `aside` over `--rpc` sends the words of the answer as they come, in `aside_text` lines.

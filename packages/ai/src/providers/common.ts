@@ -113,15 +113,42 @@ export function brokenArguments(input: unknown): string | undefined {
   }
 }
 
+/** A call while it comes in. */
+export interface ComingCall {
+  /** Its number within the reply, from 0, in the order in which the calls begin: the same in each format. */
+  index: number;
+  name: string;
+  args: string;
+  state?: string;
+  /** The end of `args` that was not told of yet. By itself: to cut it from `args` costs the whole length for each piece. */
+  untold: string;
+}
+
+export const comingCall = (index: number, name = ""): ComingCall => ({ index, name, args: "", untold: "" });
+
 /**
  * The event for a call after which the reply goes on: asked for when the next call begins, or another item where a format
  * has them. None when its arguments are no whole JSON, or are not there: a host may begin several calls before it sends the
  * arguments of the first.
  */
-export function written(call: { name: string; args: string } | undefined): ModelEvent[] {
+export function written(call: ComingCall | undefined): ModelEvent[] {
   if (!call?.name || !call.args.trim()) return [];
   const input = parseArgs(call.args);
-  return brokenArguments(input) === undefined ? [{ type: "call_written", name: call.name, input }] : [];
+  return brokenArguments(input) === undefined ? [{ type: "call_written", index: call.index, name: call.name, input }] : [];
+}
+
+/**
+ * Adds a piece to a call's arguments and gives the event for it. None before the call's name is there; the first one then has
+ * all that came until then.
+ */
+export function writing(call: ComingCall, piece: string | null | undefined): ModelEvent[] {
+  // Some hosts send null for none.
+  call.args += piece ?? "";
+  call.untold += piece ?? "";
+  const delta = call.untold;
+  if (!call.name || !delta) return [];
+  call.untold = "";
+  return [{ type: "call_writing", index: call.index, name: call.name, delta }];
 }
 
 /** One finished model turn, in the terms every protocol has. */

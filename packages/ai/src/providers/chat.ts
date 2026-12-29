@@ -5,7 +5,19 @@ import type { ModelInfo, ModelRequest, Provider, Recording, SampleContext } from
 import type { ImageBlock, ModelMessage } from "../types.js";
 import { familyOf } from "../models/index.js";
 import { wellFormed } from "../well-formed.js";
-import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, turnStart, written, type Draft } from "./common.js";
+import {
+  comingCall,
+  imageLead,
+  ownState,
+  resultImages,
+  resultTextWithImages,
+  toMessage,
+  turnStart,
+  writing,
+  written,
+  type ComingCall,
+  type Draft,
+} from "./common.js";
 import { isContextOverflow, ProviderError } from "./errors.js";
 import { events, hostOf, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
 import { modelList } from "./model-list.js";
@@ -259,7 +271,7 @@ export class ChatProvider implements Provider {
     const res = await this.ask(req, ctx);
     const d: Draft = { model: req.model, thinking: "", text: "", calls: [], stop: "end_turn", usage: { input: 0, output: 0, cached: 0 } };
     // Calls by index, and by id within an index: some hosts start every call at index 0, each with its own id.
-    const calls: { index: number; id?: string; call: Draft["calls"][number] }[] = [];
+    const calls: { index: number; id?: string; call: ComingCall }[] = [];
     const open = new Map<number, (typeof calls)[number]>();
     // Hosts end differently: some never send [DONE], some send it without a finish_reason. Either one will do.
     let finished = false;
@@ -292,13 +304,13 @@ export class ChatProvider implements Provider {
         if (!entry || (tc.id && entry.id && tc.id !== entry.id)) {
           // Calls come one after the other: with the next one, the last one is written.
           for (const e of written(calls.at(-1)?.call)) ctx.emit(e);
-          entry = { index: n, id: tc.id, call: { name: "", args: "" } };
+          entry = { index: n, id: tc.id, call: comingCall(calls.length) };
           open.set(n, entry);
           calls.push(entry);
         } else entry.id ??= tc.id;
         const call = entry.call;
         if (tc.function?.name) call.name += tc.function.name;
-        if (tc.function?.arguments) call.args += tc.function.arguments;
+        for (const e of writing(call, tc.function?.arguments)) ctx.emit(e);
         call.state ??= extraState(tc.extra_content, this.host);
       }
       if (choice?.finish_reason) finished = true;

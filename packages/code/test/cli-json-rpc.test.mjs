@@ -41,12 +41,19 @@ describe("cli: --json and --rpc", () => {
     const events = run.output.map((line) => line.event ?? line);
     const at = (type) => events.findIndex((e) => e.type === type);
     assert.deepEqual(
-      events.filter((e) => e.type === "call_written").map(({ name, input }) => ({ name, input })),
-      [{ name: "read", input: tools[0].input }],
+      events.filter((e) => e.type === "call_written").map(({ index, name, input }) => ({ index, name, input })),
+      [{ index: 0, name: "read", input: tools[0].input }],
     );
+    const pieces = ["", ""];
+    for (const e of events) if (e.type === "call_writing") pieces[e.index] += e.delta;
+    assert.deepEqual(
+      pieces.map((p) => JSON.parse(p)),
+      tools.map((tool) => tool.input),
+    );
+    assert.ok(at("call_writing") < at("call_written"));
     assert.ok(at("call_written") < at("model_response"));
     const store = new SessionStore(process.env.PURE_HOME, cwd);
-    assert.ok(!fs.readFileSync(store.file(store.list()[0].id), "utf8").includes("call_written"));
+    assert.doesNotMatch(fs.readFileSync(store.file(store.list()[0].id), "utf8"), /call_writ/);
   });
 
   test('--rpc: only allow:true approves; the string "false" denies', async () => {
