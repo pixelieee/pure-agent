@@ -76,7 +76,7 @@ export function speechReminder(log: () => readonly LogEvent[], on: () => boolean
         if (!on()) return;
         return {
           context:
-            "If this takes calls, answer first, before any call: a sentence or two to the user as text, saying what you understood and what you do first. Then make your calls in the same response. This holds whatever earlier responses in this conversation did: the user reads your text, not your thinking or your calls.",
+            "If this takes calls, answer first, before any call: a sentence or two to the user as text, saying what you understood and what you do first. Then make your calls in the same response. This holds whatever earlier responses in this conversation did: the user reads your text, not your thinking or your calls. Say in a sentence, too, what you found or decided whenever it changes what comes next, and before anything that takes long to write.",
         };
       },
     },
