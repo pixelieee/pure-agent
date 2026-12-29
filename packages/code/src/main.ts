@@ -412,12 +412,15 @@ const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: c
 const narrate = { on: config.narrate ?? !!opt.checklist };
 const reminder = periphery
   ? [
-      ...speechReminder(
+      // What a swarm's worker says is for its lead.
+      ...(opt.worker ? [] : [speechReminder]),
+      ...(opt.checklist ? [checklistReminder] : []),
+    ].flatMap((of) =>
+      of(
         () => session.agent.log,
         () => narrate.on,
       ),
-      ...(opt.checklist ? checklistReminder(() => session.agent.log) : []),
-    ]
+    )
   : [];
 /** What the sub-agents read, for the remember tool. */
 const followed = followSubAgents(projectDir);
