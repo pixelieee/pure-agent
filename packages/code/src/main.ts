@@ -409,7 +409,16 @@ const guard = check(() => startGuard(config));
 // Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
 const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome(), off: () => bypass.on })];
 /** A client that shows the list of steps is to have one, from an agent that has the tool for it, and words beside it. */
-const reminder = opt.checklist && periphery ? [speechReminder, checklistReminder].flatMap((of) => of(() => session.agent.log)) : [];
+const narrate = { on: config.narrate ?? !!opt.checklist };
+const reminder = periphery
+  ? [
+      ...speechReminder(
+        () => session.agent.log,
+        () => narrate.on,
+      ),
+      ...(opt.checklist ? checklistReminder(() => session.agent.log) : []),
+    ]
+  : [];
 /** What the sub-agents read, for the remember tool. */
 const followed = followSubAgents(projectDir);
 /** The configured hooks that the agent has, to tell when they have changed, and their definitions. */
@@ -512,6 +521,7 @@ const ctx: ModeContext = (context = {
   session,
   allowed,
   bypass,
+  narrate,
   approvals: new Approvals(
     (answer) => context?.current?.send(answer),
     bash,

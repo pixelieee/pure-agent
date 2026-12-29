@@ -41,6 +41,7 @@ const NAMES = [
   "swarm.workers",
   "swarm.tokens",
   "memory",
+  "narrate",
 ] as const;
 type Name = (typeof NAMES)[number];
 
@@ -161,6 +162,7 @@ function settingsOf(ctx: ModeContext) {
     "swarm.workers": row("swarm.workers", config.swarm?.workers ?? SWARM_DEFAULTS.workers),
     "swarm.tokens": row("swarm.tokens", config.swarm?.tokens),
     memory: row("memory", config.memory ?? true),
+    narrate: row("narrate", config.narrate ?? !!ctx.opt.checklist),
   };
   return { type: "settings", file: userConfigFile(home), projectFile: projectConfigFile(cwd), settings, problems };
 }

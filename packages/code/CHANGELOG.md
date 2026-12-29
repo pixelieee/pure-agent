@@ -16,6 +16,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - The model says what each shell command is for, in your language: `description` in the input of `shell`, for a client of `--rpc` to show
   as the title of the step. Where you are asked, the command itself is shown as before.
 - With `--checklist` the model is reminded of the list with your message, when it works without one, and when the list has not changed for long.
+- `/narrate on` and `/narrate off`, and the setting `narrate`: whether the model is reminded to say what it does while it works. Off in a
+  terminal, on for a client that uses `--checklist`.
 - With `--checklist` the model is reminded to talk with you: before its first call, also in a long conversation, and when it has worked for a
   while without a word.
 - Swarm mode: a worker can build on others (`after`). It waits for them, starts by itself when they have finished, and gets what they said

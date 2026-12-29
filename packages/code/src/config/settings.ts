@@ -55,6 +55,8 @@ export interface PureConfig {
   agents?: Record<string, { model?: string; effort?: string }>;
   /** Memory (config/memory.ts): false gives the model none, "ask" lets it save nothing by itself. User file only. */
   memory?: boolean | "ask";
+  /** Whether the model is reminded to talk with the user while it works (/narrate). By default for a client that shows the list of steps. */
+  narrate?: boolean;
   /** Compaction: `auto` (default true) compacts before a request past the window less `reserveTokens`. */
   compaction?: { auto?: boolean; reserveTokens?: number };
   /** No setting: what reading the files found out. */
@@ -144,6 +146,7 @@ const FIELDS: { [K in SettingName]: (v: unknown) => boolean } = {
     ),
   agents: (v) => isObject(v) && Object.values(v).every(validAgent),
   memory: (v) => typeof v === "boolean" || v === "ask",
+  narrate: (v) => typeof v === "boolean",
   compaction: (v) =>
     isObject(v) &&
     Object.entries(v).every(([k, x]) =>

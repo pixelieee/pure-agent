@@ -21,6 +21,7 @@ import { status } from "./status.js";
 import { swarm } from "./swarm.js";
 import { tools } from "./tools.js";
 import type { CommandOutput, SlashCommand } from "./types.js";
+import { narrate } from "./narrate.js";
 import { view } from "./view.js";
 
 export type { CommandContext, CommandOutput, CommandUI, SlashCommand } from "./types.js";
@@ -31,6 +32,7 @@ export const COMMANDS: readonly SlashCommand[] = [
   effort,
   provider,
   view,
+  narrate,
   status,
   tools,
   skills,
