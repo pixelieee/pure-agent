@@ -20,9 +20,11 @@ export const narrate: SlashCommand = {
       try {
         saveUserConfig(pureHome(), { narrate: now.on });
       } catch (err) {
-        return out.print(c.yellow(`for this session only: ${safe((err as Error).message)}`));
+        out.print(c.yellow(`not saved, so for this session only: ${safe((err as Error).message)}`));
       }
     }
+    if (now.on && !now.reaches)
+      return out.note("on, but not in this session: with the core preset or --tools there are no such reminders", "warning");
     out.note(
       now.on
         ? "on: the model is reminded to say what it does while it works · /narrate off"

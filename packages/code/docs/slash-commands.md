@@ -111,7 +111,8 @@ environment still wins over the saved file, and a saved endpoint is used only wi
 `/narrate on` reminds the model to say what it does while it works: before its first call, and after a while without a word.
 `/narrate off` stops that, and `/narrate` says which it is. It applies at once, also while a task runs, and is saved as `narrate` in
 `~/.pure/config.json`. It is off in a terminal; a client that uses `--checklist` has it on unless the setting says otherwise.
-The reminders are no part of the `core` preset.
+A session with the `core` preset or `--tools` has no such reminders, nor has a run that nobody reads along: one-shot without a
+terminal, `--json`, and the workers of a swarm.
 
 ## /view
 

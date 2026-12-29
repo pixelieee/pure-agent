@@ -63,6 +63,15 @@ describe("config files", () => {
       }
   });
 
+  test("how much the model talks is the user's to say, not a project's", () => {
+    const [home, cwd] = [tmp(), tmp()];
+    write(userConfigFile(home), { narrate: false });
+    write(path.join(cwd, ".pure", "config.json"), { narrate: true });
+    const warnings = [];
+    assert.equal(loadConfig(home, cwd, (msg) => warnings.push(msg)).narrate, false);
+    assert.match(warnings.join("\n"), /"narrate" is only read from/);
+  });
+
   test("a project's skill directories are added to the user's, after them", () => {
     const [home, cwd] = [tmp(), tmp()];
     write(userConfigFile(home), { skills: { paths: ["~/mine", "both"] } });

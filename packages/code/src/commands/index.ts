@@ -10,6 +10,7 @@ import { hooks } from "./hooks.js";
 import { mcp } from "./mcp.js";
 import { memory } from "./memory.js";
 import { model } from "./model.js";
+import { narrate } from "./narrate.js";
 import { remember } from "./remember.js";
 import { rename } from "./rename.js";
 import { skills } from "./skills.js";
@@ -21,7 +22,6 @@ import { status } from "./status.js";
 import { swarm } from "./swarm.js";
 import { tools } from "./tools.js";
 import type { CommandOutput, SlashCommand } from "./types.js";
-import { narrate } from "./narrate.js";
 import { view } from "./view.js";
 
 export type { CommandContext, CommandOutput, CommandUI, SlashCommand } from "./types.js";

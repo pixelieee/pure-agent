@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
-import { api, client, start, tmp, toolThenDone } from "./cli-harness.mjs";
+import { api, client, jsonRun, start, tmp, toolThenDone } from "./cli-harness.mjs";
 
 /** A picture, as far as pure looks at it: the first bytes are a PNG's. */
 const data = Buffer.from("\x89PNG\r\n\x1a\n and more", "latin1").toString("base64");
@@ -187,6 +187,19 @@ describe("--rpc: side questions, pictures and the checklist", () => {
     assert.deepEqual(await asked([], true), { has: false, asked: false, talks: true });
     // What a swarm's worker says is for its lead.
     assert.deepEqual(await asked(["--worker"], true), { has: false, asked: false, talks: false });
+  });
+
+  test("a one-shot run that nobody reads along gets no reminder to talk, whatever the setting says", async () => {
+    const home = tmp();
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ narrate: true }));
+    let said = "";
+    api.reply = (body) => {
+      said += JSON.stringify(body.messages);
+      return { text: "done" };
+    };
+    await jsonRun(["-C", tmp(), "go"], { PURE_HOME: home });
+    assert.match(said, /"go"/);
+    assert.doesNotMatch(said, /answer first, before any call/);
   });
 
   test("--checklist: a sub-agent does not get the tool (#263)", async () => {

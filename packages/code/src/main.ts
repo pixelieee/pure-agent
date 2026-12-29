@@ -408,14 +408,11 @@ const makeSwarm: MakeSwarm = (dir, past) => {
 const guard = check(() => startGuard(config));
 // Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
 const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome(), off: () => bypass.on })];
-/** A client that shows the list of steps is to have one, from an agent that has the tool for it, and words beside it. */
-const narrate = { on: config.narrate ?? !!opt.checklist };
+/** What the model says as it works is for a user who reads along: not a script, nor the lead of a swarm's worker. */
+const narrate = { on: config.narrate ?? !!opt.checklist, reaches: periphery && !headless && !opt.worker };
+/** A client that shows the list of steps is to have one, from an agent that has the tool for it. */
 const reminder = periphery
-  ? [
-      // What a swarm's worker says is for its lead.
-      ...(opt.worker ? [] : [speechReminder]),
-      ...(opt.checklist ? [checklistReminder] : []),
-    ].flatMap((of) =>
+  ? [...(narrate.reaches ? [speechReminder] : []), ...(opt.checklist ? [checklistReminder] : [])].flatMap((of) =>
       of(
         () => session.agent.log,
         () => narrate.on,

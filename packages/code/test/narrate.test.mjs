@@ -16,7 +16,7 @@ test("/narrate on and off change it now and are saved; without a word it says wh
     else process.env.PURE_HOME = was;
     fs.rmSync(home, { recursive: true, force: true });
   });
-  const now = { on: false };
+  const now = { on: false, reaches: true };
   const said = [];
   let rejected = 0;
   const out = { print: (...lines) => said.push(...lines), note: (text) => said.push(text), rejected: () => rejected++ };
@@ -35,4 +35,13 @@ test("/narrate on and off change it now and are saved; without a word it says wh
   assert.deepEqual([now.on, saved()], [false, false]);
   assert.match(type("maybe"), /\/narrate on · \/narrate off/);
   assert.deepEqual([now.on, rejected], [false, 1]);
+
+  now.reaches = false;
+  assert.match(type("on"), /^on, but not in this session/);
+  assert.equal(saved(), true);
+  fs.rmSync(path.join(home, "config.json"));
+  fs.mkdirSync(path.join(home, "config.json")); // it can't be written
+  now.reaches = true;
+  assert.match(type("off"), /^.*not saved, so for this session only: .*\noff: /s);
+  assert.equal(now.on, false);
 });
