@@ -101,7 +101,7 @@ packages/code/src/
 │                     it answers),
 │                     skill-prompt.ts (`/skill:` in a prompt),
 │                     agents.ts (the `agent` tool), agent-model.ts (an agent's own model), agent-set.ts (the agents
-│                     now, and as the task began), agent-changes.ts (the user's files and setting), ask-user.ts, checklist.ts, remember-tool.ts, side-questions.ts (/btw), naming.ts,
+│                     now, and as the task began), agent-changes.ts (the user's files and setting), ask-user.ts, checklist.ts, speech.ts (reminds the model to talk while it works), remember-tool.ts, side-questions.ts (/btw), naming.ts,
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
 │                     (the workers and their limits), swarm-mode.ts (turning it on and off), worker.ts (one
 │                     worker process), swarm-tools.ts (the lead's tools), swarm-files.ts (the workers on disk),

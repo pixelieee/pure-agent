@@ -1,8 +1,10 @@
 // The reminders to talk with the user (session/speech.ts): with each message, at once after a silent beginning, and after a long silence.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { noticeBlock } from "@pure-agent/ai";
 import { Agent } from "@pure-agent/core";
 import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
+import { repliedNote } from "../dist/session/side-questions.js";
 import { speechReminder } from "../dist/session/speech.js";
 
 const look = { name: "look", description: "look", permission: "read", inputSchema: { type: "object", properties: {} }, run: async () => "seen" };
@@ -48,4 +50,41 @@ test("a sub-agent's calls bring no reminder", () => {
   const call = { name: "look", input: {} };
   assert.equal(run({ event: "PostToolUse", agent: "agent/explore#1", call }), undefined);
   assert.ok(run({ event: "PostToolUse", agent: "agent", call }));
+});
+
+/** How the reminder after each response begins, for a log that grows by these events. */
+function asksFor(events) {
+  const log = [];
+  const { run } = speechReminder(() => log).find((h) => h.event === "PostToolUse");
+  const all = [];
+  for (const e of events) {
+    log.push(e);
+    if (e.type === "model_response")
+      all.push(run({ event: "PostToolUse", agent: "agent", call: { name: "look", input: {} } })?.context?.slice(0, 26));
+  }
+  return all;
+}
+const user = (content) => ({ type: "user", content });
+const silent = { type: "model_response", message: { role: "assistant", content: [toolUse("t", "look", {})] } };
+const ANSWER = "You have not answered the ";
+const LONG = "The user has read nothing ";
+
+test("a message that was answered beside the task is not said to be unanswered; a long silence after it still counts", () => {
+  const steer = user([noticeBlock(repliedNote("On it."), "reply"), text("rename it too")]);
+  assert.deepEqual(asksFor([user("go"), silent, steer, silent, silent, silent, silent]), [ANSWER, undefined, undefined, undefined, LONG]);
+  assert.deepEqual(asksFor([user("go"), silent, user("rename it too"), silent]), [ANSWER, ANSWER]);
+});
+
+test("a message sent into the task is reminded of alike, wherever it comes", () => {
+  for (const before of [1, 2, 3, 4, 5, 6]) {
+    const all = asksFor([user("go"), ...Array(before).fill(silent), user("and this"), silent, silent]);
+    assert.deepEqual(all.slice(-2), [ANSWER, undefined], `after ${before}`);
+  }
+});
+
+test("a question to the user counts as a word, one that was refused does not", () => {
+  const question = { type: "model_response", message: { role: "assistant", content: [toolUse("q", "ask_user", {})] } };
+  const result = (isError) => ({ type: "tool_result", id: "q", name: "ask_user", isError });
+  assert.deepEqual(asksFor([user("go"), question, result(false), silent]), [undefined, undefined]);
+  assert.deepEqual(asksFor([user("go"), silent, question, result(true), silent, silent]).at(-1), LONG);
 });

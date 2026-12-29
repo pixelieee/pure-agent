@@ -751,7 +751,7 @@ Start with `--checklist` to give the model a tool for the steps of its work, so 
 is told to call it when a task changes files or takes more than two commands, along with its other calls; how often it
 does depends on the model. A `hook` event named `checklist` reminds it: with each message
 that finds no open list, once more when it has made three other calls for that message without one, and once when it has made twelve since its last one. A `hook` event named `speech` reminds it to talk with
-the user beside the list: with each message, after a first response that has calls and no text, and after four responses in a row without text. No approval is asked, and there is no event of its own: the list is the input of the latest `checklist` call whose `tool_result` has `"isError":false`, always the whole of
+the user beside the list: with each prompt, after a first response that has calls and no text, and after four responses in a row without text. A message sent into a running task is reminded of only after such a response, and not at all as a first one when `aside` has answered it. A question of `ask_user` counts as text. No approval is asked, and there is no event of its own: the list is the input of the latest `checklist` call whose `tool_result` has `"isError":false`, always the whole of
 it. A call that does not fit the tool, such as one with no steps or with more than 20, changes nothing.
 
 ```json

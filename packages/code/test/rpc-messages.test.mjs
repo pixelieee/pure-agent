@@ -155,7 +155,7 @@ describe("--rpc: side questions, pictures and the checklist", () => {
     assert.match(p.stderr(), /--checklist needs --rpc/);
   });
 
-  test("--checklist: the model is reminded of the list only where it has the tool", async () => {
+  test("--checklist: the model is reminded of the list, and to talk, only where it has the tool", async () => {
     /** Whether a model that lists the folder four times is asked for a list. */
     const asked = async (...more) => {
       let n = 0;
@@ -169,10 +169,10 @@ describe("--rpc: side questions, pictures and the checklist", () => {
       const has = c.ready.tools.includes("checklist");
       await c.close();
       assert.equal(n, 5);
-      return { has, asked: said.includes("sees no steps of this task yet") };
+      return { has, asked: said.includes("sees no steps of this task yet"), talks: said.includes("have not answered the user's message yet") };
     };
-    assert.deepEqual(await asked(), { has: true, asked: true });
-    assert.deepEqual(await asked("--tools", "ls,read"), { has: false, asked: false });
+    assert.deepEqual(await asked(), { has: true, asked: true, talks: true });
+    assert.deepEqual(await asked("--tools", "ls,read"), { has: false, asked: false, talks: false });
   });
 
   test("--checklist: a sub-agent does not get the tool (#263)", async () => {

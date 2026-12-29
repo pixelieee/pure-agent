@@ -1,40 +1,66 @@
-// Reminds the model to talk with the user while it works, for a client of --rpc that shows the work folded away. What the
-// system prompt says of it holds in a new conversation; in a long one the model goes on as it did before, often without a word.
+// Reminds the model to talk with the user while it works, for a client of --rpc that shows the work folded away. A client may
+// ask for that with --append-system-prompt; in a long conversation the model goes on as it did before all the same, often
+// without a word.
+import { isNotice } from "@pure-agent/ai";
 import type { Hook, HookInput, HookResult, LogEvent } from "@pure-agent/core";
+import { ASK_USER } from "./ask-user.js";
 
 /** After so many responses without a word the model is reminded, and again after as many more. */
 const SILENT = 4;
 
-/** How many of the last responses had calls and no text, since the user's last message, and whether one before them had. */
-function silence(log: readonly LogEvent[]): { n: number; spoke: boolean } {
+/** Whether the user has read a reply to this message already: it was answered beside the task (see side-questions.ts). */
+const isAnswered = (e: LogEvent | undefined): boolean =>
+  e?.type === "user" &&
+  Array.isArray(e.content) &&
+  e.content.some((b) => isNotice(b) && b.type === "text" && b.text.startsWith('<notice source="reply">'));
+
+interface Silence {
+  /** The place in the log of the user's last message, -1 for none. */
+  at: number;
+  /** How many of the last responses since then had calls and no text. */
+  n: number;
+  /** Whether the user has read something since then. */
+  spoke: boolean;
+}
+
+/** A question to the user counts as a word, unless it was refused before they saw it. */
+function silence(log: readonly LogEvent[]): Silence {
+  let at = log.length - 1;
+  while (at >= 0 && log[at]!.type !== "user") at--;
+  const failed = new Set<string>();
   let n = 0;
-  for (let i = log.length - 1; i >= 0; i--) {
-    const e = log[i]!;
-    if (e.type === "user") break;
+  for (const e of log.slice(at + 1).reverse()) {
+    if (e.type === "tool_result" && e.isError) failed.add(e.id);
     if (e.type !== "model_response") continue;
-    if (e.message.content.some((b) => b.type === "text" && b.text.trim())) return { n, spoke: true };
+    const speaks = e.message.content.some((b) =>
+      b.type === "tool_use" ? b.name === ASK_USER && !failed.has(b.id) : b.type === "text" && b.text.trim() !== "",
+    );
+    if (speaks) return { at, n, spoke: true };
     n++;
   }
-  return { n, spoke: false };
+  return { at, n, spoke: isAnswered(log[at]) };
 }
 
 /**
- * Hooks that ask for a sentence with each message of the user, at once when the model begins without one all the same, and when
- * it has worked for long without another. Sub-agents don't count. `log`: the conversation.
+ * Hooks that ask for a sentence with each prompt, at once when the model begins without one all the same, and when it has worked
+ * for long without another. A message that the user sends into a running task counts from its place in the conversation, and
+ * is reminded of only afterwards. Sub-agents don't count. `log`: the conversation.
  */
 export function speechReminder(log: () => readonly LogEvent[]): Hook[] {
   let asked = 0;
+  let last = -1;
   const count = ({ call, agent }: HookInput): HookResult => {
     if (!call || agent.includes("/")) return;
-    const { n, spoke } = silence(log());
-    if (n < asked) asked = 0;
+    const { at, n, spoke } = silence(log());
+    if (at !== last || n < asked) asked = 0;
+    last = at;
     const first = !spoke && n === 1 && !asked;
     if (!first && n < asked + SILENT) return;
     asked = n;
     return {
       context: first
         ? "You have not answered the user's message yet: they see that you work, not what you do. Unless your answer comes next, tell them now in a sentence or two what you understood and what you do first, in the same response as your next call."
-        : `The user has read nothing from you for ${n} responses. In your next response, together with its calls, tell them in a sentence what you found or what you do now.`,
+        : `The user has read nothing from you for ${n} responses. Unless your answer comes next, tell them in your next response, together with its calls, in a sentence what you found or what you do now.`,
     };
   };
   const name = "speech";
