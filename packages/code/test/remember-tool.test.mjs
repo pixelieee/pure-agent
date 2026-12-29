@@ -249,6 +249,45 @@ describe("the remember tool where nothing from outside was read", () => {
     assert.equal(texts(memory)[1], "- x\n");
   });
 
+  test("undoing a replacement writes memory once, and a failed write loses neither line", (t) => {
+    const { memory } = place("abc", true);
+    for (const text of ["first", "port 4000", "last"]) memory.keep("project", { text });
+    memory.keep("project", { text: "port 4100", replaces: "port 4000" });
+    const [open, fsync, close] = [fs.openSync, fs.fsyncSync, fs.closeSync];
+    const memoryFds = new Set();
+    let writes = 0;
+    let failAt = 1;
+    const mocks = [
+      t.mock.method(fs, "openSync", (file, ...rest) => {
+        const fd = open(file, ...rest);
+        if (String(file).includes("memory.md.")) memoryFds.add(fd);
+        return fd;
+      }),
+      t.mock.method(fs, "fsyncSync", (fd) => {
+        if (memoryFds.has(fd) && ++writes === failAt) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+        return fsync(fd);
+      }),
+      t.mock.method(fs, "closeSync", (fd) => {
+        memoryFds.delete(fd);
+        return close(fd);
+      }),
+    ];
+    try {
+      assert.throws(() => memory.undo(), /ENOSPC/);
+      assert.equal(texts(memory)[1], "- DAY: first\n- DAY: port 4100\n- DAY: last\n");
+      assert.deepEqual(numbers(memory), [1, 3, 4]);
+      writes = 0;
+      failAt = 2;
+      memory.undo();
+      assert.equal(writes, 1);
+      assert.equal(texts(memory)[1], "- DAY: first\n- DAY: port 4000\n- DAY: last\n");
+    } finally {
+      for (const m of mocks) m.mock.restore();
+    }
+    memory.keep("project", { replaces: "port 4000" });
+    assert.equal(texts(memory)[1], "- DAY: first\n- DAY: last\n");
+  });
+
   test("a line that is the user's is left alone, however it came there", async () => {
     const { memory, tool } = place("abc", true);
     memory.add("project", "by command");

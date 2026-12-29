@@ -4,7 +4,18 @@ import type { ModelInfo, ModelRequest, Provider, Recording, SampleContext } from
 import { EFFORT_LEVELS, fitEffort, type Effort, type ImageBlock, type ModelMessage } from "../types.js";
 import { contextWindowOf, effortsOf, familyOf, reasoningModel } from "../models/index.js";
 import { wellFormed } from "../well-formed.js";
-import { imageLead, ownState, resultImages, resultTextWithImages, toMessage, written, type Draft } from "./common.js";
+import {
+  comingCall,
+  imageLead,
+  ownState,
+  resultImages,
+  resultTextWithImages,
+  toMessage,
+  writing,
+  written,
+  type ComingCall,
+  type Draft,
+} from "./common.js";
 import { ProviderError } from "./errors.js";
 import { events, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
 import { modelList } from "./model-list.js";
@@ -166,9 +177,9 @@ export class ResponsesProvider implements Provider {
       res = await send(this.http, "/responses", { body: this.body(req) }, ctx);
     }
     const d: Draft = { model: req.model, thinking: "", text: "", calls: [], stop: "end_turn", usage: { input: 0, output: 0, cached: 0 } };
-    const calls = new Map<number, Draft["calls"][number]>();
+    const calls = new Map<number, ComingCall>();
     /** The call that has just ended; told of when another item begins. */
-    let ended: Draft["calls"][number] | undefined;
+    let ended: ComingCall | undefined;
     const reasoning: string[] = [];
     // Only response.completed or response.incomplete says the response is over; [DONE] alone does not.
     let finished = false;
@@ -196,18 +207,27 @@ export class ResponsesProvider implements Provider {
           for (const w of written(ended)) ctx.emit(w);
           ended = undefined;
           if (e.item?.type === "message" && d.text) d.text += "\n\n";
-          if (e.item?.type === "function_call") calls.set(e.output_index ?? calls.size, { name: e.item.name ?? "", args: "" });
+          if (e.item?.type === "function_call") calls.set(e.output_index ?? calls.size, comingCall(calls.size, e.item.name));
           // The model started reasoning. Its summary may follow, or never come (short reasoning often has none):
           // an empty delta tells the UI it is thinking, not still waiting.
           if (e.item?.type === "reasoning" && req.showThinking) ctx.emit({ type: "thinking", delta: "" });
           break;
-        case "response.function_call_arguments.delta":
-          if (calls.has(e.output_index!)) calls.get(e.output_index!)!.args += e.delta ?? "";
+        case "response.function_call_arguments.delta": {
+          const call = calls.get(e.output_index!);
+          if (!call) break;
+          for (const w of writing(call, e.delta)) ctx.emit(w);
           break;
+        }
         case "response.output_item.done":
           if (e.item?.type === "function_call") {
-            const call = { name: e.item.name ?? "", args: e.item.arguments ?? "" };
-            calls.set(e.output_index ?? calls.size, call);
+            const at = e.output_index ?? calls.size;
+            const call = calls.get(at) ?? comingCall(calls.size);
+            call.name = e.item.name ?? "";
+            const whole = e.item.arguments ?? "";
+            // Some hosts send the arguments only here, or their end: what was not told of yet is told of now.
+            if (whole.startsWith(call.args)) for (const w of writing(call, whole.slice(call.args.length))) ctx.emit(w);
+            call.args = whole;
+            calls.set(at, call);
             ended = call;
           } else if (e.item?.type === "reasoning" && e.item.encrypted_content) reasoning.push(e.item.encrypted_content);
           break;

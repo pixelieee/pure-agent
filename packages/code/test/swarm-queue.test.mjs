@@ -392,3 +392,25 @@ test("all that one that waited gets has an end: short messages stay whole, and t
   ]);
   assert.match(last, /What it did in the first 2 of them is left out here\./);
 });
+
+test("a queued follow-up that starts is saved as working, not its earlier state", async (t) => {
+  const { dir, start, tell, states, moves, report } = setup(t, { workers: 1 });
+  start("a");
+  tell("a", "end");
+  await report();
+  const log = [
+    { type: "user", content: "task of a" },
+    { type: "done", stopReason: "end_turn", turns: 1, result: "first", usage: {} },
+  ];
+  fs.writeFileSync(path.join(dir, "w-a.jsonl"), log.map((e) => `${JSON.stringify(e)}\n`).join(""));
+  start("b");
+  tell("a", "second");
+  assert.equal(states().a, "queued");
+  tell("b", "end");
+  await moves("a");
+  assert.equal(states().a, "working");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "w-a.json"), "utf8")).state, "working");
+  const later = setup(t, { dir, past: { started: ["a"], others: false } });
+  assert.equal(later.states().a, "stopped");
+  assert.throws(() => later.start("c", ["a"]), /a, which it builds on, was stopped/);
+});
