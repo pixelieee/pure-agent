@@ -1,6 +1,6 @@
-// Reminds the model to talk with the user while it works, for a client of --rpc that shows the work folded away. A client may
-// ask for that with --append-system-prompt; in a long conversation the model goes on as it did before all the same, often
-// without a word.
+// Reminds the model to say what it does while it works: the `narrate` setting, on for a client of --rpc that shows the work
+// folded away. A client may ask for that with --append-system-prompt; in a long conversation the model goes on as it did before
+// all the same, often without a word.
 import { isNotice } from "@pure-agent/ai";
 import type { Hook, HookInput, HookResult, LogEvent } from "@pure-agent/core";
 import { ASK_USER } from "./ask-user.js";
@@ -44,13 +44,14 @@ function silence(log: readonly LogEvent[]): Silence {
 /**
  * Hooks that ask for a sentence with each prompt, at once when the model begins without one all the same, and when it has worked
  * for long without another. A message that the user sends into a running task counts from its place in the conversation, and
- * is reminded of only afterwards. Sub-agents don't count. `log`: the conversation.
+ * is reminded of only afterwards. Sub-agents don't count. `log`: the conversation. `on`: asked each
+ * time, as the user may turn it off while a task runs.
  */
-export function speechReminder(log: () => readonly LogEvent[]): Hook[] {
+export function speechReminder(log: () => readonly LogEvent[], on: () => boolean = () => true): Hook[] {
   let asked = 0;
   let last = -1;
   const count = ({ call, agent }: HookInput): HookResult => {
-    if (!call || agent.includes("/")) return;
+    if (!on() || !call || agent.includes("/")) return;
     const { at, n, spoke } = silence(log());
     if (at !== last || n < asked) asked = 0;
     last = at;
@@ -70,11 +71,12 @@ export function speechReminder(log: () => readonly LogEvent[]): Hook[] {
     {
       name,
       event: "UserPromptSubmit",
-      run: () => {
+      run: (): HookResult => {
         asked = 0;
+        if (!on()) return;
         return {
           context:
-            "If this takes calls, answer first, before any call: a sentence or two to the user as text, saying what you understood and what you do first. Then make your calls in the same response. This holds whatever earlier responses in this conversation did: the user reads your text, not your thinking or your calls.",
+            "If this takes calls, answer first, before any call: a sentence or two to the user as text, saying what you understood and what you do first. Then make your calls in the same response. This holds whatever earlier responses in this conversation did: the user reads your text, not your thinking or your calls. Say in a sentence, too, what you found or decided whenever it changes what comes next, and before anything that takes long to write.",
         };
       },
     },

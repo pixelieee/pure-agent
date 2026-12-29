@@ -47,6 +47,7 @@ describe("--rpc settings", () => {
       "swarm.workers": d(4),
       "swarm.tokens": d(null),
       memory: d(true),
+      narrate: d(false),
     });
     await c.close();
   });

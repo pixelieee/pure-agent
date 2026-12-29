@@ -44,6 +44,8 @@ export interface ModeContext {
   bypass: { on: boolean };
   /** The permission mode, "always" rules and waiting calls of --rpc, which its client answers; the TUI keeps its own, and only its mode is here too. */
   approvals: Approvals;
+  /** Whether the model is reminded to talk with the user while it works; /narrate changes it. `reaches`: false in a session that has no such reminders. */
+  narrate: { on: boolean; readonly reaches: boolean };
   /** Anthropic-compatible mode (see config/endpoint.ts). */
   compat: boolean;
   /** Where Anthropic credentials come from, checked once at startup; null when there are none. */

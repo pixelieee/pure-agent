@@ -11,6 +11,7 @@ Enter runs. Commands work in the TUI and in `--plain` mode. They are not availab
 | `/effort [level]` | Pick the effort, or set it to `level` | Waits |
 | `/provider` | Set a provider's endpoint and key, or add a provider | Waits |
 | `/view [setting value]` | Pick how thinking, tool output and colours show, or set one | Yes |
+| `/narrate [on \| off]` | Remind the model to say what it does while it works | Yes |
 | `/status` | Model, usage, cache hits and context | Yes |
 | `/tools` | List the tools the agent can use | Yes |
 | `/skills [reload]` | List the [skills](skills.md), or look for them again | Yes |
@@ -104,6 +105,14 @@ the session log. The last step asks where to keep it:
 pure then switches to that provider (its default model, or the model picker when it has none). The
 environment still wins over the saved file, and a saved endpoint is used only with the key it was saved with (see
 [Keys and logs](permissions-and-security.md#keys-and-logs)). In `--plain` mode, `/provider` says where to set them instead.
+
+## /narrate
+
+`/narrate on` reminds the model to say what it does while it works: before its first call, and after a while without a word.
+`/narrate off` stops that, and `/narrate` says which it is. It applies at once, also while a task runs, and is saved as `narrate` in
+`~/.pure/config.json`. It is off in a terminal; a client that uses `--checklist` has it on unless the setting says otherwise.
+A session with the `core` preset or `--tools` has no such reminders, nor has a run that nobody reads along: one-shot without a
+terminal, `--json`, and the workers of a swarm.
 
 ## /view
 

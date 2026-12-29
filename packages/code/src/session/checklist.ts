@@ -73,8 +73,9 @@ function hasOpenList(log: readonly LogEvent[]): boolean {
 /**
  * Hooks that remind the model of the list: with each message of the user that finds none open, once more when it works
  * without one all the same, and once for each list that it lets grow old. Only for an agent that has the tool; its sub-agents don't count. `log`: its conversation.
+ * `talks`: whether it is to say something beside the list too, asked each time.
  */
-export function checklistReminder(log: () => readonly LogEvent[]): Hook[] {
+export function checklistReminder(log: () => readonly LogEvent[], talks: () => boolean = () => true): Hook[] {
   let calls = 0;
   let list: "none" | "open" | "done" = "none";
   let reminded = false;
@@ -104,7 +105,9 @@ export function checklistReminder(log: () => readonly LogEvent[]): Hook[] {
     reminded = false;
     if (list === "none")
       return {
-        context: `If this takes more than one small change to files, or more than two calls, your first response has three parts: a sentence or two to the user as text, saying what you understood and what you do first; then \`${CHECKLIST}\`; then your first other call. The text is required, also where earlier responses in this conversation had none, unless the user asked for no text. Write the text, the steps and the \`description\` of each command in the language of this message.`,
+        context: talks()
+          ? `If this takes more than one small change to files, or more than two calls, your first response has three parts: a sentence or two to the user as text, saying what you understood and what you do first; then \`${CHECKLIST}\`; then your first other call. The text is required, also where earlier responses in this conversation had none, unless the user asked for no text. Write the text, the steps and the \`description\` of each command in the language of this message.`
+          : `If this takes more than one small change to files, or more than two calls, begin with \`${CHECKLIST}\`, in the same response as your first other call. Write the steps and the \`description\` of each command in the language of this message.`,
       };
   };
   const name = "checklist";

@@ -55,6 +55,8 @@ export interface PureConfig {
   agents?: Record<string, { model?: string; effort?: string }>;
   /** Memory (config/memory.ts): false gives the model none, "ask" lets it save nothing by itself. User file only. */
   memory?: boolean | "ask";
+  /** Whether the model is reminded to talk with the user while it works (/narrate). By default for a client that shows the list of steps. User file only. */
+  narrate?: boolean;
   /** Compaction: `auto` (default true) compacts before a request past the window less `reserveTokens`. */
   compaction?: { auto?: boolean; reserveTokens?: number };
   /** No setting: what reading the files found out. */
@@ -144,6 +146,7 @@ const FIELDS: { [K in SettingName]: (v: unknown) => boolean } = {
     ),
   agents: (v) => isObject(v) && Object.values(v).every(validAgent),
   memory: (v) => typeof v === "boolean" || v === "ask",
+  narrate: (v) => typeof v === "boolean",
   compaction: (v) =>
     isObject(v) &&
     Object.entries(v).every(([k, x]) =>
@@ -270,8 +273,8 @@ export function readConfigs(home: string, cwd: string, warn: (msg: string) => vo
   const project = same ? {} : readConfig(projectConfigFile(cwd), warn);
   // A project's file can't point the user's keys elsewhere, lift the protection of its own config, or pick
   // the program every command runs through, or spend more of the user's tokens at once, or with another model, or
-  // turn the user's memory on or off.
-  for (const key of ["providers", "protectedPaths", "shell", "swarm", "agents", "memory"] as const)
+  // turn the user's memory on or off, or how much the model talks.
+  for (const key of ["providers", "protectedPaths", "shell", "swarm", "agents", "memory", "narrate"] as const)
     if (project[key] !== undefined) {
       warn(`${projectConfigFile(cwd)}: "${key}" is only read from ${userConfigFile(home)}, ignored`);
       delete project[key];

@@ -61,6 +61,19 @@ test("an open list from before is known after another message, also to a new pro
   assert.match(after("done")[3], /sees no steps of this task yet/);
 });
 
+test("without `narrate` the list is asked for and no words", () => {
+  let talks = false;
+  const begin = checklistReminder(
+    () => [],
+    () => talks,
+  ).find((h) => h.event === "UserPromptSubmit");
+  const said = () => begin.run({ event: "UserPromptSubmit", agent: "agent" }).context;
+  assert.match(said(), /begin with `checklist`/);
+  assert.doesNotMatch(said(), /sentence|text/);
+  talks = true;
+  assert.match(said(), BEGIN);
+});
+
 test("a list that was refused does not count as open", () => {
   const list = (id, ...status) => ({ type: "model_response", message: { role: "assistant", content: [toolUse(id, "checklist", steps(...status))] } });
   const result = (id, isError) => ({ type: "tool_result", id, name: "checklist", isError });

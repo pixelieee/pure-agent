@@ -41,6 +41,25 @@ test("who talks is left alone until four responses have none", async () => {
   assert.deepEqual(at(await reminded([true, false, false, false, false, true, false, false, false, false])), [5, 10]);
 });
 
+test("turned off it says nothing, and the next message or call counts when it is turned on again", () => {
+  const log = [
+    { type: "user", content: "go" },
+    { type: "model_response", message: { role: "assistant", content: [toolUse("t", "look", {})] } },
+  ];
+  let on = false;
+  const hooks = speechReminder(
+    () => log,
+    () => on,
+  );
+  const ask = () =>
+    ["UserPromptSubmit", "PostToolUse"].map(
+      (event) => !!hooks.find((h) => h.event === event).run({ event, agent: "agent", call: { name: "look", input: {} } }),
+    );
+  assert.deepEqual(ask(), [false, false]);
+  on = true;
+  assert.deepEqual(ask(), [true, true]);
+});
+
 test("a sub-agent's calls bring no reminder", () => {
   const log = [
     { type: "user", content: "go" },

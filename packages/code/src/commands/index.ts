@@ -10,6 +10,7 @@ import { hooks } from "./hooks.js";
 import { mcp } from "./mcp.js";
 import { memory } from "./memory.js";
 import { model } from "./model.js";
+import { narrate } from "./narrate.js";
 import { remember } from "./remember.js";
 import { rename } from "./rename.js";
 import { skills } from "./skills.js";
@@ -31,6 +32,7 @@ export const COMMANDS: readonly SlashCommand[] = [
   effort,
   provider,
   view,
+  narrate,
   status,
   tools,
   skills,
