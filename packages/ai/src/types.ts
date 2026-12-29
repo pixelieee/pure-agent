@@ -157,7 +157,13 @@ export type ModelEvent =
   | { type: "thinking"; delta: string }
   /**
    * A tool call is written whole and the reply goes on after it: for display, so nobody waits for a long call that follows. The
-   * call itself comes with the message, and only that one is run: a reply that breaks off is sampled again.
+   * call itself comes with the message, and only that one is run: a reply that breaks off is sampled again. `index` counts the
+   * calls of the reply from 0, in the order in which they begin.
    */
-  | { type: "call_written"; name: string; input: unknown }
+  | { type: "call_written"; index: number; name: string; input: unknown }
+  /**
+   * A piece of the arguments of a tool call, as they come: JSON that is not whole. For display, as a long call takes minutes. The
+   * pieces with one `index` (as in `call_written`) make up the arguments, from the first on.
+   */
+  | { type: "call_writing"; index: number; name: string; delta: string }
   | { type: "retry"; reason: string };
