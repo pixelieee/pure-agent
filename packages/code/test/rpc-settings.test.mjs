@@ -291,4 +291,23 @@ describe("--rpc settings", () => {
       await c.close();
     }
   });
+
+  test("a saved v0.1.0 provider with a legacy keyEnv starts and reports ready in RPC settings (#228)", async () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const relay = { api: "chat", baseURL: "http://localhost:1/private", keyEnv: "RELAY_KEY", model: "m" };
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ provider: "relay", model: "m", providers: { relay } }));
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ RELAY_KEY: "legacy-rpc-key" }));
+    const c = await client(["-C", cwd], { PURE_HOME: home, PURE_EFFORT: "", PURE_THINKING: "", RELAY_KEY: "" });
+    try {
+      assert.equal(c.ready.needsSetup, undefined);
+      const state = await c.ask({ type: "state" });
+      assert.equal(state.provider, "relay");
+      const reply = await c.ask({ type: "settings" });
+      assert.deepEqual(reply.problems, []);
+      assert.deepEqual(reply.settings.provider, { value: "relay", source: "user", user: "relay" });
+      assert.deepEqual(reply.settings.model, { value: "m", source: "user", user: "m" });
+    } finally {
+      await c.close();
+    }
+  });
 });

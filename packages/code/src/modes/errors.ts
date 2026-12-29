@@ -1,5 +1,6 @@
 // Errors from a run, in words the user can act on: which variable or host to check, and what to try.
 import { anthropicFailure, type Env, isContextOverflow, ProviderError } from "@pure-agent/ai";
+import { legacyAliasSource } from "../config/credentials.js";
 import { apiHost, suggestCompat } from "../config/endpoint.js";
 import type { ModeContext } from "./context.js";
 
@@ -42,13 +43,14 @@ export function describeError(
 ): string {
   const { interactive, credentials } = ctx;
   const own = ctx.session.providers?.[ctx.session.providerName];
+  const displayKey = (key: string | undefined) => (key ? (legacyAliasSource(env, key) ?? key) : undefined);
   const status = (err as { status?: number })?.status;
   if (isContextOverflow(err) || (status === 400 && TOO_LONG.test((err as Error).message)))
     return `the conversation no longer fits ${ctx.session.model}'s context window${interactive ? " — /compact with a focus, or /new to start over" : ""} (${(err as Error).message})`;
   if (err instanceof ProviderError) {
     // Your own provider names its key variable, or has none (a local server); the built-in ones use OPENAI_API_KEY.
     const spec = ctx.session.providers?.[err.provider];
-    const key = spec ? spec.keyEnv : "OPENAI_API_KEY";
+    const key = spec ? displayKey(spec.keyEnv) : "OPENAI_API_KEY";
     if ((err.status === 401 || err.status === 403) && key) return `${err.message} — check ${key}`;
     if (err.status === 404 && /model/i.test(err.message) && interactive) return `${err.message} — /model lists the models`;
     return err.message;
@@ -58,9 +60,10 @@ export function describeError(
   const kind = anthropicFailure(err);
   const { message } = err as Error;
   if (kind === "authentication") {
+    const ownKey = displayKey(own?.keyEnv);
     const fix = own
-      ? own.keyEnv
-        ? `check ${own.keyEnv}`
+      ? ownKey
+        ? `check ${ownKey}`
         : "it has no keyEnv in config.json"
       : credentials === "ant profile"
         ? "the `ant auth login` profile was rejected; run `ant auth login` again"

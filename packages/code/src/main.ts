@@ -23,7 +23,7 @@ import {
   parseTools,
   workerArgs,
 } from "./cli/args.js";
-import { loadCredentials, shellEnv, undecidedKey } from "./config/credentials.js";
+import { loadCredentials, resolveLegacyCredentials, shellEnv, takeWorkerLegacyAliases, undecidedKey, workerLegacyEnv } from "./config/credentials.js";
 import { compatNotice, compatReason, credentialSource } from "./config/endpoint.js";
 import { McpHub } from "@pure-agent/mcp";
 import { HookApprovals, hookSet, loadHooks } from "./config/hooks.js";
@@ -115,6 +115,8 @@ for (const problem of notThere(config, path.resolve(opt.cwd ?? "."))) warn(probl
 // A worker's lead may use a provider that no settings file has, or has otherwise: one set for that session only.
 if (opt.worker) config.providers = { ...config.providers, ...parseProviders(process.env[WORKER_PROVIDERS] ?? "{}") };
 delete process.env[WORKER_PROVIDERS];
+takeWorkerLegacyAliases(process.env, opt.worker === true);
+config.providers = resolveLegacyCredentials(pureHome(), process.env, config.providers, shell);
 /** What a worker's lead lets it run of the project's. */
 const leadTrusts = opt.worker ? parseWorkerTrust(process.env[WORKER_TRUST]) : undefined;
 delete process.env[WORKER_TRUST];
@@ -391,6 +393,7 @@ const makeSwarm: MakeSwarm = (dir, past) => {
           ...process.env,
           ...nodeSwitch,
           [WORKER_PROVIDERS]: JSON.stringify(session.providers),
+          ...workerLegacyEnv(env),
           [WORKER_TRUST]: JSON.stringify({ mcp: [...mcpDefs.trusted], hooks: [...hooks.trusted] } satisfies WorkerTrust),
         },
       };

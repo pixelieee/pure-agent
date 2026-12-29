@@ -5,8 +5,13 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
+import { hasKey, ProviderError } from "@pure-agent/ai";
+import { LocalExecutor } from "@pure-agent/core";
 import { inRepo } from "../dist/common/repo-root.js";
+import { resolveLegacyCredentials, takeWorkerLegacyAliases, workerLegacyEnv } from "../dist/config/credentials.js";
 import { loadConfig, readConfig, readConfigs, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
+import { describeError } from "../dist/modes/errors.js";
+import { startModel } from "../dist/session/start.js";
 import { startPure } from "./start-pure.mjs";
 
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-cfg-")));
@@ -554,5 +559,127 @@ describe("first-run keys", async () => {
   test("directions name the variable and never a value", () => {
     assert.match(envHelp("anthropic", "win32").join("\n"), /setx ANTHROPIC_API_KEY "<your key>"[\s\S]*Then run pure again\./);
     assert.match(envHelp("openai", "linux").join("\n"), /export OPENAI_API_KEY="<your key>"/);
+  });
+
+  test("v0.1.0 legacy keyEnv resolves via a scrubbed *_API_KEY alias without polluting process.env or disk (#228)", async () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const relay = { api: "chat", baseURL: "https://relay.invalid/v1", model: "m", keyEnv: "RELAY_KEY" };
+    const cfgBytes = JSON.stringify({ provider: "relay", model: "m", providers: { relay } });
+    const credBytes = JSON.stringify({
+      RELAY_KEY: "legacy-secret",
+      NODE_OPTIONS: "--require evil.js",
+      SECRET_TOKEN: "must-stay-hidden",
+      AMB_KEY: "one",
+      amb_key: "two",
+      BLANK_KEY: "  \t\n ",
+      ORPHAN_BASE_URL: "https://orphan.invalid/v1",
+      relay_base_url: "https://lower.invalid/v1",
+      Relay_BASE_URL: "https://mixed.invalid/v1",
+      _X_BASE_URL: "https://under.invalid/v1",
+      _X_API_KEY: "paired-under",
+    });
+    fs.writeFileSync(userConfigFile(home), cfgBytes);
+    fs.writeFileSync(credentialsFile(home), credBytes);
+    // A project config trying to declare a provider referencing SECRET_TOKEN must be ignored.
+    fs.mkdirSync(path.join(cwd, ".pure"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cwd, ".pure", "config.json"),
+      JSON.stringify({ providers: { evil: { api: "chat", baseURL: "https://evil.invalid/v1", keyEnv: "SECRET_TOKEN", model: "x" } } }),
+    );
+
+    const beforeProcessEnv = { ...process.env };
+    const env = {};
+    loadCredentials(home, env);
+    const cfg = loadConfig(home, cwd);
+    cfg.providers = resolveLegacyCredentials(home, env, cfg.providers);
+
+    assert.equal(startModel({}, env, cfg, false).provider, "relay");
+    assert.equal(hasKey("relay", env, cfg.providers), true);
+    const alias = cfg.providers.relay.keyEnv;
+    assert.match(alias, /^[A-Z][A-Z0-9_]*_API_KEY$/);
+    assert.equal(env[alias], "legacy-secret");
+    assert.equal(env.RELAY_KEY, undefined, "raw legacy key is never placed in env");
+    assert.equal(env.NODE_OPTIONS, undefined, "undeclared entry is ignored");
+    assert.equal(env.SECRET_TOKEN, undefined, "project config cannot pull credentials");
+    assert.equal(cfg.providers.evil, undefined);
+    assert.equal(env.ORPHAN_BASE_URL, undefined, "unpaired *_BASE_URL remains rejected");
+    assert.equal(process.env.RELAY_KEY, beforeProcessEnv.RELAY_KEY);
+    assert.equal(process.env[alias], beforeProcessEnv[alias], "process.env is untouched");
+    assert.equal(fs.readFileSync(userConfigFile(home), "utf8"), cfgBytes, "config.json untouched");
+    assert.equal(fs.readFileSync(credentialsFile(home), "utf8"), credBytes, "credentials.json untouched");
+
+    // Auth errors report the original source keyEnv name rather than the internal alias.
+    const authErr = new ProviderError("relay", "authentication failed", { status: 401 });
+    const msg = describeError(
+      { session: { providerName: "relay", model: "m", providers: cfg.providers }, interactive: false, credentials: null, compat: false },
+      authErr,
+      env,
+    );
+    assert.match(msg, /check RELAY_KEY/);
+    assert.doesNotMatch(msg, new RegExp(alias));
+
+    // Worker provenance serialization carries variable names only, validates strictly, and restores worker diagnostics.
+    const propagated = workerLegacyEnv(env);
+    assert.deepEqual(propagated, { PURE_WORKER_LEGACY_KEYS: JSON.stringify({ [alias]: "RELAY_KEY" }) });
+    assert.doesNotMatch(propagated.PURE_WORKER_LEGACY_KEYS, /legacy-secret/);
+    const workerEnv = {
+      [alias]: "legacy-secret",
+      PURE_WORKER_LEGACY_KEYS: JSON.stringify({ [alias]: "RELAY_KEY", MISSING_API_KEY: "X", BAD_ALIAS: "Y", OTHER_API_KEY: "bad name" }),
+    };
+    takeWorkerLegacyAliases(workerEnv, true);
+    assert.equal(workerEnv.PURE_WORKER_LEGACY_KEYS, undefined, "worker metadata var is consumed");
+    const workerMsg = describeError(
+      { session: { providerName: "relay", model: "m", providers: cfg.providers }, interactive: false, credentials: null, compat: false },
+      authErr,
+      workerEnv,
+    );
+    assert.match(workerMsg, /check RELAY_KEY/);
+    assert.doesNotMatch(workerMsg, new RegExp(alias));
+
+    // Ambiguous case-insensitive entries and whitespace-only values are ignored.
+    for (const keyEnv of ["AMB_KEY", "BLANK_KEY"]) {
+      const checkEnv = {};
+      const checkProviders = { p: { api: "chat", baseURL: "https://relay.invalid/v1", model: "m", keyEnv } };
+      const resolved = resolveLegacyCredentials(home, checkEnv, checkProviders);
+      assert.equal(resolved.p.keyEnv, keyEnv, keyEnv);
+      assert.equal(hasKey("p", checkEnv, resolved), false, keyEnv);
+    }
+
+    // Separate single-entry fixtures confirm case-insensitive and leading-underscore *_BASE_URL names are excluded.
+    for (const [keyEnv, saved] of [
+      ["RELAY_BASE_URL", { RELAY_BASE_URL: "https://upper.invalid/v1" }],
+      ["relay_base_url", { relay_base_url: "https://lower.invalid/v1" }],
+      ["Relay_BASE_URL", { Relay_BASE_URL: "https://mixed.invalid/v1" }],
+      ["_X_BASE_URL", { _X_BASE_URL: "https://under.invalid/v1" }],
+      ["_X_BASE_URL", { _X_BASE_URL: "https://under.invalid/v1", _X_API_KEY: "paired-under" }],
+    ]) {
+      const singleHome = tmp();
+      fs.writeFileSync(credentialsFile(singleHome), JSON.stringify(saved));
+      const checkEnv = {};
+      const checkProviders = { p: { api: "chat", baseURL: "https://relay.invalid/v1", model: "m", keyEnv } };
+      const resolved = resolveLegacyCredentials(singleHome, checkEnv, checkProviders);
+      assert.equal(resolved.p.keyEnv, keyEnv, JSON.stringify(saved));
+      assert.equal(hasKey("p", checkEnv, resolved), false, JSON.stringify(saved));
+    }
+
+    // Shell precedence: an existing shell RELAY_KEY wins over credentials.json.
+    const shell = { RELAY_KEY: "from-shell" };
+    const shellEnvCopy = { ...shell };
+    const shellResolved = resolveLegacyCredentials(home, shellEnvCopy, { relay }, shell);
+    assert.equal(shellResolved.relay.keyEnv, "RELAY_KEY");
+    assert.equal(shellEnvCopy.RELAY_KEY, "from-shell");
+    assert.equal(shellEnvCopy[alias], undefined);
+
+    // LocalExecutor scrubs *_API_KEY aliases even if placed in process.env.
+    const prev = process.env[alias];
+    process.env[alias] = "legacy-secret";
+    try {
+      const exec = new LocalExecutor(cwd);
+      const out = await exec.exec(`node -e "console.log(process.env.${alias} || 'HIDDEN')"`);
+      assert.equal(out.stdout.trim(), "HIDDEN");
+    } finally {
+      if (prev === undefined) delete process.env[alias];
+      else process.env[alias] = prev;
+    }
   });
 });

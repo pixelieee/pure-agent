@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { credentialsFile, loadCredentials } from "../dist/config/credentials.js";
+import { credentialsFile, legacyAliasSource, loadCredentials, resolveLegacyCredentials } from "../dist/config/credentials.js";
+import { removeProvider } from "../dist/config/remove-provider.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 import { configureKey, configureProvider } from "../dist/config/configure-provider.js";
 
@@ -433,5 +434,153 @@ describe("avoiding credentials.json and *_BASE_URL collisions (#244)", () => {
     assert.equal(valid.providers.relay.keyEnv, "RELAY_2_API_KEY");
     valid.edit("relay", {});
     assert.deepEqual(valid.file(), { RELAY_BASE_URL: "https://saved.test/v1", RELAY_API_KEY: "saved-key", RELAY_2_API_KEY: "session-key" });
+  });
+
+  test("updating a resolved legacy keyEnv migrates cleanly to *_API_KEY and preserves disk keyEnv on non-key edits (#228)", (t) => {
+    const relay = { api: "chat", baseURL: RELAY, keyEnv: "RELAY_KEY", model: "m" };
+    const s = setup({ providers: { relay }, saved: { RELAY_KEY: "old-legacy" } });
+    Object.assign(s.providers, resolveLegacyCredentials(s.home, s.env, s.providers, s.shell));
+    const alias = s.providers.relay.keyEnv;
+    assert.notEqual(alias, "RELAY_KEY");
+    assert.equal(s.env[alias], "old-legacy");
+
+    // Editing baseURL without retyping the key keeps disk keyEnv as RELAY_KEY and keeps the live alias working.
+    s.edit("relay", { baseURL: "https://moved.test/v1" });
+    assert.equal(s.config().relay.keyEnv, "RELAY_KEY");
+    assert.equal(s.config().relay.baseURL, "https://moved.test/v1");
+    assert.equal(s.providers.relay.keyEnv, alias);
+    assert.deepEqual(s.file(), { RELAY_KEY: "old-legacy" });
+
+    // Retyping a key migrates cleanly to canonical RELAY_API_KEY, cleans up RELAY_KEY and the old alias.
+    s.edit("relay", { key: "new-key" });
+    assert.equal(s.config().relay.keyEnv, "RELAY_API_KEY");
+    assert.equal(s.providers.relay.keyEnv, "RELAY_API_KEY");
+    assert.deepEqual(s.file(), { RELAY_API_KEY: "new-key" });
+    assert.equal(s.env.RELAY_API_KEY, "new-key");
+    assert.equal(s.env[alias], undefined);
+    assert.deepEqual(s.restart(), { RELAY_API_KEY: "new-key" });
+
+    // Rollback on config replacement failure after credentials.json was written restores the legacy credential cleanly.
+    const rb = setup({ providers: { relay }, saved: { RELAY_KEY: "old-legacy" } });
+    Object.assign(rb.providers, resolveLegacyCredentials(rb.home, rb.env, rb.providers, rb.shell));
+    const rbAlias = rb.providers.relay.keyEnv;
+    const realCreds = fs.realpathSync.native(credentialsFile(rb.home));
+    const realConfig = fs.realpathSync.native(userConfigFile(rb.home));
+    const realRename = fs.renameSync;
+    let credWrites = 0;
+    const mockRename = t.mock.method(fs, "renameSync", (from, to) => {
+      if (to === realCreds) credWrites++;
+      if (to === realConfig) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+      return realRename(from, to);
+    });
+    try {
+      assert.throws(() => rb.edit("relay", { baseURL: "https://new.test/v1", key: "new-key" }), /ENOSPC/);
+    } finally {
+      mockRename.mock.restore();
+    }
+    assert.equal(credWrites, 2, "credentials.json was written and rolled back");
+    assert.deepEqual(rb.file(), { RELAY_KEY: "old-legacy" });
+    assert.equal(rb.providers.relay.keyEnv, rbAlias);
+    assert.equal(rb.env[rbAlias], "old-legacy");
+    assert.equal(rb.typed.has("providers.relay"), false, "failed save does not mark provider as edited");
+  });
+
+  test("a legitimate pure-legacy-* provider name is not mistaken for a runtime alias (#228)", () => {
+    const startShell = setup({
+      env: { ORIGINAL_API_KEY: "shell-orig" },
+      providers: { "pure-legacy-relay": { api: "chat", baseURL: RELAY, keyEnv: "ORIGINAL_API_KEY", model: "m" } },
+    });
+    startShell.edit("pure-legacy-relay", { key: "typed-key", save: false });
+    assert.equal(startShell.providers["pure-legacy-relay"].keyEnv, "PURE_LEGACY_RELAY_API_KEY");
+    startShell.edit("pure-legacy-relay", { save: true });
+    assert.equal(startShell.config()["pure-legacy-relay"].keyEnv, "PURE_LEGACY_RELAY_API_KEY");
+    assert.equal(startShell.restart({ ORIGINAL_API_KEY: "shell-orig" }).PURE_LEGACY_RELAY_API_KEY, "typed-key");
+  });
+
+  test("concurrent replacement or removal of a legacy-aliased provider refuses stale saves instead of rebinding or persisting the alias (#228)", () => {
+    const relay = { api: "chat", baseURL: RELAY, keyEnv: "RELAY_KEY", model: "m" };
+    // Replacement: another pure switches relay on disk to OTHER_API_KEY before this session saves a new baseURL without a key.
+    const replacedCase = setup({ providers: { relay }, saved: { RELAY_KEY: "old-legacy", OTHER_API_KEY: "other-secret" } });
+    Object.assign(replacedCase.providers, resolveLegacyCredentials(replacedCase.home, replacedCase.env, replacedCase.providers, replacedCase.shell));
+    const alias = replacedCase.providers.relay.keyEnv;
+    saveUserConfig(replacedCase.home, {
+      providers: { relay: { api: "chat", baseURL: "https://other.test/v1", keyEnv: "OTHER_API_KEY", model: "m" } },
+    });
+    assert.throws(() => replacedCase.edit("relay", { baseURL: "https://my-new.test/v1" }), /changed or removed/);
+    assert.equal(replacedCase.config().relay.baseURL, "https://other.test/v1");
+    assert.equal(replacedCase.config().relay.keyEnv, "OTHER_API_KEY");
+    assert.equal(replacedCase.providers.relay.keyEnv, alias);
+
+    // Removal: another pure deletes relay from config.json before this session saves a model-only edit.
+    const removedCase = setup({ providers: { relay }, saved: { RELAY_KEY: "old-legacy" } });
+    Object.assign(removedCase.providers, resolveLegacyCredentials(removedCase.home, removedCase.env, removedCase.providers, removedCase.shell));
+    saveUserConfig(removedCase.home, { providers: undefined });
+    assert.throws(() => removedCase.edit("relay", { model: "m2" }), /changed or removed/);
+    assert.equal(removedCase.config(), undefined);
+  });
+
+  test("removeProvider clears legacy alias provenance only when the last user is successfully removed (#228)", (t) => {
+    const relay = { api: "chat", baseURL: RELAY, keyEnv: "RELAY_KEY", model: "m" };
+    // 1. Remove last user -> reuse same allocated variable name for a new provider -> session-only -> save -> restart.
+    const s = setup({ providers: { relay }, saved: { RELAY_KEY: "old-legacy" } });
+    Object.assign(s.providers, resolveLegacyCredentials(s.home, s.env, s.providers, s.shell));
+    const alias = s.providers.relay.keyEnv;
+    assert.equal(alias, "PURE_LEGACY_RELAY_KEY_API_KEY");
+    removeProvider("relay", s);
+    assert.equal(legacyAliasSource(s.env, alias), undefined);
+    s.add("pure-legacy-relay-key", { key: "fresh-key", model: "m1", save: false });
+    assert.equal(s.providers["pure-legacy-relay-key"].keyEnv, alias);
+    s.edit("pure-legacy-relay-key", { model: "m2", save: true });
+    assert.equal(s.config()["pure-legacy-relay-key"].keyEnv, alias);
+    assert.equal(s.restart()[alias], "fresh-key");
+
+    // 2. Shared alias across two providers: removing one retains provenance for the other.
+    const shared = setup({ providers: { relayA: relay, relayB: { ...relay, model: "m2" } }, saved: { RELAY_KEY: "shared-legacy" } });
+    Object.assign(shared.providers, resolveLegacyCredentials(shared.home, shared.env, shared.providers, shared.shell));
+    const sharedAlias = shared.providers.relayA.keyEnv;
+    removeProvider("relayA", shared);
+    assert.equal(legacyAliasSource(shared.env, sharedAlias), "RELAY_KEY");
+    assert.equal(shared.env[sharedAlias], "shared-legacy");
+    removeProvider("relayB", shared);
+    assert.equal(legacyAliasSource(shared.env, sharedAlias), undefined);
+
+    // 3. Failed removal retains provenance and env entry.
+    const failed = setup({ providers: { relay }, saved: { RELAY_KEY: "old-legacy" } });
+    Object.assign(failed.providers, resolveLegacyCredentials(failed.home, failed.env, failed.providers, failed.shell));
+    const failAlias = failed.providers.relay.keyEnv;
+    const realConfig = fs.realpathSync.native(userConfigFile(failed.home));
+    const realRename = fs.renameSync;
+    const mockRename = t.mock.method(fs, "renameSync", (from, to) => {
+      if (to === realConfig) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+      return realRename(from, to);
+    });
+    try {
+      assert.throws(() => removeProvider("relay", failed), /ENOSPC/);
+    } finally {
+      mockRename.mock.restore();
+    }
+    assert.equal(legacyAliasSource(failed.env, failAlias), "RELAY_KEY");
+    assert.equal(failed.env[failAlias], "old-legacy");
+  });
+
+  test("a provider with keyEnv ending in _BASE_URL (any case) migrates to *_API_KEY on save and reloads cleanly (#228)", () => {
+    for (const badKeyEnv of ["RELAY_BASE_URL", "relay_base_url", "_X_BASE_URL"]) {
+      const relay = { api: "chat", baseURL: RELAY, keyEnv: badKeyEnv, model: "m" };
+      const s = setup({ providers: { relay } });
+      s.edit("relay", { key: "k-1" });
+      const { keyEnv } = s.config().relay;
+      assert.match(keyEnv, /_API_KEY$/, badKeyEnv);
+      assert.notEqual(keyEnv, badKeyEnv);
+      assert.equal(s.restart()[keyEnv], "k-1", badKeyEnv);
+    }
+
+    // Also when an orphaned RELAY_BASE_URL is already present in credentials.json.
+    const relay = { api: "chat", baseURL: RELAY, keyEnv: "RELAY_BASE_URL", model: "m" };
+    const withSavedUrl = setup({ providers: { relay }, saved: { RELAY_BASE_URL: "https://old.test/v1" } });
+    withSavedUrl.edit("relay", { key: "k-2" });
+    const nextKey = withSavedUrl.config().relay.keyEnv;
+    assert.match(nextKey, /_API_KEY$/);
+    assert.notEqual(nextKey, "RELAY_BASE_URL");
+    assert.equal(withSavedUrl.restart()[nextKey], "k-2");
   });
 });
