@@ -411,10 +411,11 @@ describe("first-run keys", async () => {
       const home = tmp();
       write(credentialsFile(home), saved);
       const before = { ...env };
-      const msg = undecidedKey(home, env);
+      // Without the path first: the random name of a temporary folder can hold "t-1".
+      const msg = undecidedKey(home, env)?.replaceAll(credentialsFile(home), "FILE");
       assert.deepEqual(env, before);
       assert.doesNotMatch(msg ?? "", /relay|k-1|t-1/, "it names variables, never values");
-      return msg?.replaceAll(credentialsFile(home), "FILE");
+      return msg;
     };
     const url = "https://relay.test";
     const msg = why({ OPENAI_BASE_URL: url }, { OPENAI_API_KEY: "k-1", ANTHROPIC_API_KEY: "a" });
