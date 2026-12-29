@@ -38,6 +38,7 @@ import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } fr
 import { oneLine } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistReminder, checklistTool } from "./session/checklist.js";
+import { speechReminder } from "./session/speech.js";
 import { followSubAgents } from "./session/outside.js";
 import { rememberTool } from "./session/remember-tool.js";
 import { kept, suggested } from "./commands/memory.js";
@@ -407,8 +408,8 @@ const makeSwarm: MakeSwarm = (dir, past) => {
 const guard = check(() => startGuard(config));
 // Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
 const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome(), off: () => bypass.on })];
-/** A client that shows the list of steps is to have one, from an agent that has the tool for it. */
-const reminder = opt.checklist && periphery ? checklistReminder(() => session.agent.log) : [];
+/** A client that shows the list of steps is to have one, from an agent that has the tool for it, and words beside it. */
+const reminder = opt.checklist && periphery ? [speechReminder, checklistReminder].flatMap((of) => of(() => session.agent.log)) : [];
 /** What the sub-agents read, for the remember tool. */
 const followed = followSubAgents(projectDir);
 /** The configured hooks that the agent has, to tell when they have changed, and their definitions. */

@@ -9,7 +9,8 @@ const look = { name: "look", description: "look", permission: "read", inputSchem
 const steps = (...status) => ({ steps: status.map((s, i) => ({ text: `step ${i}`, status: s })) });
 
 /** What stands beside each message while there is no list. */
-const BEGIN = /^If this takes a change to a file or more than two calls, begin with `checklist`/;
+const BEGIN =
+  /^If this takes more than one small change to files, or more than two calls, your first response has three parts: .* then `checklist`; then your first other call/;
 
 /** After how many calls of `look` each reminder came; the one beside a message is checked, and left out. `calls`: what the model does turn by turn: a list, or a look. */
 async function reminded(calls, prompts = 1) {
