@@ -19,7 +19,8 @@ A message for the running task is delivered when the current model step ends, wi
 A queued message waits for the whole task. So does a line that runs a [skill](skills.md), `/skill:<name>`, with either key. `"enterWhileRunning": "queue"` in `~/.pure/config.json`
 ([configuration](configuration.md)) swaps the two: Enter queues, and Ctrl+Enter sends to the task. To stop the task and send something else instead, type it and press Enter twice (or Esc,
 then Enter). There is no Alt+Enter key: Windows Terminal uses it for full screen. When the task ends, queued messages, and others it did not take, are sent together
-as one new task; a skill among them is a task of its own, in its turn.
+as one new task; a skill among them is a task of its own, in its turn. Then Esc stops one task and the next one starts; Up takes the last
+message that still waits back to edit.
 
 ## Modes and settings
 

@@ -539,6 +539,68 @@ describe("cli interactive", () => {
     assert.deepEqual(tasks, ["first", "hello b"]);
   });
 
+  test("a message sent to a task that ends with a skill to run waits in the queue of the skill's task", async () => {
+    const t = setup();
+    await t.type("first\r");
+    await t.type("/skill:deploy\r");
+    await t.type("hello c\r");
+    t.runs[0].end();
+    assert.match(await t.screen(), /queued · after this task[^\n]*: hello c/);
+    await t.type("also d\r");
+    t.runs[1].push({ type: "user", content: "also d", steer: true });
+    assert.match(await t.screen(), /queued · after this task[^\n]*: hello c/, "what the skill's task takes is another one");
+    t.runs[1].end();
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first", "/skill:deploy", "hello c"]);
+  });
+
+  test("after enter twice only what goes now says so, and nothing in the next task does", async () => {
+    const t = setup();
+    await t.type("first\r");
+    await t.type("now this\r");
+    await t.type("/skill:deploy\r");
+    await t.type("\r");
+    assert.match(await t.screen(), /sending now · stopping the task: now this\n[^\n]*queued · after this task[^\n]*: \/skill:deploy/);
+    t.runs[0].push({ type: "user", content: "now this", steer: true }); // it was quicker than the interrupt
+    await t.screen();
+    await t.type("\x1b[A"); // take the skill back
+    t.runs[0].end("interrupted");
+    await t.screen();
+    await t.type("\r");
+    assert.deepEqual(t.tasks, ["first", "/skill:deploy"]);
+    await t.type("later\x1b[13;5u");
+    const s = await t.screen();
+    assert.match(s, /queued · after this task[^\n]*: later/);
+    assert.doesNotMatch(s, /sending now/);
+  });
+
+  test("a queued message that never showed leaves its tag to no other", async () => {
+    const runs = [];
+    const t = setup({ hostOver: { start: () => (runs.push(fakeRun()), runs.at(-1)) } });
+    await t.type("first\r");
+    await t.type("later\x1b[13;5u");
+    runs[0].end();
+    await t.screen();
+    runs[1].end("blocked"); // a hook refused it: no user event
+    await t.screen();
+    await t.type("typed\r");
+    runs[2].push({ type: "user", content: "typed" });
+    const s = await t.screen();
+    assert.match(s, /❯ typed/);
+    assert.doesNotMatch(s, /❯ typed {3,}queued/);
+  });
+
+  test("ctrl+d while a message waits starts no task", async () => {
+    const t = setup();
+    await t.type("first\r");
+    await t.type("later\x1b[13;5u");
+    await t.type("\x04");
+    t.runs[0].end("interrupted");
+    await t.exited;
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(t.tasks, ["first"]);
+  });
+
   test("a message sent to the task says that plan mode is on, as one that starts a task does", async () => {
     const t = setup();
     await t.type("first\r");

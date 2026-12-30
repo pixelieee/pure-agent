@@ -35,6 +35,12 @@ export class WaitingMessages {
     return this.items.some((m) => m.kind === "queue" || !atOnce);
   }
 
+  /** How many of them, from the first, are the next task. */
+  private get part(): number {
+    const skill = this.items.findIndex((m) => namesSkill(m.text));
+    return skill < 0 ? this.items.length : Math.max(1, skill);
+  }
+
   /** The user had the task stopped to send them. */
   sendNow(): void {
     this.going = true;
@@ -46,27 +52,29 @@ export class WaitingMessages {
    * did not hurry it.
    */
   drain(): { text: string; queued: boolean } | undefined {
-    if (!this.items.length) return undefined;
-    const skill = this.items.findIndex((m) => namesSkill(m.text));
-    const next = this.items.splice(0, skill < 0 ? this.items.length : Math.max(1, skill));
+    const next = this.items.splice(0, this.part);
     this.items = this.items.map((m) => ({ ...m, kind: "queue" })); // the next task was not sent them
     const queued = !this.going && next.some((m) => m.kind === "queue");
     this.going = false;
+    if (!next.length) return undefined;
     return { text: next.map((m) => m.text).join("\n\n"), queued };
   }
 
   /** `atOnce` as for any(). */
   rows(width: number, { theme, glyphs }: Look, atOnce: boolean): string[] {
-    return this.items.map(({ kind, text }) => {
-      const label = this.going
-        ? "sending now · stopping the task:"
-        : kind === "steer"
-          ? atOnce
-            ? "goes to the agent now:"
-            : "goes to the task at its next step (enter stops it and sends now):"
-          : `queued · after this task (enter ${atOnce ? "stops the workers and " : ""}sends now · ↑ edits):`;
+    const going = this.going ? this.part : 0;
+    return this.items.map(({ kind, text }, i) => {
+      const steer = kind === "steer" && !this.going;
+      const label =
+        i < going
+          ? "sending now · stopping the task:"
+          : steer
+            ? atOnce
+              ? "goes to the agent now:"
+              : "goes to the task at its next step (enter stops it and sends now):"
+            : `queued · after this task (enter ${atOnce ? "stops the workers and " : ""}sends now · ↑ edits):`;
       const row = truncate(`  ${glyphs.followUp} ${label} ${text.replace(/\s+/g, " ")}`, width, glyphs.ellipsis);
-      return theme.fg(kind === "steer" ? "accent" : "muted", row);
+      return theme.fg(steer || i < going ? "accent" : "muted", row);
     });
   }
 }

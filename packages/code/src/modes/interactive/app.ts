@@ -424,7 +424,8 @@ export class Interactive {
     void this.command(parsed.name, parsed.arg);
   }
 
-  private startTask(text: string): void {
+  /** `queued`: it is marked as one that waited. */
+  private startTask(text: string, queued = false): void {
     if (this.busy) {
       this.busy.queued.push(text);
       return this.note(`queued · it goes once /${this.busy.name} is done`);
@@ -436,6 +437,7 @@ export class Interactive {
       return this.transcript.error(this.host.describeError(err));
     }
     this.run = { run, start: Date.now() };
+    this.transcript.queuedNext = queued;
     this.frameLog?.mark("submit");
     this.firstEvent = this.firstText = false;
     void this.consume(run);
@@ -459,10 +461,8 @@ export class Interactive {
 
   /** What waits becomes the next task (see WaitingMessages.drain). When it can't start, what is behind it does. */
   private startWaiting(): void {
-    for (let next: ReturnType<WaitingMessages["drain"]>; !this.run && !this.busy && (next = this.waiting.drain()); ) {
-      this.startTask(next.text);
-      this.transcript.queuedNext = !!this.run && next.queued;
-    }
+    for (let next: ReturnType<WaitingMessages["drain"]>; !this.run && !this.busy && !this.ended && (next = this.waiting.drain()); )
+      this.startTask(next.text, next.queued);
   }
 
   /** What Enter does while a task runs. */
@@ -624,7 +624,7 @@ export class Interactive {
     }
     if (lines.length) this.transcript.print(lines.flatMap((l) => this.commandRows(l)));
     for (const text of busy?.queued ?? []) this.waiting.add("queue", text);
-    if (busy) this.startWaiting();
+    if (more) this.startWaiting();
     this.replay();
     if (more) this.draw();
     else this.exit();
