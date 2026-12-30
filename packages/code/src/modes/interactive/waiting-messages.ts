@@ -47,12 +47,15 @@ export class WaitingMessages {
     return all;
   }
 
-  rows(width: number, { theme, glyphs }: Look): string[] {
+  /** `atOnce` as for any(). */
+  rows(width: number, { theme, glyphs }: Look, atOnce: boolean): string[] {
     return this.items.map(({ kind, text }) => {
       const label = this.going
         ? "sending now · stopping the task:"
         : kind === "steer"
-          ? "goes to the task at its next step (enter stops it and sends now):"
+          ? atOnce
+            ? "goes to the agent now:"
+            : "goes to the task at its next step (enter stops it and sends now):"
           : "queued · after this task (enter sends now · ↑ edits):";
       const row = truncate(`  ${glyphs.followUp} ${label} ${text.replace(/\s+/g, " ")}`, width, glyphs.ellipsis);
       return theme.fg(kind === "steer" ? "accent" : "muted", row);

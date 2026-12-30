@@ -244,7 +244,7 @@ describe("cli interactive", () => {
     await t.type("also the docs\r");
     await t.type("\r"); // the agent takes it at once: the workers are not stopped for it
     assert.deepEqual(run.sent, [{ type: "steer", content: "also the docs" }]);
-    assert.match(await t.screen(), /Waiting for workers[\s\S]*enter send now · esc stop the swarm/);
+    assert.match(await t.screen(), /Waiting for workers[\s\S]*↳ goes to the agent now: also the docs[\s\S]*enter send now · esc stop the swarm/);
     t.ui.inform(["worker  turns", "csv         2"]);
     assert.match(await t.screen(), /worker +turns\n.*csv +2/);
     await t.type("/swarm more\r");
@@ -491,6 +491,42 @@ describe("cli interactive", () => {
     t.runs[0].end();
     await t.screen();
     assert.deepEqual(t.tasks, ["first", "then x"]);
+  });
+
+  test("a skill waits for the end of the task with either key, as its instructions go with a task", async () => {
+    const t = setup();
+    await t.type("first\r");
+    await t.type("/skill:deploy to staging\r");
+    assert.match(await t.screen(), /queued · after this task[^\n]*: \/skill:deploy to staging/);
+    assert.deepEqual(t.runs[0].sent, []);
+    t.runs[0].end();
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first", "/skill:deploy to staging"]);
+    const other = setup({ options: { enterWhileRunning: "queue" } });
+    await other.type("first\r");
+    await other.type("/skill:deploy\x1b[13;5u");
+    assert.deepEqual(other.runs[0].sent, []);
+  });
+
+  test("a message sent to the task says that plan mode is on, as one that starts a task does", async () => {
+    const t = setup();
+    await t.type("first\r");
+    while (t.ui.mode !== "plan") await t.type(`${ESC}m`);
+    await t.type("and this\r");
+    const [{ content }] = t.runs[0].sent;
+    assert.equal(content[0].text, "and this");
+    assert.match(content[1].text, /Plan mode is on/);
+  });
+
+  test("enter twice also stops the task for a message that it has not taken yet, with none in the queue", async () => {
+    const t = setup();
+    await t.type("first\r");
+    await t.type("now this\r");
+    await t.type("\r");
+    assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "now this" }, { type: "interrupt" }]);
+    t.runs[0].end("interrupted");
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first", "now this"]);
   });
 
   test("a message that a hook refuses for the running task no longer waits, and the refusal shows", async () => {

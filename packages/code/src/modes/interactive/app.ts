@@ -62,6 +62,7 @@ import {
   wrap,
 } from "@pure-agent/tui";
 import { inputTurn } from "../../common/input-turn.js";
+import { namesSkill } from "../../session/skill-prompt.js";
 import { settlesSteer } from "../../common/steers.js";
 import { findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
@@ -993,9 +994,10 @@ export class Interactive {
     if (!this.run || parseLine(text).kind === "command") return this.submit(text);
     if (this.historyFile) appendHistory(this.historyFile, text);
     // While the agent only waits for its workers, a message goes to it at once: queued, it would wait for all of them.
-    const steer = (this.enter === "steer") !== (intent === "send-other") || this.atOnce;
+    // A skill needs a task of its own, whatever the key.
+    const steer = !namesSkill(text) && ((this.enter === "steer") !== (intent === "send-other") || this.atOnce);
     this.waiting.add(steer ? "steer" : "queue", text);
-    if (steer) this.run.run.send({ type: "steer", content: text });
+    if (steer) this.run.run.send({ type: "steer", content: this.approvals.task(text) });
   }
 
   /** The agent only waits for its swarm's workers, and takes at once what it is sent. */
@@ -1091,7 +1093,7 @@ export class Interactive {
       rows.push(this.phase(this.run.start));
       for (const x of this.host.swarm?.()?.workers ?? []) rows.push(t.fg("muted", truncate(`  ${g.followUp} ${x.name}: ${x.doing}`, w, g.ellipsis)));
     }
-    rows.push(...this.waiting.rows(w, this.look));
+    rows.push(...this.waiting.rows(w, this.look, this.atOnce));
     let cursor: { row: number; col: number } | undefined;
     const prompt = this.prompts[0];
     if (prompt) {
