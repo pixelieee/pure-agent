@@ -162,7 +162,7 @@ code 2 and the reason on stderr; for `anthropic` without credentials it is `need
 | Message | Effect |
 |---|---|
 | `{"type":"prompt","content":"..."}` | Start a task. While a task runs, the same as `steer` |
-| `{"type":"steer","content":"..."}` | Add a message to the running task at its next step. Its `user` event says that the task took it: one that comes in the last turn that `--max-turns` allows, or as the task ends, is not taken |
+| `{"type":"steer","content":"..."}` | Add a message to the running task at its next step. Its `user` event says that the task took it: one that comes in the last turn that `--max-turns` allows, or as the task ends, is not taken and in no log: send it again |
 | `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`, with its `id` as it came: the calls of a sub-agent or a worker have ids of their own, such as `#2#call_1_0` or `docs#1#call_1_0`. One for a call that does not wait does nothing. Optional `"reason"` is shown to the model on a denial. With `"always":true` it is a [lasting yes](#approvals); with a `req` too, the reply is `state` |
 | `{"type":"answer","id":"<id>","answers":[["<label>"]]}` | Answer a `question_request`: per question, the chosen labels or typed text (`[]` skips it). Without `answers` the questions are dismissed; optional `"reason"` tells the model why |
 | `{"type":"interrupt"}` | Stop the running task. Queued tools are cancelled, and permission checks that finish after the interrupt do not request approval |
