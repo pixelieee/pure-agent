@@ -67,7 +67,7 @@ import { findCommand, type CommandOutput, type CommandUI } from "../../commands/
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import type { ProviderSetup } from "../../config/configure-provider.js";
 import { envHelp } from "../../config/credentials.js";
-import { thinkingView } from "../../config/settings.js";
+import { type EnterWhileRunning, thinkingView } from "../../config/settings.js";
 import { Approvals } from "../approvals.js";
 import { BtwPanel, type SideAnswer } from "./btw-panel.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
@@ -154,6 +154,8 @@ export interface InteractiveOptions {
   thinking?: ThinkingView;
   /** Tool cards: first lines, or all of the output. */
   toolOutput?: "brief" | "full";
+  /** What Enter does with a message while a task runs. Default "steer". */
+  enterWhileRunning?: EnterWhileRunning;
   /** The colour scheme (PURE_SCHEME wins). */
   scheme?: string;
   /**
@@ -339,6 +341,7 @@ export class Interactive {
     });
     this.transcript.thinkingView = thinkingView(env.PURE_THINKING) ?? opts.thinking ?? "full";
     this.transcript.toolView = opts.toolOutput ?? "brief";
+    this.enter = opts.enterWhileRunning ?? "steer";
   }
 
   /** The start card while it is live; null once it is in the scrollback. */
@@ -456,6 +459,8 @@ export class Interactive {
     }
   }
 
+  /** What Enter does while a task runs. */
+  private readonly enter: EnterWhileRunning;
   private firstEvent = false;
   private firstText = false;
 
@@ -511,7 +516,8 @@ export class Interactive {
 
   /** What the TUI does in a command's place (see SlashCommand.open): pickers, the help sheet, the thinking toggle. */
   private readonly ui: CommandUI = {
-    help: () => this.transcript.print([...commandHelp().split("\n"), "", ...shortcutsSheet(this.width, this.look, shortcuts(this.legacyKeys))]),
+    help: () =>
+      this.transcript.print([...commandHelp().split("\n"), "", ...shortcutsSheet(this.width, this.look, shortcuts(this.legacyKeys, this.enter))]),
     pickSession: () => {
       const { list, current } = this.host.sessions!();
       if (!list.length) return this.note("no saved sessions for this directory yet");
@@ -969,14 +975,14 @@ export class Interactive {
         if (ed.empty) return void (this.sheet = !sheet);
         break;
       case undefined:
-        // The second Enter: on the empty input, with a message queued, stop the task and send the queue now.
-        if (k.name === "enter" && !k.ctrl && !k.alt && !k.shift && ed.empty && !menu && this.run && this.waiting.queued) {
+        // The second Enter: on the empty input, with a message that waits, stop the task and send it now.
+        if (k.name === "enter" && !k.ctrl && !k.alt && !k.shift && ed.empty && !menu && this.run && this.waiting.any(this.atOnce)) {
           this.waiting.sendNow();
           return this.interrupt();
         }
         break;
-      // While busy Ctrl+Enter steers; when idle it just sends. It is Enter to the editor.
-      case "steer":
+      // While busy Ctrl+Enter does what Enter does not; when idle it just sends. It is Enter to the editor.
+      case "send-other":
         k = { ...k, ctrl: false, alt: false, shift: false };
         break;
     }
@@ -987,9 +993,14 @@ export class Interactive {
     if (!this.run || parseLine(text).kind === "command") return this.submit(text);
     if (this.historyFile) appendHistory(this.historyFile, text);
     // While the agent only waits for its workers, a message goes to it at once: queued, it would wait for all of them.
-    const steer = intent === "steer" || this.host.swarm?.()?.waiting === true;
+    const steer = (this.enter === "steer") !== (intent === "send-other") || this.atOnce;
     this.waiting.add(steer ? "steer" : "queue", text);
     if (steer) this.run.run.send({ type: "steer", content: text });
+  }
+
+  /** The agent only waits for its swarm's workers, and takes at once what it is sent. */
+  private get atOnce(): boolean {
+    return this.host.swarm?.()?.waiting === true;
   }
 
   /** True when the terminal cannot tell Ctrl+Enter from Enter (the hints show the fallbacks). */
@@ -1098,7 +1109,7 @@ export class Interactive {
       cursor = { row: rows.length + box.cursor.row, col: box.cursor.col };
       rows.push(...box.lines);
       rows.push(...this.completer.render(w));
-      if (this.sheet) rows.push(...shortcutsSheet(w, this.look, shortcuts(this.legacyKeys)));
+      if (this.sheet) rows.push(...shortcutsSheet(w, this.look, shortcuts(this.legacyKeys, this.enter)));
     }
     rows.push(this.status(w));
     this.rowsDrawn = rows.length;
@@ -1121,7 +1132,7 @@ export class Interactive {
           : { context: info.contextWindow && used.context ? (100 * used.context) / info.contextWindow : undefined }),
         tokens: used.total || undefined,
         // An approval prompt has its own keys; the busy ones would not apply to it.
-        keys: this.run ? (this.prompts.length ? [[]] : busyKeys(this.legacyKeys, this.host.swarm?.()?.waiting)) : undefined,
+        keys: this.run ? (this.prompts.length ? [[]] : busyKeys(this.legacyKeys, this.atOnce, this.enter, this.waiting.queued)) : undefined,
         notice: Date.now() - this.exitArmed < 2000 ? "press ctrl+c again to exit" : undefined,
         hint: this.editor.mode === "shell" ? "shell command · backspace leaves shell mode" : MODE_HINT[this.mode],
       },

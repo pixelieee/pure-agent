@@ -29,6 +29,11 @@ export class WaitingMessages {
     return this.items.some((m) => m.kind === "queue");
   }
 
+  /** Whether a message waits that stopping the task would send sooner. `atOnce`: the task takes at once what is sent to it. */
+  any(atOnce: boolean): boolean {
+    return this.items.some((m) => m.kind === "queue" || !atOnce);
+  }
+
   /** The user had the task stopped to send them. */
   sendNow(): void {
     this.going = true;
@@ -44,12 +49,11 @@ export class WaitingMessages {
 
   rows(width: number, { theme, glyphs }: Look): string[] {
     return this.items.map(({ kind, text }) => {
-      const label =
-        kind === "steer"
-          ? "steer · next step:"
-          : this.going
-            ? "sending now · stopping the task:"
-            : "queued · after this task (enter sends now · ↑ edits):";
+      const label = this.going
+        ? "sending now · stopping the task:"
+        : kind === "steer"
+          ? "goes to the task at its next step (enter stops it and sends now):"
+          : "queued · after this task (enter sends now · ↑ edits):";
       const row = truncate(`  ${glyphs.followUp} ${label} ${text.replace(/\s+/g, " ")}`, width, glyphs.ellipsis);
       return theme.fg(kind === "steer" ? "accent" : "muted", row);
     });

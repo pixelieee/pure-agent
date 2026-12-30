@@ -228,15 +228,15 @@ You can keep typing. What Enter does depends on the key:
 
 | Key | Effect |
 |---|---|
-| Enter | Queue: the message is sent as the next task, after this one ends |
-| Enter twice | Interrupt and send: the second Enter, on the empty input, stops the task and sends the queue now |
-| Ctrl+Enter | Steer: the message is added to the running task at the next step |
+| Enter | Send the message to the running task: the model gets it at the next step |
+| Enter twice | Interrupt and send: the second Enter, on the empty input, stops the task and sends now what still waits |
+| Ctrl+Enter | Queue: the message is sent as the next task, after this one ends |
 | Esc | Stop the task; what you typed stays, and Enter then sends it as the next task |
 | Up | On an empty input: take the last queued message back to edit |
 
-Pending messages show above the input, as `steer · next step:` or `queued · after this task (enter sends now · ↑ edits):`; after the second Enter, as `sending now · stopping the task:`. Up on an
+The setting `enterWhileRunning` ([configuration](configuration.md)) swaps Enter and Ctrl+Enter. Messages that wait show above the input, as `goes to the task at its next step (enter stops it and sends now):` or `queued · after this task (enter sends now · ↑ edits):`; after the second Enter, as `sending now · stopping the task:`. Up on an
 empty input takes the last queued message back to edit. Several queued messages are sent together as one
-task. A steer the task did not take before it stopped is sent with them.
+task. A message for the task that it did not take before it stopped is sent with them.
 
 When a tool keeps returning the same result for the same input, pure tells the model so after the 3rd, 5th,
 8th and 12th time in a row (the transcript shows a dim line), and stops the task on the 13th. Calls that fail or
