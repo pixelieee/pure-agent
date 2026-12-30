@@ -348,6 +348,9 @@ same `req`. The events of a task, and its failure, do not.
     [notice](what-pure-sends.md#answers-while-a-task-runs) of what was answered. When the task has ended by then, or
     ends before it takes the message, the message starts a new one. Several such messages reach the task in the order in
     which you sent them.
+  - `UserPromptSubmit` [hooks](hooks.md) run when the task takes the message, not before the answer at once, which has the
+    message in its request. A client whose user has such a hook sends `steer` instead. A message that a hook refuses goes
+    to no task: the `hook` event has `steer` and `block`.
   - The reply has `"steered":true` when the message went on this way. If there is no answer, or none within 30 seconds, the
     reply is an `error` that has `steered` too: the message goes on all the same, without a notice.
   - `"steered":false`: the message goes to no task. So it is with what was sent before an `interrupt`, before the task was

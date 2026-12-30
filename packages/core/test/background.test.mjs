@@ -143,6 +143,28 @@ describe("background work", () => {
     assert.match((await run.result).result, /never mind/);
   });
 
+  test("a steer that comes as the run begins to wait does not wait for the work", async () => {
+    // Each round is one more step of the microtask queue later, so one of them falls right before the wait.
+    for (let steps = 0; steps < 12; steps++) {
+      const bg = work();
+      const client = fakeClient(() => ({ content: [text("ok")] }));
+      const hooks = [{ event: "UserPromptSubmit", run: ({ prompt }) => (prompt === "no" ? { block: "no" } : undefined) }];
+      const run = new Agent({ client, tools: [], background: bg, hooks }).stream("go");
+      await bg.isWaiting;
+      run.send({ type: "steer", content: "no" });
+      const events = run[Symbol.asyncIterator]();
+      while (!(await events.next()).value.event.block);
+      for (let i = 0; i < steps; i++) await undefined;
+      run.send({ type: "steer", content: "yes" });
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+      const { length } = client.requests;
+      bg.end();
+      await run.result;
+      assert.equal(length, 2, `${steps} steps after the refusal`);
+    }
+  });
+
   test("an interrupt stops the work: its usage counts for that run, its report goes to the next", async () => {
     const bg = work();
     const agent = new Agent({ client: fakeClient((_n, p) => ({ content: [text(JSON.stringify(p.messages))] })), tools: [], background: bg });

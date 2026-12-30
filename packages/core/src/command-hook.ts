@@ -52,6 +52,7 @@ export function wireInput(input: HookInput, fields: Record<string, unknown> = {}
     agent_id: input.agent,
     ...(input.source ? { source: input.source } : {}),
     ...(input.prompt !== undefined ? { prompt: textOf(input.prompt) } : {}),
+    ...(input.steer ? { steer: true } : {}),
     ...(input.call ? { tool_name: input.call.name, tool_input: input.call.input, tool_use_id: input.call.id } : {}),
     ...(input.event === "PostToolUse" ? { tool_response: input.output ?? "" } : {}),
     ...(input.event === "PostToolUseFailure" ? { error: input.output ?? "", ...(input.refused ? { refused: input.refused } : {}) } : {}),

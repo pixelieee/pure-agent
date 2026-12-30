@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import type { ChildStop, Envelope, Usage, UsageOrigin } from "@pure-agent/core";
 import { jsonLine, readLines } from "../common/json-lines.js";
-import { settlesSteer } from "../common/steers.js";
+import { refusesPrompt, settlesSteer } from "../common/steers.js";
 
 /** A message to a worker at work, from the lead or from the user. */
 export interface WorkerMessage {
@@ -25,6 +25,10 @@ export interface WorkerEnd {
   error?: string;
   /** Messages sent while it worked that it ended without reading. */
   unread: WorkerMessage[];
+  /** Messages sent while it worked that a hook refused. */
+  refused: WorkerMessage[];
+  /** A hook refused the task itself, with what was added to it. */
+  taskRefused: boolean;
 }
 
 export interface WorkerProcess {
@@ -95,6 +99,8 @@ export function startWorker(o: WorkerStart): WorkerProcess {
   const child = spawn(o.command, o.args, { detached: true, windowsHide: true, env: o.env, stdio: ["pipe", "pipe", "pipe"] });
   /** Messages sent and not yet seen in the child's log, oldest first. */
   const unread: WorkerMessage[] = [];
+  const refused: WorkerMessage[] = [];
+  let taskRefused = false;
   let started = false;
   let done: Pick<WorkerEnd, "stop" | "text" | "turns" | "usage"> | undefined;
   let error: string | undefined;
@@ -127,7 +133,9 @@ export function startWorker(o: WorkerStart): WorkerProcess {
         if (started) unread.shift();
         started = true;
       } else if (settlesSteer(env)) {
-        unread.shift(); // refused: it is not sent again
+        refused.push(...unread.splice(0, 1)); // it is not sent again
+      } else if (refusesPrompt(e)) {
+        taskRefused = true;
       } else if (e.type === "model_response") {
         const u = e.message.usage;
         turns++;
@@ -175,7 +183,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
     const settle = (why: string, clean = false) => {
       clearTimeout(killer);
       const origin = last ? { ...last, time: Date.now() } : {};
-      if (done && clean && error === undefined) resolve({ ...done, origin, unread });
+      if (done && clean && error === undefined) resolve({ ...done, origin, unread, refused, taskRefused });
       else
         resolve({
           stop: "error",
@@ -185,6 +193,8 @@ export function startWorker(o: WorkerStart): WorkerProcess {
           origin,
           error: error?.trim() || stderr.trim() || why,
           unread,
+          refused,
+          taskRefused,
         });
     };
     child.once("error", (err) => settle(`cannot start the worker: ${err.message}`));

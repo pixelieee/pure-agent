@@ -116,6 +116,8 @@ export class Loop {
     // Session and prompt hooks: the top-level agent only. A refused prompt never reaches the model or the log.
     const prelude: HookRecord[] = [];
     const promptId = () => `prompt:${this.host.log.filter((e) => e.type === "user").length}`;
+    /** Told apart from a prompt's: a refused one is no user event, and the next prompt would have its id. */
+    const steerId = () => `steer:${this.host.log.filter((e) => (e.type === "user" ? e.steer : e.type === "hook" && e.steer && e.block)).length}`;
     if (!rt.nested) {
       if (!state.started) {
         const source = state.resumed ? "resume" : "startup";
@@ -158,7 +160,7 @@ export class Loop {
       let took = false;
       while (rt.steers.length && !rt.signal.aborted) {
         const { content, by } = rt.steers[0]!;
-        const submit = rt.nested ? { records: [] } : await rt.fire({ event: "UserPromptSubmit", prompt: content, steer: true }, { id: promptId() });
+        const submit = rt.nested ? { records: [] } : await rt.fire({ event: "UserPromptSubmit", prompt: content, steer: true }, { id: steerId() });
         // Interrupted meanwhile: it was not taken, and the app may send it again.
         if (rt.signal.aborted) break;
         rt.steers.shift();
@@ -174,6 +176,7 @@ export class Loop {
     const moreToDo = async (): Promise<boolean> => {
       for (;;) {
         if (await takeSteers()) return true;
+        if (rt.steers.length && !rt.signal.aborted) continue; // it came just now, and nothing would end the wait for it
         if (!(await waitForBackground(rt, stopWorkAt))) return false;
         if (!rt.steers.length) return true;
       }

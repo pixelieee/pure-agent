@@ -118,7 +118,7 @@ export type HookRecord = {
   type: "hook";
   event: HookEvent;
   name: string;
-  /** What it fired for: a tool call id, a model message id (Stop), "prompt:<n>", "session". */
+  /** What it fired for: a tool call id, a model message id (Stop), "prompt:<n>", "steer:<n>", "session". */
   id: string;
   /** It fired for a message sent into the running task. With `block`, that message was left out. */
   steer?: true;

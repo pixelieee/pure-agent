@@ -6,6 +6,7 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 import { noticeBlock } from "@pure-agent/ai";
 import { Agent, commandHook, findShell } from "@pure-agent/core";
+import { wireInput } from "../dist/command-hook.js";
 import { dispatch } from "../dist/hooks.js";
 import { fakeClient, sleep, text, toolUse } from "../../../test/helpers.mjs";
 
@@ -185,10 +186,25 @@ describe("prompt, session and tool-result hooks", () => {
       hookRecords(agent).map((r) => [r.id, r.block, r.context]),
       [
         ["prompt:0", undefined, "about go"],
-        ["prompt:1", "looks like a secret", undefined],
-        ["prompt:1", undefined, "about also b"],
+        ["steer:0", "looks like a secret", undefined],
+        ["steer:1", undefined, "about also b"],
       ],
     );
+  });
+
+  test("a replay does not take the refusal of a message sent mid-task for one of the next prompt", async () => {
+    const hooks = [{ event: "UserPromptSubmit", run: ({ prompt }) => (prompt === "secret" ? { block: "no" } : { context: `about ${prompt}` }) }];
+    let run;
+    const client = fakeClient((n) => (n === 1 && run.send({ type: "steer", content: "secret" }), { content: [text(`answer ${n}`)] }));
+    const live = new Agent({ client, tools: [], hooks, system: "s" });
+    run = live.stream("go");
+    await run.result;
+    await live.run("next");
+    const replay = new Agent({ client: fakeClient(() => assert.fail("no API call")), tools: [], hooks, system: "s", replay: { log: live.log } });
+    await replay.run("go");
+    const next = await replay.run("next");
+    assert.deepEqual([next.stopReason, next.result], ["end_turn", "answer 2"]);
+    assert.deepEqual(replay.history, live.history);
   });
 
   test("a message refused after the model's last answer brings no further turn, also while work goes on beside the task", async () => {
@@ -422,6 +438,8 @@ describe("commandHook", () => {
     );
     const wire = JSON.parse(r.context);
     assert.equal(wire.hook_event_name, "PreToolUse");
+    assert.ok(!("steer" in wire));
+    assert.equal(wireInput({ event: "UserPromptSubmit", agent: "agent", cwd: "/p", prompt: "hi", steer: true }).steer, true);
     assert.equal(wire.tool_name, "shell");
     assert.deepEqual(wire.tool_input, { command: "rm -rf /" });
     assert.equal(wire.tool_use_id, "t1");
