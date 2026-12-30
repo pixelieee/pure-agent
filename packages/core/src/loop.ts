@@ -155,10 +155,12 @@ export class Loop {
       const at = background && background.active !== false ? stopWorkAt : lastTurnAt;
       return at !== undefined && Date.now() >= at;
     };
+    /** Whether a message of the user's waits that the run can still take: not after its last turn, as nothing would answer it. */
+    const canTake = () => rt.steers.length > 0 && turns < maxTurns && !rt.signal.aborted;
     /** What the user added since the last turn becomes part of the conversation, unless a hook refuses it. Whether any did. */
     const takeSteers = async (): Promise<boolean> => {
       let took = false;
-      while (rt.steers.length && !rt.signal.aborted) {
+      while (canTake()) {
         const { content, by } = rt.steers[0]!;
         const submit = rt.nested ? { records: [] } : await rt.fire({ event: "UserPromptSubmit", prompt: content, steer: true }, { id: steerId() });
         // Interrupted meanwhile: it was not taken, and the app may send it again.
@@ -168,7 +170,9 @@ export class Loop {
           rt.record({ type: "user", content, steer: true, ...(by === undefined ? {} : { by }) });
           took = true;
         }
-        for (const r of submit.records) rt.record(r);
+        // What a hook adds to a message is left out with it.
+        const said = submit.block ? submit.records.filter((r) => r.block || r.context === undefined) : submit.records;
+        for (const { context, ...r } of said) rt.record(submit.block || context === undefined ? r : { ...r, context });
       }
       return took;
     };
@@ -176,9 +180,9 @@ export class Loop {
     const moreToDo = async (): Promise<boolean> => {
       for (;;) {
         if (await takeSteers()) return true;
-        if (rt.steers.length && !rt.signal.aborted) continue; // it came just now, and nothing would end the wait for it
+        if (canTake()) continue; // it came just now, and nothing would end the wait for it
         if (!(await waitForBackground(rt, stopWorkAt))) return false;
-        if (!rt.steers.length) return true;
+        if (!canTake()) return true;
       }
     };
     /** The provider refused tool_choice "none" on the last turn: send it without. */
@@ -188,7 +192,7 @@ export class Loop {
       if (rt.signal.aborted) return finish("interrupted");
       await takeSteers();
       if (rt.signal.aborted) return finish("interrupted");
-      if (turns >= (this.host.options.maxTurns ?? 100)) return finish("max_turns");
+      if (turns >= maxTurns) return finish("max_turns");
       this.host.logNews(rt);
       this.host.replayCompaction(rt);
       if (compactNext && this.host.options.compaction !== false && !this.host.replay) {
@@ -280,6 +284,7 @@ export class Loop {
         run = calls.filter((c) => c.name !== STRUCTURED_OUTPUT);
         invalidOutputs++;
       }
+      if (message.stop_reason === "model_context_window_exceeded") compactNext = true;
       if (calls.length === 0 && (await takeSteers())) continue; // the user added something; keep going
       if (output && calls.length === 0 && message.stop_reason !== "max_tokens") {
         if (await moreToDo()) continue;
@@ -291,7 +296,6 @@ export class Loop {
       }
       // Cut off by the output cap or by the context window: the last tool call may be cut too.
       const cutOff = message.stop_reason === "max_tokens" || message.stop_reason === "model_context_window_exceeded";
-      if (message.stop_reason === "model_context_window_exceeded") compactNext = true;
       if (calls.length === 0) {
         if (cutOff) return finish("max_tokens");
         if (await moreToDo()) continue;

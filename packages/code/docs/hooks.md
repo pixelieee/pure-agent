@@ -149,6 +149,9 @@ formatter does not run for a call that was still going when you interrupted. A h
 with the programs it started. When that leaves `SessionStart` without any context, its hooks run again with your next
 prompt.
 
+In a [swarm](subagents.md#swarm-mode), a `UserPromptSubmit` hook runs for your message to a worker when the worker takes it. When the
+worker ends or is stopped before that, its report quotes the message to the lead, and no hook has run for it.
+
 ## /hooks
 
 `/hooks` lists every hook with its file, whether it runs, waits for approval, or is only listed, and all of its fields: the

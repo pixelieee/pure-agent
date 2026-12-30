@@ -192,6 +192,27 @@ describe("prompt, session and tool-result hooks", () => {
     );
   });
 
+  test("what a hook adds to a message sent mid-task is left out with it when a later hook refuses the message", async () => {
+    const hooks = [
+      { name: "adds", event: "UserPromptSubmit", run: ({ steer }) => (steer ? { context: "about it" } : undefined) },
+      { name: "guard", event: "UserPromptSubmit", run: ({ steer }) => (steer ? { block: "no" } : undefined) },
+    ];
+    let run;
+    const client = fakeClient((n) => {
+      if (n > 1) return { content: [text("done")] };
+      run.send({ type: "steer", content: "secret" });
+      return { stop_reason: "tool_use", content: [toolUse("t1", "look", { path: "a" })] };
+    });
+    const agent = new Agent({ client, tools: [look], hooks, system: "s" });
+    run = agent.stream("go");
+    await run.result;
+    assert.ok(!JSON.stringify(client.requests[1]).includes("about it"));
+    assert.deepEqual(
+      hookRecords(agent).map((r) => [r.name, r.block, "context" in r]),
+      [["guard", "no", false]],
+    );
+  });
+
   test("a replay does not take the refusal of a message sent mid-task for one of the next prompt", async () => {
     const hooks = [{ event: "UserPromptSubmit", run: ({ prompt }) => (prompt === "secret" ? { block: "no" } : { context: `about ${prompt}` }) }];
     let run;
