@@ -43,7 +43,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
-- `UserPromptSubmit` hooks also run for a `steer`, with `steer: true` in their input. One that refuses leaves the message out, and
+- `UserPromptSubmit` hooks also run for a `steer`, with `steer: true` in their input and in the `hook` event. One that refuses leaves the message out, and
   the run goes on.
 - Neighbouring calls of `read` tools, sub-agents included, run in parallel also when another call of the same turn is a `write` or
   `exec`. Before, one such call made all of them run in turn.

@@ -480,7 +480,7 @@ describe("cli interactive", () => {
 
   test("a message that a hook refuses for the running task no longer waits, and the refusal shows", async () => {
     const t = setup();
-    const refused = { type: "hook", event: "UserPromptSubmit", name: "guard", id: "prompt:1", block: "looks like a secret" };
+    const refused = { type: "hook", event: "UserPromptSubmit", name: "guard", id: "prompt:1", steer: true, block: "looks like a secret" };
     await t.type("first\r");
     await t.type("hunter2\x1b[13;5u");
     await t.type("also b\x1b[13;5u");

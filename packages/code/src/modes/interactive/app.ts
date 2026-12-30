@@ -62,6 +62,7 @@ import {
   wrap,
 } from "@pure-agent/tui";
 import { inputTurn } from "../../common/input-turn.js";
+import { settlesSteer } from "../../common/steers.js";
 import { findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import type { ProviderSetup } from "../../config/configure-provider.js";
@@ -432,7 +433,7 @@ export class Interactive {
     }
     this.run = { run, start: Date.now() };
     this.frameLog?.mark("submit");
-    this.begun = this.firstEvent = this.firstText = false;
+    this.firstEvent = this.firstText = false;
     void this.consume(run);
     this.draw();
   }
@@ -455,8 +456,6 @@ export class Interactive {
     }
   }
 
-  /** The task has its own message; what it is told from then on was sent into it. */
-  private begun = false;
   private firstEvent = false;
   private firstText = false;
 
@@ -464,10 +463,7 @@ export class Interactive {
     this.transcript.push(env);
     const e = env.event;
     if (this.frameLog && !this.firstEvent && e.type !== "user") (this.firstEvent = true), this.frameLog.mark(`first-event ${e.type}`);
-    if (e.type === "user") this.begun = true;
-    // Taken by the run, or refused by a hook. A refusal before the task's own message is about that one.
-    if (e.type === "user" ? e.steer : e.type === "hook" && e.event === "UserPromptSubmit" && e.block !== undefined && this.begun)
-      this.waiting.taken();
+    if (settlesSteer(env)) this.waiting.taken();
     if (e.type === "approval_request") {
       const shown = this.approvals.shown(e);
       // Asked just before a switch to another mode: decided like the calls after it.

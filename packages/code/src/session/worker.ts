@@ -4,6 +4,7 @@
 import { spawn } from "node:child_process";
 import type { ChildStop, Envelope, Usage, UsageOrigin } from "@pure-agent/core";
 import { jsonLine, readLines } from "../common/json-lines.js";
+import { settlesSteer } from "../common/steers.js";
 
 /** A message to a worker at work, from the lead or from the user. */
 export interface WorkerMessage {
@@ -125,6 +126,8 @@ export function startWorker(o: WorkerStart): WorkerProcess {
       if (e.type === "user") {
         if (started) unread.shift();
         started = true;
+      } else if (settlesSteer(env)) {
+        unread.shift(); // refused: it is not sent again
       } else if (e.type === "model_response") {
         const u = e.message.usage;
         turns++;

@@ -117,6 +117,23 @@ describe("swarm mode", () => {
     assert.equal(swarm.list()[0].turns, 2, "one for each task");
   });
 
+  test("a message that a hook refused for the worker is not sent to it again", async () => {
+    const script = `${CHILD} on((m) => {
+      if (m.type === "prompt") say({ type: "user", content: m.content });
+      if (m.type === "steer") {
+        say({ type: "hook", event: "UserPromptSubmit", name: "guard", id: "prompt:1", steer: true, block: "no" });
+        done("did first");
+      } });`;
+    const { swarm, ctx } = setup(script);
+    swarm.start("w", "first", undefined, ctx);
+    swarm.send("w", "second", ctx);
+    let got = "";
+    while (await swarm.wait(never)) got += `${swarm.take().content}\n`;
+    assert.match(got, /did first/);
+    assert.doesNotMatch(got, /not read|another report/);
+    assert.equal(swarm.list()[0].turns, 1);
+  });
+
   test("a task that ended before its first save does not count, so a later one is told of as it ended", async () => {
     const script = `${CHILD} on((m) => {
       if (m.type !== "prompt") return;
