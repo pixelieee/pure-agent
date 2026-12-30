@@ -73,6 +73,7 @@ import { busyKeys, intentOf, shortcuts } from "./keymap.js";
 import { type FormHost, ProviderForm, type ProviderChoice } from "./provider-form.js";
 import { Setup, type SetupResult } from "./setup.js";
 import { menuEntries, type MenuSkill } from "./slash-menu.js";
+import { WaitingMessages } from "./waiting-messages.js";
 
 export interface Host {
   /** Start a task on the current agent. */
@@ -254,15 +255,10 @@ export class Interactive {
   private restingSince = 0;
   private shown: ApprovalPrompt | QuestionPrompt | undefined;
   private readonly settle: number;
-  /**
-   * Messages typed while a task runs: steers (already sent to the run, shown until it delivers them)
-   * and queued ones (sent together as the next task).
-   */
-  private pending: { kind: "steer" | "queue"; text: string }[] = [];
+  /** Messages typed while a task runs that it has not taken yet. */
+  private readonly waiting = new WaitingMessages();
   /** Ctrl+O's full-screen view of the transcript unfolded, on the alternate screen; null when it is closed. */
   private pager: Pager | null = null;
-  /** Enter on the empty input stopped the task so the queue goes now (see keymap.ts). */
-  private sendingNow = false;
   private readonly completer: Completer;
   private ended = false;
   private overlay: Overlay | null = null;
@@ -436,7 +432,7 @@ export class Interactive {
     }
     this.run = { run, start: Date.now() };
     this.frameLog?.mark("submit");
-    this.firstEvent = this.firstText = false;
+    this.begun = this.firstEvent = this.firstText = false;
     void this.consume(run);
     this.draw();
   }
@@ -452,15 +448,15 @@ export class Interactive {
       this.prompts = [];
       this.approvals.clear();
       // Queued messages and steers the run did not take (it was interrupted): together, the next task.
-      const rest = this.pending.map((p) => p.text).join("\n\n");
-      this.transcript.queuedNext = !this.sendingNow && this.pending.some((p) => p.kind === "queue");
-      this.pending = [];
-      this.sendingNow = false;
-      if (rest) this.startTask(rest);
+      const rest = this.waiting.drain();
+      this.transcript.queuedNext = rest.queued;
+      if (rest.text) this.startTask(rest.text);
       this.draw();
     }
   }
 
+  /** The task has its own message; what it is told from then on was sent into it. */
+  private begun = false;
   private firstEvent = false;
   private firstText = false;
 
@@ -468,10 +464,10 @@ export class Interactive {
     this.transcript.push(env);
     const e = env.event;
     if (this.frameLog && !this.firstEvent && e.type !== "user") (this.firstEvent = true), this.frameLog.mark(`first-event ${e.type}`);
-    if (e.type === "user" && e.steer) {
-      const i = this.pending.findIndex((p) => p.kind === "steer");
-      if (i >= 0) this.pending.splice(i, 1);
-    }
+    if (e.type === "user") this.begun = true;
+    // Taken by the run, or refused by a hook. A refusal before the task's own message is about that one.
+    if (e.type === "user" ? e.steer : e.type === "hook" && e.event === "UserPromptSubmit" && e.block !== undefined && this.begun)
+      this.waiting.taken();
     if (e.type === "approval_request") {
       const shown = this.approvals.shown(e);
       // Asked just before a switch to another mode: decided like the calls after it.
@@ -965,8 +961,8 @@ export class Interactive {
         break;
       case "history": {
         // ↑ on an empty input takes the last queued message back to edit.
-        const i = this.pending.map((p) => p.kind).lastIndexOf("queue");
-        if (ed.empty && !menu && i >= 0) return void ed.setText(this.pending.splice(i, 1)[0].text);
+        const last = ed.empty && !menu ? this.waiting.takeBack() : undefined;
+        if (last !== undefined) return void ed.setText(last);
         break;
       }
       case "expand":
@@ -978,8 +974,8 @@ export class Interactive {
         break;
       case undefined:
         // The second Enter: on the empty input, with a message queued, stop the task and send the queue now.
-        if (k.name === "enter" && !k.ctrl && !k.alt && !k.shift && ed.empty && !menu && this.run && this.pending.some((p) => p.kind === "queue")) {
-          this.sendingNow = true;
+        if (k.name === "enter" && !k.ctrl && !k.alt && !k.shift && ed.empty && !menu && this.run && this.waiting.queued) {
+          this.waiting.sendNow();
           return this.interrupt();
         }
         break;
@@ -996,7 +992,7 @@ export class Interactive {
     if (this.historyFile) appendHistory(this.historyFile, text);
     // While the agent only waits for its workers, a message goes to it at once: queued, it would wait for all of them.
     const steer = intent === "steer" || this.host.swarm?.()?.waiting === true;
-    this.pending.push({ kind: steer ? "steer" : "queue", text });
+    this.waiting.add(steer ? "steer" : "queue", text);
     if (steer) this.run.run.send({ type: "steer", content: text });
   }
 
@@ -1088,16 +1084,7 @@ export class Interactive {
       rows.push(this.phase(this.run.start));
       for (const x of this.host.swarm?.()?.workers ?? []) rows.push(t.fg("muted", truncate(`  ${g.followUp} ${x.name}: ${x.doing}`, w, g.ellipsis)));
     }
-    for (const p of this.pending) {
-      const label =
-        p.kind === "steer"
-          ? "steer · next step:"
-          : this.sendingNow
-            ? "sending now · stopping the task:"
-            : "queued · after this task (enter sends now · ↑ edits):";
-      const row = truncate(`  ${g.followUp} ${label} ${p.text.replace(/\s+/g, " ")}`, w, g.ellipsis);
-      rows.push(p.kind === "steer" ? t.fg("accent", row) : t.fg("muted", row));
-    }
+    rows.push(...this.waiting.rows(w, this.look));
     let cursor: { row: number; col: number } | undefined;
     const prompt = this.prompts[0];
     if (prompt) {

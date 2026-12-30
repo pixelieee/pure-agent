@@ -106,7 +106,7 @@ and `eval '...'`, are not checked at the start: use `/` in their paths.
 | Event | When | What the command can do |
 |---|---|---|
 | `SessionStart` | Before the first task of a conversation | Print context for the model |
-| `UserPromptSubmit` | Before your prompt reaches the model | Refuse it (exit 2): the task stops and nothing is sent. Print context |
+| `UserPromptSubmit` | Before your prompt reaches the model, also one you send into a running task. Not for `/btw` | Refuse it (exit 2): the task stops and nothing is sent, or a running task goes on without the message. Print context |
 | `PreToolUse` | Before a tool call is approved and run, for every tool, reading ones too | Refuse it, rewrite its input, ask you first, add context |
 | `PostToolUse` | After a call succeeded | Add context (exit 2 sends stderr to the model) |
 | `PostToolUseFailure` | After a call failed, or was not run: `refused` says why (`invalid` input, `unknown` tool, input `cut` off, refused by a `hook`, `denied`) | The same |

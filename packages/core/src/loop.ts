@@ -115,6 +115,7 @@ export class Loop {
 
     // Session and prompt hooks: the top-level agent only. A refused prompt never reaches the model or the log.
     const prelude: HookRecord[] = [];
+    const promptId = () => `prompt:${this.host.log.filter((e) => e.type === "user").length}`;
     if (!rt.nested) {
       if (!state.started) {
         const source = state.resumed ? "resume" : "startup";
@@ -122,8 +123,7 @@ export class Loop {
         // Interrupted before any of them gave context: the next run starts the session, and they all run again.
         state.started = !rt.signal.aborted || prelude.some((r) => r.context !== undefined);
       }
-      const id = `prompt:${this.host.log.filter((e) => e.type === "user").length}`;
-      const submit = await rt.fire({ event: "UserPromptSubmit", prompt: input }, { id });
+      const submit = await rt.fire({ event: "UserPromptSubmit", prompt: input }, { id: promptId() });
       prelude.push(...submit.records);
       if (submit.block || rt.signal.aborted) {
         for (const r of prelude) rt.record(r);
@@ -153,16 +153,38 @@ export class Loop {
       const at = background && background.active !== false ? stopWorkAt : lastTurnAt;
       return at !== undefined && Date.now() >= at;
     };
-    /** What the user added since the last turn becomes part of the conversation. */
-    const takeSteers = () => {
-      for (const { content, by } of rt.steers.splice(0)) rt.record({ type: "user", content, steer: true, ...(by === undefined ? {} : { by }) });
+    /** What the user added since the last turn becomes part of the conversation, unless a hook refuses it. Whether any did. */
+    const takeSteers = async (): Promise<boolean> => {
+      let took = false;
+      while (rt.steers.length && !rt.signal.aborted) {
+        const { content, by } = rt.steers[0]!;
+        const submit = rt.nested ? { records: [] } : await rt.fire({ event: "UserPromptSubmit", prompt: content, steer: true }, { id: promptId() });
+        // Interrupted meanwhile: it was not taken, and the app may send it again.
+        if (rt.signal.aborted) break;
+        rt.steers.shift();
+        if (!submit.block) {
+          rt.record({ type: "user", content, steer: true, ...(by === undefined ? {} : { by }) });
+          took = true;
+        }
+        for (const r of submit.records) rt.record(r);
+      }
+      return took;
+    };
+    /** The model ended its turn: whether there is something to go on with, now or from the work beside the run. */
+    const moreToDo = async (): Promise<boolean> => {
+      for (;;) {
+        if (await takeSteers()) return true;
+        if (!(await waitForBackground(rt, stopWorkAt))) return false;
+        if (!rt.steers.length) return true;
+      }
     };
     /** The provider refused tool_choice "none" on the last turn: send it without. */
     let noChoice = false;
 
     for (;;) {
       if (rt.signal.aborted) return finish("interrupted");
-      takeSteers();
+      await takeSteers();
+      if (rt.signal.aborted) return finish("interrupted");
       if (turns >= (this.host.options.maxTurns ?? 100)) return finish("max_turns");
       this.host.logNews(rt);
       this.host.replayCompaction(rt);
@@ -178,8 +200,8 @@ export class Loop {
         wrapUp = turns + 1 >= maxTurns ? "max_turns" : "timeout";
         // What works beside the run ends first, so that the last turn knows how far it came. The turn's own time is not used for it.
         const stopped = await stopBackground(rt, lastTurnAt === undefined ? undefined : lastTurnAt - Date.now());
+        await takeSteers();
         if (rt.signal.aborted) return finish("interrupted");
-        takeSteers();
         const why = wrapUp === "max_turns" ? "the turn limit is reached" : "the time limit is near";
         const open = stopped ? "" : " Some of the work beside you has not stopped yet, and its report is missing here: say so.";
         const content = `This is the last turn: ${why}, and tools are unavailable.${open} Reply with what was done and what remains.`;
@@ -255,8 +277,9 @@ export class Loop {
         run = calls.filter((c) => c.name !== STRUCTURED_OUTPUT);
         invalidOutputs++;
       }
-      if (output && calls.length === 0 && !rt.steers.length && message.stop_reason !== "max_tokens") {
-        if (await waitForBackground(rt, stopWorkAt)) continue;
+      if (calls.length === 0 && (await takeSteers())) continue; // the user added something; keep going
+      if (output && calls.length === 0 && message.stop_reason !== "max_tokens") {
+        if (await moreToDo()) continue;
         if (rt.signal.aborted) return finish("interrupted");
         if (nudged) return finish("output_invalid");
         nudged = true;
@@ -267,9 +290,8 @@ export class Loop {
       const cutOff = message.stop_reason === "max_tokens" || message.stop_reason === "model_context_window_exceeded";
       if (message.stop_reason === "model_context_window_exceeded") compactNext = true;
       if (calls.length === 0) {
-        if (rt.steers.length && !rt.signal.aborted) continue; // the user added something; keep going
         if (cutOff) return finish("max_tokens");
-        if (await waitForBackground(rt, stopWorkAt)) continue;
+        if (await moreToDo()) continue;
         if (rt.signal.aborted) return finish("interrupted");
         const stop = await rt.fire({ event: "Stop", stopHookActive: stopBlocks > 0, lastMessage: text }, { id: message.id });
         const cap = this.host.options.stopHookCap ?? HOOK_LIMITS.stopBlocks;

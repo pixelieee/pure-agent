@@ -91,7 +91,7 @@ export function repeatGuard(opts: RepeatGuardOptions = {}): Hook[] {
   return [
     { name, event: "PostToolUse", run: count },
     { name, event: "PostToolUseFailure", run: count },
-    { name, event: "UserPromptSubmit", run: () => void streaks.clear() },
+    { name, event: "UserPromptSubmit", run: ({ steer }) => void (steer || streaks.clear()) },
     { name, event: "PostCompact", run: (i) => void streaks.delete(i.agent) },
   ];
 }

@@ -49,6 +49,8 @@ export interface HookInput {
   summary?: string;
   /** UserPromptSubmit: the prompt. */
   prompt?: Content;
+  /** UserPromptSubmit: the prompt was sent into a running task. Refused, it is left out and the task goes on. */
+  steer?: true;
   /** Tool events: the call, with the input as rewritten by earlier hooks. */
   call?: ToolCall;
   tool?: { name: string; permission: Permission };

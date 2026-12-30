@@ -43,6 +43,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
+- `UserPromptSubmit` hooks also run for a `steer`, with `steer: true` in their input. One that refuses leaves the message out, and
+  the run goes on.
 - Neighbouring calls of `read` tools, sub-agents included, run in parallel also when another call of the same turn is a `write` or
   `exec`. Before, one such call made all of them run in turn.
 - On Windows the string command of a `commandHook()` runs in the bash that `findShell()` finds, as shell commands do, and in

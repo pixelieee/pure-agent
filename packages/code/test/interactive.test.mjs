@@ -478,6 +478,22 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /❯ then x {3,}queued/, "with the queued tag");
   });
 
+  test("a message that a hook refuses for the running task no longer waits, and the refusal shows", async () => {
+    const t = setup();
+    const refused = { type: "hook", event: "UserPromptSubmit", name: "guard", id: "prompt:1", block: "looks like a secret" };
+    await t.type("first\r");
+    await t.type("hunter2\x1b[13;5u");
+    await t.type("also b\x1b[13;5u");
+    t.runs[0].push(refused);
+    const s = await t.screen();
+    assert.match(s, /Hook guard refused the prompt · looks like a secret/);
+    assert.doesNotMatch(s, /hunter2/);
+    assert.match(s, /next step: also b/);
+    t.runs[0].end();
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first", "also b"]);
+  });
+
   test("enter twice interrupts and sends: the queue goes at once", async () => {
     const t = setup();
     await t.type("first\r");
