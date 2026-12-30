@@ -452,11 +452,16 @@ export class Interactive {
       this.run = null;
       this.prompts = [];
       this.approvals.clear();
-      // Queued messages and steers the run did not take (it was interrupted): together, the next task.
-      const rest = this.waiting.drain();
-      this.transcript.queuedNext = rest.queued;
-      if (rest.text) this.startTask(rest.text);
+      this.startWaiting(); // also what was sent and the run did not take
       this.draw();
+    }
+  }
+
+  /** What waits becomes the next task (see WaitingMessages.drain). When it can't start, what is behind it does. */
+  private startWaiting(): void {
+    for (let next: ReturnType<WaitingMessages["drain"]>; !this.run && !this.busy && (next = this.waiting.drain()); ) {
+      this.startTask(next.text);
+      this.transcript.queuedNext = !!this.run && next.queued;
     }
   }
 
@@ -618,7 +623,8 @@ export class Interactive {
       if (busy) this.busy = null;
     }
     if (lines.length) this.transcript.print(lines.flatMap((l) => this.commandRows(l)));
-    if (busy?.queued.length) this.startTask(busy.queued.join("\n\n"));
+    for (const text of busy?.queued ?? []) this.waiting.add("queue", text);
+    if (busy) this.startWaiting();
     this.replay();
     if (more) this.draw();
     else this.exit();
@@ -994,7 +1000,6 @@ export class Interactive {
     if (!this.run || parseLine(text).kind === "command") return this.submit(text);
     if (this.historyFile) appendHistory(this.historyFile, text);
     // While the agent only waits for its workers, a message goes to it at once: queued, it would wait for all of them.
-    // A skill needs a task of its own, whatever the key.
     const steer = !namesSkill(text) && ((this.enter === "steer") !== (intent === "send-other") || this.atOnce);
     this.waiting.add(steer ? "steer" : "queue", text);
     if (steer) this.run.run.send({ type: "steer", content: this.approvals.task(text) });

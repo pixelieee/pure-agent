@@ -508,6 +508,37 @@ describe("cli interactive", () => {
     assert.deepEqual(other.runs[0].sent, []);
   });
 
+  test("a skill among the messages that wait is a task of its own, and the others keep their order", async () => {
+    const t = setup();
+    const end = async (i) => (t.runs[i].end(), t.screen());
+    await t.type("first\r");
+    for (const text of ["hello a", "/skill:deploy x", "hello b", "hello c"]) await t.type(`${text}\x1b[13;5u`);
+    await end(0);
+    assert.deepEqual(t.tasks, ["first", "hello a"]);
+    assert.match(await t.screen(), /queued · after this task[^\n]*: \/skill:deploy x\n[^\n]*: hello b\n/);
+    await end(1);
+    await end(2);
+    assert.deepEqual(t.tasks, ["first", "hello a", "/skill:deploy x", "hello b\n\nhello c"]);
+    await end(3);
+    assert.equal(t.tasks.length, 4);
+  });
+
+  test("a waiting skill that can't run makes room for what is behind it", async () => {
+    const [tasks, runs] = [[], []];
+    const start = (content) => {
+      if (content.startsWith("/skill:")) throw new Error("no skill named nope");
+      tasks.push(content);
+      runs.push(fakeRun());
+      return runs.at(-1);
+    };
+    const t = setup({ hostOver: { start } });
+    await t.type("first\r");
+    for (const text of ["/skill:nope", "hello b"]) await t.type(`${text}\x1b[13;5u`);
+    runs[0].end();
+    assert.match(await t.screen(), /no skill named nope/);
+    assert.deepEqual(tasks, ["first", "hello b"]);
+  });
+
   test("a message sent to the task says that plan mode is on, as one that starts a task does", async () => {
     const t = setup();
     await t.type("first\r");

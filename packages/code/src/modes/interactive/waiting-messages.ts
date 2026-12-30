@@ -1,6 +1,7 @@
 // Messages typed while a task runs that it has not taken yet: those sent to it, and those kept for after it. The TUI shows
 // them above the input until they go.
 import { type Look, truncate } from "@pure-agent/tui";
+import { namesSkill } from "../../session/skill-prompt.js";
 
 export class WaitingMessages {
   private items: { kind: "steer" | "queue"; text: string }[] = [];
@@ -39,12 +40,19 @@ export class WaitingMessages {
     this.going = true;
   }
 
-  /** The task is over: what waited, together, is the next one. `queued`: it is marked as queued, as the user did not hurry it. */
-  drain(): { text: string; queued: boolean } {
-    const all = { text: this.items.map((m) => m.text).join("\n\n"), queued: this.queued && !this.going };
-    this.items = [];
+  /**
+   * The task is over: what waited, together, is the next one. A skill is one of its own, as its instructions go with a message
+   * that begins with it; what is behind it, or it behind others, goes on waiting. `queued`: it is marked as queued, as the user
+   * did not hurry it.
+   */
+  drain(): { text: string; queued: boolean } | undefined {
+    if (!this.items.length) return undefined;
+    const skill = this.items.findIndex((m) => namesSkill(m.text));
+    const next = this.items.splice(0, skill < 0 ? this.items.length : Math.max(1, skill));
+    this.items = this.items.map((m) => ({ ...m, kind: "queue" })); // the next task was not sent them
+    const queued = !this.going && next.some((m) => m.kind === "queue");
     this.going = false;
-    return all;
+    return { text: next.map((m) => m.text).join("\n\n"), queued };
   }
 
   /** `atOnce` as for any(). */
@@ -56,7 +64,7 @@ export class WaitingMessages {
           ? atOnce
             ? "goes to the agent now:"
             : "goes to the task at its next step (enter stops it and sends now):"
-          : "queued · after this task (enter sends now · ↑ edits):";
+          : `queued · after this task (enter ${atOnce ? "stops the workers and " : ""}sends now · ↑ edits):`;
       const row = truncate(`  ${glyphs.followUp} ${label} ${text.replace(/\s+/g, " ")}`, width, glyphs.ellipsis);
       return theme.fg(kind === "steer" ? "accent" : "muted", row);
     });
