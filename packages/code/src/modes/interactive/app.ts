@@ -400,6 +400,7 @@ export class Interactive {
   exit(): void {
     if (this.ended) return;
     if (this.pager) this.closePager();
+    this.transcript.print(this.waiting.unsent(this.busy?.queued ?? [], !!this.historyFile, this.width, this.look));
     this.ended = true;
     this.frames.stop();
     this.frameLog?.close();
@@ -455,7 +456,6 @@ export class Interactive {
       this.prompts = [];
       this.approvals.clear();
       this.startWaiting(); // also what was sent and the run did not take
-      this.draw();
     }
   }
 
@@ -463,6 +463,7 @@ export class Interactive {
   private startWaiting(): void {
     for (let next: ReturnType<WaitingMessages["drain"]>; !this.run && !this.busy && !this.ended && (next = this.waiting.drain()); )
       this.startTask(next.text, next.queued);
+    this.draw();
   }
 
   /** What Enter does while a task runs. */
@@ -624,9 +625,8 @@ export class Interactive {
     }
     if (lines.length) this.transcript.print(lines.flatMap((l) => this.commandRows(l)));
     for (const text of busy?.queued ?? []) this.waiting.add("queue", text);
+    this.replay(); // before a task starts: its message comes after the loaded ones
     if (more) this.startWaiting();
-    this.replay();
-    if (more) this.draw();
     else this.exit();
     return more && !rejected;
   }

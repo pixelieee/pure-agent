@@ -60,6 +60,14 @@ export class WaitingMessages {
     return { text: next.map((m) => m.text).join("\n\n"), queued };
   }
 
+  /** pure ends: a row for each that was not sent, `typed` during a command as well. `kept`: the prompt history has them. */
+  unsent(typed: string[], kept: boolean, width: number, { theme, glyphs }: Look): string[] {
+    const label = `not sent${kept ? " (↑ brings it back next time)" : ""}:`;
+    return [...this.items.map((m) => m.text), ...typed].map((text) =>
+      theme.fg("warning", truncate(`${label} ${text.replace(/\s+/g, " ")}`, width, glyphs.ellipsis)),
+    );
+  }
+
   /** `atOnce` as for any(). */
   rows(width: number, { theme, glyphs }: Look, atOnce: boolean): string[] {
     const going = this.going ? this.part : 0;

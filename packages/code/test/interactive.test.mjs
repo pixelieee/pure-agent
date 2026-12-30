@@ -601,6 +601,43 @@ describe("cli interactive", () => {
     assert.deepEqual(t.tasks, ["first"]);
   });
 
+  test("a message typed while a conversation loads is the one marked as queued, not one of that conversation", async () => {
+    let loaded;
+    const gate = new Promise((r) => (loaded = r));
+    let events;
+    const t = setup({ hostOver: { command: () => gate, replay: () => events } });
+    await t.type("/resume bbbb2222\r");
+    await t.type("and now this\r");
+    events = [{ type: "user", content: "an old one" }];
+    loaded(true);
+    await t.screen();
+    events = undefined;
+    assert.deepEqual(t.tasks, ["and now this"]);
+    const s = await t.screen();
+    assert.match(s, /❯ an old one/);
+    assert.doesNotMatch(s, /❯ an old one {3,}queued/);
+    assert.match(s, /❯ and now this {3,}queued/);
+  });
+
+  test("quitting names the messages that were not sent", async () => {
+    const t = setup();
+    await t.type("first\r");
+    await t.type("sent to it\r");
+    await t.type("later\x1b[13;5u");
+    await t.type("\x04");
+    await t.exited;
+    assert.match(await t.screen(), /not sent[^\n]*: sent to it\n *not sent[^\n]*: later/);
+  });
+
+  test("quitting during a command names what was typed meanwhile", async () => {
+    const t = setup({ hostOver: { command: () => new Promise(() => {}) } });
+    await t.type("/compact\r");
+    await t.type("and then\r");
+    await t.type("\x04");
+    await t.exited;
+    assert.match(await t.screen(), /not sent[^\n]*: and then/);
+  });
+
   test("a message sent to the task says that plan mode is on, as one that starts a task does", async () => {
     const t = setup();
     await t.type("first\r");
