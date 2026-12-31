@@ -29,20 +29,25 @@ export function versionIn(file: string): string | null {
   }
 }
 
+/** Maximum attempts to save a file that keeps changing underneath. */
+const MAX_ATTEMPTS = 8;
+
 /**
  * Put `change(text)` in place of the file's text, whole or not at all; `text` is undefined when there is no file, and then
- * one private to the user is made. `change` is called again when the file has changed meanwhile. Throws a message for the
- * user when `version` is given and is not that of the text any more, and what `change` throws; nothing is written then.
+ * one private to the user is made. `change` is called again (up to 8 attempts) when the file has changed meanwhile, and throws
+ * if it keeps changing. Throws a message for the user when `version` is given and is not that of the text any more, and what
+ * `change` throws; nothing is written then.
  */
 export function changeFile(file: string, change: (text: string | undefined) => string, version?: string | null): void {
-  for (let saved = false; !saved; ) {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const text = textOf(file);
     if (version !== undefined && versionOf(text) !== version)
       throw new Error(`${file} has changed since it was read; nothing was saved: read it again, then try again`);
     const data = Buffer.from(change(text), "utf8");
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    saved = replaceFile(file, data, { mode: 0o600, orInPlace: true, still: () => textOf(file) === text });
+    if (replaceFile(file, data, { mode: 0o600, orInPlace: true, still: () => textOf(file) === text })) return;
   }
+  throw new Error(`${file} kept changing across ${MAX_ATTEMPTS} attempts; nothing was saved: try again`);
 }
 
 /**

@@ -108,4 +108,19 @@ describe("changeFile", () => {
     });
     assert.deepEqual([fs.readFileSync(h.file, "utf8"), calls], ["other+", 2]);
   });
+
+  test("stops after bounded attempts when the file keeps changing underneath (#401)", () => {
+    const h = home("secret-0");
+    let calls = 0;
+    assert.throws(
+      () =>
+        changeFile(h.file, (text) => {
+          if (calls++ < 20) fs.writeFileSync(h.file, `secret-${calls}`);
+          return `${text}+`;
+        }),
+      (err) => err instanceof Error && err.message.includes(h.file) && err.message.includes("across 8 attempts") && !err.message.includes("secret-"),
+    );
+    assert.equal(calls, 8);
+    assert.equal(fs.readFileSync(h.file, "utf8"), "secret-8");
+  });
 });
