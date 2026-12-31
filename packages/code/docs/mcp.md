@@ -106,7 +106,9 @@ at most until 10 seconds after the start or the last reload (`PURE_MCP_WAIT`), a
 - A project's server may not set variables that change what runs (`PATH`, `NODE_OPTIONS`, `LD_PRELOAD`, ...);
   `/mcp` names any that were dropped.
 - Output over 20,000 characters is cut; the whole of it is saved under `~/.pure/mcp-output/`, and the model is
-  told where. At most four images are kept per result.
+  told where. Opportunistic background pruning on spill removes files older than 7 days and trims oldest files past a
+  soft cap of 200 (protecting files written within the last 10 minutes; unrelated files are left alone unless they share
+  the legacy `<timestamp>-<server>-<tool>.txt` basename format). At most four images are kept per result.
 - A call that may have run is never sent again on its own. When a server drops or cannot be reached, its tools stay
   listed and the next call reconnects. An HTTP server that has restarted refuses a call of the old session; when it refuses
   a ping there too, pure opens a new session and sends that call there.

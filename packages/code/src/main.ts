@@ -35,6 +35,7 @@ import { parseWorkerTrust, WORKER_TRUST, type WorkerTrust } from "./config/worke
 import { agentModel } from "./session/agent-model.js";
 import { AgentSet } from "./session/agent-set.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } from "./session/agents.js";
+import { createMcpSpill } from "./common/mcp-output.js";
 import { oneLine } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistReminder, checklistTool } from "./session/checklist.js";
@@ -351,12 +352,7 @@ const hub = new McpHub(servers, {
   ...about,
   cwd: projectDir,
   // An output over 20,000 characters is cut; all of it goes here, for the model to read.
-  spill: async (text, where) => {
-    fs.mkdirSync(mcpOutput, { recursive: true, mode: 0o700 });
-    const file = path.join(mcpOutput, `${Date.now()}-${where.server}-${where.tool.replace(/[^\w-]/g, "_")}.txt`);
-    fs.writeFileSync(file, text, { mode: 0o600 });
-    return file;
-  },
+  spill: createMcpSpill(mcpOutput),
 });
 const mcpStarted = mcpDefs.defs.some((d) => mcpDefs.status(d) === "starts") ? hub.start() : Promise.resolve();
 process.on("exit", () => void hub.close());

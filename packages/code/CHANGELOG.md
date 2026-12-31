@@ -221,6 +221,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Oversized MCP tool outputs under `~/.pure/mcp-output/` are written asynchronously to unique files (preventing
+  same-millisecond collisions) and pruned in the background after 7 days or past 200 files.
 - When pure was killed while an MCP tool ran, the saved conversation names the tool, not `tool_call`, for the lost call.
 - Run inside an Electron app, pure keeps that app's `ELECTRON_RUN_AS_NODE` to itself: a command, a hook or an MCP server can
   start another Electron program again.
