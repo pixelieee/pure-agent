@@ -68,7 +68,12 @@ const isRealDirStat = (stat: fs.Stats): boolean => !stat.isSymbolicLink() && sta
 const compareAsc = (a: PruneCursor, b: PruneCursor): number => a.mtimeMs - b.mtimeMs || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 function sanitizeServer(value: string): string {
-  const cleaned = value.replace(/[^A-Za-z0-9_-]/g, "_").replace(/_+/g, "_").replace(/^[_-]+/, "").slice(0, 32).replace(/_+$/, "");
+  const cleaned = value
+    .replace(/[^A-Za-z0-9_-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^[_-]+/, "")
+    .slice(0, 32)
+    .replace(/_+$/, "");
   return isValidServerSegment(cleaned) ? cleaned : "server";
 }
 
