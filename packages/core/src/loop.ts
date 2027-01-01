@@ -136,13 +136,13 @@ export class Loop {
     await this.host.loadInstructions(rt);
     for (const r of prelude) rt.record(r);
     let stopBlocks = 0;
-    const maxTurns = this.host.options.maxTurns ?? 100;
+    const maxTurns = this.host.options.maxTurns ?? Number.POSITIVE_INFINITY;
     const timeout = this.host.replay ? undefined : this.host.options.timeout;
     const started = Date.now();
     const limits = this.host.options.limitNotices === true && !rt.nested;
-    if (limits) {
-      const time = timeout === undefined ? "" : ` and ${spell(timeout)}`;
-      const content = `This task may use up to ${maxTurns} model turns${time}. At the limit you get one last turn without tools, to say what was done and what remains.`;
+    const most = [...(Number.isFinite(maxTurns) ? [`${maxTurns} model turns`] : []), ...(timeout === undefined ? [] : [spell(timeout)])];
+    if (limits && most.length) {
+      const content = `This task may use up to ${most.join(" and ")}. At the limit you get one last turn without tools, to say what was done and what remains.`;
       rt.record({ type: "notice", content, source: "limits" });
     }
     /** The last turn: no tools, then the run ends for this reason. */
