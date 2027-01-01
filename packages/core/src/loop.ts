@@ -29,6 +29,9 @@ function tooLong(err: ContextOverflowError, why: string): ContextOverflowError {
   return new ContextOverflowError(err.provider, `${said} (${why})`, { status: err.status, code: err.code, tokens: err.tokens, limit: err.limit });
 }
 
+/** So many `pause_turn` answers in a row end the run as failed: an endpoint that gives nothing else would be asked for ever. */
+const MAX_PAUSES = 20;
+
 /** What the agent keeps for the loop from one run to the next. */
 export interface LoopState {
   /** Whether SessionStart has fired (and SessionEnd is due). */
@@ -136,6 +139,7 @@ export class Loop {
     await this.host.loadInstructions(rt);
     for (const r of prelude) rt.record(r);
     let stopBlocks = 0;
+    let pauses = 0;
     const maxTurns = this.host.options.maxTurns ?? Number.POSITIVE_INFINITY;
     const timeout = this.host.replay ? undefined : this.host.options.timeout;
     const started = Date.now();
@@ -263,7 +267,9 @@ export class Loop {
       if (message.stop_reason === "refusal") return finish("refusal");
       const text = message.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
       if (text) result = text;
-      if (message.stop_reason === "pause_turn") continue;
+      if (message.stop_reason !== "pause_turn") pauses = 0;
+      else if (++pauses < MAX_PAUSES) continue;
+      else throw new Error(`the model paused its answer ${MAX_PAUSES} times in a row without an end`);
 
       const calls = message.content.filter((b): b is ToolUseBlock => b.type === "tool_use");
       if (wrapUp) {

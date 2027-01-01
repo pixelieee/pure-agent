@@ -273,6 +273,21 @@ describe("agent loop", () => {
     assert.match((await said({ timeout: 600_000 })).join(), /^This task may use up to 10 minutes\. At the limit/);
   });
 
+  test("a model that only pauses does not keep a run going for ever, and one that pauses at times does no harm", async () => {
+    const pause = { stop_reason: "pause_turn", content: [text("…")] };
+    const stuck = fakeClient(() => pause);
+    await assert.rejects(new Agent({ client: stuck, tools: [] }).run("go"), /paused its answer 20 times in a row/);
+    assert.equal(stuck.requests.length, 20);
+    const now = fakeClient((n) =>
+      n === 30
+        ? { content: [text("Done.")] }
+        : n % 10
+          ? pause
+          : { stop_reason: "tool_use", content: [toolUse(`x${n}`, "read", { path: "src/a.ts" })] },
+    );
+    assert.equal((await new Agent({ client: now, executor: exec }).run("go")).result, "Done.");
+  });
+
   test("limitNotices: the model is told its limits; the last turn has no tools, with the same tool list", async () => {
     const client = fakeClient((n, p) =>
       p.tool_choice
