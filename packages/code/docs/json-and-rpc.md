@@ -534,7 +534,7 @@ same `req`. The events of a task, and its failure, do not.
   With `"reload":true` they are looked for again first, as `/skills reload` does, and the model hears of changes before its
   next turn.
   - `source` is `project`, `user`, or `path` for one from the `skills.paths` setting; `path` is the skill's directory.
-  - `userInvocable`: a `prompt` that starts with `/skill:<name>` runs it. `modelInvocable`: the model may load it by itself.
+  - `userInvocable`: a message that starts with `/skill:<name>` runs it: a `prompt`, a `steer`, or an `aside` with `steer`. `modelInvocable`: the model may load it by itself.
   - `loadable` is `false` when the conversation began without a skill that the model may invoke. If one is there now, it can
     load it after a `reset`.
   - `enabled` is `false` for one that is turned off: neither the model nor `/skill:<name>` has it.
@@ -774,8 +774,9 @@ lets the running task finish, denies any approval it asks for after that and sto
 if there is one, and exits with status 0. A tool of [`askInPlan`](mcp.md#fields) asks in `plan` mode too, so there it also stops
 the task, where the call of any other tool is only refused.
 
-Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do. Only `/skill:<name> [text]` works in a prompt:
-it goes with the [skill's](skills.md) instructions.
+Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do. Only `/skill:<name> [text]` works, in a
+`prompt`, a `steer` and an `aside` with `steer`: it goes with the [skill's](skills.md) instructions. For a skill that is not there the reply is an `error`,
+and nothing is sent. The answer at once to such an `aside` is given without the instructions: the task gets them.
 
 ### A minimal client
 
