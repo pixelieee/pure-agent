@@ -135,6 +135,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- Skill frontmatter flags (`disable-model-invocation`, `user-invocable`) now accept only `true`/`false`, `yes`/`no` or `on`/`off`
+  (case-insensitive): a skill with another value such as `1`, `y`, `null` or nothing is skipped with a warning. Double-quoted
+  frontmatter strings in skills and agents decode JSON escapes (falling back to `\"` and `\n`), and indented continuation lines
+  work on any key (including an agent's `tools`).
 - A task has no limit of model turns unless you set one with `--max-turns`. It stopped after 100.
 - A swarm's worker that stops at a limit before it has read a message goes on with it, as one that finished did. What you wrote to a
   worker and nobody has read goes back to you (`unread` in the event `subagent_end`); the agent that leads the swarm does not get it.

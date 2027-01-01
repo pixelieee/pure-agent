@@ -104,6 +104,30 @@ describe("agent files", () => {
     );
     assert.match(r.diagnostics.join("\n"), /^.*folder\.md: cannot read it \(.*\), skipped$/);
   });
+
+  test("agent files use the shared frontmatter parser for indented tools, escapes, and comments (#406)", () => {
+    const cwd = tmp();
+    fs.mkdirSync(path.join(cwd, ".git"));
+    const dir = path.join(cwd, ".agents", "agents");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "wrapped.md"),
+      ["---", 'description: "match \\d and say \\"hi\\"" # inline comment', "tools: read,", "  grep, glob", "---", "Check patterns.", ""].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(dir, "nextline.md"),
+      ["---", "description: Inspect files", "tools: # listed on next line", "  read, ls", "---", "Look around.", ""].join("\n"),
+    );
+    const r = loadAgents({ cwd, home: tmp(), userHome: tmp() });
+    assert.equal(r.diagnostics.length, 0);
+    assert.deepEqual(
+      r.agents.map((a) => [a.name, a.description, a.tools, a.prompt]),
+      [
+        ["nextline", "Inspect files", ["read", "ls"], "Look around."],
+        ["wrapped", 'match \\d and say "hi"', ["read", "grep", "glob"], "Check patterns."],
+      ],
+    );
+  });
 });
 
 describe("an agent's own model", () => {
