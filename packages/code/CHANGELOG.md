@@ -135,6 +135,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- A task has no limit of model turns unless you set one with `--max-turns`. It stopped after 100.
 - In the TUI, Enter while a task runs sends the message to the task, which gets it at its next step; Ctrl+Enter queues it for
   after the task. `"enterWhileRunning": "queue"` in your settings gives the keys their former meaning.
 - `UserPromptSubmit` hooks also run for a message sent into a running task. A refused one does not reach the task, which goes on.
