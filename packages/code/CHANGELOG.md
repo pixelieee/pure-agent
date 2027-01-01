@@ -133,6 +133,10 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- Skill frontmatter flags (`disable-model-invocation`, `user-invocable`) now accept only `true`/`false`, `yes`/`no` or `on`/`off`
+  (case-insensitive): a skill with another value such as `1`, `y`, `null` or nothing is skipped with a warning. Double-quoted
+  frontmatter strings in skills and agents decode JSON escapes (falling back to `\"` and `\n`), and indented continuation lines
+  work on any key (including an agent's `tools`).
 - In the TUI, Enter while a task runs sends the message to the task, which gets it at its next step; Ctrl+Enter queues it for
   after the task. `"enterWhileRunning": "queue"` in your settings gives the keys their former meaning.
 - `UserPromptSubmit` hooks also run for a message sent into a running task. A refused one does not reach the task, which goes on.

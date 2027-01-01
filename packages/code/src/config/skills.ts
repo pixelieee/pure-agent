@@ -40,7 +40,7 @@ function unquote(v: string): string {
     try {
       return String(JSON.parse(v));
     } catch {
-      return v.slice(1, -1);
+      return v.slice(1, -1).replace(/\\"/g, '"').replace(/\\n/g, "\n");
     }
   }
   return v.slice(1, -1).replaceAll("''", "'");
@@ -58,9 +58,10 @@ function scalar(lines: string[]): string {
 
 /**
  * The frontmatter of a SKILL.md between leading `---` lines: top-level `key: value` pairs, quoted values (JSON escapes
- * in double quotes, `''` in single quotes), indented multiline continuations, `>`/`|` block scalars, and `#` comments
- * outside quotes. After an empty inline value, indented `-` list items and simple unquoted `[\w-]+:` keys are skipped
- * as `""` (other indented forms, such as quoted or dotted keys, are read as multiline text). Null when there is no frontmatter.
+ * in double quotes with `\"` and `\n` fallback for non-JSON escapes, `''` in single quotes), indented multiline continuations,
+ * `>`/`|` block scalars, and `#` comments outside quotes. After an empty inline value, indented `-` list items and simple
+ * unquoted `[\w-]+:` keys are skipped as `""` (other indented forms, such as quoted or dotted keys, are read as multiline text).
+ * Null when there is no frontmatter.
  */
 export function parseFrontmatter(text: string): Record<string, string> | null {
   const normalized = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");

@@ -31,7 +31,7 @@ Review the change described in the task. List problems by severity, with file an
 | `model` | The model it runs on, with its provider: `openai/gpt-6.3-astra`, or one of [your own providers](providers-and-models.md#your-own-providers). The main agent's when left out. Only in your own files |
 | `effort` | Its [effort](providers-and-models.md#effort). The main agent's when left out. Only in your own files |
 
-The text after the frontmatter is added to the agent's system prompt. Any other key is not supported: the
+The text after the frontmatter is added to the agent's system prompt. Agent files use the same frontmatter parser as [skills](skills.md#frontmatter), so quoted values, `#` comments, block scalars and indented continuation lines work on any key — including `tools` (comma-separated names may wrap onto indented lines, while a YAML `-` list is skipped with a warning). Any other key is not supported: the
 file is skipped with a warning, rather than run without it. A name that is taken is skipped too.
 
 `model` and `effort` hold for a [swarm's](#swarm-mode) worker with this role too. An agent whose model can't be used (its

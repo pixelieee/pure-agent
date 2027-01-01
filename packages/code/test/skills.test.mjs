@@ -45,9 +45,11 @@ describe("SKILL.md parsing", () => {
     assert.equal(val("''"), "");
     assert.equal(val("''''"), "'");
     assert.equal(val("'C:\\dir\\n\\t'"), "C:\\dir\\n\\t");
-    // Invalid JSON escape falls back cleanly without throwing, matching pure-studio.
+    // Invalid JSON escape falls back to replacing \" and \n without throwing.
     assert.equal(val('"bad \\x escape"'), "bad \\x escape");
     assert.equal(val('"C:\\users\\bob"'), "C:\\users\\bob");
+    assert.equal(val('"match \\d and say \\"hi\\""'), 'match \\d and say "hi"');
+    assert.equal(val('"line1\\nline2 \\d \\"ok\\""'), 'line1\nline2 \\d "ok"');
     // Unquoted text containing quotes or unterminated quotes is not corrupted.
     assert.equal(val('"foo" and "bar"'), '"foo" and "bar"');
     assert.equal(val("'a' or 'b'"), "'a' or 'b'");
@@ -164,11 +166,26 @@ describe("SKILL.md parsing", () => {
     assert.equal(badModelRes.skill, undefined);
     assert.match(badModelRes.diagnostics.join("\n"), /bad disable-model-invocation "true x: y", skipped/);
 
-    const badUserDir = tmp();
-    skill(badUserDir, "description: inspect\nuser-invocable: maybe", "Run.");
-    const badUserRes = readSkill(badUserDir, "project");
-    assert.equal(badUserRes.skill, undefined);
-    assert.match(badUserRes.diagnostics.join("\n"), /bad user-invocable "maybe", skipped/);
+    for (const bad of ["maybe", "1", "y", "null", ""]) {
+      const badUserDir = tmp();
+      skill(badUserDir, `description: inspect\nuser-invocable: ${bad}`, "Run.");
+      const badUserRes = readSkill(badUserDir, "project");
+      assert.equal(badUserRes.skill, undefined);
+      assert.match(badUserRes.diagnostics.join("\n"), new RegExp(`bad user-invocable "${bad}", skipped`));
+    }
+
+    for (const [raw, expected] of [
+      ["YES", true],
+      ["no", false],
+      ["On", true],
+      ["OFF", false],
+    ]) {
+      const flagDir = tmp();
+      skill(flagDir, `description: inspect\ndisable-model-invocation: ${raw}`, "Run.");
+      const flagRes = readSkill(flagDir, "project");
+      assert.equal(flagRes.diagnostics.length, 0);
+      assert.equal(flagRes.skill?.modelInvocable, !expected);
+    }
   });
 });
 
