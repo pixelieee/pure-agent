@@ -54,4 +54,5 @@ listing itself stays as it was until `/new`, so the provider's prompt cache keep
 ## Running one yourself
 
 `/skill:name what for` sends your message with the skill's instructions attached. The menu that opens at `/` offers the skills
-you can run, by any part of their name. `/skills` lists them all.
+you can run, by any part of their name. `/skills` lists them all. While a task runs it goes to that task, or waits for its end,
+as any other message does ([keys](keybindings.md)).

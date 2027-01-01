@@ -41,7 +41,6 @@ import {
   shimmer,
   shortcutsSheet,
   statusLine,
-  type StatusInfo,
   Terminal,
   Transcript,
   truncate,
@@ -62,8 +61,8 @@ import {
   wrap,
 } from "@pure-agent/tui";
 import { inputTurn } from "../../common/input-turn.js";
-import { namesSkill } from "../../session/skill-prompt.js";
 import { settlesSteer } from "../../common/steers.js";
+import { contextShare } from "./context-share.js";
 import { findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import type { ProviderSetup } from "../../config/configure-provider.js";
@@ -218,16 +217,6 @@ const VIEW_NAMES: Record<string, keyof ViewSettings> = {
   scheme: "scheme",
 };
 
-/**
- * The status line's context share: the part of the window in use, "~" while it is an estimate, yellow from 20,000
- * tokens before the point where the conversation is compacted and red past it.
- */
-function contextShare(u: ContextUsage | undefined): Pick<StatusInfo, "context" | "contextTone" | "contextEstimated"> {
-  if (!u?.window || !u.tokens) return {};
-  const tone = u.threshold === undefined ? undefined : u.tokens >= u.threshold ? "error" : u.tokens >= u.threshold - 20_000 ? "warning" : "muted";
-  return { context: (100 * u.tokens) / u.window, ...(tone ? { contextTone: tone } : {}), ...(u.estimated ? { contextEstimated: true } : {}) };
-}
-
 export class Interactive {
   private readonly approvals: Approvals;
   /** The modes Shift+Tab goes through: yolo only when pure was started with --yolo. */
@@ -367,7 +356,7 @@ export class Interactive {
 
   /** Lines from outside a command (a swarm worker ended, the swarm's table): muted, in the transcript. */
   inform(lines: string[]): void {
-    this.transcript.print(lines.flatMap((l) => this.commandRows(l)));
+    this.transcript.print(lines.flatMap((l) => l.split("\n").flatMap((row) => this.commandRows(row))));
     this.draw();
   }
 
@@ -1000,9 +989,13 @@ export class Interactive {
     if (!this.run || parseLine(text).kind === "command") return this.submit(text);
     if (this.historyFile) appendHistory(this.historyFile, text);
     // While the agent only waits for its workers, a message goes to it at once: queued, it would wait for all of them.
-    const steer = !namesSkill(text) && ((this.enter === "steer") !== (intent === "send-other") || this.atOnce);
-    this.waiting.add(steer ? "steer" : "queue", text);
-    if (steer) this.run.run.send({ type: "steer", content: this.approvals.task(text) });
+    const steer = (this.enter === "steer") !== (intent === "send-other") || this.atOnce;
+    try {
+      if (steer) this.run.run.send({ type: "steer", content: this.approvals.task(text) });
+      this.waiting.add(steer ? "steer" : "queue", text);
+    } catch (err) {
+      this.transcript.error(this.host.describeError(err)); // a skill that is not there
+    }
   }
 
   /** The agent only waits for its swarm's workers, and takes at once what it is sent. */
