@@ -49,6 +49,8 @@ export interface HookInput {
   summary?: string;
   /** UserPromptSubmit: the prompt. */
   prompt?: Content;
+  /** UserPromptSubmit: the prompt was sent into a running task. Refused, it is left out and the task goes on. */
+  steer?: true;
   /** Tool events: the call, with the input as rewritten by earlier hooks. */
   call?: ToolCall;
   tool?: { name: string; permission: Permission };
@@ -116,8 +118,10 @@ export type HookRecord = {
   type: "hook";
   event: HookEvent;
   name: string;
-  /** What it fired for: a tool call id, a model message id (Stop), "prompt:<n>", "session". */
+  /** What it fired for: a tool call id, a model message id (Stop), "prompt:<n>", "steer:<n>", "session". */
   id: string;
+  /** It fired for a message sent into the running task. With `block`, that message was left out. */
+  steer?: true;
   block?: string;
   ask?: string;
   input?: unknown;
@@ -268,7 +272,7 @@ export async function dispatch(hooks: readonly Hook[], input: HookInput, signal:
   const budget = () => (deadline === undefined ? undefined : Math.max(1, deadline - Date.now()));
 
   const settle = async (hook: Hook, hookName: string, current: HookInput): Promise<HookRecord | null> => {
-    const record: HookRecord = { type: "hook", event: input.event, name: hookName, id: opts.id };
+    const record: HookRecord = { type: "hook", event: input.event, name: hookName, id: opts.id, ...(input.steer ? { steer: true } : {}) };
     let result: HookResult;
     try {
       result = await invoke(hook, current, signal, budget());
