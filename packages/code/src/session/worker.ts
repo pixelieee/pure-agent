@@ -29,6 +29,10 @@ export interface WorkerEnd {
   refused: WorkerMessage[];
   /** A hook refused the task itself, with what was added to it. */
   taskRefused: boolean;
+  /** Its log has the task: a process that dies before that has read nothing. */
+  started: boolean;
+  /** It read a message of the lead while it worked. */
+  heardLead: boolean;
 }
 
 export interface WorkerProcess {
@@ -99,6 +103,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
   const child = spawn(o.command, o.args, { detached: true, windowsHide: true, env: o.env, stdio: ["pipe", "pipe", "pipe"] });
   /** Messages sent and not yet seen in the child's log, oldest first. */
   const unread: WorkerMessage[] = [];
+  let heardLead = false;
   const refused: WorkerMessage[] = [];
   let taskRefused = false;
   let started = false;
@@ -130,7 +135,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
     const e = env.event;
     if (env.agent === CHILD_ROOT) {
       if (e.type === "user") {
-        if (started) unread.shift();
+        if (started && unread.shift()?.byUser === false) heardLead = true;
         started = true;
       } else if (settlesSteer(env)) {
         refused.push(...unread.splice(0, 1)); // it is not sent again
@@ -183,7 +188,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
     const settle = (why: string, clean = false) => {
       clearTimeout(killer);
       const origin = last ? { ...last, time: Date.now() } : {};
-      if (done && clean && error === undefined) resolve({ ...done, origin, unread, refused, taskRefused });
+      if (done && clean && error === undefined) resolve({ ...done, origin, unread, refused, taskRefused, started, heardLead });
       else
         resolve({
           stop: "error",
@@ -195,6 +200,8 @@ export function startWorker(o: WorkerStart): WorkerProcess {
           unread,
           refused,
           taskRefused,
+          started,
+          heardLead,
         });
     };
     child.once("error", (err) => settle(`cannot start the worker: ${err.message}`));

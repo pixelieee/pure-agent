@@ -148,7 +148,7 @@ alone, on one line. The schema must describe an object and use only `type`, `pro
 returns it through a `structured_output` tool; an invalid answer goes back to it to fix, twice at most,
 and without a valid one pure exits 1.
 
-A one-shot task tells the model its limits: `--max-turns` (100 by default) and `--timeout 30m` if you set one.
+A task has no limit by default. In a script set one, `--max-turns 50` or `--timeout 30m`: a one-shot task tells the model of it.
 At the limit it gets one last turn without tools to say what it did and what remains; that is the answer, and
 pure exits 3. With `--swarm`, workers that are still busy are stopped before that turn, up to 10 seconds earlier (a quarter of
 a `--timeout` under 40 seconds), and report to it; the answer says so when one has not stopped by then.

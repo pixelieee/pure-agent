@@ -56,7 +56,7 @@ Options:
       --no-session           don't save the session
   -c, --continue             continue the latest saved session of this directory
       --resume <id>          continue a saved session (id, id prefix, or number from /resume)
-      --max-turns <n>        max model turns per task (default: 100)
+      --max-turns <n>        stop a task after this many model turns (default: no limit)
       --json-schema <json|@file>
                              one-shot runs: the answer is JSON in this shape (an object schema), printed
                              alone on stdout; exit 1 if the model gives no valid one
@@ -122,7 +122,7 @@ const OPTIONS = {
   "no-session": { type: "boolean", default: false },
   continue: { type: "boolean", short: "c", default: false },
   resume: { type: "string" },
-  "max-turns": { type: "string", default: "100" },
+  "max-turns": { type: "string" },
   timeout: { type: "string" },
   "json-schema": { type: "string" },
   "no-thinking": { type: "boolean", default: false },

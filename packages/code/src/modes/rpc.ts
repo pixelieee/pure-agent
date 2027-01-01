@@ -109,15 +109,20 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       const left = since + mcpWait - Date.now();
       const waits = left > 0 && hub.status().some((s) => s.state === "connecting");
       if (waits) session.withSkill(task); // one that is not there is said now, not after the wait
-      return runAfter(waits ? hub.ready(left) : Promise.resolve(), () => session.stream(task));
+      const refused = (index: number, err: unknown) => {
+        unread.splice(index, 1);
+        emit({ type: "error", message: (err as Error).message });
+      };
+      return runAfter(waits ? hub.ready(left) : Promise.resolve(), () => session.stream(task), refused);
     };
     const mine = runTask(ctx, task, out, start).then((end) => {
       approvals.clear();
       if (running === mine) running = null;
-      const rest = unread.flatMap((m) => m ?? []);
+      const rest = unread.flatMap((m) => (m ? [m] : []));
       unread = [];
       if (end.stop === "interrupted") late.drop();
-      else if (rest.length) give(rest);
+      // One by one, as the instructions of a skill go with a message that begins with its name.
+      else for (const m of rest) give(m);
     });
     running = mine;
   };
@@ -126,8 +131,12 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     if (stopping && running) return false;
     if (running) {
       // A task that is about to end may take no more: what is left unread then starts the next one.
+      try {
+        ctx.current?.send({ type: "steer", content: message });
+      } catch {
+        return false; // a skill that is gone since the request
+      }
       unread.push(message);
-      ctx.current?.send({ type: "steer", content: message });
       return true;
     }
     if (inputClosed) return false;
@@ -181,8 +190,13 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       // To a worker, its lead writes as well as the user.
       const by = ctx.opt.worker && (msg.by === "user" || msg.by === "lead") ? { by: msg.by } : {};
       if (current) {
-        unread.push(undefined);
-        current.send({ type: "steer", content, ...by });
+        try {
+          session.withSkill(content); // one that is not there is said now, also while the task waits to start
+          current.send({ type: "steer", content, ...by });
+          unread.push(undefined);
+        } catch (err) {
+          error((err as Error).message); // a skill that is not there
+        }
       } else if (msg.type === "prompt" && needsSetup(ctx)) error(noProvider(ctx)!);
       else if (msg.type === "prompt") begin(approvals.task(content));
       else error("nothing is running");

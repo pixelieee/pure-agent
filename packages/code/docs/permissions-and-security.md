@@ -164,7 +164,9 @@ benchmark runner uses one that runs every tool inside Docker.
   it yourself.
 - Commands do not get a terminal and their stdin is empty, so a command that reads input gets end of file
   instead of waiting.
-- A task stops after 100 model turns (`--max-turns`).
+- A task has no limit of model turns or time unless you set one: `--max-turns <n>`, `--timeout <duration>`. Set one for a task
+  that nobody watches, such as one in a script. By itself pure ends only a task that makes the same call 13 times in a row with the same result;
+  two calls that take turns get past that.
 
 Tool results have size limits. Each tool's description states them, and a result that hits one says so, so
 the model is never handed a cut or partial result as if it were whole:

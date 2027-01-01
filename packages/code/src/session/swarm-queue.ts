@@ -2,7 +2,7 @@
 // when its turn comes, with the last messages of those before it. When one of them comes to nothing, it does not start.
 import { plural } from "../common/plural.js";
 import type { WorkerInfo } from "./swarm-files.js";
-import { type ChangedFiles, fromUser, messageForWorker } from "./swarm-report.js";
+import { type ChangedFiles, messageForWorker } from "./swarm-report.js";
 
 /** Workers that wait at the same time; a start past it is refused. */
 export const MAX_QUEUED = 16;
@@ -103,18 +103,17 @@ export function withResults(task: string, before: readonly Before[]): string {
 }
 
 /**
- * What the lead is told of a worker that will not begin. `told`: what the user wrote to it meanwhile. `earlier`: it had
+ * What the lead is told of a worker that will not begin. `earlier`: it had
  * tasks before, and only does not go on with the last message. `blocked`: it was its turn, and what kept it from starting
  * would do so again.
  */
-export function notStarted(name: string, why: string, told: readonly string[], earlier: boolean, blocked = false): string {
+export function notStarted(name: string, why: string, earlier: boolean, blocked = false): string {
   const reason = why.replace(/\.$/, "");
-  const user = told.length ? `\nThe user had told it (for the task as a whole, this counts as said to you):\n${fromUser(told)}` : "";
   if (blocked) {
     const how = earlier ? "did not go on with your last message" : "was not started";
-    return `Worker ${name} ${how}: ${reason}. send would fail for the same reason: start a worker with another name on it, or do it another way.${user}`;
+    return `Worker ${name} ${how}: ${reason}. send would fail for the same reason: start a worker with another name on it, or do it another way.`;
   }
   return earlier
-    ? `Worker ${name} did not go on with your last message: ${reason}. What it did before stands. Send it again if it is still wanted.${user}`
-    : `Worker ${name} was not started: ${reason}. Do its task another way, or use send, which starts it with its task and your message.${user}`;
+    ? `Worker ${name} did not go on with your last message: ${reason}. What it did before stands. Send it again if it is still wanted.`
+    : `Worker ${name} was not started: ${reason}. Do its task another way, or use send, which starts it with its task and your message.`;
 }

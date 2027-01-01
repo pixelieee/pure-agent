@@ -188,7 +188,7 @@ describe("cli", () => {
   test("one-shot: piped stdin follows the task in a <stdin> block; - reads the task from stdin; over 10 MB exits 2", async () => {
     let asked;
     api.reply = (body) => ((asked = body.messages[0].content), { text: "ok" });
-    // The prompt is the first block; a one-shot run's limits follow it as a notice.
+    // The prompt is the first block; a limit of a one-shot run follows it as a notice.
     const userText = () => (typeof asked === "string" ? asked : asked[0].text);
     assert.equal(await start(["-j", "-C", tmp(), "review this"], {}, "diff --git a/x b/x\n").exited, 0);
     assert.equal(userText(), "review this\n\n<stdin>\ndiff --git a/x b/x\n</stdin>");
@@ -196,7 +196,9 @@ describe("cli", () => {
     assert.equal(userText(), "the whole task");
     assert.equal(await start(["-j", "-C", tmp(), "just this"]).exited, 0);
     assert.equal(userText(), "just this", "empty stdin adds nothing");
-    assert.ok(asked.some((b) => /^<notice source="limits">\nThis task may use up to 100 model turns\./.test(b.text)));
+    assert.doesNotMatch(JSON.stringify(asked), /source=.{1,2}limits/, "there is no limit unless one is set");
+    assert.equal(await start(["-j", "-C", tmp(), "--max-turns", "20", "this"]).exited, 0);
+    assert.ok(asked.some((b) => /^<notice source="limits">\nThis task may use up to 20 model turns\./.test(b.text)));
     const big = start(["-j", "-C", tmp(), "x"], {}, false);
     big.child.stdin.on("error", () => {});
     big.child.stdin.end(Buffer.alloc(10 * 1024 * 1024 + 1, 97));
