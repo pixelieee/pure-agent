@@ -109,7 +109,11 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       const left = since + mcpWait - Date.now();
       const waits = left > 0 && hub.status().some((s) => s.state === "connecting");
       if (waits) session.withSkill(task); // one that is not there is said now, not after the wait
-      return runAfter(waits ? hub.ready(left) : Promise.resolve(), () => session.stream(task));
+      const refused = (index: number, err: unknown) => {
+        unread.splice(index, 1);
+        emit({ type: "error", message: (err as Error).message });
+      };
+      return runAfter(waits ? hub.ready(left) : Promise.resolve(), () => session.stream(task), refused);
     };
     const mine = runTask(ctx, task, out, start).then((end) => {
       approvals.clear();

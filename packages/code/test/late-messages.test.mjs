@@ -178,6 +178,27 @@ describe("aside with steer", () => {
     await c.close();
   });
 
+  test("of messages that the task did not take, one whose skill is gone is an error, and the next goes on once", async () => {
+    const cwd = tmp();
+    fs.mkdirSync(path.join(cwd, ".agents/skills/deploy"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".agents/skills/deploy/SKILL.md"), "---\nname: deploy\ndescription: Deploys.\n---\nRun the deploy script.\n");
+    const { c, tasks, task, answer, reply } = await busy("message one", ["-C", cwd], { PURE_HOME: tmp() });
+    answer({ text: "On it." });
+    await reply();
+    api.reply = (body) => (JSON.stringify(body.messages.at(-1)).includes("quick first reply") || tasks.push(JSON.stringify(body)), { text: "ok" });
+    for (const content of ["/skill:deploy message two", "message three"]) await c.ask({ type: "aside", content, steer: true });
+    assert.equal((await c.ask({ type: "enable_skill", name: "deploy", enabled: false })).type, "skills");
+    task({ status: 400, error: "no" });
+    assert.match((await c.until((l) => l.type === "error" && /skill/.test(l.message))).message, /no skill named deploy/);
+    await c.event("done");
+    await c.ask({ type: "state" });
+    const said = c.seen.filter((l) => l.event?.type === "user").map((l) => JSON.stringify(l.event.content));
+    assert.equal(said.filter((s) => s.includes("message three")).length, 1);
+    assert.equal(said.filter((s) => s.includes("message two")).length, 0);
+    assert.equal((await c.ask({ type: "state" })).running, false);
+    await c.close();
+  });
+
   test("a skill that a message to the running task names goes with its instructions, and one that is not there is an error", async () => {
     const cwd = tmp();
     fs.mkdirSync(path.join(cwd, ".agents/skills/deploy"), { recursive: true });

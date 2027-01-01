@@ -39,7 +39,8 @@ test("what is sent before the start reaches the run in order, once it starts", a
   assert.equal(await run.result, "interrupted");
 });
 
-test("an early message that the run refuses is left out, and the run goes on", async () => {
+test("an early message that the run refuses is left out and told of, and the run goes on", async () => {
+  const refused = [];
   const inner = echoing();
   const { send } = inner;
   inner.send = (input) => {
@@ -47,13 +48,18 @@ test("an early message that the run refuses is left out, and the run goes on", a
     send(input);
   };
   let open;
-  const run = runAfter(new Promise((done) => (open = done)), () => inner);
-  for (const s of ["gone", "b"]) run.send(steer(s));
+  const run = runAfter(
+    new Promise((done) => (open = done)),
+    () => inner,
+    (index, err) => refused.push([index, err.message]),
+  );
+  for (const s of ["a", "gone", "b"]) run.send(steer(s));
   open();
   await new Promise(setImmediate);
   run.send({ type: "interrupt" });
   assert.equal(await run.result, "interrupted");
-  assert.deepEqual(inner.sent, [steer("b"), { type: "interrupt" }]);
+  assert.deepEqual(inner.sent, [steer("a"), steer("b"), { type: "interrupt" }]);
+  assert.deepEqual(refused, [[1, "no such skill"]]);
 });
 
 test("an interrupt ends the wait", async () => {
