@@ -231,6 +231,24 @@ describe("a name that is taken", () => {
     beside.edit("relay", { key: "k-new" });
     assert.deepEqual(beside.file(), { RELAY_API_KEY: "k-other", RELAY_2_API_KEY: "k-new" });
     assert.deepEqual(beside.restart(), { RELAY_API_KEY: "k-other", RELAY_2_API_KEY: "k-new" });
+
+    // A new key for the other provider leaves this one's alone.
+    const other = setup({
+      providers: { relay: baseKey, other: { ...baseKey, keyEnv: "RELAY_API_KEY" } },
+      saved: { RELAY_BASE_URL: "k-relay", RELAY_API_KEY: "k-old" },
+    });
+    other.edit("other", { key: "k-new" });
+    assert.deepEqual(other.file(), { RELAY_BASE_URL: "k-relay", OTHER_API_KEY: "k-new" });
+
+    // An address is one in any spelling; a value that is no text is none.
+    for (const [value, kept] of [
+      ["HTTPS://relay.test", true],
+      [{ toString: 1 }, false],
+    ]) {
+      const odd = setup({ providers: { relay: baseKey }, saved: { RELAY_BASE_URL: value, RELAY_API_KEY: "k-other" } });
+      odd.edit("relay", { key: "k-new" });
+      assert.deepEqual(odd.file(), { ...(kept ? { RELAY_BASE_URL: value } : {}), RELAY_API_KEY: "k-other", RELAY_2_API_KEY: "k-new" });
+    }
   });
 });
 

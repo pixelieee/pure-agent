@@ -103,15 +103,17 @@ function replaced(home: string, name: string, now: string, was: (string | undefi
     k !== name && isObject(p) && typeof p.keyEnv === "string" ? [p.keyEnv] : [],
   );
   const others = [...BUILTIN_VARS, ...used, ...inFile];
+  const taken = (key: string) => others.some((other) => other.toUpperCase() === key.toUpperCase());
   const saved = credentialsToChange(home);
   // An address saved with its key stays. A key that an older pure saved under such a name is no address, and goes.
   const pairedUrl = (key: string) =>
     /_BASE_URL$/i.test(key) &&
-    Object.entries(saved).some(([k, v]) => sameVariable(k, key) && BASE_URL.test(String(v))) &&
+    Object.entries(saved).some(([k, v]) => sameVariable(k, key) && typeof v === "string" && /^\s*https?:\/\//i.test(v)) &&
     hasEnvVar(saved, key.replace(/_BASE_URL$/i, "_API_KEY"));
   const gone = left
-    .filter((key) => !pairedUrl(key) && !others.some((other) => other.toUpperCase() === key.toUpperCase()))
-    .flatMap((key) => [key, urlOf(key)]);
+    .filter((key) => !pairedUrl(key) && !taken(key))
+    .flatMap((key) => [key, urlOf(key)])
+    .filter((key) => !taken(key)); // what stands beside a key may itself be another provider's
   return Object.keys(saved).filter((variable) => gone.some((key) => sameVariable(key, variable)));
 }
 
