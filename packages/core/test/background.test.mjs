@@ -143,6 +143,53 @@ describe("background work", () => {
     assert.match((await run.result).result, /never mind/);
   });
 
+  test("a steer that comes as the run begins to wait does not wait for the work", async () => {
+    // Each round is one more step of the microtask queue later, so one of them falls right before the wait.
+    for (let steps = 0; steps < 12; steps++) {
+      const bg = work();
+      const client = fakeClient(() => ({ content: [text("ok")] }));
+      const hooks = [{ event: "UserPromptSubmit", run: ({ prompt }) => (prompt === "no" ? { block: "no" } : undefined) }];
+      const run = new Agent({ client, tools: [], background: bg, hooks }).stream("go");
+      await bg.isWaiting;
+      run.send({ type: "steer", content: "no" });
+      const events = run[Symbol.asyncIterator]();
+      while (!(await events.next()).value.event.block);
+      for (let i = 0; i < steps; i++) await undefined;
+      run.send({ type: "steer", content: "yes" });
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+      const { length } = client.requests;
+      bg.end();
+      await run.result;
+      assert.equal(length, 2, `${steps} steps after the refusal`);
+    }
+  });
+
+  test("a message sent in the last turn that the run may take is not taken, as nothing would answer it", async () => {
+    let run;
+    const users = (agent) => agent.log.filter((e) => e.type === "user").length;
+    const send = () => run.send({ type: "steer", content: "one more" });
+    const call = [toolUse("t1", "look", {})];
+    const look = { name: "look", description: "", permission: "read", inputSchema: { type: "object" }, run: async () => "ok" };
+    for (const [content, stop_reason, ends] of [
+      [call, "tool_use", "max_turns"],
+      [[text("ok")], "end_turn", "end_turn"],
+    ]) {
+      const agent = new Agent({ client: fakeClient(() => (send(), { content, stop_reason })), tools: [look], maxTurns: 1 });
+      run = agent.stream("go");
+      assert.equal((await run.result).stopReason, ends);
+      assert.equal(users(agent), 1, ends);
+    }
+    // Also while it waits for work beside it, which the message ends.
+    const bg = work();
+    const agent = new Agent({ client: fakeClient(() => ({ content: [text("ok")] })), tools: [], background: bg, maxTurns: 1 });
+    run = agent.stream("go");
+    await bg.isWaiting;
+    send();
+    assert.equal((await run.result).stopReason, "max_turns");
+    assert.equal(users(agent), 1);
+  });
+
   test("an interrupt stops the work: its usage counts for that run, its report goes to the next", async () => {
     const bg = work();
     const agent = new Agent({ client: fakeClient((_n, p) => ({ content: [text(JSON.stringify(p.messages))] })), tools: [], background: bg });

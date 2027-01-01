@@ -134,7 +134,7 @@ function cameSoFar(w: EarlierWorker, lead: readonly LogEvent[], cwd?: string): s
   if (inLog || noted) return `Worker ${w.name} ${how}; you had its report.`;
   const missing = cut || (!done && last.error === undefined) ? " What it did after its last saved step is not known." : "";
   const stop = w.state === "failed" ? "error" : (done?.stopReason ?? "error");
-  return workerReport(w.name, past.length, `Worker ${w.name} ${how}.${missing}`, { stop, text, unread: [] }, changed, told, false);
+  return workerReport(w.name, past.length, `Worker ${w.name} ${how}.${missing}`, { stop, text, unread: [], refused: [] }, changed, told, false);
 }
 
 /** The sum of `times` over the swarm's notices in the lead's log. */

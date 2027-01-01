@@ -133,6 +133,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- `UserPromptSubmit` hooks also run for a message sent into a running task. A refused one does not reach the task, which goes on.
 - On Windows a hook's command that is a string runs in bash, as the commands of the `shell` tool do, and in PowerShell where
   there is no bash. A hook written for PowerShell needs `"shell": "powershell"`. In bash a path with backslashes needs quotes
   (`node "C:\hooks\guard.js"`) or `/`, `$env:NAME` is `$NAME`, `cmd /c` is `cmd //c`, and there is no `$input`; a hook that has
@@ -221,6 +222,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- A message sent in the last turn that `--max-turns` allows is not taken, as nothing would answer it: the TUI sends it with the next
+  task. Over `--rpc` a plain `steer` is then in no log, so the client has to send it again. It was logged as if it were taken.
 - When pure was killed while an MCP tool ran, the saved conversation names the tool, not `tool_call`, for the lost call.
 - Run inside an Electron app, pure keeps that app's `ELECTRON_RUN_AS_NODE` to itself: a command, a hook or an MCP server can
   start another Electron program again.

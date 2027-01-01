@@ -405,6 +405,7 @@ a last message that came before an error is there as well, and the files that it
 `With write and edit it had changed "a.ts", "b.ts"; still running then: a write of "c.ts"; a command may have changed
 others.` File names and errors are strings in quotes, of at most 200 and 2,000 characters; at most 50 files are named.
 `It did not read your last message.` is added when so, or `the user's last message to it` for one from `/swarm tell` or `steer_worker`.
+`A hook refused a message of yours to it.` or `A hook refused a message of the user's to it.` is added when a [hook](hooks.md) did so.
 For a worker that waited and will not begin, the lead gets `Worker <name> was not started: <why>. Do its task another way, or use send,
 which starts it with its task and your message.` When it was its turn and it could not start, the end is `send would fail for the same reason: start a worker with
 another name on it, or do it another way.` For a worker that had finished a task and

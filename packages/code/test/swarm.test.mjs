@@ -117,6 +117,48 @@ describe("swarm mode", () => {
     assert.equal(swarm.list()[0].turns, 2, "one for each task");
   });
 
+  test("a message that a hook refused for the worker is not sent to it again", async () => {
+    const script = `${CHILD} on((m) => {
+      if (m.type === "prompt") say({ type: "user", content: m.content });
+      if (m.type === "steer") {
+        say({ type: "hook", event: "UserPromptSubmit", name: "guard", id: "prompt:1", steer: true, block: "no" });
+        done("did first");
+      } });`;
+    const { swarm, ctx } = setup(script);
+    swarm.start("w", "first", undefined, ctx);
+    swarm.send("w", "second", ctx);
+    let got = "";
+    while (await swarm.wait(never)) got += `${swarm.take().content}\n`;
+    assert.match(got, /A hook refused a message of yours to it\.[\s\S]*did first/);
+    assert.doesNotMatch(got, /not read|another report/);
+    assert.equal(swarm.list()[0].turns, 1);
+  });
+
+  test("what a hook refused of the user's messages to a worker is not in its report, and the user is told", async () => {
+    const script = `${CHILD} on(({ type, content }) => {
+      if (type === "prompt" && content.includes("secret"))
+        return say({ type: "hook", event: "UserPromptSubmit", name: "guard", id: "prompt:0", block: "no" }), done("", "blocked");
+      if (type === "prompt") say({ type: "user", content });
+      else if (content.includes("secret")) say({ type: "hook", event: "UserPromptSubmit", name: "guard", id: "steer:0", steer: true, block: "no" });
+      else say({ type: "user", content, steer: true }), done("did it"); });`;
+    const notes = [];
+    const { swarm, ctx } = setup(script, { workers: 1, note: (text) => notes.push(text) });
+    swarm.start("a", "first", undefined, ctx);
+    swarm.start("b", "second", undefined, ctx);
+    swarm.tell("b", "one secret");
+    swarm.tell("a", "another secret");
+    swarm.tell("a", "in blue");
+    let got = "";
+    while (await swarm.wait(never)) got += `${swarm.take().content}\n`;
+    assert.doesNotMatch(got, /secret/);
+    assert.match(got, /Worker a finished[^\n]* A hook refused a message of the user's to it\.\n[^\n]*\n<user-message>\n[^\n]*in blue/);
+    assert.match(got, /Worker b stopped before it finished \(blocked\)/);
+    assert.deepEqual(
+      notes.filter((n) => /refused/.test(n)),
+      ["A hook refused a message to worker a: no", "A hook refused the task of worker b: no"],
+    );
+  });
+
   test("a task that ended before its first save does not count, so a later one is told of as it ended", async () => {
     const script = `${CHILD} on((m) => {
       if (m.type !== "prompt") return;
