@@ -513,12 +513,19 @@ describe("session store", () => {
     const store = new SessionStore(tmp(), tmp());
     const file = store.file("abc12345");
     const log = [user("start")];
-    const realClose = fs.closeSync;
-    let tick = 0;
+    const { openSync, closeSync, readFileSync } = fs;
+    let [appending, touched, unreadable] = [undefined, 0, false];
+    const open = t.mock.method(fs, "openSync", (p, flags, ...rest) => {
+      const fd = openSync.call(fs, p, flags, ...rest);
+      if (p === file && typeof flags === "number" && flags & fs.constants.O_APPEND) appending = fd;
+      return fd;
+    });
     // As a file server that sets the time at close, or a sync program, does. The size and the content stay.
     const close = t.mock.method(fs, "closeSync", (fd) => {
-      realClose.call(fs, fd);
-      if (fs.existsSync(file)) fs.utimesSync(file, new Date(), new Date(Date.now() + ++tick * 1000));
+      closeSync.call(fs, fd);
+      if (fd !== appending) return;
+      appending = undefined;
+      fs.utimesSync(file, new Date(), new Date(Date.now() + ++touched * 1000));
     });
     assert.equal(store.save("abc12345", log, "m", 1), true);
     for (let i = 0; i < 6; i++) {
@@ -526,8 +533,19 @@ describe("session store", () => {
       assert.equal(store.save("abc12345", log, "m", 1), true, `save ${i} does not take it for another pure's`);
       assert.equal(store.list()[0]?.turns, i + 2, "the summary is up to date");
     }
-    close.mock.restore();
-    assert.ok(tick > 6);
+    // After an append whose stamp can't be kept the log is written whole, which gives it one again.
+    assert.equal(touched, 3);
+    // A scanner that holds the file then: the turn is on the disk, and only the summary waits.
+    const read = t.mock.method(fs, "readFileSync", (p, ...rest) => {
+      if (unreadable && p === file) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+      return readFileSync.call(fs, p, ...rest);
+    });
+    log.push(answer("last reply"), done, user("held"));
+    unreadable = true;
+    assert.equal(store.save("abc12345", log, "m", 1), true);
+    unreadable = false;
+    assert.equal(touched, 4);
+    for (const mock of [open, close, read]) mock.mock.restore();
     assert.deepEqual(new SessionStore(store.home, store.cwd).load("abc12345"), log);
     // What another pure did write is still noticed.
     fs.appendFileSync(file, JSON.stringify(user("from B")) + "\n");

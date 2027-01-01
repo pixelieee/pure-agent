@@ -235,7 +235,7 @@ export class SessionStore {
     if ((midTask || appended === "noop") && prev?.turns === turns && prev.model === model) return true;
     const curSeen = this.seen.get(id);
     // A log that another pure has changed by now has that one's sidecar. Without a stamp to go by, its content says so.
-    if (!sameStamp(curSeen?.stamp, statStamp(file)) && this.changed(id)) return true;
+    if (!sameStamp(curSeen?.stamp, statStamp(file)) && this.maybeChanged(id)) return true;
     const meta: SessionMeta = {
       id,
       cwd: path.resolve(this.cwd),
@@ -359,6 +359,15 @@ export class SessionStore {
     const seen = this.seen.get(id);
     if (seen?.size !== size) return true;
     return sha256(fs.readFileSync(this.file(id))) !== seen.hash;
+  }
+
+  /** As changed(), and true when the log can't be read now: for what can wait for the next save. */
+  private maybeChanged(id: string): boolean {
+    try {
+      return this.changed(id);
+    } catch {
+      return true;
+    }
   }
 
   /** Whether the log on disk starts with `bytes`. */
