@@ -79,16 +79,184 @@ describe("replaceFile", () => {
     assert.ok(fs.statSync("/dev/null").isCharacterDevice());
   });
 
-  test("a file that can't be replaced keeps its content, or is written in place when asked", (t) => {
+  test("transient rename locks retry atomically without writing in place (#401)", (t) => {
+    for (const code of ["EBUSY", "EPERM"]) {
+      const dir = tmp();
+      const file = path.join(dir, "a");
+      fs.writeFileSync(file, "one");
+      const realRename = fs.renameSync;
+      const realWrite = fs.writeFileSync;
+      let renameCalls = 0;
+      const inPlaceWrites = [];
+      const renameMock = t.mock.method(fs, "renameSync", (from, to) => {
+        if (++renameCalls <= 2) throw Object.assign(new Error(code), { code });
+        return realRename(from, to);
+      });
+      const writeMock = t.mock.method(fs, "writeFileSync", (target, ...rest) => {
+        if (typeof target !== "number") inPlaceWrites.push(String(target));
+        return realWrite(target, ...rest);
+      });
+      try {
+        assert.equal(replaceFile(file, bytes("two"), { orInPlace: true }), true);
+        assert.equal(renameCalls, 3);
+        assert.deepEqual(inPlaceWrites, []);
+        assert.equal(fs.readFileSync(file, "utf8"), "two");
+        assert.deepEqual(fs.readdirSync(dir), ["a"]);
+      } finally {
+        renameMock.mock.restore();
+        writeMock.mock.restore();
+      }
+    }
+  });
+
+  test("exhausted rename locks remove the temp file and fall back in place only when asked (#401)", (t) => {
+    for (const code of ["EBUSY", "EPERM"]) {
+      const dir = tmp();
+      const file = path.join(dir, "a");
+      fs.writeFileSync(file, "one");
+      const realWrite = fs.writeFileSync;
+      const inPlaceWrites = [];
+      const renamed = failing(t, code);
+      const writeMock = t.mock.method(fs, "writeFileSync", (target, ...rest) => {
+        if (typeof target !== "number") inPlaceWrites.push(String(target));
+        return realWrite(target, ...rest);
+      });
+      try {
+        // Without orInPlace: rethrows after retries, leaves original untouched, cleans up temp.
+        assert.throws(() => replaceFile(file, bytes("two")), { code });
+        assert.equal(renamed.mock.calls.length, 5);
+        assert.deepEqual(inPlaceWrites, []);
+        assert.equal(fs.readFileSync(file, "utf8"), "one");
+        assert.deepEqual(fs.readdirSync(dir), ["a"]);
+
+        // With orInPlace and still() turning false before fallback: cleans up temp, does not write in place.
+        let checks = 0;
+        assert.equal(replaceFile(file, bytes("two"), { orInPlace: true, still: () => ++checks <= 5 }), false);
+        assert.deepEqual(inPlaceWrites, []);
+        assert.equal(fs.readFileSync(file, "utf8"), "one");
+        assert.deepEqual(fs.readdirSync(dir), ["a"]);
+
+        // With orInPlace: removes temp file and writes in place after retries are exhausted.
+        assert.equal(replaceFile(file, bytes("two"), { orInPlace: true }), true);
+        assert.equal(inPlaceWrites.length, 1);
+        assert.equal(fs.readFileSync(file, "utf8"), "two");
+        assert.deepEqual(fs.readdirSync(dir), ["a"]);
+      } finally {
+        renamed.mock.restore();
+        writeMock.mock.restore();
+      }
+    }
+  });
+
+  test("preserves the primary rename error when temp removal also fails (#401)", (t) => {
     const dir = tmp();
     const file = path.join(dir, "a");
     fs.writeFileSync(file, "one");
-    failing(t, "EPERM");
-    assert.throws(() => replaceFile(file, bytes("two")), { code: "EPERM" });
+    const realRm = fs.rmSync;
+    const renamed = failing(t, "EBUSY");
+    const rmMock = t.mock.method(fs, "rmSync", () => {
+      throw Object.assign(new Error("cleanup EPERM"), { code: "EPERM" });
+    });
+    try {
+      assert.throws(() => replaceFile(file, bytes("two")), { code: "EBUSY" });
+      assert.equal(renamed.mock.calls.length, 5);
+      assert.equal(fs.readFileSync(file, "utf8"), "one");
+    } finally {
+      renamed.mock.restore();
+      rmMock.mock.restore();
+      for (const name of fs.readdirSync(dir)) {
+        if (name.endsWith(".tmp")) realRm(path.join(dir, name), { force: true });
+      }
+    }
+  });
+
+  test("disk error during temp removal after exhausted rename locks aborts in-place fallback (#401)", (t) => {
+    for (const code of ["ENOSPC", "EDQUOT", "EIO"]) {
+      const dir = tmp();
+      const file = path.join(dir, "a");
+      fs.writeFileSync(file, "one");
+      const realRm = fs.rmSync;
+      const realWrite = fs.writeFileSync;
+      const inPlaceWrites = [];
+      const renamed = failing(t, "EBUSY");
+      const writeMock = t.mock.method(fs, "writeFileSync", (target, ...rest) => {
+        if (typeof target !== "number") inPlaceWrites.push(String(target));
+        return realWrite(target, ...rest);
+      });
+      const rmMock = t.mock.method(fs, "rmSync", () => {
+        throw Object.assign(new Error(code), { code });
+      });
+      try {
+        assert.throws(() => replaceFile(file, bytes("two"), { orInPlace: true }), { code });
+        assert.deepEqual(inPlaceWrites, []);
+        assert.equal(fs.readFileSync(file, "utf8"), "one");
+        assert.throws(() => replaceFile(file, bytes("two"), { orInPlace: true, still: () => false }), { code });
+        assert.deepEqual(inPlaceWrites, []);
+        assert.equal(fs.readFileSync(file, "utf8"), "one");
+      } finally {
+        renamed.mock.restore();
+        writeMock.mock.restore();
+        rmMock.mock.restore();
+        for (const name of fs.readdirSync(dir)) {
+          if (name.endsWith(".tmp")) realRm(path.join(dir, name), { force: true });
+        }
+      }
+    }
+  });
+
+  test("a still guard that turns false during a locked rename stops retrying and leaves the file (#401)", (t) => {
+    const dir = tmp();
+    const file = path.join(dir, "a");
+    fs.writeFileSync(file, "one");
+    let stillCalls = 0;
+    const renamed = failing(t, "EBUSY");
+    assert.equal(
+      replaceFile(file, bytes("two"), {
+        orInPlace: true,
+        still: () => ++stillCalls === 1,
+      }),
+      false,
+    );
+    assert.equal(renamed.mock.calls.length, 1);
+    assert.equal(stillCalls, 2);
     assert.equal(fs.readFileSync(file, "utf8"), "one");
-    replaceFile(file, bytes("two"), { orInPlace: true });
-    assert.equal(fs.readFileSync(file, "utf8"), "two");
     assert.deepEqual(fs.readdirSync(dir), ["a"]);
+  });
+
+  test("a missing parent folder with a long filename does not fall back to writing in place (#401)", (t) => {
+    const file = path.join(tmp(), "missing", `${"w".repeat(249)}.jsonl`);
+    const realWrite = fs.writeFileSync;
+    const inPlaceWrites = [];
+    t.mock.method(fs, "writeFileSync", (target, ...rest) => {
+      if (typeof target !== "number") inPlaceWrites.push(String(target));
+      return realWrite(target, ...rest);
+    });
+    assert.throws(() => replaceFile(file, bytes("two"), { orInPlace: true }), { code: "ENOENT" });
+    assert.deepEqual(inPlaceWrites, []);
+  });
+
+  test("a folder that denies new temporary files falls back to writing in place when asked and still allows it (#401)", (t) => {
+    for (const code of ["EACCES", "EROFS", "ENAMETOOLONG"]) {
+      const dir = tmp();
+      const file = path.join(dir, "a");
+      fs.writeFileSync(file, "one");
+      const realOpen = fs.openSync;
+      const openMock = t.mock.method(fs, "openSync", (target, flags, ...rest) => {
+        if (String(target).endsWith(".tmp")) throw Object.assign(new Error(code), { code });
+        return realOpen(target, flags, ...rest);
+      });
+      try {
+        assert.throws(() => replaceFile(file, bytes("two")), { code });
+        assert.equal(fs.readFileSync(file, "utf8"), "one");
+        assert.equal(replaceFile(file, bytes("two"), { orInPlace: true, still: () => false }), false);
+        assert.equal(fs.readFileSync(file, "utf8"), "one");
+        assert.equal(replaceFile(file, bytes("two"), { orInPlace: true }), true);
+        assert.equal(fs.readFileSync(file, "utf8"), "two");
+        assert.deepEqual(fs.readdirSync(dir), ["a"]);
+      } finally {
+        openMock.mock.restore();
+      }
+    }
   });
 
   test("a link to nothing: the file that is made has the mode asked for", (t) => {
