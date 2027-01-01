@@ -1,55 +1,131 @@
 # Sessions
 
+pure saves every interactive conversation, so you can quit and continue later.
+
 ## What is saved
 
 | Mode | Saved |
 |---|---|
-| `pure` (TUI or `--plain`), `pure --rpc --save` | Yes, under `~/.pure/sessions/` |
+| `pure` (TUI or `--plain`) | Yes, under `~/.pure/sessions/` |
 | `pure "task"`, `pure --json "task"` | Yes, as a new session (or the one `-c`/`--resume` continues). `--json` gives its id as `sessionId` on `done` |
+| `pure --rpc --save` | Yes, as in the TUI |
 | `pure --rpc` | Only with `--session <file>`, `-c` or `--resume`, or after an [`open`](json-and-rpc.md#requests) |
 | Any mode with `--session <file>` | Yes, to that file |
 | Any mode with `--no-session` | No. With `-c` or `--resume` it continues that session without saving over it |
 
-pure saves when a task starts, after each step's tool results and when the task ends, including errors and interrupts. For commands, edits, sub-agents, swarm messages and auto-approved MCP tools, it also saves between approval and execution and after each result. Interrupting a save stops the call.
+A conversation is saved when a task starts, after each step of it (once every tool call the model made has its
+result), and when it ends, also with an error or an interrupt. A step with a command, an edit, a sub-agent or another
+call that may change something (also one that needs no approval, such as a tool of an MCP server with `autoApprove: "all"` or a
+message to a swarm's worker) is also saved once all its calls are approved, before that call starts, and at each
+result. An interrupt during the save still stops the call.
 
-pure retries failed saves at each step. Two consecutive failures trigger one warning per task in the transcript, on stderr with `pure "task"`, or as [`not_saved`](json-and-rpc.md#events) in `--json` and `--rpc`.
+If pure is killed or its terminal is closed during a task, `pure -c` goes on from there. A call that was running
+then stands in the conversation as failed: the model is told that it may have run in full, in part or not at all, so
+that it checks before it makes the call again. When pure ends while a call waits for your approval, nothing of the step
+has run, and it is left out. A session with no tasks is not written.
+
+When a save fails during a task, as on a full disk, the task goes on and pure tries again at each step. When two in a row
+have failed, it tells you, once in a task: in the transcript, on stderr with `pure "task"`, and as a [`not_saved` line](json-and-rpc.md#events) in `--json` and
+`--rpc`.
 
 ## Continuing
 
-- `pure -c` continues the latest session in this directory. It skips empty sessions and steps awaiting approval. After a crash or closed terminal, it marks running calls as failed and asks the model to check what ran before retrying. Use `pure -c "now add tests"` to run one task and exit.
-- `pure --resume 3fa91c07` selects a session by id. A unique prefix works too, as in `pure --resume 3fa`.
-- `pure --resume 2` selects the second session in `/resume`.
+```sh
+pure -c                          # the latest session of this directory
+pure --resume 3fa91c07           # a session by id
+pure --resume 3fa                # by a unique id prefix
+pure --resume 2                  # by its number in /resume
+pure -c "now add tests"          # continue, run one task, exit
+```
 
-[`/resume`](slash-commands.md#resume) lists sessions in the current directory. Like `-c`, it resumes only those sessions. The TUI shows the last 10 tasks followed by `── resumed ──`. On exit pure prints the command to continue. `/new` or `/clear` starts a new session and keeps the old one on disk.
+Inside a session, `/resume` lists this directory's sessions and continues one; see
+[Slash commands](slash-commands.md#resume). The TUI draws the last 10 tasks of a resumed conversation,
+then a `── resumed ──` rule.
+
+Sessions belong to a directory: `-c` and `/resume` only see sessions started in the same working
+directory. On exit pure prints the command that continues the conversation:
+
+```
+resume with: pure -c
+resume with: pure --resume 3fa91c07
+```
+
+`/new` (or `/clear`) starts a new session. The old one stays on disk.
 
 ## The same session in two windows
 
-Each read waits up to two seconds for a stable log with no active writer. When reopening the current session, pure can skip saving if the version it loads extends all your turns. If a read times out or a required save fails, your conversation stays open with its unsaved turns. Restart a stopped swarm with `/swarm <task>`.
+Two pure processes can continue the same session, for example `pure --resume 3fa91c07` in two terminals.
+pure never overwrites turns another process saved. Before each save it checks that the log on disk is
+still the one it loaded or last wrote. If another process saved the session in the meantime, pure leaves
+that log alone and saves this conversation as a new session with a new id. It says so once, as a note in
+the TUI and on stderr in the other modes:
 
-If the windows have different new turns, pure saves yours under a new id and reports it once in the TUI or on stderr. The exit message names the new session. Resume the original id to continue the other window's turns. The new session includes all workers, even those started since the other save. Running workers are copied again when they finish. If pure stops first, the first copy remains.
+```
+pure: session 3fa91c07 was changed by another pure; this conversation continues as session 9b2c4e11
+```
+
+From then on this process saves to the new session, and an interactive session's `resume with:` line on
+exit names it. The conversations of its swarm's workers are copied to the new session. One
+that is at work is copied again when it ends: when pure is killed before that, the new session has it as it was at the
+first copy. A worker started after the other window saved stays in the old session too. Each window keeps
+its own turns, one session each; pure does not merge them. To go on from what the other window saved, resume the
+session again, also in the window where it is open.
 
 ## Where sessions live
 
-Under `~/.pure/sessions/<project>/`, each session has an 8-digit random hex id (e.g. `3fa91c07`), a log (`<id>.jsonl`), a summary for `/resume` (`<id>.meta.json`) and, for swarms, worker conversations in `<id>.swarm/`. On Linux and macOS, files are private (0600, directories 0700).
+```
+~/.pure/sessions/<project>/<id>.jsonl         the conversation log
+~/.pure/sessions/<project>/<id>.meta.json     a small summary for /resume
+~/.pure/sessions/<project>/<id>.swarm/        the conversations of its swarm's workers
+```
 
-- `PURE_HOME` overrides `~/.pure` (`%USERPROFILE%\.pure` on Windows).
-- `<project>` pairs the folder name with the first 8 hex digits of the full path's SHA-256, e.g. `my-app-1a2b3c4d`. On Windows pure lowercases the path first.
-- pure appends events at the end of the log and calls `fsync`. It reports a conflict if it detects another writer's changes. A writer that ignores the lock can still change the log between the final check and the append.
-- Resume reports and skips a cut last line. The next save repairs it. Creation, repair, edits and hard links require full replacement. Only a final save to an unshared log can fall back to writing in place. A later run removes old `<id>.jsonl.<number>-<8 hex digits>.tmp` copies.
-- Saves and renames hold `<id>.lock.<n>`. A later read or write retries any pending release by this process. Locks never expire by age. Recovery requires a confirmed exit on this host and, on Linux, a matching PID namespace.
-- pure checks file identity, size, timestamps and the first and last 4 KiB. With equal size but changed identity or timestamps it checks the full SHA-256. Interior edits preserving all checks and edits during saves can go undetected.
+- `~/.pure` is `%USERPROFILE%\.pure` on Windows; `PURE_HOME` replaces it.
+- A summary counts only for the session that its file is named after; one with another `id` in it is left out of the list.
+- `<project>` is the working directory's base name plus the first 8 hex digits of a SHA-256 of its full
+  path, for example `my-app-1a2b3c4d`. On Windows the path is lower-cased first.
+- `<id>` is 8 random hex digits, for example `3fa91c07`.
+- The files are readable only by you (mode 0600, in directories with mode 0700, on Linux and macOS).
+- When the log on disk still matches what pure last read or wrote and only new events were added, pure appends them to
+  the log and flushes it (rolling back a partial write if the append fails). Otherwise, and on the first save or a
+  hard-linked log, it writes a file beside it that takes its place, so a killed pure leaves the old log or the new one.
+  That can leave a `<id>.jsonl.<number>-<8 hex digits>.tmp`, a copy of the conversation, which a later pure in this
+  directory removes. If the last line of a log is cut all the same, pure leaves that line out, says so, and rewrites the
+  log cleanly on the next save. It is not written when another process changed it since (see
+  [The same session in two windows](#the-same-session-in-two-windows)).
 
-The summary records `id`, the full working directory (`cwd`), the last saved `model` (`provider/model`), tasks started (`turns`), and `created` and `updated` in milliseconds since the epoch. The `title` comes from the first prompt with text, on one line up to 200 characters. `/rename` and RPC [`name`](json-and-rpc.md#requests) set `named` to `true` so later saves keep your title.
+The summary file holds:
 
-A damaged summary or mismatched `id` hides the session from `/resume`. A summary read error stops the save or rename to protect the name. To delete a session, remove both files and matching `.tmp` files.
+| Field | Meaning |
+|---|---|
+| `id` | The session id |
+| `cwd` | The full working directory |
+| `title` | The first prompt with text, on one line, at most 200 characters; or the name it was given |
+| `named` | `true` when the title came from `/rename`, or from [`name`](json-and-rpc.md#requests) of `--rpc`; saving then keeps it |
+| `model` | `provider/model` at the last save |
+| `created`, `updated` | Milliseconds since the epoch |
+| `turns` | Tasks started |
+
+A damaged summary hides the session from `/resume`; the log stays on disk. To delete a session, delete
+both files, and any `.tmp` beside them with its id.
 
 ## A session in a file of your choice
 
-Run `pure --session work.jsonl "start the refactor"` and then `pure --session work.jsonl "continue"` to reuse the same file. `--session <file>` loads an existing log and rewrites it on each save. It overrides `-c` and `--resume` in every mode, disables `/resume` and hides this session from its list. You can delete leftover `<file>.<number>-<8 hex digits>.tmp` files.
+```sh
+pure --session work.jsonl "start the refactor"
+pure --session work.jsonl "continue"
+```
+
+`--session <file>` loads the conversation from the file if it exists and writes it back as it does a saved session
+(a `<file>.<number>-<8 hex digits>.tmp` that a killed pure left beside it is yours to delete).
+It works in every mode and takes precedence over `-c` and `--resume`. A session kept this way is not listed
+in `/resume`, and `/resume` is not available in it.
 
 ## The log format
 
-The JSON Lines log stores one event per line in order, omitting streaming events and the `--json` envelope. pure rebuilds the conversation from these events. You can replay or inspect them with standard tools.
+A session log is JSON Lines: one event per line, in the order they happened. It is the agent's own
+append-only log (the same events `--json` prints, without the streaming ones and without the envelope).
+The conversation the model sees is rebuilt from it, so a log can be resumed, replayed or inspected with
+standard tools.
 
 | `type` | Fields | Meaning |
 |---|---|---|
@@ -60,7 +136,8 @@ The JSON Lines log stores one event per line in order, omitting streaming events
 | `approval` | `id`, `allow`, `reason?` | The answer to an approval request |
 | `done` | `result`, `stopReason`, `turns`, `usage` | The end of a task |
 
-`stopReason` is one of `end_turn`, `max_tokens`, `max_turns`, `refusal`, `interrupted`. `usage` counts `inputTokens`, `outputTokens`, `cacheReadTokens` and `cacheWriteTokens`.
+`stopReason` is one of `end_turn`, `max_tokens`, `max_turns`, `refusal`, `interrupted`. `usage` counts
+`inputTokens`, `outputTokens`, `cacheReadTokens` and `cacheWriteTokens`.
 
 A short task, from a real run (ids shortened):
 
@@ -71,8 +148,10 @@ A short task, from a real run (ids shortened):
 {"type":"tool_result","id":"call_1_0","name":"shell","output":"Exit code: 0\n\nstdout:\nhi\r\n","isError":false}
 ```
 
-All providers use the same log format. Switch providers mid-conversation with `/model <provider>/<id>`.
+Because every provider's answer is stored in one format, a conversation started on one provider can be
+continued on another with `/model <provider>/<id>`.
 
 ## Prompt history
 
-The TUI also saves prompts in `~/.pure/history.jsonl`, one JSON string per line. Use Up and Down to browse this history, shared across projects and separate from session logs.
+Prompts you send in the TUI also go to `~/.pure/history.jsonl`, one JSON string per line, shared by all
+projects. Up and Down on the input walk it. It is separate from the session logs.
