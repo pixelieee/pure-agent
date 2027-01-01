@@ -284,13 +284,15 @@ describe("InteractionGate (#402)", () => {
 
   test("main registers startup-safe SIGINT/SIGTERM before session init and rebinds to active tasks (#402)", async () => {
     const [cwd, home, preloadDir] = [tmp(), tmp(), tmp()];
+    const skillsDir = path.join(home, "skills");
+    fs.mkdirSync(skillsDir, { recursive: true });
     const runWithPreload = (preloadCode, args, onSpawn) =>
       new Promise((resolve, reject) => {
         const preloadPath = path.join(preloadDir, `preload-${Math.random().toString(16).slice(2)}.mjs`);
         fs.writeFileSync(preloadPath, preloadCode, "utf8");
         const child = startPure(args, {
           nodeArgs: ["--import", pathToFileURL(preloadPath).href],
-          env: { PURE_HOME: home, OPENAI_BASE_URL: "", ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL },
+          env: { PURE_HOME: home, HOME: home, USERPROFILE: home, OPENAI_BASE_URL: "", ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: baseURL },
           stdio: ["pipe", "pipe", "pipe", "ipc"],
         });
         child.stdin.end();
@@ -302,7 +304,7 @@ describe("InteractionGate (#402)", () => {
       });
 
     const startupPreload = (signal) =>
-      `import fs from "node:fs"; const orig = fs.readdirSync; let fired = false; fs.readdirSync = function (p, ...r) { if (!fired && String(p).includes("skills")) { fired = true; process.stderr.write("COUNTS:" + process.listenerCount("SIGINT") + "," + process.listenerCount("SIGTERM") + "\\n"); process.emit(${JSON.stringify(signal)}); } return orig.call(this, p, ...r); };`;
+      `import fs from "node:fs"; import path from "node:path"; const target = path.resolve(${JSON.stringify(skillsDir)}); const orig = fs.readdirSync; let fired = false; fs.readdirSync = function (p, ...r) { if (!fired && path.resolve(String(p)) === target) { fired = true; process.stderr.write("COUNTS:" + process.listenerCount("SIGINT") + "," + process.listenerCount("SIGTERM") + "\\n"); process.emit(${JSON.stringify(signal)}); } return orig.call(this, p, ...r); };`;
     for (const [signal, expectedCode] of [
       ["SIGINT", 130],
       ["SIGTERM", 143],
@@ -334,7 +336,7 @@ describe("InteractionGate (#402)", () => {
   test("CLI composition root routes headless --json denials and --rpc interactive approvals through InteractionGate (#402)", async () => {
     const [cwd, home] = [tmp(), tmp()];
     const target = path.join(cwd, "out.txt");
-    const env = { PURE_HOME: home };
+    const env = { PURE_HOME: home, HOME: home, USERPROFILE: home };
 
     api.reply = toolThenDone({ id: "h1", name: "write", input: { path: target, content: "no" } });
     const headless = await jsonRun(["--no-session", "-C", cwd, "write file"], env);
