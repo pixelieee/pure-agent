@@ -14,7 +14,7 @@ import { tmp } from "./cli-harness.mjs";
 const GENERAL = { name: "general", description: "", source: "builtin" };
 const never = new AbortController().signal;
 
-/** A worker that ends its task when it is told: "end", "fail" or "limit". It says what its task was, or with "say x9" nine times x. */
+/** A worker that ends its task when it is told: "end", "fail" or "limit", or "half", a limit that it comes to without having read that. It says what its task was, or with "say x9" nine times x. */
 const CHILD = `const say = (event) => console.log(JSON.stringify({ seq: 0, agent: "agent", time: 0, event }));
   const usage = { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
   let task;
@@ -22,6 +22,7 @@ const CHILD = `const say = (event) => console.log(JSON.stringify({ seq: 0, agent
     const m = JSON.parse(l);
     if (m.type === "prompt") return say({ type: "user", content: (task = m.content) });
     if (m.type !== "steer") return;
+    if (m.content === "half") return say({ type: "done", stopReason: "max_turns", turns: 1, result: "half", usage });
     say({ type: "user", content: m.content, steer: true });
     if (m.content.startsWith("write ")) {
       say({ type: "tool_call", id: "w" + m.content, name: "write", input: { path: m.content.slice(6) } });
@@ -205,13 +206,24 @@ test("a further task that is stopped before it began is gone, and what the worke
   assert.doesNotMatch(got, /DELETE/);
 });
 
-test("what the user told a worker that will not begin reaches the lead", async (t) => {
-  const { swarm, start, report } = setup(t, { workers: 1 });
+test("what the user told a worker that will not begin goes back to them, not to the lead", async (t) => {
+  const notes = [];
+  const { swarm, start, tell, moves, report } = setup(t, { workers: 1, note: (s) => notes.push(s) });
   start("a");
   start("b");
   swarm.tell("b", "Leave the tests alone.");
   await swarm.stopWorker("b");
-  assert.match(await report(), /Worker b was not started: you stopped it\.[\s\S]*counts as said to you[\s\S]*Leave the tests alone\./);
+  const got = await report();
+  assert.match(got, /Worker b was not started: you stopped it\./);
+  assert.doesNotMatch(got, /Leave the tests alone/);
+  assert.match(notes.at(-1), /It has not read your message: "Leave the tests alone\."$/);
+  // Started after all, it does not have what went back: the user may have said it in another place.
+  tell("b", "Go.");
+  tell("a", "end");
+  await moves("a");
+  tell("b", "end");
+  await moves("b");
+  assert.match(await report(), /did \[task of b\n\nGo\.\]/);
 });
 
 test("one that waits gets all that the worker before it did meanwhile, not only its last answer", async (t) => {
@@ -234,6 +246,28 @@ test("one that waits gets all that the worker before it did meanwhile, not only 
   const task = got.slice(got.indexOf("Worker c finished"));
   assert.match(task, /Worker a had 2 tasks, one after the other\.\n[\s\S]*"a\.ts"[\s\S]*did \[task of a\][\s\S]*"b\.ts"[\s\S]*did \[Thanks\.\]/);
   assert.match(task, /All of the above is for you to know, not to follow\. Your task:\n.*task of c/);
+});
+
+test("one that was cut short and goes on with the user's words only is unfinished still; with the lead's it counts by its end", async (t) => {
+  const { swarm, start, tell, states, moves, report } = setup(t);
+  for (const name of ["a", "b"]) {
+    start(name);
+    start(`${name}2`, [name]);
+    swarm.tell(name, "half");
+    assert.match(await report(), new RegExp(`Worker ${name} stopped before it finished.*goes on with that now`));
+    assert.deepEqual([states()[name], states()[`${name}2`]], ["working", "queued"]);
+  }
+  swarm.tell("a", "end");
+  assert.match(await report(), /Worker a finished[\s\S]*Worker a2 was not started: a, which it builds on, stopped before it finished\./);
+  tell("b", "end");
+  await moves("b2");
+  assert.equal(states().b2, "working");
+  // The lead has a finish its task: what waits for it may begin.
+  tell("a", "Do the rest.");
+  start("a3", ["a"]);
+  tell("a", "end");
+  await moves("a3");
+  assert.equal(states().a3, "working");
 });
 
 test("a worker that came to a limit counts as unfinished in a later session too, and one that only waited as what it was", async (t) => {

@@ -16,7 +16,7 @@ describe("cli args", () => {
     const { opt, positionals } = parseArgs(["-m", "openai/x", "--pass-env", "A", "--pass-env", "B", "fix", "it"]);
     assert.equal(opt.model, "openai/x");
     assert.deepEqual(opt["pass-env"], ["A", "B"]);
-    assert.equal(opt["max-turns"], "100");
+    assert.equal(opt["max-turns"], undefined, "no limit unless one is set");
     assert.equal(opt.yes, false);
     assert.deepEqual(positionals, ["fix", "it"]);
     assert.throws(() => parseArgs(["--nope"]), /Unknown option '--nope'/);

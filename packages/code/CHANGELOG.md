@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `/skill:<name>` in a message to the running task: it goes to the task with the skill's instructions, in the terminal and over `--rpc`
+  (`steer`, and `aside` with `steer`). In the terminal it waited for the end of the task, and over `--rpc` it was plain text.
 - `--rpc` and `--json` have the event `call_writing`: the pieces of a tool call while the model writes it, so that a long file or page is
   seen as it grows and not only when it is whole.
 - `--rpc` and `--json` have the event `call_written`: a tool call that the model has written, told of when the next call of the
@@ -133,6 +135,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- A task has no limit of model turns unless you set one with `--max-turns`. It stopped after 100.
+- A swarm's worker that stops at a limit before it has read a message goes on with it, as one that finished did. What you wrote to a
+  worker and nobody has read goes back to you (`unread` in the event `subagent_end`); the agent that leads the swarm does not get it.
 - In the TUI, Enter while a task runs sends the message to the task, which gets it at its next step; Ctrl+Enter queues it for
   after the task. `"enterWhileRunning": "queue"` in your settings gives the keys their former meaning.
 - `UserPromptSubmit` hooks also run for a message sent into a running task. A refused one does not reach the task, which goes on.
