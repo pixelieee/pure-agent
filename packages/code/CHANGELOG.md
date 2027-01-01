@@ -224,6 +224,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- A key typed in `/provider` for a provider whose `keyEnv` ends in `_BASE_URL` (such as `RELAY_BASE_URL`) now moves to a
+  `*_API_KEY` variable instead of being saved under `*_BASE_URL` and ignored at the next start.
 - A message sent in the last turn that `--max-turns` allows is not taken, as nothing would answer it: the TUI sends it with the next
   task. Over `--rpc` a plain `steer` is then in no log, so the client has to send it again. It was logged as if it were taken.
 - When pure was killed while an MCP tool ran, the saved conversation names the tool, not `tool_call`, for the lost call.
