@@ -5,7 +5,7 @@ import { closestOf } from "../common/closest.js";
 
 const NAMED = /^\/skill:(\S+)\s*([\s\S]*)$/;
 
-/** Whether a prompt runs a skill. Its instructions go with the message that starts a task, not with one sent into it. */
+/** Whether a message runs a skill. Its instructions go with a message that begins with it. */
 export const namesSkill = (text: string): boolean => NAMED.test(text.trim());
 
 /** `content` with the instructions of the skill that its first text names; as it is when it names none. Throws for a skill that is unknown, or for the model only. */

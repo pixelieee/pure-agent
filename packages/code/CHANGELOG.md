@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `/skill:<name>` in a message to the running task: it goes to the task with the skill's instructions, in the terminal and over `--rpc`
+  (`steer`, and `aside` with `steer`). In the terminal it waited for the end of the task, and over `--rpc` it was plain text.
 - `--rpc` and `--json` have the event `call_writing`: the pieces of a tool call while the model writes it, so that a long file or page is
   seen as it grows and not only when it is whole.
 - `--rpc` and `--json` have the event `call_written`: a tool call that the model has written, told of when the next call of the

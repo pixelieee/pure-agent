@@ -774,8 +774,9 @@ lets the running task finish, denies any approval it asks for after that and sto
 if there is one, and exits with status 0. A tool of [`askInPlan`](mcp.md#fields) asks in `plan` mode too, so there it also stops
 the task, where the call of any other tool is only refused.
 
-Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do. Only `/skill:<name> [text]` works in a prompt:
-it goes with the [skill's](skills.md) instructions.
+Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do. Only `/skill:<name> [text]` works, in a
+`prompt`, a `steer` and an `aside` with `steer`: it goes with the [skill's](skills.md) instructions. For a skill that is not there the reply is an `error`,
+and nothing is sent.
 
 ### A minimal client
 

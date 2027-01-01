@@ -161,6 +161,27 @@ describe("aside with steer", () => {
     await c.close();
   });
 
+  test("a skill that a message to the running task names goes with its instructions, and one that is not there is an error", async () => {
+    const cwd = tmp();
+    fs.mkdirSync(path.join(cwd, ".agents/skills/deploy"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".agents/skills/deploy/SKILL.md"), "---\nname: deploy\ndescription: Deploys.\n---\nRun the deploy script.\n");
+    api.reply = toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } });
+    const c = await client(["-C", cwd]);
+    c.send({ type: "prompt", content: "go" });
+    await c.event("approval_request");
+    c.send({ type: "steer", content: "/skill:nope" });
+    assert.match((await c.until((l) => l.type === "error")).message, /no skill named nope/);
+    assert.match((await c.ask({ type: "aside", content: "/skill:nope", steer: true })).message, /no skill named nope/);
+    c.send({ type: "steer", content: "/skill:deploy to staging" });
+    c.send({ type: "approve", id: "t1", allow: false });
+    const said = (await c.until((l) => l.event?.type === "user" && l.event.steer)).event.content;
+    assert.equal(said[0].text, "/skill:deploy to staging");
+    assert.match(said[1].text, /Run the deploy script/);
+    await c.event("done");
+    assert.equal(c.seen.filter((l) => l.event?.type === "user").length, 2, "what was refused is in no task");
+    await c.close();
+  });
+
   test("steer is true or false, nothing else (#262)", async () => {
     api.reply = toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } });
     const c = await client(["-C", tmp()]);

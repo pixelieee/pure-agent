@@ -126,8 +126,12 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     if (stopping && running) return false;
     if (running) {
       // A task that is about to end may take no more: what is left unread then starts the next one.
+      try {
+        ctx.current?.send({ type: "steer", content: message });
+      } catch {
+        return false; // a skill that is gone since the request
+      }
       unread.push(message);
-      ctx.current?.send({ type: "steer", content: message });
       return true;
     }
     if (inputClosed) return false;
@@ -181,8 +185,12 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       // To a worker, its lead writes as well as the user.
       const by = ctx.opt.worker && (msg.by === "user" || msg.by === "lead") ? { by: msg.by } : {};
       if (current) {
-        unread.push(undefined);
-        current.send({ type: "steer", content, ...by });
+        try {
+          current.send({ type: "steer", content, ...by });
+          unread.push(undefined);
+        } catch (err) {
+          error((err as Error).message); // a skill that is not there
+        }
       } else if (msg.type === "prompt" && needsSetup(ctx)) error(noProvider(ctx)!);
       else if (msg.type === "prompt") begin(approvals.task(content));
       else error("nothing is running");
