@@ -9,6 +9,9 @@ const LOCKED = new Set(["EBUSY", "EPERM"]);
 /** Parent directory / filename-limit errors where no temporary file can be created beside the target. */
 const NO_TEMP = new Set(["EACCES", "EROFS", "ENAMETOOLONG"]);
 
+/** Disk-full / I/O errors where falling back to writing in place could destroy the existing content. */
+const DISK = new Set(["ENOSPC", "EDQUOT", "EIO"]);
+
 /** Short pauses (ms) between retries of a locked rename. */
 const RENAME_WAIT_MS = [10, 20, 40, 80];
 
@@ -16,6 +19,14 @@ const PAUSE = new Int32Array(new SharedArrayBuffer(4));
 
 function pause(ms: number): void {
   Atomics.wait(PAUSE, 0, 0, ms);
+}
+
+function removeTemp(tmp: string, throwOnDisk = false): void {
+  try {
+    fs.rmSync(tmp, { force: true, maxRetries: 2, retryDelay: 10 });
+  } catch (err) {
+    if (throwOnDisk && DISK.has(errorCode(err))) throw err;
+  }
 }
 
 function errorCode(err: unknown): string {
@@ -43,9 +54,9 @@ export interface ReplaceOptions {
   /** Mode of a new file (POSIX); one that exists keeps its own, and its owner. */
   mode?: number;
   /**
-   * When no temporary file can be created beside the file (a folder that denies new files or a read-only mount), or a
-   * file owned by another user cannot keep its owner across replacement: write over it in place instead of throwing.
-   * Transient rename locks (EBUSY, EPERM) are retried atomically and never fall back to writing in place.
+   * When the file can't be replaced (a folder that denies new files, a read-only mount, a file owned by another user
+   * whose owner can't be kept, or a locked rename that still fails after retrying): write over it in place instead of
+   * throwing. Not when the disk is full or failing, or the parent directory is missing.
    */
   orInPlace?: boolean;
   /** Asked at the last moment, with the new data on the disk: false leaves the file as it is. */
@@ -89,7 +100,7 @@ export function replaceFile(file: string, data: Uint8Array, opts: ReplaceOptions
     if (opts.orInPlace && canFallbackOnTempOpen(err, target, tmp)) return writeInPlace();
     throw err;
   }
-  let keepOwnerFallback = false;
+  let fallbackInPlace = false;
   try {
     try {
       if (old && process.platform !== "win32") {
@@ -99,60 +110,48 @@ export function replaceFile(file: string, data: Uint8Array, opts: ReplaceOptions
             fs.fchownSync(fd, old.uid, old.gid); // else the file changes hands
           } catch (err) {
             if (opts.orInPlace && errorCode(err) === "EPERM") {
-              keepOwnerFallback = true;
+              fallbackInPlace = true;
             } else {
               throw err;
             }
           }
         }
-        if (!keepOwnerFallback) fs.fchmodSync(fd, mode!); // what the umask took away
+        if (!fallbackInPlace) fs.fchmodSync(fd, mode!); // what the umask took away
       }
-      if (!keepOwnerFallback) {
+      if (!fallbackInPlace) {
         fs.writeFileSync(fd, data);
         fs.fsyncSync(fd);
       }
     } finally {
       fs.closeSync(fd);
     }
-    if (keepOwnerFallback) {
-      fs.rmSync(tmp, { force: true });
-      return writeInPlace();
-    }
-    for (let attempt = 0; ; attempt++) {
-      if (!still()) {
-        fs.rmSync(tmp, { force: true });
-        return false;
-      }
-      try {
-        fs.renameSync(tmp, target);
-        return true;
-      } catch (err) {
-        if (!LOCKED.has(errorCode(err)) || attempt >= RENAME_WAIT_MS.length) throw err;
-        pause(RENAME_WAIT_MS[attempt]!);
+    if (!fallbackInPlace) {
+      for (let attempt = 0; ; attempt++) {
+        if (!still()) {
+          removeTemp(tmp, true);
+          return false;
+        }
+        try {
+          fs.renameSync(tmp, target);
+          return true;
+        } catch (err) {
+          if (!LOCKED.has(errorCode(err))) throw err;
+          if (attempt < RENAME_WAIT_MS.length) {
+            pause(RENAME_WAIT_MS[attempt]!);
+            continue;
+          }
+          if (!opts.orInPlace) throw err;
+          fallbackInPlace = true;
+          break;
+        }
       }
     }
   } catch (err) {
-    try {
-      fs.rmSync(tmp, { force: true, maxRetries: 2, retryDelay: 10 });
-    } catch (cleanupError) {
-      // Keep the primary error and its code intact; preserve the cleanup failure since not every caller sweeps temporary files.
-      if (err instanceof Error) {
-        if (err.cause === undefined) {
-          try {
-            err.cause = cleanupError;
-          } catch {
-            // Non-extensible or read-only error object: never mask the primary error.
-          }
-        }
-        try {
-          (err as NodeJS.ErrnoException & { cleanupError?: unknown }).cleanupError = cleanupError;
-        } catch {
-          // Non-extensible or read-only error object: never mask the primary error.
-        }
-      }
-    }
+    removeTemp(tmp);
     throw err;
   }
+  removeTemp(tmp, true);
+  return writeInPlace();
 }
 
 /**

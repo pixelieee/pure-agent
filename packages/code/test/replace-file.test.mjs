@@ -109,7 +109,7 @@ describe("replaceFile", () => {
     }
   });
 
-  test("exhausted rename locks rethrow without writing in place and clean up the temporary file (#401)", (t) => {
+  test("exhausted rename locks remove the temp file and fall back in place only when asked (#401)", (t) => {
     for (const code of ["EBUSY", "EPERM"]) {
       const dir = tmp();
       const file = path.join(dir, "a");
@@ -122,10 +122,24 @@ describe("replaceFile", () => {
         return realWrite(target, ...rest);
       });
       try {
-        assert.throws(() => replaceFile(file, bytes("two"), { orInPlace: true }), { code });
+        // Without orInPlace: rethrows after retries, leaves original untouched, cleans up temp.
+        assert.throws(() => replaceFile(file, bytes("two")), { code });
         assert.equal(renamed.mock.calls.length, 5);
         assert.deepEqual(inPlaceWrites, []);
         assert.equal(fs.readFileSync(file, "utf8"), "one");
+        assert.deepEqual(fs.readdirSync(dir), ["a"]);
+
+        // With orInPlace and still() turning false before fallback: cleans up temp, does not write in place.
+        let checks = 0;
+        assert.equal(replaceFile(file, bytes("two"), { orInPlace: true, still: () => ++checks <= 5 }), false);
+        assert.deepEqual(inPlaceWrites, []);
+        assert.equal(fs.readFileSync(file, "utf8"), "one");
+        assert.deepEqual(fs.readdirSync(dir), ["a"]);
+
+        // With orInPlace: removes temp file and writes in place after retries are exhausted.
+        assert.equal(replaceFile(file, bytes("two"), { orInPlace: true }), true);
+        assert.equal(inPlaceWrites.length, 1);
+        assert.equal(fs.readFileSync(file, "utf8"), "two");
         assert.deepEqual(fs.readdirSync(dir), ["a"]);
       } finally {
         renamed.mock.restore();
@@ -134,33 +148,21 @@ describe("replaceFile", () => {
     }
   });
 
-  test("preserves the primary rename error and attaches cleanup failure diagnostics when temp removal fails (#401)", (t) => {
+  test("preserves the primary rename error when temp removal also fails (#401)", (t) => {
     const dir = tmp();
     const file = path.join(dir, "a");
     fs.writeFileSync(file, "one");
-    const realWrite = fs.writeFileSync;
     const realRm = fs.rmSync;
-    const inPlaceWrites = [];
-    const cleanupErr = Object.assign(new Error("cleanup EPERM"), { code: "EPERM" });
     const renamed = failing(t, "EBUSY");
-    const writeMock = t.mock.method(fs, "writeFileSync", (target, ...rest) => {
-      if (typeof target !== "number") inPlaceWrites.push(String(target));
-      return realWrite(target, ...rest);
-    });
     const rmMock = t.mock.method(fs, "rmSync", () => {
-      throw cleanupErr;
+      throw Object.assign(new Error("cleanup EPERM"), { code: "EPERM" });
     });
     try {
-      assert.throws(
-        () => replaceFile(file, bytes("two"), { orInPlace: true }),
-        (err) => err instanceof Error && err.code === "EBUSY" && err.cause === cleanupErr && err.cleanupError === cleanupErr,
-      );
+      assert.throws(() => replaceFile(file, bytes("two")), { code: "EBUSY" });
       assert.equal(renamed.mock.calls.length, 5);
-      assert.deepEqual(inPlaceWrites, []);
       assert.equal(fs.readFileSync(file, "utf8"), "one");
     } finally {
       renamed.mock.restore();
-      writeMock.mock.restore();
       rmMock.mock.restore();
       for (const name of fs.readdirSync(dir)) {
         if (name.endsWith(".tmp")) realRm(path.join(dir, name), { force: true });
@@ -168,33 +170,36 @@ describe("replaceFile", () => {
     }
   });
 
-  test("a frozen primary rename error still rethrows intact when temp removal fails (#401)", (t) => {
-    const dir = tmp();
-    const file = path.join(dir, "a");
-    fs.writeFileSync(file, "one");
-    const realRm = fs.rmSync;
-    const primaryErr = Object.freeze(Object.assign(new Error("frozen EBUSY"), { code: "EBUSY" }));
-    const renameMock = t.mock.method(fs, "renameSync", () => {
-      throw primaryErr;
-    });
-    const rmMock = t.mock.method(fs, "rmSync", () => {
-      throw Object.assign(new Error("cleanup EPERM"), { code: "EPERM" });
-    });
-    try {
-      let caught;
+  test("disk error during temp removal after exhausted rename locks aborts in-place fallback (#401)", (t) => {
+    for (const code of ["ENOSPC", "EDQUOT", "EIO"]) {
+      const dir = tmp();
+      const file = path.join(dir, "a");
+      fs.writeFileSync(file, "one");
+      const realRm = fs.rmSync;
+      const realWrite = fs.writeFileSync;
+      const inPlaceWrites = [];
+      const renamed = failing(t, "EBUSY");
+      const writeMock = t.mock.method(fs, "writeFileSync", (target, ...rest) => {
+        if (typeof target !== "number") inPlaceWrites.push(String(target));
+        return realWrite(target, ...rest);
+      });
+      const rmMock = t.mock.method(fs, "rmSync", () => {
+        throw Object.assign(new Error(code), { code });
+      });
       try {
-        replaceFile(file, bytes("two"), { orInPlace: true });
-      } catch (err) {
-        caught = err;
-      }
-      assert.strictEqual(caught, primaryErr);
-      assert.equal(caught.code, "EBUSY");
-      assert.equal(fs.readFileSync(file, "utf8"), "one");
-    } finally {
-      renameMock.mock.restore();
-      rmMock.mock.restore();
-      for (const name of fs.readdirSync(dir)) {
-        if (name.endsWith(".tmp")) realRm(path.join(dir, name), { force: true });
+        assert.throws(() => replaceFile(file, bytes("two"), { orInPlace: true }), { code });
+        assert.deepEqual(inPlaceWrites, []);
+        assert.equal(fs.readFileSync(file, "utf8"), "one");
+        assert.throws(() => replaceFile(file, bytes("two"), { orInPlace: true, still: () => false }), { code });
+        assert.deepEqual(inPlaceWrites, []);
+        assert.equal(fs.readFileSync(file, "utf8"), "one");
+      } finally {
+        renamed.mock.restore();
+        writeMock.mock.restore();
+        rmMock.mock.restore();
+        for (const name of fs.readdirSync(dir)) {
+          if (name.endsWith(".tmp")) realRm(path.join(dir, name), { force: true });
+        }
       }
     }
   });
