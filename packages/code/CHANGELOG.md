@@ -136,6 +136,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 ### Changed
 
 - A task has no limit of model turns unless you set one with `--max-turns`. It stopped after 100.
+- A swarm's worker that stops at a limit before it has read a message goes on with it, as one that finished did. What you wrote to a
+  worker and nobody has read goes back to you (`unread` in the event `subagent_end`); the agent that leads the swarm does not get it.
 - In the TUI, Enter while a task runs sends the message to the task, which gets it at its next step; Ctrl+Enter queues it for
   after the task. `"enterWhileRunning": "queue"` in your settings gives the keys their former meaning.
 - `UserPromptSubmit` hooks also run for a message sent into a running task. A refused one does not reach the task, which goes on.

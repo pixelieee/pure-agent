@@ -356,7 +356,7 @@ export class Interactive {
 
   /** Lines from outside a command (a swarm worker ended, the swarm's table): muted, in the transcript. */
   inform(lines: string[]): void {
-    this.transcript.print(lines.flatMap((l) => this.commandRows(l)));
+    this.transcript.print(lines.flatMap((l) => l.split("\n").flatMap((row) => this.commandRows(row))));
     this.draw();
   }
 
