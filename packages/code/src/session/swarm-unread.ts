@@ -35,8 +35,13 @@ export function leftover(
 /** What the user writes to a worker that waits to start, as it stands at the end of its task. */
 export const userAdds = (message: string): string => `The user adds:\n${message}`;
 
-/** The task without what the user added and gets back. */
-export const withoutAdded = (task: string, back: readonly string[]): string => back.reduce((t, m) => t.replace(`\n\n${userAdds(m)}`, () => ""), task);
+/** The task without what the user added and gets back. It was added last, so it is taken from the end: the lead's own words may look the same. */
+export const withoutAdded = (task: string, back: readonly string[]): string =>
+  back.reduceRight((t, m) => {
+    const added = `\n\n${userAdds(m)}`;
+    const at = t.lastIndexOf(added);
+    return at < 0 ? t : t.slice(0, at) + t.slice(at + added.length);
+  }, task);
 
 /** The user gets back what they wrote, after a note on how the worker ended. */
 export const givenBack = (back: readonly string[]): string =>

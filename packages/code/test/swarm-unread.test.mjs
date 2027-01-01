@@ -1,7 +1,7 @@
 // What becomes of messages that a worker ended without reading.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { leftover } from "../dist/session/swarm-unread.js";
+import { leftover, userAdds, withoutAdded } from "../dist/session/swarm-unread.js";
 
 const user = (text) => ({ text, byUser: true });
 const lead = (text) => ({ text, byUser: false });
@@ -32,4 +32,11 @@ test("of a worker that died before it read its task all goes back, and the lead 
 
 test("a message that a hook refused is in neither", () => {
   assert.deepEqual(leftover(end({ refused: [user("no")], unread: [user("b")] }), ["a", "no", "b"], false).told, ["a"]);
+});
+
+test("what goes back is taken out of the task where it was added, not out of the lead's own words", () => {
+  const own = `Write the help.\n\n${userAdds("in blue")}\n\nThat is how it has to look.`;
+  const task = [own, userAdds("in blue"), "From the lead.", userAdds("and short")].join("\n\n");
+  assert.equal(withoutAdded(task, ["in blue", "and short"]), `${own}\n\nFrom the lead.`);
+  assert.equal(withoutAdded(own, ["not in it"]), own);
 });

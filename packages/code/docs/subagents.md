@@ -120,7 +120,7 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets th
 - **Hooks run in workers too.** For hooks a worker's task is a session of its own: `SessionStart`, `UserPromptSubmit`,
   `Stop` and `SessionEnd` run for each. `UserPromptSubmit` also runs for a message to a worker, when the worker takes it. One that
   it had not taken when it ended or was stopped, and does not go on with, goes back to you if it is yours; the lead does not get it. Of one that a hook
-  refused, the lead hears whose it was, not what it said.
+  refused, the lead hears whose it was, not what it said. What you add to a worker that waits to start is part of its task: a hook that refuses the task refuses it too.
 - **Workers share your directory.** The lead is told to give workers that edit at the same time different files;
   nothing enforces it. Two that `edit` one file do so one after the other, so neither change is lost; a `write`
   replaces the whole file, and a shell command waits for nobody.
