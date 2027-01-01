@@ -54,7 +54,7 @@ test("the model's reply can't end the notice that quotes it, nor start one (#262
  * A client whose task waits for the API, with one message sent to be answered at once. `task(reply)` and `answer(reply)`
  * let the two requests go on; `tasks` has the last message of each request that is not an answer.
  */
-async function busy(content = "rename it too", args = ["-C", tmp()]) {
+async function busy(content = "rename it too", args = ["-C", tmp()], env = undefined) {
   const held = {};
   const asked = {};
   const tasks = [];
@@ -65,7 +65,7 @@ async function busy(content = "rename it too", args = ["-C", tmp()]) {
     if (kind === "task" && tasks.push(last) > 1) return { text: "done" };
     return new Promise((r) => ((held[kind] = r), asked[kind]()));
   };
-  const c = await client(args);
+  const c = await client(args, env);
   c.send({ type: "prompt", content: "go" });
   await both[0];
   c.send({ type: "aside", content, steer: true, req: "late" });
@@ -83,6 +83,27 @@ describe("aside with steer", () => {
     await c.event("done");
     assert.equal(tasks.length, 2);
     assert.match(tasks[1], /You already replied.*On it\..*rename it too/);
+    await c.close();
+  });
+
+  test("a message that a hook refused does not start a task afterwards", async () => {
+    const home = tmp();
+    const script = path.join(home, "guard.mjs");
+    fs.writeFileSync(
+      script,
+      'let s = ""; for await (const d of process.stdin) s += d; if (JSON.parse(s).prompt.includes("hunter2")) { console.error("a secret"); process.exit(2); }',
+    );
+    const hooks = { UserPromptSubmit: [{ hooks: [{ type: "command", command: [process.execPath, script] }] }] };
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ hooks }));
+    const { c, tasks, task, answer, reply } = await busy("my password is hunter2", ["-C", tmp()], { PURE_HOME: home });
+    answer({ text: "On it." });
+    assert.equal((await reply()).steered, true);
+    task({ text: "done" });
+    const refused = await c.until((l) => l.event?.type === "hook" && l.event.block);
+    assert.equal(refused.event.steer, true);
+    await c.event("done");
+    assert.equal((await c.ask({ type: "state" })).running, false);
+    assert.equal(tasks.length, 1);
     await c.close();
   });
 

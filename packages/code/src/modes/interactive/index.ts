@@ -421,6 +421,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       theme: config.theme,
       thinking: config.thinking,
       toolOutput: config.toolOutput,
+      enterWhileRunning: config.enterWhileRunning,
       scheme: config.scheme,
       header,
       ...(firstRun ? { firstRun: { home: pureHome(), problem: problem && safe(problem), official: { anthropic: ctx.credentials !== null } } } : {}),

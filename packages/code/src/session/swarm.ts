@@ -4,11 +4,12 @@
 // Limits are enforced here: how many work at once, tokens for all of them, failures in a row.
 import { ToolError, type Background, type BackgroundReport, type Envelope, type LogEvent, type ToolContext } from "@pure-agent/core";
 import { plural } from "../common/plural.js";
+import { refusesPrompt } from "../common/steers.js";
 import { earlierWorkers, lastTaskOf, saidIn } from "./swarm-earlier.js";
 import { label, notCopied, WORKER_NAME, WorkerFiles, type Saved, type WorkerInfo } from "./swarm-files.js";
 import { asksEachTime, SWARM_DEFAULTS, type SwarmGate, type SwarmOptions } from "./swarm-options.js";
 import { brokenBy, MAX_QUEUED, nothingOf, notStarted, type Outcome, type Waiting, type Work, withResults } from "./swarm-queue.js";
-import { ChangedFiles, cantGoOn, howEnded, partOf, workerReport } from "./swarm-report.js";
+import { allowed, ChangedFiles, cantGoOn, howEnded, partOf, workerReport } from "./swarm-report.js";
 import { retellTeam, writeTeam } from "./swarm-team.js";
 import { lastTask, type ReportedTask, Told } from "./swarm-told.js";
 import { Wakeups } from "./swarm-wake.js";
@@ -465,6 +466,8 @@ export class Swarm implements Background {
       });
       if (this.overBudget) this.halt();
     }
+    if (env.agent === CHILD_ROOT && refusesPrompt(e))
+      this.o.note?.(`A hook refused ${e.steer ? "a message to" : "the task of"} worker ${w.name}: ${e.block}`);
     if (e.type === "approval_request") return void this.decide(w, e, env.agent.slice(CHILD_ROOT.length));
     this.emit(w, e, env.agent.slice(CHILD_ROOT.length));
   }
@@ -552,6 +555,7 @@ export class Swarm implements Background {
     const head = `Worker ${w.name} ${howEnded(end, by)} (${plural(end.turns, "turn")}).`;
     // A message that came as it was finishing: go on with it from the saved conversation.
     const goOn = end.unread.length > 0 && end.stop === "end_turn" && !w.stopping && !this.lead?.signal.aborted && !this.closed && !this.overBudget;
+    w.told = allowed(w.told, end);
     // What the user wrote and it goes on with stays in `told`, for the report of that task.
     const later = goOn ? end.unread.filter((m) => m.byUser).length : 0;
     this.reports.push({

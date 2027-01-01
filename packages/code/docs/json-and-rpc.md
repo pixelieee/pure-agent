@@ -43,7 +43,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. They stop, and say so, after 1,000,000 characters of one call. Its `tool_result` still holds what the model gets |
 | `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?`, `always?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it, or it is an MCP call of a worker; `always`: [what a lasting yes covers](#approvals) |
 | `question_request` | Live | `id`, `questions` | `ask_user` waits for an `answer` (`--rpc` only); `id` is the call's |
-| `hook` | Durable | `event`, `name`, `id`, `block?`, `ask?`, `input?`, `context?`, `failed?` | What a hook did: refused, asked, rewrote the input, added context, or failed |
+| `hook` | Durable | `event`, `name`, `id`, `steer?`, `block?`, `ask?`, `input?`, `context?`, `failed?` | What a hook did: refused, asked, rewrote the input, added context, or failed. `steer`: it was about a message sent into the running task; refused, that message shows as no `user` event |
 | `approval` | Durable | `id`, `allow`, `reason?` | The answer, from `--allow`, the mode, or the client |
 | `tool_result` | Durable | `id`, `name`, `output`, `isError` | What the tool returned to the model: a string, or text and image blocks |
 | `instructions` | Durable | `reason`, `files`, `skipped`, `removed?` | The instruction files read when the conversation started (`start`), or the ones edited since (`change`). A file with `kind` `memory` is a [memory](memory.md) file |
@@ -162,7 +162,7 @@ code 2 and the reason on stderr; for `anthropic` without credentials it is `need
 | Message | Effect |
 |---|---|
 | `{"type":"prompt","content":"..."}` | Start a task. While a task runs, the same as `steer` |
-| `{"type":"steer","content":"..."}` | Add a message to the running task at its next step |
+| `{"type":"steer","content":"..."}` | Add a message to the running task at its next step. Its `user` event says that the task took it: one that comes in the last turn that `--max-turns` allows, or as the task ends, is not taken and in no log: send it again |
 | `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`, with its `id` as it came: the calls of a sub-agent or a worker have ids of their own, such as `#2#call_1_0` or `docs#1#call_1_0`. One for a call that does not wait does nothing. Optional `"reason"` is shown to the model on a denial. With `"always":true` it is a [lasting yes](#approvals); with a `req` too, the reply is `state` |
 | `{"type":"answer","id":"<id>","answers":[["<label>"]]}` | Answer a `question_request`: per question, the chosen labels or typed text (`[]` skips it). Without `answers` the questions are dismissed; optional `"reason"` tells the model why |
 | `{"type":"interrupt"}` | Stop the running task. Queued tools are cancelled, and permission checks that finish after the interrupt do not request approval |
@@ -348,6 +348,9 @@ same `req`. The events of a task, and its failure, do not.
     [notice](what-pure-sends.md#answers-while-a-task-runs) of what was answered. When the task has ended by then, or
     ends before it takes the message, the message starts a new one. Several such messages reach the task in the order in
     which you sent them.
+  - `UserPromptSubmit` [hooks](hooks.md) run when the task takes the message, not before the answer at once, which has the
+    message in its request. A client whose user has such a hook sends `steer` instead. A message that a hook refuses goes
+    to no task: the `hook` event has `steer` and `block`.
   - The reply has `"steered":true` when the message went on this way. If there is no answer, or none within 30 seconds, the
     reply is an `error` that has `steered` too: the message goes on all the same, without a notice.
   - `"steered":false`: the message goes to no task. So it is with what was sent before an `interrupt`, before the task was

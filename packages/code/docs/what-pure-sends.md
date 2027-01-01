@@ -211,7 +211,7 @@ The deferred tools changed (use tool_search for schemas):
 |---|---|
 | `pure "task"` with input piped in | `\n\n<stdin>\n<the input>\n</stdin>` after the task |
 | A line starting with `!` in the TUI | The line is sent as `Run this shell command and show me its output: <command>` |
-| A task in plan mode | A second text block: `(Plan mode is on: investigate and propose a plan. Until the user leaves plan mode, edits are denied, and so are shell commands, except those that only read files in the working directory: ls, cat, head, tail, grep, rg, find, wc, sort and the like.)`. Where plan mode [runs no command](permissions-and-security.md#permission-modes): `(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)` |
+| A task in plan mode, or in the TUI a message sent into one | A second text block: `(Plan mode is on: investigate and propose a plan. Until the user leaves plan mode, edits are denied, and so are shell commands, except those that only read files in the working directory: ls, cat, head, tail, grep, rg, find, wc, sort and the like.)`. Where plan mode [runs no command](permissions-and-security.md#permission-modes): `(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)` |
 | `/skill:<name> [args]` | A second text block with the skill, as below |
 
 A skill, whether you invoke it or the model loads it with the `skill` tool:
@@ -405,6 +405,7 @@ a last message that came before an error is there as well, and the files that it
 `With write and edit it had changed "a.ts", "b.ts"; still running then: a write of "c.ts"; a command may have changed
 others.` File names and errors are strings in quotes, of at most 200 and 2,000 characters; at most 50 files are named.
 `It did not read your last message.` is added when so, or `the user's last message to it` for one from `/swarm tell` or `steer_worker`.
+`A hook refused a message of yours to it.` or `A hook refused a message of the user's to it.` is added when a [hook](hooks.md) did so.
 For a worker that waited and will not begin, the lead gets `Worker <name> was not started: <why>. Do its task another way, or use send,
 which starts it with its task and your message.` When it was its turn and it could not start, the end is `send would fail for the same reason: start a worker with
 another name on it, or do it another way.` For a worker that had finished a task and
