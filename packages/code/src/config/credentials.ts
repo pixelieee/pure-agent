@@ -24,7 +24,7 @@ export function envHelp(provider: SetupProvider, platform: string): string[] {
 export const credentialsFile = (home: string) => path.join(home, "credentials.json");
 
 /** What the credentials file may set: the providers' keys, and *_API_KEY and *_BASE_URL variables (/provider). */
-const SAVED = /^[A-Z][A-Z0-9_]*_(API_KEY|BASE_URL)$/;
+export const SAVED = /^[A-Z][A-Z0-9_]*_(API_KEY|BASE_URL)$/;
 
 /** Key variable names the credentials file loads on their own (without a paired *_API_KEY). */
 export const SAVED_KEY = /^[A-Z][A-Z0-9_]*_API_KEY$/;

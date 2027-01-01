@@ -113,7 +113,7 @@ Choose one with `--preset core`, or `"preset": "core"` in a settings file.
 | `--checklist` | With `--rpc`: give the model the [`checklist`](json-and-rpc.md#checklist) tool, and, unless `narrate` is `false`, remind it to say what it does while it works. No effect with the `core` preset or `--tools` |
 | `-c, --continue` | Continue the latest saved session of this directory |
 | `--resume <id>` | Continue a saved session: id, id prefix, or number from `/resume` |
-| `--max-turns <n>` | Max model turns per task (default 100) |
+| `--max-turns <n>` | Stop a task after this many model turns (no limit by default) |
 | `--timeout <duration>` | Stop a task after this long: `90s`, `30m`, `2h` |
 | `--json-schema <json\|@file>` | One task: the answer is JSON in this shape, [alone on stdout](quickstart.md#one-task-from-the-shell) |
 | `--swarm` | [Swarm mode](subagents.md#swarm-mode): the agent splits the task among workers that run at the same time |
@@ -193,7 +193,7 @@ Everything pure keeps is under `~/.pure` (or `PURE_HOME`):
 | `hook-approvals.json` | The project [hooks](hooks.md) you approved, by project |
 | `mcp.json` | Your [MCP servers](mcp.md) |
 | `mcp-approvals.json` | The project MCP servers you approved, by repository |
-| `mcp-output/` | MCP tool outputs too long to show in full |
+| `mcp-output/` | MCP tool outputs too long to show in full; removed after 7 days, so a resumed conversation can name a file that is gone |
 | `credentials.json` | Keys (and endpoints set with `/provider`), only when you chose to save them in the first-run setup or `/provider` |
 | `history.jsonl` | Prompt history, one JSON string per line |
 | `sessions/<project>/` | Saved conversations; see [Sessions](sessions.md) |

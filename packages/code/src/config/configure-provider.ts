@@ -104,7 +104,11 @@ function replaced(home: string, name: string, now: string, was: (string | undefi
   );
   const others = [...BUILTIN_VARS, ...used, ...inFile];
   const saved = credentialsToChange(home);
-  const pairedUrl = (key: string) => /_BASE_URL$/i.test(key) && hasEnvVar(saved, key.replace(/_BASE_URL$/i, "_API_KEY"));
+  // An address saved with its key stays. A key that an older pure saved under such a name is no address, and goes.
+  const pairedUrl = (key: string) =>
+    /_BASE_URL$/i.test(key) &&
+    Object.entries(saved).some(([k, v]) => sameVariable(k, key) && BASE_URL.test(String(v))) &&
+    hasEnvVar(saved, key.replace(/_BASE_URL$/i, "_API_KEY"));
   const gone = left
     .filter((key) => !pairedUrl(key) && !others.some((other) => other.toUpperCase() === key.toUpperCase()))
     .flatMap((key) => [key, urlOf(key)]);

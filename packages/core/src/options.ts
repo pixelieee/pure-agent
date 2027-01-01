@@ -33,7 +33,7 @@ export interface AgentOptions {
   executor?: Executor;
   /** Shortcut for `executor: new LocalExecutor(cwd)`. */
   cwd?: string;
-  /** Max model turns per run. Default 100. */
+  /** Max model turns per run. Unlimited unless set. */
   maxTurns?: number;
   /**
    * A structured result: the agent gets a `structured_output` tool whose input is this schema (an object type, and

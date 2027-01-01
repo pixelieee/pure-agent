@@ -35,6 +35,7 @@ import { parseWorkerTrust, WORKER_TRUST, type WorkerTrust } from "./config/worke
 import { agentModel } from "./session/agent-model.js";
 import { AgentSet } from "./session/agent-set.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } from "./session/agents.js";
+import { createMcpSpill } from "./common/mcp-output.js";
 import { oneLine } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistReminder, checklistTool } from "./session/checklist.js";
@@ -127,7 +128,7 @@ const check = <T>(f: () => T): T => {
   }
 };
 const effort = check(() => startEffort(opt.effort, process.env, config));
-const maxTurns = check(() => parseMaxTurns(opt["max-turns"]));
+const maxTurns = check(() => (opt["max-turns"] === undefined ? undefined : parseMaxTurns(opt["max-turns"])));
 const timeout = opt.timeout === undefined ? undefined : check(() => parseTimeout(opt.timeout!));
 // A one-shot run (a task argument, or one piped in) has nobody watching: the model is told its limits.
 const oneShot = mode !== "rpc" && (positionals.length > 0 || !process.stdin.isTTY);
@@ -351,12 +352,7 @@ const hub = new McpHub(servers, {
   ...about,
   cwd: projectDir,
   // An output over 20,000 characters is cut; all of it goes here, for the model to read.
-  spill: async (text, where) => {
-    fs.mkdirSync(mcpOutput, { recursive: true, mode: 0o700 });
-    const file = path.join(mcpOutput, `${Date.now()}-${where.server}-${where.tool.replace(/[^\w-]/g, "_")}.txt`);
-    fs.writeFileSync(file, text, { mode: 0o600 });
-    return file;
-  },
+  spill: createMcpSpill(mcpOutput),
 });
 const mcpStarted = mcpDefs.defs.some((d) => mcpDefs.status(d) === "starts") ? hub.start() : Promise.resolve();
 process.on("exit", () => void hub.close());
@@ -471,7 +467,7 @@ try {
         : tools,
       cwd: opt.cwd,
       ...(executor ? { executor } : {}),
-      maxTurns,
+      ...(maxTurns ? { maxTurns } : {}),
       ...(timeout ? { timeout } : {}),
       ...(oneShot || opt.worker ? { limitNotices: true } : {}),
       ...(outputSchema ? { output: { schema: outputSchema } } : {}),

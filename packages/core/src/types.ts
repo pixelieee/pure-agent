@@ -303,9 +303,10 @@ export type LiveEvent =
   | { type: "subagent_queued"; path: string; depth: number; role: string; title?: string; after: string[] }
   /**
    * A sub-agent ended; its usage is also in the caller's result. "error": its run failed (a provider error), with
-   * the message in `error` and the usage of what it did before.
+   * the message in `error` and the usage of what it did before. `unread`: what the user wrote to it that it ended without
+   * reading, and that nobody else gets.
    */
-  | { type: "subagent_end"; path: string; stopReason: ChildStop; usage: Usage; error?: string };
+  | { type: "subagent_end"; path: string; stopReason: ChildStop; usage: Usage; error?: string; unread?: string[] };
 
 export type AgentEvent = LogEvent | LiveEvent;
 

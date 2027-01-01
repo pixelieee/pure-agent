@@ -201,7 +201,7 @@ describe("a name that is taken", () => {
     assert.deepEqual(t.file(), { RELAY_API_KEY: "k-2" });
   });
 
-  test("typing a key for a provider whose keyEnv ends in _BASE_URL moves it to a *_API_KEY variable (#397)", () => {
+  test("typing a key for a provider whose keyEnv ends in _BASE_URL moves it to a *_API_KEY variable (#228)", () => {
     const baseKey = { api: "chat", baseURL: RELAY, keyEnv: "RELAY_BASE_URL", model: "m" };
     const t = setup({ providers: { relay: baseKey } });
     t.edit("relay", { key: "k-new" });
@@ -222,6 +222,15 @@ describe("a name that is taken", () => {
       RELAY_BASE_URL: "https://other.test",
       RELAY_2_API_KEY: "k-new",
     });
+
+    // A key that was saved as the *_BASE_URL goes, also beside another provider's *_API_KEY: it is no address.
+    const beside = setup({
+      providers: { relay: baseKey, other: { ...baseKey, keyEnv: "RELAY_API_KEY" } },
+      saved: { RELAY_BASE_URL: "k-old", RELAY_API_KEY: "k-other" },
+    });
+    beside.edit("relay", { key: "k-new" });
+    assert.deepEqual(beside.file(), { RELAY_API_KEY: "k-other", RELAY_2_API_KEY: "k-new" });
+    assert.deepEqual(beside.restart(), { RELAY_API_KEY: "k-other", RELAY_2_API_KEY: "k-new" });
   });
 });
 
