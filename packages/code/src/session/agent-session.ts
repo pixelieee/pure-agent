@@ -44,8 +44,9 @@ import { SideQuestions } from "./side-questions.js";
 import { stepSaver, type StepSaver } from "./step-saver.js";
 import { withSkill } from "./skill-prompt.js";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
+import type { PastWorkers } from "./swarm-earlier.js";
 import type { Swarm } from "./swarm.js";
-import { type MakeSwarm, swarmFolder, SwarmMode } from "./swarm-mode.js";
+import { swarmFolder, SwarmMode } from "./swarm-mode.js";
 import { NoProvider } from "./no-provider.js";
 
 /**
@@ -59,9 +60,27 @@ const inputOf = (u: Usage): number => u.inputTokens + u.cacheReadTokens + u.cach
 /** How full the context was: the size of a request and its answer. */
 const contextOf = (u: Usage): number => inputOf(u) + u.outputTokens;
 
+type AgentSessionAgentOptions = Omit<AgentOptions, "model" | "effort" | "provider" | "log" | "compat" | "client">;
+
+/**
+ * Narrow construction-time view of an AgentSession passed to the `agent` factory.
+ * Call `agent()` only from runtime callbacks (tools, hooks); reading it during construction throws.
+ */
+export interface SessionHandle {
+  /** Current saved session id, or null until assigned. Safe to call during and after construction. */
+  id(): string | null;
+  /** Live Agent instance; throws if called before AgentSession construction finishes. */
+  agent(): Agent;
+  /** Emit a notice through the session's active notification handler. */
+  notify(text: string): void;
+}
+
+/** Makes a session's swarm, receiving the live AgentSession so callers need not close over a late-assigned variable. */
+export type SessionSwarm = (dir: string, past: PastWorkers, session: AgentSession) => { swarm: Swarm; tools: Tool[] };
+
 export interface AgentSessionOptions {
-  /** What every agent of the session is made with: system prompt, tools, executor or cwd, gate, limits. */
-  agent: Omit<AgentOptions, "model" | "effort" | "provider" | "log" | "compat" | "client">;
+  /** What every agent of the session is made with: system prompt, tools, executor or cwd, gate, limits. May be a factory receiving a SessionHandle. */
+  agent: AgentSessionAgentOptions | ((session: SessionHandle) => AgentSessionAgentOptions);
   provider: ProviderName;
   /** The provider's API, from createProvider(provider, env); undefined for anthropic (the Agent's default). */
   api: Provider | undefined;
@@ -91,9 +110,9 @@ export interface AgentSessionOptions {
    */
   direct?: () => Tool[];
   /** What the next task's agent has otherwise than the one before, such as MCP tools once there are some. Asked before each. */
-  renew?: () => Partial<AgentOptions> | undefined;
+  renew?: (session: AgentSession) => Partial<AgentOptions> | undefined;
   /** Makes the swarm for /swarm, --swarm and --rpc. Absent: the session has no swarm mode. */
-  swarm?: MakeSwarm;
+  swarm?: SessionSwarm;
   /** The prompts come from another agent, not a person (a swarm's worker): "/skill:name" in one is plain text. */
   worker?: boolean;
 }
@@ -118,7 +137,7 @@ export class AgentSession {
   inputRead: () => Promise<void> = inputTurn;
   private readonly swarmMode?: SwarmMode;
   private readonly worker: boolean;
-  private readonly base: AgentSessionOptions["agent"];
+  private readonly base: AgentSessionAgentOptions;
   /** The session's keys and base URLs; /provider adds to them. */
   readonly env: Env;
   private readonly sessionOnly = new Set<string>();
@@ -137,15 +156,15 @@ export class AgentSession {
   private readonly renew: AgentSessionOptions["renew"];
 
   constructor(o: AgentSessionOptions) {
-    this.base = {
-      ...o.agent,
-      // The window comes from the model lists, which may arrive after the agent is made: asked for at each request.
-      compaction: o.agent.compaction === false ? false : { ...o.agent.compaction, contextWindow: () => this.modelInfo()?.contextWindow },
-    };
     this.env = o.env;
     this.direct = o.direct;
     this.renew = o.renew;
-    if (o.swarm) this.swarmMode = new SwarmMode(o.swarm, (text) => this.notify(text));
+    const makeSwarm = o.swarm;
+    if (makeSwarm)
+      this.swarmMode = new SwarmMode(
+        (dir, past) => makeSwarm(dir, past, this),
+        (text) => this.notify(text),
+      );
     this.worker = o.worker === true;
     this.providers = { ...o.providers };
     this.notes = o.notes;
@@ -164,9 +183,25 @@ export class AgentSession {
       // Not of a provider with settings for this session only, as others may share its key. A worker is not told which those are.
       keep: !this.worker && !this.hasTemporaryProvider,
     }));
+    let ready = false;
+    const handle: SessionHandle = {
+      id: () => this.id,
+      agent: () => {
+        if (!ready) throw new Error("AgentSession is still initializing");
+        return this.agent;
+      },
+      notify: (text) => this.notify(text),
+    };
+    const agent = typeof o.agent === "function" ? o.agent(handle) : o.agent;
+    this.base = {
+      ...agent,
+      // The window comes from the model lists, which may arrive after the agent is made: asked for at each request.
+      compaction: agent.compaction === false ? false : { ...agent.compaction, contextWindow: () => this.modelInfo()?.contextWindow },
+    };
     this.agent = this.build(o.model, o.api, o.resume?.log);
     this.lists.recall(o.model);
     this.fitAgent();
+    ready = true;
   }
 
   get model(): string {
@@ -277,7 +312,7 @@ export class AgentSession {
    */
   stream(content: Content): Run {
     this.declareDirect();
-    const other = this.renew?.();
+    const other = this.renew?.(this);
     if (other) {
       Object.assign(this.base, other);
       this.agent = this.agent.continueWith(other);
