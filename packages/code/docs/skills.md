@@ -41,6 +41,8 @@ lists it, as `off`. This works for a project's skill too, and a project's settin
 
 Any other key is reported by `/skills`. A skill without a description is skipped, with a note.
 
+Frontmatter sits between leading `---` lines (with no trailing spaces on the opening `---`) and supports top-level `key: value` pairs, double-quoted strings (JSON escapes), single-quoted strings (`''` for `'`), indented multiline values, `>`/`|` block scalars, and `#` comments outside quotes. After an empty inline value, indented `-` list items and simple unquoted keys (letters, digits, `_`, `-` followed by `:`) are skipped as nested structures (such as `metadata`); other indented lines (such as quoted or dotted keys) are treated as multiline text.
+
 ## How the model uses them
 
 The names and descriptions are listed at the end of the system prompt when a conversation starts, within

@@ -33,60 +33,77 @@ export function decodeText(buf: Buffer): string {
   return s.replace(/\r\n?/g, "\n");
 }
 
-const unquote = (v: string) => {
-  const t = v.trim();
-  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
-    return t.startsWith('"') ? t.slice(1, -1).replace(/\\"/g, '"').replace(/\\n/g, "\n") : t.slice(1, -1).replace(/''/g, "'");
-  }
-  return t;
-};
+const QUOTED = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:[ \t]+#.*)?$/;
 
-const QUOTED = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:\s+#.*)?$/;
+function unquote(v: string): string {
+  if (v.startsWith('"')) {
+    try {
+      return String(JSON.parse(v));
+    } catch {
+      return v.slice(1, -1);
+    }
+  }
+  return v.slice(1, -1).replaceAll("''", "'");
+}
 
 /** The value on these lines, without quotes and comments. A `#` between quotes is text. */
 function scalar(lines: string[]): string {
   const quoted = QUOTED.exec(lines.join(" ").trim());
   if (quoted) return unquote(quoted[1]!);
-  return unquote(
-    lines
-      .map((l) => l.replace(/(^|\s)#.*$/, "").trim())
-      .filter(Boolean)
-      .join(" "),
-  );
+  return lines
+    .map((l) => l.replace(/(^|\s)#.*$/, "").trim())
+    .filter(Boolean)
+    .join(" ");
 }
 
 /**
- * The frontmatter of a SKILL.md: top-level `key: value` pairs, with quoted values, a description over several indented lines,
- * and `>`/`|` block scalars.
- * Nested maps (metadata) are skipped. Null when there is no frontmatter.
+ * The frontmatter of a SKILL.md between leading `---` lines: top-level `key: value` pairs, quoted values (JSON escapes
+ * in double quotes, `''` in single quotes), indented multiline continuations, `>`/`|` block scalars, and `#` comments
+ * outside quotes. After an empty inline value, indented `-` list items and simple unquoted `[\w-]+:` keys are skipped
+ * as `""` (other indented forms, such as quoted or dotted keys, are read as multiline text). Null when there is no frontmatter.
  */
 export function parseFrontmatter(text: string): Record<string, string> | null {
-  const m = /^---\n([\s\S]*?)\n---[ \t]*(\n|$)/.exec(text);
-  if (!m) return null;
+  const normalized = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  if (!normalized.startsWith("---\n")) return null;
+  const bodyLines = normalized.slice(4).split("\n");
+  const close = bodyLines.findIndex((l) => /^---[ \t]*$/.test(l));
+  if (close < 0) return null;
   const out: Record<string, string> = {};
-  const lines = m[1]!.split("\n");
+  const lines = bodyLines.slice(0, close);
   for (let i = 0; i < lines.length; i++) {
     const kv = /^([A-Za-z][\w-]*):(?:[ \t]+(.*))?$/.exec(lines[i]!);
     if (!kv) continue;
     const key = kv[1]!;
     const value = (kv[2] ?? "").trim();
-    if (/^[>|][+-]?$/.test(value)) {
+    const blockHead = /^([>|][+-]?)(?:[ \t]+#.*)?$/.exec(value);
+    if (blockHead) {
       const block: string[] = [];
       while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]!) || lines[i + 1] === "")) block.push(lines[++i]!.trim());
-      out[key] = value.startsWith(">") ? block.join(" ").replace(/\s+/g, " ").trim() : block.join("\n").trim();
+      out[key] = blockHead[1]!.startsWith(">") ? block.join(" ").replace(/\s+/g, " ").trim() : block.join("\n").trim();
     } else {
       const more: string[] = [];
-      while (i + 1 < lines.length && /^(\s|$)/.test(lines[i + 1]!)) more.push(lines[++i]!.trim());
-      // A description may start on the next line, or go on there. A nested map or list is skipped.
-      const text = key === "description" ? more.filter(Boolean) : [];
-      const nested = value === "" && /^(- |-$|[\w-]+:(\s|$))/.test(text[0] ?? "");
-      out[key] = nested ? "" : scalar([value, ...text]);
+      while (i + 1 < lines.length && /^(\s|$|#)/.test(lines[i + 1]!)) {
+        const next = lines[++i]!;
+        if (!next.startsWith("#")) more.push(next.trim());
+      }
+      const first = value.startsWith("#") ? "" : value;
+      let start = 0;
+      if (first === "") while (start < more.length && (!more[start] || more[start]!.startsWith("#"))) start++;
+      const rest = more.slice(start).filter(Boolean);
+      const nested = first === "" && /^(- |-$|[\w-]+:(\s|$))/.test(rest[0] ?? "");
+      out[key] = nested ? "" : scalar(first ? [first, ...rest] : rest);
     }
   }
   return out;
 }
 
-const flag = (v: string | undefined, fallback: boolean) => (v === undefined ? fallback : /^(true|yes|on)$/i.test(v.trim()));
+function parseFlag(v: string | undefined, fallback: boolean): boolean | undefined {
+  if (v === undefined) return fallback;
+  const t = v.trim();
+  if (/^(true|yes|on)$/i.test(t)) return true;
+  if (/^(false|no|off)$/i.test(t)) return false;
+  return undefined;
+}
 
 /** One SKILL.md as a skill, or why not. */
 export function readSkill(dir: string, scope: LoadedSkill["scope"]): { skill?: LoadedSkill; diagnostics: string[] } {
@@ -105,6 +122,11 @@ export function readSkill(dir: string, scope: LoadedSkill["scope"]): { skill?: L
   const description = (fm.description ?? "").trim();
   if (!description) return { diagnostics: [...diagnostics, `${file}: no description, skipped`] };
   if (name.length > 64 || /[\s/\\]/.test(name)) return { diagnostics: [...diagnostics, `${file}: bad name "${name}", skipped`] };
+  const disableModel = parseFlag(fm["disable-model-invocation"], false);
+  if (disableModel === undefined)
+    return { diagnostics: [...diagnostics, `${file}: bad disable-model-invocation "${fm["disable-model-invocation"]}", skipped`] };
+  const userInvocable = parseFlag(fm["user-invocable"], true);
+  if (userInvocable === undefined) return { diagnostics: [...diagnostics, `${file}: bad user-invocable "${fm["user-invocable"]}", skipped`] };
   if (description.length > 1024) diagnostics.push(`${file}: description over 1,024 characters, cut in the listing`);
   if (fm["allowed-tools"] !== undefined) diagnostics.push(`${file}: allowed-tools is not honoured; approvals work as usual`);
   return {
@@ -113,8 +135,8 @@ export function readSkill(dir: string, scope: LoadedSkill["scope"]): { skill?: L
       description,
       dir,
       scope,
-      modelInvocable: !flag(fm["disable-model-invocation"], false),
-      userInvocable: flag(fm["user-invocable"], true),
+      modelInvocable: !disableModel,
+      userInvocable,
       enabled: true,
     },
     diagnostics,
