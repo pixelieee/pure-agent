@@ -44,6 +44,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
+- `maxTurns` has no default: a run has no limit of turns unless one is set. It was 100. With `limitNotices` the model is told only of limits that are set. A run fails after 20 `pause_turn` answers in a row.
 - `UserPromptSubmit` hooks also run for a `steer`, with `steer: true` in their input and in the `hook` event; its `id` is `steer:<n>`. A command hook gets `steer` on stdin too. One that refuses leaves the message out, and
   the run goes on.
 - Neighbouring calls of `read` tools, sub-agents included, run in parallel also when another call of the same turn is a `write` or

@@ -495,19 +495,31 @@ describe("cli interactive", () => {
     assert.deepEqual(t.tasks, ["first", "then x"]);
   });
 
-  test("a skill waits for the end of the task with either key, as its instructions go with a task", async () => {
+  test("a skill goes to the running task or waits for its end, by the key, as other messages do", async () => {
     const t = setup();
     await t.type("first\r");
     await t.type("/skill:deploy to staging\r");
-    assert.match(await t.screen(), /queued · after this task[^\n]*: \/skill:deploy to staging/);
-    assert.deepEqual(t.runs[0].sent, []);
+    assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "/skill:deploy to staging" }]);
+    await t.type("/skill:lint\x1b[13;5u");
+    assert.match(await t.screen(), /queued · after this task[^\n]*: \/skill:lint/);
+    assert.equal(t.runs[0].sent.length, 1);
+    t.runs[0].push({ type: "user", content: "/skill:deploy to staging", steer: true });
     t.runs[0].end();
     await t.screen();
-    assert.deepEqual(t.tasks, ["first", "/skill:deploy to staging"]);
-    const other = setup({ options: { enterWhileRunning: "queue" } });
-    await other.type("first\r");
-    await other.type("/skill:deploy\x1b[13;5u");
-    assert.deepEqual(other.runs[0].sent, []);
+    assert.deepEqual(t.tasks, ["first", "/skill:lint"]);
+  });
+
+  test("a skill that is not there is told of at once and does not wait", async () => {
+    const t = setup();
+    await t.type("first\r");
+    t.runs[0].send = () => {
+      throw new Error("no skill named nope");
+    };
+    await t.type("/skill:nope\r");
+    assert.match(await t.screen(), /no skill named nope/);
+    t.runs[0].end();
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first"]);
   });
 
   test("a skill among the messages that wait is a task of its own, and the others keep their order", async () => {
