@@ -108,4 +108,29 @@ describe("changeFile", () => {
     });
     assert.deepEqual([fs.readFileSync(h.file, "utf8"), calls], ["other+", 2]);
   });
+
+  test("backs off and stops after the retry window when the file keeps changing underneath (#401)", (t) => {
+    const h = home("secret-0");
+    let now = 1_000;
+    const waits = [];
+    t.mock.method(performance, "now", () => now);
+    t.mock.method(Atomics, "wait", (_arr, _idx, _val, ms) => {
+      waits.push(ms);
+      now += 600;
+      return "timed-out";
+    });
+    let calls = 0;
+    assert.throws(
+      () =>
+        changeFile(h.file, (text) => {
+          fs.writeFileSync(h.file, `secret-${++calls}`);
+          return `${text}+`;
+        }),
+      (err) => err instanceof Error && err.message.includes(h.file) && err.message.includes("kept changing") && !err.message.includes("secret-"),
+    );
+    assert.equal(calls, 3);
+    assert.equal(waits.length, 3);
+    assert.ok(waits.every((ms) => ms >= 1 && ms <= 40));
+    assert.equal(fs.readFileSync(h.file, "utf8"), "secret-3");
+  });
 });

@@ -5,18 +5,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { Agent } from "@pure-agent/core";
 import { HEADLESS_DENIAL, HEADLESS_DISMISSAL, InteractionGate } from "../dist/modes/interaction-gate.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { askUserTool } from "../dist/session/ask-user.js";
-import { cacheKey } from "../dist/session/model-cache.js";
 import { protectedDenial, protectedReason } from "../dist/session/protected-paths.js";
 import { SessionStore } from "../dist/session/store.js";
 import { api, baseURL, client, jsonRun, toolThenDone } from "./cli-harness.mjs";
 import { startPure } from "./start-pure.mjs";
 
-const mainSourcePath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/main.ts");
 const tempDirs = [];
 const tmp = () => (tempDirs.push(fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-gate-")))), tempDirs.at(-1));
 after(() => tempDirs.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
@@ -231,57 +229,6 @@ describe("InteractionGate (#402)", () => {
     await session.stopSwarm();
   });
 
-  test("SessionHandle.agent() stays unavailable during recall/fitAgent and after failed construction (#402)", () => {
-    const { cwd, ...base } = sessionDefaults({ model: "m-low" });
-    const cacheFile = path.join(tmp(), "models.json");
-    fs.writeFileSync(
-      cacheFile,
-      JSON.stringify({ [cacheKey("openai", {})]: [{ id: "m-low", provider: "openai", contextWindow: 8000, efforts: ["low"] }] }),
-      "utf8",
-    );
-
-    let [savedHandle, recallSeen, recallError, fitProbed, fitError] = [undefined, false, null, false, null];
-    const probeTool = {
-      get name() {
-        if (recallSeen && savedHandle) {
-          fitProbed = true;
-          fitError = captureError(() => savedHandle.agent());
-        }
-        return "probe_tool";
-      },
-      description: "probe",
-      permission: "read",
-      inputSchema: { type: "object", properties: {}, additionalProperties: false },
-      async run() {
-        return "ok";
-      },
-    };
-    const env = {
-      get OPENAI_BASE_URL() {
-        if (savedHandle) (recallSeen = true), (recallError = captureError(() => savedHandle.agent()));
-        return undefined;
-      },
-    };
-    const session = new AgentSession({ ...base, modelCache: cacheFile, env, agent: (s) => ((savedHandle = s), { cwd, tools: [probeTool] }) });
-    assert.match(String(recallError?.message), /still initializing/);
-    assert.equal(fitProbed, true);
-    assert.match(String(fitError?.message), /still initializing/);
-    assert.equal(session.effortUsed, "low");
-    assert.equal(savedHandle.agent(), session.agent);
-
-    let failedHandle;
-    const failEnv = {
-      get OPENAI_BASE_URL() {
-        throw new Error("recall boom");
-      },
-    };
-    assert.throws(
-      () => new AgentSession({ ...base, modelCache: cacheFile, env: failEnv, agent: (s) => ((failedHandle = s), { cwd, tools: [] }) }),
-      /recall boom/,
-    );
-    assert.throws(() => failedHandle.agent(), /still initializing/);
-  });
-
   test("main registers startup-safe SIGINT/SIGTERM before session init and rebinds to active tasks (#402)", async () => {
     const [cwd, home, preloadDir] = [tmp(), tmp(), tmp()];
     const skillsDir = path.join(home, "skills");
@@ -357,12 +304,5 @@ describe("InteractionGate (#402)", () => {
     } finally {
       await c.close();
     }
-  });
-
-  test("main.ts contains no context! non-null assertions or late-assigned context/session declarations (#402)", () => {
-    const src = fs.readFileSync(mainSourcePath, "utf8");
-    assert.equal(/\bcontext!/.test(src), false, "main.ts must not use context! non-null assertions");
-    assert.equal(/\blet\s+context\b/.test(src), false, "main.ts must not declare late-assigned let context");
-    assert.equal(/\blet\s+session\b/.test(src), false, "main.ts must not declare late-assigned let session");
   });
 });

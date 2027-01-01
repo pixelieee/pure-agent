@@ -35,6 +35,7 @@ import { parseWorkerTrust, WORKER_TRUST, type WorkerTrust } from "./config/worke
 import { agentModel } from "./session/agent-model.js";
 import { AgentSet } from "./session/agent-set.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } from "./session/agents.js";
+import { createMcpSpill } from "./common/mcp-output.js";
 import { oneLine } from "./common/terminal-text.js";
 import { askUserTool, HEADLESS_NOTICE } from "./session/ask-user.js";
 import { checklistReminder, checklistTool } from "./session/checklist.js";
@@ -237,8 +238,9 @@ async function stdinOrFail(): Promise<string | null> {
 
 /** Safe headless interaction defaults until a mode binds its own approve/askUser/swarmNote handlers. */
 const gate = new InteractionGate();
-/** Ctrl+C / SIGTERM handlers: startup-safe exit defaults rebound to interrupt ctx.current once ModeContext exists. */
+/** Ctrl+C: interrupt the running task, or quit. Until the modes can run one, both only quit. */
 let onInterrupt: () => void = () => process.exit(130);
+/** SIGTERM: stop the task, save the session, exit 143 (the modes exit once the task has stopped). */
 let onTerminate: () => void = () => process.exit(143);
 process.on("SIGINT", () => onInterrupt());
 process.on("SIGTERM", () => onTerminate());
@@ -250,7 +252,10 @@ process.on("SIGTERM", () => onTerminate());
 const projectDir = path.resolve(opt.cwd ?? ".");
 const noHooks = opt["no-hooks"] === true || !!process.env.PURE_HOOK_DEPTH;
 const hookDefs = noHooks ? [] : loadHooks(pureHome(), projectDir, warn);
-let sessionId = (): string | null => resumed?.id ?? null;
+/** The session, for the hooks and the sub-agents, which are made before it. They ask only once a task runs. */
+let theSession = (): AgentSession => {
+  throw new Error("the session is still initializing");
+};
 const hooks = hookSet(hookDefs, {
   home: pureHome(),
   projectDir,
@@ -258,7 +263,7 @@ const hooks = hookSet(hookDefs, {
   none: noHooks,
   trust: opt["trust-hooks"] || leadTrusts?.hooks,
   fields: () => {
-    const id = sessionId();
+    const { id } = theSession();
     return { session_id: id ?? "", transcript_path: opt.session ? path.resolve(opt.session) : id ? store.file(id) : "" };
   },
 });
@@ -295,15 +300,6 @@ const withFiles = periphery && !opt.worker;
 let agentFiles = withFiles;
 let agentSettings = config.agents;
 let anthropicCredentials = credentials;
-const initialModelSession = (): Parameters<typeof agentModel>[1] => ({
-  label: `${providerName}/${model}`,
-  effort,
-  compat,
-  env,
-  providers: config.providers ?? {},
-  modelInfo: () => undefined,
-});
-let modelSession = initialModelSession();
 const agents = new AgentSet(
   () => {
     const problems: string[] = [];
@@ -313,7 +309,7 @@ const agents = new AgentSet(
     return { agents, diagnostics: [...problems, ...files.diagnostics, ...diagnostics] };
   },
   (def) =>
-    agentModel(def, modelSession, { anthropic: () => anthropicReady({ credentials: anthropicCredentials, env }), compaction: config.compaction }),
+    agentModel(def, theSession(), { anthropic: () => anthropicReady({ credentials: anthropicCredentials, env }), compaction: config.compaction }),
 );
 // Without the agent tool nothing here needs the files; a client that asks for the agents gets them all the same.
 agentFiles = true;
@@ -342,12 +338,7 @@ const hub = new McpHub(servers, {
   ...about,
   cwd: projectDir,
   // An output over 20,000 characters is cut; all of it goes here, for the model to read.
-  spill: async (text, where) => {
-    fs.mkdirSync(mcpOutput, { recursive: true, mode: 0o700 });
-    const file = path.join(mcpOutput, `${Date.now()}-${where.server}-${where.tool.replace(/[^\w-]/g, "_")}.txt`);
-    fs.writeFileSync(file, text, { mode: 0o600 });
-    return file;
-  },
+  spill: createMcpSpill(mcpOutput),
 });
 const mcpStarted = mcpDefs.defs.some((d) => mcpDefs.status(d) === "starts") ? hub.start() : Promise.resolve();
 process.on("exit", () => void hub.close());
@@ -513,8 +504,7 @@ const session = (() => {
     fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));
   }
 })();
-sessionId = () => session.id;
-modelSession = session;
+theSession = () => session;
 const bash = isBash(session.agent.executor.shell, config.shell);
 const ctx: ModeContext = {
   shell,
@@ -546,7 +536,7 @@ const ctx: ModeContext = {
   interactive: false,
   approve: gate.approve,
   askUser: gate.askUser,
-  swarmNote: gate.swarmNote,
+  swarmNote: gate.swarmNote, // nothing, unless a mode sets it: the plain output shows a worker's end already
   renderer: new PrettyRenderer("agent"),
   lines: new LineInput(() => onInterrupt()),
   hooks,
