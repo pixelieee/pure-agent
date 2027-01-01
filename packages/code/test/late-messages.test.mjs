@@ -161,6 +161,23 @@ describe("aside with steer", () => {
     await c.close();
   });
 
+  test("of two messages that the task did not take, the second keeps the instructions of its skill", async () => {
+    const cwd = tmp();
+    fs.mkdirSync(path.join(cwd, ".agents/skills/deploy"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".agents/skills/deploy/SKILL.md"), "---\nname: deploy\ndescription: Deploys.\n---\nRun the deploy script.\n");
+    const { c, tasks, task, answer, reply } = await busy("plain words", ["-C", cwd]);
+    answer({ text: "On it." });
+    await reply();
+    api.reply = (body) => (JSON.stringify(body.messages.at(-1)).includes("quick first reply") || tasks.push(JSON.stringify(body)), { text: "ok" });
+    assert.equal((await c.ask({ type: "aside", content: "/skill:deploy b", steer: true })).steered, true);
+    task({ status: 400, error: "no" });
+    await c.event("done");
+    const said = tasks.at(-1);
+    assert.match(said, /plain words/);
+    assert.match(said, /Run the deploy script/);
+    await c.close();
+  });
+
   test("a skill that a message to the running task names goes with its instructions, and one that is not there is an error", async () => {
     const cwd = tmp();
     fs.mkdirSync(path.join(cwd, ".agents/skills/deploy"), { recursive: true });

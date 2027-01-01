@@ -113,6 +113,25 @@ test("an unknown skill is said at once, not after the wait", async () => {
   await c.close();
 });
 
+test("an unknown skill sent to a task that still waits to start is said at once, and the task and the next message go on", async () => {
+  const { cwd, env } = place({});
+  const slow = gated(cwd);
+  fs.writeFileSync(path.join(env.PURE_HOME, "mcp.json"), JSON.stringify({ mcpServers: { slow: slow.server } }));
+  const asked = [];
+  api.reply = (body) => (asked.push(JSON.stringify(body)), { text: "ok" });
+  const c = await client(["-C", cwd], env);
+  c.send({ type: "prompt", content: "go" });
+  c.send({ type: "steer", content: "/skill:nope" });
+  assert.match((await c.until((l) => l.type === "error")).message, /no skill named nope/);
+  c.send({ type: "steer", content: "and this" });
+  assert.equal((await c.ask({ type: "state" })).running, true);
+  slow.open();
+  await c.event("done");
+  assert.match(asked.at(-1), /and this/);
+  assert.doesNotMatch(asked.join(), /nope/);
+  await c.close();
+});
+
 test("a task waits for a server that was added just before it", async () => {
   const { cwd, env } = place({});
   const slow = gated(cwd);

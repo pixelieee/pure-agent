@@ -114,10 +114,11 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     const mine = runTask(ctx, task, out, start).then((end) => {
       approvals.clear();
       if (running === mine) running = null;
-      const rest = unread.flatMap((m) => m ?? []);
+      const rest = unread.flatMap((m) => (m ? [m] : []));
       unread = [];
       if (end.stop === "interrupted") late.drop();
-      else if (rest.length) give(rest);
+      // One by one, as the instructions of a skill go with a message that begins with its name.
+      else for (const m of rest) give(m);
     });
     running = mine;
   };
@@ -186,6 +187,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       const by = ctx.opt.worker && (msg.by === "user" || msg.by === "lead") ? { by: msg.by } : {};
       if (current) {
         try {
+          session.withSkill(content); // one that is not there is said now, also while the task waits to start
           current.send({ type: "steer", content, ...by });
           unread.push(undefined);
         } catch (err) {

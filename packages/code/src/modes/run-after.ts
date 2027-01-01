@@ -4,7 +4,7 @@ import type { Input, Run } from "@pure-agent/core";
 
 /**
  * The run that `start` gives once `wait` has settled. What is sent to it before then is kept for it, and an interrupt
- * starts it at once, so that it ends as any interrupted run does. When `start` throws, reading the run throws that.
+ * starts it at once, so that it ends as any interrupted run does. One that the run refuses then is left out. When `start` throws, reading the run throws that.
  */
 export function runAfter(wait: Promise<unknown>, start: () => Run): Run {
   const early: Input[] = [];
@@ -13,7 +13,12 @@ export function runAfter(wait: Promise<unknown>, start: () => Run): Run {
   const skipped = new Promise<void>((done) => (skip = done));
   const begin = () => {
     run = start();
-    for (const input of early.splice(0)) run.send(input);
+    for (const input of early.splice(0))
+      try {
+        run.send(input);
+      } catch {
+        // It names a skill that went during the wait. The run has begun, and goes on without the message.
+      }
     return run;
   };
   const started = Promise.race([wait, skipped]).then(begin, begin);
