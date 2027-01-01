@@ -133,6 +133,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- In the TUI, Enter while a task runs sends the message to the task, which gets it at its next step; Ctrl+Enter queues it for
+  after the task. `"enterWhileRunning": "queue"` in your settings gives the keys their former meaning.
+- `UserPromptSubmit` hooks also run for a message sent into a running task. A refused one does not reach the task, which goes on.
 - pure appends new events to saved sessions and locks each session while saving or renaming it.
 - Resume waits for active writers and keeps the current conversation open if a required save fails.
 - On Windows a hook's command that is a string runs in bash, as the commands of the `shell` tool do, and in PowerShell where
@@ -223,6 +226,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- A message sent in the last turn that `--max-turns` allows is not taken, as nothing would answer it: the TUI sends it with the next
+  task. Over `--rpc` a plain `steer` is then in no log, so the client has to send it again. It was logged as if it were taken.
 - When pure was killed while an MCP tool ran, the saved conversation names the tool, not `tool_call`, for the lost call.
 - Run inside an Electron app, pure keeps that app's `ELECTRON_RUN_AS_NODE` to itself: a command, a hook or an MCP server can
   start another Electron program again.

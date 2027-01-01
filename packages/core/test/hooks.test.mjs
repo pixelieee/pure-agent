@@ -6,6 +6,7 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 import { noticeBlock } from "@pure-agent/ai";
 import { Agent, commandHook, findShell } from "@pure-agent/core";
+import { wireInput } from "../dist/command-hook.js";
 import { dispatch } from "../dist/hooks.js";
 import { fakeClient, sleep, text, toolUse } from "../../../test/helpers.mjs";
 
@@ -154,6 +155,114 @@ describe("prompt, session and tool-result hooks", () => {
     assert.ok(!agent.log.some((e) => e.type === "user"));
     await agent.run("hello");
     assert.deepEqual(client.requests[0].messages, [{ role: "user", content: [text("hello"), noticeBlock("branch: main", "hook")] }]);
+  });
+
+  test("UserPromptSubmit runs for a message sent into a running task too: a refused one is left out, and the task goes on", async () => {
+    const seen = [];
+    const hooks = [
+      {
+        name: "guard",
+        event: "UserPromptSubmit",
+        run: ({ prompt, steer }) => {
+          seen.push([prompt, steer]);
+          return prompt.includes("password") ? { block: "looks like a secret" } : { context: `about ${prompt}` };
+        },
+      },
+    ];
+    const client = oneTurn(toolUse("t1", "look", { path: "a" }));
+    const agent = new Agent({ client, tools: [look], hooks, system: "s" });
+    const run = agent.stream("go");
+    for await (const { event } of run)
+      if (event.type === "tool_call") for (const content of ["my password is hunter2", "also b"]) run.send({ type: "steer", content });
+    assert.equal((await run.result).stopReason, "end_turn");
+    assert.deepEqual(seen, [
+      ["go", undefined],
+      ["my password is hunter2", true],
+      ["also b", true],
+    ]);
+    assert.ok(!JSON.stringify(client.requests).includes("hunter2"));
+    assert.deepEqual(client.requests[1].messages.at(-1).content, [text("also b"), noticeBlock("about also b", "hook")]);
+    assert.deepEqual(
+      hookRecords(agent).map((r) => [r.id, r.block, r.context]),
+      [
+        ["prompt:0", undefined, "about go"],
+        ["steer:0", "looks like a secret", undefined],
+        ["steer:1", undefined, "about also b"],
+      ],
+    );
+  });
+
+  test("what a hook adds to a message sent mid-task is left out with it when a later hook refuses the message", async () => {
+    const hooks = [
+      { name: "adds", event: "UserPromptSubmit", run: ({ steer }) => (steer ? { context: "about it" } : undefined) },
+      { name: "guard", event: "UserPromptSubmit", run: ({ steer }) => (steer ? { block: "no" } : undefined) },
+    ];
+    let run;
+    const client = fakeClient((n) => {
+      if (n > 1) return { content: [text("done")] };
+      run.send({ type: "steer", content: "secret" });
+      return { stop_reason: "tool_use", content: [toolUse("t1", "look", { path: "a" })] };
+    });
+    const agent = new Agent({ client, tools: [look], hooks, system: "s" });
+    run = agent.stream("go");
+    await run.result;
+    assert.ok(!JSON.stringify(client.requests[1]).includes("about it"));
+    assert.deepEqual(
+      hookRecords(agent).map((r) => [r.name, r.block, "context" in r]),
+      [["guard", "no", false]],
+    );
+  });
+
+  test("a replay does not take the refusal of a message sent mid-task for one of the next prompt", async () => {
+    const hooks = [{ event: "UserPromptSubmit", run: ({ prompt }) => (prompt === "secret" ? { block: "no" } : { context: `about ${prompt}` }) }];
+    let run;
+    const client = fakeClient((n) => (n === 1 && run.send({ type: "steer", content: "secret" }), { content: [text(`answer ${n}`)] }));
+    const live = new Agent({ client, tools: [], hooks, system: "s" });
+    run = live.stream("go");
+    await run.result;
+    await live.run("next");
+    const replay = new Agent({ client: fakeClient(() => assert.fail("no API call")), tools: [], hooks, system: "s", replay: { log: live.log } });
+    await replay.run("go");
+    const next = await replay.run("next");
+    assert.deepEqual([next.stopReason, next.result], ["end_turn", "answer 2"]);
+    assert.deepEqual(replay.history, live.history);
+  });
+
+  test("a message refused after the model's last answer brings no further turn, also while work goes on beside the task", async () => {
+    const hooks = [{ event: "UserPromptSubmit", run: ({ steer }) => (steer ? { block: "no" } : undefined) }];
+    let run;
+    const late = fakeClient(() => (run.send({ type: "steer", content: "one more" }), { content: [text("done")] }));
+    run = new Agent({ client: late, tools: [], hooks, system: "s" }).stream("go");
+    assert.equal((await run.result).stopReason, "end_turn");
+    assert.equal(late.requests.length, 1);
+
+    let waits = 0;
+    const background = {
+      take: () => undefined,
+      stop: async () => {},
+      wait: async (signal) => {
+        if (++waits > 1) return false;
+        const woken = new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+        run.send({ type: "steer", content: "one more" });
+        await woken;
+        return true;
+      },
+    };
+    const client = fakeClient(() => ({ content: [text("done")] }));
+    run = new Agent({ client, tools: [], hooks, system: "s", background }).stream("go");
+    assert.equal((await run.result).stopReason, "end_turn");
+    assert.equal(client.requests.length, 1);
+    assert.equal(waits, 2, "it waits on");
+  });
+
+  test("a message whose hook an interrupt stops is not taken", async () => {
+    let run;
+    const hooks = [{ event: "UserPromptSubmit", run: ({ steer }) => void (steer && run.send({ type: "interrupt" })) }];
+    const client = fakeClient(() => (run.send({ type: "steer", content: "one more" }), { content: [text("done")] }));
+    const agent = new Agent({ client, tools: [], hooks, system: "s" });
+    run = agent.stream("go");
+    assert.equal((await run.result).stopReason, "interrupted");
+    assert.equal(agent.log.filter((e) => e.type === "user").length, 1);
   });
 
   test("SessionStart fires once per session, before the first prompt; a resumed log says so", async () => {
@@ -350,6 +459,8 @@ describe("commandHook", () => {
     );
     const wire = JSON.parse(r.context);
     assert.equal(wire.hook_event_name, "PreToolUse");
+    assert.ok(!("steer" in wire));
+    assert.equal(wireInput({ event: "UserPromptSubmit", agent: "agent", cwd: "/p", prompt: "hi", steer: true }).steer, true);
     assert.equal(wire.tool_name, "shell");
     assert.deepEqual(wire.tool_input, { command: "rm -rf /" });
     assert.equal(wire.tool_use_id, "t1");
