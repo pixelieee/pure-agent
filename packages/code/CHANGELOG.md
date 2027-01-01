@@ -227,7 +227,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - A message sent in the last turn that `--max-turns` allows is not taken, as nothing would answer it: the TUI sends it with the next
   task. Over `--rpc` a plain `steer` is then in no log, so the client has to send it again. It was logged as if it were taken.
 - Oversized MCP tool outputs under `~/.pure/mcp-output/` are written asynchronously to unique files (preventing
-  same-millisecond collisions) and pruned in the background after 7 days or past 200 files.
+  same-millisecond collisions) and removed in the background after 7 days (so a resumed conversation can name a file
+  that is gone).
 - When pure was killed while an MCP tool ran, the saved conversation names the tool, not `tool_call`, for the lost call.
 - Run inside an Electron app, pure keeps that app's `ELECTRON_RUN_AS_NODE` to itself: a command, a hook or an MCP server can
   start another Electron program again.

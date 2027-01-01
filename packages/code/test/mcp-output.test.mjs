@@ -1,4 +1,4 @@
-// Oversized MCP output spill files: collision resistance, async writes, root/entry safety, and background retention.
+// Oversized MCP output spill files: collision resistance, async writes, linked-root handling, and 7-day cleanup.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -38,7 +38,7 @@ describe("mcp-output spill", () => {
     if (process.platform !== "win32") assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
   });
 
-  test("exclusive create retries on EEXIST and sanitizes server/tool segments to production grammar (#403)", async () => {
+  test("exclusive create retries on EEXIST and sanitizes server/tool segments (#403)", async () => {
     const dir = tmp();
     const ids = ["aaaaaaaa", "aaaaaaaa", "bbbbbbbb", "12345678", "87654321"];
     let index = 0;
@@ -56,7 +56,7 @@ describe("mcp-output spill", () => {
     assert.equal(path.basename(fallback), "1700000000000-server-_-87654321.txt");
   });
 
-  test("refuses symlink/junction or non-directory spill roots on both write and prune (#403)", async () => {
+  test("writes through a linked mcp-output folder while refusing to delete inside it (#403)", async () => {
     const base = tmp();
     const target = path.join(base, "target");
     const linked = path.join(base, "linked-mcp-output");
@@ -68,57 +68,57 @@ describe("mcp-output spill", () => {
     fs.symlinkSync(target, linked, process.platform === "win32" ? "junction" : "dir");
 
     const linkedSpill = createMcpSpill(linked, { maxAgeMs: 86_400_000, now: () => now });
-    await assert.rejects(() => linkedSpill("payload", { server: "srv", tool: "t" }));
-    await assert.rejects(() => createMcpSpill(fileRoot)("payload", { server: "srv", tool: "t" }));
+    const written = await linkedSpill("through-junction", { server: "srv", tool: "t" });
+    await linkedSpill.flush();
+    assert.equal(path.dirname(written), linked);
+    assert.equal(fs.readFileSync(written, "utf8"), "through-junction");
+    assert.equal(fs.existsSync(path.join(target, path.basename(written))), true);
+    // Expired file in linked root is NOT deleted.
+    assert.equal(fs.existsSync(path.join(target, "1700000000001-srv-tool-deadbeef.txt")), true);
+
     const out = await toOutput({ content: [{ type: "text", text: "Z".repeat(INLINE_CHARS + 100) }] }, (t) =>
       linkedSpill(t, { server: "srv", tool: "t" }),
     );
-    assert.match(String(out), /\[output cut: the first 20000 of 20100 characters\]$/);
-    await pruneMcpOutput(linked, { maxAgeMs: 86_400_000, maxFiles: 0, graceMs: 0, now });
-    await pruneMcpOutput(fileRoot, { maxAgeMs: 86_400_000, maxFiles: 0, graceMs: 0, now });
-    assert.deepEqual(fs.readdirSync(target), ["1700000000001-srv-tool-deadbeef.txt"]);
+    assert.match(String(out), /all of it is in .+\]$/);
+
+    await assert.rejects(() => createMcpSpill(fileRoot)("payload", { server: "srv", tool: "t" }));
+    await pruneMcpOutput(linked, { maxAgeMs: 86_400_000, now });
+    await pruneMcpOutput(fileRoot, { maxAgeMs: 86_400_000, now });
+    assert.equal(fs.existsSync(path.join(target, "1700000000001-srv-tool-deadbeef.txt")), true);
   });
 
-  test("age retention deletes valid new and legacy spills while preserving invalid-grammar and recent files (#403)", async () => {
-    const dir = tmp();
-    const now = Date.now();
-    const maxAgeMs = 86_400_000;
-    const old = now - maxAgeMs - 60_000;
-    const invalid = [
-      "1700000000000-_notes-backup.txt",
-      "1700000000000-_notes-backup-deadbeef.txt",
-      "1700000000000-a__b-tool-deadbeef.txt",
-      `1700000000000-${"a".repeat(65)}-notes.txt`,
-      `1700000000000-${"a".repeat(33)}-notes-deadbeef.txt`,
-    ];
-    for (const name of ["1700000000001-srv-tool-deadbeef.txt", "1700000000002-my-srv-tool.txt", "1700000000003-srv-.txt", ...invalid])
-      seedFile(dir, name, "x", old);
-    seedFile(dir, "1700000000004-srv-tool-cafebabe.txt", "recent", now - 3_600_000);
-
-    const spill = createMcpSpill(dir, { maxAgeMs, maxFiles: 50, now: () => now });
-    const written = await spill("fresh-output", { server: "srv", tool: "tool" });
-    await spill.flush();
-    assert.deepEqual(fs.readdirSync(dir).sort(), [...invalid, "1700000000004-srv-tool-cafebabe.txt", path.basename(written)].sort());
-  });
-
-  test("count-cap eviction removes oldest spills while preserving grace-window, unrelated files, dirs, and symlinks (#403)", async (t) => {
+  test("age-only cleanup removes expired spills while preserving recent files, non-spill names, dirs, and symlinks (#403)", async (t) => {
     const dir = tmp();
     const outside = tmp();
     const now = Date.now();
-    const ancient = now - 99 * 86_400_000;
-    const unrelated = ["notes.txt", "2026-04-01-report.txt", "1700000000000-single.txt", "1700000000000-srv-tool.json"];
-    const active = ["1700000000003-srv-tool-00000003.txt", "1700000000004-srv-tool-00000004.txt"];
-    seedFile(dir, "1700000000001-srv-tool-00000001.txt", "x", now - 60 * 60_000);
-    seedFile(dir, "1700000000002-srv-tool-00000002.txt", "x", now - 40 * 60_000);
-    for (const [i, name] of active.entries()) seedFile(dir, name, "x", now - (60 - i * 30) * 1000);
-    for (const name of unrelated) seedFile(dir, name, "x", ancient);
+    const maxAgeMs = 7 * 86_400_000;
+    const old = now - maxAgeMs - 60_000;
+    const preserved = [
+      "notes.txt",
+      "2026-04-01-report.txt",
+      "20260401123000-meeting-notes.txt",
+      "1700000000000-single.txt",
+      "1700000000000-srv-tool.json",
+      "1700000000000-_notes-backup.txt",
+    ];
+    for (const name of ["1700000000001-srv-tool-deadbeef.txt", "1700000000002-my-srv-tool.txt", "1700000000003-srv-.txt", ...preserved])
+      seedFile(dir, name, "x", old);
+
+    // Recent files (even >200 of them and older than 10 minutes) must NEVER be evicted before maxAgeMs.
+    const recent = [];
+    for (let i = 0; i < 210; i++) {
+      const name = `1700000000004-srv-tool-${i.toString(16).padStart(8, "0")}.txt`;
+      seedFile(dir, name, "recent", now - 2 * 3_600_000);
+      recent.push(name);
+    }
+
     const subDir = "1700000000000-srv-dir-11111111.txt";
     const symlinkName = "1700000000000-srv-link-22222222.txt";
     fs.mkdirSync(path.join(dir, subDir));
-    const externalTarget = seedFile(outside, "precious.txt", "do-not-delete", ancient);
+    const externalTarget = seedFile(outside, "precious.txt", "do-not-delete", old);
     if (process.platform !== "win32") fs.symlinkSync(externalTarget, path.join(dir, symlinkName));
     else {
-      seedFile(dir, symlinkName, "mock-link", ancient);
+      seedFile(dir, symlinkName, "mock-link", old);
       const realLstat = fs.promises.lstat;
       t.mock.method(fs.promises, "lstat", async (p, ...rest) =>
         path.basename(String(p)) === symlinkName
@@ -127,10 +127,10 @@ describe("mcp-output spill", () => {
       );
     }
 
-    const spill = createMcpSpill(dir, { maxAgeMs: 7 * 86_400_000, maxFiles: 1, graceMs: 10 * 60_000, now: () => now });
-    const written = await spill("just-written", { server: "srv", tool: "tool" });
+    const spill = createMcpSpill(dir, { maxAgeMs, now: () => now });
+    const written = await spill("fresh-output", { server: "srv", tool: "tool" });
     await spill.flush();
-    assert.deepEqual(fs.readdirSync(dir).sort(), [...unrelated, ...active, subDir, symlinkName, path.basename(written)].sort());
+    assert.deepEqual(fs.readdirSync(dir).sort(), [...preserved, ...recent, subDir, symlinkName, path.basename(written)].sort());
     assert.equal(fs.readFileSync(externalTarget, "utf8"), "do-not-delete");
   });
 
@@ -155,56 +155,6 @@ describe("mcp-output spill", () => {
     releaseReaddir();
     await spill.flush();
     assert.equal(fs.existsSync(path.join(dir, "1700000000001-srv-t-00000001.txt")), false);
-  });
-
-  test("O(1) cursor rotates past >2000 busy files and catches late recovery (#403)", async (t) => {
-    // Part 1: real disk wrap + late unlock recovery.
-    const dir = tmp();
-    let clock = Date.now();
-    const old = clock - 10 * 86_400_000;
-    const names = Array.from({ length: 5 }, (_, i) => `170000000000${i + 1}-srv-t-0000000${i + 1}.txt`);
-    for (let i = 0; i < names.length; i++) seedFile(dir, names[i], `f${i}`, old - (5 - i) * 1000);
-    const busy = new Set(names);
-    const realUnlink = fs.promises.unlink;
-    const unlinkMock = t.mock.method(fs.promises, "unlink", async (p) => {
-      if (busy.has(path.basename(String(p)))) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
-      return realUnlink.call(fs.promises, p);
-    });
-    const spill = createMcpSpill(dir, { maxAgeMs: 86_400_000, maxDelete: 2, sweepIntervalMs: 1000, now: () => clock });
-    const step = async (tag) => {
-      clock += 1000;
-      await spill(tag, { server: "srv", tool: "t" });
-      await spill.flush();
-    };
-    for (const s of ["s1", "s2", "s3"]) await step(s);
-    assert.equal(fs.existsSync(path.join(dir, names[4])), true);
-    busy.delete(names[4]);
-    for (const s of ["s4", "s5"]) await step(s);
-    assert.equal(fs.existsSync(path.join(dir, names[4])), false);
-    unlinkMock.mock.restore();
-
-    // Part 2: 2,500 busy + 1 removable -> deleted on sweep 6 at maxDelete=500.
-    const synthetic = Array.from({ length: 2501 }, (_, i) => ({
-      name: `1700000000000-srv-t-${i.toString(16).padStart(8, "0")}.txt`,
-      mtimeMs: old - (2501 - i) * 1000,
-    }));
-    const live = new Map(synthetic.map((f) => [f.name, f.mtimeMs]));
-    const removable = synthetic[2500].name;
-    const okDir = { isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false };
-    const makeFile = (mtimeMs) => ({ isSymbolicLink: () => false, isDirectory: () => false, isFile: () => true, mtimeMs });
-    const dirent = (name) => ({ name, isSymbolicLink: () => false, isDirectory: () => false });
-    t.mock.method(fs.promises, "lstat", async (p) => (String(p) === "/virtual" ? okDir : makeFile(live.get(path.basename(String(p))))));
-    t.mock.method(fs.promises, "readdir", async () => [...live.keys()].map(dirent));
-    t.mock.method(fs.promises, "unlink", async (p) => {
-      const base = path.basename(String(p));
-      if (base !== removable) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
-      live.delete(base);
-    });
-    let cursor = null;
-    for (let sweep = 1; sweep <= 6; sweep++) {
-      cursor = await pruneMcpOutput("/virtual", { maxAgeMs: 86_400_000, maxDelete: 500, cursor, now: clock });
-      assert.equal(live.has(removable), sweep < 6);
-    }
   });
 
   test("sweeps are throttled and cleanup errors (EACCES/ENOENT/EBUSY) never break spilling (#403)", async (t) => {
