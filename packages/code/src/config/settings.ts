@@ -13,6 +13,9 @@ import { inRepo } from "../common/repo-root.js";
 export const PRESETS = ["core", "code"] as const;
 export type Preset = (typeof PRESETS)[number];
 
+/** What Enter does with a message while a task runs: put it into the task, or keep it for after. */
+export type EnterWhileRunning = "steer" | "queue";
+
 export interface PureConfig {
   provider?: string;
   /** Model id, without the provider prefix. */
@@ -57,6 +60,8 @@ export interface PureConfig {
   memory?: boolean | "ask";
   /** Whether the model is reminded to talk with the user while it works (/narrate). By default for a client that shows the list of steps. User file only. */
   narrate?: boolean;
+  /** What Enter does with a message while a task runs, in the TUI: "steer" (default) puts it into the task, "queue" keeps it for after. User file only. */
+  enterWhileRunning?: EnterWhileRunning;
   /** Compaction: `auto` (default true) compacts before a request past the window less `reserveTokens`. */
   compaction?: { auto?: boolean; reserveTokens?: number };
   /** No setting: what reading the files found out. */
@@ -147,6 +152,7 @@ const FIELDS: { [K in SettingName]: (v: unknown) => boolean } = {
   agents: (v) => isObject(v) && Object.values(v).every(validAgent),
   memory: (v) => typeof v === "boolean" || v === "ask",
   narrate: (v) => typeof v === "boolean",
+  enterWhileRunning: (v) => v === "steer" || v === "queue",
   compaction: (v) =>
     isObject(v) &&
     Object.entries(v).every(([k, x]) =>
@@ -273,8 +279,8 @@ export function readConfigs(home: string, cwd: string, warn: (msg: string) => vo
   const project = same ? {} : readConfig(projectConfigFile(cwd), warn);
   // A project's file can't point the user's keys elsewhere, lift the protection of its own config, or pick
   // the program every command runs through, or spend more of the user's tokens at once, or with another model, or
-  // turn the user's memory on or off, or how much the model talks.
-  for (const key of ["providers", "protectedPaths", "shell", "swarm", "agents", "memory", "narrate"] as const)
+  // turn the user's memory on or off, or how much the model talks, or what a key does.
+  for (const key of ["providers", "protectedPaths", "shell", "swarm", "agents", "memory", "narrate", "enterWhileRunning"] as const)
     if (project[key] !== undefined) {
       warn(`${projectConfigFile(cwd)}: "${key}" is only read from ${userConfigFile(home)}, ignored`);
       delete project[key];

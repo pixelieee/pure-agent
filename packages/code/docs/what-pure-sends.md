@@ -211,7 +211,7 @@ The deferred tools changed (use tool_search for schemas):
 |---|---|
 | `pure "task"` with input piped in | `\n\n<stdin>\n<the input>\n</stdin>` after the task |
 | A line starting with `!` in the TUI | The line is sent as `Run this shell command and show me its output: <command>` |
-| A task in plan mode | A second text block: `(Plan mode is on: investigate and propose a plan. Until the user leaves plan mode, edits are denied, and so are shell commands, except those that only read files in the working directory: ls, cat, head, tail, grep, rg, find, wc, sort and the like.)`. Where plan mode [runs no command](permissions-and-security.md#permission-modes): `(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)` |
+| A task in plan mode, or in the TUI a message sent into one | A second text block: `(Plan mode is on: investigate and propose a plan. Until the user leaves plan mode, edits are denied, and so are shell commands, except those that only read files in the working directory: ls, cat, head, tail, grep, rg, find, wc, sort and the like.)`. Where plan mode [runs no command](permissions-and-security.md#permission-modes): `(Plan mode is on: investigate and propose a plan. Edits and commands are denied until the user leaves plan mode.)` |
 | `/skill:<name> [args]` | A second text block with the skill, as below |
 
 A skill, whether you invoke it or the model loads it with the `skill` tool:
