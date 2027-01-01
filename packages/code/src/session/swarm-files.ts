@@ -46,7 +46,7 @@ export interface Saved extends Omit<WorkerInfo, keyof Doing> {
   roleFile?: string;
   /** The last of its tasks whose report is in the lead's saved log. */
   reported?: number;
-  /** It came to a limit before its task was done, though it is "done". */
+  /** It came to a limit before its task was done, though it is "done", and the lead has not written to it since. */
   unfinished?: boolean;
 }
 

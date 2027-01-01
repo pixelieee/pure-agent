@@ -72,6 +72,18 @@ describe("config files", () => {
     assert.match(warnings.join("\n"), /"narrate" is only read from/);
   });
 
+  test("what Enter does while a task runs is the user's to say, not a project's", () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const warnings = [];
+    const load = () => loadConfig(home, cwd, (msg) => warnings.push(msg)).enterWhileRunning;
+    write(userConfigFile(home), { enterWhileRunning: "queue" });
+    write(path.join(cwd, ".pure", "config.json"), { enterWhileRunning: "steer" });
+    assert.equal(load(), "queue");
+    assert.match(warnings.join("\n"), /"enterWhileRunning" is only read from/);
+    write(userConfigFile(home), { enterWhileRunning: "wait" });
+    assert.equal(load(), undefined);
+  });
+
   test("a project's skill directories are added to the user's, after them", () => {
     const [home, cwd] = [tmp(), tmp()];
     write(userConfigFile(home), { skills: { paths: ["~/mine", "both"] } });

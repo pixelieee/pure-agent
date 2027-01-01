@@ -127,7 +127,7 @@ const check = <T>(f: () => T): T => {
   }
 };
 const effort = check(() => startEffort(opt.effort, process.env, config));
-const maxTurns = check(() => parseMaxTurns(opt["max-turns"]));
+const maxTurns = check(() => (opt["max-turns"] === undefined ? undefined : parseMaxTurns(opt["max-turns"])));
 const timeout = opt.timeout === undefined ? undefined : check(() => parseTimeout(opt.timeout!));
 // A one-shot run (a task argument, or one piped in) has nobody watching: the model is told its limits.
 const oneShot = mode !== "rpc" && (positionals.length > 0 || !process.stdin.isTTY);
@@ -471,7 +471,7 @@ const session = (() => {
             : tools,
           cwd: opt.cwd,
           ...(executor ? { executor } : {}),
-          maxTurns,
+          ...(maxTurns ? { maxTurns } : {}),
           ...(timeout ? { timeout } : {}),
           ...(oneShot || opt.worker ? { limitNotices: true } : {}),
           ...(outputSchema ? { output: { schema: outputSchema } } : {}),

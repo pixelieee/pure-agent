@@ -83,7 +83,7 @@ const agent = new Agent({
 | Event | When | A hook may |
 |---|---|---|
 | `SessionStart` | Before the first prompt of a session (`source`: `startup` or `resume`) | add context |
-| `UserPromptSubmit` | Before a prompt reaches the model | refuse it (the run ends `blocked`, nothing logged but the hook), add context |
+| `UserPromptSubmit` | Before a prompt reaches the model, also a `steer` (`steer: true`) | refuse it (nothing logged but the hook; the run ends `blocked`, or goes on without the `steer`), add context |
 | `PreToolUse` | After the input is validated, before approval; for every tool, `read` ones too | refuse, rewrite the input (validated again), `ask`, add context |
 | `PostToolUse`, `PostToolUseFailure` | After a call ran, by whether it failed | add context |
 | `Stop` | When the model ends its turn | `block`: keep going, with the reason as the next input; 8 times in a row at most (`stopHookCap`) |
@@ -226,7 +226,7 @@ an error result; any other exception is a bug.
 | `deferred` | None. Tools reached through `tool_search` and `tool_call` |
 | `compaction` | On, window unknown: `{ contextWindow?, reserveTokens?, keepTokens?, prompt? }`, or `false` |
 | `maxDepth`, `maxConcurrent`, `maxResultChars` | 1, 4, 32000: sub-agents can't start their own; 4 run at once; longer answers are cut to their end |
-| `maxTurns`, `maxTokens` | 100 model turns per run; 64000 output tokens per turn |
+| `maxTurns`, `maxTokens` | No limit of model turns per run, so set one for a run that nobody watches; 64000 output tokens per turn |
 | `log` | A log to resume from |
 | `replay` | A recorded log to replay, with recorded or re-executed tool results |
 | `showThinking`, `fallbacks`, `compat` | `true`, `true`, `false` |

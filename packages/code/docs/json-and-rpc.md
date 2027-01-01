@@ -43,7 +43,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `tool_output` | Live | `id`, `delta` | Output the call is producing while it runs (a shell command's stdout and stderr as they come), for display. They stop, and say so, after 1,000,000 characters of one call. Its `tool_result` still holds what the model gets |
 | `approval_request` | Live | `id`, `name`, `input`, `permission`, `reason?`, `always?` | The call waits for an answer (`--rpc` only); `reason` when a hook asked for it, or it is an MCP call of a worker; `always`: [what a lasting yes covers](#approvals) |
 | `question_request` | Live | `id`, `questions` | `ask_user` waits for an `answer` (`--rpc` only); `id` is the call's |
-| `hook` | Durable | `event`, `name`, `id`, `block?`, `ask?`, `input?`, `context?`, `failed?` | What a hook did: refused, asked, rewrote the input, added context, or failed |
+| `hook` | Durable | `event`, `name`, `id`, `steer?`, `block?`, `ask?`, `input?`, `context?`, `failed?` | What a hook did: refused, asked, rewrote the input, added context, or failed. `steer`: it was about a message sent into the running task; refused, that message shows as no `user` event |
 | `approval` | Durable | `id`, `allow`, `reason?` | The answer, from `--allow`, the mode, or the client |
 | `tool_result` | Durable | `id`, `name`, `output`, `isError` | What the tool returned to the model: a string, or text and image blocks |
 | `instructions` | Durable | `reason`, `files`, `skipped`, `removed?` | The instruction files read when the conversation started (`start`), or the ones edited since (`change`). A file with `kind` `memory` is a [memory](memory.md) file |
@@ -52,7 +52,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
 | `subagent_queued` | Live | `path`, `depth`, `role`, `title?`, `after` | A swarm's worker waits to start: for the workers named in `after`, or for room when that is empty. Its `subagent_start` follows, or a `subagent_end` with the reason `interrupted` when it will not start |
 | `subagent_start` | Live | `path`, `depth`, `role`, `title?`, `after?` | A [sub-agent](subagents.md) or a swarm's worker started; its events follow with `agent` set to `path`. `role` is the agent it runs as: `general`, `explore` or one of your own. `title` is what the lead calls a worker's task, in a few words; `after`, with a worker's first task, names the workers whose work it builds on |
-| `subagent_end` | Live | `path`, `stopReason`, `usage`, `error` | It ended. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`, with its `provider`, its `model` and the `time` it ended). `stopReason` `"error"`: its run failed (`error` says why), and `usage` is what it spent before |
+| `subagent_end` | Live | `path`, `stopReason`, `usage`, `error?`, `unread?` | It ended. `unread`: the texts that the user sent to a swarm's worker and nobody has read; the agent does not get them, so show them to the user. A worker that had to go on with them and could not ends a second time, with no `subagent_start` before it. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`, with its `provider`, its `model` and the `time` it ended). `stopReason` `"error"`: its run failed (`error` says why), and `usage` is what it spent before |
 | `failure` | Durable | `message`, `retryable`, `time` | The task failed, in place of `done`; the error line below follows. Kept in the saved session, so a failed task can be told apart from one still running |
 | `done` | Durable | `result`, `stopReason`, `turns`, `usage` | The task ended |
 
@@ -162,7 +162,7 @@ code 2 and the reason on stderr; for `anthropic` without credentials it is `need
 | Message | Effect |
 |---|---|
 | `{"type":"prompt","content":"..."}` | Start a task. While a task runs, the same as `steer` |
-| `{"type":"steer","content":"..."}` | Add a message to the running task at its next step |
+| `{"type":"steer","content":"..."}` | Add a message to the running task at its next step. Its `user` event says that the task took it: one that comes in the last turn that `--max-turns` allows, or as the task ends, is not taken and in no log: send it again |
 | `{"type":"approve","id":"<tool call id>","allow":true}` | Answer an `approval_request`, with its `id` as it came: the calls of a sub-agent or a worker have ids of their own, such as `#2#call_1_0` or `docs#1#call_1_0`. One for a call that does not wait does nothing. Optional `"reason"` is shown to the model on a denial. With `"always":true` it is a [lasting yes](#approvals); with a `req` too, the reply is `state` |
 | `{"type":"answer","id":"<id>","answers":[["<label>"]]}` | Answer a `question_request`: per question, the chosen labels or typed text (`[]` skips it). Without `answers` the questions are dismissed; optional `"reason"` tells the model why |
 | `{"type":"interrupt"}` | Stop the running task. Queued tools are cancelled, and permission checks that finish after the interrupt do not request approval |
@@ -348,6 +348,9 @@ same `req`. The events of a task, and its failure, do not.
     [notice](what-pure-sends.md#answers-while-a-task-runs) of what was answered. When the task has ended by then, or
     ends before it takes the message, the message starts a new one. Several such messages reach the task in the order in
     which you sent them.
+  - `UserPromptSubmit` [hooks](hooks.md) run when the task takes the message, not before the answer at once, which has the
+    message in its request. A client whose user has such a hook sends `steer` instead. A message that a hook refuses goes
+    to no task: the `hook` event has `steer` and `block`.
   - The reply has `"steered":true` when the message went on this way. If there is no answer, or none within 30 seconds, the
     reply is an `error` that has `steered` too: the message goes on all the same, without a notice.
   - `"steered":false`: the message goes to no task. So it is with what was sent before an `interrupt`, before the task was
@@ -355,7 +358,8 @@ same `req`. The events of a task, and its failure, do not.
     when stdin is closed and the task has ended. A message with `true` that the task had not taken yet, which shows as a
     `user` event, is dropped in these cases as well.
 - **`steer_worker`, `stop_worker`.** Step in with one worker of a [swarm](subagents.md#swarm-mode), by its name. A message reaches
-  a worker at its next step; one that is not working takes none: ask the agent to go on with it. A worker that is stopped
+  a worker at its next step; one that is not working takes none: ask the agent to go on with it. A message that nobody has read
+  when the worker ends, and that it does not go on with, comes back in `unread` of its `subagent_end`. A worker that is stopped
   keeps its conversation, and the agent is told that the user stopped it; the reply comes when its process has ended,
   and other messages are read meanwhile. The reply is the worker as it is then:
   `{"type":"worker",...}` with the fields of `workers`.
@@ -531,7 +535,7 @@ same `req`. The events of a task, and its failure, do not.
   With `"reload":true` they are looked for again first, as `/skills reload` does, and the model hears of changes before its
   next turn.
   - `source` is `project`, `user`, or `path` for one from the `skills.paths` setting; `path` is the skill's directory.
-  - `userInvocable`: a `prompt` that starts with `/skill:<name>` runs it. `modelInvocable`: the model may load it by itself.
+  - `userInvocable`: a message that starts with `/skill:<name>` runs it: a `prompt`, a `steer`, or an `aside` with `steer`. `modelInvocable`: the model may load it by itself.
   - `loadable` is `false` when the conversation began without a skill that the model may invoke. If one is there now, it can
     load it after a `reset`.
   - `enabled` is `false` for one that is turned off: neither the model nor `/skill:<name>` has it.
@@ -771,8 +775,9 @@ lets the running task finish, denies any approval it asks for after that and sto
 if there is one, and exits with status 0. A tool of [`askInPlan`](mcp.md#fields) asks in `plan` mode too, so there it also stops
 the task, where the call of any other tool is only refused.
 
-Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do. Only `/skill:<name> [text]` works in a prompt:
-it goes with the [skill's](skills.md) instructions.
+Slash commands do not exist in RPC mode; [requests](#requests) do what some of them do. Only `/skill:<name> [text]` works, in a
+`prompt`, a `steer` and an `aside` with `steer`: it goes with the [skill's](skills.md) instructions. For a skill that is not there the reply is an `error`,
+and nothing is sent. The answer at once to such an `aside` is given without the instructions: the task gets them.
 
 ### A minimal client
 

@@ -163,7 +163,15 @@ test("a later session reads the message of each task, and tells one that said no
 
 test("a long message in the log counts as told in the way of this version, and of an earlier one", () => {
   const text = "a <notice> " + "x".repeat(40_000) + " the end";
-  const notice = workerReport("a", 1, "Worker a finished (1 turn).", { stop: "end_turn", text, unread: [] }, new ChangedFiles("/p"), [], false);
+  const notice = workerReport(
+    "a",
+    1,
+    "Worker a finished (1 turn).",
+    { stop: "end_turn", text, unread: [], refused: [] },
+    new ChangedFiles("/p"),
+    [],
+    false,
+  );
   assert.equal(timesTold(notice + "\n\n" + notice, "a", text), 2);
   assert.equal(timesTold(notice, "b", text), 0);
   assert.equal(timesTold(notice, "a", "x the end"), 0);
@@ -177,7 +185,8 @@ test("a long message in the log counts as told in the way of this version, and o
 
 test("one that finished names the files it changed, and none when there are none", () => {
   const changed = new ChangedFiles("/p");
-  const report = () => workerReport("a", 1, "Worker a finished (1 turn).", { stop: "end_turn", text: "ok", unread: [] }, changed, [], false);
+  const report = () =>
+    workerReport("a", 1, "Worker a finished (1 turn).", { stop: "end_turn", text: "ok", unread: [], refused: [] }, changed, [], false);
   assert.match(report(), /^Worker a finished \(1 turn\)\. Its last message:/);
   changed.see({ type: "tool_call", id: "1", name: "write", input: { path: "a.ts" } });
   changed.see({ type: "tool_result", id: "1", isError: false });

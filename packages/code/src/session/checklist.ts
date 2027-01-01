@@ -99,7 +99,8 @@ export function checklistReminder(log: () => readonly LogEvent[], talks: () => b
           : `The user's list of steps has not changed for ${calls} calls. If a step has ended or the plan has changed, call \`${CHECKLIST}\` together with your next call.`,
     };
   };
-  const again = (): HookResult => {
+  const again = ({ steer }: HookInput): HookResult => {
+    if (steer) return;
     calls = 0;
     list = hasOpenList(log()) ? "open" : "none";
     reminded = false;

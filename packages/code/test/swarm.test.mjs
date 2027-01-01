@@ -117,6 +117,48 @@ describe("swarm mode", () => {
     assert.equal(swarm.list()[0].turns, 2, "one for each task");
   });
 
+  test("a message that a hook refused for the worker is not sent to it again", async () => {
+    const script = `${CHILD} on((m) => {
+      if (m.type === "prompt") say({ type: "user", content: m.content });
+      if (m.type === "steer") {
+        say({ type: "hook", event: "UserPromptSubmit", name: "guard", id: "prompt:1", steer: true, block: "no" });
+        done("did first");
+      } });`;
+    const { swarm, ctx } = setup(script);
+    swarm.start("w", "first", undefined, ctx);
+    swarm.send("w", "second", ctx);
+    let got = "";
+    while (await swarm.wait(never)) got += `${swarm.take().content}\n`;
+    assert.match(got, /A hook refused a message of yours to it\.[\s\S]*did first/);
+    assert.doesNotMatch(got, /not read|another report/);
+    assert.equal(swarm.list()[0].turns, 1);
+  });
+
+  test("what a hook refused of the user's messages to a worker is not in its report, and the user is told", async () => {
+    const script = `${CHILD} on(({ type, content }) => {
+      if (type === "prompt" && content.includes("secret"))
+        return say({ type: "hook", event: "UserPromptSubmit", name: "guard", id: "prompt:0", block: "no" }), done("", "blocked");
+      if (type === "prompt") say({ type: "user", content });
+      else if (content.includes("secret")) say({ type: "hook", event: "UserPromptSubmit", name: "guard", id: "steer:0", steer: true, block: "no" });
+      else say({ type: "user", content, steer: true }), done("did it"); });`;
+    const notes = [];
+    const { swarm, ctx } = setup(script, { workers: 1, note: (text) => notes.push(text) });
+    swarm.start("a", "first", undefined, ctx);
+    swarm.start("b", "second", undefined, ctx);
+    swarm.tell("b", "one secret");
+    swarm.tell("a", "another secret");
+    swarm.tell("a", "in blue");
+    let got = "";
+    while (await swarm.wait(never)) got += `${swarm.take().content}\n`;
+    assert.doesNotMatch(got, /secret/);
+    assert.match(got, /Worker a finished[^\n]* A hook refused a message of the user's to it\.\n[^\n]*\n<user-message>\n[^\n]*in blue/);
+    assert.match(got, /Worker b stopped before it finished \(blocked\)/);
+    assert.deepEqual(
+      notes.filter((n) => /refused/.test(n)),
+      ["A hook refused a message to worker a: no", "A hook refused the task of worker b: no"],
+    );
+  });
+
   test("a task that ended before its first save does not count, so a later one is told of as it ended", async () => {
     const script = `${CHILD} on((m) => {
       if (m.type !== "prompt") return;
@@ -218,14 +260,19 @@ describe("swarm mode", () => {
     );
     assert.doesNotMatch(two, /early/);
 
-    // A role that is gone meanwhile: the lead still learns what the user wrote.
+    // A role that is gone meanwhile: nobody reads it, so the user gets it back, and the lead learns only that there was one.
     let roles = [GENERAL];
-    const other = setup(script, { roles: () => roles });
+    const notes = [];
+    const other = setup(script, { roles: () => roles, note: (s) => notes.push(s) });
     other.swarm.start("w", "first", undefined, other.ctx);
     other.swarm.tell("w", "last");
     roles = [];
     await other.swarm.wait(never);
-    assert.match(other.swarm.take().content, /could not go on with the user's last message to it: [^<]*<user-message>\nlast\n<\/user-message>/);
+    const got = other.swarm.take().content;
+    assert.match(got, /could not go on with the user's last message to it: /);
+    assert.doesNotMatch(got, /<user-message>/);
+    assert.match(notes.at(-1), /Worker w did not go on: .* It has not read your message: "last"$/);
+    assert.deepEqual(other.events.at(-1).event.unread, ["last"]);
   });
 
   test("the last message of a worker named user is not in the tag of the user's words", async () => {
@@ -473,22 +520,35 @@ describe("swarm mode", () => {
     assert.equal(await swarm.wait(never), false, "nothing is going on any more");
   });
 
-  test("a message the worker never read is not dropped in silence, and starts nothing once the lead's run is over", async () => {
+  test("a worker that came to a limit goes on with a message it has not read; one that the user stopped gives it back to them", async () => {
     // Ends at its turn limit when the message comes; or, told to stop, ends as if it had finished.
     const script = `${CHILD} on((m) => {
       if (m.type === "prompt") say({ type: "user", content: m.content });
+      if (m.type === "prompt" && m.content === "limit") done("went on");
       if (m.type === "steer" && m.content === "limit") done("half", "max_turns");
       if (m.type === "interrupt") done("just finished"); });`;
-    const { swarm, ctx } = setup(script);
+    const notes = [];
+    const { swarm, ctx, events } = setup(script, { note: (s) => notes.push(s) });
+    const next = async () => (await swarm.wait(never), swarm.take().content);
     swarm.start("a", "go", undefined, ctx);
     swarm.send("a", "limit", ctx);
-    await swarm.wait(never);
-    assert.match(swarm.take().content, /Worker a stopped before it finished \(max_turns\).*It did not read your last message\./);
+    assert.match(await next(), /Worker a stopped before it finished \(max_turns\).*It has not read your last message yet and goes on with that now/);
+    assert.match(await next(), /Worker a finished[\s\S]*went on/);
     // The user's own message is not the lead's (#266).
     swarm.start("c", "go", undefined, ctx);
     swarm.tell("c", "limit");
-    await swarm.wait(never);
-    assert.match(swarm.take().content, /Worker c stopped.*It did not read the user's last message to it\./);
+    const first = await next();
+    assert.match(first, /Worker c stopped.*It has not read the user's last message to it yet and goes on/);
+    assert.doesNotMatch(first, /<user-message>/, "the lead has it once the worker has read it");
+    assert.match(await next(), /<user-message>\nlimit\n<\/user-message>[\s\S]*went on/);
+    swarm.start("d", "go", undefined, ctx);
+    swarm.tell("d", "keep this");
+    await swarm.stopWorker("d", true);
+    const stoppedByUser = await next();
+    assert.match(stoppedByUser, /^Worker d /);
+    assert.doesNotMatch(stoppedByUser, /keep this|did not read/);
+    assert.match(notes.at(-1), /^Worker d .* It has not read your message: "keep this"$/);
+    assert.deepEqual(events.at(-1).event.unread, ["keep this"]);
     swarm.start("b", "go", undefined, ctx);
     swarm.send("b", "more", ctx);
     const stopped = swarm.stop();
@@ -498,6 +558,7 @@ describe("swarm mode", () => {
     assert.deepEqual(
       swarm.list().map((w) => [w.state, w.tasks]),
       [
+        ["done", 1],
         ["done", 1],
         ["done", 1],
         ["done", 1],

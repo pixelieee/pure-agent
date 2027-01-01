@@ -333,7 +333,9 @@ export class AgentSession {
     this.busy++;
     const over = () => void this.busy--;
     run.result.then(over, over);
-    return { send: run.send, result: run.result, [Symbol.asyncIterator]: () => this.saving(run, saver) };
+    /** A message for the running task may name a skill too. Throws, and sends nothing, when there is none of that name. */
+    const send: Run["send"] = (input) => run.send(input.type === "steer" ? { ...input, content: this.withSkill(input.content) } : input);
+    return { send, result: run.result, [Symbol.asyncIterator]: () => this.saving(run, saver) };
   }
 
   /** Side questions to this session's agent. */

@@ -31,6 +31,7 @@ Both are JSON objects with these optional fields:
 | `swarm` | [Swarm mode](subagents.md#swarm-mode): `{ "workers": 4, "tokens": 500000 }`: how many workers are busy at once (1 to 16), and the tokens all of them may use in a conversation. User file only | 4 workers, no token limit |
 | `agents` | The model and effort of [sub-agents and workers](subagents.md#agents), by the agent's name: `{ "explore": { "model": "openai/gpt-6.3-astra", "effort": "low" } }`. User file only | The main agent's |
 | `narrate` | `true` reminds the model to say what it does while it works, before its first call and after a while without a word; [`/narrate`](slash-commands.md#narrate) changes it. Not in runs that nobody reads along: one-shot without a terminal, `--json`, a swarm's workers. User file only | `false`; `true` with `--checklist` |
+| `enterWhileRunning` | What Enter does with a message while a task runs, in the TUI: `steer` sends it to the task, which gets it at its next step; `queue` keeps it for after the task. Ctrl+Enter does the other. User file only | `steer` |
 | `memory` | `false` gives the model no [memory](memory.md). `"ask"` lets it save nothing by itself, only [suggest](memory.md#suggestions). User file only | `true` |
 | `providers` | Your own providers: name → `api`, `baseURL`, `keyEnv`, `model` ([details](providers-and-models.md#your-own-providers)). User file only | none |
 
@@ -112,7 +113,7 @@ Choose one with `--preset core`, or `"preset": "core"` in a settings file.
 | `--checklist` | With `--rpc`: give the model the [`checklist`](json-and-rpc.md#checklist) tool, and, unless `narrate` is `false`, remind it to say what it does while it works. No effect with the `core` preset or `--tools` |
 | `-c, --continue` | Continue the latest saved session of this directory |
 | `--resume <id>` | Continue a saved session: id, id prefix, or number from `/resume` |
-| `--max-turns <n>` | Max model turns per task (default 100) |
+| `--max-turns <n>` | Stop a task after this many model turns (no limit by default) |
 | `--timeout <duration>` | Stop a task after this long: `90s`, `30m`, `2h` |
 | `--json-schema <json\|@file>` | One task: the answer is JSON in this shape, [alone on stdout](quickstart.md#one-task-from-the-shell) |
 | `--swarm` | [Swarm mode](subagents.md#swarm-mode): the agent splits the task among workers that run at the same time |

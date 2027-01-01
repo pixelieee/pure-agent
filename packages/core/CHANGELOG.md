@@ -12,6 +12,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - The live event `call_written` of `@pure-agent/ai`, for display: nothing runs before the reply is complete.
 - The `shell` tool takes `description`: what the command is for, in a few words, for the user to read. It is optional and changes
   nothing about how the command runs.
+- `unread` in the live event `subagent_end`: what the user wrote to a worker of a swarm that it ended without reading, and that nobody else gets.
 - The live event `subagent_queued`: an agent of a swarm waits to start. `subagent_start` may say in `after` whose work it builds on.
 - An `InstructionFile` may have the `kind` `memory`: it goes to the model after the instructions, as notes and not as orders.
 - When instruction files are only deleted, the notice to the model no longer begins with "Instruction files changed".
@@ -43,6 +44,9 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
+- `maxTurns` has no default: a run has no limit of turns unless one is set. It was 100. With `limitNotices` the model is told only of limits that are set. A run fails after 20 `pause_turn` answers in a row.
+- `UserPromptSubmit` hooks also run for a `steer`, with `steer: true` in their input and in the `hook` event; its `id` is `steer:<n>`. A command hook gets `steer` on stdin too. One that refuses leaves the message out, and
+  the run goes on.
 - Neighbouring calls of `read` tools, sub-agents included, run in parallel also when another call of the same turn is a `write` or
   `exec`. Before, one such call made all of them run in turn.
 - On Windows the string command of a `commandHook()` runs in the bash that `findShell()` finds, as shell commands do, and in
@@ -82,6 +86,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Fixed
 
+- With an output schema, an answer without calls that ends at the context window is compacted before the next request.
+- A `steer` that comes in the last turn that `maxTurns` allows is not taken, as nothing would answer it. It was logged as if it were.
 - Two agents in different processes that `edit` one file at the same time no longer write over each other's change: the second
   waits, and goes by the file as it is then.
 - A lasting failure is no longer retried by the provider and by the agent loop on top: the provider's retries

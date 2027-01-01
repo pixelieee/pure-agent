@@ -19,6 +19,7 @@ import { blocksOf } from "../common/blocks.js";
 import { providerProblem } from "../session/no-provider.js";
 import { emit, type ModeContext, needsSetup, noProvider } from "./context.js";
 import { readAhead, readLines } from "../common/json-lines.js";
+import { settlesSteer } from "../common/steers.js";
 import { jsonOutput, reportNotSaved } from "./json.js";
 import { LateMessages } from "./late-messages.js";
 import { contentOf } from "./rpc-content.js";
@@ -39,8 +40,11 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
   const pendingQuestions = new Set<string>();
   /** The client closed its input. */
   let inputClosed = false;
-  /** Messages answered before the task gets them (see late-messages.ts): sent to it, and not taken yet. */
-  let unread: ContentBlock[][] = [];
+  /**
+   * What was sent into the task and it has not taken yet, in order: the messages answered before the task gets them (see
+   * late-messages.ts), which start a task of their own when this one ends without them, and undefined for any other.
+   */
+  let unread: (ContentBlock[] | undefined)[] = [];
   /** The client interrupted the running task: it takes no more messages. */
   let stopping = false;
   ctx.askUser = () => (inputClosed ? { dismissed: true, reason: CLOSED } : "client");
@@ -65,7 +69,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
         return;
       }
       json.event(env);
-      if (e.type === "user" && e.steer) unread = unread.filter((m) => m !== e.content);
+      if (settlesSteer(env)) unread.shift();
       if (e.type === "approval") approvals.drop(e.id);
       if (e.type === "question_request") pendingQuestions.add(e.id);
     },
@@ -105,15 +109,20 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       const left = since + mcpWait - Date.now();
       const waits = left > 0 && hub.status().some((s) => s.state === "connecting");
       if (waits) session.withSkill(task); // one that is not there is said now, not after the wait
-      return runAfter(waits ? hub.ready(left) : Promise.resolve(), () => session.stream(task));
+      const refused = (index: number, err: unknown) => {
+        unread.splice(index, 1);
+        emit({ type: "error", message: (err as Error).message });
+      };
+      return runAfter(waits ? hub.ready(left) : Promise.resolve(), () => session.stream(task), refused);
     };
     const mine = runTask(ctx, task, out, start).then((end) => {
       approvals.clear();
       if (running === mine) running = null;
-      const rest = unread.flat();
+      const rest = unread.flatMap((m) => (m ? [m] : []));
       unread = [];
       if (end.stop === "interrupted") late.drop();
-      else if (rest.length) give(rest);
+      // One by one, as the instructions of a skill go with a message that begins with its name.
+      else for (const m of rest) give(m);
     });
     running = mine;
   };
@@ -122,8 +131,12 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     if (stopping && running) return false;
     if (running) {
       // A task that is about to end may take no more: what is left unread then starts the next one.
+      try {
+        ctx.current?.send({ type: "steer", content: message });
+      } catch {
+        return false; // a skill that is gone since the request
+      }
       unread.push(message);
-      ctx.current?.send({ type: "steer", content: message });
       return true;
     }
     if (inputClosed) return false;
@@ -176,8 +189,15 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       }
       // To a worker, its lead writes as well as the user.
       const by = ctx.opt.worker && (msg.by === "user" || msg.by === "lead") ? { by: msg.by } : {};
-      if (current) current.send({ type: "steer", content, ...by });
-      else if (msg.type === "prompt" && needsSetup(ctx)) error(noProvider(ctx)!);
+      if (current) {
+        try {
+          session.withSkill(content); // one that is not there is said now, also while the task waits to start
+          current.send({ type: "steer", content, ...by });
+          unread.push(undefined);
+        } catch (err) {
+          error((err as Error).message); // a skill that is not there
+        }
+      } else if (msg.type === "prompt" && needsSetup(ctx)) error(noProvider(ctx)!);
       else if (msg.type === "prompt") begin(approvals.task(content));
       else error("nothing is running");
     } else if (msg.type === "approve") {

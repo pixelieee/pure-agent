@@ -421,6 +421,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       theme: config.theme,
       thinking: config.thinking,
       toolOutput: config.toolOutput,
+      enterWhileRunning: config.enterWhileRunning,
       scheme: config.scheme,
       header,
       ...(firstRun ? { firstRun: { home: pureHome(), problem: problem && safe(problem), official: { anthropic: ctx.credentials !== null } } } : {}),
@@ -438,6 +439,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
   if (!problem) void session.models();
   await ui.start();
   session.notify = toStderr;
+  ctx.swarmNote = (text) => toStderr(safe(text)); // a worker that stops now may give back what the user wrote to it
   // Quit in the middle of a task: it was interrupted, and is saved when it ends. Not for ever: a tool may ignore it.
   const ending = ctx.current?.result.catch(() => {});
   if (ending) await Promise.race([ending, new Promise((r) => setTimeout(r, 15_000))]);

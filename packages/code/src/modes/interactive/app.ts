@@ -41,7 +41,6 @@ import {
   shimmer,
   shortcutsSheet,
   statusLine,
-  type StatusInfo,
   Terminal,
   Transcript,
   truncate,
@@ -62,17 +61,20 @@ import {
   wrap,
 } from "@pure-agent/tui";
 import { inputTurn } from "../../common/input-turn.js";
+import { settlesSteer } from "../../common/steers.js";
+import { contextShare } from "./context-share.js";
 import { findCommand, type CommandOutput, type CommandUI } from "../../commands/index.js";
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import type { ProviderSetup } from "../../config/configure-provider.js";
 import { envHelp } from "../../config/credentials.js";
-import { thinkingView } from "../../config/settings.js";
+import { type EnterWhileRunning, thinkingView } from "../../config/settings.js";
 import { Approvals } from "../approvals.js";
 import { BtwPanel, type SideAnswer } from "./btw-panel.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
 import { type FormHost, ProviderForm, type ProviderChoice } from "./provider-form.js";
 import { Setup, type SetupResult } from "./setup.js";
 import { menuEntries, type MenuSkill } from "./slash-menu.js";
+import { WaitingMessages } from "./waiting-messages.js";
 
 export interface Host {
   /** Start a task on the current agent. */
@@ -152,6 +154,8 @@ export interface InteractiveOptions {
   thinking?: ThinkingView;
   /** Tool cards: first lines, or all of the output. */
   toolOutput?: "brief" | "full";
+  /** What Enter does with a message while a task runs. Default "steer". */
+  enterWhileRunning?: EnterWhileRunning;
   /** The colour scheme (PURE_SCHEME wins). */
   scheme?: string;
   /**
@@ -213,16 +217,6 @@ const VIEW_NAMES: Record<string, keyof ViewSettings> = {
   scheme: "scheme",
 };
 
-/**
- * The status line's context share: the part of the window in use, "~" while it is an estimate, yellow from 20,000
- * tokens before the point where the conversation is compacted and red past it.
- */
-function contextShare(u: ContextUsage | undefined): Pick<StatusInfo, "context" | "contextTone" | "contextEstimated"> {
-  if (!u?.window || !u.tokens) return {};
-  const tone = u.threshold === undefined ? undefined : u.tokens >= u.threshold ? "error" : u.tokens >= u.threshold - 20_000 ? "warning" : "muted";
-  return { context: (100 * u.tokens) / u.window, ...(tone ? { contextTone: tone } : {}), ...(u.estimated ? { contextEstimated: true } : {}) };
-}
-
 export class Interactive {
   private readonly approvals: Approvals;
   /** The modes Shift+Tab goes through: yolo only when pure was started with --yolo. */
@@ -254,15 +248,10 @@ export class Interactive {
   private restingSince = 0;
   private shown: ApprovalPrompt | QuestionPrompt | undefined;
   private readonly settle: number;
-  /**
-   * Messages typed while a task runs: steers (already sent to the run, shown until it delivers them)
-   * and queued ones (sent together as the next task).
-   */
-  private pending: { kind: "steer" | "queue"; text: string }[] = [];
+  /** Messages typed while a task runs that it has not taken yet. */
+  private readonly waiting = new WaitingMessages();
   /** Ctrl+O's full-screen view of the transcript unfolded, on the alternate screen; null when it is closed. */
   private pager: Pager | null = null;
-  /** Enter on the empty input stopped the task so the queue goes now (see keymap.ts). */
-  private sendingNow = false;
   private readonly completer: Completer;
   private ended = false;
   private overlay: Overlay | null = null;
@@ -342,6 +331,7 @@ export class Interactive {
     });
     this.transcript.thinkingView = thinkingView(env.PURE_THINKING) ?? opts.thinking ?? "full";
     this.transcript.toolView = opts.toolOutput ?? "brief";
+    this.enter = opts.enterWhileRunning ?? "steer";
   }
 
   /** The start card while it is live; null once it is in the scrollback. */
@@ -366,7 +356,7 @@ export class Interactive {
 
   /** Lines from outside a command (a swarm worker ended, the swarm's table): muted, in the transcript. */
   inform(lines: string[]): void {
-    this.transcript.print(lines.flatMap((l) => this.commandRows(l)));
+    this.transcript.print(lines.flatMap((l) => l.split("\n").flatMap((row) => this.commandRows(row))));
     this.draw();
   }
 
@@ -399,6 +389,7 @@ export class Interactive {
   exit(): void {
     if (this.ended) return;
     if (this.pager) this.closePager();
+    this.transcript.print(this.waiting.unsent(this.busy?.queued ?? [], !!this.historyFile, this.width, this.look));
     this.ended = true;
     this.frames.stop();
     this.frameLog?.close();
@@ -423,7 +414,8 @@ export class Interactive {
     void this.command(parsed.name, parsed.arg);
   }
 
-  private startTask(text: string): void {
+  /** `queued`: it is marked as one that waited. */
+  private startTask(text: string, queued = false): void {
     if (this.busy) {
       this.busy.queued.push(text);
       return this.note(`queued · it goes once /${this.busy.name} is done`);
@@ -435,6 +427,7 @@ export class Interactive {
       return this.transcript.error(this.host.describeError(err));
     }
     this.run = { run, start: Date.now() };
+    this.transcript.queuedNext = queued;
     this.frameLog?.mark("submit");
     this.firstEvent = this.firstText = false;
     void this.consume(run);
@@ -451,16 +444,19 @@ export class Interactive {
       this.run = null;
       this.prompts = [];
       this.approvals.clear();
-      // Queued messages and steers the run did not take (it was interrupted): together, the next task.
-      const rest = this.pending.map((p) => p.text).join("\n\n");
-      this.transcript.queuedNext = !this.sendingNow && this.pending.some((p) => p.kind === "queue");
-      this.pending = [];
-      this.sendingNow = false;
-      if (rest) this.startTask(rest);
-      this.draw();
+      this.startWaiting(); // also what was sent and the run did not take
     }
   }
 
+  /** What waits becomes the next task (see WaitingMessages.drain). When it can't start, what is behind it does. */
+  private startWaiting(): void {
+    for (let next: ReturnType<WaitingMessages["drain"]>; !this.run && !this.busy && !this.ended && (next = this.waiting.drain()); )
+      this.startTask(next.text, next.queued);
+    this.draw();
+  }
+
+  /** What Enter does while a task runs. */
+  private readonly enter: EnterWhileRunning;
   private firstEvent = false;
   private firstText = false;
 
@@ -468,10 +464,7 @@ export class Interactive {
     this.transcript.push(env);
     const e = env.event;
     if (this.frameLog && !this.firstEvent && e.type !== "user") (this.firstEvent = true), this.frameLog.mark(`first-event ${e.type}`);
-    if (e.type === "user" && e.steer) {
-      const i = this.pending.findIndex((p) => p.kind === "steer");
-      if (i >= 0) this.pending.splice(i, 1);
-    }
+    if (settlesSteer(env)) this.waiting.taken();
     if (e.type === "approval_request") {
       const shown = this.approvals.shown(e);
       // Asked just before a switch to another mode: decided like the calls after it.
@@ -519,7 +512,8 @@ export class Interactive {
 
   /** What the TUI does in a command's place (see SlashCommand.open): pickers, the help sheet, the thinking toggle. */
   private readonly ui: CommandUI = {
-    help: () => this.transcript.print([...commandHelp().split("\n"), "", ...shortcutsSheet(this.width, this.look, shortcuts(this.legacyKeys))]),
+    help: () =>
+      this.transcript.print([...commandHelp().split("\n"), "", ...shortcutsSheet(this.width, this.look, shortcuts(this.legacyKeys, this.enter))]),
     pickSession: () => {
       const { list, current } = this.host.sessions!();
       if (!list.length) return this.note("no saved sessions for this directory yet");
@@ -619,9 +613,9 @@ export class Interactive {
       if (busy) this.busy = null;
     }
     if (lines.length) this.transcript.print(lines.flatMap((l) => this.commandRows(l)));
-    if (busy?.queued.length) this.startTask(busy.queued.join("\n\n"));
-    this.replay();
-    if (more) this.draw();
+    for (const text of busy?.queued ?? []) this.waiting.add("queue", text);
+    this.replay(); // before a task starts: its message comes after the loaded ones
+    if (more) this.startWaiting();
     else this.exit();
     return more && !rejected;
   }
@@ -965,8 +959,8 @@ export class Interactive {
         break;
       case "history": {
         // ↑ on an empty input takes the last queued message back to edit.
-        const i = this.pending.map((p) => p.kind).lastIndexOf("queue");
-        if (ed.empty && !menu && i >= 0) return void ed.setText(this.pending.splice(i, 1)[0].text);
+        const last = ed.empty && !menu ? this.waiting.takeBack() : undefined;
+        if (last !== undefined) return void ed.setText(last);
         break;
       }
       case "expand":
@@ -977,14 +971,14 @@ export class Interactive {
         if (ed.empty) return void (this.sheet = !sheet);
         break;
       case undefined:
-        // The second Enter: on the empty input, with a message queued, stop the task and send the queue now.
-        if (k.name === "enter" && !k.ctrl && !k.alt && !k.shift && ed.empty && !menu && this.run && this.pending.some((p) => p.kind === "queue")) {
-          this.sendingNow = true;
+        // The second Enter: on the empty input, with a message that waits, stop the task and send it now.
+        if (k.name === "enter" && !k.ctrl && !k.alt && !k.shift && ed.empty && !menu && this.run && this.waiting.any(this.atOnce)) {
+          this.waiting.sendNow();
           return this.interrupt();
         }
         break;
-      // While busy Ctrl+Enter steers; when idle it just sends. It is Enter to the editor.
-      case "steer":
+      // While busy Ctrl+Enter does what Enter does not; when idle it just sends. It is Enter to the editor.
+      case "send-other":
         k = { ...k, ctrl: false, alt: false, shift: false };
         break;
     }
@@ -995,9 +989,18 @@ export class Interactive {
     if (!this.run || parseLine(text).kind === "command") return this.submit(text);
     if (this.historyFile) appendHistory(this.historyFile, text);
     // While the agent only waits for its workers, a message goes to it at once: queued, it would wait for all of them.
-    const steer = intent === "steer" || this.host.swarm?.()?.waiting === true;
-    this.pending.push({ kind: steer ? "steer" : "queue", text });
-    if (steer) this.run.run.send({ type: "steer", content: text });
+    const steer = (this.enter === "steer") !== (intent === "send-other") || this.atOnce;
+    try {
+      if (steer) this.run.run.send({ type: "steer", content: this.approvals.task(text) });
+      this.waiting.add(steer ? "steer" : "queue", text);
+    } catch (err) {
+      this.transcript.error(this.host.describeError(err)); // a skill that is not there
+    }
+  }
+
+  /** The agent only waits for its swarm's workers, and takes at once what it is sent. */
+  private get atOnce(): boolean {
+    return this.host.swarm?.()?.waiting === true;
   }
 
   /** True when the terminal cannot tell Ctrl+Enter from Enter (the hints show the fallbacks). */
@@ -1088,16 +1091,7 @@ export class Interactive {
       rows.push(this.phase(this.run.start));
       for (const x of this.host.swarm?.()?.workers ?? []) rows.push(t.fg("muted", truncate(`  ${g.followUp} ${x.name}: ${x.doing}`, w, g.ellipsis)));
     }
-    for (const p of this.pending) {
-      const label =
-        p.kind === "steer"
-          ? "steer · next step:"
-          : this.sendingNow
-            ? "sending now · stopping the task:"
-            : "queued · after this task (enter sends now · ↑ edits):";
-      const row = truncate(`  ${g.followUp} ${label} ${p.text.replace(/\s+/g, " ")}`, w, g.ellipsis);
-      rows.push(p.kind === "steer" ? t.fg("accent", row) : t.fg("muted", row));
-    }
+    rows.push(...this.waiting.rows(w, this.look, this.atOnce));
     let cursor: { row: number; col: number } | undefined;
     const prompt = this.prompts[0];
     if (prompt) {
@@ -1115,7 +1109,7 @@ export class Interactive {
       cursor = { row: rows.length + box.cursor.row, col: box.cursor.col };
       rows.push(...box.lines);
       rows.push(...this.completer.render(w));
-      if (this.sheet) rows.push(...shortcutsSheet(w, this.look, shortcuts(this.legacyKeys)));
+      if (this.sheet) rows.push(...shortcutsSheet(w, this.look, shortcuts(this.legacyKeys, this.enter)));
     }
     rows.push(this.status(w));
     this.rowsDrawn = rows.length;
@@ -1138,7 +1132,7 @@ export class Interactive {
           : { context: info.contextWindow && used.context ? (100 * used.context) / info.contextWindow : undefined }),
         tokens: used.total || undefined,
         // An approval prompt has its own keys; the busy ones would not apply to it.
-        keys: this.run ? (this.prompts.length ? [[]] : busyKeys(this.legacyKeys, this.host.swarm?.()?.waiting)) : undefined,
+        keys: this.run ? (this.prompts.length ? [[]] : busyKeys(this.legacyKeys, this.atOnce, this.enter, this.waiting.queued)) : undefined,
         notice: Date.now() - this.exitArmed < 2000 ? "press ctrl+c again to exit" : undefined,
         hint: this.editor.mode === "shell" ? "shell command · backspace leaves shell mode" : MODE_HINT[this.mode],
       },

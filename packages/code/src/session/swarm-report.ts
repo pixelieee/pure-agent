@@ -38,6 +38,20 @@ function lastOf(unread: readonly WorkerMessage[]): string {
   return [...(lead ? ["your last message"] : []), ...(user ? ["the user's last message to it"] : [])].join(" and ");
 }
 
+/** What the lead hears of the messages that a hook refused: whose they were, not what they said. */
+const refusedOf = (refused: readonly WorkerMessage[]): string =>
+  [false, true]
+    .filter((byUser) => refused.some((m) => m.byUser === byUser))
+    .map((byUser) => ` A hook refused a message of ${byUser ? "the user's" : "yours"} to it.`)
+    .join("");
+
+/** What the user told a worker, without what a hook refused. A refused task had in it what was added before it began. */
+export function allowed(told: readonly string[], end: Pick<WorkerEnd, "refused" | "taskRefused">): string[] {
+  const left = end.taskRefused ? [] : [...told];
+  for (const m of end.refused) if (m.byUser && left.includes(m.text)) left.splice(left.indexOf(m.text), 1);
+  return left;
+}
+
 /** The files that the `write` and `edit` calls of a task changed, as its events tell. */
 export class ChangedFiles {
   /** By full path, as the worker wrote it first: one file can be `a.txt`, `./a.txt` and an absolute path. */
@@ -164,27 +178,25 @@ export function partOf({ name, task, ended, next, read }: AskedTask, from: numbe
 
 /**
  * The notice for the lead on the worker's task number `task`. `head` says how it ended; `told` is what the user wrote to the worker, but not what it
- * goes on with; `goOn`: the messages it left unread are its next task, else nobody reads them.
+ * left unread; `goOn`: the messages it left unread are its next task, else the user gets theirs back (swarm-unread.ts).
  */
 export function workerReport(
   name: string,
   task: number,
   head: string,
-  end: Pick<WorkerEnd, "stop" | "text" | "unread">,
+  end: Pick<WorkerEnd, "stop" | "text" | "unread" | "refused">,
   changed: ChangedFiles,
   told: readonly string[],
   goOn: boolean,
 ): string {
   const files = end.stop === "end_turn" && changed.none ? "" : ` ${changed}`; // one that finished may only have looked
   const rest = goOn ? ` It has not read ${lastOf(end.unread)} yet and goes on with that now: another report follows.` : "";
-  const missed = end.unread.length && !goOn ? ` It did not read ${lastOf(end.unread)}.` : "";
+  const missed = !goOn && end.unread.some((m) => !m.byUser) ? " It did not read your last message." : "";
   const user = told.length ? `\nWhile it worked, the user told it (for the task as a whole, this counts as said to you):\n${fromUser(told)}` : "";
   const said = end.text ? `${user ? "\n" : " "}${messageForLead(name, end.text, task)}` : "";
-  return head + files + rest + missed + user + said;
+  return head + files + rest + missed + refusedOf(end.refused) + user + said;
 }
 
-/** The notice for the lead when a worker can't go on with the messages it left unread; `told` are the user's among them. */
-export function cantGoOn(name: string, unread: readonly WorkerMessage[], told: readonly string[], why: string): string {
-  const user = told.length ? `\nThe user had told it (for the task as a whole, this counts as said to you):\n${fromUser(told)}` : "";
-  return `Worker ${name} could not go on with ${lastOf(unread)}: ${quoted(why)}${user}`;
-}
+/** The notice for the lead when a worker can't go on with the messages it left unread. */
+export const cantGoOn = (name: string, unread: readonly WorkerMessage[], why: string): string =>
+  `Worker ${name} could not go on with ${lastOf(unread)}: ${quoted(why)}`;

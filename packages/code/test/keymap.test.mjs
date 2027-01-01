@@ -35,7 +35,7 @@ describe("keymap", () => {
     assert.equal(intentOf(key("tab", { shift: true })), "cycle-mode");
     assert.equal(intentOf(key("m", { alt: true })), "cycle-mode");
     assert.equal(intentOf(key("tab")), undefined);
-    assert.equal(intentOf(key("enter", { ctrl: true })), "steer");
+    assert.equal(intentOf(key("enter", { ctrl: true })), "send-other");
     assert.equal(intentOf(key("enter", { alt: true })), undefined, "Alt+Enter is Windows Terminal's full screen");
     assert.equal(intentOf(key("enter")), undefined, "the editor's");
     assert.equal(intentOf(key("e", { alt: true })), "effort");
@@ -58,29 +58,49 @@ describe("keymap", () => {
       ["\\ enter", "newline"],
     );
     assert.ok(!legacy.some(([k]) => k === "ctrl+enter" || k === "shift+enter"));
-    assert.deepEqual(busyKeys()[0], [
-      ["enter", "queue for after"],
-      ["enter enter", "send now"],
-      ["ctrl+enter", "steer now"],
+    assert.deepEqual(busyKeys(), [
+      [
+        ["enter", "send to the task"],
+        ["enter enter", "stop & send"],
+        ["ctrl+enter", "queue"],
+        ["esc", "stop"],
+      ],
+      [
+        ["enter", "send to the task"],
+        ["enter enter", "stop & send"],
+        ["ctrl+enter", "queue"],
+        ["esc", "stop"],
+      ],
+      [
+        ["enter", "send to the task"],
+        ["ctrl+enter", "queue"],
+        ["esc", "stop"],
+      ],
+      [
+        ["enter", "send to the task"],
+        ["esc", "stop"],
+      ],
+    ]);
+    assert.deepEqual(busyKeys(true, false, "steer", true)[0], [
+      ["enter", "send to the task"],
+      ["enter enter", "stop & send"],
       ["esc", "stop"],
       ["↑", "edit queued"],
     ]);
-    assert.deepEqual(busyKeys(true), [
-      [
-        ["enter", "queue"],
-        ["enter enter", "send now"],
-        ["esc", "stop"],
-        ["↑", "edit queued"],
-      ],
-      [
-        ["enter", "queue"],
-        ["enter enter", "send now"],
-        ["esc", "stop"],
-      ],
-      [
-        ["enter", "queue"],
-        ["esc", "stop"],
-      ],
+  });
+
+  test("the hints say what Enter does by the setting", () => {
+    assert.deepEqual(busyKeys(false, false, "queue")[0], [
+      ["enter", "queue for after"],
+      ["enter enter", "stop & send"],
+      ["ctrl+enter", "send to the task"],
+      ["esc", "stop"],
     ]);
+    const does = (enter) =>
+      shortcuts(false, enter)
+        .slice(0, 2)
+        .map(([, v]) => v);
+    assert.deepEqual(does("steer"), ["send · into the task if busy", "queue if busy"]);
+    assert.deepEqual(does("queue"), ["send · queue if busy", "into the task if busy"]);
   });
 });
