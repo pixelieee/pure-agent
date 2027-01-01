@@ -133,6 +133,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- pure appends new events to saved sessions and locks each session while saving or renaming it.
+- Resume waits for active writers and keeps the current conversation open if a required save fails.
 - On Windows a hook's command that is a string runs in bash, as the commands of the `shell` tool do, and in PowerShell where
   there is no bash. A hook written for PowerShell needs `"shell": "powershell"`. In bash a path with backslashes needs quotes
   (`node "C:\hooks\guard.js"`) or `/`, `$env:NAME` is `$NAME`, `cmd /c` is `cmd //c`, and there is no `$input`; a hook that has
@@ -343,8 +345,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
   keyboard has rested for half a second.
 - A conversation is saved at each step of a task, not only when the task ends: if pure is killed or its terminal is
   closed, `pure -c` goes on from the last complete step. Before, the whole task was lost.
-- A save that is cut short no longer damages the conversation: the log is written to a file beside it, which then takes
-  its place. A log whose end is missing can be continued; it could not be read, or was sent with a call left open.
+- If an append fails, pure tries to roll back the partial write. After an interruption, pure reports and skips
+  a cut final line on resume and repairs the log on the next save.
 - Quitting in the middle of a task saves the conversation; what the task had done was lost.
 - The plain prompt's slash menu shows every command again; it had cut `/exit` off.
 - `save_settings` over `--rpc` takes a `shell` only when it is there: a name on PATH, or a path, on Windows also without `.exe`.

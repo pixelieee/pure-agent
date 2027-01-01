@@ -350,8 +350,7 @@ export class AgentSession {
    */
   rename(title: string): boolean {
     if (this.file) return false;
-    if (this.id && this.store.rename(this.id, title)) return true;
-    this.pendingName = title;
+    this.pendingName = this.id && this.store.rename(this.id, title) ? null : title;
     return true;
   }
 
@@ -427,17 +426,23 @@ export class AgentSession {
     if (this.id) this.newSession();
   }
 
-  /** End and save this conversation, then continue a saved one. Throws, with nothing changed, when its log cannot be read. */
+  /** End and save this conversation, then continue a saved one. A failed switch keeps the conversation open. */
   async resume(meta: SessionMeta): Promise<void> {
     const load = () => this.store.load(meta.id, () => this.notify(cutNotice(`session ${meta.id}`)));
-    // The open session is loaded after the save: loading marks what another pure wrote as seen, and the save would drop it.
     const again = meta.id === this.id;
     const other = again ? this.store.check(meta.id) : load();
     const turns = this.agent.log.slice();
     await this.close("resume");
     // When another pure went on from all of this, a hook's event is no reason for a copy.
-    if (!again || !this.store.wentOn(meta.id, turns)) this.save();
-    const log = other ?? load();
+    let log: LogEvent[];
+    try {
+      const continued = again ? this.store.loadContinuation(meta.id, turns, () => this.notify(cutNotice(`session ${meta.id}`))) : undefined;
+      if (!continued && (this.file || this.id) && this.agent.log.length && !this.save()) throw new Error("cannot save the current session");
+      log = continued ?? other ?? load();
+    } catch (err) {
+      if (this.swarmMode?.off()) this.agent = this.agent.continueWith({ tools: this.base.tools ?? coreTools, background: undefined });
+      throw err;
+    }
     this.agent = this.agent.fork({ ...this.withoutSwarm(), log: (this.pendingReplay = log) });
     [this.id, this.created] = [meta.id, meta.created];
     this.pendingName = null; // it was for the conversation before

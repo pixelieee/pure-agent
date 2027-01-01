@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { Agent, fromJSONL } from "@pure-agent/core";
+import { Agent, fromJSONL, toJSONL } from "@pure-agent/core";
 import { stubServer } from "../../../test/helpers.mjs";
 import { runCommand } from "../dist/commands/index.js";
 import { applyProviderSetup, useProvider } from "../dist/session/setup-provider.js";
@@ -12,6 +12,7 @@ import { runJson } from "../dist/modes/json.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { cacheKey } from "../dist/session/model-cache.js";
 import { SessionStore } from "../dist/session/store.js";
+import { Swarm } from "../dist/session/swarm.js";
 import { swarmTools } from "../dist/session/swarm-tools.js";
 
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-session-")));
@@ -659,6 +660,52 @@ describe("AgentSession", () => {
     assert.equal(session.replay(), undefined);
   });
 
+  test("resume keeps unsaved turns through a busy save, a busy read and a writer rollback (#400)", async (t) => {
+    const swarm = (dir, past) => ({ swarm: new Swarm({ dir, past }), tools: [] });
+    const { session } = make({ swarm, resume: { id: "a", log: [{ type: "user", content: "first" }] } });
+    const { id, agent, store } = session;
+    store.save("other", agent.log, "m", 1);
+    assert.ok(session.save());
+    const [file, lock] = [store.file(id), path.join(store.dir, "a.lock.1")];
+    const size = fs.statSync(file).size;
+    await agent.run("unsaved");
+    const local = toJSONL(agent.log);
+    fs.writeFileSync(lock, "writer");
+    session.notify = (note) => assert.match(note, /session a is busy/);
+    const clock = t.mock.method(performance, "now", () => performance.now.mock.callCount() * 6000);
+    await assert.rejects(session.resume(store.meta("other")), /cannot save the current session/);
+    assert.equal(session.agent, agent);
+    fs.unlinkSync(lock);
+    t.mock.method(store, "check").mock.mockImplementationOnce((id) => {
+      SessionStore.prototype.check.call(store, id);
+      fs.writeFileSync(lock, "writer");
+      fs.appendFileSync(file, toJSONL([...agent.log.slice(1), { type: "user", content: "uncommitted" }]));
+    });
+    session.startSwarm();
+    await assert.rejects(session.resume(store.meta(id)), { code: "EBUSY" });
+    assert.deepEqual([session.id, toJSONL(session.agent.log), session.swarm], [id, local, undefined]);
+    assert.equal(session.startSwarm().closed, false);
+    clock.mock.restore();
+    t.mock.method(Atomics, "wait", () => (fs.truncateSync(file, size), fs.unlinkSync(lock)), { times: 1 });
+    await session.resume(store.meta(id));
+    assert.deepEqual([session.id, toJSONL(session.agent.log), toJSONL(store.load(id))], [id, local, local]);
+  });
+
+  test("resume keeps the validated continuation even if another writer shortens it (#400)", async (t) => {
+    const log = ["base", "mine", "other"].map((content) => ({ type: "user", content }));
+    const { session } = make({ resume: { id: "a", log: log.slice(0, 2) } });
+    const { store, id } = session;
+    const writer = new SessionStore(store.home, store.cwd);
+    assert.ok(writer.save(id, log, "m", 1));
+    t.mock.method(store, "loadContinuation", (...args) => {
+      const saved = SessionStore.prototype.loadContinuation.call(store, ...args);
+      assert.ok(writer.save(id, log.slice(0, 1), "m", 1));
+      return saved;
+    });
+    await session.resume(store.meta(id));
+    assert.deepEqual([session.agent.log, writer.load(id)], [log, log.slice(0, 1)]);
+  });
+
   test("resuming the session that is open keeps what another pure saved to it (#257)", async () => {
     const [home, dir] = [tmp(), tmp()];
     const text = (id) => fs.readFileSync(new SessionStore(home, dir).file(id), "utf8");
@@ -838,19 +885,26 @@ describe("AgentSession", () => {
     assert.equal(JSON.parse(write.mock.calls.at(-1).arguments[0]).event.sessionId, original);
   });
 
-  test("a failed rename does not undo a successful save", async () => {
+  test("a failed rename keeps the save and a later rename supersedes the pending name (#400)", async (t) => {
     const { session } = make();
     session.newSession();
-    session.rename("named before saving");
+    const { store, id } = session;
+    assert.ok(session.rename("earlier"));
     await session.agent.run("hi");
-    const notes = [];
-    session.notify = (text) => notes.push(text);
-    session.store.rename = () => {
-      throw new Error("rename failed");
+    const denied = () => {
+      throw Object.assign(Error("rename failed"), { code: "EPERM" });
     };
+    const notes = t.mock.method(session, "notify", () => {}).mock;
+    t.mock.method(store, "rename", denied, { times: 1 });
     assert.equal(session.save(), true);
-    assert.equal(session.store.load(session.id).at(-1).type, "done");
-    assert.match(notes[0], /rename failed/);
+    assert.equal(store.load(id).at(-1).type, "done");
+    assert.match(notes.calls[0].arguments[0], /rename failed/);
+    t.mock.method(fs, "readFileSync", denied, { times: 1 });
+    assert.throws(() => session.rename("earlier"), { code: "EPERM" });
+    assert.equal(session.title, "earlier");
+    assert.ok(session.rename("latest"));
+    assert.deepEqual([session.title, store.meta(id).title], ["latest", "latest"]);
+    assert.deepEqual([session.save(), store.meta(id).title], [true, "latest"]);
   });
 
   test("a task is saved at its prompt and after each step, and while a call runs up to the step before", async () => {
