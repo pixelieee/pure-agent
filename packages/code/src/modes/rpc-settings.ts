@@ -4,7 +4,7 @@
 import path from "node:path";
 import { isProvider, resolveModel, type Env } from "@pure-agent/ai";
 import { findProgram, findShell } from "@pure-agent/core";
-import { loadCredentials, resolveLegacyCredentials } from "../config/credentials.js";
+import { loadCredentials } from "../config/credentials.js";
 import { pureHome } from "../config/paths.js";
 import { defaultModel, startProvider, unusable } from "../config/providers.js";
 import {
@@ -95,7 +95,6 @@ function settingsOf(ctx: ModeContext) {
   const { user, project } = readConfigs(home, cwd, (msg) => problems.push(msg));
   const config = mergeConfigs({ user, project });
   const env = nextEnv(ctx, home, user);
-  config.providers = resolveLegacyCredentials(home, env, user.providers, ctx.shell);
   const credentials = anthropicAt(ctx, env);
   // What the next start would stop at.
   for (const check of [() => startEffort(undefined, env, config), () => startGuard(config), () => startModel({}, env, config, credentials)])
@@ -217,17 +216,14 @@ function checkModel(ctx: ModeContext, user: PureConfig, changes: PureConfig): vo
   if (provider && !model && !defaultModel(provider, providers)) throw new Error(`${provider} has no default model: "model" needs an id`);
   const home = pureHome();
   const env = nextEnv(ctx, home, user);
-  const resolved = resolveLegacyCredentials(home, env, next.providers, ctx.shell);
-  const userResolved = resolved ? { ...user, providers: resolved } : user;
-  const nextResolved = resolved ? { ...next, providers: resolved } : next;
   const at = (config: PureConfig, vars: Env) => problemOf(() => startModel({}, vars, config, anthropicAt(ctx, vars)));
   const { project } = readConfigs(home, ctx.session.agent.executor.cwd);
   // By itself, as another shell or directory has it; and here, unless it did not start here before either.
   const problem =
-    at(nextResolved, { ...env, PURE_PROVIDER: undefined, PURE_MODEL: undefined }) ??
-    (at(mergeConfigs({ user: userResolved, project }), env) ? undefined : at(mergeConfigs({ user: nextResolved, project }), env));
+    at(next, { ...env, PURE_PROVIDER: undefined, PURE_MODEL: undefined }) ??
+    (at(mergeConfigs({ user, project }), env) ? undefined : at(mergeConfigs({ user: next, project }), env));
   // Anthropic is told of its key only once it is used, and `openai-compatible` has no setup.
-  const noKey = provider && unusable(provider, { env, providers: resolved })?.lacks === "key";
+  const noKey = provider && unusable(provider, { env, providers })?.lacks === "key";
   if (problem) throw new Error(`pure would not start with these: ${problem}${noKey ? "; save its key first, with setup" : ""}`);
 }
 

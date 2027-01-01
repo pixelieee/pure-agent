@@ -133,6 +133,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- When a custom provider's `keyEnv` is missing from the environment but present in `credentials.json` under a name that does
+  not end in `_API_KEY`, the missing-key error says so and points to `/provider` so re-entering the key moves it to a `*_API_KEY` name.
 - In the TUI, Enter while a task runs sends the message to the task, which gets it at its next step; Ctrl+Enter queues it for
   after the task. `"enterWhileRunning": "queue"` in your settings gives the keys their former meaning.
 - `UserPromptSubmit` hooks also run for a message sent into a running task. A refused one does not reach the task, which goes on.

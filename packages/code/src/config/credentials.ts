@@ -2,7 +2,6 @@
 // always wins over a saved key.
 import fs from "node:fs";
 import path from "node:path";
-import type { CustomProviders } from "@pure-agent/ai";
 import { changeFile } from "../common/change-file.js";
 import { readText } from "../common/read-text.js";
 import { sweepTemporary } from "../common/replace-file.js";
@@ -26,64 +25,6 @@ export const credentialsFile = (home: string) => path.join(home, "credentials.js
 
 /** What the credentials file may set: the providers' keys, and *_API_KEY and *_BASE_URL variables (/provider). */
 export const SAVED = /^[A-Z][A-Z0-9_]*_(API_KEY|BASE_URL)$/;
-
-/** A saved key variable name (`*_API_KEY`), excluding `*_BASE_URL` endpoints. */
-export const SAVED_KEY = /^[A-Z][A-Z0-9_]*_API_KEY$/;
-
-/** Case-insensitive endpoint variable suffix excluded from legacy key aliasing. */
-const ENDPOINT_VAR = /_BASE_URL$/i;
-
-/** Prefix for in-memory aliases of legacy non-*_API_KEY credentials (never written to config.json). */
-const LEGACY_PREFIX = "PURE_LEGACY_";
-
-/** Provenance of runtime aliases created by resolveLegacyCredentials(), keyed by the env object: alias -> source keyEnv. */
-const LEGACY_SOURCES = new WeakMap<Vars, Map<string, string>>();
-
-/** Original `keyEnv` name behind a runtime alias created in `env`, or undefined if `name` is not one. */
-export function legacyAliasSource(env: Vars, name: string | undefined): string | undefined {
-  return name ? LEGACY_SOURCES.get(env)?.get(name) : undefined;
-}
-
-/** Forget a runtime alias's provenance in `env` once no provider uses it. */
-export function forgetLegacyAlias(env: Vars, name: string): void {
-  LEGACY_SOURCES.get(env)?.delete(name);
-}
-
-/** Env var carrying non-secret legacy alias -> source keyEnv variable-name mapping to swarm workers. */
-const WORKER_LEGACY_KEYS = "PURE_WORKER_LEGACY_KEYS";
-
-const ENV_NAME = /^[A-Za-z_]\w*$/;
-
-/** Non-secret env entry carrying legacy alias provenance (variable names only) to a swarm worker; empty when none. */
-export function workerLegacyEnv(env: Vars): Record<string, string> {
-  const sources = LEGACY_SOURCES.get(env);
-  if (!sources?.size) return {};
-  const pairs = [...sources].filter(([alias]) => Boolean(env[alias]));
-  return pairs.length ? { [WORKER_LEGACY_KEYS]: JSON.stringify(Object.fromEntries(pairs)) } : {};
-}
-
-/**
- * Consume the worker legacy-alias metadata env var from `env` (deleting it) and, when `restore` is true, record
- * validated alias -> source mappings (variable names only, never secret values) for aliases present in `env`.
- */
-export function takeWorkerLegacyAliases(env: Vars, restore: boolean): void {
-  const json = env[WORKER_LEGACY_KEYS];
-  delete env[WORKER_LEGACY_KEYS];
-  if (!restore || !json) return;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(json);
-  } catch {
-    return;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-  let sources = LEGACY_SOURCES.get(env);
-  for (const [alias, source] of Object.entries(parsed)) {
-    if (!SAVED_KEY.test(alias) || typeof source !== "string" || !ENV_NAME.test(source) || !env[alias]) continue;
-    if (!sources) LEGACY_SOURCES.set(env, (sources = new Map()));
-    sources.set(alias, source);
-  }
-}
 
 /** Whether two names are one environment variable: on Windows case does not matter. */
 export const sameVariable = (a: string, b: string): boolean => (process.platform === "win32" ? a.toUpperCase() === b.toUpperCase() : a === b);
@@ -122,6 +63,17 @@ function parse(file: string, text: string | undefined): Record<string, unknown> 
 export function readCredentials(home: string): Record<string, unknown> {
   const file = credentialsFile(home);
   return parse(file, textOf(file));
+}
+
+/** Non-`SAVED` variable names with a non-empty string in `credentials.json`, which `loadCredentials()` does not read. */
+export function unreadSavedKeys(home: string): string[] {
+  try {
+    return Object.entries(readCredentials(home))
+      .filter(([name, v]) => !SAVED.test(name) && typeof v === "string" && v.trim() !== "")
+      .map(([name]) => name);
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -211,75 +163,6 @@ export function loadCredentials(home: string, env: Vars, warn: (msg: string) => 
     if (!env[url] || !(env[key] || env[key.replace(/API_KEY$/, "AUTH_TOKEN")])) warn(why); // else the environment replaces both, as it should
   }
   for (const [name, v] of Object.entries(saved)) if (SAVED.test(name) && !apart.has(name) && typeof v === "string" && v && !env[name]) env[name] = v;
-}
-
-/** Whether `vars` holds a non-empty value for `name` (case-insensitive on Windows). */
-function hasEnvValue(vars: Vars | undefined, name: string): boolean {
-  if (!vars) return false;
-  if (vars[name]) return true;
-  if (process.platform === "win32") return Object.entries(vars).some(([k, v]) => !!v && k.toUpperCase() === name.toUpperCase());
-  return false;
-}
-
-/**
- * Resolve user-declared custom providers whose `keyEnv` is a legacy non-`SAVED` identifier (such as `RELAY_KEY` from
- * v0.1.0) against `~/.pure/credentials.json` into collision-free `*_API_KEY` aliases in `env` and in a cloned
- * `providers` map. Respects shell precedence, `*_BASE_URL` exclusion, whitespace checks, and case-insensitive
- * ambiguity; never writes files or imports undeclared names.
- */
-export function resolveLegacyCredentials(home: string, env: Vars, providers: CustomProviders | undefined, shell?: Vars): CustomProviders | undefined {
-  if (!providers) return providers;
-  const entries = Object.entries(providers);
-  const candidates = entries.filter(
-    ([, spec]) =>
-      spec.keyEnv &&
-      !SAVED.test(spec.keyEnv) &&
-      !ENDPOINT_VAR.test(spec.keyEnv) &&
-      !hasEnvValue(env, spec.keyEnv) &&
-      !hasEnvValue(shell, spec.keyEnv),
-  );
-  if (!candidates.length) return providers;
-  let saved: Record<string, unknown>;
-  try {
-    saved = readCredentials(home);
-  } catch {
-    return providers;
-  }
-  const taken = new Set<string>([
-    ...BUILTIN_VARS.map((k) => k.toUpperCase()),
-    ...Object.keys(env).map((k) => k.toUpperCase()),
-    ...Object.keys(shell ?? {}).map((k) => k.toUpperCase()),
-    ...Object.keys(saved).map((k) => k.toUpperCase()),
-    ...entries.flatMap(([, spec]) => (spec.keyEnv ? [spec.keyEnv.toUpperCase()] : [])),
-  ]);
-  for (const source of [saved, env, shell ?? {}])
-    for (const [k, v] of Object.entries(source)) if (v && ENDPOINT_VAR.test(k)) taken.add(k.replace(ENDPOINT_VAR, "_API_KEY").toUpperCase());
-
-  const aliases = new Map<string, string>();
-  let out: CustomProviders | undefined;
-  for (const [name, spec] of candidates) {
-    const raw = spec.keyEnv!;
-    const matches = Object.keys(saved).filter((k) => k.toUpperCase() === raw.toUpperCase());
-    if (matches.length !== 1 || matches[0] !== raw) continue;
-    const value = saved[raw];
-    if (typeof value !== "string" || !value.trim()) continue;
-    let alias = aliases.get(raw);
-    if (!alias) {
-      const stem = raw.toUpperCase().replace(/[^A-Z0-9]/g, "_");
-      const base = `${LEGACY_PREFIX}${stem}`;
-      alias = `${base}_API_KEY`;
-      for (let n = 2; taken.has(alias); n++) alias = `${base}_${n}_API_KEY`;
-      taken.add(alias);
-      aliases.set(raw, alias);
-      env[alias] = value;
-      let sources = LEGACY_SOURCES.get(env);
-      if (!sources) LEGACY_SOURCES.set(env, (sources = new Map()));
-      sources.set(alias, raw);
-    }
-    out ??= { ...providers };
-    out[name] = { ...spec, keyEnv: alias };
-  }
-  return out ?? providers;
 }
 
 /** What the file holds, for a change of it. Throws as saveCredentials() does. */

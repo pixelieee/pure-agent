@@ -224,6 +224,53 @@ describe("custom providers", () => {
     assert.equal(start({}, { PURE_MODEL: "m2" }, "local/m").setting, "model");
   });
 
+  test("explains when a custom provider's non-*_API_KEY keyEnv is in credentials.json (#397)", () => {
+    const [home, cwd] = [tmp(), tmp()];
+    fs.writeFileSync(
+      userConfigFile(home),
+      JSON.stringify({
+        provider: "relay",
+        providers: { relay: { api: "chat", baseURL: "https://relay.example.com/v1", keyEnv: "RELAY_KEY", model: "m" } },
+      }),
+    );
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ RELAY_KEY: "sk-hidden-value" }));
+    const config = loadConfig(home, cwd);
+    assert.throws(
+      () => startProvider({}, {}, config, false),
+      (err) =>
+        err instanceof Error &&
+        err.message.includes("RELAY_KEY is not set") &&
+        err.message.includes("credentials.json") &&
+        err.message.includes("_API_KEY") &&
+        err.message.includes("/provider") &&
+        !err.message.includes("sk-hidden-value"),
+    );
+    // Without the entry in credentials.json, the message stays the plain "is not set".
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ OTHER_KEY: "sk-other" }));
+    assert.throws(() => startProvider({}, {}, loadConfig(home, cwd), false), {
+      message: 'the saved provider "relay" can\'t be used: RELAY_KEY is not set',
+    });
+    // Standard *_API_KEY and *_BASE_URL keyEnv names stay plain "is not set", even with unrelated non-SAVED providers.
+    fs.writeFileSync(
+      userConfigFile(home),
+      JSON.stringify({
+        provider: "api",
+        providers: {
+          api: { api: "chat", baseURL: "https://api.example.com/v1", keyEnv: "RELAY_API_KEY", model: "m" },
+          base: { api: "chat", baseURL: "https://base.example.com/v1", keyEnv: "RELAY_BASE_URL", model: "m" },
+          other: { api: "chat", baseURL: "https://other.example.com/v1", keyEnv: "OTHER_KEY", model: "m" },
+        },
+      }),
+    );
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ relay_api_key: "sk-lc", RELAY_BASE_URL: "sk-url" }));
+    assert.throws(() => startProvider({}, {}, loadConfig(home, cwd), false), {
+      message: 'the saved provider "api" can\'t be used: RELAY_API_KEY is not set',
+    });
+    assert.throws(() => startProvider({ provider: "base" }, {}, loadConfig(home, cwd), false), {
+      message: "--provider base can't be used: RELAY_BASE_URL is not set",
+    });
+  });
+
   test("settings of the user's that can't be read name no provider, and nothing is used in its place", async () => {
     const [home, cwd] = [tmp(), tmp()];
     const file = userConfigFile(home);
@@ -636,34 +683,18 @@ describe("custom providers", () => {
 });
 
 describe("cli with other providers", () => {
-  test("a saved legacy keyEnv starts via a scrubbed alias while undeclared non-*_API_KEY entries stay unloaded (#228)", async () => {
+  test("a saved key whose name the shell filter does not hide is not loaded at start (#228)", async () => {
     const stub = await stubServer(() => ({ status: 401, body: {} }));
     const home = tmp();
     const relay = { api: "chat", baseURL: stub.url, model: "m" };
-    const providers = { hidden: { ...relay, keyEnv: "RELAY_API_KEY" }, legacy: { ...relay, keyEnv: "RELAY_KEY" } };
+    const providers = { hidden: { ...relay, keyEnv: "RELAY_API_KEY" }, seen: { ...relay, keyEnv: "RELAY_KEY" } };
     fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ providers }));
-    fs.writeFileSync(
-      path.join(home, "credentials.json"),
-      JSON.stringify({ RELAY_API_KEY: "hidden-test", RELAY_KEY: "legacy-test", UNDECLARED_KEY: "ignored-test" }),
-    );
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ RELAY_API_KEY: "hidden-test", RELAY_KEY: "seen-test" }));
     try {
-      const start = (name) => run(["-j", "-C", tmp(), "-P", name, "hi"], { PURE_HOME: home, RELAY_KEY: "", UNDECLARED_KEY: "" });
-      const [legacy] = await Promise.all([start("legacy"), start("hidden")]);
-      assert.doesNotMatch(legacy.err, /RELAY_KEY is not set/);
-      assert.match(legacy.out, /check RELAY_KEY/);
-      assert.deepEqual([...new Set(stub.requests.map((r) => r.headers.authorization))].sort(), ["Bearer hidden-test", "Bearer legacy-test"]);
-
-      // A swarm worker inheriting a resolved legacy alias also reports the original source keyEnv on 401.
-      const workerProviders = { legacy: { ...relay, keyEnv: "PURE_LEGACY_RELAY_KEY_API_KEY" } };
-      const worker = await run(["--worker", "-j", "-C", tmp(), "-P", "legacy", "hi"], {
-        PURE_HOME: home,
-        RELAY_KEY: "",
-        PURE_LEGACY_RELAY_KEY_API_KEY: "legacy-test",
-        PURE_WORKER_PROVIDERS: JSON.stringify(workerProviders),
-        PURE_WORKER_LEGACY_KEYS: JSON.stringify({ PURE_LEGACY_RELAY_KEY_API_KEY: "RELAY_KEY" }),
-      });
-      assert.match(worker.out, /check RELAY_KEY/);
-      assert.doesNotMatch(worker.out, /PURE_LEGACY_RELAY_KEY_API_KEY|legacy-test/);
+      const start = (name) => run(["-j", "-C", tmp(), "-P", name, "hi"], { PURE_HOME: home, RELAY_KEY: "" });
+      const [seen] = await Promise.all([start("seen"), start("hidden")]);
+      assert.match(seen.err, /--provider seen can't be used: RELAY_KEY is not set/);
+      assert.deepEqual([...new Set(stub.requests.map((r) => r.headers.authorization))], ["Bearer hidden-test"]);
     } finally {
       await stub.close();
     }

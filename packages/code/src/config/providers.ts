@@ -12,6 +12,7 @@ import {
   type ModelInfo,
   type ProviderName,
 } from "@pure-agent/ai";
+import { SAVED, sameVariable } from "./credentials.js";
 import { isAnthropic } from "./endpoint.js";
 import type { ConfigNotes, PureConfig } from "./settings.js";
 
@@ -122,7 +123,14 @@ export function unusable(
   if (name === "anthropic") return anthropic === false ? { lacks: "key", why: "there are no credentials for it" } : undefined;
   // Its key is optional: a server of one's own may take none.
   if (name === "openai-compatible") return env.OPENAI_BASE_URL ? undefined : { lacks: "address", why: "OPENAI_BASE_URL is not set" };
-  return hasKey(name, env, providers) ? undefined : { lacks: "key", why: `${providers?.[name]?.keyEnv ?? "OPENAI_API_KEY"} is not set` };
+  const keyEnv = providers?.[name]?.keyEnv;
+  if (hasKey(name, env, providers)) return undefined;
+  if (keyEnv && !SAVED.test(keyEnv) && notes?.unreadKeys?.some((k) => sameVariable(k, keyEnv)))
+    return {
+      lacks: "key",
+      why: `${keyEnv} is not set (it is in credentials.json, but only names ending in _API_KEY are read at start; type the key again in /provider)`,
+    };
+  return { lacks: "key", why: `${keyEnv ?? "OPENAI_API_KEY"} is not set` };
 }
 
 /** The provider that a model's prefix names, also one of the user's own that can't be used. */

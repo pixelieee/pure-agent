@@ -3,16 +3,7 @@
 import { isBuiltin } from "@pure-agent/ai";
 import { jsonToChange } from "../common/change-file.js";
 import { mayBeKeyEnvOf, type ProviderContext } from "./configure-provider.js";
-import {
-  BUILTIN_VARS,
-  credentialsToChange,
-  forgetLegacyAlias,
-  KEY_VARS,
-  sameVariable,
-  saveCredentials,
-  urlOf,
-  type SetupProvider,
-} from "./credentials.js";
+import { BUILTIN_VARS, credentialsToChange, KEY_VARS, sameVariable, saveCredentials, urlOf, type SetupProvider } from "./credentials.js";
 import { isObject, saveUserConfig, userConfigFile, type PureConfig } from "./settings.js";
 
 /**
@@ -97,10 +88,7 @@ export function removeProvider(name: string, { home, shell, env, providers, type
     if (given) {
       env[variable] = given;
       kept.push({ name: variable, reason: "environment" });
-    } else {
-      delete env[variable];
-      forgetLegacyAlias(env, variable);
-    }
+    } else delete env[variable];
   }
   return kept;
 }

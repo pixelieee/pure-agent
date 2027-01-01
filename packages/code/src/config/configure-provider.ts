@@ -5,12 +5,10 @@ import {
   BUILTIN_VARS,
   credentialsFile,
   credentialsToChange,
-  forgetLegacyAlias,
   KEY_VARS,
-  legacyAliasSource,
   loadCredentials,
   readCredentials,
-  SAVED_KEY,
+  SAVED,
   sameVariable,
   saveCredentials,
   type SetupProvider,
@@ -169,8 +167,6 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
   let own: string[] = [];
   /** The variables of another provider's key. */
   let used: string[] = [];
-  let legacySource: string | undefined;
-  let shared = false;
   // Read for a session-only edit too: a key typed now must not land in a variable that a saved provider uses.
   const savedProviders = !r.builtin ? readConfig(userConfigFile(home)).providers : undefined;
   if (r.builtin) {
@@ -188,14 +184,13 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
       .filter((k): k is string => !!k);
     // A saved provider may deliberately share a variable. Replacing its key must leave the other users alone.
     const current = was?.keyEnv?.toUpperCase();
-    shared = !!current && (BUILTIN_VARS.includes(current) || used.some((k) => k.toUpperCase() === current));
-    legacySource = legacyAliasSource(env, was?.keyEnv);
+    const shared = current && (BUILTIN_VARS.includes(current) || used.some((k) => k.toUpperCase() === current));
     const savedCredentials = r.key ? readSavedCredentials(home, r.save) : {};
     const pairedUrl = current?.endsWith("_API_KEY") ? current.replace(/_API_KEY$/, "_BASE_URL") : undefined;
     const paired = pairedUrl ? [savedCredentials, env, shell].some((source) => hasEnvVar(source, pairedUrl)) : false;
-    // Nor can a typed key stay in a variable that the credentials file can't set as a key (RELAY_KEY, *_BASE_URL),
-    // a temporary legacy alias, or one that the shell sets or pairs with a *_BASE_URL.
-    const move = !was?.keyEnv || !!legacySource || shared || !SAVED_KEY.test(was.keyEnv) || hasEnvVar(shell, was.keyEnv) || paired;
+    // Nor can a typed key stay in a variable that the credentials file can't set (RELAY_KEY), or that the shell sets
+    // or pairs with a *_BASE_URL: the next start would use the shell's or pair the new key with another endpoint.
+    const move = !was?.keyEnv || shared || !SAVED.test(was.keyEnv) || hasEnvVar(shell, was.keyEnv) || paired;
     let keyEnv = was?.keyEnv;
     if (r.key && move) {
       const avoid = [
@@ -220,18 +215,16 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
   // An address, a key or a format given in this process is ours to save. Else only the model is: another pure may have
   // changed the rest since this one started, and its key must not go to the address from before.
   const mark = `providers.${r.name}`;
-  const edited = Boolean(r.api || r.baseURL || r.key);
+  if (r.api || r.baseURL || r.key) typed.add(mark);
   const theirs = savedProviders?.[r.name];
-  const onlyModel = !!spec && !!theirs && !edited && !typed.has(mark);
+  const onlyModel = !!spec && !!theirs && !typed.has(mark);
   const withModel = <T extends object>(entry: T) => ({ ...entry, ...(spec?.model ? { model: spec.model } : {}) });
-  // Keep the resolved alias's source keyEnv on non-key saves; never serialize a runtime alias to config.json.
-  const diskSpec = spec && legacySource && !r.key ? { ...spec, keyEnv: legacySource } : spec;
-  const toSave = onlyModel ? withModel(theirs) : diskSpec;
+  const toSave = onlyModel ? withModel(theirs) : spec;
   if (r.save) for (const name of own) if (typed.has(name) && env[name]) vars[name] ??= env[name];
   const changed = Object.keys(vars);
   // A new key in another variable replaces the saved one all the same. Without a new key, that one is still needed.
   const now = toSave?.keyEnv;
-  const old = r.save && now && vars[now] ? replaced(home, r.name, now, [was?.keyEnv, legacySource, theirs?.keyEnv], used) : [];
+  const old = r.save && now && vars[now] ? replaced(home, r.name, now, [was?.keyEnv, theirs?.keyEnv], used) : [];
   const gone = Object.fromEntries(old.map((variable) => [variable, undefined]));
   const kept: Env | undefined = !r.save ? {} : r.builtin ? (changed.length ? pair("openai", vars, { home, env }) : {}) : { ...vars, ...gone };
   // Saved first: when that fails, nothing has changed.
@@ -245,10 +238,6 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
         saveUserConfig(home, ({ providers: saved }) => {
           const all = isObject(saved) ? (saved as CustomProviders) : {};
           const entry = all[r.name];
-          if (legacySource && !r.key && (!isObject(entry) || entry.keyEnv !== legacySource))
-            throw new Error(
-              `${r.name} was changed or removed in ${tilde(userConfigFile(home))} since this session started; re-enter its settings and key to save`,
-            );
           return { providers: { ...all, [r.name]: onlyModel && isObject(entry) ? withModel(entry) : toSave } };
         });
     } catch (err) {
@@ -257,13 +246,8 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
       throw err;
     }
   }
-  if (edited) typed.add(mark);
   if (spec) providers[r.name] = spec;
   Object.assign(env, vars);
-  if (legacySource && was?.keyEnv && spec?.keyEnv && !sameVariable(was.keyEnv, spec.keyEnv) && !shared) {
-    delete env[was.keyEnv];
-    forgetLegacyAlias(env, was.keyEnv);
-  }
   for (const name of changed) typed.add(name);
   for (const name of old) {
     typed.delete(name);
