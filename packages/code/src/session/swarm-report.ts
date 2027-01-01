@@ -178,7 +178,7 @@ export function partOf({ name, task, ended, next, read }: AskedTask, from: numbe
 
 /**
  * The notice for the lead on the worker's task number `task`. `head` says how it ended; `told` is what the user wrote to the worker, but not what it
- * goes on with; `goOn`: the messages it left unread are its next task, else nobody reads them.
+ * left unread; `goOn`: the messages it left unread are its next task, else the user gets theirs back (swarm-unread.ts).
  */
 export function workerReport(
   name: string,
@@ -191,14 +191,12 @@ export function workerReport(
 ): string {
   const files = end.stop === "end_turn" && changed.none ? "" : ` ${changed}`; // one that finished may only have looked
   const rest = goOn ? ` It has not read ${lastOf(end.unread)} yet and goes on with that now: another report follows.` : "";
-  const missed = end.unread.length && !goOn ? ` It did not read ${lastOf(end.unread)}.` : "";
+  const missed = !goOn && end.unread.some((m) => !m.byUser) ? " It did not read your last message." : "";
   const user = told.length ? `\nWhile it worked, the user told it (for the task as a whole, this counts as said to you):\n${fromUser(told)}` : "";
   const said = end.text ? `${user ? "\n" : " "}${messageForLead(name, end.text, task)}` : "";
   return head + files + rest + missed + refusedOf(end.refused) + user + said;
 }
 
-/** The notice for the lead when a worker can't go on with the messages it left unread; `told` are the user's among them. */
-export function cantGoOn(name: string, unread: readonly WorkerMessage[], told: readonly string[], why: string): string {
-  const user = told.length ? `\nThe user had told it (for the task as a whole, this counts as said to you):\n${fromUser(told)}` : "";
-  return `Worker ${name} could not go on with ${lastOf(unread)}: ${quoted(why)}${user}`;
-}
+/** The notice for the lead when a worker can't go on with the messages it left unread. */
+export const cantGoOn = (name: string, unread: readonly WorkerMessage[], why: string): string =>
+  `Worker ${name} could not go on with ${lastOf(unread)}: ${quoted(why)}`;

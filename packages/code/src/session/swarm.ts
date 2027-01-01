@@ -9,8 +9,9 @@ import { earlierWorkers, lastTaskOf, saidIn } from "./swarm-earlier.js";
 import { label, notCopied, WORKER_NAME, WorkerFiles, type Saved, type WorkerInfo } from "./swarm-files.js";
 import { asksEachTime, SWARM_DEFAULTS, type SwarmGate, type SwarmOptions } from "./swarm-options.js";
 import { brokenBy, MAX_QUEUED, nothingOf, notStarted, type Outcome, type Waiting, type Work, withResults } from "./swarm-queue.js";
-import { allowed, ChangedFiles, cantGoOn, howEnded, partOf, workerReport } from "./swarm-report.js";
+import { ChangedFiles, cantGoOn, howEnded, partOf, workerReport } from "./swarm-report.js";
 import { retellTeam, writeTeam } from "./swarm-team.js";
+import { endEvent, givenBack, leftover } from "./swarm-unread.js";
 import { lastTask, type ReportedTask, Told } from "./swarm-told.js";
 import { Wakeups } from "./swarm-wake.js";
 import { add, cost, infoOf, newWorker, roleOf, type Worker, zero } from "./swarm-worker.js";
@@ -359,9 +360,11 @@ export class Swarm implements Background {
     w.earlier = undefined;
     if (earlier) w.waits = undefined;
     this.reported = false;
-    this.reports.push({ text: notStarted(w.name, why, w.told.splice(0), !!earlier, blocked) });
-    this.o.note?.(`Worker ${w.name} ${earlier ? "did not go on" : "was not started"}: ${why.replace(/\.$/, "")}.`);
-    this.emit(w, { type: "subagent_end", path: `${this.lead?.agent}/${w.name}`, stopReason: "interrupted", usage: zero() });
+    this.reports.push({ text: notStarted(w.name, why, !!earlier, blocked) });
+    // One that never began keeps its task, with what the user added: that is in the report once it has read it.
+    const back = earlier ? w.told.splice(0) : [...w.told];
+    this.o.note?.(`Worker ${w.name} ${earlier ? "did not go on" : "was not started"}: ${why.replace(/\.$/, "")}.${givenBack(back)}`);
+    this.emit(w, endEvent(`${this.lead?.agent}/${w.name}`, { stop: "interrupted", usage: zero() }, back));
   }
 
   /** Something ended: start those whose turn it is now, and give up those that can't begin any more. */
@@ -544,22 +547,14 @@ export class Swarm implements Background {
       }
     w.writes = undefined;
     this.files.save(w);
-    this.emit(w, {
-      type: "subagent_end",
-      path: `${this.lead?.agent}/${w.name}`,
-      stopReason: stopped ? "interrupted" : end.stop,
-      usage: end.usage,
-      ...(end.error ? { error: end.error } : {}),
-    });
+    const may = !w.stopping && !this.lead?.signal.aborted && !this.closed && !this.overBudget;
+    const { goOn, told, later, back } = leftover(end, w.told, may);
+    w.told = later;
+    this.emit(w, endEvent(`${this.lead?.agent}/${w.name}`, stopped ? { ...end, stop: "interrupted" } : end, back));
     const by = !stopped ? undefined : this.overBudget ? "budget" : w.byUser ? "user" : "lead";
     const head = `Worker ${w.name} ${howEnded(end, by)} (${plural(end.turns, "turn")}).`;
-    // A message that came as it was finishing: go on with it from the saved conversation.
-    const goOn = end.unread.length > 0 && end.stop === "end_turn" && !w.stopping && !this.lead?.signal.aborted && !this.closed && !this.overBudget;
-    w.told = allowed(w.told, end);
-    // What the user wrote and it goes on with stays in `told`, for the report of that task.
-    const later = goOn ? end.unread.filter((m) => m.byUser).length : 0;
     this.reports.push({
-      text: workerReport(w.name, w.tasks, head, end, w.changed, w.told.splice(0, w.told.length - later), goOn),
+      text: workerReport(w.name, w.tasks, head, end, w.changed, told, goOn),
       child: {
         path: `${this.lead?.agent}/${w.name}`,
         usage: end.usage,
@@ -570,13 +565,17 @@ export class Swarm implements Background {
       of: lastTask(w),
       held: this.stateOf(w.name) === "done" && this.isAwaited(w),
     });
-    this.o.note?.(head);
+    this.o.note?.(head + givenBack(back));
     if (goOn)
       try {
         this.run(w, end.unread.map((m) => m.text).join("\n\n"));
       } catch (err) {
-        this.reports.push({ text: cantGoOn(w.name, end.unread, w.told.splice(0), (err as Error).message) });
+        const error = (err as Error).message;
+        this.reports.push({ text: cantGoOn(w.name, end.unread, error) });
         w.state = "failed";
+        w.told = [];
+        this.o.note?.(`Worker ${w.name} did not go on: ${error}${givenBack(later)}`);
+        this.emit(w, endEvent(`${this.lead?.agent}/${w.name}`, { stop: "error", usage: zero(), error }, later));
       }
     this.next();
   }

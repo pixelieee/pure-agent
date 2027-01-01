@@ -205,13 +205,17 @@ test("a further task that is stopped before it began is gone, and what the worke
   assert.doesNotMatch(got, /DELETE/);
 });
 
-test("what the user told a worker that will not begin reaches the lead", async (t) => {
-  const { swarm, start, report } = setup(t, { workers: 1 });
+test("what the user told a worker that will not begin goes back to them, not to the lead", async (t) => {
+  const notes = [];
+  const { swarm, start, report } = setup(t, { workers: 1, note: (s) => notes.push(s) });
   start("a");
   start("b");
   swarm.tell("b", "Leave the tests alone.");
   await swarm.stopWorker("b");
-  assert.match(await report(), /Worker b was not started: you stopped it\.[\s\S]*counts as said to you[\s\S]*Leave the tests alone\./);
+  const got = await report();
+  assert.match(got, /Worker b was not started: you stopped it\./);
+  assert.doesNotMatch(got, /Leave the tests alone/);
+  assert.match(notes.at(-1), /It has not read your message: "Leave the tests alone\."$/);
 });
 
 test("one that waits gets all that the worker before it did meanwhile, not only its last answer", async (t) => {
