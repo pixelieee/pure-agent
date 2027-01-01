@@ -29,19 +29,35 @@ export function versionIn(file: string): string | null {
   }
 }
 
+/** Maximum time (ms) to keep retrying when the file changes underneath. */
+const MAX_WAIT_MS = 1_500;
+
+const PAUSE = new Int32Array(new SharedArrayBuffer(4));
+
+function pause(ms: number): void {
+  if (ms > 0) Atomics.wait(PAUSE, 0, 0, ms);
+}
+
 /**
  * Put `change(text)` in place of the file's text, whole or not at all; `text` is undefined when there is no file, and then
- * one private to the user is made. `change` is called again when the file has changed meanwhile. Throws a message for the
- * user when `version` is given and is not that of the text any more, and what `change` throws; nothing is written then.
+ * one private to the user is made. `change` is called again with a short random pause (within a 1.5 s limit) when the file
+ * has changed meanwhile, and throws if it keeps changing. Throws a message for the user when `version` is given and is not
+ * that of the text any more, and what `change` throws; nothing is written then.
  */
 export function changeFile(file: string, change: (text: string | undefined) => string, version?: string | null): void {
-  for (let saved = false; !saved; ) {
+  const deadline = performance.now() + MAX_WAIT_MS;
+  for (let attempt = 1; ; attempt++) {
     const text = textOf(file);
     if (version !== undefined && versionOf(text) !== version)
       throw new Error(`${file} has changed since it was read; nothing was saved: read it again, then try again`);
     const data = Buffer.from(change(text), "utf8");
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    saved = replaceFile(file, data, { mode: 0o600, orInPlace: true, still: () => textOf(file) === text });
+    if (replaceFile(file, data, { mode: 0o600, orInPlace: true, still: () => textOf(file) === text })) return;
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) throw new Error(`${file} kept changing while saving; nothing was saved: try again`);
+    const cap = Math.min(40, 2 << Math.min(attempt, 4));
+    pause(Math.min(remaining, Math.floor(Math.random() * cap) + 1));
+    if (performance.now() >= deadline) throw new Error(`${file} kept changing while saving; nothing was saved: try again`);
   }
 }
 

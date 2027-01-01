@@ -270,7 +270,8 @@ reason).
 MCP results are converted to text and images. Content the model cannot use is named instead:
 `[audio (<type>) not shown]`, `[resource <uri> (<type>) not shown]`, `[<type> content not shown]`,
 `[images after the 4th not shown]`. Text over 20,000 characters is cut and ends with `[output cut: the first
-<n> of <total> characters; all of it is in <file>]`; the file is under `~/.pure/mcp-output/`.
+<n> of <total> characters; all of it is in <file>]`; the file is under `~/.pure/mcp-output/` and is removed after 7 days,
+so a resumed conversation can name a file that is gone.
 
 The built-in tools' own output formats and limits are part of each tool and described in its definition.
 
