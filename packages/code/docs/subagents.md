@@ -101,7 +101,7 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets th
 - **Workers can build on each other.** The lead names in `after` the workers whose work a new one needs. It is accepted at once,
   waits, and starts by itself when all of them have finished. Its task then begins with what each of them said last (of a message over 16,000 characters the start and the end, and about 60,000 characters of all of them)
   and the files they changed, and the lead is not woken for a report that a waiting worker gets. When one of them fails, is stopped or comes to a
-  limit, those that wait for it do not start, and the lead is told. One that goes on after a limit with a message it had not read counts by how that ends. A worker that got more to do while another waits for it hands over
+  limit, those that wait for it do not start, and the lead is told. One that goes on after a limit with a message it had not read counts by how that ends if the message is the lead's; with yours alone its task stays unfinished until the lead writes to it. A worker that got more to do while another waits for it hands over
   all of its tasks since then, the oldest only as far as there is room. A finished worker whose next message still waits for room can be stopped too: that message is dropped, and its earlier work stands.
 - **Workers know their team.** Each is told who else works beside it, on what, and who builds on its work; it is asked to stay with
   its own files and to end with a short message: the result, the files, the checks, what is open.

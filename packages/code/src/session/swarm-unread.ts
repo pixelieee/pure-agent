@@ -32,6 +32,10 @@ export function leftover(
   return end.started ? { goOn, told: read, later: [], back: unread } : { goOn, told: [], later: [], back: [...read, ...unread] };
 }
 
+/** Whether its work is not done at this end. `before`: it was cut short, and has gone on with the user's words only. Then only the lead can say that it is enough. */
+export const cutShort = (end: Pick<WorkerEnd, "stop" | "heardLead">, before = false): boolean =>
+  end.stop !== "end_turn" || (before && !end.heardLead);
+
 /** What the user writes to a worker that waits to start, as it stands at the end of its task. */
 export const userAdds = (message: string): string => `The user adds:\n${message}`;
 

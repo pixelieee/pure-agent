@@ -11,7 +11,7 @@ import { asksEachTime, SWARM_DEFAULTS, type SwarmGate, type SwarmOptions } from 
 import { brokenBy, MAX_QUEUED, nothingOf, notStarted, type Outcome, type Waiting, type Work, withResults } from "./swarm-queue.js";
 import { ChangedFiles, cantGoOn, howEnded, partOf, workerReport } from "./swarm-report.js";
 import { retellTeam, writeTeam } from "./swarm-team.js";
-import { endEvent, givenBack, leftover, userAdds, withoutAdded } from "./swarm-unread.js";
+import { cutShort, endEvent, givenBack, leftover, userAdds, withoutAdded } from "./swarm-unread.js";
 import { lastTask, type ReportedTask, Told } from "./swarm-told.js";
 import { Wakeups } from "./swarm-wake.js";
 import { add, cost, infoOf, newWorker, roleOf, type Worker, zero } from "./swarm-worker.js";
@@ -424,7 +424,7 @@ export class Swarm implements Background {
     const process = startWorker({ ...this.o.launch(role, this.files.file(w.name, "jsonl"), prompt), task, onEvent: (env) => this.event(w, env) });
     w.process = process;
     w.works = works;
-    w.waits = w.earlier = w.fresh = undefined;
+    w.waits = w.earlier = w.fresh = w.unfinished = undefined;
     w.prefix = `${w.name}#${++tasks}#`;
     w.state = "working";
     w.began = Date.now();
@@ -536,7 +536,7 @@ export class Swarm implements Background {
     w.state = stopped ? "stopped" : end.stop === "error" ? "failed" : "done";
     w.ended = Date.now();
     w.said = { task: w.tasks, text: end.text };
-    w.unfinished = w.state === "done" && end.stop !== "end_turn";
+    w.unfinished = w.state === "done" && cutShort(end, w.unfinished);
     this.reported = false;
     if (w.writes)
       try {
@@ -567,7 +567,9 @@ export class Swarm implements Background {
     this.o.note?.(head + givenBack(back));
     if (goOn)
       try {
+        const cut = w.unfinished && end.unread.every((m) => m.byUser);
         this.run(w, end.unread.map((m) => m.text).join("\n\n"));
+        w.unfinished = cut;
       } catch (err) {
         const error = (err as Error).message;
         this.reports.push({ text: cantGoOn(w.name, end.unread, error) });
