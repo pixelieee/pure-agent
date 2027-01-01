@@ -106,7 +106,7 @@ and `eval '...'`, are not checked at the start: use `/` in their paths.
 | Event | When | What the command can do |
 |---|---|---|
 | `SessionStart` | Before the first task of a conversation | Print context for the model |
-| `UserPromptSubmit` | Before your prompt reaches the model | Refuse it (exit 2): the task stops and nothing is sent. Print context |
+| `UserPromptSubmit` | Before your prompt reaches the model, also one you send into a running task. Not for `/btw`, nor for the answer at once of an [`aside`](json-and-rpc.md) | Refuse it (exit 2): the task stops and nothing is sent, or a running task goes on without the message. Print context |
 | `PreToolUse` | Before a tool call is approved and run, for every tool, reading ones too | Refuse it, rewrite its input, ask you first, add context |
 | `PostToolUse` | After a call succeeded | Add context (exit 2 sends stderr to the model) |
 | `PostToolUseFailure` | After a call failed, or was not run: `refused` says why (`invalid` input, `unknown` tool, input `cut` off, refused by a `hook`, `denied`) | The same |
@@ -119,7 +119,7 @@ and `eval '...'`, are not checked at the start: use `/` in their paths.
 ## Input and answers
 
 A command reads one JSON object on stdin: `hook_event_name`, `cwd`, `session_id`, `transcript_path`,
-`agent_id` (`agent`, or a sub-agent's path), and by event `prompt`, `tool_name`, `tool_input`,
+`agent_id` (`agent`, or a sub-agent's path), and by event `prompt` (with `steer`: `true` for a message sent into a running task), `tool_name`, `tool_input`,
 `tool_use_id`, `tool_response` or `error` (and `refused`), `stop_hook_active`, `last_assistant_message`, `source`, `reason`,
 `trigger` and `custom_instructions` (`PreCompact`), `compact_summary` (`PostCompact`).
 `tool_use_id` may stand in a file's name; for a call of a sub-agent it is like `#2#call_1_0`.
@@ -148,6 +148,9 @@ Once you interrupt a task, no hook starts any more, except `SessionEnd` when the
 formatter does not run for a call that was still going when you interrupted. A hook that is already running is stopped,
 with the programs it started. When that leaves `SessionStart` without any context, its hooks run again with your next
 prompt.
+
+In a [swarm](subagents.md#swarm-mode), a `UserPromptSubmit` hook runs for your message to a worker when the worker takes it. When the
+worker ends or is stopped before that, its report quotes the message to the lead, and no hook has run for it.
 
 ## /hooks
 

@@ -5,6 +5,7 @@ import { noticeBlock } from "@pure-agent/ai";
 import { Agent } from "@pure-agent/core";
 import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
 import { repliedNote } from "../dist/session/side-questions.js";
+import { checklistReminder } from "../dist/session/checklist.js";
 import { speechReminder } from "../dist/session/speech.js";
 
 const look = { name: "look", description: "look", permission: "read", inputSchema: { type: "object", properties: {} }, run: async () => "seen" };
@@ -39,6 +40,13 @@ test("a beginning without a word: it is asked for one at once, with each message
 test("who talks is left alone until four responses have none", async () => {
   assert.deepEqual(at(await reminded([true, false, false, false])), []);
   assert.deepEqual(at(await reminded([true, false, false, false, false, true, false, false, false, false])), [5, 10]);
+});
+
+test("a message sent into a running task brings no words of its own from the reminders", () => {
+  const hooks = [...speechReminder(() => []), ...checklistReminder(() => [])].filter((h) => h.event === "UserPromptSubmit");
+  const said = (more) => hooks.map((h) => !!h.run({ event: "UserPromptSubmit", agent: "agent", ...more }));
+  assert.deepEqual(said({}), [true, true]);
+  assert.deepEqual(said({ steer: true }), [false, false]);
 });
 
 test("turned off it says nothing, and the next message or call counts when it is turned on again", () => {

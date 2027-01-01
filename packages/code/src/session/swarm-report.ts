@@ -38,6 +38,20 @@ function lastOf(unread: readonly WorkerMessage[]): string {
   return [...(lead ? ["your last message"] : []), ...(user ? ["the user's last message to it"] : [])].join(" and ");
 }
 
+/** What the lead hears of the messages that a hook refused: whose they were, not what they said. */
+const refusedOf = (refused: readonly WorkerMessage[]): string =>
+  [false, true]
+    .filter((byUser) => refused.some((m) => m.byUser === byUser))
+    .map((byUser) => ` A hook refused a message of ${byUser ? "the user's" : "yours"} to it.`)
+    .join("");
+
+/** What the user told a worker, without what a hook refused. A refused task had in it what was added before it began. */
+export function allowed(told: readonly string[], end: Pick<WorkerEnd, "refused" | "taskRefused">): string[] {
+  const left = end.taskRefused ? [] : [...told];
+  for (const m of end.refused) if (m.byUser && left.includes(m.text)) left.splice(left.indexOf(m.text), 1);
+  return left;
+}
+
 /** The files that the `write` and `edit` calls of a task changed, as its events tell. */
 export class ChangedFiles {
   /** By full path, as the worker wrote it first: one file can be `a.txt`, `./a.txt` and an absolute path. */
@@ -170,7 +184,7 @@ export function workerReport(
   name: string,
   task: number,
   head: string,
-  end: Pick<WorkerEnd, "stop" | "text" | "unread">,
+  end: Pick<WorkerEnd, "stop" | "text" | "unread" | "refused">,
   changed: ChangedFiles,
   told: readonly string[],
   goOn: boolean,
@@ -180,7 +194,7 @@ export function workerReport(
   const missed = end.unread.length && !goOn ? ` It did not read ${lastOf(end.unread)}.` : "";
   const user = told.length ? `\nWhile it worked, the user told it (for the task as a whole, this counts as said to you):\n${fromUser(told)}` : "";
   const said = end.text ? `${user ? "\n" : " "}${messageForLead(name, end.text, task)}` : "";
-  return head + files + rest + missed + user + said;
+  return head + files + rest + missed + refusedOf(end.refused) + user + said;
 }
 
 /** The notice for the lead when a worker can't go on with the messages it left unread; `told` are the user's among them. */

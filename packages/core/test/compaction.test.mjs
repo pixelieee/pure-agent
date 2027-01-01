@@ -191,6 +191,28 @@ describe("overflow recovery", () => {
     assert.ok(isSummaryRequest(f.requests[4]));
     assert.equal(r.result, "done 2");
   });
+
+  test("a message sent during an answer that is cut off goes on with the task; after one cut at the context window it is compacted first", async () => {
+    for (const [reason, compacts] of [
+      ["model_context_window_exceeded", true],
+      ["max_tokens", false],
+    ]) {
+      let run;
+      const f = scripted((req, n) => {
+        if (isSummaryRequest(req)) return summary("SUMMARY");
+        if (n !== 4) return say("done");
+        run.send({ type: "steer", content: "also this" });
+        return reply([{ type: "text", text: "partial" }], reason);
+      });
+      const agent = new Agent({ provider: f.provider, tools: [big], compaction: { contextWindow: 100_000 } });
+      await agent.run("first task");
+      run = agent.stream("second task");
+      const r = await run.result;
+      assert.deepEqual([r.stopReason, r.result], ["end_turn", "done"], reason);
+      assert.equal(isSummaryRequest(f.requests[4]), compacts, reason);
+      assert.match(JSON.stringify(f.requests.at(-1).messages), /also this/);
+    }
+  });
 });
 
 describe("compact()", () => {
