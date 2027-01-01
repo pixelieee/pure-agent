@@ -29,6 +29,8 @@ export interface WorkerEnd {
   refused: WorkerMessage[];
   /** A hook refused the task itself, with what was added to it. */
   taskRefused: boolean;
+  /** Its log has the task: a process that dies before that has read nothing. */
+  started: boolean;
 }
 
 export interface WorkerProcess {
@@ -183,7 +185,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
     const settle = (why: string, clean = false) => {
       clearTimeout(killer);
       const origin = last ? { ...last, time: Date.now() } : {};
-      if (done && clean && error === undefined) resolve({ ...done, origin, unread, refused, taskRefused });
+      if (done && clean && error === undefined) resolve({ ...done, origin, unread, refused, taskRefused, started });
       else
         resolve({
           stop: "error",
@@ -195,6 +197,7 @@ export function startWorker(o: WorkerStart): WorkerProcess {
           unread,
           refused,
           taskRefused,
+          started,
         });
     };
     child.once("error", (err) => settle(`cannot start the worker: ${err.message}`));

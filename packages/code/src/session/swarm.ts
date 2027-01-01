@@ -11,7 +11,7 @@ import { asksEachTime, SWARM_DEFAULTS, type SwarmGate, type SwarmOptions } from 
 import { brokenBy, MAX_QUEUED, nothingOf, notStarted, type Outcome, type Waiting, type Work, withResults } from "./swarm-queue.js";
 import { ChangedFiles, cantGoOn, howEnded, partOf, workerReport } from "./swarm-report.js";
 import { retellTeam, writeTeam } from "./swarm-team.js";
-import { endEvent, givenBack, leftover } from "./swarm-unread.js";
+import { endEvent, givenBack, leftover, userAdds, withoutAdded } from "./swarm-unread.js";
 import { lastTask, type ReportedTask, Told } from "./swarm-told.js";
 import { Wakeups } from "./swarm-wake.js";
 import { add, cost, infoOf, newWorker, roleOf, type Worker, zero } from "./swarm-worker.js";
@@ -226,7 +226,7 @@ export class Swarm implements Background {
   /** A message from the user to a worker at work. Only the lead gives new tasks: it has to be there for their reports. */
   tell(name: string, message: string): void {
     const w = this.find(name);
-    if (w.state === "queued") this.addTo(w, `The user adds:\n${message}`);
+    if (w.state === "queued") this.addTo(w, userAdds(message));
     else if (!w.process) throw new ToolError(`${name} is not working. Ask the agent to go on with it.`);
     else this.steer(w, { text: message, byUser: true });
     w.told.push(message);
@@ -358,11 +358,10 @@ export class Swarm implements Background {
     const { earlier } = w;
     w.state = earlier ?? "stopped";
     w.earlier = undefined;
-    if (earlier) w.waits = undefined;
+    const back = w.told.splice(0);
+    w.waits = earlier ? undefined : { ...w.waits!, task: withoutAdded(w.waits!.task, back) };
     this.reported = false;
     this.reports.push({ text: notStarted(w.name, why, !!earlier, blocked) });
-    // One that never began keeps its task, with what the user added: that is in the report once it has read it.
-    const back = earlier ? w.told.splice(0) : [...w.told];
     this.o.note?.(`Worker ${w.name} ${earlier ? "did not go on" : "was not started"}: ${why.replace(/\.$/, "")}.${givenBack(back)}`);
     this.emit(w, endEvent(`${this.lead?.agent}/${w.name}`, { stop: "interrupted", usage: zero() }, back));
   }

@@ -245,6 +245,8 @@ describe("cli interactive", () => {
     await t.type("\r"); // the agent takes it at once: the workers are not stopped for it
     assert.deepEqual(run.sent, [{ type: "steer", content: "also the docs" }]);
     assert.match(await t.screen(), /Waiting for workers[\s\S]*↳ goes to the agent now: also the docs[\s\S]*enter send now · esc stop the swarm/);
+    t.ui.inform(['It has not read your message: "one\ntwo\nthree"']);
+    assert.match(await t.screen(), /message: "one *\n *two *\n *three" *\n/, "each line of it has a row of its own");
     t.ui.inform(["worker  turns", "csv         2"]);
     assert.match(await t.screen(), /worker +turns\n.*csv +2/);
     await t.type("/swarm more\r");

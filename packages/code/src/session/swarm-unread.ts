@@ -5,7 +5,7 @@ import { allowed } from "./swarm-report.js";
 import type { WorkerEnd } from "./worker.js";
 
 /** Ends after which a worker can take another task: it came to its end, or to a limit of that one task. */
-const GOES_ON: readonly WorkerEnd["stop"][] = ["end_turn", "max_turns", "max_tokens", "timeout", "output_invalid"];
+const GOES_ON: readonly WorkerEnd["stop"][] = ["end_turn", "max_turns", "max_tokens"];
 
 /** What a worker's end leaves of the messages to it. */
 export interface Leftover {
@@ -19,14 +19,24 @@ export interface Leftover {
   back: string[];
 }
 
-/** `told`: all that the user wrote to it meanwhile. `may`: nobody stopped it, and the swarm still runs. */
-export function leftover(end: Pick<WorkerEnd, "stop" | "unread" | "refused" | "taskRefused">, told: readonly string[], may: boolean): Leftover {
+/** `told`: all that the user wrote to it meanwhile, what it has not read last. `may`: nobody stopped it, and the swarm still runs. */
+export function leftover(
+  end: Pick<WorkerEnd, "stop" | "unread" | "refused" | "taskRefused" | "started">,
+  told: readonly string[],
+  may: boolean,
+): Leftover {
   const goOn = may && end.unread.length > 0 && GOES_ON.includes(end.stop);
-  const rest = allowed(told, end);
-  // They are the last of them, in this order.
-  const unread = rest.splice(rest.length - Math.min(rest.length, end.unread.filter((m) => m.byUser).length));
-  return { goOn, told: rest, later: goOn ? unread : [], back: goOn ? [] : unread };
+  const unread = end.unread.flatMap((m) => (m.byUser ? [m.text] : []));
+  const read = allowed(told.slice(0, Math.max(0, told.length - unread.length)), end);
+  if (goOn) return { goOn, told: read, later: unread, back: [] };
+  return end.started ? { goOn, told: read, later: [], back: unread } : { goOn, told: [], later: [], back: [...read, ...unread] };
 }
+
+/** What the user writes to a worker that waits to start, as it stands at the end of its task. */
+export const userAdds = (message: string): string => `The user adds:\n${message}`;
+
+/** The task without what the user added and gets back. */
+export const withoutAdded = (task: string, back: readonly string[]): string => back.reduce((t, m) => t.replace(`\n\n${userAdds(m)}`, () => ""), task);
 
 /** The user gets back what they wrote, after a note on how the worker ended. */
 export const givenBack = (back: readonly string[]): string =>
