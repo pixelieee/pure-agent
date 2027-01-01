@@ -17,7 +17,7 @@ Enter runs. Commands work in the TUI and in `--plain` mode. They are not availab
 | `/skills [reload]` | List the [skills](skills.md), or look for them again | Yes |
 | `/memory [accept <n> \| drop <n> \| undo]` | Show the [memory](memory.md) files, their sizes, how to edit them, and what the model [suggests](memory.md#suggestions); accept or drop a suggestion; `undo` takes the last change back, yours or [the model's](memory.md#what-the-model-keeps) | Yes |
 | `/remember [--global] <text>` | Keep a fact or preference for later conversations in this project, or in all ([Memory](memory.md#remember)) | Yes |
-| `/skill:<name> [text]` | Run a skill: your text with its instructions | Waits |
+| `/skill:<name> [text]` | Run a skill: your text with its instructions | Yes, as [a message](keybindings.md): it goes to the running task, or after it |
 | `/mcp [approve \| reconnect <name> \| reload]` | List the MCP servers, approve this project's, connect one again, or read their files again ([MCP servers](mcp.md)) | Yes |
 | `/hooks [approve]` | List the hooks, or approve this project's ([Hooks](hooks.md)) | Yes |
 | `/review [--base <branch> \| --commit <rev>] [focus]` | Review uncommitted changes, a branch or a commit with a fresh read-only agent; the findings join the conversation | Waits |
@@ -233,7 +233,8 @@ Split a task among workers that run at the same time. See [Swarm mode](subagents
 /swarm stop parser                                     stop one worker; its conversation is kept
 ```
 
-`tell` and `stop` work while the task runs, and the agent learns of both. `tell` needs the name of a worker: `/swarm tell me
+`tell` and `stop` work while the task runs, and the agent learns of both. A worker that ends before it has read your message goes on with
+it; when it can't, or you stopped it, you get the message back, and the agent does not get it. `tell` needs the name of a worker: `/swarm tell me
 what they found` is a task. While there are workers, `/swarm stop` with at most one word after it is never a task, and
 `stop` or `tell` with a part missing shows how to write it.
 
