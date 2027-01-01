@@ -252,7 +252,7 @@ process.on("SIGTERM", () => onTerminate());
 const projectDir = path.resolve(opt.cwd ?? ".");
 const noHooks = opt["no-hooks"] === true || !!process.env.PURE_HOOK_DEPTH;
 const hookDefs = noHooks ? [] : loadHooks(pureHome(), projectDir, warn);
-/** The session, for the hooks and the sub-agents, which are made before it. They ask only once a task runs. */
+/** The session, for the hooks and the sub-agents, which are made before it. They ask only once a mode runs. */
 let theSession = (): AgentSession => {
   throw new Error("the session is still initializing");
 };
