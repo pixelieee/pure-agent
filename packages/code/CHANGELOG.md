@@ -229,6 +229,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Saving a file retries a briefly locked rename before falling back to writing in place, and concurrent updates to a settings
+  file back off within a short time limit instead of retrying without bound.
 - A message sent in the last turn that `--max-turns` allows is not taken, as nothing would answer it: the TUI sends it with the next
   task. Over `--rpc` a plain `steer` is then in no log, so the client has to send it again. It was logged as if it were taken.
 - When pure was killed while an MCP tool ran, the saved conversation names the tool, not `tool_call`, for the lost call.
