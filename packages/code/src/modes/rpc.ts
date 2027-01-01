@@ -19,6 +19,7 @@ import { blocksOf } from "../common/blocks.js";
 import { providerProblem } from "../session/no-provider.js";
 import { emit, type ModeContext, needsSetup, noProvider } from "./context.js";
 import { readAhead, readLines } from "../common/json-lines.js";
+import { settlesSteer } from "../common/steers.js";
 import { jsonOutput, reportNotSaved } from "./json.js";
 import { LateMessages } from "./late-messages.js";
 import { contentOf } from "./rpc-content.js";
@@ -39,8 +40,11 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
   const pendingQuestions = new Set<string>();
   /** The client closed its input. */
   let inputClosed = false;
-  /** Messages answered before the task gets them (see late-messages.ts): sent to it, and not taken yet. */
-  let unread: ContentBlock[][] = [];
+  /**
+   * What was sent into the task and it has not taken yet, in order: the messages answered before the task gets them (see
+   * late-messages.ts), which start a task of their own when this one ends without them, and undefined for any other.
+   */
+  let unread: (ContentBlock[] | undefined)[] = [];
   /** The client interrupted the running task: it takes no more messages. */
   let stopping = false;
   ctx.askUser = () => (inputClosed ? { dismissed: true, reason: CLOSED } : "client");
@@ -65,7 +69,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
         return;
       }
       json.event(env);
-      if (e.type === "user" && e.steer) unread = unread.filter((m) => m !== e.content);
+      if (settlesSteer(env)) unread.shift();
       if (e.type === "approval") approvals.drop(e.id);
       if (e.type === "question_request") pendingQuestions.add(e.id);
     },
@@ -110,7 +114,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     const mine = runTask(ctx, task, out, start).then((end) => {
       approvals.clear();
       if (running === mine) running = null;
-      const rest = unread.flat();
+      const rest = unread.flatMap((m) => m ?? []);
       unread = [];
       if (end.stop === "interrupted") late.drop();
       else if (rest.length) give(rest);
@@ -176,8 +180,10 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       }
       // To a worker, its lead writes as well as the user.
       const by = ctx.opt.worker && (msg.by === "user" || msg.by === "lead") ? { by: msg.by } : {};
-      if (current) current.send({ type: "steer", content, ...by });
-      else if (msg.type === "prompt" && needsSetup(ctx)) error(noProvider(ctx)!);
+      if (current) {
+        unread.push(undefined);
+        current.send({ type: "steer", content, ...by });
+      } else if (msg.type === "prompt" && needsSetup(ctx)) error(noProvider(ctx)!);
       else if (msg.type === "prompt") begin(approvals.task(content));
       else error("nothing is running");
     } else if (msg.type === "approve") {

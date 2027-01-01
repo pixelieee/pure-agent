@@ -65,7 +65,7 @@ code                ← core, ai, tui, mcp
 - **A doc comment on every export**: what it is or does, in a sentence or two; the non-obvious contract
   (units, who owns a resource, what throws).
 - **No side effects at import time**, except in the entry point of a command.
-- **Keys go through the keymap.** In the TUI, keys map to intents (`send`, `steer`, `interrupt`,
+- **Keys go through the keymap.** In the TUI, keys map to intents (`send`, `send-other`, `stop`,
   `newline`, ...) in one table, and the handler, the hints and the `?` sheet read that table. Do not compare
   raw key names in a component.
 - **Colours by role.** Components ask the theme for a role (`accent`, `muted`, `error`, `diffAdd`, ...).

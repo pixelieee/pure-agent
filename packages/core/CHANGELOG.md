@@ -43,6 +43,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
+- `UserPromptSubmit` hooks also run for a `steer`, with `steer: true` in their input and in the `hook` event; its `id` is `steer:<n>`. A command hook gets `steer` on stdin too. One that refuses leaves the message out, and
+  the run goes on.
 - Neighbouring calls of `read` tools, sub-agents included, run in parallel also when another call of the same turn is a `write` or
   `exec`. Before, one such call made all of them run in turn.
 - On Windows the string command of a `commandHook()` runs in the bash that `findShell()` finds, as shell commands do, and in
@@ -82,6 +84,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Fixed
 
+- With an output schema, an answer without calls that ends at the context window is compacted before the next request.
+- A `steer` that comes in the last turn that `maxTurns` allows is not taken, as nothing would answer it. It was logged as if it were.
 - Two agents in different processes that `edit` one file at the same time no longer write over each other's change: the second
   waits, and goes by the file as it is then.
 - A lasting failure is no longer retried by the provider and by the agent loop on top: the provider's retries

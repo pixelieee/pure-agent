@@ -59,7 +59,7 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 | Permission gates | core `gates.ts` | Chain of responsibility | Every `canUseTool` gate from the agent and the agents above it (a sub-agent run as a tool) is asked in turn, outermost first; one deny stops the call. |
 | `AgentSession` | code `session/agent-session.ts` | Facade | Owns the agent, provider, model, effort and session file (`stream`, `save`, `switchModel`, `setEffort`, `resume`, `replay`, `models`). Every mode drives it the same way, so switching models or resuming works identically in the TUI, print, JSON and RPC modes. The permission mode belongs to the front end (the TUI, or `--rpc`'s client); `modes/permission-mode.ts` says what each does, and `modes/approvals.ts` keeps it with the "always" rules and the waiting calls. |
 | Slash commands | code `commands/` | Command + Registry | Each command is an object `{ name, args?, summary, whileBusy?, open?(ui, arg), run(ctx, arg) }` in one registry, shared by every mode. `run` prints through a `CommandOutput`. `open` lets the TUI take a command over with a picker. Adding a command is adding a file and a line in `commands/index.ts`. |
-| Key bindings | code `modes/interactive/keymap.ts` | Table, data not code | Keys map to intents (`send`, `steer`, `newline`, `stop`...), so hints, the `?` sheet and the handler all come from one table. Each intent has one key, except for two keys marked as fallbacks for terminals that cannot send the main one: Alt+M for Shift+Tab, and `\` then Enter for Shift+Enter. A test enforces this. |
+| Key bindings | code `modes/interactive/keymap.ts` | Table, data not code | Keys map to intents (`send`, `send-other`, `newline`, `stop`...), so hints, the `?` sheet and the handler all come from one table. Each intent has one key, except for two keys marked as fallbacks for terminals that cannot send the main one: Alt+M for Shift+Tab, and `\` then Enter for Shift+Enter. A test enforces this. |
 | `Transcript`, `Screen` | tui | Retained model + immediate render | The transcript keeps state; each frame renders it. Finished blocks go to scrollback once and are never redrawn. |
 
 ## Inside Pure Code
@@ -76,7 +76,8 @@ packages/code/src/
 │                     without-address.ts (an endpoint's words without its address), log-lines.ts (some lines of a
 │                     large JSON Lines file), regular-file.ts (reading no pipe, and no longer than a signal
 │                     allows), or-aborted.ts (waiting for what can't be stopped), input-turn.ts (letting in
-│                     what came during blocking work), main-repo.ts (the folder that
+│                     what came during blocking work), steers.ts (whether the task has dealt with a message
+│                     sent into it), main-repo.ts (the folder that
 │                     stands for a project), project-name.ts (what its folder under ~/.pure is called),
 │                     secret-text.ts (whether a text holds a key or a password)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
@@ -119,7 +120,8 @@ packages/code/src/
    ├─ permission-mode.ts  what each permission mode runs, asks or refuses (TUI and --rpc)
    ├─ approvals.ts    the gate of both: the mode, the "always" rules and the calls that wait for an answer
    ├─ interactive/    index.ts (start screen, TUI host, plain line prompt), app.ts (the TUI: state, keys,
-   │                  run lifecycle, drawing), keymap.ts, setup.ts (first run), provider-form.ts
+   │                  run lifecycle, drawing), keymap.ts, waiting-messages.ts (typed while a task runs, and not taken
+   │                  yet), setup.ts (first run), provider-form.ts
    │                  (/provider), btw-panel.ts, banner.ts (start card),
    │                  lines.ts and menu.ts (the readline prompt and its slash menu)
    ├─ print.ts        `pure "task"`: human-readable output, no TUI

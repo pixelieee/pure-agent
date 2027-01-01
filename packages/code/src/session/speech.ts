@@ -71,7 +71,8 @@ export function speechReminder(log: () => readonly LogEvent[], on: () => boolean
     {
       name,
       event: "UserPromptSubmit",
-      run: (): HookResult => {
+      run: ({ steer }): HookResult => {
+        if (steer) return;
         asked = 0;
         if (!on()) return;
         return {

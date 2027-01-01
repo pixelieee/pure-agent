@@ -83,7 +83,7 @@ const agent = new Agent({
 | Event | When | A hook may |
 |---|---|---|
 | `SessionStart` | Before the first prompt of a session (`source`: `startup` or `resume`) | add context |
-| `UserPromptSubmit` | Before a prompt reaches the model | refuse it (the run ends `blocked`, nothing logged but the hook), add context |
+| `UserPromptSubmit` | Before a prompt reaches the model, also a `steer` (`steer: true`) | refuse it (nothing logged but the hook; the run ends `blocked`, or goes on without the `steer`), add context |
 | `PreToolUse` | After the input is validated, before approval; for every tool, `read` ones too | refuse, rewrite the input (validated again), `ask`, add context |
 | `PostToolUse`, `PostToolUseFailure` | After a call ran, by whether it failed | add context |
 | `Stop` | When the model ends its turn | `block`: keep going, with the reason as the next input; 8 times in a row at most (`stopHookCap`) |
