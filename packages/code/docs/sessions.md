@@ -115,8 +115,8 @@ pure --session work.jsonl "start the refactor"
 pure --session work.jsonl "continue"
 ```
 
-`--session <file>` loads the conversation from the file if it exists and writes it back as it does a saved session
-(a `<file>.<number>-<8 hex digits>.tmp` that a killed pure left beside it is yours to delete).
+`--session <file>` loads the conversation from the file if it exists and writes it back, whole at each save: to a file beside
+it that then takes its place (a `<file>.<number>-<8 hex digits>.tmp` that a killed pure left beside it is yours to delete).
 It works in every mode and takes precedence over `-c` and `--resume`. A session kept this way is not listed
 in `/resume`, and `/resume` is not available in it.
 

@@ -168,13 +168,6 @@ export class SessionStore {
     return path.join(this.dir, `${id}.jsonl`);
   }
 
-  /**
-   * Write the log and its sidecar. Files are private to the user (0600 on POSIX). Returns false, and writes
-   * nothing, when the log on disk is not the one this store last read or wrote: someone else saved it since. True, and
-   * nothing written, when `log` has nothing new since then and that log goes on from it: there is nothing to lose.
-   * `midTask`: another save follows, so throw rather than write over a file that can't be replaced now, and leave the
-   * sidecar as it is once it has this task.
-   */
   /** Keep cloned event history only for the most recent sessions (bounded) so memory stays O(1) across switches. */
   private cacheSeen(id: string, entry: Seen): void {
     const idx = this.cachedEvents.indexOf(id);
@@ -212,6 +205,13 @@ export class SessionStore {
     }
   }
 
+  /**
+   * Write the log and its sidecar. Files are private to the user (0600 on POSIX). Returns false, and writes
+   * nothing, when the log on disk is not the one this store last read or wrote: someone else saved it since. True, and
+   * nothing written, when `log` has nothing new since then and that log goes on from it: there is nothing to lose.
+   * `midTask`: another save follows, so throw rather than write over a file that can't be replaced now, and leave the
+   * sidecar as it is once it has this task.
+   */
   save(id: string, log: readonly LogEvent[], model: string, created: number, midTask = false): boolean {
     if (!log.length) return true;
     const seen = this.seen.get(id);
@@ -234,7 +234,8 @@ export class SessionStore {
     const turns = log.filter((e) => e.type === "user" && !e.steer).length;
     if ((midTask || appended === "noop") && prev?.turns === turns && prev.model === model) return true;
     const curSeen = this.seen.get(id);
-    if (!curSeen?.stamp || !sameStamp(curSeen.stamp, statStamp(file))) return true;
+    // A log that another pure has changed by now has that one's sidecar. Without a stamp to go by, its content says so.
+    if (!sameStamp(curSeen?.stamp, statStamp(file)) && this.changed(id)) return true;
     const meta: SessionMeta = {
       id,
       cwd: path.resolve(this.cwd),
@@ -316,20 +317,19 @@ export class SessionStore {
       if (!rolled) seen.events = undefined;
       throw writeErr;
     }
+    /** Remember the log with `delta` at its end. Without a stamp the next save checks the content. */
+    const remember = (stamp?: Stamp): "appended" => {
+      seen.hasher.update(delta);
+      const hash = seen.hasher.copy().digest("hex");
+      const events = [...seen.events!, ...structuredClone(added)];
+      this.cacheSeen(id, { size: seen.size + delta.length, hash, hasher: seen.hasher, stamp, events });
+      return "appended";
+    };
     const expectedSize = BigInt(seen.size + delta.length);
     if (afterSize !== expectedSize) {
       if (!rollbackConcurrent) {
         // Our append landed first (or offset verification was inconclusive); never truncate, skip stale meta, and let the next save detect divergence.
-        seen.hasher.update(delta);
-        seen.events.push(...structuredClone(added));
-        this.cacheSeen(id, {
-          size: seen.size + delta.length,
-          hash: seen.hasher.copy().digest("hex"),
-          hasher: seen.hasher,
-          stamp: undefined,
-          events: seen.events,
-        });
-        return "appended";
+        return remember();
       }
       // Verified another writer appended a different event at seen.size before our write; undo only our tail and fall back to changed().
       seen.stamp = undefined;
@@ -337,21 +337,11 @@ export class SessionStore {
       return "fallback";
     }
     const nextStamp = statStamp(file);
-    if (!nextStamp || !afterStamp || !sameHandle(afterStamp, nextStamp)) {
-      // Another writer replaced or rewrote the path after closeSync; skip stale meta and let the next save check content.
-      seen.stamp = undefined;
-      return nextStamp?.ino === st!.ino ? "appended" : "fallback";
-    }
-    seen.hasher.update(delta);
-    seen.events.push(...structuredClone(added));
-    this.cacheSeen(id, {
-      size: seen.size + delta.length,
-      hash: seen.hasher.copy().digest("hex"),
-      hasher: seen.hasher,
-      stamp: nextStamp,
-      events: seen.events,
-    });
-    return "appended";
+    if (nextStamp && afterStamp && sameHandle(afterStamp, nextStamp)) return remember(nextStamp);
+    // Something touched the file since: another writer, or a file server, a sync program or a scanner that only set its time.
+    if (nextStamp?.ino === st!.ino) return remember();
+    seen.stamp = undefined; // another file is in its place
+    return "fallback";
   }
 
   private writeMeta(meta: SessionMeta, orInPlace: boolean): void {

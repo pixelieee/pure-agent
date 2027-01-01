@@ -509,6 +509,48 @@ describe("session store", () => {
     }
   });
 
+  test("a file whose time changes right after an append is still this conversation, and is listed (#400)", (t) => {
+    const store = new SessionStore(tmp(), tmp());
+    const file = store.file("abc12345");
+    const log = [user("start")];
+    const realClose = fs.closeSync;
+    let tick = 0;
+    // As a file server that sets the time at close, or a sync program, does. The size and the content stay.
+    const close = t.mock.method(fs, "closeSync", (fd) => {
+      realClose.call(fs, fd);
+      if (fs.existsSync(file)) fs.utimesSync(file, new Date(), new Date(Date.now() + ++tick * 1000));
+    });
+    assert.equal(store.save("abc12345", log, "m", 1), true);
+    for (let i = 0; i < 6; i++) {
+      log.push(answer(`reply ${i}`), done, user(`turn ${i}`));
+      assert.equal(store.save("abc12345", log, "m", 1), true, `save ${i} does not take it for another pure's`);
+      assert.equal(store.list()[0]?.turns, i + 2, "the summary is up to date");
+    }
+    close.mock.restore();
+    assert.ok(tick > 6);
+    assert.deepEqual(new SessionStore(store.home, store.cwd).load("abc12345"), log);
+    // What another pure did write is still noticed.
+    fs.appendFileSync(file, JSON.stringify(user("from B")) + "\n");
+    assert.equal(store.save("abc12345", [...log, done], "m", 1), false);
+  });
+
+  test("a session is listed on a file system whose file numbers change (#400)", (t) => {
+    const store = new SessionStore(tmp(), tmp());
+    const realStat = fs.statSync;
+    let n = 0n;
+    t.mock.method(fs, "statSync", (p, opts) => {
+      const st = realStat.call(fs, p, opts);
+      if (opts?.bigint && String(p).endsWith(".jsonl")) st.ino = ++n;
+      return st;
+    });
+    const log = [user("start")];
+    for (let i = 0; i < 3; i++) {
+      assert.equal(store.save("abc12345", log, "m", 1), true);
+      assert.equal(store.list()[0]?.turns, i + 1);
+      log.push(answer("ok"), done, user(`turn ${i}`));
+    }
+  });
+
   test("in-place prefix mutations and synthesized LOST_RESULT recovery events are persisted (#400)", () => {
     const store = new SessionStore(tmp(), tmp());
     const log = [user("original")];
