@@ -258,6 +258,36 @@ describe("agent loop", () => {
     assert.equal(r.turns, 3);
   });
 
+  test("a run has no limit of turns unless one is set, and the model is told only of a limit that there is", async () => {
+    const said = async (opts) => {
+      const client = fakeClient((n) =>
+        n < 104 ? { stop_reason: "tool_use", content: [toolUse(`x${n}`, "read", { path: "src/a.ts" })] } : { content: [text("Done.")] },
+      );
+      const agent = new Agent({ client, executor: exec, limitNotices: true, compaction: false, ...opts });
+      const r = await agent.run("a long task");
+      assert.equal(r.stopReason, "end_turn");
+      assert.ok(r.turns > 100, `${r.turns} turns`);
+      return agent.log.filter((e) => e.type === "notice" && e.source === "limits").map((e) => e.content);
+    };
+    assert.deepEqual(await said({}), []);
+    assert.match((await said({ timeout: 600_000 })).join(), /^This task may use up to 10 minutes\. At the limit/);
+  });
+
+  test("a model that only pauses does not keep a run going for ever, and one that pauses at times does no harm", async () => {
+    const pause = { stop_reason: "pause_turn", content: [text("…")] };
+    const stuck = fakeClient(() => pause);
+    await assert.rejects(new Agent({ client: stuck, tools: [] }).run("go"), /paused its answer 20 times in a row/);
+    assert.equal(stuck.requests.length, 20);
+    const now = fakeClient((n) =>
+      n === 30
+        ? { content: [text("Done.")] }
+        : n % 10
+          ? pause
+          : { stop_reason: "tool_use", content: [toolUse(`x${n}`, "read", { path: "src/a.ts" })] },
+    );
+    assert.equal((await new Agent({ client: now, executor: exec }).run("go")).result, "Done.");
+  });
+
   test("limitNotices: the model is told its limits; the last turn has no tools, with the same tool list", async () => {
     const client = fakeClient((n, p) =>
       p.tool_choice

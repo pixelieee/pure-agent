@@ -152,7 +152,7 @@ in the session log as a `notice` event (or as the `hook`, `instructions` or `cat
 
 | `source` | When | Text |
 |---|---|---|
-| `limits` | Start of a one-shot run (`pure "task"`, `pure --json`, a task on stdin) or of a swarm worker's task | `This task may use up to <n> model turns[ and <time>]. At the limit you get one last turn without tools, to say what was done and what remains.` |
+| `limits` | Start of a one-shot run (`pure "task"`, `pure --json`, a task on stdin) or of a swarm worker's task, with `--max-turns` or `--timeout` | `This task may use up to [<n> model turns][ and ][<time>]. At the limit you get one last turn without tools, to say what was done and what remains.` |
 | `limits` | The last allowed turn, or 90% of `--timeout` gone (up to 10 seconds earlier while workers are busy) | `This is the last turn: <the turn limit is reached \| the time limit is near>, and tools are unavailable.[ Some of the work beside you has not stopped yet, and its report is missing here: say so.] Reply with what was done and what remains.` |
 | `headless` | Start of a one-shot run without a terminal on both ends, or with `--json` | `Nobody is watching this run: no one can answer a question or approve an action. Where you would ask, pick the most reasonable option, say which, and go on.` |
 | `hook` | A hook returned context, or a Stop hook kept the run going | The hook's text, unchanged; over 10,000 characters it ends with `[hook context cut at 10000 characters]` |
@@ -404,20 +404,20 @@ the worker has had others since. A `<notice`,
 a last message that came before an error is there as well, and the files that its `write` and `edit` calls had changed:
 `With write and edit it had changed "a.ts", "b.ts"; still running then: a write of "c.ts"; a command may have changed
 others.` File names and errors are strings in quotes, of at most 200 and 2,000 characters; at most 50 files are named.
-`It did not read your last message.` is added when so, or `the user's last message to it` for one from `/swarm tell` or `steer_worker`.
+`It did not read your last message.` is added when so. A message of yours, from `/swarm tell` or `steer_worker`, that nobody has read is not in the notice: it goes back to you.
 `A hook refused a message of yours to it.` or `A hook refused a message of the user's to it.` is added when a [hook](hooks.md) did so.
 For a worker that waited and will not begin, the lead gets `Worker <name> was not started: <why>. Do its task another way, or use send,
 which starts it with its task and your message.` When it was its turn and it could not start, the end is `send would fail for the same reason: start a worker with
 another name on it, or do it another way.` For a worker that had finished a task and
 only does not go on with the next message it is `Worker <name> did not go on with your last message: <why>. What it did before stands. Send it again if it is still
-wanted.` What the user told a worker that did not begin follows as in the other notices.
+wanted.` What you told a worker that did not begin is not in it either.
 When nothing came from a busy worker for 5 minutes, and it does not wait for your answer, the lead gets, once until the worker's
 next sign: `Nothing has come from worker <name> for 5 minutes. Its shell call still runs: "<command>". If that can be right, end your
 turn and wait on; if not, stop it.` The command is a string in quotes, of at most 500 characters. It goes to the lead's provider,
 which can be another one than the worker's.
-What the user wrote to the worker stands before its last message, after `While it worked, the user told it (for
+What the user wrote to the worker, and it has read, stands before its last message, after `While it worked, the user told it (for
 the task as a whole, this counts as said to you):`, inside `<user-message>`.
-A message that comes as the worker finishes is its next task. The report then says `It has not read the user's last message to
+A message that comes as the worker finishes, or as it stops at a limit, is its next task. The report then says `It has not read the user's last message to
 it yet and goes on with that now: another report follows.` (or `your last message`), and the next one has what the user wrote.
 
 When a conversation that had a swarm goes on without one, the model gets one more `swarm` notice:

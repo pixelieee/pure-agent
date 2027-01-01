@@ -273,6 +273,7 @@ const REQUESTS: Record<string, RpcRequest> = {
       const opts = { images, ...(msg.stream === true && { onText: (delta: string) => tell({ type: "aside_text", delta }) }) };
       if (!msg.steer) return line(await ctx.session.side.ask(content, opts));
       if (!ctx.current) throw new Error("nothing is running");
+      ctx.session.withSkill(content); // one that is not there is said now, not after the answer
       const { steered, ...said } = await late.pass(blocksOf(content, images), (signal) => ctx.session.side.reply(content, { ...opts, signal }));
       return { ...("error" in said ? { type: "error", message: said.error } : line(said.answer)), steered };
     },
