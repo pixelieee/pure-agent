@@ -224,7 +224,7 @@ describe("custom providers", () => {
     assert.equal(start({}, { PURE_MODEL: "m2" }, "local/m").setting, "model");
   });
 
-  test("explains when a custom provider's non-*_API_KEY keyEnv is in credentials.json (#397)", () => {
+  test("explains when a custom provider's non-*_API_KEY keyEnv is in credentials.json (#228)", () => {
     const [home, cwd] = [tmp(), tmp()];
     fs.writeFileSync(
       userConfigFile(home),
@@ -235,6 +235,7 @@ describe("custom providers", () => {
     );
     fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ RELAY_KEY: "sk-hidden-value" }));
     const config = loadConfig(home, cwd);
+    assert.deepEqual(config.notes.unreadKeys, ["RELAY_KEY"]);
     assert.throws(
       () => startProvider({}, {}, config, false),
       (err) =>
@@ -245,11 +246,16 @@ describe("custom providers", () => {
         err.message.includes("/provider") &&
         !err.message.includes("sk-hidden-value"),
     );
-    // Without the entry in credentials.json, the message stays the plain "is not set".
-    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ OTHER_KEY: "sk-other" }));
-    assert.throws(() => startProvider({}, {}, loadConfig(home, cwd), false), {
-      message: 'the saved provider "relay" can\'t be used: RELAY_KEY is not set',
-    });
+    // Without a value for it in credentials.json, or with a file that can't be read, the message stays the plain "is not set".
+    for (const text of ['{"OTHER_KEY":"sk-other"}', '{"RELAY_KEY":" "}', '{"RELAY_KEY":1}', '{"RELAY_KEY":', "[]"]) {
+      fs.writeFileSync(path.join(home, "credentials.json"), text);
+      const plain = loadConfig(home, cwd);
+      assert.equal(plain.notes?.unreadKeys, undefined, text);
+      assert.throws(() => startProvider({}, {}, plain, false), { message: 'the saved provider "relay" can\'t be used: RELAY_KEY is not set' });
+    }
+    // On Windows a variable's case does not matter.
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ relay_key: "sk-hidden-value" }));
+    assert.deepEqual(loadConfig(home, cwd).notes?.unreadKeys, process.platform === "win32" ? ["RELAY_KEY"] : undefined);
     // Standard *_API_KEY and *_BASE_URL keyEnv names stay plain "is not set", even with unrelated non-SAVED providers.
     fs.writeFileSync(
       userConfigFile(home),

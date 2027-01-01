@@ -128,7 +128,7 @@ export function unusable(
   if (keyEnv && !SAVED.test(keyEnv) && notes?.unreadKeys?.some((k) => sameVariable(k, keyEnv)))
     return {
       lacks: "key",
-      why: `${keyEnv} is not set (it is in credentials.json, but only names ending in _API_KEY are read at start; type the key again in /provider)`,
+      why: `${keyEnv} is not set (it is in credentials.json, but only names like RELAY_API_KEY, in capitals, are read at start; set the provider up again and save its key, in the full-screen interface with /provider)`,
     };
   return { lacks: "key", why: `${keyEnv ?? "OPENAI_API_KEY"} is not set` };
 }

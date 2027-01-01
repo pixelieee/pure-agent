@@ -8,7 +8,7 @@ import { changeJson } from "../common/change-file.js";
 import { jsonProblem } from "../common/json-problem.js";
 import { readText } from "../common/read-text.js";
 import { inRepo } from "../common/repo-root.js";
-import { SAVED, unreadSavedKeys } from "./credentials.js";
+import { SAVED, sameVariable, unreadSavedKeys } from "./credentials.js";
 
 /** Presets are named after the package whose layer they run: @pure-agent/core, @pure-agent/code. */
 export const PRESETS = ["core", "code"] as const;
@@ -77,7 +77,7 @@ export interface ConfigNotes {
   unread?: { setting?: "provider" | "model"; what: string; why: string };
   /** The project's settings file when it has a `provider` or a `model`, which of them, and what the user has saved instead. */
   project?: { file: string; provider: boolean; model: boolean; user: Pick<PureConfig, "provider" | "model"> };
-  /** Variable names in credentials.json that loadCredentials() does not read as keys (not ending in `_API_KEY`). */
+  /** The providers' `keyEnv` names that credentials.json has a value for, and that loadCredentials() does not read: not like `RELAY_API_KEY`. */
   unreadKeys?: string[];
 }
 
@@ -293,8 +293,10 @@ export function readConfigs(home: string, cwd: string, warn: (msg: string) => vo
     delete project.skills.disabled;
   }
   const user = readConfig(userConfigFile(home), warn);
-  if (Object.values(user.providers ?? {}).some((p) => p.keyEnv && !SAVED.test(p.keyEnv))) {
-    const unreadKeys = unreadSavedKeys(home);
+  const unloadable = Object.values(user.providers ?? {}).flatMap((p) => (p.keyEnv && !SAVED.test(p.keyEnv) ? [p.keyEnv] : []));
+  if (unloadable.length) {
+    const saved = unreadSavedKeys(home);
+    const unreadKeys = unloadable.filter((name) => saved.some((s) => sameVariable(s, name)));
     if (unreadKeys.length) user.notes = { ...user.notes, unreadKeys };
   }
   // The file as a whole can't be read: it may say so, or more. A provider that can't be used is noted there too.

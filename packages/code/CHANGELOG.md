@@ -135,8 +135,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
-- When a custom provider's `keyEnv` is missing from the environment but present in `credentials.json` under a name that does
-  not end in `_API_KEY`, the missing-key error says so and points to `/provider` so re-entering the key moves it to a `*_API_KEY` name.
+- When a custom provider's `keyEnv` is missing from the environment but present in `credentials.json` under a name that is
+  not read at start, the missing-key error says so, and that saving the key again in `/provider` moves it to a name that is:
+  one like `RELAY_API_KEY`, in capitals.
 - A task has no limit of model turns unless you set one with `--max-turns`. It stopped after 100.
 - A swarm's worker that stops at a limit before it has read a message goes on with it, as one that finished did. What you wrote to a
   worker and nobody has read goes back to you (`unread` in the event `subagent_end`); the agent that leads the swarm does not get it.
