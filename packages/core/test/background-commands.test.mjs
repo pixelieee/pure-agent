@@ -493,14 +493,23 @@ describe("the start of a service", () => {
 
 describe("with a run", () => {
   /** An agent whose first turn starts a command; every later one answers with its number. */
-  function agentWith(input, more = {}) {
+  function agentWith(input, more = {}, options = { startMs: 0 }) {
     const { exec, started } = stage();
-    const commands = new BackgroundCommands({ startMs: 0 });
+    const commands = new BackgroundCommands(options);
     const client = fakeClient((n) =>
       n === 1 ? { content: [toolUse("a", "shell", input)], stop_reason: "tool_use" } : { content: [text(`turn ${n}`)] },
     );
     return { agent: new Agent({ client, executor: exec, tools: commands.tools, background: commands, ...more }), commands, client, started };
   }
+
+  test("an interrupt while a service starts ends the wait at once, and stops the service", async () => {
+    const { agent, commands, started } = agentWith({ command: "serve", service: true }, {}, {});
+    const run = agent.stream("serve it");
+    await started("serve");
+    run.send({ type: "interrupt" });
+    assert.equal((await run.result).stopReason, "interrupted");
+    assert.equal(commands.list()[0].stoppedBy, "user");
+  });
 
   test("the task does not wait for a service, which goes on after it; an interrupt of a later one stops it", async () => {
     const { agent, commands, client } = agentWith({ command: "serve", service: true });
