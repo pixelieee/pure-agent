@@ -6,6 +6,10 @@ All notable changes to `@pure-agent/team` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Optional tool-boundary notices, run settlement, evidence with expiring claims and session handoff.
+
 ### Fixed
 
 - `parallel` and `race` run at most 4 agents at once (`maxConcurrent` changes it; `Infinity` for no limit).
