@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- `move_to_background` over `--rpc`: the command that the task waits for goes on in the background, as with Ctrl+B in the terminal.
 - `--rpc` and `--json` have the event `waiting`: the model has ended its turn, and the task only waits for background commands or workers. An
   `aside` with `steer` has no answer beside it then, as the task answers at once.
 - A queued message goes to the model once the task only waits for background commands or workers. It waited for their end.

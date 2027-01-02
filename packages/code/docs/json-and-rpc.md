@@ -50,7 +50,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `notice` | Durable | `content`, `source?` | Context the harness added for the model before its next turn |
 | `retry` | Durable | `reason`, `time` | A request failed and is being sent again. In the saved session too, with the time (ms since the epoch); the model never sees it |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
-| `waiting` | Live | | The model has ended its turn, and the task only waits for [background commands](permissions-and-security.md#background-commands) or the workers of a [swarm](subagents.md#swarm-mode), until the next event of `agent`. A message that is sent now is answered at once |
+| `waiting` | Live | | The model has ended its turn, and the task only waits for [background commands](permissions-and-security.md#background-commands) or the workers of a [swarm](subagents.md#swarm-mode), until the next event of `agent`. A message that is sent now is answered at once. It does not come in the last turn that `--max-turns` allows |
 | `subagent_queued` | Live | `path`, `depth`, `role`, `title?`, `after` | A swarm's worker waits to start: for the workers named in `after`, or for room when that is empty. Its `subagent_start` follows, or a `subagent_end` with the reason `interrupted` when it will not start |
 | `subagent_start` | Live | `path`, `depth`, `role`, `title?`, `after?` | A [sub-agent](subagents.md) or a swarm's worker started; its events follow with `agent` set to `path`. `role` is the agent it runs as: `general`, `explore` or one of your own. `title` is what the lead calls a worker's task, in a few words; `after`, with a worker's first task, names the workers whose work it builds on |
 | `subagent_end` | Live | `path`, `stopReason`, `usage`, `error?`, `unread?` | It ended. `unread`: the texts that the user sent to a swarm's worker and nobody has read; the agent does not get them, so show them to the user. A worker that had to go on with them and could not ends a second time, with no `subagent_start` before it. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`, with its `provider`, its `model` and the `time` it ended). `stopReason` `"error"`: its run failed (`error` says why), and `usage` is what it spent before |
@@ -203,6 +203,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"steer_worker","name":"parser","content":"..."}` | `worker` | Yes |
 | `{"type":"stop_worker","name":"parser"}` | `worker` | Yes |
 | `{"type":"background_commands"}` | `background_commands` | Yes |
+| `{"type":"move_to_background"}` | `moved_to_background` | Yes |
 | `{"type":"stop_background_command","id":"sh-7k2m"}` | `background_command` | Yes |
 | `{"type":"reset"}` | `state`; none without a `req` | `busy` |
 | `{"type":"compact","focus":"the failing tests"}` | `compacted` | `busy` |
@@ -352,7 +353,7 @@ same `req`. The events of a task, and its failure, do not.
     ends before it takes the message, the message starts a new one. Several such messages reach the task in the order in
     which you sent them.
   - While the task only waits (see the event `waiting`) there is no answer beside it, and `text` is empty: the task takes the message and
-    answers at once.
+    answers at once. In the last turn that `--max-turns` allows, the task ends instead, and the message starts a new one.
   - `UserPromptSubmit` [hooks](hooks.md) run when the task takes the message, not before the answer at once, which has the
     message in its request. A client whose user has such a hook sends `steer` instead. A message that a hook refuses goes
     to no task: the `hook` event has `steer` and `block`.
@@ -387,6 +388,10 @@ same `req`. The events of a task, and its failure, do not.
   conversation that run or have ended, oldest first, and the end of one that runs. Both show a command with the fields of the
   [`background_command`](#output) line. The reply to a stop comes when the command has ended, with what it started, and other messages
   are read meanwhile; for one that has ended already it comes at once and says how. The agent is told that the user stopped it.
+- **`move_to_background`.** The command that the task waits for goes on in the background, and the agent goes on at once, as with Ctrl+B in
+  the terminal. `moved` in the reply is how many commands that were: 0 when the task waits for none. A `background_command` line tells of each.
+  The later calls of the same turn that change something [do not run](permissions-and-security.md#background-commands), and in the last turn that
+  `--max-turns` allows, the command is stopped a moment later, with the task.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
 - **`compact`.** Summarize the conversation and go on from the summary, as [`/compact`](slash-commands.md#compact) does; `focus`,

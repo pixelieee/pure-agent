@@ -372,7 +372,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       workerStep: (arg) => workerStep(arg, session.swarm?.list() ?? []) !== undefined,
       beside: () => besideNow(session),
       waitsForCommand: () => waitsForCommand(session),
-      moveCommands: () => moveWaited(session),
+      moveCommands: () => moveWaited(session) > 0,
       sessions: () => ({
         list: session.store.list().map((m) => ({ id: m.id, updated: m.updated, firstPrompt: m.title, turns: m.turns, model: m.model })),
         current: session.id ?? undefined,

@@ -15,7 +15,9 @@ import { SessionStore } from "../dist/session/store.js";
 import { api, client, jsonRun, tmp } from "./cli-harness.mjs";
 
 /** Goes on until the file `name` is in the folder. */
-const until = (name) => `node -e "console.log('up'); setInterval(() => require('fs').existsSync('${name}') && process.exit(3), 20)"`;
+// It ends by itself after the time that a test file has, so that a test that fails or is cut off leaves nothing behind.
+const until = (name) =>
+  `node -e "console.log('up'); setTimeout(() => process.exit(4), 60_000); setInterval(() => require('fs').existsSync('${name}') && process.exit(3), 20)"`;
 const allow = ["--allow", "exec"];
 const names = (body) => body.tools.map((t) => t.name);
 
@@ -102,6 +104,26 @@ describe("--rpc", () => {
     await c.close();
   });
 
+  test("the user has the command that the task waits for go on in the background", async () => {
+    const cwd = tmp();
+    const bodies = [];
+    api.reply = (b) => {
+      bodies.push(b);
+      return b.messages.length > 1 ? { text: "on" } : { tool: { id: "t1", name: "shell", input: { command: until("go.txt") } } };
+    };
+    const c = await client(["-C", cwd, ...allow]);
+    assert.equal((await c.ask({ type: "move_to_background" })).moved, 0);
+    c.send({ type: "prompt", content: "test it" });
+    await c.event("tool_output");
+    const reply = await c.ask({ type: "move_to_background" });
+    assert.deepEqual([reply.type, reply.moved], ["moved_to_background", 1]);
+    await c.event("waiting");
+    assert.match(JSON.stringify(bodies[1].messages.at(-1)), /The user moved it to the background after/);
+    fs.writeFileSync(path.join(cwd, "go.txt"), "");
+    assert.equal((await c.event("done")).stopReason, "end_turn");
+    await c.close();
+  });
+
   test("an interrupt with `keep`: the command that the task is at goes on, and the next task is told how it ended", async () => {
     const cwd = tmp();
     let asked = 0;
@@ -149,6 +171,12 @@ describe("--rpc", () => {
     assert.match(fs.readdirSync(kept).join(), /^unsaved-\w+$/);
     await unsaved.close();
     assert.deepEqual(fs.readdirSync(kept), []);
+
+    const named = await client(["-C", cwd, "--session", path.join(cwd, "mine.jsonl"), ...allow], { PURE_HOME: tmp() });
+    await named.run("serve it");
+    const [{ file: output }] = (await named.ask({ type: "background_commands" })).commands;
+    await named.close();
+    assert.match(fs.readFileSync(output, "utf8"), /^up/, "what it printed stays with a conversation that is kept in a file");
 
     const c = await client(["-C", cwd, "--save", ...allow], env);
     await c.run("serve it");
@@ -341,16 +369,16 @@ describe("in the terminal", () => {
     let started = false;
     const service = call({ command: "serve", service: true }).then(() => (started = true));
     await new Promise(setImmediate);
-    assert.equal(moveWaited({ commands }), false);
+    assert.equal(moveWaited({ commands }), 0);
     await new Promise(setImmediate);
     assert.equal(started, false, "it still waits for the first output");
     const long = call({ command: "npm test" });
     await new Promise(setImmediate);
-    assert.equal(moveWaited({ commands }), true);
+    assert.equal(moveWaited({ commands }), 1);
     assert.match(await long, /^The user moved it to the background/);
     await commands.close();
     await service;
-    assert.equal(moveWaited({}), false);
+    assert.equal(moveWaited({}), 0);
   });
 
   test("the rows beside the task, and what it waits for", () => {
