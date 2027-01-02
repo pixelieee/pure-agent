@@ -242,6 +242,7 @@ export class AgentSession {
   /** The same without the save. Returns whether the hooks added something. */
   private async close(reason: string): Promise<boolean> {
     await Promise.all([this.swarmMode?.close(), this.commands?.close()]);
+    if (reason !== "exit") this.commands?.reopen(); // for the next conversation, or this one when that can't be read
     const before = this.agent.log.length;
     await this.agent.end(reason);
     return this.agent.log.length > before;

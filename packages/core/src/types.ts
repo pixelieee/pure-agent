@@ -101,6 +101,8 @@ export interface ToolContext {
   exec: Executor;
   /** How deep the calling agent is: 0 for the top-level agent, 1 for its sub-agents. */
   depth?: number;
+  /** Whether the calling agent has background work (AgentOptions.background), which can tell it of an end after the call. A sub-agent and a fork have none. */
+  background?: boolean;
   signal: AbortSignal;
   /** Path of the calling agent, e.g. "agent" or "lead/research#2". */
   agent: string;

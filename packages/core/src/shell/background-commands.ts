@@ -37,6 +37,8 @@ export class BackgroundCommands implements Background {
   private readonly waiting = new Set<() => void>();
   /** Ends the wait of each call that looks at a command. */
   private readonly looking = new Set<() => void>();
+  /** The conversation is over. */
+  private over = false;
 
   constructor(private readonly options: BackgroundCommandsOptions = {}) {
     this.tools = backgroundTools(this);
@@ -52,6 +54,7 @@ export class BackgroundCommands implements Background {
    * @internal For the tools, as are checkRoom(), move(), untilEnd() and find().
    */
   start(spec: Omit<CommandSpec, "id">, exec: Executor, onOutput?: (text: string) => void): Command {
+    if (this.over) throw new ToolError("The conversation is over: no command starts any more.");
     const c = new Command({ ...spec, id: this.newId() }, exec, onOutput);
     this.commands.set(c.spec.id, c);
     void c.done.then(() => this.ended(c));
@@ -143,15 +146,21 @@ export class BackgroundCommands implements Background {
     return content === undefined ? undefined : { content, source: SOURCE };
   }
 
-  /** The conversation is over: stop everything, services too, and forget it. A run that still waits for one of them goes on without a report. */
+  /**
+   * The conversation is over: stop everything, services too, and forget it. A run that still goes on gets no report, and can start
+   * no command any more.
+   */
   async close(): Promise<void> {
-    // Again for what a run that had not stopped yet started meanwhile.
-    while (this.commands.size) {
-      const all = [...this.commands.values()];
-      for (const c of all) c.told = true;
-      await Promise.all(all.map((c) => c.stop("task")));
-      for (const c of all) this.commands.delete(c.spec.id);
-    }
+    this.over = true;
+    const all = [...this.commands.values()];
+    for (const c of all) c.told = true;
+    await Promise.all(all.map((c) => c.stop("task")));
+    for (const c of all) this.commands.delete(c.spec.id);
+  }
+
+  /** After close(), for an app that goes on with another conversation on the same object: commands can start again. */
+  reopen(): void {
+    this.over = false;
   }
 
   // --- Background ---

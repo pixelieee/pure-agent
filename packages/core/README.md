@@ -156,12 +156,12 @@ const agent = new Agent({ tools: [read, write, edit, ...commands.tools], backgro
 - `list()` and `onChange` are for showing them, and `moveAll()` sends the commands that calls are waiting for to the background.
 - After a compaction the model is told again what is running.
 - A sub-agent's commands run to their end, or are killed when their time is up, and it can't look at the others. A fork does not
-  get the parent's `background`. Give both `foregroundTools(tools)`, which has the plain `shell` in place of these three. A tool that you wrapped is not
+  get the parent's `background`, and can start none in the background. Give both `foregroundTools(tools)`, which has the plain `shell` in place of these three. A tool that you wrapped is not
   replaced: wrap what it returns.
 - A `PostToolUse` hook sees the result of the call, not what a command prints after it went to the background. The end runs no hook.
 - An executor has to end the command itself, and what it started, when `signal` aborts. One that does not call `onOutput` shows the
   output only at the end.
-- Call `close()` when the conversation is over: until then a service keeps the process running. Whatever still runs when the process exits is killed. For a conversation that goes on
+- Call `close()` when the conversation is over: until then a service keeps the process running. After it no command starts, until `reopen()`. Whatever still runs when the process exits is killed. For a conversation that goes on
   from a saved log, `cutOff(log)` is a notice that names the commands whose end nobody knows.
 - `joinBackgrounds(commands, other)` makes one `background` of several.
 

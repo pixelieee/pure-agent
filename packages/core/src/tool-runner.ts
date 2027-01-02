@@ -146,6 +146,7 @@ export class ToolRunner {
         return () => rt.children.delete(send);
       },
       depth: rt.depth,
+      background: rt.background() !== undefined,
     };
     const { depth, maxDepth, limiter } = rt;
     const ctx = handDown(base, this.host.gates(), this.host.hooks(), { depth, maxDepth, limiter, report: (c) => rt.childRuns.push(c) });
