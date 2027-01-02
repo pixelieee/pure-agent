@@ -177,7 +177,8 @@ or when it takes longer than its call waits. It needs the same approval as any o
 runs in the background or goes on after the task; a command that you have allowed for the session may run in any of these ways.
 
 - The task stays open until they have ended, and the model is told of each end. A service, a command that the model says does not end by
-  itself, such as a development server, goes on after the task.
+  itself, such as a development server, goes on after the task. Its start takes until it has printed something and then nothing for 1.5 seconds,
+  10 seconds at most, and the model gets that output.
 - `/shells` lists them, and `/shells stop <id>` stops one. Esc or Ctrl+C stops the task and all of them, services too. So does the end of the
   conversation (`/new`, `/resume`) or of pure.
 - One that is no service is stopped after an hour, or the shorter time that the model gives it. Once a client of `--rpc` has closed its input,

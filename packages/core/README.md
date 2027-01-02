@@ -150,6 +150,8 @@ const agent = new Agent({ tools: [read, write, edit, ...commands.tools], backgro
   that may change something do not run then, as they were written for after it: a tool of yours that returns early can ask for the same with `ToolContext.holdRest(why)`.
 - When one ends, the model gets a notice: how it ended, how long it took, and the last 20 lines it printed. A run whose model has
   ended its turn waits for that. No notice comes for an end that `shell_output` or `shell_stop` has already shown.
+- The call that starts a `service` gives its first output: it waits until the service has printed something and then nothing for 1.5
+  seconds, or has ended, for 10 seconds at most (`startMs`).
 - A `service` does not end by itself: no run waits for it, and it goes on after the run. An interrupt, `stopCommand(id)` and
   `close()` stop it.
 - At most 8 can be started at once. One that is no service is stopped after an hour, or after its `timeout_seconds`.

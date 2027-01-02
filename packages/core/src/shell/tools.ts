@@ -57,7 +57,7 @@ export function backgroundTools(commands: BackgroundCommands): Tool[] {
         service: {
           type: "boolean",
           description:
-            "The command does not end by itself (a development server). It runs in the background, the task does not wait for it, and it goes on after the task, until it is stopped or the conversation is closed.",
+            "The command does not end by itself (a development server). It runs in the background; the call gives you what it prints at the start, or how it ended if it did. The task does not wait for it, and it goes on after the task, until it is stopped or the conversation is closed.",
         },
       },
       required: ["command"],
@@ -73,7 +73,11 @@ export function backgroundTools(commands: BackgroundCommands): Tool[] {
       const c = commands.start({ command, service, ...(description ? { description } : {}) }, ctx.exec, background ? undefined : ctx.output);
       if (background) {
         commands.move(c, timeout_seconds === undefined ? undefined : timeout_seconds * 1000);
-        return goesOn(c.info(), "asked", "");
+        if (!service) return goesOn(c.info(), "asked", "");
+        await commands.untilStarted(c, ctx.signal);
+        if (!c.ended) return goesOn(c.info(), "asked", c.take());
+        c.told = true;
+        return look(c.info(), c.take());
       }
 
       const stop = () => void c.stop("task");

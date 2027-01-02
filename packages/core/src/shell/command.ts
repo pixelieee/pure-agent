@@ -52,6 +52,8 @@ export class Command {
   /** The model knows that it has ended. */
   told = false;
   inBackground = false;
+  /** Called when it prints something, in the background too. */
+  onPrint?: () => void;
   /** Once it has ended. Without the output when that was in the background: what is kept of it is in take() and last(). */
   result?: ExecResult;
   endedAt?: number;
@@ -100,6 +102,7 @@ export class Command {
     this.unseen.add(text);
     this.tail = endOf(this.tail + text, TAIL_MAX);
     this.onOutput?.(text);
+    this.onPrint?.();
   }
 
   get ended(): boolean {

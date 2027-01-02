@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, mock, test } from "node:test";
-import { Agent, shell } from "@pure-agent/core";
+import { Agent, BackgroundCommands, shell } from "@pure-agent/core";
 import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
 import { shells } from "../dist/commands/shells.js";
 import { besideNow, commandEnded, commandTable, servicesRunning } from "../dist/modes/beside.js";
@@ -177,12 +177,7 @@ describe("a session's conversations", () => {
   function make(more = {}) {
     const cwd = tmp();
     const ends = [];
-    let session;
-    const commands = sessionCommands(
-      tmp(),
-      () => session.id,
-      (c) => c.endedAt && ends.push(c.stoppedBy),
-    );
+    const commands = new BackgroundCommands({ startMs: 0, onChange: (c) => c.endedAt && ends.push(c.stoppedBy) });
     const exec = {
       cwd,
       platform: "posix",
@@ -192,7 +187,7 @@ describe("a session's conversations", () => {
           signal.addEventListener("abort", () => resolve({ stdout: "", stderr: "", exitCode: null, killed: "interrupted" }), { once: true }),
         ),
     };
-    session = new AgentSession({
+    const session = new AgentSession({
       agent: { executor: exec, tools: withCommands([shell], commands) },
       provider: "anthropic",
       api: undefined,

@@ -12,6 +12,9 @@ import { endNotice, stillRunning } from "./words.js";
 const MAX_RUNNING = 8;
 /** How long a command may run in the background, unless it is a service or its call says less. */
 const LIMIT_MS = 3_600_000;
+/** How long the start of a service is watched at most, and how long it has to be quiet after it printed something. */
+const START_MS = 10_000;
+const QUIET_MS = 1_500;
 /** The source of its notices. */
 const SOURCE = "shell";
 
@@ -22,6 +25,11 @@ export interface BackgroundCommandsOptions {
    * gives it deletes it. Left out, or undefined: no files.
    */
   dir?: () => string | undefined;
+  /**
+   * How long the call that starts a service waits for what it prints first, or for its end, in ms. Default 10,000. The wait is over
+   * sooner when the service has printed something and then nothing for 1.5 seconds.
+   */
+  startMs?: number;
   /** Called when a command goes to the background, and when one that was there has ended. */
   onChange?(command: CommandInfo): void;
 }
@@ -53,7 +61,7 @@ export class BackgroundCommands implements Background {
 
   /**
    * Start a command in the foreground. `onOutput` gets what it prints while it is there.
-   * @internal For the tools, as are checkRoom(), move(), untilEnd() and find().
+   * @internal For the tools, as are checkRoom(), move(), untilEnd(), untilStarted() and find().
    */
   start(spec: Omit<CommandSpec, "id">, exec: Executor, onOutput?: (text: string) => void): Command {
     if (this.over) throw new ToolError("The conversation is over: no command starts any more.");
@@ -108,6 +116,22 @@ export class BackgroundCommands implements Background {
     clearTimeout(timer);
     signal.removeEventListener("abort", leave);
     this.looking.delete(leave);
+  }
+
+  /**
+   * Wait until a service has printed its first words, or has ended: see BackgroundCommandsOptions.startMs.
+   * @internal
+   */
+  async untilStarted(c: Command, signal: AbortSignal): Promise<void> {
+    const quiet = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    c.onPrint = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => quiet.abort(), QUIET_MS);
+    };
+    await this.untilEnd(c, this.options.startMs ?? START_MS, AbortSignal.any([signal, quiet.signal]));
+    c.onPrint = undefined;
+    clearTimeout(timer);
   }
 
   /**
