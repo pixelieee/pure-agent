@@ -39,6 +39,8 @@ export class BackgroundCommands implements Background {
   private readonly looking = new Set<() => void>();
   /** The conversation is over. */
   private over = false;
+  /** When those in the background are stopped at the latest (endWithin), in milliseconds since 1970. */
+  private latest = Infinity;
 
   constructor(private readonly options: BackgroundCommandsOptions = {}) {
     this.tools = backgroundTools(this);
@@ -83,7 +85,8 @@ export class BackgroundCommands implements Background {
     } catch {
       // No place for a file: the command goes on without one.
     }
-    c.toBackground({ dir, ...(c.spec.service ? {} : { limitMs }) });
+    c.toBackground(dir);
+    if (!c.spec.service) c.limitTo(Math.min(limitMs, this.latest - Date.now()));
     this.changed(c);
   }
 
@@ -119,6 +122,15 @@ export class BackgroundCommands implements Background {
   }
 
   /**
+   * From now on a command may run in the background for `ms` at most, all together: for an app whose user has gone, and that
+   * ends with the task. Services are not counted, as no task waits for them.
+   */
+  endWithin(ms: number): void {
+    this.latest = Date.now() + ms;
+    for (const c of this.background()) if (!c.ended && !c.spec.service) c.limitTo(ms);
+  }
+
+  /**
    * A command of the background by its id, or a ToolError that names those there are.
    * @internal
    */
@@ -138,8 +150,8 @@ export class BackgroundCommands implements Background {
   }
 
   /**
-   * For a conversation that goes on from a saved `log`: which of its commands ran when it was closed, so that nobody knows how
-   * they ended. Undefined when there are none, or the log says so already. Give it to the agent as a notice.
+   * For a conversation that goes on from a saved `log`: which of its commands ran when its process was killed, so that nobody
+   * knows how they ended. Undefined when there are none, or the log says so already. Give it to the agent as a notice.
    */
   cutOff(log: readonly LogEvent[]): BackgroundReport | undefined {
     const content = cutOff(log, (id) => this.commands.has(id));
@@ -148,14 +160,17 @@ export class BackgroundCommands implements Background {
 
   /**
    * The conversation is over: stop everything, services too, and forget it. A run that still goes on gets no report, and can start
-   * no command any more.
+   * no command any more. Returns the ends that the model has not heard of, for the log: a conversation that is opened again
+   * without them was cut off (see cutOff).
    */
-  async close(): Promise<void> {
+  async close(): Promise<BackgroundReport[]> {
     this.over = true;
     const all = [...this.commands.values()];
+    const untold = all.filter((c) => c.inBackground && !c.told);
     for (const c of all) c.told = true;
     await Promise.all(all.map((c) => c.stop("task")));
     for (const c of all) this.commands.delete(c.spec.id);
+    return untold.map((c) => ({ content: endNotice(c, true), source: SOURCE }));
   }
 
   /** After close(), for an app that goes on with another conversation on the same object: commands can start again. */

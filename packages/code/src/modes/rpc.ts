@@ -32,6 +32,8 @@ import { runTask } from "./task.js";
 const CLOSED = "The client closed its input.";
 /** How long the replies that wait for the network may still take once the input is closed (and the session has ended). */
 const LATE_REPLIES_MS = 3000;
+/** How long the task's background commands may still take once the input is closed: as long as a call waits for its command. */
+const LATE_COMMANDS_MS = 120_000;
 
 /** `mcpWait`: how many ms after the start, or a reload, a task still waits for the MCP servers. The tools of a later one are announced to the model. */
 export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> {
@@ -245,6 +247,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
   approvals.denyAll(CLOSED);
   for (const id of pendingQuestions) ctx.current?.send({ type: "answer", id, reason: CLOSED });
   pendingQuestions.clear();
+  session.commands?.endWithin(LATE_COMMANDS_MS);
   await running;
   await ctx.session.end("exit");
   // A one-shot client (`echo ... | pure --rpc`) still reads; a model endpoint that never answers must not hold the exit.

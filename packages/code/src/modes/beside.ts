@@ -34,6 +34,10 @@ export function commandState(c: CommandInfo): string {
 /** The line for the user when a command of the background has ended. */
 export const commandEnded = (c: CommandInfo): string => `background command ${c.id}: ${commandState(c)} · ${purpose(c)}`;
 
+/** What the line prompt says after a task of each service that goes on: nothing else there shows it. */
+export const servicesRunning = (commands: readonly CommandInfo[]): string[] =>
+  commands.filter((c) => c.service && c.endedAt === undefined).map((c) => `${c.id} is still running: ${purpose(c)} · /shells stop ${c.id}`);
+
 /** The commands as a table, oldest first. */
 export function commandTable(commands: readonly CommandInfo[]): string[] {
   const states = commands.map(commandState);

@@ -173,14 +173,21 @@ benchmark runner uses one that runs every tool inside Docker.
 ### Background commands
 
 In an interactive session and with `--rpc`, a shell command can go on while the agent does something else: when the model starts it so,
-or when it takes longer than its call waits. It needs the same approval as any other command, before it starts.
+or when it takes longer than its call waits. It needs the same approval as any other command, before it starts. The question says when it
+runs in the background or goes on after the task; a command that you have allowed for the session may run in any of these ways.
 
 - The task stays open until they have ended, and the model is told of each end. A service, a command that the model says does not end by
   itself, such as a development server, goes on after the task.
 - `/shells` lists them, and `/shells stop <id>` stops one. Esc or Ctrl+C stops the task and all of them, services too. So does the end of the
   conversation (`/new`, `/resume`) or of pure.
-- One that is no service is stopped after an hour, or the shorter time that the model gives it.
-- All that one prints goes to a file in `~/.pure/command-output/<session>/`, which only you can read on macOS and Linux. It is removed after 7 days.
+- One that is no service is stopped after an hour, or the shorter time that the model gives it. Once a client of `--rpc` has closed its input,
+  two minutes are left.
+- When a command goes to the background although the model did not ask for it, as its time is up, the later calls of the same turn that
+  change files or run commands do not run: they were written for after it. The model is told so.
+- When pure is killed, or the computer loses power, nobody stops them: one may still be running. You and the model are told which, with the
+  first task after you open the conversation again. End such a process yourself.
+- All that one prints goes to a file in `~/.pure/command-output/<session>/`, which only you can read on macOS and Linux. It is removed after 7 days,
+  or at the end of pure when the conversation is not saved.
 
 Tool results have size limits. Each tool's description states them, and a result that hits one says so, so
 the model is never handed a cut or partial result as if it were whole:

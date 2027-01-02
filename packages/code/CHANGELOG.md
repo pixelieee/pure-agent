@@ -11,6 +11,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Background commands, in an interactive session and over `--rpc`: the model can let a shell command go on while it does something else,
   and is told when it ends. `/shells` lists them and stops one; over `--rpc` there are `background_command` lines and the requests
   `background_commands` and `stop_background_command`. What they print is kept in `~/.pure/command-output/` for 7 days.
+  The question before a command says when it runs in the background or goes on after the task.
 - `/skill:<name>` in a message to the running task: it goes to the task with the skill's instructions, in the terminal and over `--rpc`
   (`steer`, and `aside` with `steer`). In the terminal it waited for the end of the task, and over `--rpc` it was plain text.
 - `--rpc` and `--json` have the event `call_writing`: the pieces of a tool call while the model writes it, so that a long file or page is

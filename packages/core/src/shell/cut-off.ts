@@ -1,4 +1,4 @@
-// Which background commands a saved conversation never told the end of. It is read off the texts that the model got (see
+// Which background commands a saved conversation never told the end of, as pure was killed while they ran. It is read off the texts that the model got (see
 // words.ts), as the log has nothing else about them.
 import { outputText } from "../log.js";
 import type { LogEvent } from "../types.js";
@@ -8,7 +8,8 @@ const ID = "sh-[0-9a-z]{4}";
 const WENT_ON = new RegExp(`^(?:Running in the background|Not ended after|The user moved it to the background)[^\\n]*? as (${ID})[.,]`);
 /** Where an end is told: a notice, or the answer of shell_output or shell_stop. */
 const ENDED = new RegExp(`^(?:The background command )?(${ID}) (?:ended|was stopped)`);
-const BEGINS = "The conversation was closed while these background commands were running, so how they ended is not known:";
+const BEGINS =
+  "pure stopped without closing the conversation while these background commands were running. How they ended is not known, and one may still be running:";
 
 /** What to tell the model of such commands; undefined when there are none. `known`: those that this process has itself. */
 export function cutOff(log: readonly LogEvent[], known: (id: string) => boolean): string | undefined {

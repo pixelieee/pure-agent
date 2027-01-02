@@ -34,14 +34,23 @@ export async function pruneCommandOutput(root: string, keptMs = KEPT_MS): Promis
 
 /**
  * The folder for the next command's output, for BackgroundCommands: that of the conversation `id()`, or one of this
- * process's own while it has none. Old output is removed when the first command asks.
+ * process's own while it has none, which goes when the process ends. Old output is removed now.
  */
 export function commandOutput(root: string, id: () => string | null): () => string {
   const own = `unsaved-${randomBytes(6).toString("hex")}`;
-  let pruned = false;
+  let used = false;
+  const remove = () => {
+    try {
+      fs.rmSync(path.join(root, own), { recursive: true, force: true });
+    } catch {
+      // In use by something a command left behind: it goes with the old output.
+    }
+  };
+  void pruneCommandOutput(root);
   return () => {
-    if (!pruned) void pruneCommandOutput(root);
-    pruned = true;
-    return path.join(root, id() ?? own);
+    const saved = id();
+    if (saved === null && !used) process.once("exit", remove);
+    used ||= saved === null;
+    return path.join(root, saved ?? own);
   };
 }

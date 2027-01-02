@@ -65,6 +65,7 @@ export class Command {
   private printed = 0;
   private file?: OutputFile;
   private limit?: NodeJS.Timeout;
+  private limitAt = Infinity;
 
   /** `onOutput` gets what it prints for as long as it is in the foreground. */
   constructor(
@@ -105,16 +106,24 @@ export class Command {
     return this.result !== undefined;
   }
 
-  /** Go on without the call that started it: output goes to a file in `dir`, and after `limitMs`, if given, it is stopped. */
-  toBackground({ dir, limitMs }: { dir?: string; limitMs?: number }): void {
+  /** Go on without the call that started it, with the output in a file in `dir`. */
+  toBackground(dir?: string): void {
     if (this.inBackground || this.ended) return;
     this.inBackground = true;
     this.onOutput = undefined;
     if (dir !== undefined) this.file = OutputFile.create(dir, this.spec.id);
     this.file?.add(String(this.early));
     this.early = undefined;
-    if (limitMs !== undefined) this.limit = setTimeout(() => void this.stop("limit"), limitMs);
     this.letGo();
+  }
+
+  /** Stop it when it still runs after `ms`. Of several limits the earliest counts. */
+  limitTo(ms: number): void {
+    const at = Date.now() + ms;
+    if (this.ended || at >= this.limitAt) return;
+    this.limitAt = at;
+    clearTimeout(this.limit);
+    this.limit = setTimeout(() => void this.stop("limit"), Math.max(0, ms));
   }
 
   /** Stop it with everything it started. Resolves once it has ended. */

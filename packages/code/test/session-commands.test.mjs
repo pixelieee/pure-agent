@@ -7,7 +7,7 @@ import { after, before, describe, mock, test } from "node:test";
 import { Agent, shell } from "@pure-agent/core";
 import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
 import { shells } from "../dist/commands/shells.js";
-import { besideNow, commandEnded, commandTable } from "../dist/modes/beside.js";
+import { besideNow, commandEnded, commandTable, servicesRunning } from "../dist/modes/beside.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { commandOutput, pruneCommandOutput } from "../dist/session/command-output.js";
 import { sessionCommands, withCommands } from "../dist/session/session-commands.js";
@@ -75,6 +75,13 @@ describe("--rpc", () => {
         ? { text: "it runs" }
         : { tool: { id: "t1", name: "shell", input: { command: until("never"), description: "Start the server", service: true } } };
     };
+    const kept = path.join(env.PURE_HOME, "command-output");
+    const unsaved = await client(["-C", cwd, ...allow], env);
+    await unsaved.run("serve it");
+    assert.match(fs.readdirSync(kept).join(), /^unsaved-\w+$/);
+    await unsaved.close();
+    assert.deepEqual(fs.readdirSync(kept), []);
+
     const c = await client(["-C", cwd, "--save", ...allow], env);
     await c.run("serve it");
     const { session } = await c.ask({ type: "state" });
@@ -88,8 +95,48 @@ describe("--rpc", () => {
     await again.run("is it up?");
     await again.run("sure?");
     await again.close();
-    const told = JSON.stringify(bodies.at(-1).messages).match(/so how they ended is not known:\\n- sh-\w{4}: Start the server/g);
+    const told = JSON.stringify(bodies.at(-1).messages).match(/sh-\w{4} was stopped when the conversation was closed\.\\nPurpose: Start the server/g);
     assert.equal(told.length, 1);
+    assert.doesNotMatch(again.stderr(), /still be running/);
+  });
+
+  test("of a pure that was killed one may still be running: the model and the user are told once", async () => {
+    const env = { PURE_HOME: tmp() };
+    const cwd = tmp();
+    let last;
+    api.reply = (b) => {
+      last = JSON.stringify(b.messages);
+      return b.messages.length > 1
+        ? { text: "it runs" }
+        : { tool: { id: "t1", name: "shell", input: { command: until("go.txt"), description: "Start the server", service: true } } };
+    };
+    const c = await client(["-C", cwd, "--save", ...allow], env);
+    await c.run("serve it");
+    const { session } = await c.ask({ type: "state" });
+    c.kill("SIGKILL");
+    await c.exited;
+    const again = await client(["-C", cwd, "--save", ...allow], env);
+    await again.ask({ type: "open", id: session });
+    await again.run("is it up?");
+    await again.run("sure?");
+    await again.close();
+    fs.writeFileSync(path.join(cwd, "go.txt"), "");
+    const line = /one may still be running:(?:\\n|\r?\n)- sh-\w{4}: Start the server/g;
+    assert.equal(last.match(line).length, 1);
+    assert.equal(again.stderr().match(line).length, 1);
+  });
+
+  test("once the client has closed its input, a command in the background has two minutes left", async () => {
+    // Two minutes are over at once in this pure.
+    const soon = "const s = globalThis.setTimeout; globalThis.setTimeout = (f, ms, ...a) => s(f, ms > 100_000 && ms <= 120_000 ? 50 : ms, ...a);";
+    api.reply = (b) =>
+      b.messages.length > 1 ? { text: "waiting" } : { tool: { id: "t1", name: "shell", input: { command: until("never"), background: true } } };
+    const c = await client(["-C", tmp(), ...allow], { NODE_OPTIONS: `--import "data:text/javascript,${encodeURIComponent(soon)}"` });
+    c.send({ type: "prompt", content: "test it" });
+    await c.until((e) => e.type === "background_command");
+    const closed = c.close();
+    assert.equal((await c.until((e) => e.type === "background_command")).stoppedBy, "limit");
+    await closed;
   });
 
   test("a sub-agent has the plain shell, and a one-shot run too", async () => {
@@ -242,6 +289,12 @@ describe("in the terminal", () => {
     assert.deepEqual(asked, ["sh-ab12", "sh-ef56"]);
     assert.equal(await say("stop sh-none"), "there is no background command sh-none");
     for (const arg of ["stop", "kill sh-ab12", "stop a b"]) assert.equal(await say(arg), "/shells · /shells stop <id>");
+  });
+
+  test("the line prompt says after a task which services go on", () => {
+    assert.deepEqual(servicesRunning([running, server, { ...server, endedAt: now }]), [
+      "sh-cd34 is still running: npm run dev · /shells stop sh-cd34",
+    ]);
   });
 
   test("its end is a line of its own", () => {

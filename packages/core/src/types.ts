@@ -120,6 +120,11 @@ export interface ToolContext {
    * it goes out as `tool_output` live events, never to the model, which gets the tool's result.
    */
   output?(text: string): void;
+  /**
+   * For a tool that returns before its work is done, without the model having asked for that: the calls behind this one in the
+   * same turn were written for after it, so those that may change something do not run, and have `why` as their result.
+   */
+  holdRest?(why: string): void;
 }
 
 /** A question for the user (ToolContext.ask). Without options the answer is free text. */

@@ -3,7 +3,7 @@
 import { SHELL_TEXT, shell, shellResult, type ShellInput } from "../tools/shell.js";
 import { ToolError, type Tool } from "../types.js";
 import type { BackgroundCommands } from "./background-commands.js";
-import { goesOn, look, stopped } from "./words.js";
+import { goesOn, look, notRun, stopped } from "./words.js";
 
 /** How long a call waits for its command, unless it says so itself. */
 const WAIT_S = 120;
@@ -89,7 +89,9 @@ export function backgroundTools(commands: BackgroundCommands): Tool[] {
       );
       try {
         await Promise.race([c.done, c.moved]);
-        return c.inBackground ? goesOn(c.info(), timeIsUp ? "time" : "user", c.take()) : shellResult(c.result!);
+        if (!c.inBackground) return shellResult(c.result!);
+        ctx.holdRest?.(notRun(c.spec.id));
+        return goesOn(c.info(), timeIsUp ? "time" : "user", c.take());
       } finally {
         clearTimeout(timer);
         ctx.signal.removeEventListener("abort", stop);

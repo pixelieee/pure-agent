@@ -128,6 +128,7 @@ export async function client(args = [], env = {}) {
     run: async (content, more) => (send({ type: "prompt", content, ...more }), event("done")),
     kill: (signal) => p.child.kill(signal),
     exited: p.exited,
+    stderr: p.stderr,
     close: async () => (p.child.stdin.end(), assert.equal(await p.exited, 0, p.stderr())),
     /** Everything it has written, on both streams. */
     output: () => JSON.stringify([ready, ...seen]) + p.stderr(),

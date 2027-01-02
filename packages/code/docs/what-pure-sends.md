@@ -222,10 +222,12 @@ The end of its output:
 ```
 
 The line with the file is there when there is more output than that; without any, the last part is `It printed nothing.` One
-that was stopped `was stopped`, `was stopped by the user`, `was stopped because the task ended` or `was stopped at its time limit`.
+that was stopped `was stopped`, `was stopped by the user`, `was stopped because the task ended`, `was stopped at its time limit`
+or `was stopped when the conversation was closed`.
 
-After a compaction, `Still running in the background:` with a line for each. In a conversation that is opened again, before your first
-message: `The conversation was closed while these background commands were running, so how they ended is not known:`, with a line for each.
+After a compaction, `Still running in the background:` with a line for each. In a conversation that is opened again after pure was killed,
+with your first message: `pure stopped without closing the conversation while these background commands were running. How they ended is not known, and one may still be running:`,
+with a line for each.
 
 ## Text added to your own message
 

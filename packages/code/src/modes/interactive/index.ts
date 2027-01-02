@@ -15,7 +15,7 @@ import {
   type CustomProvider,
   type Effort,
 } from "@pure-agent/ai";
-import { age, duration } from "@pure-agent/tui";
+import { age } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel } from "../../commands/shared.js";
 import { parseLine } from "../../commands/parse.js";
@@ -31,7 +31,7 @@ import { type ModeContext, needsSetup } from "../context.js";
 import { describeError } from "../errors.js";
 import { printOutput } from "../print.js";
 import { c, safe } from "../../common/terminal-text.js";
-import { besideNow, commandEnded } from "../beside.js";
+import { besideNow, commandEnded, servicesRunning } from "../beside.js";
 import { swarmTable } from "../swarm-table.js";
 import { runTask } from "../task.js";
 import { Interactive } from "./app.js";
@@ -223,6 +223,7 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
       await runTask(ctx, parsed.text, out);
       const workers = session.swarm?.summary() ?? [];
       if (workers.length) lineOut.print(...swarmTable(workers));
+      for (const line of servicesRunning(session.commands?.list() ?? [])) lineOut.note(line);
     } else if (parsed.kind === "unknown") {
       const hint = parsed.suggestion ? `did you mean /${parsed.suggestion}?` : "/help lists the commands";
       console.log(`${c.yellow(`unknown command ${safe(parsed.word)}`)} ${c.gray(`— ${hint} · //${safe(parsed.word.slice(1))} sends it as text`)}`);
