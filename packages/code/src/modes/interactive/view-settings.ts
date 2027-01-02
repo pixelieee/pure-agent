@@ -78,7 +78,7 @@ export const VIEW_USAGE =
 /** Parse `/view <setting> <value>`; returns undefined when the setting or value is unknown. */
 export function parseViewArg(arg: string): { key: keyof ViewSettings; value: ViewSettings[keyof ViewSettings] } | undefined {
   const [name = "", value = ""] = arg.trim().toLowerCase().split(/\s+/);
-  const key = VIEW_NAMES[name];
+  const key = Object.hasOwn(VIEW_NAMES, name) ? VIEW_NAMES[name] : undefined;
   const v = key === "thinking" ? thinkingView(value) : value;
   if (!key || !(VIEW_ROWS[key].values as readonly string[]).includes(v ?? "")) return undefined;
   return { key, value: v as ViewSettings[keyof ViewSettings] };
