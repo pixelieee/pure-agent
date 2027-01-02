@@ -106,6 +106,10 @@ export interface Host {
   workerStep?(arg: string): boolean;
   /** The swarm's workers and the background commands that are at work, and whether the agent has nothing to do but wait for them. */
   beside?(): Beside | undefined;
+  /** Whether the task has waited for a shell command for a while, which the user may move to the background. */
+  waitsForCommand?(): boolean;
+  /** Move the commands that the task waits for to the background; whether there were any. */
+  moveCommands?(): boolean;
 }
 
 /** A picker shown in the input's place. */
@@ -856,6 +860,10 @@ export class Interactive {
         if (last !== undefined) return void ed.setText(last);
         break;
       }
+      case "background":
+        // Otherwise it moves the cursor, as in a shell.
+        if (this.run && !menu && this.host.moveCommands?.()) return;
+        break;
       case "expand":
         return this.openPager();
       case "redraw":
@@ -889,6 +897,10 @@ export class Interactive {
     } catch (err) {
       this.transcript.error(this.host.describeError(err)); // a skill that is not there
     }
+  }
+
+  private busyKeys(): [string, string][][] {
+    return busyKeys(this.legacyKeys, this.atOnce, this.enter, this.waiting.queued, this.host.waitsForCommand?.());
   }
 
   /** The agent only waits for work beside it, and takes at once what it is sent. */
@@ -1023,7 +1035,7 @@ export class Interactive {
           : { context: info.contextWindow && used.context ? (100 * used.context) / info.contextWindow : undefined }),
         tokens: used.total || undefined,
         // An approval prompt has its own keys; the busy ones would not apply to it.
-        keys: this.run ? (this.prompts.length ? [[]] : busyKeys(this.legacyKeys, this.atOnce, this.enter, this.waiting.queued)) : undefined,
+        keys: this.run ? (this.prompts.length ? [[]] : this.busyKeys()) : undefined,
         notice: Date.now() - this.exitArmed < 2000 ? "press ctrl+c again to exit" : undefined,
         hint: this.editor.mode === "shell" ? "shell command · backspace leaves shell mode" : MODE_HINT[this.mode],
       },

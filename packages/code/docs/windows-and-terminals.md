@@ -118,7 +118,7 @@ Linux console and `TERM=dumb`) each frame is drawn at once, without flicker.
 | macOS Terminal, iTerm2 | Works. For Alt keys, set Option to send Meta or Esc+ |
 | kitty, WezTerm, foot, Ghostty | Full key support through the kitty keyboard protocol |
 | xterm | Full key support through `modifyOtherKeys` |
-| tmux, screen, SSH | Works. Richer key protocols may not pass through; pure then uses the legacy keys |
+| tmux, screen, SSH | Works. Richer key protocols may not pass through; pure then uses the legacy keys. tmux takes Ctrl+B for itself: press it twice |
 | `TERM=dumb`, or `--plain` | Plain lines, no full-screen input |
 
 If the screen looks wrong after a resize or another program wrote to it, press Ctrl+L to redraw.

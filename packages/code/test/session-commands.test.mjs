@@ -7,7 +7,7 @@ import { after, before, describe, mock, test } from "node:test";
 import { Agent, BackgroundCommands, shell } from "@pure-agent/core";
 import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
 import { shells } from "../dist/commands/shells.js";
-import { besideNow, commandEnded, commandTable, servicesRunning } from "../dist/modes/beside.js";
+import { besideNow, commandEnded, commandTable, moveWaited, servicesRunning } from "../dist/modes/beside.js";
 import { AgentSession } from "../dist/session/agent-session.js";
 import { commandOutput, outputFolder, pruneCommandOutput } from "../dist/session/command-output.js";
 import { sessionCommands, withCommands } from "../dist/session/session-commands.js";
@@ -303,6 +303,32 @@ describe("in the terminal", () => {
   const server = info({ id: "sh-cd34", command: "npm run dev", service: true });
   const failed = info({ id: "sh-ef56", endedAt: now - 53_000, exitCode: 1 });
   const stopped = info({ id: "sh-gh78", endedAt: now - 53_000, exitCode: null, stoppedBy: "model", command: "x\x1b[2J" });
+
+  test("the key that moves a command leaves a look and the start of a service alone", async () => {
+    const commands = new BackgroundCommands();
+    const exec = (_, { signal }) =>
+      new Promise((ok) => signal.addEventListener("abort", () => ok({ stdout: "", stderr: "", exitCode: null }), { once: true }));
+    const ctx = {
+      exec: { cwd: process.cwd(), platform: "posix", shell: "bash", exec },
+      signal: new AbortController().signal,
+      output() {},
+      holdRest() {},
+    };
+    const call = (input) => commands.tools.find((t) => t.name === "shell").run(input, { ...ctx, background: commands });
+    let started = false;
+    const service = call({ command: "serve", service: true }).then(() => (started = true));
+    await new Promise(setImmediate);
+    assert.equal(moveWaited({ commands }), false);
+    await new Promise(setImmediate);
+    assert.equal(started, false, "it still waits for the first output");
+    const long = call({ command: "npm test" });
+    await new Promise(setImmediate);
+    assert.equal(moveWaited({ commands }), true);
+    assert.match(await long, /^The user moved it to the background/);
+    await commands.close();
+    await service;
+    assert.equal(moveWaited({}), false);
+  });
 
   test("the rows beside the task, and what it waits for", () => {
     const of = (list, more) => besideNow({ commands: { list: () => list, ...more } });

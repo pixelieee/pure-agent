@@ -31,7 +31,7 @@ import { type ModeContext, needsSetup } from "../context.js";
 import { describeError } from "../errors.js";
 import { printOutput } from "../print.js";
 import { c, safe } from "../../common/terminal-text.js";
-import { besideNow, commandEnded, servicesRunning } from "../beside.js";
+import { besideNow, commandEnded, moveWaited, servicesRunning, waitsForCommand } from "../beside.js";
 import { swarmTable } from "../swarm-table.js";
 import { runTask } from "../task.js";
 import { Interactive } from "./app.js";
@@ -371,6 +371,8 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       startSwarm: () => void session.startSwarm(),
       workerStep: (arg) => workerStep(arg, session.swarm?.list() ?? []) !== undefined,
       beside: () => besideNow(session),
+      waitsForCommand: () => waitsForCommand(session),
+      moveCommands: () => moveWaited(session),
       sessions: () => ({
         list: session.store.list().map((m) => ({ id: m.id, updated: m.updated, firstPrompt: m.title, turns: m.turns, model: m.model })),
         current: session.id ?? undefined,

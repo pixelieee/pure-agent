@@ -50,7 +50,23 @@ describe("keymap", () => {
   test("the ? sheet and the busy hints follow the terminal", () => {
     assert.deepEqual(
       shortcuts().map(([k]) => k),
-      ["enter", "ctrl+enter", "enter enter", "shift+enter", "esc", "↑", "/", "shift+tab", "alt+m", "alt+e", "ctrl+o", "ctrl+c", "ctrl+l", "ctrl+d"],
+      [
+        "enter",
+        "ctrl+enter",
+        "enter enter",
+        "shift+enter",
+        "esc",
+        "↑",
+        "/",
+        "shift+tab",
+        "alt+m",
+        "alt+e",
+        "ctrl+b",
+        "ctrl+o",
+        "ctrl+c",
+        "ctrl+l",
+        "ctrl+d",
+      ],
     );
     const legacy = shortcuts(true);
     assert.deepEqual(
@@ -87,6 +103,13 @@ describe("keymap", () => {
       ["esc", "stop"],
       ["↑", "edit queued"],
     ]);
+  });
+
+  test("the key that moves a command to the background is named while the task waits for one, also where there is little room", () => {
+    const hints = busyKeys(false, false, "steer", false, true);
+    const named = hints.map((keys) => keys.some(([k, does]) => k === "ctrl+b" && does === "to the background"));
+    assert.deepEqual(named, [true, true, true, true, false]);
+    assert.ok(busyKeys().every((keys) => keys.every(([k]) => k !== "ctrl+b")));
   });
 
   test("the hints say what Enter does by the setting", () => {

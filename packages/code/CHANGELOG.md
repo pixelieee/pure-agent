@@ -8,6 +8,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- Ctrl+B sends the shell command that the task waits for to the background, and the model goes on. At other times it moves the cursor, as before.
 - Enter twice stops the task and sends, and its background commands go on, as does the command that it is at. `interrupt` of `--rpc` has
   `keep` for that. Esc stops everything as before.
 - A message to the running task no longer waits for the end of a shell command: after 3 seconds the command goes on in the background. An

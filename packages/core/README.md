@@ -156,7 +156,7 @@ const agent = new Agent({ tools: [read, write, edit, ...commands.tools], backgro
   `close()` stop it.
 - At most 8 can be started at once. One that is no service is stopped after an hour, or after its `timeout_seconds`.
 - All of the output, up to 50 million characters for each command, is in a file in `dir`. Without `dir` there are no files.
-- `list()` and `onChange` are for showing them, and `moveAll()` sends the commands that calls are waiting for to the background.
+- `list()` and `onChange` are for showing them, and `moveAll()` sends the commands that calls are waiting for, which `waited()` lists, to the background.
 - When the run is sent a message, a command that a call waits for goes to the background after 3 seconds, so that the model reads the
   message soon and the command goes on. A look is answered at once.
 - `run.send({ type: "interrupt", keep: true })` stops the run and no command: one that a call waits for goes to the background too. The

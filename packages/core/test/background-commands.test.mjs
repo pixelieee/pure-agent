@@ -98,7 +98,12 @@ describe("a command in the background", () => {
     const moved = tool("shell", { command: "long" });
     const long = await started("long");
     long.print("a");
+    assert.deepEqual(
+      commands.waited().map((c) => c.command),
+      ["long"],
+    );
     assert.equal(commands.moveAll(), 1);
+    assert.deepEqual(commands.waited(), []);
     assert.match(await moved, /^The user moved it to the background/);
     long.print("b");
     assert.deepEqual(shown, ["a"]);

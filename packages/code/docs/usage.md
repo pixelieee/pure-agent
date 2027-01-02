@@ -232,6 +232,7 @@ You can keep typing. What Enter does depends on the key:
 | Enter | Send the message to the running task: the model gets it at the next step |
 | Enter twice | Interrupt and send: the second Enter, on the empty input, stops the task and sends now what still waits |
 | Ctrl+Enter | Queue: the message is sent as the next task, after this one ends |
+| Ctrl+B | While the task waits for a shell command: move the command to the [background](permissions-and-security.md#background-commands), and the model goes on |
 | Esc | Stop the task; what you typed stays, and Enter then sends it as the next task |
 | Up | On an empty input: take the last queued message back to edit |
 

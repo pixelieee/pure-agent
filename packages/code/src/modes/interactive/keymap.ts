@@ -23,6 +23,7 @@ export type Intent =
   | "commands"
   | "cycle-mode"
   | "effort"
+  | "background"
   | "expand"
   | "clear"
   | "redraw"
@@ -57,6 +58,7 @@ export const KEYMAP: readonly Binding[] = [
   { intent: "cycle-mode", key: "shift+tab", does: "cycle mode" },
   { intent: "cycle-mode", key: "alt+m", does: "cycle mode", fallback: true },
   { intent: "effort", key: "alt+e", does: "effort" },
+  { intent: "background", key: "ctrl+b", does: "command to the background" },
   { intent: "expand", key: "ctrl+o", does: "expand · collapse output" },
   { intent: "clear", key: "ctrl+c", does: "clear · twice to exit" },
   { intent: "redraw", key: "ctrl+l", does: "redraw" },
@@ -91,8 +93,9 @@ export function shortcuts(legacy = false, enter: EnterWhileRunning = "steer"): [
 /**
  * Keys while a task runs, longest first; `legacy` as for shortcuts (no Ctrl+Enter there), `enter` the setting.
  * `waiting`: the agent only waits for work beside it, so Enter sends at once. `queued`: a message is in the queue.
+ * `command`: the task waits for a shell command, which may go to the background.
  */
-export function busyKeys(legacy = false, waiting = false, enter: EnterWhileRunning = "steer", queued = false): [string, string][][] {
+export function busyKeys(legacy = false, waiting = false, enter: EnterWhileRunning = "steer", queued = false, command = false): [string, string][][] {
   if (waiting)
     return [
       [
@@ -107,10 +110,12 @@ export function busyKeys(legacy = false, waiting = false, enter: EnterWhileRunni
   const stop: [string, string] = [keyOf("stop", legacy)!, "stop"];
   const now: [string, string] = [keyOf("interrupt-send", legacy)!, "stop & send"];
   const edit: [string, string][] = queued ? [[keyOf("history", legacy)!, "edit queued"]] : [];
+  const move: [string, string][] = command ? [[keyOf("background", legacy)!, "to the background"]] : [];
   return [
-    [send(true), now, ...other, stop, ...edit],
-    [send(false), now, ...other, stop],
-    [send(false), ...other, stop],
-    [send(false), stop],
+    [send(true), now, ...other, ...move, stop, ...edit],
+    [send(false), now, ...other, ...move, stop],
+    [send(false), ...other, ...move, stop],
+    [send(false), ...move, stop],
+    ...(command ? [[send(false), stop]] : []),
   ];
 }
