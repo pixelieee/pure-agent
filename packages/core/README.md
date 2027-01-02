@@ -159,6 +159,8 @@ const agent = new Agent({ tools: [read, write, edit, ...commands.tools], backgro
 - `list()` and `onChange` are for showing them, and `moveAll()` sends the commands that calls are waiting for to the background.
 - When the run is sent a message, a command that a call waits for goes to the background after 3 seconds, so that the model reads the
   message soon and the command goes on. A look is answered at once.
+- `run.send({ type: "interrupt", keep: true })` stops the run and no command: one that a call waits for goes to the background too. The
+  next run hears of their ends.
 - After a compaction the model is told again what is running.
 - A sub-agent's commands run to their end, or are killed when their time is up, and it can't look at the others. A fork does not
   get the parent's `background`, and can start none in the background. Give both `foregroundTools(tools)`, which has the plain `shell` in place of these three. A tool that you wrapped is not

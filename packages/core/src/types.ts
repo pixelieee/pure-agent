@@ -199,8 +199,11 @@ export type Input =
   | { type: "approve"; id: string; allow: boolean; reason?: string }
   /** Answer a question_request: per question the chosen labels or typed text. Without `answers`, a dismissal. */
   | { type: "answer"; id: string; answers?: string[][]; reason?: string }
-  /** Stop the run (also aborts nested agents). */
-  | { type: "interrupt" };
+  /**
+   * Stop the run (also aborts nested agents). `keep`: what can go on in the background without a run does, as the user only wants
+   * to say something else now: send it as the next task.
+   */
+  | { type: "interrupt"; keep?: boolean };
 
 /**
  * "blocked": a UserPromptSubmit hook refused the prompt, which never reached the model; or a tool hook stopped the

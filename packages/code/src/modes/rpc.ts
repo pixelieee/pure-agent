@@ -233,7 +233,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
       late.drop();
       if (current) {
         stopping = true;
-        current.send({ type: "interrupt" });
+        current.send({ type: "interrupt", keep: msg.keep === true });
       } else error("nothing is running");
     } else {
       error(`unknown type: ${String(msg.type)}`);

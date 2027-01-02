@@ -80,7 +80,7 @@ export function backgroundTools(commands: BackgroundCommands): Tool[] {
         return look(c.info(), c.take());
       }
 
-      const stop = () => void c.stop("task");
+      const stop = () => void (c.inBackground || c.stop("task")); // one that was just moved goes on
       if (ctx.signal.aborted) stop();
       ctx.signal.addEventListener("abort", stop, { once: true });
       const timer = setTimeout(() => commands.move(c, "time"), (timeout_seconds ?? WAIT_S) * 1000);

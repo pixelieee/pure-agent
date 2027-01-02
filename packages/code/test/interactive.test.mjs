@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { createProvider, resolveModel } from "@pure-agent/ai";
 import xterm from "@xterm/headless";
-import { stubServer } from "../../../test/helpers.mjs";
+import { Agent, BackgroundCommands } from "@pure-agent/core";
+import { fakeClient, stubServer, text, toolUse } from "../../../test/helpers.mjs";
 import { runCommand } from "../dist/commands/index.js";
 import { suggested } from "../dist/commands/memory.js";
 import { Memory } from "../dist/config/memory-set.js";
@@ -679,10 +680,48 @@ describe("cli interactive", () => {
     await t.type("first\r");
     await t.type("now this\r");
     await t.type("\r");
-    assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "now this" }, { type: "interrupt" }]);
+    assert.deepEqual(t.runs[0].sent, [
+      { type: "steer", content: "now this" },
+      { type: "interrupt", keep: true },
+    ]);
     t.runs[0].end("interrupted");
     await t.screen();
     assert.deepEqual(t.tasks, ["first", "now this"]);
+  });
+
+  test("enter twice while a shell command runs: the message is answered, and the command goes on", async () => {
+    const exec = (_command, { signal }) =>
+      new Promise((end) => signal.addEventListener("abort", () => end({ stdout: "", stderr: "", exitCode: null, killed: "interrupted" })));
+    const commands = new BackgroundCommands();
+    const client = fakeClient((n) =>
+      n === 1 ? { content: [toolUse("a", "shell", { command: "npm test" })], stop_reason: "tool_use" } : { content: [text("the title is changed")] },
+    );
+    const agent = new Agent({
+      client,
+      executor: { cwd: process.cwd(), platform: "posix", shell: "bash", exec },
+      tools: commands.tools,
+      background: commands,
+    });
+    const t = setup({ hostOver: { start: (content) => agent.stream(content) } });
+    const until = async (there) => {
+      for (let i = 0; i < 200 && !there(); i++) await t.screen();
+      assert.ok(there(), String(there));
+    };
+    await t.type("first\r");
+    await until(() => agent.log.some((e) => e.type === "model_response"));
+    await t.type("now this\r");
+    await t.type("\r");
+    await until(() => client.requests.length > 1);
+    assert.match(JSON.stringify(client.requests[1].messages.at(-1)), /now this/);
+    assert.deepEqual(
+      agent.log.filter((e) => e.type === "user").map((e) => [e.content, e.steer]),
+      [
+        ["first", undefined],
+        ["now this", undefined],
+      ],
+    );
+    assert.equal(commands.list()[0].endedAt, undefined);
+    await commands.close();
   });
 
   test("a message that a hook refuses for the running task no longer waits, and the refusal shows", async () => {
@@ -709,7 +748,10 @@ describe("cli interactive", () => {
     await t.type("later\x1b[13;5u");
     await t.type("now this\r");
     await t.type("\r"); // the second Enter
-    assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "now this" }, { type: "interrupt" }]);
+    assert.deepEqual(t.runs[0].sent, [
+      { type: "steer", content: "now this" },
+      { type: "interrupt", keep: true },
+    ]);
     assert.match(await t.screen(), /sending now · stopping the task: later\n.*sending now · stopping the task: now this/);
     t.runs[0].end("interrupted");
     await t.screen();

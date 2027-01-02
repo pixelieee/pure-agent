@@ -49,6 +49,8 @@ export interface Runtime extends RunSetup {
   lastTurn?: boolean;
   /** The run's timeout went off (it aborted the signal). */
   timedOut?: boolean;
+  /** It was interrupted with `keep`. */
+  keep?: boolean;
   /** Calls the permission check denied in this run, for its result. */
   denied: { id: string; name: string }[];
 }

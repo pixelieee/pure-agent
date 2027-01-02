@@ -867,7 +867,7 @@ export class Interactive {
         // The second Enter: on the empty input, with a message that waits, stop the task and send it now.
         if (k.name === "enter" && !k.ctrl && !k.alt && !k.shift && ed.empty && !menu && this.run && this.waiting.any(this.atOnce)) {
           this.waiting.sendNow();
-          return this.interrupt();
+          return this.run.run.send({ type: "interrupt", keep: true });
         }
         break;
       // While busy Ctrl+Enter does what Enter does not; when idle it just sends. It is Enter to the editor.

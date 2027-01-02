@@ -243,10 +243,13 @@ export class BackgroundCommands implements Background {
   }
 
   /** A look is answered now, and a call that waits for its command gets a few seconds more. */
-  steered(): void {
+  steered(now = false): void {
     this.hurry = true;
     for (const leave of [...this.looking]) leave();
-    for (const c of this.waitedFor()) this.moveSoon(c);
+    for (const c of this.waitedFor()) {
+      if (now) this.move(c, "message");
+      else this.moveSoon(c);
+    }
   }
 
   remind(): BackgroundReport | undefined {
@@ -254,7 +257,8 @@ export class BackgroundCommands implements Background {
     return running.length ? { content: stillRunning(running), source: SOURCE } : undefined;
   }
 
-  async stop({ interrupted = false }: { interrupted?: boolean } = {}): Promise<void> {
+  async stop({ interrupted = false, keep = false }: { interrupted?: boolean; keep?: boolean } = {}): Promise<void> {
+    if (keep) return;
     const ending = this.background().filter((c) => !c.ended && (interrupted || !c.spec.service));
     await Promise.all(ending.map((c) => c.stop(interrupted ? "user" : "task")));
   }

@@ -535,6 +535,98 @@ describe("a message of the user's while a call waits", () => {
     assert.equal((await run.result).stopReason, "max_turns");
   });
 
+  test("an interrupt with `keep` stops the run and no command; the next run hears of their ends", async (t) => {
+    const s = scene(t, () => [
+      ["shell", { command: "serve", service: true }],
+      ["shell", { command: "build", background: true }],
+      ["shell", { command: "test" }],
+      ["shell", { command: "never" }],
+    ]);
+    const run = s.agent.stream("test it");
+    await s.pass(10_000);
+    const tests = await s.started("test");
+    run.send({ type: "interrupt", keep: true });
+    await s.pass(0);
+    assert.equal((await run.result).stopReason, "interrupted");
+    assert.match(s.results()[2], /^The user has written to you, so it goes on in the background/);
+    assert.match(s.results()[3], /^Cancelled/);
+    assert.deepEqual(
+      s.commands.list().map((c) => [c.command, c.endedAt]),
+      [
+        ["serve", undefined],
+        ["build", undefined],
+        ["test", undefined],
+      ],
+    );
+    await tests.end(1);
+    const next = s.agent.stream("change the title");
+    await s.pass(0);
+    assert.match(notices(s.agent).join("\n"), /ended with exit code 1/);
+    // One without it, or after it, stops them all.
+    next.send({ type: "interrupt", keep: true });
+    next.send({ type: "interrupt" });
+    await s.pass(0);
+    assert.equal((await next.result).stopReason, "interrupted");
+    assert.ok(s.commands.list().every((c) => c.endedAt));
+  });
+
+  test("a message and then an interrupt with `keep`: the run takes no message, and no later call of it starts", async (t) => {
+    const s = scene(t, () => [
+      ["shell", { command: "test" }],
+      ["change", {}],
+    ]);
+    let changed = 0;
+    const change = { name: "change", description: "", permission: "write", inputSchema: { type: "object" }, run: async () => (changed++, "done") };
+    const agent = s.agent.fork({ tools: [...s.commands.tools, change], background: s.commands });
+    const run = agent.stream("test it");
+    await s.pass(0);
+    await s.started("test");
+    run.send(say);
+    await s.pass(150);
+    run.send({ type: "interrupt", keep: true });
+    await s.pass(0);
+    assert.equal((await run.result).stopReason, "interrupted");
+    const of = (type) => agent.log.filter((e) => e.type === type);
+    assert.deepEqual(
+      of("user").map((e) => e.content),
+      ["test it"],
+      "the app sends the message again",
+    );
+    assert.match(of("tool_result")[1].output, /^Cancelled/);
+    assert.equal(changed, 0);
+    assert.equal(s.commands.list()[0].endedAt, undefined);
+    await s.commands.close();
+  });
+
+  test("an interrupt without `keep` soon after one with it stops the work that was left going", async () => {
+    const asked = [];
+    let free;
+    const slow = new Promise((resolve) => (free = resolve));
+    const work = {
+      active: true,
+      take() {},
+      wait: (signal) => new Promise((resolve) => signal.addEventListener("abort", () => resolve(false), { once: true })),
+      stop: (end) => (asked.push(end), end.keep ? slow : Promise.reject(new Error("no"))),
+      steered() {
+        throw new Error("no");
+      },
+    };
+    const agent = new Agent({ client: fakeClient(() => ({ content: [text("waiting")] })), background: work });
+    const run = agent.stream("go");
+    for await (const { event } of run) {
+      if (event.type !== "model_response") continue;
+      run.send(say); // what goes wrong in there stops neither this nor the interrupt
+      run.send({ type: "interrupt", keep: true });
+      while (!asked.length) await tick();
+      run.send({ type: "interrupt" });
+      free();
+    }
+    assert.equal((await run.result).stopReason, "interrupted");
+    assert.deepEqual(asked, [{ interrupted: true, keep: true }, { interrupted: true }]);
+    run.send({ type: "interrupt" });
+    assert.equal(asked.length, 2, "the run is over");
+  });
+
   test("how far the commands are, for an answer beside the run: those that calls wait for, too", async (t) => {
     const s = scene(t, () => [
       ["shell", { command: "serve", service: true }],
