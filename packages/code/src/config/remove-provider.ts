@@ -57,8 +57,8 @@ export function removeProvider(name: string, { home, shell, env, providers, type
     for (const key of new Set(keys)) {
       if (!isShared(key)) {
         vars.push(key);
-        // An address saved by hand beside the key: it is only ever used with that key.
-        if (urlOf(key) !== key && saved.some((variable) => sameVariable(variable, urlOf(key)))) vars.push(urlOf(key));
+        // An address saved by hand beside the key: it is only ever used with that key, unless it is the variable of another's key.
+        if (urlOf(key) !== key && !isShared(urlOf(key)) && saved.some((variable) => sameVariable(variable, urlOf(key)))) vars.push(urlOf(key));
       } else if (env[key] || saved.some((variable) => sameVariable(variable, key))) kept.push({ name: key, reason: "shared" });
     }
   }
