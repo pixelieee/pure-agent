@@ -52,6 +52,13 @@ const HINT_MS = 3_000;
 export const waitsForCommand = ({ commands }: Pick<AgentSession, "commands">): boolean =>
   commands?.waited().some((c) => Date.now() - c.startedAt >= HINT_MS) ?? false;
 
+/**
+ * Move the commands that calls wait for to the background. Whether there was one: without, nothing is done, and a look that waits or
+ * the start of a service goes on.
+ */
+export const moveWaited = ({ commands }: Pick<AgentSession, "commands">): boolean =>
+  commands !== undefined && commands.waited().length > 0 && commands.moveAll() > 0;
+
 /** What is beside the agent now; undefined when nothing is. A service has no time: it is shown between tasks too, where nothing counts on. */
 export function besideNow({ swarm, commands }: Pick<AgentSession, "swarm" | "commands">): Beside | undefined {
   const running = commands?.list().filter((c) => c.endedAt === undefined) ?? [];

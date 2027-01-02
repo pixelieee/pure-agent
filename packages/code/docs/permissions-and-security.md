@@ -182,7 +182,7 @@ runs in the background or goes on after the task; a command that you have allowe
 - When you write to the running task, a command that it waits for goes to the background after 3 seconds, so that the model reads your
   message soon.
 - Ctrl+B sends a command that the task waits for to the background at once. The keys under the input name it once the command has run for 3
-  seconds.
+  seconds. In the last turn that `--max-turns` allows, the command is stopped a moment later, with the task.
 - `/shells` lists them, and `/shells stop <id>` stops one. Esc or Ctrl+C stops the task and all of them, services too. Enter
   twice, which stops the task for your message, leaves them running. They also stop at the end of the
   conversation (`/new`, `/resume`) or of pure.
