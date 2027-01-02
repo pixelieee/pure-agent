@@ -71,6 +71,7 @@ const VIEW_NAMES: Record<string, keyof ViewSettings> = {
   scheme: "scheme",
 };
 
+/** What `/view` takes, for an argument that it does not know. */
 export const VIEW_USAGE =
   "/view takes colours <name>, background dark|light, thinking full|brief|hide or tools full|brief; /view alone lists them all";
 
