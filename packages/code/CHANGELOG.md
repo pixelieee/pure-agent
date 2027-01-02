@@ -244,6 +244,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- Removing a provider no longer deletes the saved key of another one whose `keyEnv` is the first one's with `_BASE_URL` in place of `_API_KEY`, and says that it stays.
 - A key typed in `/provider` for a provider whose `keyEnv` ends in `_BASE_URL` (such as `RELAY_BASE_URL`) now moves to a
   `*_API_KEY` variable instead of being saved under `*_BASE_URL` and ignored at the next start; a key saved that way is removed. A new key for one
   provider no longer removes another provider's key saved under the `*_BASE_URL` beside it.
@@ -402,6 +403,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `glob` and `grep` with a file pattern of many stars no longer take minutes.
 - A model that sends broken JSON in a tool call is told so, instead of that a field is missing which it did send.
 - The token counts in `/status` and in the `stats` of `--rpc` include compactions and sub-agents, which cost tokens as well.
+- `/view constructor full` and `/view __proto__ full` no longer end pure: the usage is shown, as for any unknown setting.
 
 ## [0.1.0] - 2026-12-17
 

@@ -13,4 +13,7 @@ const ALIASES: Record<string, string> = {
   fable: "claude-fable-5-2",
 };
 /** A model id, with the aliases opus, sonnet, haiku and fable mapped to the current ids. */
-export const resolveModel = (id: string): string => ALIASES[id.trim().toLowerCase()] ?? id;
+export function resolveModel(id: string): string {
+  const alias = id.trim().toLowerCase();
+  return (Object.hasOwn(ALIASES, alias) ? ALIASES[alias] : undefined) ?? id;
+}
