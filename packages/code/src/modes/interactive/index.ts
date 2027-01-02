@@ -34,6 +34,7 @@ import { printOutput } from "../print.js";
 import { summarizeInput } from "../render.js";
 import { c, safe } from "../../common/terminal-text.js";
 import { swarmTable, waitsFor } from "../swarm-table.js";
+import { fileIn } from "./diff-source.js";
 import { runTask } from "../task.js";
 import { Interactive } from "./app.js";
 import { startScheme } from "./view-settings.js";
@@ -383,6 +384,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
           });
         return { workers, waiting: swarm.awaited.length > 0 };
       },
+      worktreeOf: (worker) => session.swarm?.worktreeOf(worker),
       sessions: () => ({
         list: session.store.list().map((m) => ({ id: m.id, updated: m.updated, firstPrompt: m.title, turns: m.turns, model: m.model })),
         current: session.id ?? undefined,
@@ -396,16 +398,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       bash: ctx.approvals.bash,
       onlyReads: ctx.approvals.onlyReads,
       skills: () => session.skills,
-      read: (file) => {
-        try {
-          const p = path.resolve(session.agent.executor.cwd, file);
-          const rel = path.relative(session.agent.executor.cwd, p);
-          if (rel.startsWith("..") || path.isAbsolute(rel)) return undefined;
-          return fs.statSync(p).size < 2_000_000 ? fs.readFileSync(p, "utf8") : undefined;
-        } catch {
-          return undefined;
-        }
-      },
+      read: (file, dir = session.agent.executor.cwd) => fileIn(dir, file),
       historyFile: path.join(env.PURE_HOME || path.join(os.homedir(), ".pure"), "history.jsonl"),
       mode: opt.yolo
         ? "yolo"

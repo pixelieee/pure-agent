@@ -172,11 +172,11 @@ const FOR_WORKERS = [
 /** The command line of a swarm worker: this session's flags, then what is the worker's own. */
 export function workerArgs(
   opt: CliOptions,
-  own: { model: string; effort: string; session: string; tools?: readonly string[]; prompt?: string },
+  own: { model: string; effort: string; session: string; tools?: readonly string[]; prompt?: string; cwd?: string },
 ): string[] {
   const args = ["--rpc", "--worker", `--model=${own.model}`, `--effort=${own.effort}`, `--session=${own.session}`];
   for (const name of FOR_WORKERS) {
-    if (name === "tools" && own.tools) continue;
+    if ((name === "tools" && own.tools) || (name === "cwd" && own.cwd)) continue;
     const v = opt[name];
     if (v === true) args.push(`--${name}`);
     else if (Array.isArray(v)) args.push(...v.map((x) => `--${name}=${x}`));
@@ -187,6 +187,7 @@ export function workerArgs(
     const mine = opt.tools === undefined ? own.tools : own.tools.filter((t) => parseTools(opt.tools).some((x) => x.name === t));
     args.push(`--tools=${mine.join(",") || "none"}`);
   }
+  if (own.cwd) args.push(`--cwd=${own.cwd}`);
   if (own.prompt) args.push(`--append-system-prompt=@${own.prompt}`);
   return args;
 }

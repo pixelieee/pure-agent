@@ -2,24 +2,24 @@
 // with its own saved conversation. The user turns it on (/swarm, --swarm). The lead starts workers and goes on; a
 // worker's last message comes back as a notice, and the lead's run stays open while any worker is busy.
 // Limits are enforced here: how many work at once, tokens for all of them, failures in a row.
-import { ToolError, type Background, type BackgroundReport, type Envelope, type LogEvent, type ToolContext } from "@pure-agent/core";
+import { ToolError, type Background, type BackgroundReport, type Envelope, type LogEvent, type ToolContext, usageOf } from "@pure-agent/core";
 import { plural } from "../common/plural.js";
 import { refusesPrompt } from "../common/steers.js";
+import { childOf, queuedEvent, startEvent } from "./swarm-events.js";
 import { earlierWorkers, lastTaskOf, saidIn } from "./swarm-earlier.js";
 import { label, notCopied, WORKER_NAME, WorkerFiles, type Saved, type WorkerInfo } from "./swarm-files.js";
-import { asksEachTime, SWARM_DEFAULTS, type SwarmGate, type SwarmOptions } from "./swarm-options.js";
+import { asksEachTime, MAX_FAILURES, SWARM_DEFAULTS, type SwarmGate, type SwarmOptions } from "./swarm-options.js";
 import { brokenBy, MAX_QUEUED, nothingOf, notStarted, type Outcome, type Waiting, type Work, withResults } from "./swarm-queue.js";
-import { ChangedFiles, cantGoOn, howEnded, partOf, workerReport } from "./swarm-report.js";
+import { ChangedFiles, cantGoOn, howEnded, partOf, sentAnew, workerReport } from "./swarm-report.js";
 import { retellTeam, writeTeam } from "./swarm-team.js";
 import { cutShort, endEvent, givenBack, leftover, userAdds, withoutAdded } from "./swarm-unread.js";
 import { lastTask, type ReportedTask, Told } from "./swarm-told.js";
 import { Wakeups } from "./swarm-wake.js";
 import { add, cost, infoOf, newWorker, roleOf, type Worker, zero } from "./swarm-worker.js";
+import { inGit, releaseAll, startIn, Worktree } from "./swarm-worktree.js";
 import { Activity, silentFor } from "./worker-activity.js";
 import { CHILD_ROOT, prefixCallIds, startWorker, type WorkerEnd, type WorkerMessage } from "./worker.js";
 
-/** A worker that failed this many times in a row is not started again. */
-const MAX_FAILURES = 3;
 /** After this long without an event of a worker, the lead is told, once until the next event. */
 const SILENCE_MS = 5 * 60_000;
 
@@ -65,9 +65,21 @@ export class Swarm implements Background {
 
   /** A worker that does nothing yet. */
   private add(info: Saved): Worker {
-    const w = newWorker(info, this.o.cwd);
+    const w = newWorker(info, this.o.cwd, Worktree.saved(info, this.cwd, this.o.worktrees));
     this.workers.set(w.name, w);
     return w;
+  }
+
+  private get cwd(): string {
+    return this.o.cwd ?? process.cwd();
+  }
+
+  /** The directory of a worker that has its own worktree. */
+  readonly worktreeOf = (name: string): string | undefined => this.workers.get(name)?.tree?.cwd;
+
+  /** Whether a worker can have its own worktree here. */
+  get hasWorktrees(): boolean {
+    return this.o.worktrees !== undefined && inGit(this.cwd);
   }
 
   /** The workers, in the order they were started. */
@@ -148,9 +160,17 @@ export class Swarm implements Background {
 
   /**
    * Start a new worker on a task. `title`: a few words on it, for the user. `after`: the workers that have to be done first;
-   * it waits for them, and for room.
+   * it waits for them, and for room. `own`: it gets its own worktree.
    */
-  start(called: string, task: string, role: string | undefined, ctx: ToolContext, title?: string, after: readonly string[] = []): string {
+  start(
+    called: string,
+    task: string,
+    role: string | undefined,
+    ctx: ToolContext,
+    title?: string,
+    after: readonly string[] = [],
+    own = false,
+  ): string {
     const name = called.toLowerCase();
     if (!WORKER_NAME.test(name)) throw new ToolError("A worker's name is lowercase letters, digits, - and _, at most 32 characters.");
     if (this.workers.has(name)) throw new ToolError(`There is a worker ${name} already. Use send for a follow-up, or another name.`);
@@ -164,6 +184,7 @@ export class Swarm implements Background {
     const before = [...new Set(after.map((n) => this.find(n).name))];
     const broken = brokenBy(before, this.stateOf);
     if (broken) throw new ToolError(`${name} can't wait for that: ${broken}. Leave it out of \`after\`, or have it done first.`);
+    const tree = own && this.o.worktrees ? Worktree.for(name, this.cwd, this.o.worktrees) : undefined;
     this.bind(ctx);
     const short = label(title ?? "");
     const w = this.add({
@@ -171,6 +192,7 @@ export class Swarm implements Background {
       role: def.name,
       roleFile: def.file,
       ...(short ? { title: short } : {}),
+      ...(tree ? { worktree: tree.dir } : {}),
       state: "done",
       began: 0,
       tasks: 0,
@@ -214,7 +236,7 @@ export class Swarm implements Background {
     this.begin(w, { task: waits ? `${waits.task}\n\n${message}` : message, after });
     if (!w.process) return `Sent. ${name} ${this.waitsFor(w)}; its final message will reach you as a notice.`;
     if (waits) return `Started ${name} on its task, with your message. Its final message will reach you as a notice.`;
-    if (!kept) return `Sent, but ${name}'s earlier conversation is lost: it knows only this message. Its final message will reach you as a notice.`;
+    if (!kept) return sentAnew(name, w.turns);
     return `Sent. ${name} goes on from its earlier work; its final message will reach you as a notice.`;
   }
 
@@ -248,10 +270,11 @@ export class Swarm implements Background {
     return `Stopped ${name}. Its conversation is kept: send starts it again.`;
   }
 
-  /** Stop everyone and wait until the processes have exited. No worker starts after it. */
-  async close(): Promise<void> {
+  /** Stop everyone and wait until the processes have exited. No worker starts after it. Returns what the user has to know of the worktrees that stay. */
+  async close(): Promise<string | undefined> {
     this.closed = true;
     await this.stop();
+    return releaseAll(this.workers.values());
   }
 
   /** What a worker came to, for those that wait for it: one that hit a limit has not done its task. */
@@ -298,15 +321,7 @@ export class Swarm implements Background {
     w.waits = waits;
     w.state = "queued";
     this.queue.push(w);
-    const { role, title } = w;
-    this.emit(w, {
-      type: "subagent_queued",
-      path: `${this.lead?.agent}/${w.name}`,
-      depth: 1,
-      role,
-      ...(title ? { title } : {}),
-      after: [...waits.after],
-    });
+    this.emit(w, queuedEvent(this.pathOf(w), w, waits.after));
   }
 
   private runWaiting(w: Worker, { task, after }: Waiting): void {
@@ -319,8 +334,8 @@ export class Swarm implements Background {
   /** What the worker's last task came to; undefined when its conversation can't be read. */
   private workOf(w: Worker): Work | undefined {
     const { name, said, changed } = w;
-    const work = said ? { text: said.text, changed } : lastTaskOf(() => this.filesOf(name).log(name).log, this.o.cwd);
-    return work && { text: work.text, changed: work.changed, how: nothingOf(this.outcome(w, w.earlier ?? w.state)) };
+    const work = said ? { text: said.text, changed } : lastTaskOf(() => this.filesOf(name).log(name).log, w.tree?.cwd ?? this.o.cwd);
+    return work && { ...work, worktree: w.worktree, how: nothingOf(this.outcome(w, w.earlier ?? w.state)) };
   }
 
   /** Tool `report`: the last message of a worker's task number `asked`, else of the last that ended, from the character `from`. */
@@ -363,7 +378,7 @@ export class Swarm implements Background {
     this.reported = false;
     this.reports.push({ text: notStarted(w.name, why, !!earlier, blocked) });
     this.o.note?.(`Worker ${w.name} ${earlier ? "did not go on" : "was not started"}: ${why.replace(/\.$/, "")}.${givenBack(back)}`);
-    this.emit(w, endEvent(`${this.lead?.agent}/${w.name}`, { stop: "interrupted", usage: zero() }, back));
+    this.emit(w, endEvent(this.pathOf(w), { stop: "interrupted", usage: zero() }, back));
   }
 
   /** Something ended: start those whose turn it is now, and give up those that can't begin any more. */
@@ -407,6 +422,8 @@ export class Swarm implements Background {
     });
   }
 
+  private readonly pathOf = (w: Worker): string => `${this.lead?.agent}/${w.name}`;
+
   private emit(w: Worker, event: Envelope["event"], below = ""): void {
     this.lead?.emit({ seq: 0, agent: `${this.lead.agent}/${w.name}${below}`, time: Date.now(), event });
   }
@@ -421,7 +438,10 @@ export class Swarm implements Background {
     const works = !w.fresh && this.isBuiltOn(w) ? [...w.works, this.workOf(w)] : [];
     this.files.make();
     const prompt = writeTeam(this.files, w, this.workers.values(), role.prompt);
-    const process = startWorker({ ...this.o.launch(role, this.files.file(w.name, "jsonl"), prompt), task, onEvent: (env) => this.event(w, env) });
+    const { tree } = w;
+    const start = () =>
+      startWorker({ ...this.o.launch(role, this.files.file(w.name, "jsonl"), prompt, tree?.cwd), task, onEvent: (env) => this.event(w, env) });
+    const process = tree ? startIn(tree, () => ((w.base = tree.base), this.files.save(w), start())) : start();
     w.process = process;
     w.works = works;
     w.waits = w.earlier = w.fresh = w.unfinished = undefined;
@@ -438,17 +458,9 @@ export class Swarm implements Background {
     w.tasks = number;
     if (w.reported !== undefined) w.reported = Math.min(w.reported, w.tasks - 1);
     w.now = { turns: 0, usage: zero() };
-    w.changed = new ChangedFiles(this.o.cwd);
+    w.changed = new ChangedFiles(tree?.cwd ?? this.o.cwd);
     this.files.save(w);
-    const { role: as, title, after } = w;
-    this.emit(w, {
-      type: "subagent_start",
-      path: `${this.lead?.agent}/${w.name}`,
-      depth: 1,
-      role: as,
-      ...(title ? { title } : {}),
-      ...(after && number === 1 ? { after } : {}),
-    });
+    this.emit(w, startEvent(this.pathOf(w), w));
     void process.ended.then((end) => this.ended(w, end));
   }
 
@@ -458,14 +470,8 @@ export class Swarm implements Background {
     w.activity.see(e);
     w.changed.see(e);
     if (e.type === "model_response") {
-      const u = e.message.usage;
       if (env.agent === CHILD_ROOT) w.now.turns++;
-      add(w.now.usage, {
-        inputTokens: u.input_tokens,
-        outputTokens: u.output_tokens,
-        cacheReadTokens: u.cache_read_input_tokens ?? 0,
-        cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
-      });
+      add(w.now.usage, usageOf(e.message));
       if (this.overBudget) this.halt();
     }
     if (env.agent === CHILD_ROOT && refusesPrompt(e))
@@ -549,18 +555,12 @@ export class Swarm implements Background {
     const may = !w.stopping && !this.lead?.signal.aborted && !this.closed && !this.overBudget;
     const { goOn, told, later, back } = leftover(end, w.told, may);
     w.told = later;
-    this.emit(w, endEvent(`${this.lead?.agent}/${w.name}`, stopped ? { ...end, stop: "interrupted" } : end, back));
+    this.emit(w, endEvent(this.pathOf(w), stopped ? { ...end, stop: "interrupted" } : end, back));
     const by = !stopped ? undefined : this.overBudget ? "budget" : w.byUser ? "user" : "lead";
     const head = `Worker ${w.name} ${howEnded(end, by)} (${plural(end.turns, "turn")}).`;
     this.reports.push({
       text: workerReport(w.name, w.tasks, head, end, w.changed, told, goOn),
-      child: {
-        path: `${this.lead?.agent}/${w.name}`,
-        usage: end.usage,
-        stopReason: stopped ? "interrupted" : end.stop,
-        ...(end.error ? { error: end.error } : {}),
-        ...end.origin,
-      },
+      child: childOf(this.pathOf(w), end, stopped),
       of: lastTask(w),
       held: this.stateOf(w.name) === "done" && this.isAwaited(w),
     });
@@ -576,7 +576,7 @@ export class Swarm implements Background {
         w.state = "failed";
         w.told = [];
         this.o.note?.(`Worker ${w.name} did not go on: ${error}${givenBack(later)}`);
-        this.emit(w, endEvent(`${this.lead?.agent}/${w.name}`, { stop: "error", usage: zero(), error }, later));
+        this.emit(w, endEvent(this.pathOf(w), { stop: "error", usage: zero(), error }, later));
       }
     this.next();
   }
@@ -590,7 +590,7 @@ export class Swarm implements Background {
       const { name, state, tasks, reported, waits } = w;
       return state === "working" || state === "queued" || waits
         ? []
-        : [{ worker: w, name, state, tasks, reported, read: () => this.files.log(name, true) }];
+        : [{ worker: w, name, state, tasks, reported, ...(w.tree?.there ? { tree: w.tree } : {}), read: () => this.files.log(name, true) }];
     });
     const text = earlierWorkers(idle, this.lost, lead, this.o.cwd);
     const tasks = idle.map((i) => lastTask(i.worker));

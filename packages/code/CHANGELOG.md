@@ -25,6 +25,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - Swarm mode: a worker can build on others (`after`). It waits for them, starts by itself when they have finished, and gets what they said
   last. A worker past the limit of busy ones waits for room instead of being refused. `--rpc` and `--json` have the event
   `subagent_queued`, and `workers` the state `queued` with `after`.
+- Swarm mode: a worker can have a git worktree of its own (`worktree` in the lead's `agent` tool), for parts that touch the same files. It is made from
+  the last commit, in `~/.pure/worktrees/`; the lead merges what is in it, and pure removes it once your last commit has all of it. An approval shows the
+  diff against the worker's file there. `subagent_start` and `workers` have its folder as `worktree`.
 - Swarm mode: a worker knows who else works beside it and on what, and ends with a short message. The lead gets the start
   and the end of one over 6,000 characters (was the last 32,000), reads the rest with its new tool `report`, also of an earlier task, and learns which files the
   worker changed also when it finished.

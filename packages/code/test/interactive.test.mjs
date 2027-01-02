@@ -1,7 +1,7 @@
 // The interactive TUI session, driven through a fake terminal into a headless xterm, with a scripted run.
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
@@ -14,6 +14,7 @@ import { Memory } from "../dist/config/memory-set.js";
 import { credentialsFile } from "../dist/config/credentials.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 import { Interactive } from "../dist/modes/interactive/app.js";
+import { fileIn } from "../dist/modes/interactive/diff-source.js";
 import { applySessionModel, interactiveInfo } from "../dist/modes/interactive/index.js";
 import { applyProviderSetup, useProvider } from "../dist/session/setup-provider.js";
 import { SessionStore } from "../dist/session/store.js";
@@ -254,6 +255,25 @@ describe("cli interactive", () => {
     await t.type("/swarm stop csv\r");
     assert.match(await t.screen(), /ran \/swarm stop csv/, "stepping in with one worker does not wait");
     run.end();
+  });
+
+  test("the diff of a worker in its own worktree is against its file there, and the approval says where it works", async () => {
+    const [cwd, own] = [mkdtempSync(join(tmpdir(), "pure-test-")), mkdtempSync(join(tmpdir(), "pure-test-"))];
+    writeFileSync(join(cwd, "a.txt"), "in the project\n");
+    writeFileSync(join(own, "a.txt"), "in the worktree\n");
+    const worktreeOf = (name) => (name === "csv" ? own : undefined);
+    const t = setup({ hostOver: { worktreeOf }, options: { read: (file, dir = cwd) => fileIn(dir, file) } });
+    await t.type("go\r");
+    const event = { type: "approval_request", id: "w1", name: "write", input: { path: "a.txt", content: "new\n" }, permission: "write" };
+    t.runs[0].pushAs({ seq: 0, agent: "agent/csv", time: 0, event });
+    const screen = await t.screen();
+    assert.match(screen, /Write a\.txt\? · csv in its own worktree[\s\S]*− in the worktree/);
+    assert.doesNotMatch(screen, /in the project/);
+    t.runs[0].pushAs({ seq: 0, agent: "agent/csv", time: 0, event: { type: "approval", id: "w1", allow: false } });
+    t.runs[0].pushAs({ seq: 0, agent: "agent/docs", time: 0, event: { ...event, id: "w2" } });
+    assert.match(await t.screen(), /Write a\.txt\? · docs *\n[\s\S]*− in the project/);
+    t.runs[0].end();
+    assert.deepEqual([fileIn(own, "../x"), fileIn(own, join(cwd, "a.txt")), fileIn(own, "none")], [undefined, undefined, undefined]);
   });
 
   test("keys typed as a question comes up do not answer it, nor does the rest of an answer to one that went away", async (t0) => {

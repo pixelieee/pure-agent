@@ -19,6 +19,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
   nothing about how the command runs.
 - `unread` in the live event `subagent_end`: what the user wrote to a worker of a swarm that it ended without reading, and that nobody else gets.
 - The live event `subagent_queued`: an agent of a swarm waits to start. `subagent_start` may say in `after` whose work it builds on.
+- `envWithoutKeys()`: the environment that shell commands get, for other programs that need no keys.
+- `worktree` in `subagent_start`: the folder of an agent's own copy of the repository, when it works in one.
 - An `InstructionFile` may have the `kind` `memory`: it goes to the model after the instructions, as notes and not as orders.
 - When instruction files are only deleted, the notice to the model no longer begins with "Instruction files changed".
 - A `Hook` may have `active()`: whether it counts now, asked before its matcher is looked at.

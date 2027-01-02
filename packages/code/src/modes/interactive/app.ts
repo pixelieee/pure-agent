@@ -105,6 +105,8 @@ export interface Host {
   workerStep?(arg: string): boolean;
   /** The swarm's workers that are busy or wait to start, each with what it does now; and whether the lead has nothing to do but wait for them. */
   swarm?(): { workers: { name: string; doing: string }[]; waiting: boolean } | undefined;
+  /** The directory of a worker that has its own worktree. */
+  worktreeOf?(worker: string): string | undefined;
 }
 
 /** A picker shown in the input's place. */
@@ -132,7 +134,7 @@ export interface InteractiveOptions {
   /** The skills now, for the slash menu. */
   skills?: () => readonly MenuSkill[];
   /** The text of a file in the working directory, for edit cards with real line numbers. */
-  read?: (path: string) => string | undefined;
+  read?: (path: string, dir?: string) => string | undefined;
   /** The shell commands run in ("bash", "PowerShell"), for colouring them. */
   shell?: string;
   /** It is surely bash (see isBash), so an "always" can take commands apart. */
@@ -406,14 +408,16 @@ export class Interactive {
     if (settlesSteer(env)) this.waiting.taken();
     if (e.type === "approval_request") {
       const shown = this.approvals.shown(e);
+      const from = env.agent.includes("/") ? env.agent.slice(env.agent.indexOf("/") + 1) : undefined;
+      const own = from && this.host.worktreeOf?.(from.split("/")[0]!); // a worker's sub-agent works where it does
       // Asked just before a switch to another mode: decided like the calls after it.
       if (this.approvals.ask(e))
         this.prompts.push(
           new ApprovalPrompt(shown, this.look, {
-            hunks: this.transcript.hunksOf(e.name, e.input),
+            hunks: this.transcript.hunksOf(e.name, e.input, own),
             shell: this.shell,
             bash: this.approvals.bash,
-            ...(env.agent.includes("/") ? { from: env.agent.slice(env.agent.indexOf("/") + 1) } : {}),
+            ...(from ? { from: own ? `${from} in its own worktree` : from } : {}),
           }),
         );
     }

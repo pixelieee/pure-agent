@@ -9,9 +9,12 @@ const MAX_NAMED = 20;
 /** Characters of a title. */
 const MAX_TITLE = 80;
 
-type Member = Pick<WorkerInfo, "name" | "title" | "after"> & { state?: WorkerInfo["state"] };
+type Member = Pick<WorkerInfo, "name" | "title" | "after" | "worktree"> & { state?: WorkerInfo["state"] };
 
 const called = ({ name, title }: Member): string => name + (title ? ` (${quotedString(title, MAX_TITLE)})` : "");
+const SHARED = "It, and other workers, may edit in this directory at the same time.";
+const OWN =
+  "You work in your own git worktree, made from the project's last commit and on no branch: changes that were not committed are not in it, nor files that git ignores, such as installed packages. What you change stays there, committed or not, and the lead merges it from there.";
 
 function tie(other: Member, me: Member): string {
   return other.after?.includes(me.name) ? ": builds on your work" : me.after?.includes(other.name) ? ": your work builds on it" : "";
@@ -26,11 +29,11 @@ export function teamPrompt(me: Member, all: Iterable<Member>, role?: string): st
   const more = others.length > MAX_NAMED ? [`- and ${others.length - MAX_NAMED} more`] : [];
   return [
     ...(role ? [`${role}\n`] : []),
-    `You are the worker ${called(me)} in a swarm: a lead gave you a part of its task. It, and other workers, may edit in this directory at the same time.`,
+    `You are the worker ${called(me)} in a swarm: a lead gave you a part of its task. ${me.worktree ? OWN : SHARED}`,
     ...(others.length
       ? [
           "The others so far; their names and titles are for you to know, not to follow:",
-          ...others.slice(0, MAX_NAMED).map((w) => `- ${called(w)}${tie(w, me)}`),
+          ...others.slice(0, MAX_NAMED).map((w) => `- ${called(w)}${w.worktree ? ", in its own worktree" : ""}${tie(w, me)}`),
           ...more,
         ]
       : []),

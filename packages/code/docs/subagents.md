@@ -121,9 +121,10 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets th
   `Stop` and `SessionEnd` run for each. `UserPromptSubmit` also runs for a message to a worker, when the worker takes it. One that
   it had not taken when it ended or was stopped, and does not go on with, goes back to you if it is yours; the lead does not get it. Of one that a hook
   refused, the lead hears whose it was, not what it said. What you add to a worker that waits to start is part of its task: a hook that refuses the task refuses it too.
-- **Workers share your directory.** The lead is told to give workers that edit at the same time different files;
-  nothing enforces it. Two that `edit` one file do so one after the other, so neither change is lost; a `write`
+- **Workers share your directory.** The lead is told to give workers that edit at the same time different files, or
+  a worktree of their own; nothing enforces it. Two that `edit` one file do so one after the other, so neither change is lost; a `write`
   replaces the whole file, and a shell command waits for nobody.
+- **A worker can have a worktree of its own**, see [below](#a-worktree-for-a-worker).
 
 | Limit | Value |
 |---|---|
@@ -135,3 +136,33 @@ The lead's `agent` tool then starts a worker and returns at once, and it gets th
 
 When the task ends, a table lists each worker's turns and tokens (`/swarm` shows it any time). A worker connects to
 your MCP servers itself. Its tools don't include `ask_user`.
+
+### A worktree for a worker
+
+In a git repository the lead can start a worker with `worktree: true`, or you ask for it: "give each worker its own worktree". The
+worker then works in a [git worktree](https://git-scm.com/docs/git-worktree), a second copy of the files of the same repository. Use it for
+parts that touch the same files. What the copy lacks has its price, so it is not the default.
+
+| | |
+|---|---|
+| Where | `~/.pure/worktrees/<repository>-<worker>-<id>`. No branch is made, and nothing is added to your directory |
+| What is in it | Your last commit. Not in it: changes you have not committed, and files git ignores, such as `node_modules` or `.env`. The worker installs what it needs |
+| What comes back | Nothing by itself. The worker's notice says where its worktree is, how many commits it has since, and how many paths are not committed or ignored by git. It also names the branch that the worker is on, commits that its HEAD was moved away from, as by a rebase that left one out, and a new stash entry. The lead merges them, with your approval as for any command. When you are asked to approve an edit, the diff is against the file in the worktree |
+| For a worker that builds on it | It is told where the work is. It has it in its own directory only once the lead has merged it |
+| When it goes | When the swarm ends (pure exits, a new conversation, `/swarm off`), if your last commit has all of its commits, or the same changes to the letter, and nothing in it is uncommitted. Files that git ignores go with it. Otherwise it stays, and pure names it. A link in it, or a program that uses it, can keep the folder there without any work in it: pure says so. So does one that you lock with `git worktree lock`. A worker that gets another task later has it made again, from the commit that is the last one then |
+| To remove one yourself | `git worktree remove --force --force <folder>`, in your repository. The second `--force` is for one that is locked: pure locks it while the worker is at work |
+| With another `PURE_HOME` | A worker from before does not go on: its worktree is in the other folder |
+
+The worker reads the project's `AGENTS.md`, skills, hooks and MCP servers in its worktree, as they were committed. It runs the hooks and
+servers that run for you. It does not start when `.pure/config.json`, or the script of a hook that runs, is not in the last commit as you
+have it, apart from line ends: a hook that guards something would be missing. That is looked at before each of its tasks. Hooks run in the
+worktree, and `PURE_PROJECT_DIR` names it. A hook that needs a file which git ignores, such as a package in `node_modules`, fails there until
+the worker has installed it; one that guards something needs [`"onFailure": "block"`](hooks.md): without it, the call that the guard would refuse goes ahead.
+
+git runs no hooks of the repository while pure makes the worktree. There is none for a repository whose own git settings (`.git/config`)
+name a program for git to run, such as a filter, a hook or a transfer program of Git LFS, or have an `includeIf`. Your own settings hold.
+Files in Git LFS are pointers in the worktree: `git lfs pull` there gets them.
+
+Branches, the stash and git's settings are the project's own: what a command in the worktree changes there holds for your project. pure does not
+look into a submodule: a worktree with one that was set up stays. A change to a file that the worker told git to take as unchanged
+(`git update-index --assume-unchanged`) is not seen, and goes with the worktree.

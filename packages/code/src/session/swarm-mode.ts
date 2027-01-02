@@ -90,7 +90,8 @@ export class SwarmMode {
   async close(): Promise<void> {
     const { temp } = this;
     this.temp = undefined;
-    await this.swarm?.close();
+    const kept = await this.swarm?.close();
+    if (kept) this.warn(kept);
     if (!temp) return;
     try {
       fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 });

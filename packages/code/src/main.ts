@@ -32,6 +32,8 @@ import { withMemory } from "./config/memory.js";
 import { Memory } from "./config/memory-set.js";
 import { enabledSkills, loadSkills } from "./config/skills.js";
 import { parseWorkerTrust, WORKER_TRUST, type WorkerTrust } from "./config/worker-trust.js";
+import { otherInWorktree, trustIn } from "./config/worktree-setup.js";
+import { byFolder } from "./common/git.js";
 import { agentModel } from "./session/agent-model.js";
 import { AgentSet } from "./session/agent-set.js";
 import { agentTool, BUILTIN_AGENTS, loadAgents, withSettings, type AgentDef } from "./session/agents.js";
@@ -365,21 +367,24 @@ const makeSwarm: SessionSwarm = (dir, past, session) => {
     offered: () => rolesOf(agents.offered),
     roles: () => rolesOf(agents.list),
     ...config.swarm,
-    launch: (role, file, prompt) => {
+    worktrees: { folder: path.join(pureHome(), "worktrees"), check: (cwd) => otherInWorktree(projectDir, cwd, hooks) },
+    launch: (role, file, prompt, cwd) => {
       const { label: model, effort } = agents.own(role) ?? { label: session.label, effort: session.effortUsed };
       return {
         command: process.execPath,
         args: [
           fileURLToPath(import.meta.url),
-          ...workerArgs(opt, { model, effort, session: file, tools: role.tools, prompt }),
+          ...workerArgs(opt, { model, effort, session: file, tools: role.tools, prompt, cwd }),
           ...(role.lean && !opt["no-context-files"] ? ["--no-context-files"] : []),
         ],
         // The keys are in the environment already.
         env: {
-          ...process.env,
+          ...(cwd ? byFolder(process.env) : process.env),
           ...nodeSwitch,
           [WORKER_PROVIDERS]: JSON.stringify(session.providers),
-          [WORKER_TRUST]: JSON.stringify({ mcp: [...mcpDefs.trusted], hooks: [...hooks.trusted] } satisfies WorkerTrust),
+          [WORKER_TRUST]: JSON.stringify(
+            cwd ? trustIn(projectDir, cwd, hooks, mcpDefs) : ({ mcp: [...mcpDefs.trusted], hooks: [...hooks.trusted] } satisfies WorkerTrust),
+          ),
         },
       };
     },

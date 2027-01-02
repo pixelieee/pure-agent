@@ -189,6 +189,7 @@ Everything pure keeps is under `~/.pure` (or `PURE_HOME`):
 | `AGENTS.md` | Your own [instructions](instructions.md), in every project |
 | `memory.md` | Your [memory](memory.md) for all projects |
 | `projects/<project>/memory.md` | Your memory for one project |
+| `worktrees/` | The copies of repositories that a swarm's workers work in, see [subagents](subagents.md#a-worktree-for-a-worker) |
 | `skills/` | Your own [skills](skills.md) |
 | `hook-approvals.json` | The project [hooks](hooks.md) you approved, by project |
 | `mcp.json` | Your [MCP servers](mcp.md) |

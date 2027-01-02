@@ -44,7 +44,7 @@ export interface TranscriptOptions {
   root?: string;
   now?: () => number;
   /** The text of a file now (undefined when unreadable), so edit and write cards show real line numbers. */
-  read?: (path: string) => string | undefined;
+  read?: (path: string, dir?: string) => string | undefined;
   /** Language of shell commands (`sh`, `ps1`), for colouring them. */
   shell?: string;
   /** Reveal streamed text smoothly: `tick()` each frame shows the next part (see Reveal). */
@@ -190,11 +190,14 @@ export class Transcript {
     for (const ch of delta) this.out.estimate += ch.charCodeAt(0) < 0x80 ? 0.25 : 0.8;
   }
 
-  /** The change an edit or write makes, read from the file before it runs; undefined for any other call. For its card and its approval prompt. */
-  hunksOf(name: string, input: unknown) {
+  /**
+   * The change an edit or write makes, read from the file before it runs; undefined for any other call. For its card and its approval prompt.
+   * `dir`: where its path starts, when that is not the session's directory.
+   */
+  hunksOf(name: string, input: unknown, dir?: string) {
     const path = (input as { path?: unknown } | null)?.path;
     if ((name !== "edit" && name !== "write") || typeof path !== "string" || !this.o.read) return undefined;
-    return editHunks(name, input, this.o.read(path));
+    return editHunks(name, input, this.o.read(path, dir));
   }
 
   /** True while text, thinking or a tool card is still in progress. */

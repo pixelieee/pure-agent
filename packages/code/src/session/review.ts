@@ -1,8 +1,8 @@
 // /review: a fresh read-only sub-agent reviews a diff the command collects itself, and answers with findings.
 // The diff comes from git (no shell for the reviewer), the reviewer starts with an empty context (it doesn't
 // review its own reasoning), and the findings come back to the conversation as a notice, so the cache holds.
-import { execFile } from "node:child_process";
-import { resolveProgram, ToolError, toolsByName, type Agent, type JSONSchema, type Tool } from "@pure-agent/core";
+import { ToolError, toolsByName, type Agent, type JSONSchema, type Tool } from "@pure-agent/core";
+import { git } from "../common/git.js";
 
 export type ReviewTarget = { kind: "uncommitted" } | { kind: "base"; branch: string } | { kind: "commit"; rev: string };
 
@@ -38,40 +38,6 @@ export interface CollectedDiff {
   stat: string;
   untracked: string[];
   subject?: string;
-}
-
-/**
- * git with fixed settings: a diff driver, colour or pager doesn't change the text, and reading a change starts no
- * file monitor, hook or signature check that the repository sets up. Nor does it fetch what a partial clone lacks, by a program
- * of the repository's choice.
- */
-function git(cwd: string, args: string[]): Promise<string> {
-  const set = [
-    "core.quotepath=off",
-    "diff.noprefix=false",
-    "color.ui=false",
-    "core.fsmonitor=false",
-    "core.hooksPath=/dev/null",
-    "log.showSignature=false",
-    "diff.submodule=short", // else a diff by the settings of the submodule
-  ];
-  const fixed = ["--no-pager", ...set.flatMap((s) => ["-c", s])];
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      resolveProgram("git"),
-      [...fixed, ...args],
-      {
-        cwd,
-        env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none" }, // the second for a git before 2.45
-        maxBuffer: 256 * 1024 * 1024,
-        encoding: "utf8",
-        windowsHide: true,
-      },
-      (err, stdout, stderr) =>
-        err ? reject(Object.assign(new Error(String(stderr || err.message).trim()), { code: (err as { code?: unknown }).code })) : resolve(stdout),
-    );
-    child.stdin?.end();
-  });
 }
 
 /** The stored text, not a converted one. */

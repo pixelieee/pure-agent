@@ -184,18 +184,23 @@ export function workerReport(
   name: string,
   task: number,
   head: string,
-  end: Pick<WorkerEnd, "stop" | "text" | "unread" | "refused">,
+  end: Pick<WorkerEnd, "stop" | "text" | "unread" | "refused" | "worktree">,
   changed: ChangedFiles,
   told: readonly string[],
   goOn: boolean,
 ): string {
   const files = end.stop === "end_turn" && changed.none ? "" : ` ${changed}`; // one that finished may only have looked
+  const where = end.worktree ? ` ${end.worktree}` : "";
   const rest = goOn ? ` It has not read ${lastOf(end.unread)} yet and goes on with that now: another report follows.` : "";
   const missed = !goOn && end.unread.some((m) => !m.byUser) ? " It did not read your last message." : "";
   const user = told.length ? `\nWhile it worked, the user told it (for the task as a whole, this counts as said to you):\n${fromUser(told)}` : "";
   const said = end.text ? `${user ? "\n" : " "}${messageForLead(name, end.text, task)}` : "";
-  return head + files + rest + missed + refusedOf(end.refused) + user + said;
+  return head + files + where + rest + missed + refusedOf(end.refused) + user + said;
 }
+
+/** What `send` says of a worker without a conversation, which had `turns` before. */
+export const sentAnew = (name: string, turns: number): string =>
+  `Sent${turns ? `, but ${name}'s earlier conversation is lost: it` : `. ${name} had not done anything yet: it`} knows only this message. Its final message will reach you as a notice.`;
 
 /** The notice for the lead when a worker can't go on with the messages it left unread. */
 export const cantGoOn = (name: string, unread: readonly WorkerMessage[], why: string): string =>
