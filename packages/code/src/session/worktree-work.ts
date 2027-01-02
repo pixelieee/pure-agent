@@ -87,8 +87,8 @@ async function leftBehind(dir: string, project: string, base?: string): Promise<
   const known = ["--not", await head(project), "--branches", "--tags", "--remotes"];
   const tips = before(/^(?:reset|checkout|$)/);
   const left = tips.length ? lines(await gitIn(dir, ["rev-list", ...tips, ...known, "HEAD"])) : [];
-  // A rebase leaves out commits, or makes new ones with the same change.
-  for (const tip of before(/^rebase[^:]*\(start\)/))
+  // A rebase leaves out commits, or makes new ones with the same change. That of a pull is "pull --rebase <what was typed> (start): checkout …".
+  for (const tip of before(/\(start\): checkout /))
     left.push(...lines(await gitIn(dir, ["rev-list", "--cherry-pick", "--right-only", `HEAD...${tip}`, ...known])));
   return [...new Set(left)];
 }

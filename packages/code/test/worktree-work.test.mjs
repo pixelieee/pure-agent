@@ -73,6 +73,20 @@ test("a commit that a rebase left out keeps the worktree; commits that were made
   assert.equal(await one.release(), false);
 });
 
+test("so does one that the rebase of a pull left out", async () => {
+  const cwd = repository();
+  const tree = await treeOf(cwd, (dir) => {
+    for (const name of ["a", "b"]) write(dir, `${name}.txt`), commit(dir, name);
+    // The first line of the plan, the commit "a", is taken out. Git's history then begins with all that was typed, colons too.
+    git(dir, "-c", "sequence.editor=sed -i 1d", "pull", "-q", "--rebase=interactive", cwd, "main:refs/remotes/from/main");
+  });
+  assert.match(git(tree.dir, "log", "-g", "--format=%gs"), /^pull .*main:refs.* \(start\): checkout /m);
+  assert.match(await tree.done(), /it has 1 commit since, .* and 1 commit that its HEAD was moved away from, the last/);
+  git(cwd, "checkout", "-q", "--", ".");
+  git(cwd, "merge", "-q", "--no-edit", git(tree.dir, "rev-parse", "HEAD"));
+  assert.equal(await tree.release(), true);
+});
+
 test("a changed mode is a change", async () => {
   const cwd = repository();
   git(cwd, "config", "core.fileMode", "true");
@@ -220,7 +234,7 @@ test("a folder that is left when git has removed the worktree is none", async ()
   fs.mkdirSync(tree.dir);
   write(tree.dir, "work.txt");
   assert.equal(await tree.release(), true);
-  await assert.rejects(tree.make());
+  await assert.rejects(tree.make(), /is no worktree any more and still has files in it: move them away or delete the folder first/);
   assert.ok(fs.existsSync(path.join(tree.dir, "work.txt")));
 });
 

@@ -142,6 +142,7 @@ export class Worktree {
   }
 
   private async add(): Promise<void> {
+    if (!this.emptied()) throw new Error(`${this.dir} is no worktree any more and still has files in it: move them away or delete the folder first`);
     const base = await git(this.project, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).catch((err: { code?: unknown }) => {
       throw new Error(err.code === "ENOENT" ? "git was not found" : "the repository has no commit to copy");
     });
