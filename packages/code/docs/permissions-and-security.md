@@ -176,6 +176,7 @@ the model is never handed a cut or partial result as if it were whole:
 | `shell` | stdout 20,000 and stderr 10,000 characters | The start and end, and `... [N characters omitted] ...` between them |
 | `read`, `ls` | 30,000 characters (`read` also 2,000 lines unless the model asks for more) | The same marker; for lines, how many more there are |
 | `grep` | 200 matches; lines cut at 300 characters (ending in `…`) | A last line such as `[skipped 2 binary files; 1 line cut at 300 characters; stopped at 200 matches]` |
+| A pattern for `grep` | 1 second in one file; 3 such files | `1 file not searched to the end, the pattern took over 1 s there: <file>` in that line, and `stopped after 3 such files` |
 | `glob` | 500 paths | A last line such as `[stopped at 500 files]` |
 | A glob for `glob` or `grep` | 2,000 characters | An error that says so; nothing is searched |
 

@@ -39,9 +39,39 @@ test("a pattern that takes too long in every file ends the search, and a stop is
     await search(texts, ENDLESS),
     "No matches.\n[3 files not searched to the end, the pattern took over 1 s there: 0.txt, 1.txt, 2.txt; stopped after 3 such files]",
   );
+});
+
+test("a stop that comes while a full batch is searched ends the search, with every line once", async () => {
+  const texts = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`${String(i).padStart(3, "0")}.txt`, i === 20 ? HARD : "aa"]));
   const stop = new AbortController();
-  setImmediate(() => stop.abort());
-  assert.match(await search(texts, ENDLESS, stop.signal), /1 file not searched to the end.*interrupted/s);
+  setTimeout(() => stop.abort(), 200);
+  const found = (await search(texts, ENDLESS, stop.signal)).split("\n");
+  assert.equal(found.pop(), "[interrupted, so the results are partial]");
+  assert.deepEqual(
+    found,
+    Object.keys(texts)
+      .slice(0, 20)
+      .map((name) => `${name}:1: aa`),
+  );
+});
+
+test("files that take a while, but none of them too long, are all searched, and none is named", async () => {
+  // Each letter more takes twice as long: as many as take about 60 ms here, so that the files take longer than the limit together.
+  let letters = 16;
+  const takes = () => {
+    const from = performance.now();
+    new RegExp(ENDLESS).test(`${"a".repeat(letters)}b`);
+    return performance.now() - from;
+  };
+  while (takes() < 60) letters++;
+  const texts = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`${String(i).padStart(2, "0")}.txt`, `aa\n${"a".repeat(letters)}b\naaa`]));
+  const found = await search(texts, ENDLESS);
+  assert.equal(
+    found,
+    Object.keys(texts)
+      .map((name) => `${name}:1: aa\n${name}:3: aaa`)
+      .join("\n"),
+  );
 });
 
 test("every line is found in its order, across many files and large ones", async () => {

@@ -8,6 +8,7 @@ import { closingNote, count, describeSkips, IGNORED_DIRS, noSkips, relPath, walk
 
 /** `p`'s value, or undefined as soon as `signal` aborts (the read itself is left to finish). */
 function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  p.catch(() => {}); // one that fails after the stop is of no interest any more
   if (signal.aborted) return Promise.resolve(undefined);
   let onAbort!: () => void;
   const aborted = new Promise<undefined>((resolve) => {
@@ -23,7 +24,7 @@ const LINE_MAX = 300;
 const FILE_MAX = 1_000_000;
 /** So much is read before the pattern is looked for in it: a limit on the time costs about 0.2 ms, too much for every file. */
 const BATCH = { files: 50, chars: 1_000_000 };
-/** How long the pattern may take in a batch, in ms, before the file that it is at is left. A plain one takes a few. */
+/** How long the program may stand still for the pattern, in ms. A file that takes longer is left; a plain pattern takes a few for a batch. */
 const PATTERN_MS = 1_000;
 /** After so many files that were left, the search ends: the pattern is slow everywhere. */
 const SLOW_MAX = 3;
@@ -104,12 +105,18 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
     let chars = 0;
     /** Look for the pattern in what was read; false when the search is over. */
     const match = async (): Promise<boolean> => {
-      const at = batch.entries();
-      let path = "";
+      const texts = batch;
+      batch = [];
+      chars = 0;
+      /** After the last file that was searched to the end, or left: how many files, lines found and lines cut there are. */
+      let done = { files: 0, found: out.length, cut: cutLines };
+      const next = () => {
+        done = { files: done.files + 1, found: out.length, cut: cutLines };
+      };
       const look = () => {
-        for (const [, file] of at) {
-          path = file.path;
-          for (const [i, line] of splitLines(file.text).entries()) {
+        for (; done.files < texts.length; next()) {
+          const { path, text } = texts[done.files]!;
+          for (const [i, line] of splitLines(text).entries()) {
             if (!re.test(line)) continue;
             // One past the limit, so "stopped" is said only when there is more.
             if (out.length >= GREP_MAX) {
@@ -122,13 +129,18 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
           }
         }
       };
-      while (!endsWithin(PATTERN_MS, look)) {
-        slow.push(path);
+      for (let from = 0; !endsWithin(PATTERN_MS, look); from = done.files) {
+        if (done.files > from) {
+          // The time went to the files before it too, so it begins again with all of the time for itself.
+          out.length = done.found;
+          cutLines = done.cut;
+        } else {
+          slow.push(texts[done.files]!.path);
+          next();
+        }
         await nextTurn(); // the program goes on, and hears a stop
         if (slow.length >= SLOW_MAX || signal.aborted) return false;
       }
-      batch = [];
-      chars = 0;
       return !more;
     };
     for await (const file of files) {
@@ -158,7 +170,7 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
       chars += text.length;
       if ((batch.length >= BATCH.files || chars >= BATCH.chars) && !(await match())) break;
     }
-    if (batch.length && slow.length < SLOW_MAX && !more) await match();
+    if (batch.length) await match();
     const skipped = [
       ...(binary ? [count(binary, "binary file")] : []),
       ...(large ? [`${count(large, "file")} over ${FILE_MAX.toLocaleString("en-US")} characters`] : []),
