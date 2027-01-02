@@ -224,6 +224,59 @@ describe("custom providers", () => {
     assert.equal(start({}, { PURE_MODEL: "m2" }, "local/m").setting, "model");
   });
 
+  test("explains when a custom provider's non-*_API_KEY keyEnv is in credentials.json (#228)", () => {
+    const [home, cwd] = [tmp(), tmp()];
+    fs.writeFileSync(
+      userConfigFile(home),
+      JSON.stringify({
+        provider: "relay",
+        providers: { relay: { api: "chat", baseURL: "https://relay.example.com/v1", keyEnv: "RELAY_KEY", model: "m" } },
+      }),
+    );
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ RELAY_KEY: "sk-hidden-value" }));
+    const config = loadConfig(home, cwd);
+    assert.deepEqual(config.notes.unreadKeys, ["RELAY_KEY"]);
+    assert.throws(
+      () => startProvider({}, {}, config, false),
+      (err) =>
+        err instanceof Error &&
+        err.message.includes("RELAY_KEY is not set") &&
+        err.message.includes("credentials.json") &&
+        err.message.includes("_API_KEY") &&
+        err.message.includes("/provider") &&
+        !err.message.includes("sk-hidden-value"),
+    );
+    // Without a value for it in credentials.json, or with a file that can't be read, the message stays the plain "is not set".
+    for (const text of ['{"OTHER_KEY":"sk-other"}', '{"RELAY_KEY":" "}', '{"RELAY_KEY":1}', '{"RELAY_KEY":', "[]"]) {
+      fs.writeFileSync(path.join(home, "credentials.json"), text);
+      const plain = loadConfig(home, cwd);
+      assert.equal(plain.notes?.unreadKeys, undefined, text);
+      assert.throws(() => startProvider({}, {}, plain, false), { message: 'the saved provider "relay" can\'t be used: RELAY_KEY is not set' });
+    }
+    // On Windows a variable's case does not matter.
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ relay_key: "sk-hidden-value" }));
+    assert.deepEqual(loadConfig(home, cwd).notes?.unreadKeys, process.platform === "win32" ? ["RELAY_KEY"] : undefined);
+    // Standard *_API_KEY and *_BASE_URL keyEnv names stay plain "is not set", even with unrelated non-SAVED providers.
+    fs.writeFileSync(
+      userConfigFile(home),
+      JSON.stringify({
+        provider: "api",
+        providers: {
+          api: { api: "chat", baseURL: "https://api.example.com/v1", keyEnv: "RELAY_API_KEY", model: "m" },
+          base: { api: "chat", baseURL: "https://base.example.com/v1", keyEnv: "RELAY_BASE_URL", model: "m" },
+          other: { api: "chat", baseURL: "https://other.example.com/v1", keyEnv: "OTHER_KEY", model: "m" },
+        },
+      }),
+    );
+    fs.writeFileSync(path.join(home, "credentials.json"), JSON.stringify({ relay_api_key: "sk-lc", RELAY_BASE_URL: "sk-url" }));
+    assert.throws(() => startProvider({}, {}, loadConfig(home, cwd), false), {
+      message: 'the saved provider "api" can\'t be used: RELAY_API_KEY is not set',
+    });
+    assert.throws(() => startProvider({ provider: "base" }, {}, loadConfig(home, cwd), false), {
+      message: "--provider base can't be used: RELAY_BASE_URL is not set",
+    });
+  });
+
   test("settings of the user's that can't be read name no provider, and nothing is used in its place", async () => {
     const [home, cwd] = [tmp(), tmp()];
     const file = userConfigFile(home);
