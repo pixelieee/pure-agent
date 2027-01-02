@@ -171,6 +171,8 @@ export class Loop {
         if (rt.signal.aborted) break;
         rt.steers.shift();
         if (!submit.block) {
+          // What came in beside the run goes first: the user's words are the last that the model reads, so they are not lost in it.
+          this.host.logNews(rt);
           rt.record({ type: "user", content, steer: true, ...(by === undefined ? {} : { by }) });
           took = true;
         }

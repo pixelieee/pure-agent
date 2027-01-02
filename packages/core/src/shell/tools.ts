@@ -1,0 +1,126 @@
+// The model's side of background commands: the shell tool with a choice to let a command go on, and two to look at one and
+// to stop it.
+import { SHELL_TEXT, shell, shellResult, type ShellInput } from "../tools/shell.js";
+import { ToolError, type Tool } from "../types.js";
+import type { BackgroundCommands } from "./background-commands.js";
+import { goesOn, look, stateOf } from "./words.js";
+
+/** How long a call waits for its command, unless it says so itself. */
+const WAIT_S = 120;
+/** How long a look waits for the end: an answer at once would have a model that wants the end ask again and again. */
+const LOOK_S = 60;
+
+type BackgroundInput = ShellInput & { background?: boolean; service?: boolean };
+
+const ID: Tool["inputSchema"] = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
+
+/** The three tools for one conversation's commands. */
+export function backgroundTools(commands: BackgroundCommands): Tool[] {
+  const run: Tool<BackgroundInput> = {
+    name: shell.name,
+    description:
+      `${SHELL_TEXT.what} A call waits ${WAIT_S} seconds for its command, or timeout_seconds; a command that has not ended by then goes on in the background. ` +
+      "While a call waits, nothing else of yours runs, also not the calls beside it in the same turn. " +
+      "When a background command ends, you get a notice with its exit code and the end of its output, also after you have ended your turn. " +
+      SHELL_TEXT.cut,
+    permission: shell.permission,
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...(shell.inputSchema.properties as Record<string, unknown>),
+        timeout_seconds: {
+          type: "integer",
+          minimum: 1,
+          maximum: 3600,
+          description: `How long to wait for the command, default ${WAIT_S}. With background, the time after which it is stopped, default 3600.`,
+        },
+        background: {
+          type: "boolean",
+          description:
+            "Return at once, and let the command go on. For one that takes longer than about a minute and whose result your next steps do not need.",
+        },
+        service: {
+          type: "boolean",
+          description:
+            "The command does not end by itself (a development server). It runs in the background, the task does not wait for it, and it goes on after the task, until it is stopped or the conversation is closed.",
+        },
+      },
+      required: ["command"],
+    },
+    async run(input, ctx) {
+      const { command, description, timeout_seconds, service = false } = input;
+      const background = service || input.background === true;
+      if (ctx.depth) {
+        if (background) throw new ToolError("A sub-agent cannot run a command in the background: nothing would take in its end.");
+        return shell.run(input, ctx);
+      }
+      if (background) commands.checkRoom();
+      const c = commands.start({ command, service, ...(description ? { description } : {}) }, ctx.exec, background ? undefined : ctx.output);
+      if (background) {
+        commands.move(c, timeout_seconds === undefined ? undefined : timeout_seconds * 1000);
+        return goesOn(c.info(), "asked", "");
+      }
+
+      const stop = () => void c.stop("task");
+      if (ctx.signal.aborted) stop();
+      ctx.signal.addEventListener("abort", stop, { once: true });
+      let timeIsUp = false;
+      const timer = setTimeout(
+        () => {
+          timeIsUp = true;
+          commands.move(c);
+        },
+        (timeout_seconds ?? WAIT_S) * 1000,
+      );
+      try {
+        const r = await Promise.race([c.done, c.moved]);
+        return r ? shellResult(r) : goesOn(c.info(), timeIsUp ? "time" : "user", c.take());
+      } finally {
+        clearTimeout(timer);
+        ctx.signal.removeEventListener("abort", stop);
+      }
+    },
+  };
+
+  const output: Tool<{ id: string; wait_seconds?: number }> = {
+    name: "shell_output",
+    description:
+      "Look at a background command: whether it is running, and what it printed since you last looked. Its end is told to you without this.",
+    permission: "read",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        wait_seconds: {
+          type: "integer",
+          minimum: 0,
+          maximum: 600,
+          description: `The answer comes when the command ends, or after this time. Default ${LOOK_S}, and 0 for a service.`,
+        },
+      },
+      required: ["id"],
+    },
+    async run({ id, wait_seconds }, { signal }) {
+      const c = commands.find(id);
+      await commands.untilEnd(c, (wait_seconds ?? (c.spec.service ? 0 : LOOK_S)) * 1000, signal);
+      if (c.ended) c.told = true;
+      return look(c.info(), c.take());
+    },
+  };
+
+  const stop: Tool<{ id: string }> = {
+    name: "shell_stop",
+    description: "Stop a background command, with everything it started.",
+    permission: "read",
+    mayChange: true,
+    inputSchema: ID,
+    async run({ id }) {
+      const c = commands.find(id);
+      await commands.stopCommand(id, "model");
+      c.told = true;
+      const text = c.take();
+      return `${id} ${stateOf(c.info())}.${text ? `\n\nOutput since you last looked:\n${text}` : ""}`;
+    },
+  };
+  return [run, output, stop];
+}

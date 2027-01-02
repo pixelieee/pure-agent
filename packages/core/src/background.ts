@@ -17,7 +17,7 @@ export interface BackgroundReport {
 export interface Background {
   /** Whether anything is going on: true for as long as wait() would wait. Left out, it counts as yes until wait() says no. */
   readonly active?: boolean;
-  /** What came in since the last call, or undefined. Asked before each model turn; what it returns is delivered. */
+  /** What came in since the last call, or undefined. Asked before each model turn, again and again until there is none; what it returns is delivered. */
   take(): BackgroundReport | undefined;
   /**
    * Asked when the model ends its turn. True: take() has something, now or once the promise settles. False: nothing
@@ -31,8 +31,62 @@ export interface Background {
    * gets them in the next run. A run that ends with a last turn (AgentOptions.limitNotices) asks before that turn, early
    * enough that the wait takes none of its time, and once more after it. The turn has the reports that came by then, and
    * is told when something had not stopped. An error thrown here is dropped: say what the user must know in a report.
+   * `interrupted`: the user stopped the run. Otherwise, work that is meant to outlast a run (a server) may go on.
    */
-  stop(): Promise<void>;
+  stop(end: { interrupted: boolean }): Promise<void>;
+  /** The conversation was just compacted: what the model has to know of what is going on, as the summary may not say it. */
+  remind?(): BackgroundReport | undefined;
+}
+
+/** So many reports are taken in at once; any others wait for the next time. */
+const REPORTS_MAX = 50;
+
+/** Everything that came in, each report a notice of its own. */
+export function* takeReports(background: Background): Generator<BackgroundReport> {
+  for (let n = 0; n < REPORTS_MAX; n++) {
+    const report = background.take();
+    if (!report) return;
+    yield report;
+  }
+}
+
+/** Several kinds of background work as one: the run takes in what any of them reports, and waits while any is going. */
+export function joinBackgrounds(...parts: Background[]): Background {
+  return {
+    get active() {
+      return parts.some((p) => p.active !== false);
+    },
+    take() {
+      for (const p of parts) {
+        const report = p.take();
+        if (report) return report;
+      }
+      return undefined;
+    },
+    async wait(signal) {
+      // The first report ends the other waits too.
+      const over = new AbortController();
+      const either = AbortSignal.any([signal, over.signal]);
+      try {
+        return await new Promise<boolean>((resolve, reject) => {
+          let left = parts.length;
+          if (!left) resolve(false);
+          for (const p of parts) p.wait(either).then((more) => (more ? resolve(true) : --left || resolve(false)), reject);
+        });
+      } finally {
+        over.abort();
+      }
+    },
+    async stop(end) {
+      const ends = await Promise.allSettled(parts.map((p) => p.stop(end)));
+      for (const e of ends) if (e.status === "rejected") throw e.reason;
+    },
+    remind() {
+      const said = parts.flatMap((p) => p.remind?.() ?? []);
+      if (said.length < 2) return said[0];
+      return { content: said.map((r) => r.content).join("\n\n"), source: "background" };
+    },
+  };
 }
 
 /** How long a run that ends waits for its background work to stop. */
@@ -83,11 +137,11 @@ export async function stopBackground(rt: Runtime, ms = BACKGROUND_STOP_MS): Prom
   });
   let stopped = false;
   try {
-    stopped = await Promise.race([background.stop().then(() => true), late]).catch(() => false);
-    const report = background.take();
-    if (!report) return stopped;
-    rt.childRuns.push(...(report.children ?? []));
-    rt.record({ type: "notice", ...checkNotice(report) });
+    stopped = await Promise.race([background.stop({ interrupted: rt.signal.aborted && !rt.timedOut }).then(() => true), late]).catch(() => false);
+    for (const report of takeReports(background)) {
+      rt.childRuns.push(...(report.children ?? []));
+      rt.record({ type: "notice", ...checkNotice(report) });
+    }
   } catch {
     // A report that is no notice (blank, say) has nothing for the model.
   } finally {

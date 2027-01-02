@@ -46,6 +46,15 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
     let done = false;
     const timers: NodeJS.Timeout[] = [];
 
+    const show = (text: string) => {
+      if (!text || !onOutput) return;
+      try {
+        onOutput(text);
+      } catch {
+        // Display only: a failing listener never fails the command.
+      }
+    };
+
     /** Collect one output, and pass it on as it comes. */
     const collect = (stream: Readable) => {
       const kept = new OutputBuffer(OUTPUT_KEPT);
@@ -56,12 +65,7 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
         const text = decoder.write(bytes);
         kept.add(text);
         if (exited) waitForQuiet();
-        if (!text || !onOutput) return;
-        try {
-          onOutput(text);
-        } catch {
-          // Display only: a failing listener never fails the command.
-        }
+        show(text);
       });
       return { kept, end: () => kept.add(decoder.end()) };
     };
@@ -84,6 +88,7 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
       stderr.end();
       const err = String(stderr.kept);
       const said = note && err && !err.endsWith("\n") ? `\n${note}` : note;
+      show(said);
       resolve({
         stdout: String(stdout.kept),
         stderr: err + said,

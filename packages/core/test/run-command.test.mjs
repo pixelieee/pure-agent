@@ -154,6 +154,13 @@ test("a timeout after the command has ended ends the wait, and not the backgroun
   assert.equal(String(answer), "printed");
 });
 
+test("who follows the output reads that line too", bash, async () => {
+  let shown = "";
+  const r = await exec.exec(`echo one; ${background()}`, { onOutput: (text) => (shown += text) });
+  assert.equal(shown, r.stdout + r.stderr);
+  assert.match(shown, /is still running/);
+});
+
 test("a command that leaves nothing behind says nothing about it", bash, async () => {
   const r = await exec.exec("echo out; echo err >&2; exit 3");
   assert.deepEqual([r.exitCode, r.stdout, r.stderr], [3, "out\n", "err\n"]);

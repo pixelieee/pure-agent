@@ -1,0 +1,87 @@
+// What the model is told about its background commands. Facts only: what is running, how it ended, what it printed.
+import { startOf } from "../cut.js";
+import type { Command, CommandInfo } from "./command.js";
+
+/** Lines of output in the notice of an end. */
+const NOTICE_LINES = 20;
+/** Characters of a command that is named in a text. */
+const NAME_MAX = 200;
+
+/** "45 s", "3 min 12 s", "1 h 5 min". */
+export function duration(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} s`;
+  const [h, min] = [Math.floor(s / 3600), Math.floor((s % 3600) / 60)];
+  if (h) return min ? `${h} h ${min} min` : `${h} h`;
+  return s % 60 ? `${min} min ${s % 60} s` : `${min} min`;
+}
+
+/** Output may contain anything, also what looks like the end of a notice. */
+const quoted = (text: string) => text.replace(/<(\/?notice)/gi, "&lt;$1");
+
+/** The command on one line, cut. */
+function nameOf({ command }: CommandInfo): string {
+  const line = command.trim().replace(/\s*\n\s*/g, " ");
+  const cut = startOf(line, NAME_MAX);
+  return cut === line ? line : `${cut}…`;
+}
+
+const took = (c: CommandInfo) => duration((c.endedAt ?? Date.now()) - c.startedAt);
+
+/** How it ended, or that it has not: "is running, for 3 min", "ended with exit code 1, after 12 s". */
+export function stateOf(c: CommandInfo): string {
+  if (c.endedAt === undefined) return `is running, for ${took(c)}`;
+  switch (c.stoppedBy) {
+    case "model":
+      return `was stopped, after ${took(c)}`;
+    case "user":
+      return `was stopped by the user, after ${took(c)}`;
+    case "task":
+      return `was stopped because the task ended, after ${took(c)}`;
+    case "limit":
+      return `was stopped at its time limit, after ${took(c)}`;
+    case undefined:
+      return c.exitCode === null ? `ended without an exit code, after ${took(c)}` : `ended with exit code ${c.exitCode}, after ${took(c)}`;
+  }
+}
+
+/** The result of a call whose command goes on without it. `why`: its time was up, the user moved it, or the model asked for it. */
+export function goesOn(c: CommandInfo, why: "asked" | "time" | "user", soFar: string): string {
+  const begin = {
+    asked: `Running in the background as ${c.id}.`,
+    time: `Not ended after ${took(c)}: it goes on in the background as ${c.id}, so there is no need to start it again.`,
+    user: `The user moved it to the background after ${took(c)}, where it goes on as ${c.id}.`,
+  }[why];
+  const end = c.service
+    ? "It is a service: the task does not wait for it, and it goes on after the task."
+    : "You get a notice when it ends. To wait for it, end your turn: the task stays open and goes on with the notice. shell_stop ends it earlier.";
+  return [`${begin} ${end}`, c.file && `All of its output: ${c.file}`, soFar && `Output so far:\n${soFar}`].filter(Boolean).join("\n\n");
+}
+
+/** What shell_output answers. */
+export function look(c: CommandInfo, output: string): string {
+  const more = c.endedAt === undefined && !c.service ? " You get a notice when it ends." : "";
+  return [`${c.id} ${stateOf(c)}.${more}`, output ? `New output:\n${output}` : "No new output.", c.file && `All of its output: ${c.file}`]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** The notice that a command has ended. */
+export function endNotice(command: Command): string {
+  const c = command.info();
+  const { text, all } = command.last(NOTICE_LINES);
+  const output = text ? `${all ? "Its output" : "The end of its output"}:\n${quoted(text)}` : "It printed nothing.";
+  const head = [
+    `The background command ${c.id} ${stateOf(c)}.`,
+    ...(c.description ? [`Purpose: ${quoted(c.description)}`] : []),
+    `Command: ${quoted(nameOf(c))}`,
+    ...(c.file && !all ? [`All of its output: ${c.file}`] : []),
+  ];
+  return `${head.join("\n")}\n\n${output}`;
+}
+
+/** What is still running, for a conversation whose beginning was summarized. */
+export function stillRunning(commands: CommandInfo[]): string {
+  const lines = commands.map((c) => `- ${c.id}${c.service ? " (a service)" : ""}, for ${took(c)}: ${quoted(c.description ?? nameOf(c))}`);
+  return `Still running in the background:\n${lines.join("\n")}`;
+}
