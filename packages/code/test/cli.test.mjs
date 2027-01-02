@@ -286,6 +286,7 @@ describe("cli", () => {
     assert.equal(resolveModel("haiku"), "claude-haiku-5-5");
     assert.equal(resolveModel("fable"), "claude-fable-5-2");
     assert.equal(resolveModel("deepseek-v4-pro"), "deepseek-v4-pro");
+    for (const id of ["constructor", "__proto__"]) assert.equal(resolveModel(id), id);
     assert.equal(apiHost({}), "api.anthropic.com");
     assert.equal(apiHost({ ANTHROPIC_BASE_URL: "https://llm.example.com:8443/x" }), "llm.example.com:8443");
     assert.equal(shown({ ANTHROPIC_BASE_URL: "https://user:secret@llm.example.com/api/?k=v#f" }), "https://llm.example.com/api/");

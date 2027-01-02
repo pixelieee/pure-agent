@@ -70,6 +70,8 @@ All notable changes to `@pure-agent/ai` are recorded here. The format follows
   in each way to write them.
 - An error body that is an array around the error, as Gemini sends it, shows its message instead of the JSON.
 - `AnthropicProvider.listModels()` throws when a web page answers, instead of returning an empty list.
+- A model id that is the name of something every object in JavaScript has, such as `constructor`, goes to Anthropic's API as it is,
+  and no longer as a request without a model.
 
 ## [0.1.0] - 2026-12-17
 
