@@ -8,7 +8,7 @@ session. Key bindings cannot be changed yet.
 | Key | Idle | While a task runs |
 |---|---|---|
 | Enter | Send | Send it to the running task: the model gets it at the next step, and the task goes on |
-| Enter twice | Send | Interrupt and send: the second Enter, on the empty input, stops the task and sends at once what still waits. When the task has the message already, it does nothing |
+| Enter twice | Send | Interrupt and send: the second Enter, on the empty input, stops the task and sends at once what still waits. Commands in the background go on. When the task has the message already, it does nothing |
 | Ctrl+Enter | Send | Queue the message: it is sent as the next task, after this one |
 | Esc | Twice on a non-empty input: clear it | Stop the task. What you typed stays; Enter then sends it as the next task |
 | Ctrl+C | Clear the input; on an empty input, twice within 2 s: quit | Stop the task |

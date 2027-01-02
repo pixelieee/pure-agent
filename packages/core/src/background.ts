@@ -32,10 +32,14 @@ export interface Background {
    * enough that the wait takes none of its time, and once more after it. The turn has the reports that came by then, and
    * is told when something had not stopped. An error thrown here is dropped: say what the user must know in a report.
    * `interrupted`: the user stopped the run, or the signal that it was given did. Otherwise, work that is meant to outlast a run (a server) may go on.
+   * `keep`: they stopped only the run, and its next one comes at once: what can go on without one may, and reports to that.
    */
-  stop(end: { interrupted: boolean }): Promise<void>;
-  /** The run was sent a message, which it takes in before its next turn: whatever its calls wait for may go on beside it, so that the turn comes soon. */
-  steered?(): void;
+  stop(end: { interrupted: boolean; keep?: boolean }): Promise<void>;
+  /**
+   * The run was sent a message, which it takes in before its next turn: whatever its calls wait for may go on beside it, so that
+   * the turn comes soon. `now`: at once, as the run is about to be interrupted with `keep`.
+   */
+  steered?(now?: boolean): void;
   /** The conversation was just compacted: what the model has to know of what is going on, as the summary may not say it. */
   remind?(): BackgroundReport | undefined;
 }
@@ -92,8 +96,8 @@ export function joinBackgrounds(...parts: Background[]): Background {
       const ends = await Promise.allSettled(parts.map(async (p) => p.stop(end)));
       for (const e of ends) if (e.status === "rejected") throw e.reason;
     },
-    steered() {
-      for (const p of parts) p.steered?.();
+    steered(now) {
+      for (const p of parts) p.steered?.(now);
     },
     remind() {
       const said = parts.flatMap((p) => p.remind?.() ?? []);
@@ -151,7 +155,10 @@ export async function stopBackground(rt: Runtime, ms = BACKGROUND_STOP_MS): Prom
   });
   let stopped = false;
   try {
-    stopped = await Promise.race([background.stop({ interrupted: rt.signal.aborted && !rt.timedOut }).then(() => true), late]).catch(() => false);
+    stopped = await Promise.race([
+      background.stop({ interrupted: rt.signal.aborted && !rt.timedOut, ...(rt.keep ? { keep: true } : {}) }).then(() => true),
+      late,
+    ]).catch(() => false);
     for (const report of takeReports(background)) {
       rt.childRuns.push(...(report.children ?? []));
       rt.record({ type: "notice", ...checkNotice(report) });

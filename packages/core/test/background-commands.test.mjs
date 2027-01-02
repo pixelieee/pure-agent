@@ -535,6 +535,41 @@ describe("a message of the user's while a call waits", () => {
     assert.equal((await run.result).stopReason, "max_turns");
   });
 
+  test("an interrupt with `keep` stops the run and no command; the next run hears of their ends", async (t) => {
+    const s = scene(t, () => [
+      ["shell", { command: "serve", service: true }],
+      ["shell", { command: "build", background: true }],
+      ["shell", { command: "test" }],
+      ["shell", { command: "never" }],
+    ]);
+    const run = s.agent.stream("test it");
+    await s.pass(10_000);
+    const tests = await s.started("test");
+    run.send({ type: "interrupt", keep: true });
+    await s.pass(0);
+    assert.equal((await run.result).stopReason, "interrupted");
+    assert.match(s.results()[2], /^The user has written to you, so it goes on in the background/);
+    assert.match(s.results()[3], /interrupted/i);
+    assert.deepEqual(
+      s.commands.list().map((c) => [c.command, c.endedAt]),
+      [
+        ["serve", undefined],
+        ["build", undefined],
+        ["test", undefined],
+      ],
+    );
+    await tests.end(1);
+    const next = s.agent.stream("change the title");
+    await s.pass(0);
+    assert.match(notices(s.agent).join("\n"), /ended with exit code 1/);
+    // One without it, or after it, stops them all.
+    next.send({ type: "interrupt", keep: true });
+    next.send({ type: "interrupt" });
+    await s.pass(0);
+    assert.equal((await next.result).stopReason, "interrupted");
+    assert.ok(s.commands.list().every((c) => c.endedAt));
+  });
+
   test("how far the commands are, for an answer beside the run: those that calls wait for, too", async (t) => {
     const s = scene(t, () => [
       ["shell", { command: "serve", service: true }],

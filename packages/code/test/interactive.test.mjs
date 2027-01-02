@@ -679,7 +679,10 @@ describe("cli interactive", () => {
     await t.type("first\r");
     await t.type("now this\r");
     await t.type("\r");
-    assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "now this" }, { type: "interrupt" }]);
+    assert.deepEqual(t.runs[0].sent, [
+      { type: "steer", content: "now this" },
+      { type: "interrupt", keep: true },
+    ]);
     t.runs[0].end("interrupted");
     await t.screen();
     assert.deepEqual(t.tasks, ["first", "now this"]);
@@ -709,7 +712,10 @@ describe("cli interactive", () => {
     await t.type("later\x1b[13;5u");
     await t.type("now this\r");
     await t.type("\r"); // the second Enter
-    assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "now this" }, { type: "interrupt" }]);
+    assert.deepEqual(t.runs[0].sent, [
+      { type: "steer", content: "now this" },
+      { type: "interrupt", keep: true },
+    ]);
     assert.match(await t.screen(), /sending now · stopping the task: later\n.*sending now · stopping the task: now this/);
     t.runs[0].end("interrupted");
     await t.screen();

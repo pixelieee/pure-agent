@@ -79,6 +79,23 @@ describe("--rpc", () => {
     await c.close();
   });
 
+  test("an interrupt with `keep`: the command that the task is at goes on, and the next task is told how it ended", async () => {
+    const cwd = tmp();
+    let asked = 0;
+    api.reply = () => (asked++ ? { text: "ok" } : { tool: { id: "t1", name: "shell", input: { command: until("go.txt") } } });
+    const c = await client(["-C", cwd, ...allow]);
+    c.send({ type: "prompt", content: "test it" });
+    await c.event("tool_output");
+    c.send({ type: "interrupt", keep: true });
+    assert.equal((await c.event("done")).stopReason, "interrupted");
+    c.send({ type: "prompt", content: "change the title" });
+    fs.writeFileSync(path.join(cwd, "go.txt"), "");
+    assert.equal((await c.until((l) => l.type === "background_command" && l.endedAt)).exitCode, 3);
+    assert.match((await c.event("notice")).content, /ended with exit code 3/);
+    await c.event("done");
+    await c.close();
+  });
+
   test("a service outlasts its task; the client stops it, and only what is there", async () => {
     api.reply = (b) =>
       b.messages.length > 1 ? { text: "it runs" } : { tool: { id: "t1", name: "shell", input: { command: until("never"), service: true } } };

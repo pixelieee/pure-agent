@@ -350,8 +350,12 @@ export class Agent {
     });
 
     const send = (input: Input) => {
-      if (input.type === "interrupt") ctrl.abort();
-      else if (input.type === "notice") this.notices.push(checkNotice(input));
+      if (input.type === "interrupt") {
+        rt.keep = input.keep === true && (rt.keep === true || !ctrl.signal.aborted);
+        if (!rt.keep) return ctrl.abort();
+        rt.background()?.steered?.(true);
+        setImmediate(() => ctrl.abort()); // first the calls whose command goes on have their result
+      } else if (input.type === "notice") this.notices.push(checkNotice(input));
       else deliver(input, rt);
     };
 
