@@ -32,6 +32,8 @@ describe("parseViewArg", () => {
   test("rejects unknown settings and invalid values", () => {
     assert.equal(parseViewArg(""), undefined);
     assert.equal(parseViewArg("unknown full"), undefined);
+    assert.equal(parseViewArg("constructor full"), undefined);
+    assert.equal(parseViewArg("__proto__ full"), undefined);
     assert.equal(parseViewArg("thinking loud"), undefined);
     assert.equal(parseViewArg("background sepia"), undefined);
     assert.equal(parseViewArg("tools verbose"), undefined);

@@ -396,6 +396,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 - `glob` and `grep` with a file pattern of many stars no longer take minutes.
 - A model that sends broken JSON in a tool call is told so, instead of that a field is missing which it did send.
 - The token counts in `/status` and in the `stats` of `--rpc` include compactions and sub-agents, which cost tokens as well.
+- `/view constructor full` and `/view __proto__ full` no longer end pure: the usage is shown, as for any unknown setting.
 
 ## [0.1.0] - 2026-12-17
 
