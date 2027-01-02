@@ -60,6 +60,17 @@ describe("--rpc: removing a provider", () => {
     assert.deepEqual(read("credentials.json"), { Y_API_KEY: "y-key" });
   });
 
+  test("the key of another provider stays when its variable is named like an address beside the removed key", async () => {
+    const { c, read, remove, configured } = await start({
+      config: { providers: { x: own(), y: own({ keyEnv: "X_BASE_URL" }) } },
+      credentials: { X_API_KEY: KEY, X_BASE_URL: "y-key" },
+    });
+    assert.deepEqual((await remove("x")).kept, [{ name: "X_BASE_URL", reason: "shared" }]);
+    assert.equal((await configured()).y, true);
+    await c.close();
+    assert.deepEqual(read("credentials.json"), { X_BASE_URL: "y-key" });
+  });
+
   test("a key that another provider uses stays, and is named", async () => {
     const { c, read, remove, configured } = await start({
       config: { providers: { x: own(), y: own() } },

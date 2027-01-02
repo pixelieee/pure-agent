@@ -4,7 +4,7 @@
 // is missing here.
 export { Agent, defaultSystemPrompt } from "./agent.js";
 export { DEFAULT_MODEL } from "@pure-agent/ai";
-export type { Background, BackgroundReport } from "./background.js";
+export { joinBackgrounds, type Background, type BackgroundReport } from "./background.js";
 export { Channel } from "./channel.js";
 export { commandHook, type CommandHookSpec } from "./command-hook.js";
 export {
@@ -42,6 +42,9 @@ export { apply, fold, fromJSONL, outputText, toJSONL } from "./log.js";
 export type { AgentOptions, StreamOptions } from "./options.js";
 export { formatSkills, skillBody, skillBudgetChars, skillText, skillTool, type Skill } from "./skills.js";
 export { findProgram, pathOnlyEnv, type ProgramOptions, resolveProgram } from "./programs.js";
+export { BackgroundCommands, type BackgroundCommandsOptions } from "./shell/background-commands.js";
+export type { CommandInfo, StoppedBy } from "./shell/command.js";
+export { foregroundTools } from "./shell/tools.js";
 export {
   allTools,
   coreTools,

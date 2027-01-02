@@ -1,7 +1,7 @@
 // AgentOptions.background: a run takes in reports from work beside it, and does not end while some is going.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { Agent } from "@pure-agent/core";
+import { Agent, joinBackgrounds } from "@pure-agent/core";
 import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
 
 /** Background work the test drives: report() adds a report, end() says nothing is going any more. */
@@ -324,5 +324,52 @@ describe("background work", () => {
     assert.equal(client.requests.length, 3, "the sub-agent finished, and the lead had its turn after it");
     bg.end();
     assert.equal((await run.result).stopReason, "end_turn");
+  });
+});
+
+describe("joinBackgrounds", () => {
+  test("a run takes in the reports of each, and ends once none is going", async () => {
+    const [a, b] = [work(), work()];
+    const client = fakeClient((n) => {
+      if (n === 2) a.end();
+      return { content: [text(`turn ${n}`)] };
+    });
+    const agent = new Agent({ client, tools: [], background: joinBackgrounds(a, b) });
+    const done = agent.run("go");
+    await Promise.all([a.isWaiting, b.isWaiting]);
+    a.report({ content: "one", source: "a" });
+    b.report({ content: "two", source: "b" });
+    while (client.requests.length < 2) await new Promise((r) => setImmediate(r));
+    b.end();
+    assert.equal((await done).stopReason, "end_turn");
+    assert.deepEqual(
+      agent.log.flatMap((e) => (e.type === "notice" ? [[e.source, e.content]] : [])),
+      [
+        ["a", "one"],
+        ["b", "two"],
+      ],
+    );
+  });
+
+  test("an interrupt stops each of them, also when one fails to stop", async () => {
+    const [a, b] = [work(), work()];
+    const broken = () => {
+      throw new Error("broke at once");
+    };
+    const failing = { ...a, wait: a.wait, take: a.take, stop: broken };
+    const run = new Agent({ client: fakeClient(() => ({ content: [text("ok")] })), tools: [], background: joinBackgrounds(failing, b) }).stream("go");
+    await b.isWaiting;
+    run.send({ type: "interrupt" });
+    assert.equal((await run.result).stopReason, "interrupted");
+    assert.equal(b.stopped, 1);
+  });
+
+  test("what each says after a compaction is one reminder; with nothing in it there is no work", async () => {
+    const quiet = { take: () => undefined, wait: async () => false, stop: async () => {} };
+    const says = (content) => ({ ...quiet, remind: () => ({ content, source: "x" }) });
+    assert.equal(joinBackgrounds(quiet, quiet).remind(), undefined);
+    assert.deepEqual(joinBackgrounds(quiet, says("a")).remind(), { content: "a", source: "x" });
+    assert.deepEqual(joinBackgrounds(says("a"), says("b")).remind(), { content: "a\n\nb", source: "background" });
+    assert.equal(await joinBackgrounds().wait(new AbortController().signal), false);
   });
 });
