@@ -19,8 +19,9 @@ export interface Menu {
   hide(): void;
 }
 
-/** Rows of commands shown; more are counted on one extra row. Every command fits today. */
-const MAX = 20;
+/** Rows of commands shown; more are counted on one extra row. Every command fits today, and so do they in a
+ *  window of 24 rows, below the line that is typed. */
+const MAX = 22;
 
 /** Colors for a command and its description; identity functions draw it plain. */
 export interface MenuStyle {

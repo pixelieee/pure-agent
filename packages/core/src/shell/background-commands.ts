@@ -37,6 +37,10 @@ export class BackgroundCommands implements Background {
   private readonly waiting = new Set<() => void>();
   /** Ends the wait of each call that looks at a command. */
   private readonly looking = new Set<() => void>();
+  /** The conversation is over. */
+  private over = false;
+  /** How long one may run in the background now at the most (endWithin), in milliseconds. */
+  private most = Infinity;
 
   constructor(private readonly options: BackgroundCommandsOptions = {}) {
     this.tools = backgroundTools(this);
@@ -52,6 +56,7 @@ export class BackgroundCommands implements Background {
    * @internal For the tools, as are checkRoom(), move(), untilEnd() and find().
    */
   start(spec: Omit<CommandSpec, "id">, exec: Executor, onOutput?: (text: string) => void): Command {
+    if (this.over) throw new ToolError("The conversation is over: no command starts any more.");
     const c = new Command({ ...spec, id: this.newId() }, exec, onOutput);
     this.commands.set(c.spec.id, c);
     void c.done.then(() => this.ended(c));
@@ -80,7 +85,8 @@ export class BackgroundCommands implements Background {
     } catch {
       // No place for a file: the command goes on without one.
     }
-    c.toBackground({ dir, ...(c.spec.service ? {} : { limitMs }) });
+    c.toBackground(dir);
+    if (!c.spec.service) c.limitTo(Math.min(limitMs, this.most));
     this.changed(c);
   }
 
@@ -116,6 +122,15 @@ export class BackgroundCommands implements Background {
   }
 
   /**
+   * From now on a command may run in the background for `ms` at most, one that is there already from now on: for an app whose
+   * user may have gone, and that ends with the task. Services are not counted, as no task waits for them.
+   */
+  endWithin(ms: number): void {
+    this.most = ms;
+    for (const c of this.background()) if (!c.ended && !c.spec.service) c.limitTo(ms);
+  }
+
+  /**
    * A command of the background by its id, or a ToolError that names those there are.
    * @internal
    */
@@ -135,26 +150,41 @@ export class BackgroundCommands implements Background {
   }
 
   /**
-   * For a conversation that goes on from a saved `log`: which of its commands ran when it was closed, so that nobody knows how
-   * they ended. Undefined when there are none, or the log says so already. Give it to the agent as a notice.
+   * For a conversation that goes on from a saved `log`: which of its commands ran when its process was killed, so that nobody
+   * knows how they ended. Undefined when there are none, or the log says so already. Give it to the agent as a notice.
    */
   cutOff(log: readonly LogEvent[]): BackgroundReport | undefined {
     const content = cutOff(log, (id) => this.commands.has(id));
     return content === undefined ? undefined : { content, source: SOURCE };
   }
 
-  /** The conversation is over: stop everything, services too, and forget it. A run that still waits for one of them goes on without a report. */
-  async close(): Promise<void> {
-    // Again for what a run that had not stopped yet started meanwhile.
-    while (this.commands.size) {
-      const all = [...this.commands.values()];
-      for (const c of all) c.told = true;
-      await Promise.all(all.map((c) => c.stop("task")));
-      for (const c of all) this.commands.delete(c.spec.id);
-    }
+  /**
+   * The conversation is over: stop everything, services too, and forget it. A run that still goes on gets no report, and can start
+   * no command any more. Returns the ends that the model has not heard of, for the log: a conversation that is opened again
+   * without them was cut off (see cutOff).
+   */
+  async close(): Promise<BackgroundReport[]> {
+    this.over = true;
+    const all = [...this.commands.values()];
+    const untold = all.filter((c) => c.inBackground && !c.told);
+    for (const c of all) c.told = true;
+    const ended = new Set(all.filter((c) => c.ended));
+    await Promise.all(all.map((c) => c.stop("task")));
+    for (const c of all) this.commands.delete(c.spec.id);
+    return untold.map((c) => ({ content: endNotice(c, !ended.has(c)), source: SOURCE }));
+  }
+
+  /** After close(), for an app that goes on with another conversation on the same object: commands can start again. */
+  reopen(): void {
+    this.over = false;
   }
 
   // --- Background ---
+
+  /** Whether a run has nothing to do but wait for one of them. */
+  get awaited(): boolean {
+    return this.waiting.size > 0;
+  }
 
   get active(): boolean {
     return this.background().some((c) => !c.ended && !c.spec.service);

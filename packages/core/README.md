@@ -146,7 +146,8 @@ const agent = new Agent({ tools: [read, write, edit, ...commands.tools], backgro
 
 - `commands.tools` has a `shell` that takes `background` and `service`, `shell_output` (the state, and what is new in the output;
   it waits up to 60 seconds for the end first) and `shell_stop`.
-- A command that has not ended after `timeout_seconds` (120) goes on in the background instead of being killed.
+- A command that has not ended after `timeout_seconds` (120) goes on in the background instead of being killed. The later calls of the same turn
+  that may change something do not run then, as they were written for after it: a tool of yours that returns early can ask for the same with `ToolContext.holdRest(why)`.
 - When one ends, the model gets a notice: how it ended, how long it took, and the last 20 lines it printed. A run whose model has
   ended its turn waits for that. No notice comes for an end that `shell_output` or `shell_stop` has already shown.
 - A `service` does not end by itself: no run waits for it, and it goes on after the run. An interrupt, `stopCommand(id)` and
@@ -156,13 +157,14 @@ const agent = new Agent({ tools: [read, write, edit, ...commands.tools], backgro
 - `list()` and `onChange` are for showing them, and `moveAll()` sends the commands that calls are waiting for to the background.
 - After a compaction the model is told again what is running.
 - A sub-agent's commands run to their end, or are killed when their time is up, and it can't look at the others. A fork does not
-  get the parent's `background`. Give both `foregroundTools(tools)`, which has the plain `shell` in place of these three. A tool that you wrapped is not
+  get the parent's `background`, and can start none in the background. Give both `foregroundTools(tools)`, which has the plain `shell` in place of these three. A tool that you wrapped is not
   replaced: wrap what it returns.
 - A `PostToolUse` hook sees the result of the call, not what a command prints after it went to the background. The end runs no hook.
 - An executor has to end the command itself, and what it started, when `signal` aborts. One that does not call `onOutput` shows the
   output only at the end.
-- Call `close()` when the conversation is over: until then a service keeps the process running. Whatever still runs when the process exits is killed. For a conversation that goes on
-  from a saved log, `cutOff(log)` is a notice that names the commands whose end nobody knows.
+- Call `close()` when the conversation is over: until then a service keeps the process running. After it no command starts, until `reopen()`. Give what it returns to `agent.end(reason, ends)`, so that the log
+  says how they ended. For a conversation that goes on from a saved log, `cutOff(log)` is a notice that names the commands whose end nobody knows, as when the process was killed.
+- `endWithin(ms)` leaves those that run that much time, and gives each later one as much, for an app whose user may have gone.
 - `joinBackgrounds(commands, other)` makes one `background` of several.
 
 ### Compaction
@@ -235,7 +237,7 @@ an error result; any other exception is a bug.
 | `continueWith(overrides)` | The same conversation on a new configuration (model, effort, tools) for the next task: a fork with this log and output schema that takes over the notices not yet sent. A session that has started does not start again: no `SessionStart` hook runs, new ones included |
 | `asTool({ name, description, count? })` | This agent as a tool another agent can call (a sub-agent); its permission is the highest of its tools. `count` gives the number of a run for its path, when several tools share a name |
 | `notice(text, source?)` | Add context for the model's next turn without touching what was already sent (see below) |
-| `end(reason?)` | End the session: run `SessionEnd` hooks |
+| `end(reason?, last?)` | End the session: log the notices in `last` and run `SessionEnd` hooks |
 | `compact({ instructions?, signal? })` | Summarize the conversation and start a new epoch; resolves with the `compaction` record, throws when it fails |
 | `reset()` | Clear the conversation |
 | `log`, `history` | The append-only log, and the messages the model sees (`fold(log)`) |

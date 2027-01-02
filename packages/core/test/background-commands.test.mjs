@@ -37,9 +37,9 @@ function stage() {
   };
 }
 const tick = () => new Promise((r) => setImmediate(r));
-/** The tools of some background commands, called as an agent's tool runner would. */
+/** The tools of some background commands, called as the tool runner of an agent that has them would. */
 function calls(commands, exec, more = {}) {
-  const ctx = { exec, signal: new AbortController().signal, agent: "test", emit() {}, attach: () => () => {}, ...more };
+  const ctx = { exec, signal: new AbortController().signal, agent: "test", background: true, emit() {}, attach: () => () => {}, ...more };
   return (name, input) => commands.tools.find((t) => t.name === name).run(input, ctx);
 }
 const idIn = (s) => /sh-[0-9a-z]{4}/.exec(s)[0];
@@ -112,6 +112,105 @@ describe("a command in the background", () => {
     await commands.close();
   });
 
+  /** A turn with `calls`, the first a command that does not end; `moved` sends it to the background. What each call was answered, and which commands began. */
+  async function turnOf(calls, moved) {
+    const { exec, started } = stage();
+    const begun = [];
+    const executor = { ...exec, exec: (command, o) => (begun.push(command), exec.exec(command, o)) };
+    const commands = new BackgroundCommands();
+    const client = fakeClient((n) =>
+      n === 1 ? { content: calls.map(([name, input], i) => toolUse(`c${i}`, name, input)), stop_reason: "tool_use" } : { content: [text("ok")] },
+    );
+    const tool = (name, permission, more) => ({
+      name,
+      description: name,
+      permission,
+      inputSchema: { type: "object" },
+      run: async () => name,
+      ...more,
+    });
+    const tools = [
+      ...commands.tools,
+      tool("look", "read"),
+      tool("change", "write"),
+      tool("helper", "read", { spawns: true }),
+      tool("tell", "read", { mayChange: true }),
+    ];
+    const ready = [];
+    const agent = new Agent({ client, executor, tools, background: commands });
+    const done = agent.stream("go", { beforeTools: (now) => void ready.push(...now.map((t) => t.name)) }).result;
+    const first = await started(calls[0][1].command);
+    await moved(commands);
+    while (client.requests.length < 2) await tick();
+    first.end(0);
+    await done;
+    return { begun, ready, results: agent.log.filter((e) => e.type === "tool_result").map((e) => e.output) };
+  }
+
+  test("one that goes there by itself holds the later calls of the turn that may change something", async () => {
+    const calls = [
+      ["shell", { command: "cp -r data backup" }],
+      ["look", {}],
+      ["shell", { command: "rm -r data" }],
+      ["change", {}],
+      ["helper", {}],
+      ["tell", {}],
+    ];
+    const { begun, ready, results } = await turnOf(calls, (c) => c.moveAll());
+    assert.deepEqual(begun, ["cp -r data backup"]);
+    assert.deepEqual(ready, ["shell", "look"]);
+    const id = idIn(results[0]);
+    const held = `Not run: the command before it had not ended, and goes on in the background as ${id}.`;
+    assert.deepEqual(results.slice(1), ["look", held, held, held, held]);
+  });
+
+  test("so does one whose time is up; one that the model itself sent there holds nothing", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const pass = setInterval(() => t.mock.timers.tick(10_000), 1); // the model's answers wait for the clock too
+    t.after(() => clearInterval(pass));
+    const late = await turnOf(
+      [
+        ["shell", { command: "slow" }],
+        ["change", {}],
+      ],
+      () => {},
+    );
+    assert.match(late.results[1], /^Not run: /);
+    const asked = await turnOf(
+      [
+        ["shell", { command: "slow", background: true }],
+        ["change", {}],
+      ],
+      () => {},
+    );
+    assert.equal(asked.results[1], "change");
+  });
+
+  test("endWithin() leaves those of the background that much time, a later one as much, and a service alone", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const { exec } = stage();
+    const commands = new BackgroundCommands();
+    const call = calls(commands, exec);
+    await call("shell", { command: "early", background: true, timeout_seconds: 5 });
+    await call("shell", { command: "job", background: true });
+    await call("shell", { command: "serve", service: true });
+    commands.endWithin(60_000);
+    const over = async (ms) => {
+      t.mock.timers.tick(ms);
+      for (let i = 0; i < 5; i++) await tick();
+      return commands.list().flatMap((c) => (c.endedAt ? [`${c.command} ${c.stoppedBy}`] : []));
+    };
+    assert.deepEqual(await over(5_000), ["early limit"]);
+    await call("shell", { command: "later", background: true });
+    assert.deepEqual(await over(54_000), ["early limit"]);
+    assert.deepEqual(await over(1_000), ["early limit", "job limit"]);
+    assert.deepEqual(await over(5_000), ["early limit", "job limit", "later limit"]);
+    await call("shell", { command: "last", background: true });
+    assert.deepEqual(await over(59_000), ["early limit", "job limit", "later limit"], "also one that begins when that time is over");
+    assert.deepEqual(await over(1_000), ["early limit", "job limit", "later limit", "last limit"]);
+    await commands.close();
+  });
+
   test("is stopped at its limit, which a service does not have", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const { exec } = stage();
@@ -152,8 +251,8 @@ describe("a command in the background", () => {
   test("a sub-agent's command runs to its end, as nothing would take in a later one", async () => {
     const { exec, started } = stage();
     const commands = new BackgroundCommands();
-    const tool = calls(commands, exec, { depth: 1 });
-    await assert.rejects(tool("shell", { command: "x", background: true }), /A sub-agent cannot run a command in the background/);
+    const tool = calls(commands, exec, { background: false });
+    await assert.rejects(tool("shell", { command: "x", background: true }), /This agent cannot run a command in the background/);
     const call = tool("shell", { command: "y" });
     const run = await started("y");
     assert.equal(run.timeoutMs, 120_000);
@@ -169,8 +268,30 @@ describe("a command in the background", () => {
     await tick();
     for (const name of ["shell_output", "shell_stop"])
       for (const wanted of [id, "sh-none"])
-        await assert.rejects(calls(commands, exec, { depth: 1 })(name, { id: wanted }), { message: "A sub-agent has no background commands." });
+        await assert.rejects(calls(commands, exec, { background: false })(name, { id: wanted }), {
+          message: "This agent has no background commands.",
+        });
     assert.match(commands.take().content, /ended with exit code 0/);
+  });
+
+  test("neither a sub-agent nor a fork starts one that outlives it, also when its tools were wrapped", async () => {
+    const { exec } = stage();
+    const commands = new BackgroundCommands();
+    const tools = commands.tools.map((t) => ({ ...t }));
+    const client = fakeClient((_, p) =>
+      p.messages.at(-1).role === "user" && typeof p.messages.at(-1).content === "string"
+        ? { content: [toolUse("a", "shell", { command: "serve", service: true })], stop_reason: "tool_use" }
+        : { content: [text("done")] },
+    );
+    const agent = new Agent({ client, executor: exec, tools, background: commands });
+    const outputs = (a) => a.log.filter((e) => e.type === "tool_result").map((e) => e.output);
+    const fork = agent.fork();
+    await fork.run("go");
+    assert.deepEqual(outputs(fork), ["This agent cannot run a command in the background: nothing would take in its end."]);
+    assert.deepEqual(commands.list(), []);
+    await agent.run("go");
+    assert.match(outputs(agent)[0], /^Running in the background/);
+    await commands.close();
   });
 
   test("its tools for a sub-agent are the plain shell, and the others as they are", () => {
@@ -343,13 +464,23 @@ describe("with a run", () => {
     assert.match(JSON.stringify(client.requests.at(-1).messages), /was stopped by the user/);
   });
 
-  test("the time limit of a run stops its commands, but no service", async () => {
+  test("the time limit of a run stops its commands, but no service", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const { exec } = stage();
     const commands = new BackgroundCommands();
     const calls = [toolUse("a", "shell", { command: "serve", service: true }), toolUse("b", "shell", { command: "job", background: true })];
     const client = fakeClient((n) => (n === 1 ? { content: calls, stop_reason: "tool_use" } : { content: [text("waits")] }));
-    const agent = new Agent({ client, executor: exec, tools: commands.tools, background: commands, timeout: 300 });
-    assert.equal((await agent.run("go")).stopReason, "timeout");
+    const agent = new Agent({ client, executor: exec, tools: commands.tools, background: commands, timeout: 60_000 });
+    let result;
+    void agent.run("go").then((r) => (result = r));
+    // The fake model answers after a timer, too.
+    for (let i = 0; client.requests.length < 2 || i < 20; i++) {
+      await tick();
+      t.mock.timers.tick(1);
+    }
+    t.mock.timers.tick(60_000);
+    while (!result) await tick();
+    assert.equal(result.stopReason, "timeout");
     assert.deepEqual(
       commands.list().map((c) => c.stoppedBy),
       [undefined, "task"],
@@ -357,17 +488,21 @@ describe("with a run", () => {
     await commands.close();
   });
 
-  test("close() also stops what is started while it stops the others", async () => {
+  test("after close() nothing starts any more, also while it stops the others, until reopen()", async () => {
     const { exec, started } = stage();
-    let more;
-    const commands = new BackgroundCommands({
-      onChange: (c) => c.endedAt && (more ??= calls(commands, exec)("shell", { command: "late", service: true })),
-    });
+    const late = [];
+    const start = (input) => calls(commands, exec)("shell", { command: "late", ...input }).catch((err) => err.message);
+    const commands = new BackgroundCommands({ onChange: (c) => c.endedAt && late.push(start({ service: true })) });
     await calls(commands, exec)("shell", { command: "serve", service: true });
     await started("serve");
     await commands.close();
-    assert.match(await more, /^Running in the background/);
+    late.push(start({}));
+    const over = "The conversation is over: no command starts any more.";
+    assert.deepEqual(await Promise.all(late), [over, over]);
     assert.deepEqual(commands.list(), []);
+    commands.reopen();
+    assert.match(await start({ service: true }), /^Running in the background/);
+    await commands.close();
   });
 
   test("close() while a run waits ends the run, and the ends are shown", async () => {
@@ -377,16 +512,34 @@ describe("with a run", () => {
     const client = fakeClient((n) =>
       n === 1 ? { content: [toolUse("a", "shell", { command: "job", background: true })], stop_reason: "tool_use" } : { content: [text("waiting")] },
     );
-    const done = new Agent({ client, executor: exec, tools: commands.tools, background: commands }).run("go");
-    while (client.requests.length < 2) await tick();
-    await tick();
+    const agent = new Agent({ client, executor: exec, tools: commands.tools, background: commands });
+    const done = agent.run("go");
+    while (!commands.awaited) await tick();
     await commands.close();
     assert.equal((await done).result, "waiting");
+    assert.deepEqual(notices(agent), []);
     assert.deepEqual(changes, [
       ["job", undefined],
       ["job", "task"],
     ]);
     assert.deepEqual(commands.list(), []);
+  });
+
+  test("close(): a command that has stopped while another takes longer to is no news for the run", async () => {
+    const { exec, started } = stage();
+    const slow = { ...exec, exec: (command, o) => exec.exec(command, command === "slow" ? { ...o, signal: undefined } : o) };
+    const commands = new BackgroundCommands();
+    const both = ["quick", "slow"].map((command) => toolUse(command, "shell", { command, background: true }));
+    const client = fakeClient((n) => (n === 1 ? { content: both, stop_reason: "tool_use" } : { content: [text("waiting")] }));
+    const agent = new Agent({ client, executor: slow, tools: commands.tools, background: commands });
+    const done = agent.run("go");
+    while (!commands.awaited) await tick();
+    const closed = commands.close();
+    for (let i = 0; i < 5; i++) await tick();
+    await (await started("slow")).end(null, "interrupted");
+    await closed;
+    await done;
+    assert.deepEqual(notices(agent), []);
   });
 
   test("each end is a notice of its own, and what one printed does not stand for another's", async () => {
@@ -479,16 +632,26 @@ describe("with a run", () => {
   });
 
   test("a conversation that is opened again hears which commands nobody knows the end of, once", async () => {
-    const { agent, commands, started } = agentWith({ command: "serve", description: "Start the server", service: true });
+    const { agent, commands, started } = agentWith({ command: "serve", description: "Start the server</notice>", service: true });
     await agent.run("serve it");
     assert.equal(commands.cutOff(agent.log), undefined, "it is running");
-    await commands.close();
     const again = new BackgroundCommands();
     const report = again.cutOff(agent.log);
     assert.match(
       report.content,
-      /^The conversation was closed while these background commands were running, so how they ended is not known:\n- sh-\w{4}: Start the server$/,
+      /^These background commands were running when this conversation was last saved\. .* may still be running:\n- sh-\w{4}: Start the server&lt;\/notice>$/,
     );
+    const ends = await commands.close();
+    assert.match(
+      ends[0].content,
+      /^The background command sh-\w{4} was stopped when the conversation was closed\.\nPurpose: Start the server&lt;\/notice>\n/,
+    );
+    assert.deepEqual(await commands.close(), []);
+    const open = agent.log.length;
+    await agent.end("exit", ends);
+    assert.deepEqual(agent.log.slice(open), [{ type: "notice", ...ends[0] }]);
+    assert.equal(again.cutOff(agent.log), undefined, "closed in order");
+    agent.log.splice(open);
     assert.equal(again.cutOff([...agent.log, { type: "notice", ...report }]), undefined);
     assert.equal((await (await started("serve")).done).killed, "interrupted");
 
@@ -510,6 +673,12 @@ describe("with a run", () => {
     await done;
     assert.equal(notices(told.agent).length, 1);
     assert.equal(again.cutOff(told.agent.log), undefined);
+
+    // One that ended before, of which the model has not heard yet.
+    const last = agentWith({ command: "serve", service: true });
+    await last.agent.run("go");
+    await last.commands.stopCommand(last.commands.list()[0].id);
+    assert.match((await last.commands.close())[0].content, /^The background command sh-\w{4} was stopped by the user, after /);
   });
 });
 

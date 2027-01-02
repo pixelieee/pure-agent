@@ -152,7 +152,9 @@ benchmark runner uses one that runs every tool inside Docker.
 
 ## Commands and limits
 
-- A shell command times out after 120 seconds unless the model asks for longer (up to 3600).
+- A call waits 120 seconds for its shell command, unless the model asks for longer (up to 3600). In an interactive session and with
+  `--rpc`, a command that has not ended by then goes on in the [background](#background-commands). In a one-shot run, a sub-agent and a
+  swarm's worker it times out.
 - On a timeout, Esc or Ctrl+C, pure stops the command and every process it started (the whole process
   tree). Commands still running when pure exits are stopped too.
 - On Windows, a program whose launcher has already ended is found when the command runs in Git Bash, as with `npm run`, but
@@ -167,6 +169,26 @@ benchmark runner uses one that runs every tool inside Docker.
 - A task has no limit of model turns or time unless you set one: `--max-turns <n>`, `--timeout <duration>`. Set one for a task
   that nobody watches, such as one in a script. By itself pure ends only a task that makes the same call 13 times in a row with the same result;
   two calls that take turns get past that.
+
+### Background commands
+
+In an interactive session and with `--rpc`, a shell command can go on while the agent does something else: when the model starts it so,
+or when it takes longer than its call waits. It needs the same approval as any other command, before it starts. The question says when it
+runs in the background or goes on after the task; a command that you have allowed for the session may run in any of these ways.
+
+- The task stays open until they have ended, and the model is told of each end. A service, a command that the model says does not end by
+  itself, such as a development server, goes on after the task.
+- `/shells` lists them, and `/shells stop <id>` stops one. Esc or Ctrl+C stops the task and all of them, services too. So does the end of the
+  conversation (`/new`, `/resume`) or of pure.
+- One that is no service is stopped after an hour, or the shorter time that the model gives it. Once a client of `--rpc` has closed its input,
+  each has two minutes left, and one that starts later has two minutes as well.
+- When a command goes to the background although the model did not ask for it, as its time is up, the later calls of the same turn that
+  change files, run commands or write to a worker do not run: they were written for after it. The model is told so. You may have been asked about
+  them before, and are asked again when the model makes such a call once more.
+- When pure is killed, or the computer loses power, nobody stops them: one may still be running. You and the model are told which, with the
+  first task after you open the conversation again. End such a process yourself.
+- All that one prints goes to a file in `~/.pure/command-output/<session>/` (`file-…` for a conversation in a `--session` file), which only you can read on macOS and Linux. It is removed after 7 days,
+  or at the end of pure when the conversation is not saved.
 
 Tool results have size limits. Each tool's description states them, and a result that hits one says so, so
 the model is never handed a cut or partial result as if it were whole:

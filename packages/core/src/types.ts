@@ -101,6 +101,8 @@ export interface ToolContext {
   exec: Executor;
   /** How deep the calling agent is: 0 for the top-level agent, 1 for its sub-agents. */
   depth?: number;
+  /** Whether the calling agent has background work (AgentOptions.background), which can tell it of an end after the call. A sub-agent and a fork have none. */
+  background?: boolean;
   signal: AbortSignal;
   /** Path of the calling agent, e.g. "agent" or "lead/research#2". */
   agent: string;
@@ -118,6 +120,11 @@ export interface ToolContext {
    * it goes out as `tool_output` live events, never to the model, which gets the tool's result.
    */
   output?(text: string): void;
+  /**
+   * For a tool that returns before its work is done, without the model having asked for that: the calls behind this one in the
+   * same turn were written for after it, so those that may change something do not run, and have `why` as their result.
+   */
+  holdRest?(why: string): void;
 }
 
 /** A question for the user (ToolContext.ask). Without options the answer is free text. */

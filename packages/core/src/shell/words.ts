@@ -17,7 +17,7 @@ export function duration(ms: number): string {
 }
 
 /** Output may contain anything, also what looks like the end of a notice. */
-const quoted = (text: string) => text.replace(/<(\/?notice)/gi, "&lt;$1");
+export const quoted = (text: string) => text.replace(/<(\/?notice)/gi, "&lt;$1");
 
 /** The command on one line, cut. */
 function nameOf({ command }: CommandInfo): string {
@@ -58,6 +58,9 @@ export function goesOn(c: CommandInfo, why: "asked" | "time" | "user", soFar: st
   return [`${begin} ${end}`, c.file && `All of its output: ${c.file}`, soFar && `Output so far:\n${soFar}`].filter(Boolean).join("\n\n");
 }
 
+/** The result of a later call of the same turn, which the model wrote for after that command. */
+export const notRun = (id: string): string => `Not run: the command before it had not ended, and goes on in the background as ${id}.`;
+
 /** What shell_output answers. */
 export function look(c: CommandInfo, output: string): string {
   const more = c.endedAt === undefined && !c.service ? " You get a notice when it ends." : "";
@@ -72,13 +75,14 @@ export const stopped = (c: CommandInfo, output: string): string =>
     .filter(Boolean)
     .join("\n\n");
 
-/** The notice that a command has ended. */
-export function endNotice(command: Command): string {
+/** The notice that a command has ended; `closed`: it ran until the conversation was closed. */
+export function endNotice(command: Command, closed = false): string {
   const c = command.info();
+  const how = closed && c.stoppedBy ? "was stopped when the conversation was closed" : stateOf(c);
   const { text, all } = command.last(NOTICE_LINES);
   const output = text ? `${all ? "Its output" : "The end of its output"}:\n${quoted(text)}` : "It printed nothing.";
   const head = [
-    `The background command ${c.id} ${stateOf(c)}.`,
+    `The background command ${c.id} ${how}.`,
     ...(c.description ? [`Purpose: ${quoted(c.description)}`] : []),
     `Command: ${quoted(nameOf(c))}`,
     ...(c.file && !all ? [`All of its output: ${c.file}`] : []),

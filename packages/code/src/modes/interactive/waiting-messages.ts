@@ -80,7 +80,7 @@ export class WaitingMessages {
             ? atOnce
               ? "goes to the agent now:"
               : "goes to the task at its next step (enter stops it and sends now):"
-            : `queued · after this task (enter ${atOnce ? "stops the workers and " : ""}sends now · ↑ edits):`;
+            : `queued · after this task (enter ${atOnce ? "stops what it waits for and " : ""}sends now · ↑ edits):`;
       const row = truncate(`  ${glyphs.followUp} ${label} ${text.replace(/\s+/g, " ")}`, width, glyphs.ellipsis);
       return theme.fg(steer || i < going ? "accent" : "muted", row);
     });

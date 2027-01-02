@@ -17,8 +17,10 @@ import {
 import {
   addUsage,
   Agent,
+  BackgroundCommands,
   coreTools,
   emptyUsage,
+  joinBackgrounds,
   spentBy,
   toJSONL,
   usageOf,
@@ -35,16 +37,17 @@ import {
 } from "@pure-agent/core";
 import { inputTurn } from "../common/input-turn.js";
 import { replaceFile } from "../common/replace-file.js";
+import { safe } from "../common/terminal-text.js";
 import { strayPrefix, unusable } from "../config/providers.js";
 import type { ConfigNotes } from "../config/settings.js";
 import type { ModelEntry } from "./model-cache.js";
 import { ModelLists } from "./model-lists.js";
 import { cutNotice } from "./saved-log.js";
 import { SideQuestions } from "./side-questions.js";
+import type { AgentSessionAgentOptions, AgentSessionOptions, SessionHandle } from "./session-options.js";
 import { stepSaver, type StepSaver } from "./step-saver.js";
 import { withSkill } from "./skill-prompt.js";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
-import type { PastWorkers } from "./swarm-earlier.js";
 import type { Swarm } from "./swarm.js";
 import { swarmFolder, SwarmMode } from "./swarm-mode.js";
 import { NoProvider } from "./no-provider.js";
@@ -59,63 +62,6 @@ const LARGE = 16_000;
 const inputOf = (u: Usage): number => u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens;
 /** How full the context was: the size of a request and its answer. */
 const contextOf = (u: Usage): number => inputOf(u) + u.outputTokens;
-
-type AgentSessionAgentOptions = Omit<AgentOptions, "model" | "effort" | "provider" | "log" | "compat" | "client">;
-
-/**
- * Narrow construction-time view of an AgentSession passed to the `agent` factory.
- * Call `agent()` only from runtime callbacks (tools, hooks); reading it during construction throws.
- */
-export interface SessionHandle {
-  /** Current saved session id, or null until assigned. Safe to call during and after construction. */
-  id(): string | null;
-  /** Live Agent instance; throws if called before AgentSession construction finishes. */
-  agent(): Agent;
-  /** Emit a notice through the session's active notification handler. */
-  notify(text: string): void;
-}
-
-/** Makes a session's swarm, receiving the live AgentSession so callers need not close over a late-assigned variable. */
-export type SessionSwarm = (dir: string, past: PastWorkers, session: AgentSession) => { swarm: Swarm; tools: Tool[] };
-
-export interface AgentSessionOptions {
-  /** What every agent of the session is made with: system prompt, tools, executor or cwd, gate, limits. May be a factory receiving a SessionHandle. */
-  agent: AgentSessionAgentOptions | ((session: SessionHandle) => AgentSessionAgentOptions);
-  provider: ProviderName;
-  /** The provider's API, from createProvider(provider, env); undefined for anthropic (the Agent's default). */
-  api: Provider | undefined;
-  /** Why this provider was chosen ("--provider", "OPENAI_API_KEY", ...), for /status. */
-  providerWhy: string;
-  model: string;
-  effort: Effort;
-  /** Anthropic-compatible mode: send only standard Messages fields. */
-  compat: boolean;
-  /** Where provider keys and base URLs are read from when switching provider. */
-  env: Env;
-  /** This directory's saved sessions. */
-  store: SessionStore;
-  /** --session: the conversation lives in this file instead of the store. */
-  file?: string;
-  /** Where the model lists are kept between runs, so /model opens at once (refreshed in the background). */
-  modelCache?: string;
-  /** The user's own providers, from their settings. */
-  providers?: CustomProviders;
-  /** What the settings files say besides: a provider with a mistake in its entry is none, but its name is known. */
-  notes?: ConfigNotes;
-  /** A conversation to continue: its log, and its id and creation time in the store when it came from there. */
-  resume?: { log: LogEvent[]; id?: string; created?: number; draw?: boolean };
-  /**
-   * Tools to declare to the model directly, asked for once, just before the first task: MCP servers with
-   * `exposure: "direct"` that are connected by then (McpHub.directTools). Later ones stay deferred.
-   */
-  direct?: () => Tool[];
-  /** What the next task's agent has otherwise than the one before, such as MCP tools once there are some. Asked before each. */
-  renew?: (session: AgentSession) => Partial<AgentOptions> | undefined;
-  /** Makes the swarm for /swarm, --swarm and --rpc. Absent: the session has no swarm mode. */
-  swarm?: SessionSwarm;
-  /** The prompts come from another agent, not a person (a swarm's worker): "/skill:name" in one is plain text. */
-  worker?: boolean;
-}
 
 export class AgentSession {
   agent: Agent;
@@ -135,6 +81,10 @@ export class AgentSession {
   notSaved: (text: string) => void = (text) => this.notify(text);
   /** Resolves once the input that came in during a save has been handled. The TUI sets its own, as its keys take longer. */
   inputRead: () => Promise<void> = inputTurn;
+  /** The commands that go on beside the agent's turns; those of the conversation before ended with it. */
+  readonly commands?: BackgroundCommands;
+  /** The conversation was opened from a log, and what that says of its background commands has not been looked at. */
+  private opened: boolean;
   private readonly swarmMode?: SwarmMode;
   private readonly worker: boolean;
   private readonly base: AgentSessionAgentOptions;
@@ -156,6 +106,8 @@ export class AgentSession {
   private readonly renew: AgentSessionOptions["renew"];
 
   constructor(o: AgentSessionOptions) {
+    this.commands = o.commands;
+    this.opened = o.resume !== undefined;
     this.env = o.env;
     this.direct = o.direct;
     this.renew = o.renew;
@@ -195,6 +147,7 @@ export class AgentSession {
     const agent = typeof o.agent === "function" ? o.agent(handle) : o.agent;
     this.base = {
       ...agent,
+      background: o.commands,
       // The window comes from the model lists, which may arrive after the agent is made: asked for at each request.
       compaction: agent.compaction === false ? false : { ...agent.compaction, contextWindow: () => this.modelInfo()?.contextWindow },
     };
@@ -228,11 +181,12 @@ export class AgentSession {
     return (await this.close(reason)) ? this.save() : undefined;
   }
 
-  /** The same without the save. Returns whether the hooks added something. */
+  /** The same without the save. Returns whether the log has something more: from a hook, or the end of a background command. */
   private async close(reason: string): Promise<boolean> {
-    await this.swarmMode?.close();
+    const [ends] = await Promise.all([this.commands?.close(), this.swarmMode?.close()]);
+    if (reason !== "exit") this.commands?.reopen(); // for the next conversation, or this one when that can't be read
     const before = this.agent.log.length;
-    await this.agent.end(reason);
+    await this.agent.end(reason, ends);
     return this.agent.log.length > before;
   }
 
@@ -262,7 +216,7 @@ export class AgentSession {
     this.declareDirect(true); // or it would put the plain tools back later
     const { swarm, tools } = this.swarmMode.start(this.agent.log, swarmFolder(this));
     const own = (this.base.tools ?? coreTools).filter((t) => !tools.some((x) => x.name === t.name));
-    this.agent = this.agent.continueWith({ tools: [...own, ...tools], background: swarm });
+    this.agent = this.agent.continueWith({ tools: [...own, ...tools], background: this.commands ? joinBackgrounds(swarm, this.commands) : swarm });
     return swarm;
   }
 
@@ -284,12 +238,12 @@ export class AgentSession {
     if (!this.swarmMode?.swarm) return;
     await this.swarmMode.close();
     this.swarmMode.off();
-    this.agent = this.agent.continueWith({ tools: this.base.tools ?? coreTools, background: undefined });
+    this.agent = this.agent.continueWith({ tools: this.base.tools ?? coreTools, background: this.commands });
   }
 
-  /** What the next conversation's agent is made with: without the swarm, when there was one. */
-  private withoutSwarm(): Partial<AgentOptions> {
-    return this.swarmMode?.leave() ? { tools: this.base.tools ?? coreTools } : {};
+  /** What the next conversation's agent is made with, as a fork has no background work: without the swarm, when there was one. */
+  private forNext(): Partial<AgentOptions> {
+    return { background: this.commands, ...(this.swarmMode?.leave() ? { tools: this.base.tools ?? coreTools } : {}) };
   }
 
   /** A run's events, with the conversation saved after its prompt and at each step. */
@@ -319,6 +273,13 @@ export class AgentSession {
     }
     this.learnWindow(this.stats().context);
     this.fitAgent();
+    // Also in a session that has no such commands: what the log says of one that runs is no longer so.
+    const cutOff = this.opened ? (this.commands ?? new BackgroundCommands()).cutOff(this.agent.log) : undefined;
+    this.opened = false;
+    if (cutOff) {
+      this.agent.notice(cutOff.content, cutOff.source);
+      this.notify(safe(cutOff.content)); // the user may have one to stop
+    }
     const news = this.swarmMode?.notice(this.agent.log);
     if (news) this.agent.notice(news, "swarm");
     const { agent } = this;
@@ -459,7 +420,8 @@ export class AgentSession {
   /** End the conversation and start a new one, kept as a new saved session. */
   async reset(): Promise<void> {
     await this.end("clear");
-    this.agent = this.agent.fork(this.withoutSwarm()); // a fresh agent: the skills listing and tool follow the current set
+    this.agent = this.agent.fork(this.forNext()); // a fresh agent: the skills listing and tool follow the current set
+    this.opened = false;
     // A saved conversation stays as it was and the new one gets its own id; one that wasn't saved still isn't.
     if (this.id) this.newSession();
   }
@@ -475,7 +437,8 @@ export class AgentSession {
     // When another pure went on from all of this, a hook's event is no reason for a copy.
     if (!again || !this.store.wentOn(meta.id, turns)) this.save();
     const log = other ?? load();
-    this.agent = this.agent.fork({ ...this.withoutSwarm(), log: (this.pendingReplay = log) });
+    this.agent = this.agent.fork({ ...this.forNext(), log: (this.pendingReplay = log) });
+    this.opened = true;
     [this.id, this.created] = [meta.id, meta.created];
     this.pendingName = null; // it was for the conversation before
   }

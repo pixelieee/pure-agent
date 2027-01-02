@@ -62,7 +62,9 @@ import { runJson } from "./modes/json.js";
 import { runPrint } from "./modes/print.js";
 import { PrettyRenderer } from "./modes/render.js";
 import { runRpc } from "./modes/rpc.js";
-import { AgentSession, type SessionSwarm } from "./session/agent-session.js";
+import { AgentSession } from "./session/agent-session.js";
+import type { SessionSwarm } from "./session/session-options.js";
+import { sessionCommands, withCommands } from "./session/session-commands.js";
 import { cutNotice, readLog } from "./session/saved-log.js";
 import { SessionStore } from "./session/store.js";
 import { Swarm } from "./session/swarm.js";
@@ -392,6 +394,15 @@ const makeSwarm: SessionSwarm = (dir, past, session) => {
   });
   return { swarm, tools: swarmTools(swarm, () => rolesOf(agents.offered)) };
 };
+// Commands that go on beside the agent's turns. Not where nobody would hear of a late end: a one-shot run, a swarm's worker.
+const commands =
+  periphery && !oneShot && !opt.worker
+    ? sessionCommands(
+        pureHome(),
+        () => theSession(),
+        (command) => ctx.commandChanged(command),
+      )
+    : undefined;
 // The repeat guard: built in (not a configured hook, so --no-hooks keeps it); `repeatGuard: false` turns it off.
 const guard = check(() => startGuard(config));
 // Protected paths: built in and last, so it sees a path a user hook rewrote; --allow protected turns it off.
@@ -434,7 +445,7 @@ const session = (() => {
           ...(appendSystem ? { appendSystem } : {}),
           tools: periphery
             ? [
-                ...tools,
+                ...withCommands(tools, commands),
                 // A swarm's workers do their part themselves.
                 ...(opt.worker
                   ? []
@@ -487,6 +498,7 @@ const session = (() => {
       modelCache: path.join(pureHome(), "models.json"),
       providers: config.providers,
       notes: config.notes,
+      ...(commands ? { commands } : {}),
       file: opt.session,
       ...(opt.worker ? { worker: true } : { swarm: makeSwarm }),
       // --no-session with -c or --resume: continue that conversation without saving over it.
@@ -537,6 +549,7 @@ const ctx: ModeContext = {
   approve: gate.approve,
   askUser: gate.askUser,
   swarmNote: gate.swarmNote, // nothing, unless a mode sets it: the plain output shows a worker's end already
+  commandChanged: () => {},
   renderer: new PrettyRenderer("agent"),
   lines: new LineInput(() => onInterrupt()),
   hooks,

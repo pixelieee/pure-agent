@@ -233,17 +233,20 @@ export class Agent {
   /**
    * End the session: run SessionEnd hooks (1.5 s for all of them) and log what they did. Call it when the
    * conversation is over (the app exits, or starts a new one). Nothing happens while there is no conversation.
+   * `last`: notices for the log before that, which the model reads when the conversation goes on some day.
    */
-  async end(reason = "exit"): Promise<void> {
+  async end(reason = "exit", last: readonly { content: string; source?: string }[] = []): Promise<void> {
     if (!this.state.started && !this.entries.length) return;
     this.state.started = false;
     if (this.replay) return;
+    const add = (e: LogEvent) => {
+      this.entries.push(e);
+      apply(this.messages, structuredClone(e));
+    };
+    for (const n of last) add({ type: "notice", ...checkNotice(n) });
     const input: HookInput = { event: "SessionEnd", agent: this.name, cwd: this.executor.cwd, reason };
     const out = await dispatch(this.hooks(), input, new AbortController().signal, { id: "session", budgetMs: HOOK_LIMITS.sessionEnd });
-    for (const r of out.records) {
-      this.entries.push(r);
-      apply(this.messages, structuredClone(r));
-    }
+    for (const r of out.records) add(r);
   }
 
   /**

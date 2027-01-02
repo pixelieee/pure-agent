@@ -127,6 +127,7 @@ flag they are (the [preset](configuration.md#presets) is `code` unless set):
 | Tool | Present when | Defined in |
 |---|---|---|
 | `read`, `write`, `edit`, `shell` | Always (`--tools` chooses others) | `packages/core/src/tools/` |
+| `shell_output`, `shell_stop` | With `shell`, in the TUI, `--plain` and `--rpc`. `shell` itself has two more inputs there, `background` and `service`, and says what happens when its time is up | `packages/core/src/shell/tools.ts` |
 | `agent` | The `code` preset, and `--tools` is not given | `packages/code/src/session/agents.ts` |
 | `ask_user` | The `code` preset, `--tools` is not given, and someone can answer: a terminal on both ends (the TUI, `--plain`, a one-shot run in a terminal) or `--rpc` | `packages/code/src/session/ask-user.ts` |
 | `remember` | As `ask_user`, unless [memory](memory.md) is off. It [saves](memory.md#what-the-model-keeps) a line, or [suggests](memory.md#suggestions) it | `packages/code/src/session/remember-tool.ts` |
@@ -168,6 +169,7 @@ in the session log as a `notice` event (or as the `hook`, `instructions` or `cat
 | `output` | With `--json-schema`, the model answered in text instead of calling `structured_output` | ``Return your answer by calling `structured_output`.`` |
 | `btw` | `/btw` (this request only, never saved) | See [/btw](#btw) |
 | `reply` | An `--rpc` client asked for an answer to a message while a task runs | See [Answers while a task runs](#answers-while-a-task-runs) |
+| `shell` | A [background command](permissions-and-security.md#background-commands) ended, a compaction left some running, or a conversation is opened again in which some had not ended | See [Background commands](#background-commands) |
 | `swarm` | Swarm mode was turned on, or a worker's task ended | See [Swarm mode](#swarm-mode) |
 
 The limit notices exist because the model cannot see the turn or time limit. The headless notice exists
@@ -204,6 +206,28 @@ The deferred tools changed (use tool_search for schemas):
 - added <tool>: <description>
 - removed <tool>: no longer available
 ```
+
+### Background commands
+
+When a command has ended, with the last 20 lines of what it printed:
+
+```text
+The background command <id> ended with exit code <n>, after <time>.
+Purpose: <the model's words for it>
+Command: <command>
+All of its output: <file>
+
+The end of its output:
+<output>
+```
+
+The line with the file is there when there is more output than that; without any, the last part is `It printed nothing.` One
+that was stopped `was stopped`, `was stopped by the user`, `was stopped because the task ended`, `was stopped at its time limit`
+or `was stopped when the conversation was closed`.
+
+After a compaction, `Still running in the background:` with a line for each. In a conversation that is opened again after pure was killed,
+with your first message: `These background commands were running when this conversation was last saved. How they ended is not known, and one may still be running:`,
+with a line for each.
 
 ## Text added to your own message
 

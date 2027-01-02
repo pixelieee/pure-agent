@@ -3,7 +3,7 @@
 import { SHELL_TEXT, shell, shellResult, type ShellInput } from "../tools/shell.js";
 import { ToolError, type Tool } from "../types.js";
 import type { BackgroundCommands } from "./background-commands.js";
-import { goesOn, look, stopped } from "./words.js";
+import { goesOn, look, notRun, stopped } from "./words.js";
 
 /** How long a call waits for its command, unless it says so itself. */
 const WAIT_S = 120;
@@ -14,9 +14,9 @@ type BackgroundInput = ShellInput & { background?: boolean; service?: boolean };
 
 const ID: Tool["inputSchema"] = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
 
-/** The commands are the main agent's: a sub-agent that looked at an end would take it away from it. */
-function notNested(depth?: number): void {
-  if (depth) throw new ToolError("A sub-agent has no background commands.");
+/** The commands are of the agent that has them as its background work: another one that looked at an end would take it away from it. */
+function mustHave(background?: boolean): void {
+  if (!background) throw new ToolError("This agent has no background commands.");
 }
 
 /** The tools that backgroundTools() made, each with what an agent without background commands has in its place. */
@@ -65,8 +65,8 @@ export function backgroundTools(commands: BackgroundCommands): Tool[] {
     async run(input, ctx) {
       const { command, description, timeout_seconds, service = false } = input;
       const background = service || input.background === true;
-      if (ctx.depth) {
-        if (background) throw new ToolError("A sub-agent cannot run a command in the background: nothing would take in its end.");
+      if (!ctx.background) {
+        if (background) throw new ToolError("This agent cannot run a command in the background: nothing would take in its end.");
         return shell.run(input, ctx);
       }
       if (background) commands.checkRoom();
@@ -89,7 +89,9 @@ export function backgroundTools(commands: BackgroundCommands): Tool[] {
       );
       try {
         await Promise.race([c.done, c.moved]);
-        return c.inBackground ? goesOn(c.info(), timeIsUp ? "time" : "user", c.take()) : shellResult(c.result!);
+        if (!c.inBackground) return shellResult(c.result!);
+        ctx.holdRest?.(notRun(c.spec.id));
+        return goesOn(c.info(), timeIsUp ? "time" : "user", c.take());
       } finally {
         clearTimeout(timer);
         ctx.signal.removeEventListener("abort", stop);
@@ -115,8 +117,8 @@ export function backgroundTools(commands: BackgroundCommands): Tool[] {
       },
       required: ["id"],
     },
-    async run({ id, wait_seconds }, { signal, depth }) {
-      notNested(depth);
+    async run({ id, wait_seconds }, { signal, background }) {
+      mustHave(background);
       const c = commands.find(id);
       await commands.untilEnd(c, (wait_seconds ?? (c.spec.service ? 0 : LOOK_S)) * 1000, signal);
       if (c.ended) c.told = true;
@@ -130,8 +132,8 @@ export function backgroundTools(commands: BackgroundCommands): Tool[] {
     permission: "read",
     mayChange: true,
     inputSchema: ID,
-    async run({ id }, { depth }) {
-      notNested(depth);
+    async run({ id }, { background }) {
+      mustHave(background);
       const c = commands.find(id);
       await commands.stopCommand(id, "model");
       c.told = true;

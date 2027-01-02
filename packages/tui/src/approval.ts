@@ -23,6 +23,13 @@ export interface ApprovalRequest {
 
 type Choice = "yes" | "always" | "no";
 
+/** How a shell command runs when nothing waits for it: a service outlives the task. */
+function howItRuns(input: unknown): string {
+  const { service, background } = (input ?? {}) as { service?: unknown; background?: unknown };
+  if (service === true) return ", which goes on after the task";
+  return background === true ? " in the background" : "";
+}
+
 export interface ApprovalAnswer {
   allow: boolean;
   /** Allow this kind of call for the rest of the session (see `alwaysLabel`). */
@@ -218,7 +225,7 @@ export class ApprovalPrompt {
     const from = this.opts.from ? ` ${g.separator} ${inline(this.opts.from)}` : "";
     const [verb, target] =
       name === "shell"
-        ? ["Run this command", ""]
+        ? [`Run this command${howItRuns(input)}`, ""]
         : edits
           ? [name === "edit" ? "Edit " : "Write ", inline(namedFile(field(input, "path")))]
           : ["Allow ", inline(name)];

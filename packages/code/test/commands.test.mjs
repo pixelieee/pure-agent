@@ -96,6 +96,7 @@ describe("live command menu", () => {
     const t = fakeTerminal();
     await t.type("/");
     assert.equal(t.menu.shown, COMMANDS.length);
+    assert.doesNotMatch(t.screen.out, /… \d+ more/);
     assert.match(t.screen.out, /\/model \[id\] +list the models/);
     // Drawn below the line, then the cursor goes back up to the end of "› /".
     assert.ok(t.screen.out.startsWith("/\r\n\x1b[J"), JSON.stringify(t.screen.out)); // readline echoes "/", then the menu

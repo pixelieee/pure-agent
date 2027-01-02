@@ -92,7 +92,8 @@ export function previewCall(call: ToolCall): string {
       lines.push(c.cyan(`  ${lines.length === 0 ? "$" : " "} ${text}`));
     }
     if (blank && lines.length) lines.push(c.gray(`    (${blank} blank line${blank > 1 ? "s" : ""})`));
-    return `${c.bold("shell")}\n${lines.join("\n")}`;
+    const how = raw.service === true ? "(goes on after the task)" : raw.background === true ? "(in the background)" : "";
+    return `${c.bold("shell")}${how && ` ${c.gray(how)}`}\n${lines.join("\n")}`;
   }
   return `${c.bold(safe(call.name))} ${c.gray(safe(JSON.stringify(call.input)))}`;
 }

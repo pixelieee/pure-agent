@@ -90,14 +90,14 @@ export function shortcuts(legacy = false, enter: EnterWhileRunning = "steer"): [
 
 /**
  * Keys while a task runs, longest first; `legacy` as for shortcuts (no Ctrl+Enter there), `enter` the setting.
- * `waiting`: the agent only waits for its swarm's workers, so Enter sends at once. `queued`: a message is in the queue.
+ * `waiting`: the agent only waits for work beside it, so Enter sends at once. `queued`: a message is in the queue.
  */
 export function busyKeys(legacy = false, waiting = false, enter: EnterWhileRunning = "steer", queued = false): [string, string][][] {
   if (waiting)
     return [
       [
         [keyOf("send", legacy)!, "send now"],
-        [keyOf("stop", legacy)!, "stop the swarm"],
+        [keyOf("stop", legacy)!, "stop all"],
       ],
     ];
   const say = (what: EnterWhileRunning, long: boolean) => (what === "steer" ? "send to the task" : long ? "queue for after" : "queue");

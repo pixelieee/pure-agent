@@ -194,6 +194,7 @@ Everything pure keeps is under `~/.pure` (or `PURE_HOME`):
 | `mcp.json` | Your [MCP servers](mcp.md) |
 | `mcp-approvals.json` | The project MCP servers you approved, by repository |
 | `mcp-output/` | MCP tool outputs too long to show in full; removed after 7 days, so a resumed conversation can name a file that is gone |
+| `command-output/` | What [background commands](permissions-and-security.md#background-commands) printed, by session; removed after 7 days |
 | `credentials.json` | Keys (and endpoints set with `/provider`), only when you chose to save them in the first-run setup or `/provider` |
 | `history.jsonl` | Prompt history, one JSON string per line |
 | `sessions/<project>/` | Saved conversations; see [Sessions](sessions.md) |

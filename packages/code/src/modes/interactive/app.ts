@@ -59,6 +59,7 @@ import type { ProviderSetup } from "../../config/configure-provider.js";
 import { envHelp } from "../../config/credentials.js";
 import type { EnterWhileRunning } from "../../config/settings.js";
 import { Approvals } from "../approvals.js";
+import type { Beside } from "../beside.js";
 import { BtwPanel, type SideAnswer } from "./btw-panel.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
 import { type FormHost, ProviderForm, type ProviderChoice } from "./provider-form.js";
@@ -103,8 +104,8 @@ export interface Host {
   startSwarm?(): void;
   /** Whether what follows /swarm steps in with one worker: the command does it, also while a task runs. */
   workerStep?(arg: string): boolean;
-  /** The swarm's workers that are busy or wait to start, each with what it does now; and whether the lead has nothing to do but wait for them. */
-  swarm?(): { workers: { name: string; doing: string }[]; waiting: boolean } | undefined;
+  /** The swarm's workers and the background commands that are at work, and whether the agent has nothing to do but wait for them. */
+  beside?(): Beside | undefined;
 }
 
 /** A picker shown in the input's place. */
@@ -301,7 +302,9 @@ export class Interactive {
 
   /** Something the user should know that no command printed (a save that went elsewhere): a warning note. */
   notice(text: string): void {
-    this.note(text, "warning");
+    const rows = text.split("\n").flatMap((l) => (l ? wordWrap(l, this.width) : [""]));
+    this.transcript.print(rows.map((r) => this.look.theme.fg("warning", r)));
+    this.draw();
   }
 
   /** Resolves once the keys pressed during a piece of blocking work have been handled. */
@@ -888,9 +891,9 @@ export class Interactive {
     }
   }
 
-  /** The agent only waits for its swarm's workers, and takes at once what it is sent. */
+  /** The agent only waits for work beside it, and takes at once what it is sent. */
   private get atOnce(): boolean {
-    return this.host.swarm?.()?.waiting === true;
+    return this.host.beside?.()?.waiting !== undefined;
   }
 
   /** True when the terminal cannot tell Ctrl+Enter from Enter (the hints show the fallbacks). */
@@ -944,8 +947,8 @@ export class Interactive {
       ? asking
         ? "Waiting for your answer"
         : "Waiting for approval"
-      : this.host.swarm?.()?.waiting
-        ? "Waiting for workers"
+      : this.atOnce
+        ? `Waiting for ${this.host.beside!()!.waiting}`
         : p.verb === "Sending" && now - Math.max(p.since, start) < 300
           ? ""
           : p.verb;
@@ -977,10 +980,8 @@ export class Interactive {
       if (head.length + 10 > this.term.rows) this.commitHeader();
       else rows.unshift("", "", ...head);
     }
-    if (this.run) {
-      rows.push(this.phase(this.run.start));
-      for (const x of this.host.swarm?.()?.workers ?? []) rows.push(t.fg("muted", truncate(`  ${g.followUp} ${x.name}: ${x.doing}`, w, g.ellipsis)));
-    }
+    if (this.run) rows.push(this.phase(this.run.start));
+    for (const x of this.host.beside?.()?.rows ?? []) rows.push(t.fg("muted", truncate(`  ${g.followUp} ${x.name}: ${x.doing}`, w, g.ellipsis)));
     rows.push(...this.waiting.rows(w, this.look, this.atOnce));
     let cursor: { row: number; col: number } | undefined;
     const prompt = this.prompts[0];

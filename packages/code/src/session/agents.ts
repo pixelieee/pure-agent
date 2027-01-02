@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { EFFORT_LEVELS, type Effort } from "@pure-agent/ai";
-import { toolsByName, type Agent, type Tool, type ToolContext } from "@pure-agent/core";
+import { foregroundTools, toolsByName, type Agent, type Tool, type ToolContext } from "@pure-agent/core";
 import type { PureConfig } from "../config/settings.js";
 import { decodeText, parseFrontmatter } from "../config/skills.js";
 import { AGENT_MODEL } from "./agent-model.js";
@@ -216,7 +216,7 @@ export function agentTool(agents: AgentSet, parent: () => Agent, system: () => s
     const p = parent();
     const model = agents.own(def);
     // A sub-agent answers in text: the session's structured_output (--json-schema) is not its to call.
-    const tools = (def.tools ? def.tools.map((n) => toolsByName[n]!) : p.tools).filter(
+    const tools = (def.tools ? def.tools.map((n) => toolsByName[n]!) : foregroundTools(p.tools)).filter(
       (x) => !x.spawns && x.name !== "structured_output" && x.name !== ASK_USER && x.name !== CHECKLIST && x.name !== REMEMBER,
     );
     const worker = p.fork({

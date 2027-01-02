@@ -102,6 +102,7 @@ packages/code/src/
 │                     setup-provider.ts (switching to a provider once it is set up), check-provider.ts (whether
 │                     it answers),
 │                     skill-prompt.ts (`/skill:` in a prompt),
+│                     session-commands.ts (the background commands), command-output.ts (the folder of their output),
 │                     agents.ts (the `agent` tool), agent-model.ts (an agent's own model), agent-set.ts (the agents
 │                     now, and as the task began), agent-changes.ts (the user's files and setting), ask-user.ts, checklist.ts, speech.ts (reminds the model to talk while it works), remember-tool.ts, side-questions.ts (/btw), naming.ts,
 │                     review.ts (/review), protected-paths.ts and repeat-guard.ts (built-in hooks), swarm.ts
@@ -117,7 +118,7 @@ packages/code/src/
    ├─ interaction-gate.ts  the approvals and questions of a mode, for the session made before it; until then, refusals
    ├─ extensions.ts   the skills, hooks and MCP servers, for the slash commands and --rpc
    ├─ task.ts         one task with a mode's output; errors.ts: describeError; render.ts: plain output;
-   │                  swarm-table.ts: what each worker used
+   │                  swarm-table.ts: what each worker used; beside.ts: what goes on beside the agent's turns
    ├─ run-after.ts    a run that waits for something first
    ├─ permission-mode.ts  what each permission mode runs, asks or refuses (TUI and --rpc)
    ├─ approvals.ts    the gate of both: the mode, the "always" rules and the calls that wait for an answer
@@ -132,7 +133,7 @@ packages/code/src/
    └─ rpc.ts          `pure --rpc`: JSON lines in, JSON lines out; rpc-requests.ts: its requests with one
                      reply (rpc-settings.ts: those about the settings, rpc-providers.ts: about one provider, rpc-agents.ts: about agents, rpc-extensions.ts: about
                      instruction files, skills and hooks, rpc-mcp.ts: about MCP servers,
-                     rpc-search.ts: a search in saved conversations, rpc-workers.ts: about a swarm's workers, rpc-audio.ts: speech to text), rpc-message.ts: what they share;
+                     rpc-search.ts: a search in saved conversations, rpc-workers.ts: about a swarm's workers, rpc-commands.ts: about background commands, rpc-audio.ts: speech to text), rpc-message.ts: what they share;
                      rpc-mcp-state.ts: how the MCP servers are, unasked; late-messages.ts:
                      messages answered before the task gets them
 ```

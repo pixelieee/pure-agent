@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, test } from "node:test";
-import { defaultSystemPrompt, renderInstructions } from "@pure-agent/core";
+import { BackgroundCommands, defaultSystemPrompt, renderInstructions } from "@pure-agent/core";
 import { BUILTIN_AGENTS } from "../dist/session/agents.js";
 import { BTW_PROMPT, repliedNote, REPLY_PROMPT } from "../dist/session/side-questions.js";
 import { NAME_PROMPT } from "../dist/session/naming.js";
@@ -32,5 +32,15 @@ describe("what-pure-sends.md", () => {
     quoted(NAME_PROMPT, "the prompt for a name");
     quoted(SWARM_NOTICE, "the swarm mode notice");
     quoted(SWARM_OFF, "the notice that swarm mode is off");
+  });
+  test("the notice of background commands in a conversation that is opened again", () => {
+    const call = { type: "tool_use", id: "a", name: "shell", input: { command: "serve" } };
+    const log = [
+      { type: "model_response", message: { content: [call] } },
+      { type: "tool_result", id: "a", name: "shell", output: "Running in the background as sh-ab12. It is a service", isError: false },
+    ];
+    const [head, line] = new BackgroundCommands().cutOff(log).content.split("\n");
+    assert.equal(line, "- sh-ab12: serve");
+    quoted(head, "the notice");
   });
 });

@@ -57,6 +57,13 @@ describe("what the approval prompt shows", () => {
     assert.equal(row, "  $ a\\u115fb\\u3164c\\u2800d\\u{e0041}e\\ufe0ff ❤️ 1️⃣");
   });
 
+  test("the question says when a command goes on beside the task, or after it", () => {
+    const asked = (input) => shown({ input: { command: "npm run dev", ...input } }, 79, 24)[1];
+    assert.equal(asked({}), "Run this command?");
+    assert.equal(asked({ background: true }), "Run this command in the background?");
+    assert.equal(asked({ background: true, service: true }), "Run this command, which goes on after the task?");
+  });
+
   test("nothing in a command looks like a comment", () => {
     const p = new ApprovalPrompt({ ...shell, input: { command: "ls # list" } }, { ...look, theme: createTheme("dark", 3) }, { shell: "sh" });
     assert.ok(p.rows(60, 24).rows[2].endsWith("ls # list"), JSON.stringify(p.rows(60, 24).rows[2]));

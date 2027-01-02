@@ -19,7 +19,21 @@ const NAMED = new RegExp(`(?:^|[\\s"'=:(])~(?=[\\\\/\\s"')]|$)|\\$(?:env:|\\{(?:
 const A_SERVER = "an MCP server";
 const AWAY = "files outside the project";
 /** The tools of pure that bring nothing from elsewhere; `read` and the shell are looked at. */
-const OWN = new Set(["read", "write", "edit", "glob", "grep", "ls", "shell", "ask_user", "checklist", "skill", "remember"]);
+const OWN = new Set([
+  "read",
+  "write",
+  "edit",
+  "glob",
+  "grep",
+  "ls",
+  "shell",
+  "shell_output",
+  "shell_stop",
+  "ask_user",
+  "checklist",
+  "skill",
+  "remember",
+]);
 /** As many sources are named; that there are more is said. */
 const MAX_SOURCES = 10;
 

@@ -13,6 +13,7 @@ import { model } from "./model.js";
 import { narrate } from "./narrate.js";
 import { remember } from "./remember.js";
 import { rename } from "./rename.js";
+import { shells } from "./shells.js";
 import { skills } from "./skills.js";
 import { newSession } from "./new.js";
 import { provider } from "./provider.js";
@@ -35,6 +36,7 @@ export const COMMANDS: readonly SlashCommand[] = [
   narrate,
   status,
   tools,
+  shells,
   skills,
   memory,
   remember,

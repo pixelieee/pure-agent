@@ -146,6 +146,7 @@ export class ToolRunner {
         return () => rt.children.delete(send);
       },
       depth: rt.depth,
+      background: rt.background() !== undefined,
     };
     const { depth, maxDepth, limiter } = rt;
     const ctx = handDown(base, this.host.gates(), this.host.hooks(), { depth, maxDepth, limiter, report: (c) => rt.childRuns.push(c) });
@@ -161,6 +162,8 @@ export class ToolRunner {
         if (left <= 0) show(`\n[live output stops here, after ${LIVE_OUTPUT_MAX.toLocaleString("en-US")} characters; the call goes on]\n`);
       };
     };
+    /** Why the calls that are left do not run, if they may change something (ToolContext.holdRest). */
+    let held: string | undefined;
     const exec = async ({ call, tool, replayed, check }: (typeof batch)[number]) => {
       if (!replayed && rt.signal.aborted) {
         rt.record({ type: "tool_result", id: call.id, name: call.name, output: "Cancelled: the user interrupted.", isError: true });
@@ -176,7 +179,8 @@ export class ToolRunner {
         output = nestingError(rt.depth, rt.maxDepth);
       } else
         try {
-          output = checkOutput(await tool.run(call.input, { ...ctx, ask: asker(call.id, rt, this.host.options), output: outputFor(call.id) }));
+          const own = { ask: asker(call.id, rt, this.host.options), output: outputFor(call.id), holdRest: (why: string) => void (held ??= why) };
+          output = checkOutput(await tool.run(call.input, { ...ctx, ...own }));
         } catch (err) {
           isError = true;
           const msg = err instanceof Error ? err.message : String(err);
@@ -187,16 +191,16 @@ export class ToolRunner {
       await post(call, tool, outputText(output), isError);
     };
 
-    /** Lets the app do its part before the `count` calls from `at` on start. */
-    const before = async (at: number, count: number) => {
-      const starting = batch.slice(at, at + count).flatMap((a) => (a.replayed ? [] : [a.tool]));
+    /** Lets the app do its part before the calls `now` start; `later` are those behind them. */
+    const before = async (now: typeof batch, later: typeof batch) => {
+      const starting = now.flatMap((a) => (a.replayed ? [] : [a.tool]));
       const { beforeTools } = rt;
       if (!beforeTools || !starting.length || rt.signal.aborted) return;
       try {
         await orAborted((async () => beforeTools(starting))(), rt.signal);
       } catch (err) {
         // The run ends with this error. Every call needs a result all the same, or the conversation can't go on.
-        for (const { call, replayed } of batch.slice(at))
+        for (const { call, replayed } of [...now, ...later])
           if (replayed) rt.record({ ...replayed, type: "tool_result", id: call.id, name: call.name });
           else await fail(call, "Not run: the app failed before this call started.");
         throw err;
@@ -208,8 +212,13 @@ export class ToolRunner {
     for (let at = 0, end = 0; at < batch.length; at = end) {
       end = at + 1;
       if (onlyReads(at)) while (onlyReads(end)) end++;
-      await before(at, end - at);
-      await Promise.all(batch.slice(at, end).map(exec));
+      const now: typeof batch = [];
+      for (const a of batch.slice(at, end))
+        if (held !== undefined && !a.replayed && !rt.signal.aborted && (a.tool.permission !== "read" || a.tool.mayChange || a.tool.spawns))
+          await fail(a.call, held);
+        else now.push(a);
+      await before(now, batch.slice(end));
+      await Promise.all(now.map(exec));
     }
     return stop;
   }
