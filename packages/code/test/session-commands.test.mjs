@@ -9,7 +9,7 @@ import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
 import { shells } from "../dist/commands/shells.js";
 import { besideNow, commandEnded, commandTable, servicesRunning } from "../dist/modes/beside.js";
 import { AgentSession } from "../dist/session/agent-session.js";
-import { commandOutput, pruneCommandOutput } from "../dist/session/command-output.js";
+import { commandOutput, outputFolder, pruneCommandOutput } from "../dist/session/command-output.js";
 import { sessionCommands, withCommands } from "../dist/session/session-commands.js";
 import { SessionStore } from "../dist/session/store.js";
 import { api, client, jsonRun, tmp } from "./cli-harness.mjs";
@@ -108,22 +108,31 @@ describe("--rpc", () => {
       last = JSON.stringify(b.messages);
       return b.messages.length > 1
         ? { text: "it runs" }
-        : { tool: { id: "t1", name: "shell", input: { command: until("go.txt"), description: "Start the server", service: true } } };
+        : { tool: { id: "t1", name: "shell", input: { command: until("go.txt"), description: "Start the \x1b[2Jserver", service: true } } };
     };
     const c = await client(["-C", cwd, "--save", ...allow], env);
     await c.run("serve it");
     const { session } = await c.ask({ type: "state" });
     c.kill("SIGKILL");
     await c.exited;
-    const again = await client(["-C", cwd, "--save", ...allow], env);
-    await again.ask({ type: "open", id: session });
-    await again.run("is it up?");
-    await again.run("sure?");
-    await again.close();
+    // Opened by its client, and with the two options that do it at the start: each in a copy, as it is told once.
+    for (const how of [undefined, "-c", "--resume"]) {
+      const PURE_HOME = tmp();
+      fs.cpSync(env.PURE_HOME, PURE_HOME, { recursive: true });
+      const option = how === "--resume" ? [how, session] : how ? [how] : [];
+      const again = await client(["-C", cwd, "--save", ...option, ...allow], { PURE_HOME });
+      if (!how) await again.ask({ type: "open", id: session });
+      await again.run("is it up?");
+      await again.run("sure?");
+      await again.close();
+      assert.equal(last.match(/one may still be running:\\n- sh-\w{4}: Start the /g).length, 1, how);
+      assert.equal(
+        again.stderr().match(/one may still be running:\r?\n- sh-\w{4}: Start the \^\[\[2Jserver/g)?.length,
+        1,
+        `${how}: what the terminal gets`,
+      );
+    }
     fs.writeFileSync(path.join(cwd, "go.txt"), "");
-    const line = /one may still be running:(?:\\n|\r?\n)- sh-\w{4}: Start the server/g;
-    assert.equal(last.match(line).length, 1);
-    assert.equal(again.stderr().match(line).length, 1);
   });
 
   test("once the client has closed its input, a command in the background has two minutes left", async () => {
@@ -261,8 +270,8 @@ describe("in the terminal", () => {
     assert.equal(of([failed]), undefined);
     assert.deepEqual(of([running, server, failed], { awaited: true }), {
       rows: [
-        { name: "sh-ab12", doing: "Run the tests · 1m 5s" },
-        { name: "sh-cd34", doing: "npm run dev · service" },
+        { name: "sh-ab12", doing: "1m 5s · Run the tests" },
+        { name: "sh-cd34", doing: "service · npm run dev" },
       ],
       waiting: "background commands",
     });
@@ -311,6 +320,11 @@ describe("the folder of their output", () => {
     assert.equal(dir(), path.join(root, "abc"));
     id = null;
     assert.match(path.relative(root, dir()), /^unsaved-[0-9a-f]{12}$/);
+    const file = path.join(root, "a.jsonl");
+    assert.match(outputFolder({ id: null, file }), /^file-[0-9a-f]{12}$/);
+    assert.equal(outputFolder({ id: null, file }), outputFolder({ id: null, file: path.join(root, "x", "..", "a.jsonl") }));
+    assert.notEqual(outputFolder({ id: null, file }), outputFolder({ id: null, file: `${file}2` }));
+    assert.deepEqual([outputFolder({ id: "abc" }), outputFolder({ id: null })], ["abc", null]);
   });
 
   test("old output goes, with the folder that is empty then; anything else stays", async () => {

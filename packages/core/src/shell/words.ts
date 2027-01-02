@@ -17,7 +17,7 @@ export function duration(ms: number): string {
 }
 
 /** Output may contain anything, also what looks like the end of a notice. */
-const quoted = (text: string) => text.replace(/<(\/?notice)/gi, "&lt;$1");
+export const quoted = (text: string) => text.replace(/<(\/?notice)/gi, "&lt;$1");
 
 /** The command on one line, cut. */
 function nameOf({ command }: CommandInfo): string {
@@ -75,7 +75,7 @@ export const stopped = (c: CommandInfo, output: string): string =>
     .filter(Boolean)
     .join("\n\n");
 
-/** The notice that a command has ended; `closed`: with the conversation, if it was running then. */
+/** The notice that a command has ended; `closed`: it ran until the conversation was closed. */
 export function endNotice(command: Command, closed = false): string {
   const c = command.info();
   const how = closed && c.stoppedBy ? "was stopped when the conversation was closed" : stateOf(c);

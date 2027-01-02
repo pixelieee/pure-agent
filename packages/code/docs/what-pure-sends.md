@@ -226,7 +226,7 @@ that was stopped `was stopped`, `was stopped by the user`, `was stopped because 
 or `was stopped when the conversation was closed`.
 
 After a compaction, `Still running in the background:` with a line for each. In a conversation that is opened again after pure was killed,
-with your first message: `pure stopped without closing the conversation while these background commands were running. How they ended is not known, and one may still be running:`,
+with your first message: `These background commands were running when this conversation was last saved. How they ended is not known, and one may still be running:`,
 with a line for each.
 
 ## Text added to your own message

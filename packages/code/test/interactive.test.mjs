@@ -165,6 +165,14 @@ describe("cli interactive", () => {
     }
   });
 
+  test("a notice of several lines stands on as many, and a long one is wrapped", async () => {
+    const t = setup({ cols: 40, rows: 30 });
+    t.ui.notice("These commands were running:\n- sh-ab12: a server that has a description of more than one row");
+    const rows = (await t.screen()).split("\n").map((r) => r.trimEnd());
+    const at = rows.indexOf("These commands were running:");
+    assert.deepEqual(rows.slice(at + 1, at + 3).join(" "), "- sh-ab12: a server that has a description of more than one row", rows.join("\n"));
+  });
+
   test("what the model suggests to remember is shown as it is made, and /memory accept saves it while the task runs", async () => {
     const memory = new Memory(mkdtempSync(join(tmpdir(), "pure-mem-")), mkdtempSync(join(tmpdir(), "pure-mem-")));
     const t = setup({ cols: 80, rows: 60, hostOver: { command: (name, arg, out) => runCommand({ memory }, out, name, arg) } });
@@ -254,10 +262,10 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /\/swarm waits for the task to finish/);
     await t.type("/swarm stop csv\r");
     assert.match(await t.screen(), /ran \/swarm stop csv/, "stepping in with one worker does not wait");
-    Object.assign(state, { waiting: undefined, rows: [{ name: "sh-ab12", doing: "npm run dev · service" }] });
+    Object.assign(state, { waiting: undefined, rows: [{ name: "sh-ab12", doing: "service · npm run dev" }] });
     run.end();
     await t.ui.inputRead();
-    assert.match(await t.screen(), /↳ sh-ab12: npm run dev · service\n─/, "a service goes on after the task");
+    assert.match(await t.screen(), /↳ sh-ab12: service · npm run dev\n─/, "a service goes on after the task");
   });
 
   test("keys typed as a question comes up do not answer it, nor does the rest of an answer to one that went away", async (t0) => {

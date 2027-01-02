@@ -163,8 +163,8 @@ const agent = new Agent({ tools: [read, write, edit, ...commands.tools], backgro
 - An executor has to end the command itself, and what it started, when `signal` aborts. One that does not call `onOutput` shows the
   output only at the end.
 - Call `close()` when the conversation is over: until then a service keeps the process running. After it no command starts, until `reopen()`. Give what it returns to `agent.end(reason, ends)`, so that the log
-  says how they ended. For a conversation that goes on from a saved log, `cutOff(log)` is a notice that names the commands whose end nobody knows, as the process was killed.
-- `endWithin(ms)` leaves them that much time, for an app whose user has gone.
+  says how they ended. For a conversation that goes on from a saved log, `cutOff(log)` is a notice that names the commands whose end nobody knows, as when the process was killed.
+- `endWithin(ms)` leaves those that run that much time, and gives each later one as much, for an app whose user may have gone.
 - `joinBackgrounds(commands, other)` makes one `background` of several.
 
 ### Compaction

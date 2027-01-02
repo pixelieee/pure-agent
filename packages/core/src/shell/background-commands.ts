@@ -39,8 +39,8 @@ export class BackgroundCommands implements Background {
   private readonly looking = new Set<() => void>();
   /** The conversation is over. */
   private over = false;
-  /** When those in the background are stopped at the latest (endWithin), in milliseconds since 1970. */
-  private latest = Infinity;
+  /** How long one may run in the background now at the most (endWithin), in milliseconds. */
+  private most = Infinity;
 
   constructor(private readonly options: BackgroundCommandsOptions = {}) {
     this.tools = backgroundTools(this);
@@ -86,7 +86,7 @@ export class BackgroundCommands implements Background {
       // No place for a file: the command goes on without one.
     }
     c.toBackground(dir);
-    if (!c.spec.service) c.limitTo(Math.min(limitMs, this.latest - Date.now()));
+    if (!c.spec.service) c.limitTo(Math.min(limitMs, this.most));
     this.changed(c);
   }
 
@@ -122,11 +122,11 @@ export class BackgroundCommands implements Background {
   }
 
   /**
-   * From now on a command may run in the background for `ms` at most, all together: for an app whose user has gone, and that
-   * ends with the task. Services are not counted, as no task waits for them.
+   * From now on a command may run in the background for `ms` at most, one that is there already from now on: for an app whose
+   * user may have gone, and that ends with the task. Services are not counted, as no task waits for them.
    */
   endWithin(ms: number): void {
-    this.latest = Date.now() + ms;
+    this.most = ms;
     for (const c of this.background()) if (!c.ended && !c.spec.service) c.limitTo(ms);
   }
 
@@ -168,9 +168,10 @@ export class BackgroundCommands implements Background {
     const all = [...this.commands.values()];
     const untold = all.filter((c) => c.inBackground && !c.told);
     for (const c of all) c.told = true;
+    const ended = new Set(all.filter((c) => c.ended));
     await Promise.all(all.map((c) => c.stop("task")));
     for (const c of all) this.commands.delete(c.spec.id);
-    return untold.map((c) => ({ content: endNotice(c, true), source: SOURCE }));
+    return untold.map((c) => ({ content: endNotice(c, !ended.has(c)), source: SOURCE }));
   }
 
   /** After close(), for an app that goes on with another conversation on the same object: commands can start again. */

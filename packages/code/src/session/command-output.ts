@@ -1,6 +1,6 @@
 // Where the background commands of a session write what they print: ~/.pure/command-output/, a folder for each
 // conversation. What is older than a week is removed.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -32,11 +32,15 @@ export async function pruneCommandOutput(root: string, keptMs = KEPT_MS): Promis
   }
 }
 
+/** The name of a conversation's folder: its id, or one made from the path of its `--session` file. Null when it is not saved. */
+export const outputFolder = ({ id, file }: { id: string | null; file?: string }): string | null =>
+  id ?? (file ? `file-${createHash("sha256").update(path.resolve(file)).digest("hex").slice(0, 12)}` : null);
+
 /**
- * The folder for the next command's output, for BackgroundCommands: that of the conversation `id()`, or one of this
+ * The folder for the next command's output, for BackgroundCommands: that which `name()` gives for the conversation, or one of this
  * process's own while it has none, which goes when the process ends. Old output is removed now.
  */
-export function commandOutput(root: string, id: () => string | null): () => string {
+export function commandOutput(root: string, name: () => string | null): () => string {
   const own = `unsaved-${randomBytes(6).toString("hex")}`;
   let used = false;
   const remove = () => {
@@ -48,7 +52,7 @@ export function commandOutput(root: string, id: () => string | null): () => stri
   };
   void pruneCommandOutput(root);
   return () => {
-    const saved = id();
+    const saved = name();
     if (saved === null && !used) process.once("exit", remove);
     used ||= saved === null;
     return path.join(root, saved ?? own);

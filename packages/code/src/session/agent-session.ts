@@ -37,6 +37,7 @@ import {
 } from "@pure-agent/core";
 import { inputTurn } from "../common/input-turn.js";
 import { replaceFile } from "../common/replace-file.js";
+import { safe } from "../common/terminal-text.js";
 import { strayPrefix, unusable } from "../config/providers.js";
 import type { ConfigNotes } from "../config/settings.js";
 import type { ModelEntry } from "./model-cache.js";
@@ -277,7 +278,7 @@ export class AgentSession {
     this.opened = false;
     if (cutOff) {
       this.agent.notice(cutOff.content, cutOff.source);
-      this.notify(cutOff.content); // the user may have one to stop
+      this.notify(safe(cutOff.content)); // the user may have one to stop
     }
     const news = this.swarmMode?.notice(this.agent.log);
     if (news) this.agent.notice(news, "swarm");

@@ -50,7 +50,7 @@ export function besideNow({ swarm, commands }: Pick<AgentSession, "swarm" | "com
   const running = commands?.list().filter((c) => c.endedAt === undefined) ?? [];
   const rows = [
     ...(swarm ? workersNow(swarm.list()) : []),
-    ...running.map((c) => ({ name: c.id, doing: `${purpose(c)} · ${c.service ? "service" : duration(Date.now() - c.startedAt, false)}` })),
+    ...running.map((c) => ({ name: c.id, doing: `${c.service ? "service" : duration(Date.now() - c.startedAt, false)} · ${purpose(c)}` })),
   ];
   if (!rows.length) return undefined;
   return { rows, ...(swarm?.awaited.length ? { waiting: "workers" } : commands?.awaited ? { waiting: "background commands" } : {}) };

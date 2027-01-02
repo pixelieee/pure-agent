@@ -214,7 +214,8 @@ export class ToolRunner {
       if (onlyReads(at)) while (onlyReads(end)) end++;
       const now: typeof batch = [];
       for (const a of batch.slice(at, end))
-        if (held !== undefined && !a.replayed && !rt.signal.aborted && (a.tool.permission !== "read" || a.tool.spawns)) await fail(a.call, held);
+        if (held !== undefined && !a.replayed && !rt.signal.aborted && (a.tool.permission !== "read" || a.tool.mayChange || a.tool.spawns))
+          await fail(a.call, held);
         else now.push(a);
       await before(now, batch.slice(end));
       await Promise.all(now.map(exec));

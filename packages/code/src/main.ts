@@ -399,7 +399,7 @@ const commands =
   periphery && !oneShot && !opt.worker
     ? sessionCommands(
         pureHome(),
-        () => theSession().id,
+        () => theSession(),
         (command) => ctx.commandChanged(command),
       )
     : undefined;

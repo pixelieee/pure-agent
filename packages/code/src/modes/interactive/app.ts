@@ -302,7 +302,9 @@ export class Interactive {
 
   /** Something the user should know that no command printed (a save that went elsewhere): a warning note. */
   notice(text: string): void {
-    this.note(text, "warning");
+    const rows = text.split("\n").flatMap((l) => (l ? wordWrap(l, this.width) : [""]));
+    this.transcript.print(rows.map((r) => this.look.theme.fg("warning", r)));
+    this.draw();
   }
 
   /** Resolves once the keys pressed during a piece of blocking work have been handled. */

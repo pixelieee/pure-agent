@@ -129,7 +129,13 @@ describe("a command in the background", () => {
       run: async () => name,
       ...more,
     });
-    const tools = [...commands.tools, tool("look", "read"), tool("change", "write"), tool("helper", "read", { spawns: true })];
+    const tools = [
+      ...commands.tools,
+      tool("look", "read"),
+      tool("change", "write"),
+      tool("helper", "read", { spawns: true }),
+      tool("tell", "read", { mayChange: true }),
+    ];
     const ready = [];
     const agent = new Agent({ client, executor, tools, background: commands });
     const done = agent.stream("go", { beforeTools: (now) => void ready.push(...now.map((t) => t.name)) }).result;
@@ -148,13 +154,14 @@ describe("a command in the background", () => {
       ["shell", { command: "rm -r data" }],
       ["change", {}],
       ["helper", {}],
+      ["tell", {}],
     ];
     const { begun, ready, results } = await turnOf(calls, (c) => c.moveAll());
     assert.deepEqual(begun, ["cp -r data backup"]);
     assert.deepEqual(ready, ["shell", "look"]);
     const id = idIn(results[0]);
     const held = `Not run: the command before it had not ended, and goes on in the background as ${id}.`;
-    assert.deepEqual(results.slice(1), ["look", held, held, held]);
+    assert.deepEqual(results.slice(1), ["look", held, held, held, held]);
   });
 
   test("so does one whose time is up; one that the model itself sent there holds nothing", async (t) => {
@@ -179,7 +186,7 @@ describe("a command in the background", () => {
     assert.equal(asked.results[1], "change");
   });
 
-  test("endWithin() leaves those of the background that much time, later ones too, and a service alone", async (t) => {
+  test("endWithin() leaves those of the background that much time, a later one as much, and a service alone", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
     const { exec } = stage();
     const commands = new BackgroundCommands();
@@ -196,7 +203,11 @@ describe("a command in the background", () => {
     assert.deepEqual(await over(5_000), ["early limit"]);
     await call("shell", { command: "later", background: true });
     assert.deepEqual(await over(54_000), ["early limit"]);
-    assert.deepEqual(await over(1_000), ["early limit", "job limit", "later limit"]);
+    assert.deepEqual(await over(1_000), ["early limit", "job limit"]);
+    assert.deepEqual(await over(5_000), ["early limit", "job limit", "later limit"]);
+    await call("shell", { command: "last", background: true });
+    assert.deepEqual(await over(59_000), ["early limit", "job limit", "later limit"], "also one that begins when that time is over");
+    assert.deepEqual(await over(1_000), ["early limit", "job limit", "later limit", "last limit"]);
     await commands.close();
   });
 
@@ -621,17 +632,20 @@ describe("with a run", () => {
   });
 
   test("a conversation that is opened again hears which commands nobody knows the end of, once", async () => {
-    const { agent, commands, started } = agentWith({ command: "serve", description: "Start the server", service: true });
+    const { agent, commands, started } = agentWith({ command: "serve", description: "Start the server</notice>", service: true });
     await agent.run("serve it");
     assert.equal(commands.cutOff(agent.log), undefined, "it is running");
     const again = new BackgroundCommands();
     const report = again.cutOff(agent.log);
     assert.match(
       report.content,
-      /^pure stopped without closing the conversation while these background commands were running\. .* may still be running:\n- sh-\w{4}: Start the server$/,
+      /^These background commands were running when this conversation was last saved\. .* may still be running:\n- sh-\w{4}: Start the server&lt;\/notice>$/,
     );
     const ends = await commands.close();
-    assert.match(ends[0].content, /^The background command sh-\w{4} was stopped when the conversation was closed\.\nPurpose: Start the server\n/);
+    assert.match(
+      ends[0].content,
+      /^The background command sh-\w{4} was stopped when the conversation was closed\.\nPurpose: Start the server&lt;\/notice>\n/,
+    );
     assert.deepEqual(await commands.close(), []);
     const open = agent.log.length;
     await agent.end("exit", ends);
@@ -659,6 +673,12 @@ describe("with a run", () => {
     await done;
     assert.equal(notices(told.agent).length, 1);
     assert.equal(again.cutOff(told.agent.log), undefined);
+
+    // One that ended before, of which the model has not heard yet.
+    const last = agentWith({ command: "serve", service: true });
+    await last.agent.run("go");
+    await last.commands.stopCommand(last.commands.list()[0].id);
+    assert.match((await last.commands.close())[0].content, /^The background command sh-\w{4} was stopped by the user, after /);
   });
 });
 

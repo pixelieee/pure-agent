@@ -181,12 +181,13 @@ runs in the background or goes on after the task; a command that you have allowe
 - `/shells` lists them, and `/shells stop <id>` stops one. Esc or Ctrl+C stops the task and all of them, services too. So does the end of the
   conversation (`/new`, `/resume`) or of pure.
 - One that is no service is stopped after an hour, or the shorter time that the model gives it. Once a client of `--rpc` has closed its input,
-  two minutes are left.
+  each has two minutes left, and one that starts later has two minutes as well.
 - When a command goes to the background although the model did not ask for it, as its time is up, the later calls of the same turn that
-  change files or run commands do not run: they were written for after it. The model is told so.
+  change files, run commands or write to a worker do not run: they were written for after it. The model is told so. You may have been asked about
+  them before, and are asked again when the model makes such a call once more.
 - When pure is killed, or the computer loses power, nobody stops them: one may still be running. You and the model are told which, with the
   first task after you open the conversation again. End such a process yourself.
-- All that one prints goes to a file in `~/.pure/command-output/<session>/`, which only you can read on macOS and Linux. It is removed after 7 days,
+- All that one prints goes to a file in `~/.pure/command-output/<session>/` (`file-…` for a conversation in a `--session` file), which only you can read on macOS and Linux. It is removed after 7 days,
   or at the end of pure when the conversation is not saved.
 
 Tool results have size limits. Each tool's description states them, and a result that hits one says so, so
