@@ -112,6 +112,30 @@ The same runners are exported for scripts:
 | `renderReport` | The HTML report |
 | `DockerExecutor`, `dockerSandbox`, `dockerAvailable`, `Sandbox` | An `Executor` that runs every tool inside a Docker container |
 | `parseToml` | The TOML reader for `case.toml` and `task.toml` |
+| `seal`, `verifySeal`, `gradePatch`, `scoreIsolated`, `loadManifest`, `checkRuns`, `findLeak`, `runGuarded`, `shuffle`, `renameIds`, `probe`, `auditJump` | Integrity checks (below) |
+| `stressCases`, `stressRepo`, `writeFiles` | The S1-S5 stress cases (below) |
+
+## Integrity checks
+
+Helper functions for an evaluator, never the agent under test. They run on the host and return plain data; they
+do not provide a sandbox or read-only mounts. The tests cover each row with fixed local inputs.
+
+| Check | Export | Behavior |
+|---|---|---|
+| G1 sealed verifier | `seal`, `verifySeal` | SHA-256 of every hidden file. `gradePatch` with `seal` returns `invalid` when a hidden file changed during the run. |
+| G2 real change | `gradePatch` | Replays the workspace diff against the base commit on a clean checkout. The hidden test must fail first, then exit 0 after printing the `BENCH_DONE` nonce from its environment. An empty patch fails. A forged patch, an early exit or a test that did not start is `invalid`. |
+| G3 frozen manifest | `loadManifest`, `checkRuns` | Refuses a manifest whose SHA-256 changed. Reports missing, duplicate, unknown and rebucketed runs. |
+| G4 isolated scoring | `scoreIsolated` | A fresh Node process with a neutral directory and no inherited `NODE_OPTIONS` reads only the exit codes and the nonce flag. A negative exit code is `invalid`. The hidden test itself still runs in the same process as the candidate code. |
+| G5 leak breaker | `findLeak`, `runGuarded` | Matches explicit hidden tokens, however short. On a match or a throwing check, stops without retrying and returns only `halted`; the detail goes to the audit file. |
+| G6 counterfactual probe | `shuffle`, `renameIds`, `probe` | Seeded reordering and ID renames. The share of tasks whose outcome flipped, above the tolerance, returns `paused` with both runs. |
+| G7 jump audit | `auditJump` | Recomputes the score from raw exit codes per task and repeat. A score jump or sudden speedup needs a rerun with another ID, the same tasks and repeats, and a matching score. |
+
+## Stress cases
+
+`stressCases` holds S1-S5 fixtures on one small repository (`stressRepo`): a boundary fix, a rule to add mid-task, a
+key error buried in long stderr, a one-function change with a JSON answer, and a task marked for two providers. The
+tests check only that each seeded defect fails and each reference solution passes through `gradePatch`. Injecting
+the rule, pairing providers and metering requests are left to the runner.
 
 ## Documentation
 

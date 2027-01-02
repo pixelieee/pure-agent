@@ -12,6 +12,24 @@ export {
   type TrialResult,
 } from "./common.js";
 export { loadCase, loadCases, runCases, type CaseSpec, type Grader } from "./cases.js";
+export {
+  auditJump,
+  checkRuns,
+  findLeak,
+  gradePatch,
+  loadManifest,
+  probe,
+  renameIds,
+  runGuarded,
+  scoreIsolated,
+  seal,
+  shuffle,
+  verifySeal,
+  type Grade,
+  type Manifest,
+  type RawRun,
+} from "./integrity.js";
+export { stressCases, stressRepo, writeFiles, type StressCase } from "./stress.js";
 export { renderReport } from "./report.js";
 export { parseToml, type TomlTable, type TomlValue } from "./toml.js";
 export {
