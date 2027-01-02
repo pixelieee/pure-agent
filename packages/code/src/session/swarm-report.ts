@@ -198,6 +198,10 @@ export function workerReport(
   return head + files + where + rest + missed + refusedOf(end.refused) + user + said;
 }
 
+/** What `send` says of a worker without a conversation, which had `turns` before. */
+export const sentAnew = (name: string, turns: number): string =>
+  `Sent${turns ? `, but ${name}'s earlier conversation is lost: it` : `. ${name} had not done anything yet: it`} knows only this message. Its final message will reach you as a notice.`;
+
 /** The notice for the lead when a worker can't go on with the messages it left unread. */
 export const cantGoOn = (name: string, unread: readonly WorkerMessage[], why: string): string =>
   `Worker ${name} could not go on with ${lastOf(unread)}: ${quoted(why)}`;

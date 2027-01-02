@@ -1,14 +1,15 @@
 // A worker's own copy of the repository: a git worktree of the last commit, in pure's own folder. pure makes it, says what is
-// in it, and removes it once the project has all of its work; it never merges. The lead does that, with git.
+// in it (worktree-work.ts), and removes it once the project has all of its work; it never merges. The lead does that, with git.
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { ToolError, emptyUsage } from "@pure-agent/core";
-import { git } from "../common/git.js";
+import { gitIn as git } from "../common/git.js";
 import { plural } from "../common/plural.js";
 import { quotedString } from "../common/quoted.js";
 import { inside, repoRoot } from "../common/repo-root.js";
 import type { WorkerEnd, WorkerMessage, WorkerProcess } from "./worker.js";
+import { allIn, noFilters, told } from "./worktree-work.js";
 
 /** Where the copies are, and what has to hold in one. */
 export interface Worktrees {
@@ -18,8 +19,17 @@ export interface Worktrees {
   check?(cwd: string): void;
 }
 
-/** The commit that a copy was made from, and the one it is at. */
-const short = (commit: string): string => commit.slice(0, 12);
+/** How pure locks a copy while a worker is at work in it: with its process id, so that the lock of one that was killed is known. */
+const LOCK = /^pure (\d+)$/;
+
+/** Whether a process with this id runs. */
+function alive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
 
 /** Whether `dir` lies in a git repository, as far as the folders show. */
 export const inGit = (dir: string): boolean => fs.existsSync(path.join(repoRoot(dir), ".git"));
@@ -30,6 +40,8 @@ export class Worktree {
   private busy: Promise<unknown> = Promise.resolve();
   /** It was worked in since this pure began. */
   used = false;
+  /** When its last task began, in ms since 1970. */
+  private since = 0;
   /** The worker's directory in it: where the project's own is in the repository. */
   readonly cwd: string;
 
@@ -39,6 +51,8 @@ export class Worktree {
     readonly dir: string,
     private readonly all: Worktrees,
     public base?: string,
+    /** It is not in the folder that this pure has for them. */
+    private readonly foreign = false,
   ) {
     this.cwd = path.join(dir, path.relative(repoRoot(project), path.resolve(project)));
   }
@@ -53,14 +67,39 @@ export class Worktree {
     return new Worktree(project, path.join(all.folder, `${from}-${name}-${randomBytes(3).toString("hex")}`), all);
   }
 
-  /** The one that a saved worker has; undefined when that is not one of pure's. */
+  /** The one that a saved worker has. One in another folder is left alone, and no task can begin in it. */
   static saved({ worktree, base }: { worktree?: string; base?: string }, project: string, all?: Worktrees): Worktree | undefined {
-    return all && worktree && inside(all.folder, worktree) ? new Worktree(project, worktree, all, base) : undefined;
+    return all && worktree ? new Worktree(project, worktree, all, base, !inside(all.folder, worktree)) : undefined;
   }
 
-  /** Whether it is on disk. */
+  /** Whether it is on disk, and git still has it. A program that is in the folder can keep it there after that. */
   get there(): boolean {
-    return fs.existsSync(this.dir);
+    try {
+      const at = /^gitdir: (.+)/.exec(fs.readFileSync(path.join(this.dir, ".git"), "utf8"))?.[1];
+      return at !== undefined && fs.existsSync(path.resolve(this.dir, at.trim()));
+    } catch {
+      return false;
+    }
+  }
+
+  /** Who has locked it: this pure, another one that runs, one that was killed, or somebody else. */
+  private async lockedBy(): Promise<"me" | "pure" | "gone" | "other" | undefined> {
+    const list = await git(this.project, ["worktree", "list", "--porcelain"]);
+    // By its name, which has a random part: git may write the path another way.
+    const mine = list.split(/\n\n/).find((w) => path.basename(w.split("\n")[0]!) === path.basename(this.dir));
+    const lock = /^locked(?: (.*))?$/m.exec(mine ?? "");
+    if (!lock) return undefined;
+    const pid = Number(LOCK.exec(lock[1] ?? "")?.[1]);
+    if (!pid) return "other";
+    return pid === process.pid ? "me" : alive(pid) ? "pure" : "gone";
+  }
+
+  /** Take away the lock of a pure that was killed. Returns who has it locked after that. */
+  private async freed(): Promise<"me" | "pure" | "other" | undefined> {
+    const by = await this.lockedBy();
+    if (by !== "gone") return by;
+    await git(this.project, ["worktree", "unlock", this.dir]);
+    return undefined;
   }
 
   private next<T>(what: () => Promise<T>): Promise<T> {
@@ -69,12 +108,16 @@ export class Worktree {
     return done;
   }
 
-  /** Have it there for a task: made from the last commit when it is not. Locked, so that no other pure removes it meanwhile. */
+  /** Have it there for a task: made from the last commit when it is not. Locked, so that no other pure removes it meanwhile, or works in it. */
   make(): Promise<void> {
     this.used = true;
+    this.since = Date.now();
     return this.next(async () => {
+      if (this.foreign) throw new Error(`${this.dir} is not in the folder that this pure has for worktrees, ${this.all.folder}`);
+      const by = await this.freed();
+      if (by === "pure") throw new Error("another pure has a worker at work in it");
       if (!this.there) await this.add();
-      await git(this.project, ["worktree", "lock", this.dir]).catch(() => {}); // it is, after a pure that was killed
+      if (!by) await git(this.project, ["worktree", "lock", "--reason", `pure ${process.pid}`, this.dir]);
     });
   }
 
@@ -82,19 +125,15 @@ export class Worktree {
     const base = await git(this.project, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).catch((err: { code?: unknown }) => {
       throw new Error(err.code === "ENOENT" ? "git was not found" : "the repository has no commit to copy");
     });
-    // git would run these to write the files. The user's own are fine: Git LFS is one.
-    const filters = await git(this.project, ["config", "--show-scope", "--includes", "--get-regexp", "^filter\\..*\\.(clean|smudge|process)$"]).catch(
-      () => "",
-    );
-    if (/^(?:local|worktree)\s/m.test(filters)) throw new Error("the repository's own git settings have a filter program, which pure does not run");
+    await noFilters(this.project);
     fs.mkdirSync(this.all.folder, { recursive: true, mode: 0o700 });
     try {
-      // --force: one that was there before and is gone is still on git's list.
-      await git(this.project, ["worktree", "add", "--force", "--detach", this.dir, base.trim()]);
+      // --force: one that was there before and is gone is still on git's list. With a reflog, which tells of a commit that no branch has.
+      await git(this.project, ["-c", "core.logAllRefUpdates=true", "worktree", "add", "--force", "--detach", this.dir, base.trim()]);
       if (!fs.existsSync(this.cwd)) throw new Error("this directory is not in the last commit");
       this.all.check?.(this.cwd);
     } catch (err) {
-      await git(this.project, ["worktree", "remove", "--force", this.dir]).catch(() => {}); // nobody has worked in it
+      if (this.there) await git(this.project, ["worktree", "remove", "--force", this.dir]).catch(() => {}); // nobody has worked in it
       throw err;
     }
     this.base = base.trim();
@@ -103,23 +142,10 @@ export class Worktree {
   /** The task is over: what is in it now, in the words for the lead. */
   async done(): Promise<string> {
     return this.next(async () => {
-      await git(this.project, ["worktree", "unlock", this.dir]).catch(() => {});
       const at = `It worked in its own worktree, ${quotedString(this.dir, 1_000)}`;
       try {
-        const [head, commits, status] = await Promise.all([
-          git(this.dir, ["rev-parse", "HEAD"]),
-          this.base ? git(this.dir, ["rev-list", "--count", `${this.base}..HEAD`]) : "0",
-          git(this.dir, ["status", "--porcelain"]),
-        ]);
-        const made = Number(commits);
-        const open = status.split("\n").filter(Boolean).length;
-        const from = this.base ? `, made from commit ${short(this.base)}` : "";
-        if (!made && !open) return `${at}${from}; nothing is changed there.`;
-        const has = [
-          ...(made ? [`${plural(made, "commit")} since, the last ${short(head)}`] : []),
-          ...(open ? [`${plural(open, "path")} not committed`] : []),
-        ];
-        return `${at}${from}; it has ${has.join(", and ")}. None of it is in your directory until you merge it.`;
+        if ((await this.lockedBy()) === "me") await git(this.project, ["worktree", "unlock", this.dir]);
+        return `${at}, ${await told(this.dir, this.project, this.base, this.since)}`;
       } catch (err) {
         return `${at}; git could not say what is in it: ${quotedString((err as Error).message, 300)}.`;
       }
@@ -128,22 +154,39 @@ export class Worktree {
 
   /**
    * Remove it, unless it has something that the project's last commit lacks: a commit, or a file that is not committed. Files
-   * that git ignores go with it. Returns whether it stays.
+   * that git ignores go with it. Not one that another pure, or the user, has locked. Returns whether it stays.
    */
   release(): Promise<boolean> {
     return this.next(async () => {
-      if (!this.there) return false;
+      if (this.foreign) return true;
+      if (!this.there) return !this.emptied();
       try {
-        const head = (await git(this.dir, ["rev-parse", "HEAD"])).trim();
-        // Those that were picked one by one are in the project under another id.
-        const own = head === this.base ? "0" : await git(this.project, ["rev-list", "--count", "--cherry-pick", "--right-only", `HEAD...${head}`]);
-        if (Number(own)) return true;
-        await git(this.project, ["worktree", "remove", this.dir]); // refuses when a file is not committed, or it is locked
+        const by = await this.freed();
+        if ((by && by !== "me") || !(await allIn(this.project, this.dir, this.base))) return true;
+        if (by) await git(this.project, ["worktree", "unlock", this.dir]);
+        // --force: git refuses any that could have a submodule. One that was set up in it has a folder there, and its work is not looked at.
+        const own = path.resolve(this.dir, (await git(this.dir, ["rev-parse", "--git-dir"])).trim());
+        await git(this.project, ["worktree", "remove", ...(fs.existsSync(path.join(own, "modules")) ? [] : ["--force"]), this.dir]);
         return false;
       } catch {
-        return true;
+        return this.there || !this.emptied();
       }
     });
+  }
+
+  /** Whether nothing is in the folder, which goes then, unless a program is in it. */
+  private emptied(): boolean {
+    try {
+      if (fs.readdirSync(this.dir).length) return false;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === "ENOENT";
+    }
+    try {
+      fs.rmdirSync(this.dir);
+    } catch {
+      // It is empty all the same.
+    }
+    return true;
   }
 }
 
@@ -199,5 +242,6 @@ export async function releaseAll(workers: Iterable<{ name: string; tree?: Worktr
   const kept: string[] = [];
   for (const { name, tree } of workers) if (tree && (await tree.release()) && tree.used) kept.push(`${name}: ${tree.dir}`);
   if (!kept.length) return undefined;
-  return `${plural(kept.length, "worktree")} of the swarm ${kept.length === 1 ? "has" : "have"} work that the project's last commit does not, and stay${kept.length === 1 ? "s" : ""}: ${kept.join(", ")}`;
+  const one = kept.length === 1;
+  return `${plural(kept.length, "worktree")} of the swarm stay${one ? "s, as it has or may have" : ", as they have or may have"} work that the project's last commit lacks: ${kept.join(", ")}`;
 }

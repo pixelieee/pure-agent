@@ -120,7 +120,7 @@ export const askOnLine =
     return withLine(rl, signal, async () => {
       if ((rl as { closed?: boolean }).closed) return false;
       ctx.renderer.newline();
-      if (opts?.from) console.log(c.magenta(`worker ${opts.from} asks:`));
+      if (opts?.from) console.log(c.magenta(`worker ${opts.from} asks${ctx.session.swarm?.worktreeOf(opts.from) ? ", in its own worktree" : ""}:`));
       console.log(previewCall(call));
       if (ask) console.log(c.yellow(`  ${ask}`));
       const line = await askLine(rl, c.yellow(ask ? "  Allow? [y/N] " : "  Allow? [y/N/a=always] "), signal);

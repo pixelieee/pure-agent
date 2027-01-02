@@ -47,3 +47,6 @@ export interface SwarmOptions {
   /** A line for the user when a worker ends. */
   note?(text: string): void;
 }
+
+/** A worker that failed this many times in a row is not started again. */
+export const MAX_FAILURES = 3;

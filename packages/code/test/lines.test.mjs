@@ -271,8 +271,10 @@ test("EOF denies a pending approval (#162)", async (t) => {
 
 test('a worker\'s MCP call has no "always" on the line prompt', async (t) => {
   const { ctx, input, printed, signal } = setup(t, false);
+  ctx.session = { swarm: { worktreeOf: (name) => (name === "w1" ? "/copy" : undefined) } };
   const asked = askOnLine(ctx)({ ...call, name: "mcp__fx__echo" }, { ...tool, name: "mcp__fx__echo" }, signal, { from: "w1" });
   await setImmediate();
+  assert.match(printed(), /worker w1 asks, in its own worktree:/);
   assert.match(printed(), /Allow\? \[y\/N\] /);
   input.write("a\n");
   assert.equal(await asked, false);

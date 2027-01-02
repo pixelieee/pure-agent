@@ -191,10 +191,12 @@ function filesOf(command: string | string[], projectDir: string): string[] | und
 
 /**
  * What an approval is bound to: the hook as configured, the shell it runs in, and the content of the files it names. When these can't be told
- * any more, it is another hash each time, which no approval has.
+ * any more, it is another hash each time, which no approval has. `anyLineEnds`: the same whatever the line ends in the files are, to compare
+ * two checkouts; no approval has that one.
  */
-export function hookHash(def: HookDef, projectDir: string): string {
+export function hookHash(def: HookDef, projectDir: string, anyLineEnds = false): string {
   const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+  const read = (file: string) => (anyLineEnds ? fs.readFileSync(file, "latin1").replaceAll("\r\n", "\n") : fs.readFileSync(file));
   const { event, matcher, command, timeout, onFailure, enabled } = def;
   const byDefault = def.shell || typeof command !== "string" ? undefined : defaultHookShell();
   const shell = byDefault ? `default: ${byDefault}` : def.shell; // the one it runs in; named, it runs with fewer checks
@@ -202,13 +204,13 @@ export function hookHash(def: HookDef, projectDir: string): string {
   if (!found) return randomUUID();
   const files = found.map((file) => {
     try {
-      return [path.relative(projectDir, file), sha256(fs.readFileSync(file))];
+      return [path.relative(projectDir, file), sha256(read(file))];
     } catch {
       return [path.relative(projectDir, file)]; // unreadable
     }
   });
   const hook = JSON.stringify({ event, matcher, command, shell, timeout, onFailure, enabled });
-  return sha256(files.length ? JSON.stringify([hook, files]) : hook);
+  return sha256((anyLineEnds ? "any line ends" : "") + (files.length ? JSON.stringify([hook, files]) : hook));
 }
 
 /** Names a hook of the user's own by what it is, on or off; two that are the same have one name, but not one of a project. */

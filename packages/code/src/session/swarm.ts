@@ -8,9 +8,9 @@ import { refusesPrompt } from "../common/steers.js";
 import { childOf, queuedEvent, startEvent } from "./swarm-events.js";
 import { earlierWorkers, lastTaskOf, saidIn } from "./swarm-earlier.js";
 import { label, notCopied, WORKER_NAME, WorkerFiles, type Saved, type WorkerInfo } from "./swarm-files.js";
-import { asksEachTime, SWARM_DEFAULTS, type SwarmGate, type SwarmOptions } from "./swarm-options.js";
+import { asksEachTime, MAX_FAILURES, SWARM_DEFAULTS, type SwarmGate, type SwarmOptions } from "./swarm-options.js";
 import { brokenBy, MAX_QUEUED, nothingOf, notStarted, type Outcome, type Waiting, type Work, withResults } from "./swarm-queue.js";
-import { ChangedFiles, cantGoOn, howEnded, partOf, workerReport } from "./swarm-report.js";
+import { ChangedFiles, cantGoOn, howEnded, partOf, sentAnew, workerReport } from "./swarm-report.js";
 import { retellTeam, writeTeam } from "./swarm-team.js";
 import { cutShort, endEvent, givenBack, leftover, userAdds, withoutAdded } from "./swarm-unread.js";
 import { lastTask, type ReportedTask, Told } from "./swarm-told.js";
@@ -20,8 +20,6 @@ import { inGit, releaseAll, startIn, Worktree } from "./swarm-worktree.js";
 import { Activity, silentFor } from "./worker-activity.js";
 import { CHILD_ROOT, prefixCallIds, startWorker, type WorkerEnd, type WorkerMessage } from "./worker.js";
 
-/** A worker that failed this many times in a row is not started again. */
-const MAX_FAILURES = 3;
 /** After this long without an event of a worker, the lead is told, once until the next event. */
 const SILENCE_MS = 5 * 60_000;
 
@@ -75,6 +73,9 @@ export class Swarm implements Background {
   private get cwd(): string {
     return this.o.cwd ?? process.cwd();
   }
+
+  /** The directory of a worker that has its own worktree. */
+  readonly worktreeOf = (name: string): string | undefined => this.workers.get(name)?.tree?.cwd;
 
   /** Whether a worker can have its own worktree here. */
   get hasWorktrees(): boolean {
@@ -235,7 +236,7 @@ export class Swarm implements Background {
     this.begin(w, { task: waits ? `${waits.task}\n\n${message}` : message, after });
     if (!w.process) return `Sent. ${name} ${this.waitsFor(w)}; its final message will reach you as a notice.`;
     if (waits) return `Started ${name} on its task, with your message. Its final message will reach you as a notice.`;
-    if (!kept) return `Sent, but ${name}'s earlier conversation is lost: it knows only this message. Its final message will reach you as a notice.`;
+    if (!kept) return sentAnew(name, w.turns);
     return `Sent. ${name} goes on from its earlier work; its final message will reach you as a notice.`;
   }
 
@@ -440,7 +441,7 @@ export class Swarm implements Background {
     const { tree } = w;
     const start = () =>
       startWorker({ ...this.o.launch(role, this.files.file(w.name, "jsonl"), prompt, tree?.cwd), task, onEvent: (env) => this.event(w, env) });
-    const process = tree ? startIn(tree, start) : start();
+    const process = tree ? startIn(tree, () => ((w.base = tree.base), this.files.save(w), start())) : start();
     w.process = process;
     w.works = works;
     w.waits = w.earlier = w.fresh = w.unfinished = undefined;
@@ -543,7 +544,6 @@ export class Swarm implements Background {
     w.said = { task: w.tasks, text: end.text };
     w.unfinished = w.state === "done" && cutShort(end, w.unfinished);
     this.reported = false;
-    w.base = w.tree?.base;
     if (w.writes)
       try {
         this.files.copy(w.writes, w.name);

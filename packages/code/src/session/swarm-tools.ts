@@ -86,7 +86,7 @@ export function swarmTools(swarm: Swarm, offered: () => readonly AgentDef[]): To
 }
 
 const WORKTREE =
-  "Have it work in its own git worktree, made from the last commit: without changes that are not committed, and without files that git ignores, such as installed packages. What it changes stays there until you merge it; its notice says where. Default: false";
+  "Have it work in its own git worktree, for a part that touches the same files as another. It is made from the last commit: without changes that are not committed, and without files that git ignores, such as installed packages. What it changes stays there until you merge it; its notice says where. It is removed when the swarm ends, once your last commit has all of it. Default: false";
 
 /** The built-in agents' descriptions say how many run at once in-process; as workers that is different. */
 const ROLE_TEXT: Record<string, string> = {

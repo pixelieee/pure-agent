@@ -1,14 +1,16 @@
 // A worker in a git worktree of its own: what is in it, what the lead is told, and when it goes. Real git, in temporary
 // repositories; what the workers do is scripted.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { workerArgs } from "../dist/cli/args.js";
+import { byFolder } from "../dist/common/git.js";
 import { HookApprovals, hookSet, loadHooks } from "../dist/config/hooks.js";
 import { checkWorktree, trustIn } from "../dist/config/worktree-setup.js";
 import { Swarm } from "../dist/session/swarm.js";
+import { Worktree } from "../dist/session/swarm-worktree.js";
 import { swarmTools } from "../dist/session/swarm-tools.js";
 import { api, client, tmp } from "./cli-harness.mjs";
 
@@ -92,7 +94,7 @@ test("a worker with a worktree works in a copy of the last commit, and the lead 
   assert.equal(fs.existsSync(path.join(cwd, "new.txt")), false);
   assert.equal(git(cwd, "branch", "--list").split("\n").length, 1, "no branch is made");
   // It stays while it has work that the project lacks.
-  assert.match(await swarm.close(), /^1 worktree of the swarm has work that the project's last commit does not, and stays: api: /);
+  assert.match(await swarm.close(), /^1 worktree of the swarm stays, as it has or may have work that the project's last commit lacks: api: /);
   assert.ok(fs.existsSync(path.join(dir, "new.txt")));
 });
 
@@ -220,15 +222,22 @@ test("a worker in a worktree runs the hooks that the user approved for the proje
   const approvals = new HookApprovals(path.join(home, "approvals.json"));
   const hooks = hookSet(loadHooks(home, project), { home, projectDir: project, approvals });
   const none = { defs: [] };
-  assert.deepEqual(trustIn(hooks, none), { mcp: [], hooks: [] });
+  assert.deepEqual(trustIn(project, copy, hooks, none), { mcp: [], hooks: [] });
   hooks.approve([hooks.id(hooks.defs[0])]);
-  const trust = trustIn(hooks, none).hooks;
-  assert.deepEqual(trust, [hooks.id(hooks.defs[0])]);
+  const trust = trustIn(project, copy, hooks, none).hooks;
+  assert.deepEqual([...new Set(trust)], [hooks.id(hooks.defs[0])]);
   const there = hookSet(loadHooks(home, copy), { home, projectDir: copy, approvals, trust });
   assert.deepEqual(there.defs.map(there.status), ["runs", "pending"]);
   checkWorktree(project, copy, hooks);
+  // git may write the script with other line ends there.
+  for (const dir of [project, copy]) fs.writeFileSync(path.join(dir, "guard.mjs"), dir === copy ? "1\r\n2" : "1\n2");
+  hooks.approve([hooks.id(hooks.defs[0])]);
+  checkWorktree(project, copy, hooks);
+  const other = hookSet(loadHooks(home, copy), { home, projectDir: copy, approvals, trust: trustIn(project, copy, hooks, none).hooks });
+  assert.equal(other.status(other.defs[0]), "runs");
   fs.writeFileSync(path.join(copy, "guard.mjs"), "2");
   assert.throws(() => checkWorktree(project, copy, hooks), /a hook's script is not in the last commit/);
+  assert.deepEqual(trustIn(project, copy, hooks, none).hooks, [hooks.id(hooks.defs[0])], "what a worker made of it is not trusted");
 });
 
 test("the whole program: the project's approved hook runs in the worktree, and settings that nobody committed keep a worker from starting", async () => {
@@ -265,4 +274,187 @@ test("the whole program: the project's approved hook runs in the worktree, and s
     ],
   );
   await c.close();
+});
+
+/** A worktree by itself, made and with `work` done in it. */
+async function treeOf(cwd, work = () => {}) {
+  const tree = Worktree.for("a", cwd, { folder: path.join(tmp(), "worktrees") });
+  await tree.make();
+  await work(tree.dir);
+  return tree;
+}
+const write = (dir, name, text = "x") => fs.writeFileSync(path.join(dir, name), text);
+
+test("new files keep a worktree also when the user's git does not list them", async () => {
+  const cwd = repository();
+  git(cwd, "config", "status.showUntrackedFiles", "no");
+  const tree = await treeOf(cwd, (dir) => write(dir, "new.txt"));
+  assert.match(await tree.done(), /it has 1 path not committed\./);
+  assert.equal(await tree.release(), true);
+  assert.ok(fs.existsSync(path.join(tree.dir, "new.txt")));
+});
+
+test("git goes by the worktree also when the environment names another repository", async (t) => {
+  const cwd = repository();
+  const tree = await treeOf(cwd, (dir) => (write(dir, "a.txt"), commit(dir, "work")));
+  t.after(() => delete process.env.GIT_DIR);
+  process.env.GIT_DIR = path.join(cwd, ".git");
+  assert.match(await tree.done(), /it has 1 commit since/);
+  assert.equal(await tree.release(), true);
+  // Nor does the worker's own git.
+  assert.equal(byFolder({ GIT_DIR: "x", GIT_WORK_TREE: "x", PATH: "p" }).GIT_DIR, undefined);
+  assert.deepEqual(byFolder({ git_dir: "x", GIT_INDEX_FILE: "x", GIT_EDITOR: "e" }), { GIT_EDITOR: "e" });
+});
+
+test("a commit that HEAD was moved away from is told and keeps the worktree; an amended one, or one on a branch, does not", async () => {
+  const cwd = repository();
+  const lost = await treeOf(cwd, (dir) => (write(dir, "a.txt"), commit(dir, "work"), git(dir, "reset", "-q", "--hard", "HEAD~1")));
+  assert.match(await lost.done(), /it has 1 commit that its HEAD was moved away from, the last [0-9a-f]{12}\. None/);
+  assert.equal(await lost.release(), true);
+  const kept = await treeOf(cwd, (dir) => {
+    write(dir, "a.txt");
+    commit(dir, "work");
+    git(dir, "branch", "mine");
+    git(dir, "reset", "-q", "--hard", "HEAD~1");
+    write(dir, "b.txt");
+    commit(dir, "first try");
+    git(dir, "commit", "-q", "--amend", "-m", "second try");
+  });
+  assert.match(await kept.done(), /it has 1 commit since, the last [0-9a-f]{12}\. None/);
+  git(cwd, "checkout", "-q", "--", ".");
+  git(cwd, "merge", "-q", git(kept.dir, "rev-parse", "HEAD"));
+  assert.equal(await kept.release(), false);
+  assert.equal(fs.existsSync(kept.dir), false);
+});
+
+test("a picked commit counts as there only when it is the same to the letter", async () => {
+  const cwd = repository();
+  write(cwd, "code.py", "if a:\n    b()\n    c()\n");
+  git(cwd, "checkout", "-q", "--", "sub");
+  commit(cwd, "code");
+  const tree = await treeOf(cwd, (dir) => (write(dir, "code.py", "if a:\n    b()\nc()\n"), commit(dir, "indent")));
+  write(cwd, "code.py", "if a:\n    b()\n  c()\n");
+  commit(cwd, "another indent");
+  assert.equal(await tree.release(), true);
+});
+
+test("what git ignores, and the stash, are told", async () => {
+  const cwd = repository();
+  const tree = await treeOf(cwd, (dir) => write(dir, "built"));
+  assert.match(await tree.done(), /nothing is changed there, besides 1 path that git ignores\.$/);
+  const stashed = await treeOf(cwd, (dir) => (write(path.join(dir, "sub"), "a.txt", "two\n"), git(dir, "stash", "-q")));
+  assert.match(
+    await stashed.done(),
+    /nothing is changed there\. Meanwhile the repository got a stash entry made on no branch: git does not say by which worker\.$/,
+  );
+  for (const t of [tree, stashed]) assert.equal(await t.release(), false);
+});
+
+test("the lock of a pure that was killed is taken away; one of a pure that runs, or of the user, is not", async () => {
+  const cwd = repository();
+  const lock = (tree, ...why) => git(cwd, "worktree", "lock", ...why, tree.dir);
+  const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+  const killed = await treeOf(cwd);
+  await killed.done();
+  lock(killed, "--reason", `pure ${gone}`);
+  fs.rmSync(killed.dir, { recursive: true });
+  await killed.make();
+  assert.ok(killed.there, "made again, though it was locked and its folder gone");
+  await killed.done();
+  lock(killed, "--reason", `pure ${gone}`);
+  assert.equal(await killed.release(), false);
+
+  const other = await treeOf(cwd);
+  await other.done();
+  lock(other, "--reason", `pure ${process.ppid}`);
+  await assert.rejects(other.make(), /another pure has a worker at work in it/);
+  assert.equal(await other.release(), true);
+  const mine = await treeOf(cwd);
+  await mine.done();
+  lock(mine);
+  await mine.make();
+  await mine.done();
+  assert.equal(await mine.release(), true, "the user's own lock");
+});
+
+test("a folder that is left when git has removed the worktree is none", async () => {
+  const cwd = repository();
+  const tree = await treeOf(cwd);
+  await tree.done();
+  git(cwd, "worktree", "remove", tree.dir);
+  fs.mkdirSync(tree.dir);
+  assert.equal(tree.there, false);
+  await tree.make();
+  assert.ok(fs.existsSync(path.join(tree.dir, "sub", "a.txt")), "the next task begins in a whole one");
+  await tree.done();
+  // A program that is in the folder keeps git from removing all of it.
+  git(cwd, "worktree", "remove", tree.dir);
+  fs.mkdirSync(tree.dir);
+  assert.equal(await tree.release(), false, "it has no work");
+  assert.equal(fs.existsSync(tree.dir), false);
+  // That of a repository which is somewhere else now may have work.
+  fs.mkdirSync(tree.dir);
+  write(tree.dir, "work.txt");
+  assert.equal(await tree.release(), true);
+  await assert.rejects(tree.make());
+  assert.ok(fs.existsSync(path.join(tree.dir, "work.txt")));
+});
+
+test("a worktree with a submodule that nobody set up goes, and so does one with a file whose line ends git would change", async () => {
+  const cwd = repository();
+  git(cwd, "checkout", "-q", "--", ".");
+  write(cwd, "ends.txt", "a\r\nb\r\n");
+  commit(cwd, "before");
+  write(cwd, ".gitattributes", "ends.txt text eol=lf\n");
+  git(cwd, "add", ".gitattributes");
+  git(cwd, "update-index", "--add", "--cacheinfo", `160000,${git(cwd, "rev-parse", "HEAD")},module`);
+  git(cwd, "commit", "-q", "-m", "after");
+  const tree = await treeOf(cwd, (dir) => fs.utimesSync(path.join(dir, "ends.txt"), 1, 1));
+  assert.match(git(tree.dir, "status", "--porcelain"), /M ends\.txt/, "for git it is changed");
+  assert.match(await tree.done(), /nothing is changed there\.$/);
+  assert.equal(await tree.release(), false);
+  const changed = await treeOf(cwd, (dir) => write(dir, "ends.txt", "a\r\nc\r\n"));
+  assert.match(await changed.done(), /1 path not committed/);
+  assert.equal(await changed.release(), true);
+});
+
+test("the commit that a worktree was made from is saved when its worker begins; without one the lead is told so", async (t) => {
+  const cwd = repository();
+  const { dir, folder, start, tell, report, whereIs } = setup(t, cwd);
+  start("api");
+  tell("api", "end");
+  const saved = () => JSON.parse(fs.readFileSync(path.join(dir, "w-api.json"), "utf8"));
+  while (!saved().base) await new Promise((r) => setImmediate(r));
+  assert.equal(saved().state, "working", "a pure that is killed now leaves it behind");
+  await report();
+  write(whereIs("api"), "a.txt");
+  commit(whereIs("api"), "work");
+  const again = new Worktree(cwd, whereIs("api"), { folder });
+  assert.match(await again.done(), /made from a commit that is not known any more; it has 1 commit that your last commit lacks/);
+});
+
+test("a worker whose worktree is in the folder of another PURE_HOME does not begin in the project", async (t) => {
+  const cwd = repository();
+  const first = setup(t, cwd);
+  first.start("api");
+  first.tell("api", "end");
+  await first.report();
+  write(first.whereIs("api"), "new.txt");
+  await first.swarm.close();
+  fs.writeFileSync(path.join(first.dir, "w-api.jsonl"), `${JSON.stringify({ type: "user", content: "x" })}\n`);
+  const later = setup(t, cwd, { dir: first.dir, past: { started: ["api"], others: true } });
+  later.tell("api", "more");
+  assert.match(await later.report(), /its worktree could not be made: .* is not in the folder that this pure has for worktrees/);
+  assert.deepEqual(later.begun, []);
+  assert.ok(fs.existsSync(path.join(first.whereIs("api"), "new.txt")));
+});
+
+test("after a worktree that could not be made, send says that the worker had done nothing", async (t) => {
+  const cwd = tmp();
+  git(cwd, "init", "-q");
+  const { start, tell, report } = setup(t, cwd);
+  start("a");
+  await report();
+  assert.equal(tell("a", "again"), "Sent. a had not done anything yet: it knows only this message. Its final message will reach you as a notice.");
+  await report();
 });

@@ -147,13 +147,14 @@ parts that touch the same files. What the copy lacks has its price, so it is not
 |---|---|
 | Where | `~/.pure/worktrees/<repository>-<worker>-<id>`. No branch is made, and nothing is added to your directory |
 | What is in it | Your last commit. Not in it: changes you have not committed, and files git ignores, such as `node_modules` or `.env`. The worker installs what it needs |
-| What comes back | Nothing by itself. The worker's notice says where its worktree is, how many commits it has since, and how many paths are not committed. The lead merges them, with your approval as for any command |
+| What comes back | Nothing by itself. The worker's notice says where its worktree is, how many commits it has since, and how many paths are not committed or ignored by git. It also names commits that its HEAD was moved away from, and a new stash entry. The lead merges them, with your approval as for any command. When you are asked to approve an edit, the diff is against the file in the worktree |
 | For a worker that builds on it | It is told where the work is. It has it in its own directory only once the lead has merged it |
-| When it goes | When the swarm ends (pure exits, a new conversation, `/swarm off`), if your last commit has all of its commits and nothing in it is uncommitted. Files that git ignores go with it. Otherwise it stays, and pure names it. A worker that gets another task later has it made again, from the commit that is the last one then |
-| To remove one yourself | `git worktree remove --force --force <folder>`, in your repository. The second `--force` is for one that a killed pure left locked |
+| When it goes | When the swarm ends (pure exits, a new conversation, `/swarm off`), if your last commit has all of its commits, or the same changes to the letter, and nothing in it is uncommitted. Files that git ignores go with it. Otherwise it stays, and pure names it. So does one that you lock with `git worktree lock`. A worker that gets another task later has it made again, from the commit that is the last one then |
+| To remove one yourself | `git worktree remove --force --force <folder>`, in your repository. The second `--force` is for one that is locked: pure locks it while the worker is at work |
+| With another `PURE_HOME` | A worker from before does not go on: its worktree is in the other folder |
 
 The worker reads the project's `AGENTS.md`, skills, hooks and MCP servers in its worktree, as they were committed. It runs the hooks and
 servers that run for you. It does not start when `.pure/config.json`, or the script of a hook that runs, is not in the last commit as you
-have it: a hook that guards something would be missing. Hooks run in the worktree, and `PURE_PROJECT_DIR` names it. git runs no hooks of the
-repository while pure makes the worktree, and a repository whose own git settings have a filter program gets none; filters in your own
+have it, apart from line ends: a hook that guards something would be missing. Hooks run in the worktree, and `PURE_PROJECT_DIR` names it.
+git runs no hooks of the repository while pure makes the worktree, and a repository whose own git settings have a filter program gets none; filters in your own
 settings run, as those of Git LFS.
