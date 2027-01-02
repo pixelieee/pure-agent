@@ -511,6 +511,30 @@ describe("a message of the user's while a call waits", () => {
     assert.match(s.results()[0], /^Exit code: 0/);
   });
 
+  test("so does that of the last turn when the message came while the conversation was compacted before it", async (t) => {
+    const s = scene(
+      t,
+      () => undefined,
+      () => undefined, // the summary, in two requests
+      () => undefined,
+      () => [["shell", { command: "one" }]],
+    );
+    const before = s.agent.run("word ".repeat(30_000));
+    await s.pass(0);
+    await before;
+    Object.assign(s.agent.options, { maxTurns: 1, compaction: { contextWindow: 20_000, reserveTokens: 4_000, keepTokens: 1_000 } });
+    const run = s.agent.stream(`test it ${"word ".repeat(20_000)}`);
+    s.during[2] = () => run.send(say);
+    await s.pass(0);
+    assert.equal(s.agent.log.filter((e) => e.type === "compaction").length, 1);
+    const one = await s.started("one");
+    await s.pass(10_000);
+    assert.deepEqual(s.commands.list(), [], "it was not moved");
+    await one.end(0);
+    await s.pass(0);
+    assert.equal((await run.result).stopReason, "max_turns");
+  });
+
   test("how far the commands are, for an answer beside the run: those that calls wait for, too", async (t) => {
     const s = scene(t, () => [
       ["shell", { command: "serve", service: true }],

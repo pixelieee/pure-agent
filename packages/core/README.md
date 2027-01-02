@@ -263,7 +263,7 @@ an error result; any other exception is a bug.
 | `deferred` | None. Tools reached through `tool_search` and `tool_call` |
 | `compaction` | On, window unknown: `{ contextWindow?, reserveTokens?, keepTokens?, prompt? }`, or `false` |
 | `maxDepth`, `maxConcurrent`, `maxResultChars` | 1, 4, 32000: sub-agents can't start their own; 4 run at once; longer answers are cut to their end |
-| `maxTurns`, `maxTokens` | No limit of model turns per run, so set one for a run that nobody watches; 64000 output tokens per turn |
+| `maxTurns`, `maxTokens` | No limit of model turns per run, so set one for a run that nobody watches; 64000 output tokens per turn. A message that comes in the last turn is not read in this run. With `limitNotices` that turn has no tools, and what works in the background is stopped before it |
 | `log` | A log to resume from |
 | `replay` | A recorded log to replay, with recorded or re-executed tool results |
 | `showThinking`, `fallbacks`, `compat` | `true`, `true`, `false` |

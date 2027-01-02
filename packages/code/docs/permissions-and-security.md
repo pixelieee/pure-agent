@@ -185,7 +185,7 @@ runs in the background or goes on after the task; a command that you have allowe
   conversation (`/new`, `/resume`) or of pure.
 - One that is no service is stopped after an hour, or the shorter time that the model gives it. Once a client of `--rpc` has closed its input,
   each has two minutes left, and one that starts later has two minutes as well.
-- When a command goes to the background although the model did not ask for it, as its time is up, the later calls of the same turn that
+- When a command goes to the background although the model did not ask for it, as its time is up or you have written to the task, the later calls of the same turn that
   change files, run commands or write to a worker do not run: they were written for after it. The model is told so. You may have been asked about
   them before, and are asked again when the model makes such a call once more.
 - When pure is killed, or the computer loses power, nobody stops them: one may still be running. You and the model are told which, with the
