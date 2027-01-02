@@ -8,7 +8,7 @@ import {
   KEY_VARS,
   loadCredentials,
   readCredentials,
-  SAVED,
+  SAVED_KEY,
   sameVariable,
   saveCredentials,
   type SetupProvider,
@@ -103,8 +103,18 @@ function replaced(home: string, name: string, now: string, was: (string | undefi
     k !== name && isObject(p) && typeof p.keyEnv === "string" ? [p.keyEnv] : [],
   );
   const others = [...BUILTIN_VARS, ...used, ...inFile];
-  const gone = left.filter((key) => !others.some((other) => other.toUpperCase() === key.toUpperCase())).flatMap((key) => [key, urlOf(key)]);
-  return Object.keys(credentialsToChange(home)).filter((variable) => gone.some((key) => sameVariable(key, variable)));
+  const taken = (key: string) => others.some((other) => other.toUpperCase() === key.toUpperCase());
+  const saved = credentialsToChange(home);
+  // An address saved with its key stays. A key that an older pure saved under such a name is no address, and goes.
+  const pairedUrl = (key: string) =>
+    /_BASE_URL$/i.test(key) &&
+    Object.entries(saved).some(([k, v]) => sameVariable(k, key) && typeof v === "string" && /^\s*https?:\/\//i.test(v)) &&
+    hasEnvVar(saved, key.replace(/_BASE_URL$/i, "_API_KEY"));
+  const gone = left
+    .filter((key) => !pairedUrl(key) && !taken(key))
+    .flatMap((key) => [key, urlOf(key)])
+    .filter((key) => !taken(key)); // what stands beside a key may itself be another provider's
+  return Object.keys(saved).filter((variable) => gone.some((key) => sameVariable(key, variable)));
 }
 
 /** The names for the variable of a provider's key, in the order they are tried: `numbered` from 2 up. */
@@ -188,9 +198,9 @@ export function configureProvider(r: ProviderSetup, { home, shell, env, provider
     const savedCredentials = r.key ? readSavedCredentials(home, r.save) : {};
     const pairedUrl = current?.endsWith("_API_KEY") ? current.replace(/_API_KEY$/, "_BASE_URL") : undefined;
     const paired = pairedUrl ? [savedCredentials, env, shell].some((source) => hasEnvVar(source, pairedUrl)) : false;
-    // Nor can a typed key stay in a variable that the credentials file can't set (RELAY_KEY), or that the shell sets
-    // or pairs with a *_BASE_URL: the next start would use the shell's or pair the new key with another endpoint.
-    const move = !was?.keyEnv || shared || !SAVED.test(was.keyEnv) || hasEnvVar(shell, was.keyEnv) || paired;
+    // Nor can a typed key stay in a variable that the credentials file can't load as a key (RELAY_KEY or RELAY_BASE_URL),
+    // or that the shell sets or pairs with a *_BASE_URL: the next start would ignore it, use the shell's, or pair it wrong.
+    const move = !was?.keyEnv || shared || !SAVED_KEY.test(was.keyEnv) || hasEnvVar(shell, was.keyEnv) || paired;
     let keyEnv = was?.keyEnv;
     if (r.key && move) {
       const avoid = [
