@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { useEnvProxy, type JSONSchema } from "@pure-agent/ai";
-import { agentsMd, checkSchema, defaultSystemPrompt, LocalExecutor, type CanUseTool, type LogEvent, type Tool } from "@pure-agent/core";
+import { agentsMd, checkSchema, defaultSystemPrompt, LocalExecutor, type CanUseTool, type Hook, type LogEvent, type Tool } from "@pure-agent/core";
 import {
   allowsProtected,
   HELP,
@@ -53,6 +53,7 @@ import { NoProvider } from "./session/no-provider.js";
 import { Approvals, isBash } from "./modes/approvals.js";
 import { reportFailures } from "./modes/mcp-failures.js";
 import { anthropicReady, readStdin, STDIN_CAP, type ModeContext } from "./modes/context.js";
+import { InteractionGate } from "./modes/interaction-gate.js";
 import { planCommands } from "./modes/plan-commands.js";
 import { printPortrait } from "./modes/interactive/banner.js";
 import { runInteractive } from "./modes/interactive/index.js";
@@ -61,11 +62,10 @@ import { runJson } from "./modes/json.js";
 import { runPrint } from "./modes/print.js";
 import { PrettyRenderer } from "./modes/render.js";
 import { runRpc } from "./modes/rpc.js";
-import { AgentSession } from "./session/agent-session.js";
+import { AgentSession, type SessionSwarm } from "./session/agent-session.js";
 import { cutNotice, readLog } from "./session/saved-log.js";
 import { SessionStore } from "./session/store.js";
 import { Swarm } from "./session/swarm.js";
-import type { MakeSwarm } from "./session/swarm-mode.js";
 import { swarmTools } from "./session/swarm-tools.js";
 import { packageVersion } from "./version.js";
 
@@ -236,34 +236,14 @@ async function stdinOrFail(): Promise<string | null> {
   return text;
 }
 
-/** The tool result of a write/exec call nobody is there to approve. */
-const HEADLESS_DENIAL =
-  "Nobody can approve this in a non-interactive run, so it was denied. Don't retry it; continue without it, or say what is needed (run again with --allow).";
-
-/** What the modes share (see modes/context.ts); made once the session exists. */
-let context: ModeContext | undefined;
-// A hook's "ask" always goes to the person (or is denied without one), whatever --allow says.
-const canUseTool: CanUseTool = (call, tool, signal, opts) => {
-  // Its server was replaced while a hook looked at the call: an answer, and an "always", would be about the one there now.
-  if (!hub.serves(tool)) return { deny: "The server of this tool was closed or changed. The user did not decide about the call." };
-  return !opts?.ask && allowed.has(tool.permission) ? true : context!.approve(call, tool, signal, { ...opts, asksInPlan: hub.asksInPlan(tool) });
-};
-
-/** Ctrl+C: interrupt the running task, or quit. */
-function onInterrupt() {
-  if (context?.current) context.current.send({ type: "interrupt" });
-  else {
-    context?.lines.menu?.hide();
-    process.exit(130);
-  }
-}
-process.on("SIGINT", onInterrupt);
+/** Safe headless interaction defaults until a mode binds its own approve/askUser/swarmNote handlers. */
+const gate = new InteractionGate();
+/** Ctrl+C: interrupt the running task, or quit. Until the modes can run one, both only quit. */
+let onInterrupt: () => void = () => process.exit(130);
 /** SIGTERM: stop the task, save the session, exit 143 (the modes exit once the task has stopped). */
-process.on("SIGTERM", () => {
-  if (context) context.terminated = true;
-  if (context?.current) context.current.send({ type: "interrupt" });
-  else process.exit(143);
-});
+let onTerminate: () => void = () => process.exit(143);
+process.on("SIGINT", () => onInterrupt());
+process.on("SIGTERM", () => onTerminate());
 
 // ---------- agent ----------
 
@@ -272,16 +252,20 @@ process.on("SIGTERM", () => {
 const projectDir = path.resolve(opt.cwd ?? ".");
 const noHooks = opt["no-hooks"] === true || !!process.env.PURE_HOOK_DEPTH;
 const hookDefs = noHooks ? [] : loadHooks(pureHome(), projectDir, warn);
+/** The session, for the hooks and the sub-agents, which are made before it. They ask only once a mode runs. */
+let theSession = (): AgentSession => {
+  throw new Error("the session is still initializing");
+};
 const hooks = hookSet(hookDefs, {
   home: pureHome(),
   projectDir,
   approvals: new HookApprovals(path.join(pureHome(), "hook-approvals.json")),
   none: noHooks,
   trust: opt["trust-hooks"] || leadTrusts?.hooks,
-  fields: () => ({
-    session_id: session?.id ?? "",
-    transcript_path: opt.session ? path.resolve(opt.session) : session?.id ? store.file(session.id) : "",
-  }),
+  fields: () => {
+    const { id } = theSession();
+    return { session_id: id ?? "", transcript_path: opt.session ? path.resolve(opt.session) : id ? store.file(id) : "" };
+  },
 });
 const pendingHooks = hookDefs.filter((d) => hooks.status(d) === "pending").length;
 if (pendingHooks)
@@ -315,6 +299,7 @@ if (!memory.off) for (const f of memory.read()) if (f.problem) warn(`${f.path} $
 const withFiles = periphery && !opt.worker;
 let agentFiles = withFiles;
 let agentSettings = config.agents;
+let anthropicCredentials = credentials;
 const agents = new AgentSet(
   () => {
     const problems: string[] = [];
@@ -323,7 +308,8 @@ const agents = new AgentSet(
     const { agents, diagnostics } = withSettings([...BUILTIN_AGENTS, ...files.agents], agentSettings);
     return { agents, diagnostics: [...problems, ...files.diagnostics, ...diagnostics] };
   },
-  (def) => agentModel(def, session, { anthropic: () => anthropicReady(context ?? { credentials, env }), compaction: config.compaction }),
+  (def) =>
+    agentModel(def, theSession(), { anthropic: () => anthropicReady({ credentials: anthropicCredentials, env }), compaction: config.compaction }),
 );
 // Without the agent tool nothing here needs the files; a client that asks for the agents gets them all the same.
 agentFiles = true;
@@ -363,9 +349,15 @@ const mcpWait = check(() => parseMcpWait(process.env));
 
 const rules = agentsMd({ home: pureHome() });
 
-let session: AgentSession;
+// A hook's "ask" always goes to the person (or is denied without one), whatever --allow says.
+const canUseTool: CanUseTool = (call, tool, signal, opts) => {
+  // Its server was replaced while a hook looked at the call: an answer, and an "always", would be about the one there now.
+  if (!hub.serves(tool)) return { deny: "The server of this tool was closed or changed. The user did not decide about the call." };
+  return !opts?.ask && allowed.has(tool.permission) ? true : gate.approve(call, tool, signal, { ...opts, asksInPlan: hub.asksInPlan(tool) });
+};
+
 /** The swarm for /swarm and --swarm. Its workers are this same program (session/worker.ts), on the session's model unless their role has its own. */
-const makeSwarm: MakeSwarm = (dir, past) => {
+const makeSwarm: SessionSwarm = (dir, past, session) => {
   const swarm = new Swarm({
     dir,
     past,
@@ -394,9 +386,9 @@ const makeSwarm: MakeSwarm = (dir, past) => {
     gate: (call, tool, signal, o) => {
       // The worker's own hook asks for a protected path; the lead's --allow protected and yolo mode cover it here.
       const ask = o.ask && protectedDenial(o.ask) && (bypass.on || allowsProtected(opt.allow)) ? undefined : o.ask;
-      return !ask && allowed.has(tool.permission) ? true : context!.approve(call, tool, signal, { ask, from: o.from });
+      return !ask && allowed.has(tool.permission) ? true : gate.approve(call, tool, signal, { ask, from: o.from });
     },
-    note: (text) => context!.swarmNote(text),
+    note: gate.swarmNote,
   });
   return { swarm, tools: swarmTools(swarm, () => rolesOf(agents.offered)) };
 };
@@ -406,109 +398,115 @@ const guard = check(() => startGuard(config));
 const protect = allowsProtected(opt.allow) ? [] : [protectedPathsHook({ extra: config.protectedPaths, home: pureHome(), off: () => bypass.on })];
 /** What the model says as it works is for a user who reads along: not a script, nor the lead of a swarm's worker. */
 const narrate = { on: config.narrate ?? !!opt.checklist, reaches: periphery && !headless && !opt.worker };
-/** A client that shows the list of steps is to have one, from an agent that has the tool for it. */
-const reminder = periphery
-  ? [...(narrate.reaches ? [speechReminder] : []), ...(opt.checklist ? [checklistReminder] : [])].flatMap((of) =>
-      of(
-        () => session.agent.log,
-        () => narrate.on,
-      ),
-    )
-  : [];
 /** What the sub-agents read, for the remember tool. */
 const followed = followSubAgents(projectDir);
 /** The configured hooks that the agent has, to tell when they have changed, and their definitions. */
 let given = hooks.hooks;
 let givenDefs = [...hooks.defs];
-const agentHooks = () => {
+const agentHooks = (reminder: readonly Hook[]) => {
   given = hooks.hooks;
   givenDefs = [...hooks.defs];
   return [...guard, ...reminder, ...given, ...followed.hooks, ...protect];
 };
-try {
-  const executor =
-    passEnv.length || config.shell
-      ? new LocalExecutor(opt.cwd ?? process.cwd(), {
-          ...(passEnv.length ? { passSecrets: passEnv } : {}),
-          ...(config.shell ? { shell: config.shell } : {}),
-        })
-      : undefined;
-  session = new AgentSession({
-    agent: {
-      system,
-      ...(appendSystem ? { appendSystem } : {}),
-      tools: periphery
-        ? [
-            ...tools,
-            // A swarm's workers do their part themselves.
-            ...(opt.worker
-              ? []
-              : [
-                  agentTool(
-                    agents,
-                    () => session.agent,
-                    () => system ?? defaultSystemPrompt(session.agent.executor),
-                  ),
-                ]),
-            ...(canAsk ? [askUserTool] : []),
-            ...(opt.checklist ? [checklistTool] : []),
-            ...(canAsk && !memory.off
-              ? [
-                  rememberTool(memory, () => ({ id: session.id, agent: session.agent }), {
-                    root: projectDir,
-                    saves: () => config.memory !== "ask" && context?.approvals.mode !== "plan",
-                    followed,
-                    // A client of --rpc sees the call, and asks for `memory`.
-                    told: (is, instead) => mode !== "rpc" && session.notify("id" in is ? suggested(is, instead) : kept(is)),
-                  }),
-                ]
-              : []),
-          ]
-        : tools,
-      cwd: opt.cwd,
-      ...(executor ? { executor } : {}),
-      ...(maxTurns ? { maxTurns } : {}),
-      ...(timeout ? { timeout } : {}),
-      ...(oneShot || opt.worker ? { limitNotices: true } : {}),
-      ...(outputSchema ? { output: { schema: outputSchema } } : {}),
-      canUseTool,
-      askUser: (questions, signal) => context!.askUser(questions, signal),
-      showThinking: !opt["no-thinking"],
-      hooks: agentHooks(),
-      ...(opt["no-context-files"] ? {} : { instructions: memory.off ? rules : withMemory(rules, memory.read) }),
-      ...(enabledSkills(skills).length ? { skills: enabledSkills(skills) } : {}),
-      ...(mcpDefs.defs.length && periphery ? { deferred: hub } : {}),
-      ...(config.compaction ? { compaction: config.compaction } : {}),
-    },
-    provider: providerName,
-    api: provider,
-    providerWhy,
-    model,
-    effort,
-    compat,
-    env,
-    store,
-    modelCache: path.join(pureHome(), "models.json"),
-    providers: config.providers,
-    notes: config.notes,
-    file: opt.session,
-    ...(opt.worker ? { worker: true } : { swarm: makeSwarm }),
-    // --no-session with -c or --resume: continue that conversation without saving over it.
-    resume: log && { log, ...(opt["no-session"] ? {} : resumed), draw: !!resumed },
-    // MCP servers with exposure "direct": their tools are declared to the model if connected by the first task.
-    ...(mcpDefs.defs.length && periphery ? { direct: () => hub.directTools() } : {}),
-    renew: () => {
-      // The first server came after the start: from the next task on the agent has the tools that reach it.
-      const deferred = mcpDefs.defs.length && periphery && !session.agent.tools.some((t) => t.name === "tool_call");
-      const other = given !== hooks.hooks; // the user's hooks were changed
-      return deferred || other ? { ...(deferred ? { deferred: hub } : {}), ...(other ? { hooks: agentHooks() } : {}) } : undefined;
-    },
-  });
-} catch (err) {
-  fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));
-}
+const session = (() => {
+  let reminder: Hook[] = [];
+  try {
+    const executor =
+      passEnv.length || config.shell
+        ? new LocalExecutor(opt.cwd ?? process.cwd(), {
+            ...(passEnv.length ? { passSecrets: passEnv } : {}),
+            ...(config.shell ? { shell: config.shell } : {}),
+          })
+        : undefined;
+    return new AgentSession({
+      agent: (s) => {
+        // A client that shows the list of steps is to have one, from an agent that has the tool for it.
+        reminder = periphery
+          ? [...(narrate.reaches ? [speechReminder] : []), ...(opt.checklist ? [checklistReminder] : [])].flatMap((of) =>
+              of(
+                () => s.agent().log,
+                () => narrate.on,
+              ),
+            )
+          : [];
+        return {
+          system,
+          ...(appendSystem ? { appendSystem } : {}),
+          tools: periphery
+            ? [
+                ...tools,
+                // A swarm's workers do their part themselves.
+                ...(opt.worker
+                  ? []
+                  : [
+                      agentTool(
+                        agents,
+                        () => s.agent(),
+                        () => system ?? defaultSystemPrompt(s.agent().executor),
+                      ),
+                    ]),
+                ...(canAsk ? [askUserTool] : []),
+                ...(opt.checklist ? [checklistTool] : []),
+                ...(canAsk && !memory.off
+                  ? [
+                      rememberTool(memory, () => ({ id: s.id(), agent: s.agent() }), {
+                        root: projectDir,
+                        saves: () => config.memory !== "ask" && gate.permissionMode() !== "plan",
+                        followed,
+                        // A client of --rpc sees the call, and asks for `memory`.
+                        told: (is, instead) => mode !== "rpc" && s.notify("id" in is ? suggested(is, instead) : kept(is)),
+                      }),
+                    ]
+                  : []),
+              ]
+            : tools,
+          cwd: opt.cwd,
+          ...(executor ? { executor } : {}),
+          ...(maxTurns ? { maxTurns } : {}),
+          ...(timeout ? { timeout } : {}),
+          ...(oneShot || opt.worker ? { limitNotices: true } : {}),
+          ...(outputSchema ? { output: { schema: outputSchema } } : {}),
+          canUseTool,
+          askUser: gate.askUser,
+          showThinking: !opt["no-thinking"],
+          hooks: agentHooks(reminder),
+          ...(opt["no-context-files"] ? {} : { instructions: memory.off ? rules : withMemory(rules, memory.read) }),
+          ...(enabledSkills(skills).length ? { skills: enabledSkills(skills) } : {}),
+          ...(mcpDefs.defs.length && periphery ? { deferred: hub } : {}),
+          ...(config.compaction ? { compaction: config.compaction } : {}),
+        };
+      },
+      provider: providerName,
+      api: provider,
+      providerWhy,
+      model,
+      effort,
+      compat,
+      env,
+      store,
+      modelCache: path.join(pureHome(), "models.json"),
+      providers: config.providers,
+      notes: config.notes,
+      file: opt.session,
+      ...(opt.worker ? { worker: true } : { swarm: makeSwarm }),
+      // --no-session with -c or --resume: continue that conversation without saving over it.
+      resume: log && { log, ...(opt["no-session"] ? {} : resumed), draw: !!resumed },
+      // MCP servers with exposure "direct": their tools are declared to the model if connected by the first task.
+      ...(mcpDefs.defs.length && periphery ? { direct: () => hub.directTools() } : {}),
+      renew: (s) => {
+        // The first server came after the start: from the next task on the agent has the tools that reach it.
+        const deferred = mcpDefs.defs.length && periphery && !s.agent.tools.some((t) => t.name === "tool_call");
+        const other = given !== hooks.hooks; // the user's hooks were changed
+        return deferred || other ? { ...(deferred ? { deferred: hub } : {}), ...(other ? { hooks: agentHooks(reminder) } : {}) } : undefined;
+      },
+    });
+  } catch (err) {
+    fail(err instanceof Error && "code" in err && err.code === "ENOENT" ? `no such directory: ${opt.cwd}` : String(err));
+  }
+})();
+theSession = () => session;
 const bash = isBash(session.agent.executor.shell, config.shell);
-const ctx: ModeContext = (context = {
+const ctx: ModeContext = {
   shell,
   mode,
   opt,
@@ -519,7 +517,7 @@ const ctx: ModeContext = (context = {
   bypass,
   narrate,
   approvals: new Approvals(
-    (answer) => context?.current?.send(answer),
+    (answer) => ctx.current?.send(answer),
     bash,
     "ask",
     undefined,
@@ -527,28 +525,31 @@ const ctx: ModeContext = (context = {
     planCommands({ cwd: session.agent.executor.cwd, bash, hooks: () => [...hooks.defs, ...givenDefs], env: process.env }),
   ),
   compat,
-  credentials,
+  get credentials() {
+    return anthropicCredentials;
+  },
+  set credentials(next) {
+    anthropicCredentials = next;
+  },
   typed: new Set(),
   current: null,
   interactive: false,
-  // Write/exec calls --allow doesn't cover: asked on the line prompt in a terminal (below), denied without one.
-  // RPC and the TUI set their own.
-  approve: (_call, _tool, _signal, opts) => ({ deny: (opts?.ask && protectedDenial(opts.ask)) || HEADLESS_DENIAL }),
-  askUser: () => ({ dismissed: true, reason: "Nobody can answer questions in this run." }),
-  swarmNote: () => {}, // the plain output shows a worker's end already
+  approve: gate.approve,
+  askUser: gate.askUser,
+  swarmNote: gate.swarmNote, // nothing, unless a mode sets it: the plain output shows a worker's end already
   renderer: new PrettyRenderer("agent"),
-  lines: new LineInput(onInterrupt),
+  lines: new LineInput(() => onInterrupt()),
   hooks,
   skills: { ...skills, reload: findSkills },
   memory,
   agents,
   mcp: { set: mcpDefs, hub, load: readMcp, since: Date.now() },
   forgetTools: (prefix) => ctx.approvals.forgetTools(prefix),
-});
-if (interactiveTTY) {
-  ctx.approve = askOnLine(ctx);
-  ctx.askUser = askQuestionsOnLine(ctx);
-}
+};
+gate.attach(ctx);
+if (interactiveTTY) gate.bind({ approve: askOnLine(ctx), askUser: askQuestionsOnLine(ctx) });
+onInterrupt = () => (ctx.current ? ctx.current.send({ type: "interrupt" }) : (ctx.lines.menu?.hide(), process.exit(130)));
+onTerminate = () => ((ctx.terminated = true), ctx.current ? ctx.current.send({ type: "interrupt" }) : process.exit(143));
 
 // A client of --rpc sees the state of each server.
 if (mode !== "rpc") reportFailures(hub, mcpStarted, (text) => session.notify(text));
