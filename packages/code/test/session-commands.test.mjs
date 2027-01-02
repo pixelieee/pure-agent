@@ -172,6 +172,12 @@ describe("--rpc", () => {
     await unsaved.close();
     assert.deepEqual(fs.readdirSync(kept), []);
 
+    const named = await client(["-C", cwd, "--session", path.join(cwd, "mine.jsonl"), ...allow], { PURE_HOME: tmp() });
+    await named.run("serve it");
+    const [{ file: output }] = (await named.ask({ type: "background_commands" })).commands;
+    await named.close();
+    assert.match(fs.readFileSync(output, "utf8"), /^up/, "what it printed stays with a conversation that is kept in a file");
+
     const c = await client(["-C", cwd, "--save", ...allow], env);
     await c.run("serve it");
     const { session } = await c.ask({ type: "state" });

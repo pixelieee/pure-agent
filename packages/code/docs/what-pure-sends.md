@@ -277,6 +277,7 @@ A tool's result is what the tool returned. pure writes the result itself when a 
 | The approval check threw | `Approval check failed.` |
 | You interrupted | `Cancelled: the user interrupted.` |
 | The tool threw an unexpected error | `Tool failed: <message>` |
+| The `shell` command before it in the same turn went on in the background, and the call may change something | `Not run: the command before it had not ended, and goes on in the background as <id>.` |
 | The last turn of a limited run made a call anyway | `Not run: <the turn limit \| the time limit> was reached.` |
 | `structured_output` called together with other tools | `Call structured_output on its own, in a turn of its own, once the other tools are done.` |
 | A sub-agent tried to start another | `Nesting limit reached (depth <d> of <max>): a sub-agent can't start another. Do this task with your own tools.` |

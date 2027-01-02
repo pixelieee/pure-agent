@@ -717,10 +717,11 @@ describe("cli interactive", () => {
     assert.deepEqual(t.tasks, ["first", "now this"]);
   });
 
-  test("enter twice while a shell command runs: the message is answered, and the command goes on", async () => {
+  test("enter twice while a shell command runs: the message is answered, and the command goes on", async (t0) => {
     const exec = (_command, { signal }) =>
       new Promise((end) => signal.addEventListener("abort", () => end({ stdout: "", stderr: "", exitCode: null, killed: "interrupted" })));
     const commands = new BackgroundCommands();
+    t0.after(() => commands.close());
     const client = fakeClient((n) =>
       n === 1 ? { content: [toolUse("a", "shell", { command: "npm test" })], stop_reason: "tool_use" } : { content: [text("the title is changed")] },
     );
@@ -749,7 +750,6 @@ describe("cli interactive", () => {
       ],
     );
     assert.equal(commands.list()[0].endedAt, undefined);
-    await commands.close();
   });
 
   test("ctrl+b moves the command that the task waits for; at other times it moves the cursor", async () => {
