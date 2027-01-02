@@ -134,6 +134,37 @@ first model turn; tools added or removed later reach the model as a notice befor
 prefix never changes. A `tool_call` is validated against the named tool's schema, and hooks, approval and the
 log see that tool and its arguments, as if it were declared. Connecting to servers is the app's job.
 
+### Background commands
+
+By default `shell` waits for its command and kills it when its time is up. `BackgroundCommands` lets commands go on beside the
+agent's turns:
+
+```ts
+const commands = new BackgroundCommands({ dir: () => outputFolder });
+const agent = new Agent({ tools: [read, write, edit, ...commands.tools], background: commands });
+```
+
+- `commands.tools` has a `shell` that takes `background` and `service`, `shell_output` (the state, and what is new in the output;
+  it waits up to 60 seconds for the end first) and `shell_stop`.
+- A command that has not ended after `timeout_seconds` (120) goes on in the background instead of being killed.
+- When one ends, the model gets a notice: how it ended, how long it took, and the last 20 lines it printed. A run whose model has
+  ended its turn waits for that. No notice comes for an end that `shell_output` or `shell_stop` has already shown.
+- A `service` does not end by itself: no run waits for it, and it goes on after the run. An interrupt, `stopCommand(id)` and
+  `close()` stop it.
+- At most 8 can be started at once. One that is no service is stopped after an hour, or after its `timeout_seconds`.
+- All of the output, up to 50 million characters for each command, is in a file in `dir`. Without `dir` there are no files.
+- `list()` and `onChange` are for showing them, and `moveAll()` sends the commands that calls are waiting for to the background.
+- After a compaction the model is told again what is running.
+- A sub-agent's commands run to their end, or are killed when their time is up, and it can't look at the others. A fork does not
+  get the parent's `background`. Give both `foregroundTools(tools)`, which has the plain `shell` in place of these three. A tool that you wrapped is not
+  replaced: wrap what it returns.
+- A `PostToolUse` hook sees the result of the call, not what a command prints after it went to the background. The end runs no hook.
+- An executor has to end the command itself, and what it started, when `signal` aborts. One that does not call `onOutput` shows the
+  output only at the end.
+- Call `close()` when the conversation is over: until then a service keeps the process running. Whatever still runs when the process exits is killed. For a conversation that goes on
+  from a saved log, `cutOff(log)` is a notice that names the commands whose end nobody knows.
+- `joinBackgrounds(commands, other)` makes one `background` of several.
+
 ### Compaction
 
 When a request does not fit the model's context window, the provider throws `ContextOverflowError` and the agent
@@ -220,7 +251,7 @@ an error result; any other exception is a bug.
 | `executor` / `cwd` | A `LocalExecutor` at `cwd` (default `process.cwd()`) |
 | `canUseTool` | Allow every call; `"ask"` or a function to gate `write` and `exec` calls |
 | `hooks`, `stopHookCap` | None; 8 |
-| `background` | None. Work beside the agent's turns (`Background`: `take()`, `wait(signal)`, `stop()`): its reports reach the model as notices, the run waits for them when the model ends its turn, and stops the work when it ends for another reason |
+| `background` | None. Work beside the agent's turns (`Background`: `take()`, `wait(signal)`, `stop()`): its reports reach the model as notices, the run waits for them when the model ends its turn, and stops the work when it ends for another reason. `remind()`, which may be left out, says after a compaction what is going on. `BackgroundCommands` is one |
 | `instructions` | None. `agentsMd(opts?)` reads `AGENTS.md` files |
 | `skills`, `skillBudgetTokens` | None; 2,000 |
 | `deferred` | None. Tools reached through `tool_search` and `tool_call` |
@@ -260,6 +291,7 @@ The event format is documented for users in [JSON and RPC](../code/docs/json-and
 |---|---|
 | `read`, `write`, `edit`, `shell`, `ls`, `glob`, `grep` | The built-in tools |
 | `coreTools`, `allTools`, `readOnlyTools`, `toolsByName` | Sets of them |
+| `BackgroundCommands` | [Shell tools whose commands may go on](#background-commands) beside the agent's turns; `CommandInfo` describes one command |
 | `Tool`, `ToolContext`, `ToolError`, `Permission` | Writing your own: `read` tools run without approval and, next to each other, in parallel; `write` and `exec` pass the gates and run one at a time, as do `read` tools with `mayChange` |
 | `ToolOutput` | What `run` returns: text, or text and image blocks. Anthropic gets the blocks as they are; OpenAI-style APIs get the text (an `[image]` line per image) with the images in a user message after it |
 | `validate(schema, value)` | The JSON Schema subset tool inputs are checked against |

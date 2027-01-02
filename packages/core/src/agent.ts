@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { AnthropicProvider, DEFAULT_MODEL, type JSONSchema, type ModelEvent, type ModelRequest, type Provider } from "@pure-agent/ai";
 import { outputCap, type CompactionRecord, type ContextUsage } from "./compaction.js";
 import { asideMessages } from "./aside.js";
-import { stopBackground } from "./background.js";
+import { stopBackground, takeReports } from "./background.js";
 import { killsDone } from "./process-tree.js";
 import { CallIds, nextCallTurn, UsedCallIds } from "./call-ids.js";
 import { Channel } from "./channel.js";
@@ -180,8 +180,8 @@ export class Agent {
   /** Before each model turn: log what the model has to be told: deferred tools, background reports, notices. */
   private logNews(rt: Runtime): void {
     this.loadCatalog(rt);
-    const report = rt.background()?.take();
-    if (report) {
+    const background = rt.background();
+    for (const report of background ? takeReports(background) : []) {
       this.notices.push(checkNotice(report));
       rt.childRuns.push(...(report.children ?? []));
     }
@@ -540,6 +540,11 @@ export class Agent {
       record: (e) => this.record(e, rt),
       fire: (input, id) => this.fire(input, rt, { id }),
       openEpoch: () => this.openEpoch(rt),
+      remind: () => {
+        // Asked of the option: a compact() between runs has no background work of its own, and a server may be running.
+        const going = rt.nested || this.replay ? undefined : this.options.background?.remind?.();
+        if (going) this.record({ type: "notice", ...checkNotice(going) }, rt);
+      },
     };
   }
 

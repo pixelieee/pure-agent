@@ -56,6 +56,7 @@ Each package has `src/`, `test/`, `README.md` and `CHANGELOG.md`. Pure Code also
 | `Executor` | core `types.ts`, `local.ts` | Port and adapter | Tools touch files and processes only through this interface, so the same agent runs on the local machine or in a Docker container (bench). The local one runs a command in `run-command.ts` and ends it, with what it started, in `process-tree.ts`. |
 | `findProgram`, `resolveProgram` | core `programs.ts` | Shared lookup | Every program that is started by name (shells, hooks, MCP servers, git, docker) is looked up here, on PATH only. `tui` is handed the path. |
 | `Tool` | core `tools/` | Command object | A name, a JSON schema, a permission level and `run(input, ctx)`. Tools are data, so a front end can list, filter or wrap them. |
+| `BackgroundCommands` | core `shell/` | Facade + Observer | Commands that go on beside the agent's turns. `command.ts` is one command and its output, `background-commands.ts` holds those of a conversation and is the agent's `Background`, `tools.ts` is the model's side, and `words.ts` is every text that the model gets about them. |
 | Permission gates | core `gates.ts` | Chain of responsibility | Every `canUseTool` gate from the agent and the agents above it (a sub-agent run as a tool) is asked in turn, outermost first; one deny stops the call. |
 | `AgentSession` | code `session/agent-session.ts` | Facade | Owns the agent, provider, model, effort and session file (`stream`, `save`, `switchModel`, `setEffort`, `resume`, `replay`, `models`). Every mode drives it the same way, so switching models or resuming works identically in the TUI, print, JSON and RPC modes. The permission mode belongs to the front end (the TUI, or `--rpc`'s client); `modes/permission-mode.ts` says what each does, and `modes/approvals.ts` keeps it with the "always" rules and the waiting calls. |
 | Slash commands | code `commands/` | Command + Registry | Each command is an object `{ name, args?, summary, whileBusy?, open?(ui, arg), run(ctx, arg) }` in one registry, shared by every mode. `run` prints through a `CommandOutput`. `open` lets the TUI take a command over with a picker. Adding a command is adding a file and a line in `commands/index.ts`. |
@@ -115,6 +116,7 @@ packages/code/src/
 │                     completion, parsing a line), types.ts, shared.ts, format.ts
 └─ modes/
    ├─ context.ts      ModeContext: what the modes share, including the approval each mode sets
+   ├─ interaction-gate.ts  the approvals and questions of a mode, for the session made before it; until then, refusals
    ├─ extensions.ts   the skills, hooks and MCP servers, for the slash commands and --rpc
    ├─ task.ts         one task with a mode's output; errors.ts: describeError; render.ts: plain output;
    │                  swarm-table.ts: what each worker used
@@ -122,7 +124,8 @@ packages/code/src/
    ├─ permission-mode.ts  what each permission mode runs, asks or refuses (TUI and --rpc)
    ├─ approvals.ts    the gate of both: the mode, the "always" rules and the calls that wait for an answer
    ├─ interactive/    index.ts (start screen, TUI host, plain line prompt), app.ts (the TUI: state, keys,
-   │                  run lifecycle, drawing), keymap.ts, waiting-messages.ts (typed while a task runs, and not taken
+   │                  run lifecycle, drawing), view-settings.ts (/view: colours, background, thinking, tool output),
+   │                  keymap.ts, waiting-messages.ts (typed while a task runs, and not taken
    │                  yet), setup.ts (first run), provider-form.ts
    │                  (/provider), btw-panel.ts, banner.ts (start card),
    │                  lines.ts and menu.ts (the readline prompt and its slash menu)

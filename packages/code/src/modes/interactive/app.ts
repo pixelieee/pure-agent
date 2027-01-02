@@ -13,12 +13,8 @@ import {
   QuestionPrompt,
   type QuestionAnswer,
   Completer,
-  createTheme,
-  detectColorLevel,
-  detectGlyphs,
   detectSyncOutput,
   Editor,
-  glyphs,
   History,
   markdown,
   repoFiles,
@@ -29,12 +25,6 @@ import {
   loadHistory,
   ModelPicker,
   MODES,
-  OptionsPicker,
-  SCHEMES,
-  DEFAULT_SCHEME,
-  findScheme,
-  THINKING_VIEWS,
-  pickTheme,
   Screen,
   sessionPicker,
   phaseLine,
@@ -67,13 +57,14 @@ import { findCommand, type CommandOutput, type CommandUI } from "../../commands/
 import { commandHelp, parseLine } from "../../commands/parse.js";
 import type { ProviderSetup } from "../../config/configure-provider.js";
 import { envHelp } from "../../config/credentials.js";
-import { type EnterWhileRunning, thinkingView } from "../../config/settings.js";
+import type { EnterWhileRunning } from "../../config/settings.js";
 import { Approvals } from "../approvals.js";
 import { BtwPanel, type SideAnswer } from "./btw-panel.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
 import { type FormHost, ProviderForm, type ProviderChoice } from "./provider-form.js";
 import { Setup, type SetupResult } from "./setup.js";
 import { menuEntries, type MenuSkill } from "./slash-menu.js";
+import { parseViewArg, VIEW_USAGE, type ViewSettings, ViewState } from "./view-settings.js";
 import { WaitingMessages } from "./waiting-messages.js";
 
 export interface Host {
@@ -177,48 +168,6 @@ const MODE_HINT: Partial<Record<Mode, string>> = {
   yolo: "everything runs unasked, protected paths too · shift+tab to cycle",
 };
 
-/** The scheme to start with: PURE_SCHEME, then the saved one, else the default. */
-export const startScheme = (fromEnv?: string, saved?: string): string => findScheme(fromEnv)?.name ?? findScheme(saved)?.name ?? DEFAULT_SCHEME;
-
-/** What /view sets. */
-export interface ViewSettings {
-  scheme: string;
-  theme: "dark" | "light";
-  thinking: ThinkingView;
-  toolOutput: "brief" | "full";
-}
-const VIEW_ROWS = {
-  scheme: {
-    label: "Colours",
-    values: SCHEMES.map((x) => x.name),
-    labels: Object.fromEntries(SCHEMES.map((x) => [x.name, x.label])),
-    notes: { pure: "white and gold", classic: "the palette before schemes" } as Record<string, string>,
-  },
-  theme: { label: "Background", values: ["dark", "light"], notes: { dark: "a dark terminal", light: "a light terminal" } },
-  thinking: {
-    label: "Thinking",
-    values: [...THINKING_VIEWS],
-    notes: { full: "streams in full and stays", brief: "latest lines, then one line", hide: "hidden; ctrl+o shows it" },
-  },
-  toolOutput: {
-    label: "Tool output",
-    values: ["full", "brief"],
-    notes: { full: "all of it", brief: "first lines; ctrl+o shows all, and folds back" },
-  },
-};
-/** /view arguments: a setting's name (or a short one) and a value. */
-const VIEW_NAMES: Record<string, keyof ViewSettings> = {
-  thinking: "thinking",
-  tools: "toolOutput",
-  tool: "toolOutput",
-  output: "toolOutput",
-  theme: "theme",
-  background: "theme",
-  colours: "scheme",
-  colors: "scheme",
-  scheme: "scheme",
-};
-
 export class Interactive {
   private readonly approvals: Approvals;
   /** The modes Shift+Tab goes through: yolo only when pure was started with --yolo. */
@@ -232,12 +181,8 @@ export class Interactive {
   }
   private readonly term: Terminal;
   private readonly screen: Screen;
+  private readonly views: ViewState;
   private readonly look: Look;
-  private readonly colorLevel: ReturnType<typeof detectColorLevel>;
-  private themeName: ReturnType<typeof pickTheme>;
-  private schemeName: string;
-  private savedScheme: string;
-  private savedTheme: ViewSettings["theme"];
   private readonly transcript: Transcript;
   private readonly editor: Editor;
   private run: { run: Run; start: number } | null = null;
@@ -281,14 +226,8 @@ export class Interactive {
     this.mode = opts.mode ?? "ask";
     this.shell = opts.shell && (/powershell|pwsh/i.test(opts.shell) ? "ps1" : "sh");
     this.term = new Terminal({ env, platform, ...opts.terminal });
-    this.colorLevel = detectColorLevel(env, true);
-    this.themeName = pickTheme(env.PURE_THEME as never, env, opts.theme);
-    this.savedTheme = this.themeName === "light" ? "light" : "dark";
-    this.schemeName = this.savedScheme = startScheme(env.PURE_SCHEME, opts.scheme);
-    this.look = {
-      theme: createTheme(this.themeName, this.colorLevel, this.schemeName),
-      glyphs: glyphs(detectGlyphs(env, platform)),
-    };
+    this.views = new ViewState(env, platform, opts);
+    this.look = this.views.look;
     this.still = !!env.PURE_REDUCED_MOTION && env.PURE_REDUCED_MOTION !== "0";
     const debug = env.PURE_DEBUG_FRAMES;
     if (debug) this.frameLog = new FrameLog(debug === "1" ? join(tmpdir(), "pure-frames.log") : debug);
@@ -331,8 +270,8 @@ export class Interactive {
       smooth: true,
       paint: (s) => (this.shimmering ? shimmer(s, Date.now(), this.look.theme) : s),
     });
-    this.transcript.thinkingView = thinkingView(env.PURE_THINKING) ?? opts.thinking ?? "full";
-    this.transcript.toolView = opts.toolOutput ?? "brief";
+    this.transcript.thinkingView = this.views.initialThinking;
+    this.transcript.toolView = this.views.initialToolOutput;
     this.enter = opts.enterWhileRunning ?? "steer";
   }
 
@@ -696,72 +635,23 @@ export class Interactive {
     this.draw();
   }
 
-  /** The current /view settings. */
-  private get viewSettings(): ViewSettings {
-    return {
-      scheme: this.schemeName,
-      theme: this.themeName === "light" ? "light" : "dark",
-      thinking: this.transcript.thinkingView,
-      toolOutput: this.transcript.toolView,
-    };
-  }
-
   /** /view: a picker of the display settings; `/view <setting> <value>` sets one. Applied at once and saved. */
   private view(arg: string): void {
-    const now = this.viewSettings;
+    const now = this.views.current(this.transcript);
     if (!arg.trim()) {
-      const rows = (Object.keys(VIEW_ROWS) as (keyof ViewSettings)[]).map((key) => ({
-        key,
-        ...VIEW_ROWS[key],
-        values: [...VIEW_ROWS[key].values],
-        value: now[key],
-      }));
-      // Colours and background show at once as you move; Esc puts them back.
-      const preview = (v: Record<string, string>) => {
-        this.paintLook(v.scheme ?? now.scheme, (v.theme ?? now.theme) as ViewSettings["theme"]);
-        this.draw();
-      };
-      const picker = new OptionsPicker(this.look, "View", rows, preview);
-      return this.pick(
-        picker,
-        (v) => this.applyView({ ...now, ...(v as Partial<ViewSettings>) }),
-        () => {
-          this.paintLook(now.scheme, now.theme);
-          this.draw();
-        },
-      );
+      const { picker, apply, revert } = this.views.picker(now, () => this.draw());
+      return this.pick(picker, (v) => this.applyView(apply(v)), revert);
     }
-    const [name = "", value = ""] = arg.trim().toLowerCase().split(/\s+/);
-    const key = VIEW_NAMES[name];
-    const v = key === "thinking" ? thinkingView(value) : value;
-    if (!key || !(VIEW_ROWS[key].values as readonly string[]).includes(v ?? ""))
-      return this.note(
-        `/view takes colours <name>, background dark|light, thinking full|brief|hide or tools full|brief; /view alone lists them all`,
-        "warning",
-      );
-    this.applyView({ ...now, [key]: v });
+    const parsed = parseViewArg(arg);
+    if (!parsed) return this.note(VIEW_USAGE, "warning");
+    this.applyView({ ...now, [parsed.key]: parsed.value });
   }
 
   private applyView(next: ViewSettings): void {
-    // The picker may already be showing a preview of both colours and background.
-    const was = { ...this.viewSettings, scheme: this.savedScheme, theme: this.savedTheme };
-    this.transcript.thinkingView = next.thinking;
-    this.transcript.toolView = next.toolOutput;
-    this.paintLook(next.scheme, next.theme);
-    const changed = (Object.keys(next) as (keyof ViewSettings)[]).filter((k) => next[k] !== was[k]);
-    this.savedScheme = next.scheme;
-    this.savedTheme = next.theme;
-    if (!changed.length) return;
-    this.host.saveView?.(Object.fromEntries(changed.map((k) => [k, next[k]])));
-    const shown = (k: keyof ViewSettings) => (k === "scheme" ? (findScheme(next.scheme)?.label ?? next.scheme) : next[k]);
-    this.note(changed.map((k) => `${VIEW_ROWS[k].label.toLowerCase()}: ${shown(k)}`).join(" · "));
-  }
-
-  /** Redraw with this scheme and background: the look is shared, so everything drawn from now on follows. */
-  private paintLook(scheme: string, theme: ViewSettings["theme"]): void {
-    this.schemeName = scheme;
-    this.themeName = theme;
-    this.look.theme = createTheme(theme, this.colorLevel, scheme);
+    const res = this.views.apply(next, this.transcript);
+    if (!res) return;
+    this.host.saveView?.(res.changed);
+    this.note(res.note);
   }
 
   /** /effort and Alt+E: the effort scale for the current model. */
