@@ -36,19 +36,22 @@ const ENDLESS = "(a+)+$";
 const HARD = `${"a".repeat(60)}b`;
 
 test("a file in which the pattern takes too long is left, and the others are searched", async () => {
-  const found = await search({ "a.txt": "aa", "hard.txt": `aaa\n${HARD}\naaaa`, "z.txt": "aaaaa" }, ENDLESS);
-  assert.equal(found, "a.txt:1: aa\nhard.txt:1: aaa\nz.txt:1: aaaaa\n[1 file not searched to the end, the pattern took over 1 s there: hard.txt]");
+  const found = await search({ "a.txt": "aa", "hard.txt": `aaa\n${HARD}\naaaa`, "long.txt": "a".repeat(400), "z.txt": "aaaaa" }, ENDLESS);
+  assert.equal(
+    found,
+    `a.txt:1: aa\nlong.txt:1: ${"a".repeat(300)}…\nz.txt:1: aaaaa\n[1 line cut at 300 characters; 1 file not searched, the pattern took over 1 s there: hard.txt]`,
+  );
 });
 
 test("a pattern that takes too long in every file ends the search", async () => {
   const texts = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`${i}.txt`, HARD]));
   assert.equal(
     await search(texts, ENDLESS),
-    "No matches.\n[3 files not searched to the end, the pattern took over 1 s there: 0.txt, 1.txt, 2.txt; stopped after 3 such files]",
+    "No matches.\n[3 files not searched, the pattern took over 1 s there: 0.txt, 1.txt, 2.txt; stopped after 3 such files]",
   );
 });
 
-test("a stop that comes while a full batch is searched ends the search, with every line once", async () => {
+test("a stop that comes while a batch is searched ends the search at once", async () => {
   const texts = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`${String(i).padStart(3, "0")}.txt`, i === 20 ? HARD : "aa"]));
   const stop = new AbortController();
   // The last file of the first batch is really read: what follows on that runs before any timer.
@@ -57,14 +60,8 @@ test("a stop that comes while a full batch is searched ends the search, with eve
     await readFile(new URL(import.meta.url));
     setTimeout(() => stop.abort(), 0);
   };
-  const found = (await search(texts, ENDLESS, stop.signal, read)).split("\n");
-  assert.equal(found.pop(), "[interrupted, so the results are partial]");
-  assert.deepEqual(
-    found,
-    Object.keys(texts)
-      .slice(0, 20)
-      .map((name) => `${name}:1: aa`),
-  );
+  // The stop is heard before the slow file has a second of its own, so that one is not named.
+  assert.equal(await search(texts, ENDLESS, stop.signal, read), "No matches.\n[interrupted, so the results are partial]");
 });
 
 test("a read that fails after the stop is of no interest", async () => {
@@ -87,7 +84,11 @@ test("files that take a while, but none of them too long, are all searched, and 
   };
   while (takes() < 30) letters++;
   const texts = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`${String(i).padStart(2, "0")}.txt`, `aa\n${"a".repeat(letters)}b\naaa`]));
+  let turns = 0;
+  const others = setInterval(() => turns++, 0);
   const found = await search(texts, ENDLESS);
+  clearInterval(others);
+  assert.ok(turns >= 10, `the program went on ${turns} times`);
   assert.equal(
     found,
     Object.keys(texts)

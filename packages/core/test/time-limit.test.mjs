@@ -1,19 +1,21 @@
 // The limit on how long a piece of work may hold up the program (tools/time-limit.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { endsWithin } from "../dist/tools/time-limit.js";
+import { within } from "../dist/tools/time-limit.js";
 
-test("work that ends in time is done, and what it throws is thrown", () => {
-  let done = 0;
-  assert.equal(
-    endsWithin(1_000, () => done++),
-    true,
+test("work that ends in time gives its value, also none, and what it throws is thrown", () => {
+  assert.deepEqual(
+    within(1_000, () => "found"),
+    { value: "found" },
   );
-  assert.equal(done, 1);
+  assert.deepEqual(
+    within(1_000, () => undefined),
+    { value: undefined },
+  );
   const own = new Error("its own");
   assert.throws(
     () =>
-      endsWithin(1_000, () => {
+      within(1_000, () => {
         throw own;
       }),
     (err) => err === own,
@@ -28,9 +30,9 @@ test("work that takes longer is ended, also inside its own try, and the next one
       assert.fail("it can't go on after its time");
     }
   };
-  assert.equal(endsWithin(20, endless), false);
-  assert.equal(
-    endsWithin(1_000, () => {}),
-    true,
+  assert.equal(within(20, endless), undefined);
+  assert.deepEqual(
+    within(1_000, () => 1),
+    { value: 1 },
   );
 });

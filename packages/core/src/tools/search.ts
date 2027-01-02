@@ -3,7 +3,7 @@ import { startOf } from "../cut.js";
 import { ToolError, type Tool } from "../types.js";
 import { splitLines } from "./files.js";
 import { globMatcher } from "./glob-match.js";
-import { endsWithin } from "./time-limit.js";
+import { within } from "./time-limit.js";
 import { closingNote, count, describeSkips, IGNORED_DIRS, noSkips, relPath, walk } from "./util.js";
 
 /** `p`'s value, or undefined as soon as `signal` aborts (the read itself is left to finish). */
@@ -30,12 +30,23 @@ const LINE_MAX = 300;
 const FILE_MAX = 1_000_000;
 /** So much is read before the pattern is looked for in it: a limit on the time costs about 0.2 ms, too much for every file. */
 const BATCH = { files: 50, chars: 1_000_000 };
-/** How long the program stands still for a batch at most, in ms; a plain pattern takes a few. The file it is at then is searched alone. */
+/** How long the program stands still for a batch at most, in ms; a plain pattern takes a few. After that each file is searched alone. */
 const BATCH_MS = 100;
 /** How long it may take in one file, in ms, before that is left. */
 const PATTERN_MS = 1_000;
 /** After so many files that were left, the search ends: the pattern is slow everywhere. */
 const SLOW_MAX = 3;
+/** A file that was read, by its path as it is shown. */
+interface Text {
+  path: string;
+  text: string;
+}
+/** What a search of some files gives: the lines, how many of them were cut, and whether there were more. */
+interface Found {
+  lines: string[];
+  cut: number;
+  more: boolean;
+}
 /** Read once, when the module loads: the tool list must not change within a session. */
 const IGNORED = [...IGNORED_DIRS].join(", ");
 const INTERRUPTED = "interrupted, so the results are partial";
@@ -109,49 +120,47 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
     let cutLines = 0;
     let more = false;
     const slow: string[] = [];
-    let batch: { path: string; text: string }[] = [];
+    let batch: Text[] = [];
     let chars = 0;
+    /** The lines with the pattern in some files, as many as there is room for. */
+    const look = (texts: readonly Text[]): Found => {
+      const lines: string[] = [];
+      let cut = 0;
+      for (const { path, text } of texts)
+        for (const [i, line] of splitLines(text).entries()) {
+          if (!re.test(line)) continue;
+          // One past the limit, so "stopped" is said only when there is more.
+          if (out.length + lines.length >= GREP_MAX) return { lines, cut, more: true };
+          const long = line.length > LINE_MAX;
+          if (long) cut++;
+          lines.push(`${path}:${i + 1}: ${long ? `${startOf(line, LINE_MAX)}…` : line}`);
+        }
+      return { lines, cut, more: false };
+    };
+    const take = (found: Found) => {
+      out.push(...found.lines);
+      cutLines += found.cut;
+      more = found.more;
+    };
     /** Look for the pattern in what was read; false when the search is over. */
     const match = async (): Promise<boolean> => {
       const texts = batch;
       batch = [];
       chars = 0;
-      /** After the last file that was searched to the end, or left: how many files, lines found and lines cut there are. */
-      let done = { files: 0, found: out.length, cut: cutLines };
-      const next = () => {
-        done = { files: done.files + 1, found: out.length, cut: cutLines };
-      };
-      const look = (end: number) => {
-        for (; done.files < end; next()) {
-          const { path, text } = texts[done.files]!;
-          for (const [i, line] of splitLines(text).entries()) {
-            if (!re.test(line)) continue;
-            // One past the limit, so "stopped" is said only when there is more.
-            if (out.length >= GREP_MAX) {
-              more = true;
-              return;
-            }
-            const long = line.length > LINE_MAX;
-            if (long) cutLines++;
-            out.push(`${path}:${i + 1}: ${long ? `${startOf(line, LINE_MAX)}…` : line}`);
-          }
-        }
-      };
-      while (!endsWithin(BATCH_MS, () => look(texts.length))) {
-        // The file it is at begins again, with a time of its own.
-        out.length = done.found;
-        cutLines = done.cut;
+      const all = within(BATCH_MS, () => look(texts));
+      if (all) {
+        take(all.value);
+        return !more;
+      }
+      for (const one of texts) {
         await nextTurn();
         if (signal.aborted) return false;
-        const { files } = done;
-        if (!endsWithin(PATTERN_MS, () => look(files + 1))) {
-          slow.push(texts[files]!.path);
-          next();
-        }
-        await nextTurn();
-        if (more || slow.length >= SLOW_MAX || signal.aborted) return false;
+        const its = within(PATTERN_MS, () => look([one]));
+        if (its) take(its.value);
+        else slow.push(one.path);
+        if (more || slow.length >= SLOW_MAX) return false;
       }
-      return !more;
+      return true;
     };
     for await (const file of files) {
       const r = relPath(exec, file);
@@ -190,9 +199,7 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
     const other = [
       ...(cutLines ? [`${count(cutLines, "line")} cut at ${LINE_MAX} characters`] : []),
       ...(more ? [`stopped at ${GREP_MAX} matches`] : []),
-      ...(slow.length
-        ? [`${count(slow.length, "file")} not searched to the end, the pattern took over ${PATTERN_MS / 1000} s there: ${slow.join(", ")}`]
-        : []),
+      ...(slow.length ? [`${count(slow.length, "file")} not searched, the pattern took over ${PATTERN_MS / 1000} s there: ${slow.join(", ")}`] : []),
       ...(slow.length >= SLOW_MAX ? [`stopped after ${SLOW_MAX} such files`] : []),
       ...(signal.aborted ? [INTERRUPTED] : []),
     ];

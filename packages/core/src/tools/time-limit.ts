@@ -6,17 +6,23 @@ const call = new Script("work()");
 /** Made at the first use: where the work is called from, since only a script can be given a limit. */
 let context: Context | undefined;
 
-/** Do `work`, which waits for nothing, and end it after `ms`: true when it came to its end. What it throws is thrown. */
-export function endsWithin(ms: number, work: () => void): boolean {
+/**
+ * What `work` gives, or undefined when it was not done within `ms`. It waits for nothing, and may be cut off anywhere, so it
+ * changes nothing outside of itself. What it throws is thrown.
+ */
+export function within<T>(ms: number, work: () => T): { value: T } | undefined {
   context ??= createContext({});
-  context.work = work;
+  let done: { value: T } | undefined;
+  context.work = () => {
+    done = { value: work() };
+  };
   try {
     call.runInContext(context, { timeout: ms });
-    return true;
   } catch (err) {
-    if ((err as { code?: unknown } | null)?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT") return false;
-    throw err;
+    // Node says this too when the work came to its end just then: it is done all the same.
+    if ((err as { code?: unknown } | null)?.code !== "ERR_SCRIPT_EXECUTION_TIMEOUT") throw err;
   } finally {
     context.work = undefined;
   }
+  return done;
 }
