@@ -154,18 +154,44 @@ describe("tui transcript", () => {
     ])
       for (const smooth of [false, true]) {
         const { t, out, feed } = setup(60, { smooth });
-        t.aside(["worker one is done"]);
+        t.aside(() => ["worker one is done"]);
         assert.deepEqual(out.splice(0), ["", "worker one is done"], "nothing is written");
         feed({ type: "text", delta: "Both done:\n\n1. the tests" });
-        t.aside(["worker two is done"]);
+        t.aside(() => ["worker two is done"]);
         feed({ type: "text", delta: " and\n\n2. the title" });
         assert.ok(!out.includes("worker two is done"), end.type);
         feed(end);
         const said = out.filter((r) => /2\. the title|worker two/.test(r)).map((r) => r.trim());
         assert.deepEqual(said, end.type === "retry" ? ["worker two is done"] : ["2. the title", "worker two is done"], end.type);
-        t.aside(["worker three is done"]);
+        t.aside(() => ["worker three is done"]);
         assert.equal(out.at(-1), "worker three is done");
       }
+  });
+
+  test("nor do they stand in thinking that is shown in full, and they have the width of the time when they are printed", () => {
+    let width = 60;
+    const out = [];
+    const t = new Transcript({ look, width: () => width, commit: (rows) => out.push(...rows.map(stripAnsi)), now: () => 0, thinking: "full" });
+    const feed = (event) => t.push({ agent: "agent", time: 0, event });
+    feed({ type: "thinking", delta: "first line\n" });
+    t.aside(() => [`worker one is done at ${width}`]);
+    width = 40;
+    feed({ type: "thinking", delta: "last line\n" });
+    assert.ok(!out.some((r) => r.includes("worker one")));
+    feed({ type: "text", delta: "The answer" });
+    t.aside(() => ["worker two is done"]);
+    feed({ type: "thinking", delta: "once more\n" });
+    feed({ type: "text", delta: " goes on." });
+    feed({ type: "model_response", message: { usage, content: [] } });
+    const order = ["first line", "last line", "worker one is done at 40", "goes on.", "worker two is done"].map((s) =>
+      out.findIndex((r) => r.includes(s)),
+    );
+    assert.deepEqual(
+      order,
+      order.toSorted((a, b) => a - b),
+      out.join("\n"),
+    );
+    assert.ok(!order.includes(-1), out.join("\n"));
   });
 
   test("a retry clears uncommitted partial text and thinking from the failed attempt", () => {

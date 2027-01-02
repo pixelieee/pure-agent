@@ -165,6 +165,17 @@ describe("cli interactive", () => {
     }
   });
 
+  test("what came beside an answer stays on the screen when the user quits before the answer is whole", async () => {
+    const t = setup({ cols: 80, rows: 30 });
+    await t.type("go\r");
+    t.runs[0].push({ type: "text", delta: "Both are" });
+    await t.screen();
+    t.ui.inform(['tests: stopped. It has not read your message: "and the title"']);
+    assert.doesNotMatch(await t.screen(), /It has not read/, "not in the middle of the answer");
+    t.ui.exit();
+    assert.match(await t.screen(), /tests: stopped\. It has not read your message: "and the title"/);
+  });
+
   test("what the model suggests to remember is shown as it is made, and /memory accept saves it while the task runs", async () => {
     const memory = new Memory(mkdtempSync(join(tmpdir(), "pure-mem-")), mkdtempSync(join(tmpdir(), "pure-mem-")));
     const t = setup({ cols: 80, rows: 60, hostOver: { command: (name, arg, out) => runCommand({ memory }, out, name, arg) } });

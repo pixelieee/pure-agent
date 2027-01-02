@@ -295,7 +295,7 @@ export class Interactive {
 
   /** Lines from outside a command (a swarm worker ended, the swarm's table): muted, in the transcript. */
   inform(lines: string[]): void {
-    this.transcript.aside(lines.flatMap((l) => l.split("\n").flatMap((row) => this.commandRows(row))));
+    this.transcript.aside(() => lines.flatMap((l) => l.split("\n").flatMap((row) => this.commandRows(row))));
     this.draw();
   }
 
@@ -328,6 +328,7 @@ export class Interactive {
   exit(): void {
     if (this.ended) return;
     if (this.pager) this.closePager();
+    this.transcript.answered();
     this.transcript.print(this.waiting.unsent(this.busy?.queued ?? [], !!this.historyFile, this.width, this.look));
     this.ended = true;
     this.frames.stop();
