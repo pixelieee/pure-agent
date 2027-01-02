@@ -340,22 +340,23 @@ describe("cli: --json and --rpc", () => {
     const go = path.join(tmp(), "go");
     // The save that has the call says when it is being written, and goes on once the test has sent the interrupt.
     const slowSave = `import fs from "node:fs";
-      const rename = fs.renameSync;
-      let held = false;
-      fs.renameSync = (from, to) => {
-        if (!held && fs.readFileSync(from, "utf8").includes('"tool_use"')) {
-          held = true;
-          fs.writeSync(2, "saving");
-          const pause = new Int32Array(new SharedArrayBuffer(4));
-          for (const end = Date.now() + 20_000; !fs.existsSync(${JSON.stringify(go)}) && Date.now() < end; ) Atomics.wait(pause, 0, 0, 5);
-        }
-        return rename(from, to);
-      };`;
+      const writes = { writeSync: fs.writeSync, writeFileSync: fs.writeFileSync };
+      for (const [method, write] of Object.entries(writes)) {
+        fs[method] = (fd, data, ...args) => {
+          if (typeof fd === "number" && fd > 2 && Buffer.isBuffer(data) && data.includes('"tool_use"')) {
+            Object.assign(fs, writes);
+            fs.writeSync(2, "saving");
+            const pause = new Int32Array(new SharedArrayBuffer(4));
+            for (const end = Date.now() + 20_000; !fs.existsSync(${JSON.stringify(go)}) && Date.now() < end; ) Atomics.wait(pause, 0, 0, 5);
+          }
+          return write(fd, data, ...args);
+        };
+      }`;
     api.reply = toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "done anyway" } });
     const p = start(["--rpc", "--save", "-y", "-C", cwd], { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(slowSave)}` });
     const saving = new Promise((ok) => p.child.stderr.on("data", () => p.stderr().includes("saving") && ok()));
     p.child.stdin.write('{"type":"prompt","content":"go"}\n');
-    await saving;
+    await Promise.race([saving, p.exited.then((code) => assert.fail(`pure exited (${code}) before saving. ${p.stderr()}`))]);
     await new Promise((ok) => p.child.stdin.write('{"type":"interrupt"}\n', ok));
     fs.writeFileSync(go, "");
     const events = [];
