@@ -45,11 +45,20 @@ export interface Background {
 }
 
 /** Tell the run's background work that a message came. Nothing that goes wrong in there may keep the message, or what comes with it, from the run. */
-export function steered(rt: Runtime): void {
+export function steered(rt: Runtime, now = false): void {
   try {
-    rt.background()?.steered?.();
+    rt.background()?.steered?.(now);
   } catch {
     // The message is read at the next turn all the same.
+  }
+}
+
+/** Stop the run's background work for the user, beside whatever the run does. What goes wrong is dropped, as in stopBackground(). */
+export async function stopWork(rt: Runtime): Promise<void> {
+  try {
+    await rt.background()?.stop({ interrupted: true });
+  } catch {
+    // The next run hears of what has not stopped.
   }
 }
 

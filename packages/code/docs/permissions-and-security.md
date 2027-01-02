@@ -181,7 +181,8 @@ runs in the background or goes on after the task; a command that you have allowe
   10 seconds at most, and the model gets that output.
 - When you write to the running task, a command that it waits for goes to the background after 3 seconds, so that the model reads your
   message soon.
-- `/shells` lists them, and `/shells stop <id>` stops one. Esc or Ctrl+C stops the task and all of them, services too. So does the end of the
+- `/shells` lists them, and `/shells stop <id>` stops one. Esc or Ctrl+C stops the task and all of them, services too. Enter
+  twice, which stops the task for your message, leaves them running. They also stop at the end of the
   conversation (`/new`, `/resume`) or of pure.
 - One that is no service is stopped after an hour, or the shorter time that the model gives it. Once a client of `--rpc` has closed its input,
   each has two minutes left, and one that starts later has two minutes as well.

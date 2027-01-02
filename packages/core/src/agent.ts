@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { AnthropicProvider, DEFAULT_MODEL, type JSONSchema, type ModelEvent, type ModelRequest, type Provider } from "@pure-agent/ai";
 import { outputCap, type CompactionRecord, type ContextUsage } from "./compaction.js";
 import { asideMessages } from "./aside.js";
-import { stopBackground, takeReports } from "./background.js";
+import { steered, stopBackground, stopWork, takeReports } from "./background.js";
 import { killsDone } from "./process-tree.js";
 import { CallIds, nextCallTurn, UsedCallIds } from "./call-ids.js";
 import { Channel } from "./channel.js";
@@ -349,12 +349,15 @@ export class Agent {
       ...(this.nesting ?? { depth: 0, ...treeLimits(this.options) }),
     });
 
+    let over = false;
     const send = (input: Input) => {
       if (input.type === "interrupt") {
-        rt.keep = input.keep === true && (rt.keep === true || !ctrl.signal.aborted);
-        if (!rt.keep) return ctrl.abort();
-        rt.background()?.steered?.(true);
-        setImmediate(() => ctrl.abort()); // first the calls whose command goes on have their result
+        const kept = rt.keep === true;
+        rt.keep = input.keep === true && (kept || !ctrl.signal.aborted);
+        if (rt.keep) steered(rt, true);
+        // The run ends already and has left its work going: now that is to stop too.
+        else if (kept && !over) void stopWork(rt);
+        ctrl.abort();
       } else if (input.type === "notice") this.notices.push(checkNotice(input));
       else deliver(input, rt);
     };
@@ -384,6 +387,7 @@ export class Agent {
       .finally(() => {
         clearTimeout(timer);
         opts.signal?.removeEventListener("abort", onAbort);
+        over = true;
         this.running = false;
         out.close();
       });
